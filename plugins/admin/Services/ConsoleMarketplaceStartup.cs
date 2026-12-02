@@ -9,12 +9,12 @@ using Qodalis.Cli.Config;
 namespace Qodalis.Cli.Plugin.Admin.Services;
 
 /// <summary>
-/// Loads the installed marketplace plugins when the server starts and registers the <c>dashboard-plugins</c> config
-/// provider (their settings; its store: the host's store for <c>dashboard-plugins</c>, else the default store), unless
-/// the marketplace is off or the host registered a provider with that id.
+/// Loads the installed marketplace plugins when the server starts and registers the <c>console-plugins</c> config
+/// provider (their settings, also found under the old id <c>dashboard-plugins</c>; its store: the host's store for either
+/// id, else the default store), unless the marketplace is off or the host registered a provider with that id.
 /// </summary>
-internal sealed class DashboardMarketplaceStartup(
-    DashboardMarketplace marketplace,
+internal sealed class ConsoleMarketplaceStartup(
+    ConsoleMarketplace marketplace,
     CliConfigRegistry? registry,
     ServerPluginMarketplace? serverMarketplace = null,
     ILogger? logger = null) : IHostedService
@@ -22,7 +22,10 @@ internal sealed class DashboardMarketplaceStartup(
     public Task StartAsync(CancellationToken cancellationToken)
     {
         marketplace.Load();
-        if (marketplace.Enabled && registry != null && !registry.Has(marketplace.Config.Id)) registry.Add(marketplace.Config);
+        if (logger != null) marketplace.Config.Logger = logger;
+        if (marketplace.Enabled && registry != null && !registry.Has(marketplace.Config.Id)
+            && !marketplace.Config.Aliases.Any(registry.Has))
+            registry.Add(marketplace.Config);
         WarnIfUnwritable();
         return Task.CompletedTask;
     }
@@ -42,14 +45,14 @@ internal sealed class DashboardMarketplaceStartup(
 
 /// <summary>
 /// Serves the marketplace plugins' files at <c>/qcli/modules/&lt;id&gt;/</c> before the rest of the pipeline, to anyone
-/// (the dashboard's <c>import()</c> sends no token), like the built-in dashboard modules.
+/// (the Console's <c>import()</c> sends no token), like the built-in Console modules.
 /// </summary>
-internal sealed class DashboardMarketplaceAssets : IStartupFilter
+internal sealed class ConsoleMarketplaceAssets : IStartupFilter
 {
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
     {
         var cliRoutes = app.ApplicationServices.GetService<Qodalis.Cli.Security.CliServerOptions>()?.CliRoutes != false;
-        var marketplace = app.ApplicationServices.GetService<DashboardMarketplace>();
+        var marketplace = app.ApplicationServices.GetService<ConsoleMarketplace>();
         if (cliRoutes && marketplace is { Enabled: true })
         {
             app.Use(async (context, nextMiddleware) =>

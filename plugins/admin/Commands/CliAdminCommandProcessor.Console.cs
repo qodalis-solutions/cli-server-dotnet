@@ -13,10 +13,10 @@ namespace Qodalis.Cli.Plugin.Admin.Commands;
 public sealed partial class CliAdminCommandProcessor
 {
     /// <summary>Who runs the command: the signed-in caller, else <c>anonymous</c> (a server without sign-in).</summary>
-    private static DashboardMarketplaceActor TerminalActor(IServiceProvider services) =>
+    private static ConsoleMarketplaceActor TerminalActor(IServiceProvider services) =>
         services.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal() is { } principal
-            ? new DashboardMarketplaceActor(principal.UserId, principal.UserName)
-            : DashboardMarketplaceActor.Anonymous;
+            ? new ConsoleMarketplaceActor(principal.UserId, principal.UserName)
+            : ConsoleMarketplaceActor.Anonymous;
 
     /// <summary>Runs a marketplace call, turning its refusals into <c>Error: &lt;reason&gt;</c> (and a line per setting refused).</summary>
     private static async Task<string> MarketplaceCall(Func<Task<string>> call)
@@ -25,7 +25,7 @@ public sealed partial class CliAdminCommandProcessor
         {
             return await call();
         }
-        catch (DashboardMarketplaceException ex)
+        catch (ConsoleMarketplaceException ex)
         {
             var hint = ex.Details?["code"]?.GetValue<string>() == "dependency-conflict"
                 ? new[] { "Install it alone with --no-deps (it then waits for its dependencies)." }
@@ -65,7 +65,7 @@ public sealed partial class CliAdminCommandProcessor
         {
         }
         return value as JsonObject
-            ?? throw new DashboardMarketplaceException(400, "invalid --config: use a JSON object, e.g. --config '{\"key\":\"value\"}'");
+            ?? throw new ConsoleMarketplaceException(400, "invalid --config: use a JSON object, e.g. --config '{\"key\":\"value\"}'");
     }
 
     /// <summary>A setting's value as printed: strings as they are, anything else as JSON.</summary>
@@ -78,33 +78,35 @@ public sealed partial class CliAdminCommandProcessor
 
     private static readonly JsonSerializerOptions Compact = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    /// <summary>The warnings and <c>Its settings: admin dashboard info &lt;name&gt;</c>, after an install or update.</summary>
-    private static IEnumerable<string> AfterChange(InstalledDashboardPlugin plugin) =>
+    /// <summary>The warnings and <c>Its settings: admin console info &lt;name&gt;</c>, after an install or update.</summary>
+    private static IEnumerable<string> AfterChange(InstalledConsolePlugin plugin) =>
         (plugin.Warnings ?? []).Select(w => $"Warning: {w}")
-            .Concat(plugin.HasConfig ? [$"Its settings: admin dashboard info {plugin.Name}"] : []);
+            .Concat(plugin.HasConfig ? [$"Its settings: admin console info {plugin.Name}"] : []);
 
     private static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
-    private sealed class DashboardProcessor : CliCommandProcessor
+    private sealed class ConsoleProcessor : CliCommandProcessor
     {
-        private readonly DashboardListProcessor _list;
+        private readonly ConsoleListProcessor _list;
 
-        public DashboardProcessor(DashboardMarketplace marketplace, IServiceProvider services)
+        public ConsoleProcessor(ConsoleMarketplace marketplace, IServiceProvider services)
         {
-            _list = new DashboardListProcessor(marketplace);
+            _list = new ConsoleListProcessor(marketplace);
             Processors =
             [
                 _list,
-                new DashboardSearchProcessor(marketplace),
-                new DashboardInfoProcessor(marketplace),
-                new DashboardInstallProcessor(marketplace, services),
-                new DashboardUpdateProcessor(marketplace, services),
-                new DashboardRemoveProcessor(marketplace, services),
+                new ConsoleSearchProcessor(marketplace),
+                new ConsoleInfoProcessor(marketplace),
+                new ConsoleInstallProcessor(marketplace, services),
+                new ConsoleUpdateProcessor(marketplace, services),
+                new ConsoleRemoveProcessor(marketplace, services),
             ];
         }
 
-        public override string Command { get; set; } = "dashboard";
-        public override string Description { get; set; } = "Dashboard plugins from the marketplace: list the installed ones, search, info, install, update, remove";
+        public override string Command { get; set; } = "console";
+        // The command's old name
+        public override IEnumerable<string>? Aliases { get; set; } = ["dashboard"];
+        public override string Description { get; set; } = "Console plugins from the marketplace: list the installed ones, search, info, install, update, remove (alias: admin dashboard)";
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
 
@@ -112,11 +114,11 @@ public sealed partial class CliAdminCommandProcessor
             _list.HandleAsync(command, cancellationToken);
     }
 
-    private sealed class DashboardListProcessor(DashboardMarketplace marketplace) : CliCommandProcessor
+    private sealed class ConsoleListProcessor(ConsoleMarketplace marketplace) : CliCommandProcessor
     {
         public override string Command { get; set; } = "list";
         public override IEnumerable<string>? Aliases { get; set; } = ["ls"];
-        public override string Description { get; set; } = "Lists the dashboard plugins installed from the marketplace: page id, package, version, who installed them";
+        public override string Description { get; set; } = "Lists the Console plugins installed from the marketplace: page id, package, version, who installed them";
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
 
@@ -125,8 +127,8 @@ public sealed partial class CliAdminCommandProcessor
             var plugins = await marketplace.InstalledAsync(checkUpdates: true, cancellationToken);
             if (Flag(command, "json")) return ToJson(plugins);
             if (plugins.Count == 0)
-                return $"No dashboard plugins installed (marketplace {marketplace.Url}, install: {marketplace.Install}; admin dashboard search <query> finds some).";
-            return $"{plugins.Count} dashboard plugin(s) from {marketplace.Url} (install: {marketplace.Install})\n" + AdminFormat.Table(
+                return $"No Console plugins installed (marketplace {marketplace.Url}, install: {marketplace.Install}; admin console search <query> finds some).";
+            return $"{plugins.Count} Console plugin(s) from {marketplace.Url} (install: {marketplace.Install})\n" + AdminFormat.Table(
                 ["ID", "Package", "Version", "Installed", "By"],
                 plugins.Select(p => new[]
                 {
@@ -136,14 +138,14 @@ public sealed partial class CliAdminCommandProcessor
         }
     }
 
-    private sealed class DashboardSearchProcessor(DashboardMarketplace marketplace) : CliCommandProcessor
+    private sealed class ConsoleSearchProcessor(ConsoleMarketplace marketplace) : CliCommandProcessor
     {
         public override string Command { get; set; } = "search";
-        public override string Description { get; set; } = "Searches the marketplace's dashboard plugins: package, version, publisher, whether it can be installed";
+        public override string Description { get; set; } = "Searches the marketplace's Console plugins: package, version, publisher, whether it can be installed";
         public override string? Module { get; set; } = ModuleName;
         public override bool? AcceptsRawInput => true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
-        public override IEnumerable<CliCommandExample>? Examples { get; set; } = [new("admin dashboard search tickets", "Dashboard plugins about tickets")];
+        public override IEnumerable<CliCommandExample>? Examples { get; set; } = [new("admin console search tickets", "Console plugins about tickets")];
 
         public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) => MarketplaceCall(async () =>
         {
@@ -151,7 +153,7 @@ public sealed partial class CliAdminCommandProcessor
             var result = await marketplace.SearchAsync(query, pageSize: 50, cancellationToken: cancellationToken);
             if (Flag(command, "json")) return result.ToJsonString(Json);
             var items = result["items"]!.AsArray().OfType<JsonObject>().ToList();
-            if (items.Count == 0) return query.Length > 0 ? $"No dashboard plugins match \"{query}\"." : "The marketplace lists no dashboard plugins.";
+            if (items.Count == 0) return query.Length > 0 ? $"No Console plugins match \"{query}\"." : "The marketplace lists no Console plugins.";
             static string Status(JsonObject p)
             {
                 string status;
@@ -186,18 +188,18 @@ public sealed partial class CliAdminCommandProcessor
         });
     }
 
-    private sealed class DashboardInstallProcessor(DashboardMarketplace marketplace, IServiceProvider services) : CliCommandProcessor
+    private sealed class ConsoleInstallProcessor(ConsoleMarketplace marketplace, IServiceProvider services) : CliCommandProcessor
     {
         public override string Command { get; set; } = "install";
-        public override string Description { get; set; } = "Installs a dashboard plugin from the marketplace (the newest version this dashboard runs, or name@version)";
+        public override string Description { get; set; } = "Installs a Console plugin from the marketplace (the newest version this Console runs, or name@version)";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
-        public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.DashboardInstall];
+        public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.ConsoleInstall];
         public override IEnumerable<CliCommandExample>? Examples { get; set; } =
         [
-            new("admin dashboard install @qodalis/cli-dashboard-module-jobs", "The newest version"),
-            new("admin dashboard install @acme/cli-dashboard-tickets@1.2.0", "A given version"),
-            new("admin dashboard install @acme/cli-dashboard-tickets --config '{\"refreshSeconds\":60}'", "With values for its settings"),
+            new("admin console install @qodalis/console-module-jobs", "The newest version"),
+            new("admin console install @acme/console-plugin-tickets@1.2.0", "A given version"),
+            new("admin console install @acme/console-plugin-tickets --config '{\"refreshSeconds\":60}'", "With values for its settings"),
         ];
 
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [ConfigParam];
@@ -205,30 +207,30 @@ public sealed partial class CliAdminCommandProcessor
         public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) => MarketplaceCall(async () =>
         {
             var words = CliValueHelpers.GetPositionals(command);
-            if (words.Count != 1) return "Error: name one package: admin dashboard install <name>[@version]";
+            if (words.Count != 1) return "Error: name one package: admin console install <name>[@version]";
             var spec = words[0];
             var at = spec.LastIndexOf('@');
             var (name, version) = at > 0 ? (spec[..at], spec[(at + 1)..]) : (spec, null);
             var plugin = await marketplace.InstallPluginAsync(name, version, TerminalActor(services), ConfigArg(command), cancellationToken);
-            return string.Join('\n', new[] { $"Installed {plugin.Name}@{plugin.Version}: the dashboard page \"{plugin.Title}\" (/x/{plugin.Id})." }
+            return string.Join('\n', new[] { $"Installed {plugin.Name}@{plugin.Version}: the Console page \"{plugin.Title}\" (/x/{plugin.Id})." }
                 .Concat(AfterChange(plugin)));
         });
     }
 
-    private sealed class DashboardUpdateProcessor(DashboardMarketplace marketplace, IServiceProvider services) : CliCommandProcessor
+    private sealed class ConsoleUpdateProcessor(ConsoleMarketplace marketplace, IServiceProvider services) : CliCommandProcessor
     {
         public override string Command { get; set; } = "update";
         public override string Description { get; set; } =
-            "Updates an installed dashboard plugin to the newest version this dashboard runs (settings the new version still accepts are kept)";
+            "Updates an installed Console plugin to the newest version this Console runs (settings the new version still accepts are kept)";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
-        public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.DashboardInstall];
+        public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.ConsoleInstall];
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [ConfigParam];
 
         public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) => MarketplaceCall(async () =>
         {
             var words = CliValueHelpers.GetPositionals(command);
-            if (words.Count != 1) return "Error: name one package: admin dashboard update <name>";
+            if (words.Count != 1) return "Error: name one package: admin console update <name>";
             var config = ConfigArg(command);
             var result = await marketplace.UpdatePluginAsync(words[0], null, TerminalActor(services), config, cancellationToken);
             if (!result.Changed)
@@ -244,38 +246,38 @@ public sealed partial class CliAdminCommandProcessor
         });
     }
 
-    private sealed class DashboardRemoveProcessor(DashboardMarketplace marketplace, IServiceProvider services) : CliCommandProcessor
+    private sealed class ConsoleRemoveProcessor(ConsoleMarketplace marketplace, IServiceProvider services) : CliCommandProcessor
     {
         public override string Command { get; set; } = "remove";
         public override IEnumerable<string>? Aliases { get; set; } = ["uninstall"];
-        public override string Description { get; set; } = "Removes an installed dashboard plugin: its page and its files";
+        public override string Description { get; set; } = "Removes an installed Console plugin: its page and its files";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
-        public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.DashboardInstall];
+        public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.ConsoleInstall];
 
         public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) => MarketplaceCall(async () =>
         {
             var words = CliValueHelpers.GetPositionals(command);
-            if (words.Count != 1) return "Error: name one package: admin dashboard remove <name>";
+            if (words.Count != 1) return "Error: name one package: admin console remove <name>";
             var plugin = await marketplace.RemovePluginAsync(words[0], TerminalActor(services));
             return $"Removed {plugin.Name}@{plugin.Version} (the page {plugin.Id}).";
         });
     }
 
-    private sealed class DashboardInfoProcessor(DashboardMarketplace marketplace) : CliCommandProcessor
+    private sealed class ConsoleInfoProcessor(ConsoleMarketplace marketplace) : CliCommandProcessor
     {
         public override string Command { get; set; } = "info";
-        public override string Description { get; set; } = "Shows an installed dashboard plugin: version, page, files, and its settings with their values";
+        public override string Description { get; set; } = "Shows an installed Console plugin: version, page, files, and its settings with their values";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
         public override IEnumerable<CliCommandExample>? Examples { get; set; } =
-            [new("admin dashboard info @acme/cli-dashboard-tickets", "The plugin and its settings")];
+            [new("admin console info @acme/console-plugin-tickets", "The plugin and its settings")];
 
         public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) => MarketplaceCall(async () =>
         {
             var words = CliValueHelpers.GetPositionals(command);
-            if (words.Count != 1) return "Error: name one package: admin dashboard info <name>";
+            if (words.Count != 1) return "Error: name one package: admin console info <name>";
             var info = await marketplace.PluginInfoAsync(words[0], cancellationToken);
             if (Flag(command, "json")) return JsonSerializer.Serialize(info, Compact);
             var p = info.Plugin;
@@ -291,8 +293,8 @@ public sealed partial class CliAdminCommandProcessor
                 lines.Add("  Settings    none");
                 return string.Join('\n', lines);
             }
-            lines.Add($"Settings (config set dashboard-plugins.{p.Id}.<key> <value>; version {info.ConfigVersion}):");
-            static string Rule(DashboardPluginSetting s)
+            lines.Add($"Settings (config set console-plugins.{p.Id}.<key> <value>; version {info.ConfigVersion}):");
+            static string Rule(ConsolePluginSetting s)
             {
                 var v = s.Validation;
                 if (v == null) return "";

@@ -12,7 +12,7 @@ public static class PluginsFolder
     /// <summary>What to do about an unwritable folder below the server's data directory.</summary>
     public const string DataDirHint = "Set DataDir (or QCLI_DATA_DIR) to a writable folder";
 
-    /// <summary>What to do about an unwritable dashboard plugins folder the host named (<c>Marketplace.Dir</c>).</summary>
+    /// <summary>What to do about an unwritable Console plugins folder the host named (<c>Marketplace.Dir</c>).</summary>
     public const string MarketplaceDirHint = "Set the marketplace's Dir to a writable folder";
 
     /// <summary>What to do about an unwritable server plugins folder the host named (<c>ConfigureServerPlugins(o =&gt; o.Dir)</c>).</summary>

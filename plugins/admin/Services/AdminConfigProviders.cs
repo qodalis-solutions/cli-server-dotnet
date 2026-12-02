@@ -6,11 +6,11 @@ namespace Qodalis.Cli.Plugin.Admin.Services;
 /// <summary>The admin plugin's config providers: <c>auth</c> (read-only) and <c>logs</c>.</summary>
 public static class AdminConfigProviders
 {
-    /// <summary>How the dashboard signs users in: <c>password</c>, <c>users</c> or <c>external</c>.</summary>
+    /// <summary>How the Console signs users in: <c>password</c>, <c>users</c> or <c>external</c>.</summary>
     public static readonly IReadOnlyList<string> SignInModes = ["password", "users", "external"];
 
     /// <summary>
-    /// <c>auth</c> (read-only): how the admin dashboard signs users in: the mode, the static admin's username, whether the
+    /// <c>auth</c> (read-only): how the Qodalis Console signs users in: the mode, the static admin's username, whether the
     /// default credentials or an explicit JWT secret are in use, the token lifetime and the host's sign-in URL. Never a
     /// password or the secret itself.
     /// </summary>
@@ -20,7 +20,7 @@ public static class AdminConfigProviders
     {
         public string Id => "auth";
         public string Title => "Authentication";
-        public string? Description => "How the admin dashboard signs users in (read-only)";
+        public string? Description => "How the Qodalis Console signs users in (read-only)";
         public int Order => 10;
         public CliConfigProviderStorage? Storage => new() { Kind = CliConfigStorageKinds.Options, Description = "Read from the admin plugin's options" };
 
@@ -34,7 +34,7 @@ public static class AdminConfigProviders
                 new()
                 {
                     Id = "admin",
-                    Title = "Admin dashboard",
+                    Title = "Qodalis Console",
                     Entries =
                     [
                         new()
@@ -65,7 +65,7 @@ public static class AdminConfigProviders
                         },
                         new()
                         {
-                            Key = "jwtExpiry", Label = "Token lifetime", Description = "How long a dashboard sign-in lasts (password mode)",
+                            Key = "jwtExpiry", Label = "Token lifetime", Description = "How long a Console sign-in lasts (password mode)",
                             Type = CliConfigEntryTypes.Duration, Value = CliConfigValues.FormatDuration(config.JwtExpiry),
                         },
                         new()
@@ -80,7 +80,7 @@ public static class AdminConfigProviders
         }
     }
 
-    /// <summary><c>logs</c>: the admin log buffer (what the dashboard's Logs page and the logs socket show), changeable at runtime.</summary>
+    /// <summary><c>logs</c>: the admin log buffer (what the Console's Logs page and the logs socket show), changeable at runtime.</summary>
     public static CliStoredConfigProvider Logs(LogRingBuffer buffer)
     {
         var capacity = buffer.Capacity;
@@ -89,7 +89,7 @@ public static class AdminConfigProviders
         {
             Id = "logs",
             Title = "Logs",
-            Description = "The log buffer of the admin dashboard",
+            Description = "The log buffer of the Qodalis Console",
             Order = 80,
             Sections =
             [

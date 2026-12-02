@@ -6,7 +6,7 @@ namespace Qodalis.Cli.Plugin.Admin.Services;
 /// <summary>
 /// Starts the update checker's periodic checks once the server started (after every hosted service, the jobs plugin's
 /// scheduler included), and drops the updates an install, update or removal applied (<c>server:plugins-changed</c>,
-/// <c>dashboard:extensions-changed</c>) without asking the marketplace. Nothing when the marketplace is off.
+/// <c>console:extensions-changed</c>) without asking the marketplace. Nothing when the marketplace is off.
 /// </summary>
 internal sealed class UpdateCheckerStartup(UpdateChecker? checker, ICliEventBus? bus, IHostApplicationLifetime? lifetime) : IHostedService
 {
@@ -23,7 +23,7 @@ internal sealed class UpdateCheckerStartup(UpdateChecker? checker, ICliEventBus?
         var subscriptions = new List<IDisposable>();
         if (bus != null)
         {
-            foreach (var type in new[] { ServerPluginMarketplace.ChangedEvent, DashboardMarketplace.ExtensionsChangedEvent })
+            foreach (var type in new[] { ServerPluginMarketplace.ChangedEvent, ConsoleMarketplace.ExtensionsChangedEvent })
             {
                 subscriptions.Add(bus.Subscribe(type, (_, _) =>
                 {

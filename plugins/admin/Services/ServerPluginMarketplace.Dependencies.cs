@@ -198,18 +198,18 @@ public sealed partial class ServerPluginMarketplace
     /// </summary>
     public async Task<ServerPluginPlan> PlanAsync(string? action, string? name, string? version = null, CancellationToken cancellationToken = default)
     {
-        if (action is not ("install" or "update" or "remove")) throw new DashboardMarketplaceException(400, "invalid action (install, update, remove)");
-        if (!CliServerPlugins.IsValidName(name)) throw new DashboardMarketplaceException(400, "invalid plugin name");
+        if (action is not ("install" or "update" or "remove")) throw new ConsoleMarketplaceException(400, "invalid action (install, update, remove)");
+        if (!CliServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
         if (action == "remove")
         {
-            var current = RecordOf(name!) ?? throw new DashboardMarketplaceException(404, $"not installed: {name}");
+            var current = RecordOf(name!) ?? throw new ConsoleMarketplaceException(404, $"not installed: {name}");
             var dependents = DependentsOf(current.Name);
             var plan = EmptyPlan("remove", current.Name, current.Version);
             plan.Ok = dependents.Count == 0;
             plan.Dependents = dependents;
             return plan;
         }
-        if (action == "update" && RecordOf(name!) == null) throw new DashboardMarketplaceException(404, $"not installed: {name}");
+        if (action == "update" && RecordOf(name!) == null) throw new ConsoleMarketplaceException(404, $"not installed: {name}");
         var (plugin, own, target) = await PrepareAsync(name, string.IsNullOrEmpty(version) ? null : version, cancellationToken);
         return (await PlanChangeAsync(action, plugin, own, target, cancellationToken)).Plan;
     }
@@ -425,7 +425,7 @@ public sealed partial class ServerPluginMarketplace
         {
             plugin = await FetchPluginAsync(name, cancellationToken);
         }
-        catch (DashboardMarketplaceException ex) when (ex.Status == 404)
+        catch (ConsoleMarketplaceException ex) when (ex.Status == 404)
         {
             return (null, null, "missing", "the marketplace has no such plugin");
         }
@@ -455,18 +455,18 @@ public sealed partial class ServerPluginMarketplace
     {
         try
         {
-            var body = await GetJsonAsync($"{Url}{DashboardMarketplace.MarketplaceApiPath}/plugins?{PlatformQuery()}&provides={Uri.EscapeDataString(capability)}",
+            var body = await GetJsonAsync($"{Url}{ConsoleMarketplace.MarketplaceApiPath}/plugins?{PlatformQuery()}&provides={Uri.EscapeDataString(capability)}",
                 cancellationToken);
             return (body?["items"] as JsonArray)?.OfType<JsonObject>().Select(i => Str(i, "name")).OfType<string>().Where(CliServerPlugins.IsValidName).ToList() ?? [];
         }
-        catch (DashboardMarketplaceException)
+        catch (ConsoleMarketplaceException)
         {
             return [];
         }
     }
 
     /// <summary>Carries out the plan's installs and updates in order; a failure stops there, naming what was installed.</summary>
-    private async Task RunStepsAsync(List<PlanStep> steps, DashboardMarketplaceActor actor, List<ServerPluginInstalledItem> installed, CancellationToken cancellationToken)
+    private async Task RunStepsAsync(List<PlanStep> steps, ConsoleMarketplaceActor actor, List<ServerPluginInstalledItem> installed, CancellationToken cancellationToken)
     {
         foreach (var step in steps)
         {
@@ -493,12 +493,12 @@ public sealed partial class ServerPluginMarketplace
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                var status = ex is DashboardMarketplaceException d ? d.Status : 500;
-                var message = ex is DashboardMarketplaceException ? ex.Message
+                var status = ex is ConsoleMarketplaceException d ? d.Status : 500;
+                var message = ex is ConsoleMarketplaceException ? ex.Message
                     : ex is IOException or UnauthorizedAccessException && PluginsFolder.ErrorFor(ex, _plugins.Dir, FolderHint) is { } folder ? folder
                     : $"install failed: {ex.Message}";
                 var done = installed.Count > 0 ? $"; installed before it: {string.Join(", ", installed.Select(i => $"{i.Name}@{i.Version}"))}" : "";
-                throw new DashboardMarketplaceException(status, $"{step.Item.Name} (required by {string.Join(", ", step.Item.RequiredBy)}): {message}{done}",
+                throw new ConsoleMarketplaceException(status, $"{step.Item.Name} (required by {string.Join(", ", step.Item.RequiredBy)}): {message}{done}",
                     details: new JsonObject
                     {
                         ["code"] = "dependency-failed",

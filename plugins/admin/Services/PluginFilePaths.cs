@@ -65,12 +65,12 @@ public static class PluginFilePaths
     }
 
     /// <summary>
-    /// <see cref="Resolve"/>, or <see cref="DashboardMarketplaceException"/> 502 <c>invalid package: unsafe file name</c>.
+    /// <see cref="Resolve"/>, or <see cref="ConsoleMarketplaceException"/> 502 <c>invalid package: unsafe file name</c>.
     /// </summary>
     public static string ResolveOrThrow(string dir, string? name, string package) =>
-        Resolve(dir, name) ?? throw new DashboardMarketplaceException(502, $"invalid package: unsafe file name in {package}: {name}");
+        Resolve(dir, name) ?? throw new ConsoleMarketplaceException(502, $"invalid package: unsafe file name in {package}: {name}");
 
-    /// <summary><see cref="ResolveRelative"/>, or <see cref="DashboardMarketplaceException"/> 502 <c>invalid package: unsafe file name</c>.</summary>
+    /// <summary><see cref="ResolveRelative"/>, or <see cref="ConsoleMarketplaceException"/> 502 <c>invalid package: unsafe file name</c>.</summary>
     public static string ResolveRelativeOrThrow(string dir, string? relative, string package) =>
-        ResolveRelative(dir, relative) ?? throw new DashboardMarketplaceException(502, $"invalid package: unsafe file name in {package}: {relative}");
+        ResolveRelative(dir, relative) ?? throw new ConsoleMarketplaceException(502, $"invalid package: unsafe file name in {package}: {relative}");
 }

@@ -195,7 +195,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     public bool PluginsEnabled => _plugins.Enabled;
 
     public ServerPluginMarketplace(
-        DashboardMarketplaceOptions options,
+        ConsoleMarketplaceOptions options,
         CliServerPlugins plugins,
         Func<IReadOnlyList<CliInstalledPlugin>> installed,
         Func<ICliServerRestart?>? restart = null,
@@ -205,7 +205,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         TimeProvider? time = null)
     {
         options.Validate();
-        Url = (options.Url ?? DashboardMarketplaceOptions.DefaultUrl).Trim().TrimEnd('/');
+        Url = (options.Url ?? ConsoleMarketplaceOptions.DefaultUrl).Trim().TrimEnd('/');
         Install = options.Install;
         NuGetFeed = (options.NuGetFeed ?? DefaultNuGetFeed).Trim().TrimEnd('/');
         TrustedDependencies = (options.TrustedDependencies ?? []).Select(t => t.Trim()).Where(t => t.Length > 0).ToArray();
@@ -282,7 +282,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         {
             if (NuGetPackage.SatisfiesNuGetRange(pin.Version, range)) return pin;
         }
-        throw new DashboardMarketplaceException(502, $"the marketplace pins {id} {string.Join(", ", pins.Select(p => p.Version))}, outside {range}");
+        throw new ConsoleMarketplaceException(502, $"the marketplace pins {id} {string.Join(", ", pins.Select(p => p.Version))}, outside {range}");
     }
 
     /// <summary>The server's runtime plugins.</summary>
@@ -477,7 +477,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     public async Task<JsonObject> SearchAsync(string? query = null, int? page = null, int? pageSize = null, string? platform = null, CancellationToken cancellationToken = default)
     {
         var filter = string.IsNullOrEmpty(platform) ? "this" : platform;
-        if (!PlatformFilters.Contains(filter)) throw new DashboardMarketplaceException(400, $"invalid platform: {filter} ({string.Join(", ", PlatformFilters)})");
+        if (!PlatformFilters.Contains(filter)) throw new ConsoleMarketplaceException(400, $"invalid platform: {filter} ({string.Join(", ", PlatformFilters)})");
         var asked = filter == "this" ? Platform : filter == "all" ? null : filter;
         // The marketplace's view of an item (latest, compatible, reason, autoInstall) is this server's only when it was asked for this platform
         var ownView = asked == Platform;
@@ -486,8 +486,8 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         if (!string.IsNullOrEmpty(q)) qs += $"&query={Uri.EscapeDataString(q.Length > 200 ? q[..200] : q)}";
         if (page != null) qs += $"&page={page}";
         if (pageSize != null) qs += $"&pageSize={pageSize}";
-        var body = await GetJsonAsync($"{Url}{DashboardMarketplace.MarketplaceApiPath}/plugins?{qs}", cancellationToken) as JsonObject;
-        if (body?["items"] is not JsonArray all) throw new DashboardMarketplaceException(502, "marketplace unreachable");
+        var body = await GetJsonAsync($"{Url}{ConsoleMarketplace.MarketplaceApiPath}/plugins?{qs}", cancellationToken) as JsonObject;
+        if (body?["items"] is not JsonArray all) throw new ConsoleMarketplaceException(502, "marketplace unreachable");
         var items = all.OfType<JsonObject>().Where(i => CliServerPlugins.IsValidName(Str(i, "name")) && Str(i, "kind") == "server").ToList();
         var filtered = items.Count == all.Count;
         var annotated = new JsonArray();
@@ -614,22 +614,22 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             request.Headers.Accept.ParseAdd("application/json");
             using var response = await _http.SendAsync(request, timeout.Token);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
-            if (!response.IsSuccessStatusCode) throw new DashboardMarketplaceException(502, what);
+            if (!response.IsSuccessStatusCode) throw new ConsoleMarketplaceException(502, what);
             return JsonNode.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
         }
-        catch (Exception ex) when (ex is not DashboardMarketplaceException && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is not ConsoleMarketplaceException && !cancellationToken.IsCancellationRequested)
         {
-            throw new DashboardMarketplaceException(502, what);
+            throw new ConsoleMarketplaceException(502, what);
         }
     }
 
     private async Task<JsonObject> FetchPluginAsync(string? name, CancellationToken cancellationToken)
     {
-        if (!CliServerPlugins.IsValidName(name)) throw new DashboardMarketplaceException(400, "invalid plugin name");
-        if (await GetJsonAsync($"{Url}{DashboardMarketplace.MarketplaceApiPath}/plugins/{Uri.EscapeDataString(name!)}?{PlatformQuery()}", cancellationToken)
+        if (!CliServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
+        if (await GetJsonAsync($"{Url}{ConsoleMarketplace.MarketplaceApiPath}/plugins/{Uri.EscapeDataString(name!)}?{PlatformQuery()}", cancellationToken)
             is not JsonObject plugin)
-            throw new DashboardMarketplaceException(404, $"plugin not found: {name}");
-        if (Str(plugin, "name") != name) throw new DashboardMarketplaceException(502, "marketplace unreachable");
+            throw new ConsoleMarketplaceException(404, $"plugin not found: {name}");
+        if (Str(plugin, "name") != name) throw new ConsoleMarketplaceException(502, "marketplace unreachable");
         return plugin;
     }
 
@@ -718,7 +718,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                 var latest = Str(copy["platform"], "latest");
                 return v.With(updateAvailable: latest != null && NuGetPackage.CompareVersions(latest, v.Version) > 0);
             }
-            catch (DashboardMarketplaceException)
+            catch (ConsoleMarketplaceException)
             {
                 return v;
             }
@@ -739,7 +739,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && PluginsFolder.ErrorFor(ex, _plugins.Dir, FolderHint) != null)
         {
             _logger.LogError(ex, "[qcli-admin] server marketplace: the plugins folder cannot be written");
-            throw new DashboardMarketplaceException(500, PluginsFolder.ErrorFor(ex, _plugins.Dir, FolderHint)!);
+            throw new ConsoleMarketplaceException(500, PluginsFolder.ErrorFor(ex, _plugins.Dir, FolderHint)!);
         }
         finally
         {
@@ -748,7 +748,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     }
 
     /// <summary><c>POST /installed</c>: installs this platform's package of <paramref name="name"/> (the newest compatible version, or <paramref name="version"/>), with the plugins it requires.</summary>
-    public Task<InstalledServerPlugin> InstallPluginAsync(string? name, string? version, DashboardMarketplaceActor actor, CancellationToken cancellationToken = default) =>
+    public Task<InstalledServerPlugin> InstallPluginAsync(string? name, string? version, ConsoleMarketplaceActor actor, CancellationToken cancellationToken = default) =>
         InstallPluginAsync(name, version, actor, new ServerPluginChangeOptions(), cancellationToken);
 
     /// <summary>
@@ -758,19 +758,19 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     /// then shows <c>needs-dependencies</c>). A conflict refuses everything (409 <c>dependency-conflict</c> with the
     /// plan); a failure stops there and says what was installed (<c>installed</c>).
     /// </summary>
-    public Task<InstalledServerPlugin> InstallPluginAsync(string? name, string? version, DashboardMarketplaceActor actor, ServerPluginChangeOptions options,
+    public Task<InstalledServerPlugin> InstallPluginAsync(string? name, string? version, ConsoleMarketplaceActor actor, ServerPluginChangeOptions options,
         CancellationToken cancellationToken = default) =>
         ExclusiveAsync(async () =>
         {
             var (plugin, own, target) = await PrepareAsync(name, version, cancellationToken);
             var pluginName = Str(plugin, "name")!;
-            if (RecordOf(pluginName) is { } existing) throw new DashboardMarketplaceException(409, $"already installed: {pluginName}@{existing.Version}");
+            if (RecordOf(pluginName) is { } existing) throw new ConsoleMarketplaceException(409, $"already installed: {pluginName}@{existing.Version}");
             var installed = new List<ServerPluginInstalledItem>();
             if (options.Dependencies)
             {
                 var (plan, steps) = await PlanChangeAsync("install", plugin, own, target, cancellationToken);
                 if (!plan.Ok)
-                    throw new DashboardMarketplaceException(409, $"dependency conflict: {string.Join("; ", plan.Conflicts.Select(c => c.Message))}",
+                    throw new ConsoleMarketplaceException(409, $"dependency conflict: {string.Join("; ", plan.Conflicts.Select(c => c.Message))}",
                         details: new JsonObject { ["code"] = "dependency-conflict", ["plan"] = PlanJson(plan) });
                 await RunStepsAsync(steps, actor, installed, cancellationToken);
             }
@@ -783,7 +783,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         });
 
     /// <summary><c>PUT /installed/{name}</c>: updates to <paramref name="version"/> (default the newest compatible one); <c>changed: false</c> when it already is.</summary>
-    public Task<InstalledServerPlugin> UpdatePluginAsync(string? name, string? version, DashboardMarketplaceActor actor, CancellationToken cancellationToken = default) =>
+    public Task<InstalledServerPlugin> UpdatePluginAsync(string? name, string? version, ConsoleMarketplaceActor actor, CancellationToken cancellationToken = default) =>
         UpdatePluginAsync(name, version, actor, new ServerPluginChangeOptions(), cancellationToken);
 
     /// <summary>
@@ -791,16 +791,16 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     /// new version requires first; <c>changed: false</c> when it already is. Refused (409 <c>breaks-dependents</c> with
     /// the plan) when an installed plugin requires a range the new version leaves, unless <see cref="ServerPluginChangeOptions.Force"/>.
     /// </summary>
-    public Task<InstalledServerPlugin> UpdatePluginAsync(string? name, string? version, DashboardMarketplaceActor actor, ServerPluginChangeOptions options,
+    public Task<InstalledServerPlugin> UpdatePluginAsync(string? name, string? version, ConsoleMarketplaceActor actor, ServerPluginChangeOptions options,
         CancellationToken cancellationToken = default) =>
         ExclusiveAsync(async () =>
         {
-            if (!CliServerPlugins.IsValidName(name)) throw new DashboardMarketplaceException(400, "invalid plugin name");
-            var current = RecordOf(name!) ?? throw new DashboardMarketplaceException(404, $"not installed: {name}");
+            if (!CliServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
+            var current = RecordOf(name!) ?? throw new ConsoleMarketplaceException(404, $"not installed: {name}");
             var (plugin, own, target) = await PrepareAsync(name, version, cancellationToken);
             var package = Str(own, "package")!;
             if (!string.Equals(package, current.Package, StringComparison.OrdinalIgnoreCase))
-                throw new DashboardMarketplaceException(409, $"the marketplace's package is {package}, {current.Package} is installed: remove it first");
+                throw new ConsoleMarketplaceException(409, $"the marketplace's package is {package}, {current.Package} is installed: remove it first");
             var targetVersion = Str(target, "version")!;
             if (string.Equals(targetVersion, current.Version, StringComparison.OrdinalIgnoreCase))
                 return View(current).With(restartRequired: RestartPending(current.Name), changed: false, previousVersion: current.Version);
@@ -808,10 +808,10 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             var breaks = plan.Conflicts.Where(c => c.Reason == "breaks-dependent").ToList();
             var others = plan.Conflicts.Where(c => c.Reason != "breaks-dependent").ToList();
             if (others.Count > 0)
-                throw new DashboardMarketplaceException(409, $"dependency conflict: {string.Join("; ", others.Select(c => c.Message))}",
+                throw new ConsoleMarketplaceException(409, $"dependency conflict: {string.Join("; ", others.Select(c => c.Message))}",
                     details: new JsonObject { ["code"] = "dependency-conflict", ["plan"] = PlanJson(plan) });
             if (breaks.Count > 0 && !options.Force)
-                throw new DashboardMarketplaceException(409, $"breaks dependents: {string.Join("; ", breaks.Select(c => c.Message))} (force to update anyway)",
+                throw new ConsoleMarketplaceException(409, $"breaks dependents: {string.Join("; ", breaks.Select(c => c.Message))} (force to update anyway)",
                     details: new JsonObject { ["code"] = "breaks-dependents", ["plan"] = PlanJson(plan) });
             var installed = new List<ServerPluginInstalledItem>();
             await RunStepsAsync(steps, actor, installed, cancellationToken);
@@ -827,22 +827,22 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         });
 
     /// <summary><c>DELETE /installed/{name}</c>: uninstalls the package; it keeps running until a restart.</summary>
-    public Task<InstalledServerPlugin> RemovePluginAsync(string? name, DashboardMarketplaceActor actor) =>
+    public Task<InstalledServerPlugin> RemovePluginAsync(string? name, ConsoleMarketplaceActor actor) =>
         RemovePluginAsync(name, actor, new ServerPluginChangeOptions());
 
     /// <summary>
     /// <c>DELETE /installed/{name}</c>: uninstalls the package; it keeps running until a restart. Refused (409
     /// <c>has-dependents</c> with them) while installed or loaded plugins require it, unless <see cref="ServerPluginChangeOptions.Force"/>.
     /// </summary>
-    public Task<InstalledServerPlugin> RemovePluginAsync(string? name, DashboardMarketplaceActor actor, ServerPluginChangeOptions options) =>
+    public Task<InstalledServerPlugin> RemovePluginAsync(string? name, ConsoleMarketplaceActor actor, ServerPluginChangeOptions options) =>
         ExclusiveAsync(async () =>
         {
-            if (!CliServerPlugins.IsValidName(name)) throw new DashboardMarketplaceException(400, "invalid plugin name");
-            if (!_plugins.Enabled) throw new DashboardMarketplaceException(403, "server plugins disabled");
-            var current = RecordOf(name!) ?? throw new DashboardMarketplaceException(404, $"not installed: {name}");
+            if (!CliServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
+            if (!_plugins.Enabled) throw new ConsoleMarketplaceException(403, "server plugins disabled");
+            var current = RecordOf(name!) ?? throw new ConsoleMarketplaceException(404, $"not installed: {name}");
             var dependents = DependentsOf(current.Name);
             if (dependents.Count > 0 && !options.Force)
-                throw new DashboardMarketplaceException(409,
+                throw new ConsoleMarketplaceException(409,
                     $"has dependents: {string.Join(", ", dependents.Select(d => d.Name))} require {current.Name} (force to remove it anyway)",
                     details: new JsonObject { ["code"] = "has-dependents", ["dependents"] = System.Text.Json.JsonSerializer.SerializeToNode(dependents) });
             _plugins.Save(_plugins.Records().Where(r => r.Name != current.Name).ToList());
@@ -873,36 +873,36 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     /// <summary>The plugin, this platform's package and the version to install, after the policy, platform, setup and range checks.</summary>
     private async Task<(JsonObject Plugin, JsonObject Own, JsonObject Target)> PrepareAsync(string? name, string? version, CancellationToken cancellationToken)
     {
-        if (!CliServerPlugins.IsValidName(name)) throw new DashboardMarketplaceException(400, "invalid plugin name");
-        if (version != null && !NuGetPackage.IsVersion(version)) throw new DashboardMarketplaceException(400, "invalid version");
-        if (!_plugins.Enabled) throw new DashboardMarketplaceException(403, "server plugins disabled");
+        if (!CliServerPlugins.IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid plugin name");
+        if (version != null && !NuGetPackage.IsVersion(version)) throw new ConsoleMarketplaceException(400, "invalid version");
+        if (!_plugins.Enabled) throw new ConsoleMarketplaceException(403, "server plugins disabled");
         var plugin = await FetchPluginAsync(name, cancellationToken);
-        if (Str(plugin, "kind") != "server") throw new DashboardMarketplaceException(400, $"not a server plugin: {name}");
-        if (Install == "off") throw new DashboardMarketplaceException(403, "install disabled");
-        if (Install == "verified" && !IsTrue(plugin["publisher"]?["verified"])) throw new DashboardMarketplaceException(403, "publisher not verified");
-        var own = PlatformsOf(plugin).GetValueOrDefault(Platform) ?? throw new DashboardMarketplaceException(400, $"not available for {Platform}: {name}");
-        if (!CliServerPlugins.IsValidPackage(Str(own, "package"))) throw new DashboardMarketplaceException(502, "invalid marketplace record: package");
+        if (Str(plugin, "kind") != "server") throw new ConsoleMarketplaceException(400, $"not a server plugin: {name}");
+        if (Install == "off") throw new ConsoleMarketplaceException(403, "install disabled");
+        if (Install == "verified" && !IsTrue(plugin["publisher"]?["verified"])) throw new ConsoleMarketplaceException(403, "publisher not verified");
+        var own = PlatformsOf(plugin).GetValueOrDefault(Platform) ?? throw new ConsoleMarketplaceException(400, $"not available for {Platform}: {name}");
+        if (!CliServerPlugins.IsValidPackage(Str(own, "package"))) throw new ConsoleMarketplaceException(502, "invalid marketplace record: package");
         var listed = ListedVersions(plugin, own);
         var server = ServerVersion;
         JsonObject? target;
         if (version != null)
         {
             target = listed.FirstOrDefault(v => string.Equals(Str(v, "version"), version, StringComparison.OrdinalIgnoreCase))
-                ?? throw new DashboardMarketplaceException(404, $"version not found: {name}@{version}");
+                ?? throw new ConsoleMarketplaceException(404, $"version not found: {name}@{version}");
         }
         else
         {
             target = listed.FirstOrDefault(v => server == null || SatisfiesServerRange(server, RangeOf(v, own))) ?? listed.FirstOrDefault()
-                ?? throw new DashboardMarketplaceException(404, $"no installable version: {name}");
+                ?? throw new ConsoleMarketplaceException(404, $"no installable version: {name}");
         }
         var auto = AutoInstallOf(plugin, own, target);
-        if (!auto.AutoInstall) throw new DashboardMarketplaceException(400, $"needs setup in code{(auto.Reason != null ? $": {auto.Reason}" : string.Empty)}");
+        if (!auto.AutoInstall) throw new ConsoleMarketplaceException(400, $"needs setup in code{(auto.Reason != null ? $": {auto.Reason}" : string.Empty)}");
         var range = RangeOf(target, own);
         if (server != null && !SatisfiesServerRange(server, range))
-            throw new DashboardMarketplaceException(400, $"incompatible: {Str(own, "package")}@{Str(target, "version")} needs server {range} (this server has {server})");
+            throw new ConsoleMarketplaceException(400, $"incompatible: {Str(own, "package")}@{Str(target, "version")} needs server {range} (this server has {server})");
         var package = Str(own, "package")!;
         if (AddedInCode(package) is { } code && !IsBuiltIn(name, package, code))
-            throw new DashboardMarketplaceException(409, $"already added in code: {package}{(code.Version != null ? $"@{code.Version}" : "")}");
+            throw new ConsoleMarketplaceException(409, $"already added in code: {package}{(code.Version != null ? $"@{code.Version}" : "")}");
         return (plugin, own, target);
     }
 
@@ -942,21 +942,21 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException)
         {
-            throw new DashboardMarketplaceException(502, $"download failed: {id} {version}");
+            throw new ConsoleMarketplaceException(502, $"download failed: {id} {version}");
         }
         using (response)
         {
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
-                throw new DashboardMarketplaceException(404, $"not on the NuGet feed: {id}@{version}");
-            if (!response.IsSuccessStatusCode) throw new DashboardMarketplaceException(502, $"download failed: {id} {version} ({(int)response.StatusCode})");
-            if (response.Content.Headers.ContentLength > MaxPackageBytes) throw new DashboardMarketplaceException(502, $"package too large: {id}");
+                throw new ConsoleMarketplaceException(404, $"not on the NuGet feed: {id}@{version}");
+            if (!response.IsSuccessStatusCode) throw new ConsoleMarketplaceException(502, $"download failed: {id} {version} ({(int)response.StatusCode})");
+            if (response.Content.Headers.ContentLength > MaxPackageBytes) throw new ConsoleMarketplaceException(502, $"package too large: {id}");
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
             using var buffer = new MemoryStream();
             var chunk = new byte[81920];
             int read;
             while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
             {
-                if (buffer.Length + read > MaxPackageBytes) throw new DashboardMarketplaceException(502, $"package too large: {id}");
+                if (buffer.Length + read > MaxPackageBytes) throw new ConsoleMarketplaceException(502, $"package too large: {id}");
                 buffer.Write(chunk, 0, read);
             }
             return buffer.ToArray();
@@ -1003,7 +1003,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         string? name = null;
         for (var page = 1; page <= 5 && name == null; page++)
         {
-            if (await GetJsonAsync($"{Url}{DashboardMarketplace.MarketplaceApiPath}/plugins?{PlatformQuery()}&pageSize=100&page={page}", cancellationToken)
+            if (await GetJsonAsync($"{Url}{ConsoleMarketplace.MarketplaceApiPath}/plugins?{PlatformQuery()}&pageSize=100&page={page}", cancellationToken)
                 is not JsonObject body || body["items"] is not JsonArray items) break;
             name = items.OfType<JsonObject>()
                 .FirstOrDefault(i => string.Equals(Str(PlatformsOf(i).GetValueOrDefault(Platform), "package"), package, StringComparison.OrdinalIgnoreCase))
@@ -1033,14 +1033,14 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     /// Downloads the package, checks it against the marketplace's sha512 and itself, extracts its assemblies and those of
     /// the dependencies the server does not have, then moves them in place. Throws without changing anything when a check fails.
     /// </summary>
-    private async Task<CliServerPluginRecord> InstallPackageAsync(JsonObject plugin, JsonObject own, JsonObject target, DashboardMarketplaceActor actor,
+    private async Task<CliServerPluginRecord> InstallPackageAsync(JsonObject plugin, JsonObject own, JsonObject target, ConsoleMarketplaceActor actor,
         CancellationToken cancellationToken)
     {
         var package = Str(own, "package")!;
         var version = Str(target, "version")!;
         var integrity = Str(target, "integrity");
         if (integrity == null || !Sha512().IsMatch(integrity))
-            throw new DashboardMarketplaceException(502, "the marketplace record has no sha512 integrity");
+            throw new ConsoleMarketplaceException(502, "the marketplace record has no sha512 integrity");
         if (IsBuiltIn(Str(plugin, "name"), package, AddedInCode(package)))
         {
             // Part of the server: recorded with the server's copy's version, nothing downloaded or extracted
@@ -1048,7 +1048,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         }
         var bytes = await DownloadAsync(package, version, cancellationToken);
         if (!CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(Sha512Integrity(bytes)), System.Text.Encoding.ASCII.GetBytes(integrity)))
-            throw new DashboardMarketplaceException(502, $"integrity mismatch: {package}@{version}");
+            throw new ConsoleMarketplaceException(502, $"integrity mismatch: {package}@{version}");
 
         var finalDir = _plugins.VersionDir(package, version);
         var staging = $"{finalDir}.{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4))}.tmp";
@@ -1068,15 +1068,15 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                 }
                 catch (Exception ex) when (ex is InvalidDataException or System.Xml.XmlException)
                 {
-                    throw new DashboardMarketplaceException(502, $"invalid package: {package} ({ex.Message})");
+                    throw new ConsoleMarketplaceException(502, $"invalid package: {package} ({ex.Message})");
                 }
                 if (!string.Equals(nuspec.Id, package, StringComparison.OrdinalIgnoreCase) || NuGetPackage.CompareVersions(nuspec.Version, version) != 0)
-                    throw new DashboardMarketplaceException(502, $"the package is {nuspec.Id}@{nuspec.Version}, not {package}@{version}");
+                    throw new ConsoleMarketplaceException(502, $"the package is {nuspec.Id}@{nuspec.Version}, not {package}@{version}");
                 var folder = NuGetPackage.LibFolder(zip)
-                    ?? throw new DashboardMarketplaceException(400, $"{package}@{version} has no assemblies for .NET {NuGetPackage.RuntimeVersion}");
+                    ?? throw new ConsoleMarketplaceException(400, $"{package}@{version} has no assemblies for .NET {NuGetPackage.RuntimeVersion}");
                 var main = zip.GetEntry($"{folder}{package}.dll")
                     ?? zip.Entries.FirstOrDefault(e => e.FullName.Equals($"{folder}{package}.dll", StringComparison.OrdinalIgnoreCase))
-                    ?? throw new DashboardMarketplaceException(400, $"{package}@{version} has no {package}.dll in {folder}");
+                    ?? throw new ConsoleMarketplaceException(400, $"{package}@{version} has no {package}.dll in {folder}");
                 CliPluginAssemblyInfo info;
                 try
                 {
@@ -1087,17 +1087,17 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                 }
                 catch (BadImageFormatException)
                 {
-                    throw new DashboardMarketplaceException(502, $"invalid package: {package}.dll is not a .NET assembly");
+                    throw new ConsoleMarketplaceException(502, $"invalid package: {package}.dll is not a .NET assembly");
                 }
                 if (!info.AutoInstall)
-                    throw new DashboardMarketplaceException(400, $"needs setup in code{(info.AutoInstallReason != null ? $": {info.AutoInstallReason}" : string.Empty)}");
+                    throw new ConsoleMarketplaceException(400, $"needs setup in code{(info.AutoInstallReason != null ? $": {info.AutoInstallReason}" : string.Empty)}");
                 if (!info.HasEntry)
-                    throw new DashboardMarketplaceException(400, $"{package} declares no [assembly: CliPlugin(typeof(...))] entry");
+                    throw new ConsoleMarketplaceException(400, $"{package} declares no [assembly: CliPlugin(typeof(...))] entry");
                 foreach (var dependency in nuspec.Dependencies)
                 {
                     if (server != null && ServerCorePackages.Contains(dependency.Id, StringComparer.OrdinalIgnoreCase)
                         && !NuGetPackage.SatisfiesNuGetRange(server, dependency.Range))
-                        throw new DashboardMarketplaceException(400, $"incompatible: {package}@{version} needs server {dependency.Range} (this server has {server})");
+                        throw new ConsoleMarketplaceException(400, $"incompatible: {package}@{version} needs server {dependency.Range} (this server has {server})");
                     queue.Enqueue(dependency);
                 }
                 Extract(zip, folder, staging, package);
@@ -1115,12 +1115,12 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                 {
                     // The plugin gets the host's copy: refused when it is older than the plugin needs
                     if (HostBelowRange(dependency.Id, dependency.Range) is { } hostVersion)
-                        throw new DashboardMarketplaceException(400,
+                        throw new ConsoleMarketplaceException(400,
                             $"incompatible dependency: {package} needs {dependency.Id} {dependency.Range}, the server has {hostVersion}");
                     continue;
                 }
-                if (seen.Count > MaxPackages) throw new DashboardMarketplaceException(502, $"too many dependencies: {package}");
-                if (!CliServerPlugins.IsValidPackage(dependency.Id)) throw new DashboardMarketplaceException(502, $"invalid dependency: {dependency.Id}");
+                if (seen.Count > MaxPackages) throw new ConsoleMarketplaceException(502, $"too many dependencies: {package}");
+                if (!CliServerPlugins.IsValidPackage(dependency.Id)) throw new ConsoleMarketplaceException(502, $"invalid dependency: {dependency.Id}");
                 string resolved;
                 string? expected = null;
                 if (PinFor(pinned, dependency.Id, dependency.Range) is { } pin)
@@ -1145,17 +1145,17 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                 else if (Trusted(dependency.Id))
                 {
                     resolved = await ResolveAsync(dependency.Id, dependency.Range, cancellationToken)
-                        ?? throw new DashboardMarketplaceException(502, $"dependency not found: {dependency.Id} {dependency.Range}");
+                        ?? throw new ConsoleMarketplaceException(502, $"dependency not found: {dependency.Id} {dependency.Range}");
                 }
                 else
                 {
-                    throw new DashboardMarketplaceException(400,
+                    throw new ConsoleMarketplaceException(400,
                         $"untrusted dependency: {dependency.Id} (the marketplace gives no sha512 for it; a host can allow it with TrustedDependencies)");
                 }
                 var depBytes = await DownloadAsync(dependency.Id, resolved, cancellationToken);
                 if (expected != null && !CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(Sha512Integrity(depBytes)),
                         System.Text.Encoding.ASCII.GetBytes(expected)))
-                    throw new DashboardMarketplaceException(502, $"integrity mismatch: {dependency.Id}@{resolved}");
+                    throw new ConsoleMarketplaceException(502, $"integrity mismatch: {dependency.Id}@{resolved}");
                 using var zip = OpenPackage(depBytes, dependency.Id);
                 NuGetPackage.Nuspec nuspec;
                 try
@@ -1164,10 +1164,10 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                 }
                 catch (Exception ex) when (ex is InvalidDataException or System.Xml.XmlException)
                 {
-                    throw new DashboardMarketplaceException(502, $"invalid package: {dependency.Id} ({ex.Message})");
+                    throw new ConsoleMarketplaceException(502, $"invalid package: {dependency.Id} ({ex.Message})");
                 }
                 if (!string.Equals(nuspec.Id, dependency.Id, StringComparison.OrdinalIgnoreCase))
-                    throw new DashboardMarketplaceException(502, $"the package is {nuspec.Id}, not {dependency.Id}");
+                    throw new ConsoleMarketplaceException(502, $"the package is {nuspec.Id}, not {dependency.Id}");
                 foreach (var next in nuspec.Dependencies) queue.Enqueue(next);
                 Extract(zip, NuGetPackage.LibFolder(zip), staging, dependency.Id);
             }
@@ -1193,7 +1193,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
     }
 
     private CliServerPluginRecord NewRecord(JsonObject plugin, JsonObject target, string package, string version, string integrity, Dictionary<string, string> files,
-        DashboardMarketplaceActor actor)
+        ConsoleMarketplaceActor actor)
     {
         var title = new[] { Str(plugin, "title"), Str(plugin, "name") }.First(t => !string.IsNullOrWhiteSpace(t))!.Trim();
         var description = Str(plugin, "description");
@@ -1226,7 +1226,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         }
         catch (InvalidDataException)
         {
-            throw new DashboardMarketplaceException(502, $"invalid package: {id} is not a .nupkg");
+            throw new ConsoleMarketplaceException(502, $"invalid package: {id} is not a .nupkg");
         }
     }
 
@@ -1255,7 +1255,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             var fileName = relative.Split('/')[^1];
             if (assembly && CliPluginLoadContext.HostHas(Path.GetFileNameWithoutExtension(fileName))) continue;
             total += entry.Length;
-            if (total > 4 * MaxPackageBytes) throw new DashboardMarketplaceException(502, "package too large unpacked");
+            if (total > 4 * MaxPackageBytes) throw new ConsoleMarketplaceException(502, "package too large unpacked");
             if (File.Exists(path)) continue;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             try
@@ -1298,7 +1298,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         return pending;
     }
 
-    private async Task ChangedAsync(string action, CliServerPluginRecord record, DashboardMarketplaceActor actor, string? previousVersion)
+    private async Task ChangedAsync(string action, CliServerPluginRecord record, ConsoleMarketplaceActor actor, string? previousVersion)
     {
         var properties = new Dictionary<string, object?> { ["name"] = record.Name, ["package"] = record.Package, ["version"] = record.Version };
         if (previousVersion != null) properties["previousVersion"] = previousVersion;

@@ -18,14 +18,15 @@ using Qodalis.Cli.Security;
 namespace Qodalis.Cli.Plugin.Admin.Services;
 
 /// <summary>
-/// The admin plugin's dashboard plugins from the marketplace (<see cref="AdminConfig.Marketplace"/>): on by default.
+/// The admin plugin's marketplace (<see cref="AdminConfig.Marketplace"/>): Console plugins and server plugins; on by
+/// default.
 /// </summary>
-public sealed class DashboardMarketplaceOptions
+public class ConsoleMarketplaceOptions
 {
     /// <summary>The marketplace's default URL.</summary>
     public const string DefaultUrl = "https://plugins.qodalis.com";
 
-    /// <summary>False turns the marketplace off: no routes, no <c>admin dashboard</c> command, installed plugins not loaded.</summary>
+    /// <summary>False turns the marketplace off: no routes, no <c>admin console</c> command, installed plugins not loaded.</summary>
     public bool Enabled { get; set; } = true;
 
     /// <summary>The marketplace (default <c>https://plugins.qodalis.com</c>).</summary>
@@ -38,9 +39,10 @@ public sealed class DashboardMarketplaceOptions
     public string Install { get; set; } = "verified";
 
     /// <summary>
-    /// Where installed plugins are kept (default <c>&lt;data dir&gt;/dashboard-plugins</c>: the server's data directory,
-    /// <c>ConfigureServerPlugins(o =&gt; o.DataDir = ...)</c>, else <c>QCLI_DATA_DIR</c>, else <c>qcli-data</c> in the
-    /// working directory).
+    /// Where installed Console plugins are kept (default <c>&lt;data dir&gt;/console-plugins</c>: the server's data
+    /// directory, <c>ConfigureServerPlugins(o =&gt; o.DataDir = ...)</c>, else <c>QCLI_DATA_DIR</c>, else <c>qcli-data</c>
+    /// in the working directory; a <c>dashboard-plugins</c> folder left by an older version is moved there at start).
+    /// Used as given when set, even a folder named <c>dashboard-plugins</c>.
     /// </summary>
     public string? Dir { get; set; }
 
@@ -48,7 +50,7 @@ public sealed class DashboardMarketplaceOptions
     public HttpMessageHandler? HttpHandler { get; set; }
 
     /// <summary>The CDNs bundles are downloaded from, in order (default jsDelivr, then unpkg).</summary>
-    public IList<string> Cdns { get; set; } = [.. DashboardMarketplace.DefaultCdns];
+    public IList<string> Cdns { get; set; } = [.. ConsoleMarketplace.DefaultCdns];
 
     /// <summary>Timeout of each request (default 15 seconds).</summary>
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(15);
@@ -81,11 +83,17 @@ public sealed class DashboardMarketplaceOptions
     }
 }
 
+/// <summary>The old name of <see cref="ConsoleMarketplaceOptions"/> (it derives from it).</summary>
+[Obsolete("Use ConsoleMarketplaceOptions.")]
+public sealed class DashboardMarketplaceOptions : ConsoleMarketplaceOptions
+{
+}
+
 /// <summary>
 /// A refused or failed marketplace operation: the HTTP status and the <c>{ error }</c> text (<see cref="Errors"/>:
 /// per-key messages of settings).
 /// </summary>
-public sealed class DashboardMarketplaceException(int status, string message, IReadOnlyDictionary<string, string>? errors = null,
+public sealed class ConsoleMarketplaceException(int status, string message, IReadOnlyDictionary<string, string>? errors = null,
     System.Text.Json.Nodes.JsonObject? details = null) : Exception(message)
 {
     public int Status { get; } = status;
@@ -98,14 +106,14 @@ public sealed class DashboardMarketplaceException(int status, string message, IR
 }
 
 /// <summary>Who installs or removes a plugin (recorded as <c>installedBy</c> and in the audit log).</summary>
-public sealed record DashboardMarketplaceActor(string? UserId, string UserName)
+public sealed record ConsoleMarketplaceActor(string? UserId, string UserName)
 {
     /// <summary>Nobody signed in (a server without sign-in).</summary>
-    public static DashboardMarketplaceActor Anonymous { get; } = new(null, "anonymous");
+    public static ConsoleMarketplaceActor Anonymous { get; } = new(null, "anonymous");
 }
 
 /// <summary>One file of an installed plugin as <c>installed.json</c> keeps it.</summary>
-public sealed class InstalledDashboardPluginFile
+public sealed class InstalledConsolePluginFile
 {
     /// <summary>The stored file: <c>extension.js</c> or <c>extension.css</c>.</summary>
     [JsonPropertyName("file")] public required string File { get; init; }
@@ -120,12 +128,12 @@ public sealed class InstalledDashboardPluginFile
 }
 
 /// <summary>An installed plugin as <c>installed.json</c> keeps it.</summary>
-public sealed class InstalledDashboardPluginRecord
+public sealed class InstalledConsolePluginRecord
 {
     [JsonPropertyName("name")] public required string Name { get; init; }
     [JsonPropertyName("version")] public required string Version { get; init; }
 
-    /// <summary>The dashboard extension's id (its page: <c>/x/&lt;id&gt;</c>, its files: <c>/qcli/modules/&lt;id&gt;/</c>).</summary>
+    /// <summary>The Console extension's id (its page: <c>/x/&lt;id&gt;</c>, its files: <c>/qcli/modules/&lt;id&gt;/</c>).</summary>
     [JsonPropertyName("id")] public required string Id { get; init; }
 
     [JsonPropertyName("title")] public required string Title { get; init; }
@@ -134,7 +142,7 @@ public sealed class InstalledDashboardPluginRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Icon { get; init; }
 
-    [JsonPropertyName("files")] public required IReadOnlyList<InstalledDashboardPluginFile> Files { get; init; }
+    [JsonPropertyName("files")] public required IReadOnlyList<InstalledConsolePluginFile> Files { get; init; }
 
     /// <summary>ISO 8601 UTC.</summary>
     [JsonPropertyName("installedAt")] public required string InstalledAt { get; init; }
@@ -147,11 +155,11 @@ public sealed class InstalledDashboardPluginRecord
     /// </summary>
     [JsonPropertyName("config")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public DashboardPluginConfig? Config { get; set; }
+    public ConsolePluginConfig? Config { get; set; }
 }
 
 /// <summary>An installed plugin as <c>GET /installed</c> lists it.</summary>
-public sealed class InstalledDashboardPlugin
+public sealed class InstalledConsolePlugin
 {
     [JsonPropertyName("name")] public required string Name { get; init; }
     [JsonPropertyName("version")] public required string Version { get; init; }
@@ -165,7 +173,7 @@ public sealed class InstalledDashboardPlugin
     [JsonPropertyName("installedAt")] public required string InstalledAt { get; init; }
     [JsonPropertyName("installedBy")] public required string InstalledBy { get; init; }
 
-    /// <summary>The plugin has settings: the section <c>dashboard-plugins.&lt;id&gt;</c> of the config providers.</summary>
+    /// <summary>The plugin has settings: the section <c>console-plugins.&lt;id&gt;</c> of the config providers.</summary>
     [JsonPropertyName("hasConfig")] public bool HasConfig { get; init; }
 
     /// <summary>Whether the marketplace has a newer installable version; absent when it was not asked or unreachable.</summary>
@@ -178,7 +186,7 @@ public sealed class InstalledDashboardPlugin
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Warnings { get; init; }
 
-    internal static InstalledDashboardPlugin Of(InstalledDashboardPluginRecord r, bool? updateAvailable = null, IReadOnlyList<string>? warnings = null) => new()
+    internal static InstalledConsolePlugin Of(InstalledConsolePluginRecord r, bool? updateAvailable = null, IReadOnlyList<string>? warnings = null) => new()
     {
         Name = r.Name,
         Version = r.Version,
@@ -197,10 +205,10 @@ public sealed class InstalledDashboardPlugin
 /// The result of an update: the plugin, whether it changed, the version before, and the stored settings the new version
 /// no longer has or whose value it no longer accepts (deleted).
 /// </summary>
-public sealed record DashboardPluginUpdate(InstalledDashboardPlugin Plugin, bool Changed, string PreviousVersion, IReadOnlyList<string> ConfigDropped);
+public sealed record ConsolePluginUpdate(InstalledConsolePlugin Plugin, bool Changed, string PreviousVersion, IReadOnlyList<string> ConfigDropped);
 
-/// <summary>A setting of an installed plugin with its value (<c>admin dashboard info</c>).</summary>
-public sealed class DashboardPluginSetting
+/// <summary>A setting of an installed plugin with its value (<c>admin console info</c>).</summary>
+public sealed class ConsolePluginSetting
 {
     [JsonPropertyName("key")] public required string Key { get; init; }
 
@@ -230,49 +238,59 @@ public sealed class DashboardPluginSetting
     [JsonPropertyName("isDefault")] public bool IsDefault { get; init; }
 }
 
-/// <summary>An installed plugin with its files and its settings' values (<c>admin dashboard info</c>).</summary>
-public sealed class DashboardPluginInfo
+/// <summary>An installed plugin with its files and its settings' values (<c>admin console info</c>).</summary>
+public sealed class ConsolePluginInfo
 {
-    [JsonPropertyName("plugin")] public required InstalledDashboardPlugin Plugin { get; init; }
-    [JsonPropertyName("files")] public required IReadOnlyList<InstalledDashboardPluginFile> Files { get; init; }
+    [JsonPropertyName("plugin")] public required InstalledConsolePlugin Plugin { get; init; }
+    [JsonPropertyName("files")] public required IReadOnlyList<InstalledConsolePluginFile> Files { get; init; }
 
     /// <summary>The section's version; null without settings.</summary>
     [JsonPropertyName("configVersion")]
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public string? ConfigVersion { get; init; }
 
-    [JsonPropertyName("settings")] public required IReadOnlyList<DashboardPluginSetting> Settings { get; init; }
+    [JsonPropertyName("settings")] public required IReadOnlyList<ConsolePluginSetting> Settings { get; init; }
 }
 
 /// <summary>
-/// Dashboard plugins from the marketplace: browses its <c>kind=dashboard</c> catalog, installs, updates and removes
+/// Console plugins from the marketplace: browses its Console plugins (<c>kind=dashboard</c>, the wire value every
+/// marketplace understands; records of kind <c>console</c> count too), installs, updates and removes
 /// plugins (bundles from jsDelivr then unpkg, checked against the marketplace's sha384 before anything is stored),
 /// keeps them in <c>&lt;dir&gt;/&lt;name&gt;/&lt;version&gt;/</c> with <c>&lt;dir&gt;/installed.json</c> (written
-/// atomically), registers each as a dashboard extension and serves its files at <c>/qcli/modules/&lt;id&gt;/</c>.
+/// atomically), registers each as a Console extension and serves its files at <c>/qcli/modules/&lt;id&gt;/</c>.
 /// Changes run one at a time.
 /// </summary>
-public sealed partial class DashboardMarketplace : IDisposable
+public sealed partial class ConsoleMarketplace : IDisposable
 {
-    /// <summary>The dashboard extension API this server's dashboard implements; versions needing a newer one are refused.</summary>
-    public const int DashboardApiVersion = 1;
+    /// <summary>The Console extension API this server's Console implements; versions needing a newer one are refused.</summary>
+    public const int ConsoleApiVersion = 1;
 
     /// <summary>The public API of the marketplace, below its URL.</summary>
     public const string MarketplaceApiPath = "/api/v1/qcli/marketplace";
 
-    /// <summary>Published when a plugin is installed, updated or removed (audience <c>admin:access</c>).</summary>
-    public const string ExtensionsChangedEvent = "dashboard:extensions-changed";
+    /// <summary>
+    /// Published when a plugin is installed, updated or removed (audience <c>admin:access</c>), followed at once by
+    /// <see cref="LegacyExtensionsChangedEvent"/> with the same payload (Consoles of the old version listen to that one).
+    /// </summary>
+    public const string ExtensionsChangedEvent = "console:extensions-changed";
 
-    /// <summary>The most bytes one file of a dashboard plugin may have.</summary>
+    /// <summary>The old name of <see cref="ExtensionsChangedEvent"/>, still published right after it.</summary>
+    public const string LegacyExtensionsChangedEvent = "dashboard:extensions-changed";
+
+    /// <summary>The most bytes one file of a Console plugin may have.</summary>
     public const long MaxFileBytes = 5 * 1024 * 1024;
 
     /// <summary>Where the plugins' files are served.</summary>
     public const string ModulesPrefix = "/qcli/modules";
 
     /// <summary>Below the content root.</summary>
-    public static readonly string DefaultDir = System.IO.Path.Combine("qcli-data", "dashboard-plugins");
+    public static readonly string DefaultDir = System.IO.Path.Combine("qcli-data", "console-plugins");
 
-    /// <summary>The folder of the dashboard plugins in the server's data directory.</summary>
-    public const string DashboardPluginsDirName = "dashboard-plugins";
+    /// <summary>The folder of the Console plugins in the server's data directory.</summary>
+    public const string ConsolePluginsDirName = "console-plugins";
+
+    /// <summary>Its old name: a folder of that name left by an older version is moved to <see cref="ConsolePluginsDirName"/> at start.</summary>
+    public const string LegacyConsolePluginsDirName = "dashboard-plugins";
 
     /// <summary>jsDelivr, then unpkg.</summary>
     public static readonly IReadOnlyList<string> DefaultCdns = ["https://cdn.jsdelivr.net/npm", "https://unpkg.com"];
@@ -285,7 +303,7 @@ public sealed partial class DashboardMarketplace : IDisposable
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private readonly CliDashboardExtensions _extensions;
+    private readonly CliConsoleExtensions _extensions;
     private readonly Func<IReadOnlyList<CliInstalledPlugin>> _serverPlugins;
     private readonly Func<IAuditStore?> _audit;
     private readonly Func<ICliEventBus?> _bus;
@@ -296,12 +314,12 @@ public sealed partial class DashboardMarketplace : IDisposable
     private readonly SemaphoreSlim _changes = new(1, 1);
     private readonly object _lock = new();
     // Installed plugins by page id, in installation order
-    private readonly List<InstalledDashboardPluginRecord> _plugins = [];
+    private readonly List<InstalledConsolePluginRecord> _plugins = [];
 
-    public DashboardMarketplace(
-        DashboardMarketplaceOptions options,
+    public ConsoleMarketplace(
+        ConsoleMarketplaceOptions options,
         string contentRoot,
-        CliDashboardExtensions extensions,
+        CliConsoleExtensions extensions,
         Func<IReadOnlyList<CliInstalledPlugin>> serverPlugins,
         Func<IAuditStore?>? audit = null,
         Func<ICliEventBus?>? bus = null,
@@ -311,17 +329,17 @@ public sealed partial class DashboardMarketplace : IDisposable
     {
         options.Validate();
         Enabled = options.Enabled;
-        Url = (options.Url ?? DashboardMarketplaceOptions.DefaultUrl).Trim().TrimEnd('/');
+        Url = (options.Url ?? ConsoleMarketplaceOptions.DefaultUrl).Trim().TrimEnd('/');
         Install = options.Install;
-        // The server's data directory unless the host names the folder
+        _logger = logger ?? NullLogger.Instance;
+        // The server's data directory unless the host names the folder (used as given); the old folder name is moved
         Dir = System.IO.Path.GetFullPath(options.Dir
-            ?? (dataDir != null ? System.IO.Path.Combine(dataDir, DashboardPluginsDirName) : System.IO.Path.Combine(contentRoot, DefaultDir)));
+            ?? ResolvePluginsDir(dataDir ?? System.IO.Path.Combine(contentRoot, "qcli-data"), _logger));
         FolderHint = options.Dir != null ? PluginsFolder.MarketplaceDirHint : PluginsFolder.DataDirHint;
         _extensions = extensions;
         _serverPlugins = serverPlugins;
         _audit = audit ?? (() => null);
         _bus = bus ?? (() => null);
-        _logger = logger ?? NullLogger.Instance;
         _time = time ?? TimeProvider.System;
         _cdns = (options.Cdns ?? [.. DefaultCdns]).Select(c => c.TrimEnd('/')).ToArray();
         _http = new HttpClient(options.HttpHandler ?? new SocketsHttpHandler(), disposeHandler: options.HttpHandler == null)
@@ -330,14 +348,40 @@ public sealed partial class DashboardMarketplace : IDisposable
         };
     }
 
+    /// <summary>
+    /// The Console plugins folder in <paramref name="dataDir"/>: <c>console-plugins</c>. When only the old
+    /// <c>dashboard-plugins</c> exists (a data directory of an older version) it is renamed to the new name (one log
+    /// line); when both exist the new one is used and the old one left alone; nothing is created. A rename that fails
+    /// is logged as a warning and the old folder is used where it is, so the installed plugins stay loaded.
+    /// </summary>
+    public static string ResolvePluginsDir(string dataDir, ILogger? logger = null)
+    {
+        logger ??= NullLogger.Instance;
+        var current = System.IO.Path.GetFullPath(System.IO.Path.Combine(dataDir, ConsolePluginsDirName));
+        var legacy = System.IO.Path.GetFullPath(System.IO.Path.Combine(dataDir, LegacyConsolePluginsDirName));
+        if (Directory.Exists(current) || !Directory.Exists(legacy)) return current;
+        try
+        {
+            Directory.Move(legacy, current);
+            logger.LogInformation("[qcli-admin] moved the Console plugins folder {Old} to {New}", legacy, current);
+            return current;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning("[qcli-admin] could not move the Console plugins folder {Old} to {New}, using it where it is: {Error}",
+                legacy, current, ex.Message);
+            return legacy;
+        }
+    }
+
     /// <summary>False when the host turned the marketplace off.</summary>
     public bool Enabled { get; }
 
     /// <summary>
-    /// The <c>dashboard-plugins</c> config provider: a section per installed plugin with settings (registered by the
-    /// admin plugin when the marketplace is on).
+    /// The <c>console-plugins</c> config provider (also found under its old id <c>dashboard-plugins</c>): a section per
+    /// installed plugin with settings (registered by the admin plugin when the marketplace is on).
     /// </summary>
-    public DashboardPluginsConfigProvider Config { get; } = new();
+    public ConsolePluginsConfigProvider Config { get; } = new();
 
     public string Url { get; }
 
@@ -350,12 +394,16 @@ public sealed partial class DashboardMarketplace : IDisposable
     /// <summary>What to do when <see cref="Dir"/> cannot be written (named in the 500 and the startup WARNING).</summary>
     public string FolderHint { get; }
 
-    /// <summary><c>GET /</c>: the marketplace, the install policy and the dashboard API this server runs.</summary>
+    /// <summary>
+    /// <c>GET /</c>: the marketplace, the install policy and the Console API this server runs (<c>consoleApi</c>, and
+    /// <c>dashboardApi</c> with the same value for Consoles of the old version).
+    /// </summary>
     public JsonObject Info() => new()
     {
         ["marketplaceUrl"] = Url,
         ["install"] = Install,
-        ["dashboardApi"] = DashboardApiVersion,
+        ["consoleApi"] = ConsoleApiVersion,
+        ["dashboardApi"] = ConsoleApiVersion,
     };
 
     /// <summary>True when <paramref name="id"/> is the page of an installed marketplace plugin.</summary>
@@ -375,8 +423,32 @@ public sealed partial class DashboardMarketplace : IDisposable
     [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,39}\z")]
     private static partial Regex ExtensionId();
 
-    [GeneratedRegex(@"^@qodalis/cli-dashboard-module-([a-z0-9][a-z0-9-]{0,39})\z")]
+    [GeneratedRegex(@"^@qodalis/(?:console-module-|cli-dashboard-module-)([a-z0-9][a-z0-9-]{0,39})\z")]
     private static partial Regex OfficialModule();
+
+    /// <summary>The npm prefix of the official Console modules: <c>@qodalis/console-module-</c>.</summary>
+    public const string ModulePackagePrefix = "@qodalis/console-module-";
+
+    /// <summary>Their old prefix, <c>@qodalis/cli-dashboard-module-</c>: recognised everywhere the new one is.</summary>
+    public const string LegacyModulePackagePrefix = "@qodalis/cli-dashboard-module-";
+
+    /// <summary>
+    /// The id of an official Console module from its package name, under either name
+    /// (<c>@qodalis/console-module-jobs</c>, <c>@qodalis/cli-dashboard-module-jobs</c> -&gt; <c>jobs</c>); null otherwise.
+    /// </summary>
+    public static string? OfficialModuleId(string? name)
+    {
+        if (name == null) return null;
+        var match = OfficialModule().Match(name);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    /// <summary>The package names of an official module, the new one first: <c>[@qodalis/console-module-&lt;id&gt;, @qodalis/cli-dashboard-module-&lt;id&gt;]</c>.</summary>
+    public static IReadOnlyList<string> ModulePackageNames(string id) => [ModulePackagePrefix + id, LegacyModulePackagePrefix + id];
+
+    /// <summary>True for the same plugin: equal names, or the same official module under its two names.</summary>
+    public static bool SamePlugin(string? a, string? b) =>
+        a != null && b != null && (a == b || (OfficialModuleId(a) is { } id && id == OfficialModuleId(b)));
 
     [GeneratedRegex(@"^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\z")]
     private static partial Regex FilePath();
@@ -397,14 +469,16 @@ public sealed partial class DashboardMarketplace : IDisposable
     /// </summary>
     public static string DirName(string? name)
     {
-        if (!IsValidName(name)) throw new DashboardMarketplaceException(400, "invalid package name");
+        if (!IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid package name");
         return name!.Replace('/', '+');
     }
 
     /// <summary>
-    /// The dashboard extension id of a package: <c>@qodalis/cli-dashboard-module-&lt;id&gt;</c> -&gt; <c>&lt;id&gt;</c>,
-    /// else the extension's own id, else the package's own name (scope dropped, <c>cli-dashboard-</c> and
-    /// <c>module-</c>/<c>plugin-</c> prefixes dropped, other characters as <c>-</c>, at most 40). Null when nothing fits.
+    /// The Console extension id of a package: an official module (<c>@qodalis/console-module-&lt;id&gt;</c> or
+    /// <c>@qodalis/cli-dashboard-module-&lt;id&gt;</c>) -&gt; <c>&lt;id&gt;</c>, else the extension's own id, else the
+    /// package's own name (scope dropped, the <c>console-module-</c> / <c>console-plugin-</c> prefix, then
+    /// <c>cli-dashboard-</c> with <c>module-</c>/<c>plugin-</c>, dropped, other characters as <c>-</c>, at most 40). Null
+    /// when nothing fits.
     /// </summary>
     public static string? PluginId(string name, string? extensionId = null)
     {
@@ -412,6 +486,7 @@ public sealed partial class DashboardMarketplace : IDisposable
         if (official.Success) return official.Groups[1].Value;
         if (extensionId != null && ExtensionId().IsMatch(extensionId)) return extensionId;
         var tail = name.Split('/')[^1];
+        tail = Regex.Replace(tail, "^console-(?:module|plugin)-", "");
         tail = Regex.Replace(tail, "^cli-dashboard-(?:module-|plugin-)?", "");
         tail = Regex.Replace(tail, "[^a-z0-9-]+", "-").TrimStart('-');
         if (tail.Length > 40) tail = tail[..40];
@@ -486,12 +561,19 @@ public sealed partial class DashboardMarketplace : IDisposable
     private static double? Num(JsonNode? node) =>
         node is JsonValue v && v.GetValueKind() == JsonValueKind.Number ? v.GetValue<double>() : null;
 
-    private static int ApiOf(JsonNode? value) =>
-        Num(value) is { } n && n > 0 && n == Math.Floor(n) && n <= int.MaxValue ? (int)n : 1;
+    private static int? PositiveInt(JsonNode? value) =>
+        Num(value) is { } n && n > 0 && n == Math.Floor(n) && n <= int.MaxValue ? (int)n : null;
+
+    /// <summary>The Console API a record needs: <c>consoleApi</c>, else its old name <c>dashboardApi</c>, else 1 (positive integers only).</summary>
+    private static int ApiOf(JsonNode? record) =>
+        PositiveInt(record?["consoleApi"]) ?? PositiveInt(record?["dashboardApi"]) ?? 1;
+
+    /// <summary>A Console plugin's kind: <c>dashboard</c> (the wire value) or <c>console</c>.</summary>
+    public static bool IsConsoleKind(string? kind) => kind is "dashboard" or "console";
 
     private static bool IsTrue(JsonNode? node) => node is JsonValue v && v.GetValueKind() == JsonValueKind.True;
 
-    private static bool IsDashboardVersion(JsonObject v, JsonObject plugin) => (Str(v, "kind") ?? Str(plugin, "kind")) == "dashboard";
+    private static bool IsConsoleVersion(JsonObject v, JsonObject plugin) => IsConsoleKind(Str(v, "kind") ?? Str(plugin, "kind"));
 
     private static IEnumerable<JsonObject> Versions(JsonObject plugin) =>
         plugin["versions"] is JsonArray versions ? versions.OfType<JsonObject>() : [];
@@ -501,19 +583,19 @@ public sealed partial class DashboardMarketplace : IDisposable
 
     /// <summary>The newest listed version, whatever API it needs.</summary>
     private static JsonObject? LatestListed(JsonObject plugin) =>
-        Newest(Versions(plugin).Where(v => IsValidVersion(Str(v, "version")) && Str(v, "status") == "listed" && IsDashboardVersion(v, plugin)));
+        Newest(Versions(plugin).Where(v => IsValidVersion(Str(v, "version")) && Str(v, "status") == "listed" && IsConsoleVersion(v, plugin)));
 
-    /// <summary>The newest listed version this dashboard can run.</summary>
+    /// <summary>The newest listed version this Console can run.</summary>
     private static JsonObject? LatestFitting(JsonObject plugin) =>
-        Newest(Versions(plugin).Where(v => IsValidVersion(Str(v, "version")) && Str(v, "status") == "listed" && IsDashboardVersion(v, plugin)
-            && ApiOf(v["dashboardApi"]) <= DashboardApiVersion));
+        Newest(Versions(plugin).Where(v => IsValidVersion(Str(v, "version")) && Str(v, "status") == "listed" && IsConsoleVersion(v, plugin)
+            && ApiOf(v) <= ConsoleApiVersion));
 
     private sealed record PlannedFile(string File, string Path, string Integrity, long? Size);
 
     /// <summary>The files to store: exactly one <c>.js</c> (as <c>extension.js</c>) and at most one <c>.css</c> (as <c>extension.css</c>).</summary>
     private static List<PlannedFile> PlannedFiles(JsonNode? files)
     {
-        static DashboardMarketplaceException Invalid() => new(502, "invalid marketplace record: files");
+        static ConsoleMarketplaceException Invalid() => new(502, "invalid marketplace record: files");
         if (files is not JsonArray list || list.Count == 0 || list.Count > 2) throw Invalid();
         var planned = new List<PlannedFile>();
         foreach (var node in list)
@@ -529,7 +611,7 @@ public sealed partial class DashboardMarketplace : IDisposable
             if (f.ContainsKey("size"))
             {
                 if (Num(f["size"]) is not { } n || n < 0) throw Invalid();
-                if (n > MaxFileBytes) throw new DashboardMarketplaceException(502, $"file too large: {path}");
+                if (n > MaxFileBytes) throw new ConsoleMarketplaceException(502, $"file too large: {path}");
                 size = (long)n;
             }
             planned.Add(new PlannedFile(file, path, integrity, size));
@@ -540,18 +622,21 @@ public sealed partial class DashboardMarketplace : IDisposable
 
     // ---------------------------------------------------------------- browsing
 
-    /// <summary><c>GET /plugins</c>: the marketplace's dashboard plugins, annotated. Throws 502 when it is unreachable.</summary>
+    /// <summary>
+    /// <c>GET /plugins</c>: the marketplace's Console plugins, annotated. Asks with <c>kind=dashboard&amp;dashboardApi=&lt;n&gt;</c>,
+    /// the query every marketplace understands. Throws 502 when it is unreachable.
+    /// </summary>
     public async Task<JsonObject> SearchAsync(string? query = null, int? page = null, int? pageSize = null, CancellationToken cancellationToken = default)
     {
-        var qs = new List<string> { KindQuery, $"dashboardApi={DashboardApiVersion}" };
+        var qs = new List<string> { KindQuery, $"dashboardApi={ConsoleApiVersion}" };
         var q = query?.Trim();
         if (!string.IsNullOrEmpty(q)) qs.Add($"query={Uri.EscapeDataString(q.Length > 200 ? q[..200] : q)}");
         if (page != null) qs.Add($"page={page}");
         if (pageSize != null) qs.Add($"pageSize={pageSize}");
         var body = await GetJsonAsync($"/plugins?{string.Join('&', qs)}", cancellationToken) as JsonObject;
-        if (body?["items"] is not JsonArray all) throw new DashboardMarketplaceException(502, "marketplace unreachable");
-        // Only dashboard plugins, whatever an older marketplace sends
-        var items = all.OfType<JsonObject>().Where(i => IsValidName(Str(i, "name")) && Str(i, "kind") == "dashboard").ToList();
+        if (body?["items"] is not JsonArray all) throw new ConsoleMarketplaceException(502, "marketplace unreachable");
+        // Only Console plugins (kind dashboard, or console), whatever an older marketplace sends
+        var items = all.OfType<JsonObject>().Where(i => IsValidName(Str(i, "name")) && IsConsoleKind(Str(i, "kind"))).ToList();
         // A marketplace that ignored the kind filter counted its other plugins too: its total only holds when it sent nothing else
         var filtered = items.Count == all.Count;
         var annotated = new JsonArray();
@@ -606,20 +691,22 @@ public sealed partial class DashboardMarketplace : IDisposable
         {
             var fitting = LatestFitting(item);
             latest = Str(fitting, "version");
-            api = fitting != null ? ApiOf(fitting["dashboardApi"]) : ApiOf(LatestListed(item)?["dashboardApi"]);
+            api = fitting != null ? ApiOf(fitting) : ApiOf(LatestListed(item));
         }
         else
         {
             latest = Str(item, "version") ?? Str(item, "latest");
-            api = ApiOf(item["dashboardApi"]);
+            api = ApiOf(item);
         }
+        // An official module installed under its old package name: the entry under the new name is its update
+        var renamed = record != null && record.Name != Str(item, "name");
         var blocked = BlockedReason(item, api);
         var serverPackage = DotnetServerPackage(item["serverPackages"]);
         target["installed"] = record != null
             ? new JsonObject { ["version"] = record.Version, ["source"] = "marketplace" }
             : code != null ? new JsonObject { ["version"] = code.Version, ["source"] = "code" } : null;
         target["updateAvailable"] = (record != null || code != null) && IsValidVersion(installedVersion) && IsValidVersion(latest)
-            && CompareVersions(latest!, installedVersion!) > 0;
+            && (renamed ? CompareVersions(latest!, installedVersion!) >= 0 : CompareVersions(latest!, installedVersion!) > 0);
         target["allowed"] = blocked == null;
         if (blocked != null) target["blockedReason"] = blocked;
         else target.Remove("blockedReason");
@@ -632,30 +719,32 @@ public sealed partial class DashboardMarketplace : IDisposable
             };
     }
 
-    /// <summary>Why the trust policy or the API refuses a plugin: <c>install disabled</c>, <c>unverified publisher</c>, <c>needs dashboard API &lt;n&gt;</c>.</summary>
+    /// <summary>Why the trust policy or the API refuses a plugin: <c>install disabled</c>, <c>unverified publisher</c>, <c>needs Console API &lt;n&gt;</c>.</summary>
     private string? BlockedReason(JsonObject item, int api)
     {
         if (Install == "off") return "install disabled";
         if (Install == "verified" && !IsTrue(item["publisher"]?["verified"])) return "unverified publisher";
-        if (api > DashboardApiVersion) return $"needs dashboard API {api}";
+        if (api > ConsoleApiVersion) return $"needs Console API {api}";
         return null;
     }
 
     private string? VersionBlockedReason(JsonObject plugin, JsonObject v)
     {
-        var reason = BlockedReason(plugin, ApiOf(v["dashboardApi"]));
+        var reason = BlockedReason(plugin, ApiOf(v));
         if (reason != null) return reason;
-        if (!IsDashboardVersion(v, plugin)) return "not a dashboard plugin";
+        if (!IsConsoleVersion(v, plugin)) return "not a Console plugin";
         if (Str(v, "status") != "listed") return $"version {Str(v, "status") ?? "not listed"}";
         return null;
     }
 
-    /// <summary>GETs a path of the marketplace's public API: its JSON, null for a 404, 502 <c>marketplace unreachable</c> otherwise.</summary>
     /// <summary>
     /// The kind every marketplace call names: the marketplace answers <c>/plugins/{name}</c> and its versions only for
-    /// the kind asked for (default <c>web</c>), 404 for a dashboard plugin without it.
+    /// the kind asked for (default <c>web</c>), 404 for a Console plugin without it. <c>dashboard</c> is the wire value
+    /// every marketplace understands (newer ones also accept <c>console</c>).
     /// </summary>
     internal const string KindQuery = "kind=dashboard";
+
+    /// <summary>GETs a path of the marketplace's public API: its JSON, null for a 404, 502 <c>marketplace unreachable</c> otherwise.</summary>
 
     private async Task<JsonNode?> GetJsonAsync(string path, CancellationToken cancellationToken, Action<JsonNode?>? notFound = null)
     {
@@ -680,28 +769,34 @@ public sealed partial class DashboardMarketplace : IDisposable
                 }
                 return null;
             }
-            if (!response.IsSuccessStatusCode) throw new DashboardMarketplaceException(502, "marketplace unreachable");
+            if (!response.IsSuccessStatusCode) throw new ConsoleMarketplaceException(502, "marketplace unreachable");
             return JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         }
-        catch (Exception ex) when (ex is not DashboardMarketplaceException && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is not ConsoleMarketplaceException && !cancellationToken.IsCancellationRequested)
         {
-            throw new DashboardMarketplaceException(502, "marketplace unreachable");
+            throw new ConsoleMarketplaceException(502, "marketplace unreachable");
         }
     }
 
-    /// <summary>A plugin's details with its versions. Throws 400 for an invalid name, 404 when the marketplace does not list it.</summary>
+    /// <summary>
+    /// A plugin's details with its versions. Throws 400 for an invalid name, 404 when the marketplace does not list it.
+    /// An answer under another name is accepted when it lists the asked name in its <c>aliases</c> and both are the same
+    /// official module (the old package name of a module answers its entry under the new name).
+    /// </summary>
     private async Task<JsonObject> FetchPluginAsync(string? name, CancellationToken cancellationToken)
     {
-        if (!IsValidName(name)) throw new DashboardMarketplaceException(400, "invalid package name");
+        if (!IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid package name");
         // A listed plugin of another kind: the marketplace's 404 names its kind
         string? otherKind = null;
         if (await GetJsonAsync($"/plugins/{Uri.EscapeDataString(name!)}?{KindQuery}", cancellationToken,
                 body => otherKind = body is JsonObject o ? Str(o, "kind") : null) is not JsonObject plugin)
         {
-            if (otherKind != null && otherKind != "dashboard") throw new DashboardMarketplaceException(400, $"not a dashboard plugin: {name}");
-            throw new DashboardMarketplaceException(404, $"plugin not found: {name}");
+            if (otherKind != null && !IsConsoleKind(otherKind)) throw new ConsoleMarketplaceException(400, $"not a Console plugin: {name}");
+            throw new ConsoleMarketplaceException(404, $"plugin not found: {name}");
         }
-        if (Str(plugin, "name") != name) throw new DashboardMarketplaceException(502, "marketplace unreachable");
+        var aliased = plugin["aliases"] is JsonArray aliases && aliases.Any(a => a is JsonValue v && v.GetValueKind() == JsonValueKind.String && v.GetValue<string>() == name)
+            && SamePlugin(Str(plugin, "name"), name);
+        if (Str(plugin, "name") != name && !aliased) throw new ConsoleMarketplaceException(502, "marketplace unreachable");
         if (plugin["versions"] is not JsonArray) plugin["versions"] = new JsonArray();
         return plugin;
     }
@@ -709,50 +804,56 @@ public sealed partial class DashboardMarketplace : IDisposable
     // ---------------------------------------------------------------- installed
 
     /// <summary>The installed plugins, in installation order.</summary>
-    public IReadOnlyList<InstalledDashboardPluginRecord> Records()
+    public IReadOnlyList<InstalledConsolePluginRecord> Records()
     {
         lock (_lock) return _plugins.ToArray();
     }
 
     /// <summary>
     /// The page the host adds in code for the package <paramref name="name"/>: one whose <c>package</c> is it, else (a
-    /// page without one) the page of an official module's id (<c>@qodalis/cli-dashboard-module-&lt;id&gt;</c>).
-    /// Marketplace installs are not code.
+    /// page without one) the page of an official module's id (<c>@qodalis/console-module-&lt;id&gt;</c>, or the old
+    /// <c>@qodalis/cli-dashboard-module-&lt;id&gt;</c>; a page built from either name matches both). Marketplace installs
+    /// are not code.
     /// </summary>
-    public CliDashboardExtension? AddedInCode(string? name, string? extensionId = null)
+    public CliConsoleExtension? AddedInCode(string? name, string? extensionId = null)
     {
         if (name == null) return null;
         var pages = _extensions.All.Where(e => !HasExtension(e.Id)).ToList();
-        var byPackage = pages.FirstOrDefault(e => e.Package == name);
+        var byPackage = pages.FirstOrDefault(e => e.Package != null && SamePlugin(e.Package, name));
         if (byPackage != null) return byPackage;
         if (!OfficialModule().IsMatch(name)) return null;
         var id = PluginId(name, extensionId);
         return pages.FirstOrDefault(e => e.Package == null && e.Id == id);
     }
 
-    private InstalledDashboardPluginRecord? RecordOf(string? name)
+    /// <summary>The installed record of <paramref name="name"/>: the same name, else an official module installed under its other name.</summary>
+    private InstalledConsolePluginRecord? RecordOf(string? name)
     {
-        lock (_lock) return _plugins.FirstOrDefault(p => p.Name == name);
+        lock (_lock) return _plugins.FirstOrDefault(p => p.Name == name) ?? _plugins.FirstOrDefault(p => SamePlugin(p.Name, name));
     }
 
     /// <summary>
     /// <c>GET /installed</c>: the installed plugins; with <paramref name="checkUpdates"/>, <c>updateAvailable</c> from the
     /// marketplace (left out of a plugin it does not answer for).
     /// </summary>
-    public async Task<IReadOnlyList<InstalledDashboardPlugin>> InstalledAsync(bool checkUpdates = false, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<InstalledConsolePlugin>> InstalledAsync(bool checkUpdates = false, CancellationToken cancellationToken = default)
     {
         var records = Records();
-        if (!checkUpdates) return records.Select(r => InstalledDashboardPlugin.Of(r)).ToList();
+        if (!checkUpdates) return records.Select(r => InstalledConsolePlugin.Of(r)).ToList();
         return await Task.WhenAll(records.Select(async r =>
         {
             try
             {
-                var latest = Str(LatestFitting(await FetchPluginAsync(r.Name, cancellationToken)), "version");
-                return InstalledDashboardPlugin.Of(r, latest != null && CompareVersions(latest, r.Version) > 0);
+                var plugin = await FetchPluginAsync(r.Name, cancellationToken);
+                var latest = Str(LatestFitting(plugin), "version");
+                // Installed under an official module's old name: the entry under the new name is its update
+                var renamed = Str(plugin, "name") != r.Name;
+                var order = latest != null ? CompareVersions(latest, r.Version) : -1;
+                return InstalledConsolePlugin.Of(r, latest != null && (renamed ? order >= 0 : order > 0));
             }
-            catch (DashboardMarketplaceException)
+            catch (ConsoleMarketplaceException)
             {
-                return InstalledDashboardPlugin.Of(r);
+                return InstalledConsolePlugin.Of(r);
             }
         }));
     }
@@ -765,21 +866,21 @@ public sealed partial class DashboardMarketplace : IDisposable
     /// version's settings before anything is downloaded: 400 <c>validation failed</c> with per-key errors).
     /// <c>Warnings</c> when the marketplace's settings of the version are invalid (it is installed without settings).
     /// </summary>
-    public Task<InstalledDashboardPlugin> InstallPluginAsync(string? name, string? version, DashboardMarketplaceActor actor,
+    public Task<InstalledConsolePlugin> InstallPluginAsync(string? name, string? version, ConsoleMarketplaceActor actor,
         JsonNode? config = null, CancellationToken cancellationToken = default) =>
         ExclusiveAsync(async () =>
         {
             CheckNameAndVersion(name, version);
             var values = ConfigValuesOf(config);
-            if (RecordOf(name) is { } existing) throw new DashboardMarketplaceException(409, $"already installed: {name}@{existing.Version}");
+            if (RecordOf(name) is { } existing) throw new ConsoleMarketplaceException(409, $"already installed: {existing.Name}@{existing.Version}");
             if (AddedInCode(name) is { } code)
-                throw new DashboardMarketplaceException(409, $"already added in code: {name}{(code.Version != null ? $"@{code.Version}" : "")}");
+                throw new ConsoleMarketplaceException(409, $"already added in code: {name}{(code.Version != null ? $"@{code.Version}" : "")}");
             var (plugin, target) = await ResolveAsync(name!, version, cancellationToken);
             var settings = SettingsOf(name!, target);
             CheckConfigValues(settings.Config, values);
             var id = PluginId(name!, Str(target["extension"], "id") ?? Str(plugin["extension"], "id"))
-                ?? throw new DashboardMarketplaceException(400, $"no dashboard extension id for {name}");
-            if (_extensions.Contains(id)) throw new DashboardMarketplaceException(409, $"dashboard extension already registered: {id}");
+                ?? throw new ConsoleMarketplaceException(400, $"no Console extension id for {name}");
+            if (_extensions.Contains(id)) throw new ConsoleMarketplaceException(409, $"Console extension already registered: {id}");
             var record = await StoreAsync(name!, target, id, plugin, actor, cancellationToken);
             record.Config = settings.Config;
             try
@@ -789,7 +890,7 @@ public sealed partial class DashboardMarketplace : IDisposable
             catch (InvalidOperationException ex)
             {
                 DeleteDirectory(VersionDir(name!, record.Version));
-                throw new DashboardMarketplaceException(409, ex.Message);
+                throw new ConsoleMarketplaceException(409, ex.Message);
             }
             Save();
             // A section left from an earlier install of the page (removed while its store was unreachable) starts clean
@@ -799,7 +900,7 @@ public sealed partial class DashboardMarketplace : IDisposable
             foreach (var key in set) changes[key] = values[key]!.DeepClone();
             await WriteConfigAsync(record, changes, actor);
             await ChangedAsync("install", record, actor, null, set.Count > 0 ? set : null, null);
-            return InstalledDashboardPlugin.Of(record, warnings: settings.Warning != null ? [settings.Warning] : null);
+            return InstalledConsolePlugin.Of(record, warnings: settings.Warning != null ? [settings.Warning] : null);
         });
 
     /// <summary>
@@ -808,25 +909,33 @@ public sealed partial class DashboardMarketplace : IDisposable
     /// downloaded). Stored values whose key the new version still has and whose value it still accepts are kept, the
     /// others deleted (<c>ConfigDropped</c>). Unchanged when it already is that version (the values are applied all the
     /// same). The page keeps its id.
+    /// <para>
+    /// An official module installed under its old name (<c>@qodalis/cli-dashboard-module-&lt;id&gt;</c>) is updated to the
+    /// marketplace's entry under the new name (<c>@qodalis/console-module-&lt;id&gt;</c>, which lists the old one in
+    /// <c>aliases</c>), also at the same version: the new package replaces the old record and folder, the page keeps its id.
+    /// </para>
     /// </summary>
-    public Task<DashboardPluginUpdate> UpdatePluginAsync(string? name, string? version, DashboardMarketplaceActor actor,
+    public Task<ConsolePluginUpdate> UpdatePluginAsync(string? name, string? version, ConsoleMarketplaceActor actor,
         JsonNode? config = null, CancellationToken cancellationToken = default) =>
         ExclusiveAsync(async () =>
         {
             CheckNameAndVersion(name, version);
             var values = ConfigValuesOf(config);
-            var current = RecordOf(name) ?? throw new DashboardMarketplaceException(404, $"not installed: {name}");
-            var (plugin, target) = await ResolveAsync(name!, version, cancellationToken);
-            if (Str(target, "version") == current.Version)
+            var current = RecordOf(name) ?? throw new ConsoleMarketplaceException(404, $"not installed: {name}");
+            var (plugin, target) = await ResolveAsync(current.Name, version, cancellationToken);
+            // The package to install: the marketplace's name (an official module's new name for a record under the old one)
+            var package = Str(plugin, "name")!;
+            var renamed = package != current.Name;
+            if (Str(target, "version") == current.Version && !renamed)
             {
                 CheckConfigValues(current.Config, values);
                 await WriteConfigAsync(current, values, actor);
-                return new DashboardPluginUpdate(InstalledDashboardPlugin.Of(current), false, current.Version, []);
+                return new ConsolePluginUpdate(InstalledConsolePlugin.Of(current), false, current.Version, []);
             }
-            var settings = SettingsOf(name!, target);
+            var settings = SettingsOf(package, target);
             CheckConfigValues(settings.Config, values);
-            // The page keeps its id, so open dashboards and links keep working
-            var record = await StoreAsync(name!, target, current.Id, plugin, actor, cancellationToken);
+            // The page keeps its id, so open Consoles and links keep working
+            var record = await StoreAsync(package, target, current.Id, plugin, actor, cancellationToken);
             record.Config = settings.Config;
             Unregister(current.Id);
             try
@@ -836,11 +945,13 @@ public sealed partial class DashboardMarketplace : IDisposable
             catch (InvalidOperationException ex)
             {
                 Register(current);
-                DeleteDirectory(VersionDir(name!, record.Version));
-                throw new DashboardMarketplaceException(409, ex.Message);
+                DeleteDirectory(VersionDir(package, record.Version));
+                throw new ConsoleMarketplaceException(409, ex.Message);
             }
             Save();
-            DeleteDirectory(VersionDir(name!, current.Version));
+            // The old version's files; the whole folder of a package installed under its old name
+            if (renamed) DeleteDirectory(System.IO.Path.Combine(Dir, DirName(current.Name)));
+            else DeleteDirectory(VersionDir(package, current.Version));
             // Stored values the new version still accepts are kept, the others dropped
             var stored = await Config.StoredValuesAsync(record.Id, CancellationToken.None);
             var set = values.Where(p => p.Value != null).Select(p => p.Key).ToList();
@@ -851,24 +962,24 @@ public sealed partial class DashboardMarketplace : IDisposable
             await WriteConfigAsync(record, changes, actor);
             var configDropped = dropped.Where(k => !set.Contains(k)).ToList();
             await ChangedAsync("update", record, actor, current.Version, set.Count > 0 ? set : null, configDropped.Count > 0 ? configDropped : null);
-            return new DashboardPluginUpdate(InstalledDashboardPlugin.Of(record, warnings: settings.Warning != null ? [settings.Warning] : null),
+            return new ConsolePluginUpdate(InstalledConsolePlugin.Of(record, warnings: settings.Warning != null ? [settings.Warning] : null),
                 true, current.Version, configDropped);
         });
 
     /// <summary><c>DELETE /installed/{name}</c>: unregisters the page, deletes its files and its stored settings.</summary>
-    public Task<InstalledDashboardPlugin> RemovePluginAsync(string? name, DashboardMarketplaceActor actor) =>
+    public Task<InstalledConsolePlugin> RemovePluginAsync(string? name, ConsoleMarketplaceActor actor) =>
         ExclusiveAsync(async () =>
         {
             CheckNameAndVersion(name, null);
-            var current = RecordOf(name) ?? throw new DashboardMarketplaceException(404, $"not installed: {name}");
+            var current = RecordOf(name) ?? throw new ConsoleMarketplaceException(404, $"not installed: {name}");
             Unregister(current.Id);
             Save();
-            DeleteDirectory(System.IO.Path.Combine(Dir, DirName(name)));
+            DeleteDirectory(System.IO.Path.Combine(Dir, DirName(current.Name)));
             // Its settings go with it
             var (keys, configVersion) = await Config.ClearAsync(current.Id);
             if (configVersion != null) await ConfigChangedAsync(current.Id, keys, configVersion, actor);
             await ChangedAsync("remove", current, actor, null, null, null);
-            return InstalledDashboardPlugin.Of(current);
+            return InstalledConsolePlugin.Of(current);
         });
 
     /// <summary>
@@ -879,7 +990,7 @@ public sealed partial class DashboardMarketplace : IDisposable
     public async Task<JsonObject> PluginConfigAsync(string? name, CancellationToken cancellationToken = default)
     {
         CheckNameAndVersion(name, null);
-        var record = RecordOf(name) ?? throw new DashboardMarketplaceException(404, $"not installed: {name}");
+        var record = RecordOf(name) ?? throw new ConsoleMarketplaceException(404, $"not installed: {name}");
         var current = await Config.ValuesAsync(record.Id, cancellationToken);
         return new JsonObject
         {
@@ -888,19 +999,19 @@ public sealed partial class DashboardMarketplace : IDisposable
         };
     }
 
-    /// <summary>An installed plugin with its files and its settings' values (<c>admin dashboard info</c>). Throws 400 or 404.</summary>
-    public async Task<DashboardPluginInfo> PluginInfoAsync(string? name, CancellationToken cancellationToken = default)
+    /// <summary>An installed plugin with its files and its settings' values (<c>admin console info</c>). Throws 400 or 404.</summary>
+    public async Task<ConsolePluginInfo> PluginInfoAsync(string? name, CancellationToken cancellationToken = default)
     {
         CheckNameAndVersion(name, null);
-        var record = RecordOf(name) ?? throw new DashboardMarketplaceException(404, $"not installed: {name}");
+        var record = RecordOf(name) ?? throw new ConsoleMarketplaceException(404, $"not installed: {name}");
         var current = await Config.ValuesAsync(record.Id, cancellationToken);
         var stored = current != null ? await Config.StoredValuesAsync(record.Id, cancellationToken) : [];
-        return new DashboardPluginInfo
+        return new ConsolePluginInfo
         {
-            Plugin = InstalledDashboardPlugin.Of(record),
+            Plugin = InstalledConsolePlugin.Of(record),
             Files = record.Files.ToList(),
             ConfigVersion = current?.Version,
-            Settings = (record.Config?.Entries ?? []).Select(e => new DashboardPluginSetting
+            Settings = (record.Config?.Entries ?? []).Select(e => new ConsolePluginSetting
             {
                 Key = e.Key,
                 Label = e.Label,
@@ -918,44 +1029,44 @@ public sealed partial class DashboardMarketplace : IDisposable
     private static Dictionary<string, JsonNode?> ConfigValuesOf(JsonNode? config)
     {
         if (config == null) return new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
-        if (config is not JsonObject o) throw new DashboardMarketplaceException(400, "config must be an object");
+        if (config is not JsonObject o) throw new ConsoleMarketplaceException(400, "config must be an object");
         return o.ToDictionary(p => p.Key, p => p.Value?.DeepClone(), StringComparer.Ordinal);
     }
 
     /// <summary>Throws 400 <c>validation failed</c> with per-key errors when values do not fit the settings.</summary>
-    private static void CheckConfigValues(DashboardPluginConfig? config, Dictionary<string, JsonNode?> values)
+    private static void CheckConfigValues(ConsolePluginConfig? config, Dictionary<string, JsonNode?> values)
     {
-        var errors = DashboardPluginConfigs.ValidateValues(config, values);
-        if (errors.Count > 0) throw new DashboardMarketplaceException(400, "validation failed", errors);
+        var errors = ConsolePluginConfigs.ValidateValues(config, values);
+        if (errors.Count > 0) throw new ConsoleMarketplaceException(400, "validation failed", errors);
     }
 
     /// <summary>A version's settings; a bad record (a secret, invalid rules or defaults) installs without them, with a warning.</summary>
-    private static (DashboardPluginConfig? Config, string? Warning) SettingsOf(string name, JsonObject target)
+    private static (ConsolePluginConfig? Config, string? Warning) SettingsOf(string name, JsonObject target)
     {
         try
         {
-            return (DashboardPluginConfigs.Parse(target["config"]), null);
+            return (ConsolePluginConfigs.Parse(target["config"]), null);
         }
-        catch (DashboardPluginConfigException ex)
+        catch (ConsolePluginConfigException ex)
         {
             return (null, $"the settings of {name}@{Str(target, "version")} are invalid and were ignored: {ex.Message}");
         }
     }
 
     /// <summary>Writes a plugin's setting changes (none: nothing written) and publishes <c>config:changed</c>.</summary>
-    private async Task WriteConfigAsync(InstalledDashboardPluginRecord record, Dictionary<string, JsonNode?> changes, DashboardMarketplaceActor actor)
+    private async Task WriteConfigAsync(InstalledConsolePluginRecord record, Dictionary<string, JsonNode?> changes, ConsoleMarketplaceActor actor)
     {
         if (changes.Count == 0) return;
         var version = await Config.WriteAsync(record.Id, changes);
         await ConfigChangedAsync(record.Id, changes.Keys.ToList(), version, actor);
     }
 
-    private async Task ConfigChangedAsync(string section, IReadOnlyList<string> keys, string version, DashboardMarketplaceActor actor)
+    private async Task ConfigChangedAsync(string section, IReadOnlyList<string> keys, string version, ConsoleMarketplaceActor actor)
     {
         if (_bus() is not { } bus) return;
         var data = new Dictionary<string, object?>
         {
-            ["provider"] = DashboardPluginConfigs.ProviderId,
+            ["provider"] = ConsolePluginConfigs.ProviderId,
             ["section"] = section,
             ["keys"] = keys.ToList(),
             ["version"] = version,
@@ -969,14 +1080,14 @@ public sealed partial class DashboardMarketplace : IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "[qcli-admin] publishing a dashboard plugin's settings change failed");
+            _logger.LogError(ex, "[qcli-admin] publishing a Console plugin's settings change failed");
         }
     }
 
     private static void CheckNameAndVersion(string? name, string? version)
     {
-        if (!IsValidName(name)) throw new DashboardMarketplaceException(400, "invalid package name");
-        if (version != null && !IsValidVersion(version)) throw new DashboardMarketplaceException(400, "invalid version");
+        if (!IsValidName(name)) throw new ConsoleMarketplaceException(400, "invalid package name");
+        if (version != null && !IsValidVersion(version)) throw new ConsoleMarketplaceException(400, "invalid version");
     }
 
     /// <summary>Runs changes one at a time; a file system error on the plugins folder becomes a 500 naming the folder.</summary>
@@ -989,8 +1100,8 @@ public sealed partial class DashboardMarketplace : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && PluginsFolder.ErrorFor(ex, Dir, FolderHint) != null)
         {
-            _logger.LogError(ex, "[qcli-admin] dashboard marketplace: the plugins folder cannot be written");
-            throw new DashboardMarketplaceException(500, PluginsFolder.ErrorFor(ex, Dir, FolderHint)!);
+            _logger.LogError(ex, "[qcli-admin] Console marketplace: the plugins folder cannot be written");
+            throw new ConsoleMarketplaceException(500, PluginsFolder.ErrorFor(ex, Dir, FolderHint)!);
         }
         finally
         {
@@ -1002,25 +1113,25 @@ public sealed partial class DashboardMarketplace : IDisposable
     private async Task<(JsonObject Plugin, JsonObject Target)> ResolveAsync(string name, string? version, CancellationToken cancellationToken)
     {
         var plugin = await FetchPluginAsync(name, cancellationToken);
-        if (Str(plugin, "kind") != "dashboard") throw new DashboardMarketplaceException(400, $"not a dashboard plugin: {name}");
-        if (Install == "off") throw new DashboardMarketplaceException(403, "install disabled");
-        if (Install == "verified" && !IsTrue(plugin["publisher"]?["verified"])) throw new DashboardMarketplaceException(403, "publisher not verified");
+        if (!IsConsoleKind(Str(plugin, "kind"))) throw new ConsoleMarketplaceException(400, $"not a Console plugin: {name}");
+        if (Install == "off") throw new ConsoleMarketplaceException(403, "install disabled");
+        if (Install == "verified" && !IsTrue(plugin["publisher"]?["verified"])) throw new ConsoleMarketplaceException(403, "publisher not verified");
         JsonObject? target;
         if (version != null)
         {
             target = Versions(plugin).FirstOrDefault(v => Str(v, "version") == version);
-            if (target == null || Str(target, "status") != "listed") throw new DashboardMarketplaceException(404, $"version not found: {name}@{version}");
-            if (!IsDashboardVersion(target, plugin)) throw new DashboardMarketplaceException(400, $"not a dashboard plugin: {name}@{version}");
-            var api = ApiOf(target["dashboardApi"]);
-            if (api > DashboardApiVersion) throw new DashboardMarketplaceException(400, $"needs dashboard API {api}");
+            if (target == null || Str(target, "status") != "listed") throw new ConsoleMarketplaceException(404, $"version not found: {name}@{version}");
+            if (!IsConsoleVersion(target, plugin)) throw new ConsoleMarketplaceException(400, $"not a Console plugin: {name}@{version}");
+            var api = ApiOf(target);
+            if (api > ConsoleApiVersion) throw new ConsoleMarketplaceException(400, $"needs Console API {api}");
         }
         else
         {
             target = LatestFitting(plugin);
             if (target == null)
             {
-                if (LatestListed(plugin) is { } newest) throw new DashboardMarketplaceException(400, $"needs dashboard API {ApiOf(newest["dashboardApi"])}");
-                throw new DashboardMarketplaceException(404, $"no installable version: {name}");
+                if (LatestListed(plugin) is { } newest) throw new ConsoleMarketplaceException(400, $"needs Console API {ApiOf(newest)}");
+                throw new ConsoleMarketplaceException(404, $"no installable version: {name}");
             }
         }
         target = target.DeepClone().AsObject();
@@ -1028,9 +1139,9 @@ public sealed partial class DashboardMarketplace : IDisposable
         {
             // A details view without files (an older marketplace) or settings: the version record has them
             var targetVersion = Str(target, "version")!;
-            var record = await GetJsonAsync($"/plugins/{Uri.EscapeDataString(name)}/versions/{Uri.EscapeDataString(targetVersion)}?{KindQuery}", cancellationToken) as JsonObject;
+            var record = await GetJsonAsync($"/plugins/{Uri.EscapeDataString(Str(plugin, "name") ?? name)}/versions/{Uri.EscapeDataString(targetVersion)}?{KindQuery}", cancellationToken) as JsonObject;
             if (record == null && target["files"] is not JsonArray)
-                throw new DashboardMarketplaceException(404, $"version not found: {name}@{targetVersion}");
+                throw new ConsoleMarketplaceException(404, $"version not found: {name}@{targetVersion}");
             if (target["files"] is not JsonArray) target["files"] = record!["files"]?.DeepClone();
             if (!target.ContainsKey("config")) target["config"] = record?["config"]?.DeepClone();
         }
@@ -1038,16 +1149,16 @@ public sealed partial class DashboardMarketplace : IDisposable
     }
 
     /// <summary>Downloads and verifies every file, then stores them in <c>&lt;dir&gt;/&lt;name&gt;/&lt;version&gt;/</c> (staged, then moved into place).</summary>
-    private async Task<InstalledDashboardPluginRecord> StoreAsync(string name, JsonObject target, string id, JsonObject plugin,
-        DashboardMarketplaceActor actor, CancellationToken cancellationToken)
+    private async Task<InstalledConsolePluginRecord> StoreAsync(string name, JsonObject target, string id, JsonObject plugin,
+        ConsoleMarketplaceActor actor, CancellationToken cancellationToken)
     {
         var version = Str(target, "version")!;
         var planned = PlannedFiles(target["files"]);
-        var downloaded = new List<(InstalledDashboardPluginFile File, byte[] Bytes)>();
+        var downloaded = new List<(InstalledConsolePluginFile File, byte[] Bytes)>();
         foreach (var f in planned)
         {
             var bytes = await DownloadAsync(name, version, f.Path, f.Integrity, cancellationToken);
-            downloaded.Add((new InstalledDashboardPluginFile { File = f.File, Path = f.Path, Integrity = f.Integrity, Size = bytes.Length }, bytes));
+            downloaded.Add((new InstalledConsolePluginFile { File = f.File, Path = f.Path, Integrity = f.Integrity, Size = bytes.Length }, bytes));
         }
         // Verified: now write
         var final = VersionDir(name, version);
@@ -1068,7 +1179,7 @@ public sealed partial class DashboardMarketplace : IDisposable
             throw;
         }
         var title = new[] { Str(plugin, "title"), Str(plugin, "shortName"), name }.First(t => !string.IsNullOrWhiteSpace(t))!.Trim();
-        return new InstalledDashboardPluginRecord
+        return new InstalledConsolePluginRecord
         {
             Name = name,
             Version = version,
@@ -1116,7 +1227,7 @@ public sealed partial class DashboardMarketplace : IDisposable
             if (Sha384Integrity(bytes) == integrity) return bytes;
             mismatch = true;
         }
-        throw new DashboardMarketplaceException(502, mismatch ? $"integrity mismatch: {path}" : $"download failed: {path}");
+        throw new ConsoleMarketplaceException(502, mismatch ? $"integrity mismatch: {path}" : $"download failed: {path}");
     }
 
     private string VersionDir(string name, string version)
@@ -1124,7 +1235,7 @@ public sealed partial class DashboardMarketplace : IDisposable
         var dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Dir, DirName(name), version));
         // Valid names and versions never leave the directory; checked all the same
         if (!dir.StartsWith(Dir + System.IO.Path.DirectorySeparatorChar, StringComparison.Ordinal) || !IsValidVersion(version))
-            throw new DashboardMarketplaceException(400, "invalid version");
+            throw new ConsoleMarketplaceException(400, "invalid version");
         return dir;
     }
 
@@ -1134,7 +1245,7 @@ public sealed partial class DashboardMarketplace : IDisposable
     }
 
     /// <summary>Adds the plugin's page (served from this server). Throws <see cref="InvalidOperationException"/> when the id is taken.</summary>
-    private void Register(InstalledDashboardPluginRecord record)
+    private void Register(InstalledConsolePluginRecord record)
     {
         var dir = VersionDir(record.Name, record.Version);
         string? Hash(string file)
@@ -1145,7 +1256,7 @@ public sealed partial class DashboardMarketplace : IDisposable
 
         var prefix = $"{ModulesPrefix}/{record.Id}";
         var css = record.Files.Any(f => f.File == "extension.css") ? Hash("extension.css") : null;
-        CliDashboardExtension Page(string? icon) => new()
+        CliConsoleExtension Page(string? icon) => new()
         {
             Id = record.Id,
             Title = record.Title,
@@ -1162,7 +1273,7 @@ public sealed partial class DashboardMarketplace : IDisposable
         }
         catch (ArgumentException) when (record.Icon != null)
         {
-            // An icon the dashboard cannot show is left out
+            // An icon the Console cannot show is left out
             _extensions.Add(Page(null));
         }
         lock (_lock) _plugins.Add(record);
@@ -1197,7 +1308,7 @@ public sealed partial class DashboardMarketplace : IDisposable
         }
     }
 
-    private async Task ChangedAsync(string action, InstalledDashboardPluginRecord record, DashboardMarketplaceActor actor, string? previousVersion,
+    private async Task ChangedAsync(string action, InstalledConsolePluginRecord record, ConsoleMarketplaceActor actor, string? previousVersion,
         IReadOnlyList<string>? config, IReadOnlyList<string>? configDropped)
     {
         var properties = new Dictionary<string, object?> { ["name"] = record.Name, ["version"] = record.Version, ["id"] = record.Id };
@@ -1214,7 +1325,7 @@ public sealed partial class DashboardMarketplace : IDisposable
                 await audit.LogAsync(new AuditEntry
                 {
                     Timestamp = _time.GetUtcNow().ToUnixTimeMilliseconds(),
-                    Event = $"dashboard.plugin.{action}",
+                    Event = $"console.plugin.{action}",
                     Username = actor.UserName,
                     UserId = actor.UserId,
                     ActorId = actor.UserId,
@@ -1226,18 +1337,21 @@ public sealed partial class DashboardMarketplace : IDisposable
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "[qcli-admin] audit of a dashboard plugin change failed");
+                _logger.LogError(ex, "[qcli-admin] audit of a Console plugin change failed");
             }
         }
         if (_bus() is { } bus)
         {
             try
             {
-                await bus.PublishAsync(ExtensionsChangedEvent, data, CliEventAudience.WithPermission(CliRoutePolicy.AdminAccess));
+                // The new event, then its old name with the same payload (Consoles of the old version listen to that one)
+                var audience = CliEventAudience.WithPermission(CliRoutePolicy.AdminAccess);
+                await bus.PublishAsync(ExtensionsChangedEvent, data, audience);
+                await bus.PublishAsync(LegacyExtensionsChangedEvent, new Dictionary<string, object?>(data), audience);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "[qcli-admin] publishing a dashboard plugin change failed");
+                _logger.LogError(ex, "[qcli-admin] publishing a Console plugin change failed");
             }
         }
     }
@@ -1260,7 +1374,7 @@ public sealed partial class DashboardMarketplace : IDisposable
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or IOException)
         {
-            _logger.LogWarning("[qcli-admin] {File} is not readable JSON, no dashboard plugins loaded: {Error}", file, ex.Message);
+            _logger.LogWarning("[qcli-admin] {File} is not readable JSON, no Console plugins loaded: {Error}", file, ex.Message);
             return;
         }
         if (records == null) return;
@@ -1291,31 +1405,31 @@ public sealed partial class DashboardMarketplace : IDisposable
                 {
                     // Installed before the server added the same page in code (a server plugin installed since serves it):
                     // the server's page is used, and this copy removed so it is not left listed nowhere and kept on disk
-                    _logger.LogWarning("[qcli-admin] dashboard plugin {Name}@{Version} removed: the server adds its page ({Id}) in code{Version2}",
+                    _logger.LogWarning("[qcli-admin] Console plugin {Name}@{Version} removed: the server adds its page ({Id}) in code{Version2}",
                         name, version, id, code.Version != null ? $" ({code.Version})" : string.Empty);
                     superseded.Add((name!, version!));
                     continue;
                 }
-                if (_extensions.Contains(id)) throw new InvalidDataException($"dashboard extension already registered: {id}");
+                if (_extensions.Contains(id)) throw new InvalidDataException($"Console extension already registered: {id}");
                 var title = Str(raw, "title");
-                DashboardPluginConfig? config = null;
+                ConsolePluginConfig? config = null;
                 try
                 {
-                    config = DashboardPluginConfigs.Parse(raw["config"]);
+                    config = ConsolePluginConfigs.Parse(raw["config"]);
                 }
-                catch (DashboardPluginConfigException ex)
+                catch (ConsolePluginConfigException ex)
                 {
-                    _logger.LogWarning("[qcli-admin] the settings of dashboard plugin {Name}@{Version} are invalid, loaded without them: {Error}",
+                    _logger.LogWarning("[qcli-admin] the settings of Console plugin {Name}@{Version} are invalid, loaded without them: {Error}",
                         name, version, ex.Message);
                 }
-                Register(new InstalledDashboardPluginRecord
+                Register(new InstalledConsolePluginRecord
                 {
                     Name = name!,
                     Version = version!,
                     Id = id,
                     Title = Cut(string.IsNullOrWhiteSpace(title) ? name! : title),
                     Icon = Str(raw, "icon"),
-                    Files = files.Select((f, i) => new InstalledDashboardPluginFile
+                    Files = files.Select((f, i) => new InstalledConsolePluginFile
                     {
                         File = f.File,
                         Path = f.Path,
@@ -1327,9 +1441,9 @@ public sealed partial class DashboardMarketplace : IDisposable
                     Config = config,
                 });
             }
-            catch (Exception ex) when (ex is InvalidDataException or DashboardMarketplaceException or InvalidOperationException or ArgumentException or IOException)
+            catch (Exception ex) when (ex is InvalidDataException or ConsoleMarketplaceException or InvalidOperationException or ArgumentException or IOException)
             {
-                _logger.LogWarning("[qcli-admin] dashboard plugin {Name}@{Version} not loaded: {Error}", name, version, ex.Message);
+                _logger.LogWarning("[qcli-admin] Console plugin {Name}@{Version} not loaded: {Error}", name, version, ex.Message);
             }
         }
         if (superseded.Count == 0) return;
@@ -1345,7 +1459,7 @@ public sealed partial class DashboardMarketplace : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning("[qcli-admin] could not remove superseded dashboard plugins: {Error}", ex.Message);
+            _logger.LogWarning("[qcli-admin] could not remove superseded Console plugins: {Error}", ex.Message);
         }
     }
 
@@ -1362,7 +1476,7 @@ public sealed partial class DashboardMarketplace : IDisposable
         if (!request.Path.StartsWithSegments(ModulesPrefix, StringComparison.Ordinal, out var rest)) return false;
         var parts = (rest.Value ?? string.Empty).Split('/');
         if (parts.Length != 3 || parts[0].Length != 0 || parts[2] is not ("extension.js" or "extension.css")) return false;
-        InstalledDashboardPluginRecord? record;
+        InstalledConsolePluginRecord? record;
         lock (_lock) record = _plugins.FirstOrDefault(p => p.Id == parts[1]);
         var file = record?.Files.FirstOrDefault(f => f.File == parts[2]);
         if (record == null || file == null) return false;

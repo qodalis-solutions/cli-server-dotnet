@@ -25,7 +25,7 @@ public sealed partial class CliAdminCommandProcessor
     }
 
     private static string RestartLine(InstalledServerPlugin r) => r.RestartRequired == true
-        ? "Restart the server to apply it: admin restart (or the dashboard)."
+        ? "Restart the server to apply it: admin restart (or the Console)."
         : "No restart needed: the server already runs this.";
 
     private static string? Str(JsonNode? node, string key) => Text(node?[key]);

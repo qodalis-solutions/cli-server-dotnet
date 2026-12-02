@@ -34,11 +34,19 @@ public sealed class AdminUpdateCheckOptions
 /// </summary>
 public sealed class UpdateCheckerSources
 {
-    /// <summary>A page of the dashboard marketplace's annotated list (<c>DashboardMarketplace.SearchAsync</c>); null when it is off.</summary>
-    public Func<int, int, CancellationToken, Task<JsonObject>>? DashboardSearch { get; init; }
+    /// <summary>A page of the Console marketplace's annotated list (<c>ConsoleMarketplace.SearchAsync</c>); null when it is off.</summary>
+    public Func<int, int, CancellationToken, Task<JsonObject>>? ConsoleSearch { get; init; }
 
-    /// <summary>The dashboard plugins installed from the marketplace (name, version).</summary>
-    public Func<IEnumerable<(string Name, string Version)>>? DashboardInstalled { get; init; }
+    /// <summary>The Console plugins installed from the marketplace (name, version).</summary>
+    public Func<IEnumerable<(string Name, string Version)>>? ConsoleInstalled { get; init; }
+
+    /// <summary>The old name of <see cref="ConsoleSearch"/>.</summary>
+    [Obsolete("Use UpdateCheckerSources.ConsoleSearch.")]
+    public Func<int, int, CancellationToken, Task<JsonObject>>? DashboardSearch { get => ConsoleSearch; init => ConsoleSearch = value; }
+
+    /// <summary>The old name of <see cref="ConsoleInstalled"/>.</summary>
+    [Obsolete("Use UpdateCheckerSources.ConsoleInstalled.")]
+    public Func<IEnumerable<(string Name, string Version)>>? DashboardInstalled { get => ConsoleInstalled; init => ConsoleInstalled = value; }
 
     /// <summary>A page of the server marketplace's annotated list for this platform (<c>ServerPluginMarketplace.SearchAsync</c>); null when it is off.</summary>
     public Func<int, int, CancellationToken, Task<JsonObject>>? ServerSearch { get; init; }
@@ -72,7 +80,7 @@ public sealed class UpdateCheckerSources
 }
 
 /// <summary>
-/// Checks the marketplace (and NuGet for the server package) for newer versions: dashboard and server plugins installed
+/// Checks the marketplace (and NuGet for the server package) for newer versions: Console and server plugins installed
 /// from the marketplace (updated here), plugins the host adds in code (updated in code), and the server package. Every
 /// update becomes a notification (<c>update:…</c>, permission <c>updates:read</c>) resolved once it no longer applies.
 /// Runs every 6 hours (a job of the jobs plugin when one is mounted, else a timer), the first time 60 s after a start,
@@ -93,7 +101,7 @@ public sealed class UpdateChecker : IDisposable
     /// <summary>The file the last result is kept in, below the data directory.</summary>
     public const string FileName = "updates.json";
 
-    /// <summary>The dashboard tab the update notifications open.</summary>
+    /// <summary>The Console tab the update notifications open.</summary>
     public const string Link = "/plugins?tab=updates";
 
     /// <summary>The API's route.</summary>
@@ -267,17 +275,25 @@ public sealed class UpdateChecker : IDisposable
     /// </summary>
     public void RefreshInstalled()
     {
-        var dashboard = (_sources.DashboardInstalled?.Invoke() ?? []).GroupBy(r => r.Name).ToDictionary(g => g.Key, g => g.Last().Version);
+        var console = (_sources.ConsoleInstalled?.Invoke() ?? []).GroupBy(r => r.Name).ToDictionary(g => g.Key, g => g.Last().Version);
         var server = (_sources.ServerInstalled?.Invoke() ?? []).GroupBy(r => r.Name).ToDictionary(g => g.Key, g => g.Last().Version);
         static bool Stale(CliUpdateItem item, Dictionary<string, string> installed, Func<string, string, int> compare) =>
             !installed.TryGetValue(item.Name, out var current) || item.Latest == null || compare(item.Latest, current) <= 0;
+        // A Console plugin installed under an official module's old name: the entry under the new name stays its update
+        // until it is installed, also at the same version
+        static bool StaleConsole(CliUpdateItem item, Dictionary<string, string> installed)
+        {
+            if (installed.ContainsKey(item.Name)) return Stale(item, installed, ConsoleMarketplace.CompareVersions);
+            var renamed = installed.Keys.FirstOrDefault(n => ConsoleMarketplace.SamePlugin(n, item.Name));
+            return renamed == null || item.Latest == null || ConsoleMarketplace.CompareVersions(item.Latest, installed[renamed]) < 0;
+        }
         List<CliUpdateItem> gone;
         lock (_lock)
         {
-            gone = [.. _last.DashboardPlugins.Where(i => Stale(i, dashboard, DashboardMarketplace.CompareVersions)),
+            gone = [.. _last.ConsolePlugins.Where(i => StaleConsole(i, console)),
                 .. _last.ServerPlugins.Where(i => Stale(i, server, NuGetPackage.CompareVersions))];
             if (gone.Count == 0) return;
-            _last.DashboardPlugins = _last.DashboardPlugins.Where(i => !gone.Contains(i)).ToList();
+            _last.ConsolePlugins = _last.ConsolePlugins.Where(i => !gone.Contains(i)).ToList();
             _last.ServerPlugins = _last.ServerPlugins.Where(i => !gone.Contains(i)).ToList();
             _last.Count = _last.CountUpdates();
             Save();
@@ -303,11 +319,11 @@ public sealed class UpdateChecker : IDisposable
         var next = Empty();
         var prefix = CliNotificationKeys.UpdatePrefix;
 
-        if (_sources.DashboardSearch is { } dashboardSearch)
+        if (_sources.ConsoleSearch is { } consoleSearch)
         {
             try
             {
-                foreach (var item in await ItemsAsync(dashboardSearch, cancellationToken))
+                foreach (var item in await ItemsAsync(consoleSearch, cancellationToken))
                 {
                     if (item["installed"] is not JsonObject installed || !IsTrue(item["updateAvailable"]) || Str(item, "name") is not { } name) continue;
                     var latest = Str(item, "version") ?? Str(item, "latest");
@@ -319,13 +335,13 @@ public sealed class UpdateChecker : IDisposable
                         {
                             Kind = "dashboard", Name = name, Package = name, Title = title, Icon = Str(item, "icon"), Current = current, Latest = latest,
                             Source = CliUpdateSources.Code, UpdateAvailable = true, CanUpdate = false, Reason = "update in code",
-                            // A dashboard plugin is an npm package whatever the server's platform
+                            // A Console plugin is an npm package whatever the server's platform
                             Install = new() { ["node"] = $"npm install {name}{(latest != null ? $"@{latest}" : "")}" },
                         });
                     }
                     else
                     {
-                        next.DashboardPlugins.Add(new CliUpdateItem
+                        next.ConsolePlugins.Add(new CliUpdateItem
                         {
                             Kind = "dashboard", Name = name, Package = name, Title = title, Icon = Str(item, "icon"), Current = current, Latest = latest,
                             Source = CliUpdateSources.Marketplace, UpdateAvailable = true, CanUpdate = IsTrue(item["allowed"]), Reason = Str(item, "blockedReason"),
@@ -336,7 +352,7 @@ public sealed class UpdateChecker : IDisposable
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                errors.Add($"dashboard plugins: {Reason(ex)}");
+                errors.Add($"Console plugins: {Reason(ex)}");
             }
         }
 
@@ -406,7 +422,7 @@ public sealed class UpdateChecker : IDisposable
         // A category that did not answer keeps its last items
         if (!answered.Contains($"{prefix}dashboard:"))
         {
-            next.DashboardPlugins = last.DashboardPlugins;
+            next.ConsolePlugins = last.ConsolePlugins;
             next.CodePlugins.AddRange(last.CodePlugins.Where(i => i.Kind == "dashboard"));
         }
         if (!answered.Contains($"{prefix}server:"))
@@ -428,7 +444,7 @@ public sealed class UpdateChecker : IDisposable
 
     private static string Reason(Exception ex) => ex switch
     {
-        DashboardMarketplaceException d => d.Message,
+        ConsoleMarketplaceException d => d.Message,
         OperationCanceledException => "timed out",
         _ => ex.Message,
     };
@@ -440,7 +456,7 @@ public sealed class UpdateChecker : IDisposable
     private void Publish(CliUpdatesResult result, List<string> answered)
     {
         if (_sources.Notifications?.Invoke() is not { } notifications) return;
-        var items = result.DashboardPlugins.Concat(result.ServerPlugins).Concat(result.CodePlugins)
+        var items = result.ConsolePlugins.Concat(result.ServerPlugins).Concat(result.CodePlugins)
             .Concat(result.Server is { UpdateAvailable: true } server ? [server] : []);
         var keys = new List<string>();
         foreach (var item in items)
@@ -560,7 +576,7 @@ public sealed class UpdateChecker : IDisposable
             var result = JsonSerializer.Deserialize<CliUpdatesResult>(System.IO.File.ReadAllText(file));
             if (result == null) return null;
             result.Checking = false;
-            result.DashboardPlugins ??= [];
+            result.ConsolePlugins ??= [];
             result.ServerPlugins ??= [];
             result.CodePlugins ??= [];
             // The running version may have changed since (an update applied in code)

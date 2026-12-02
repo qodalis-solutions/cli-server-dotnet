@@ -22,11 +22,14 @@ namespace Qodalis.Cli.Plugin.Admin.Extensions;
 
 public static class CliBuilderAdminExtensions
 {
-    /// <summary>Path of the dashboard's color scheme document.</summary>
+    /// <summary>Path of the Console's color scheme document.</summary>
     public const string AdminThemePath = "/qcli/admin/theme.json";
 
+    /// <summary>The Console marketplace's API: <c>/api/v1/qcli/console/marketplace</c>, and its old path <c>/api/v1/qcli/dashboard/marketplace</c>.</summary>
+    public static readonly IReadOnlyList<string> ConsoleMarketplacePaths = ["/api/v1/qcli/console/marketplace", "/api/v1/qcli/dashboard/marketplace"];
+
     /// <summary>
-    /// Registers admin dashboard services, controllers, and log buffer into the DI container.
+    /// Registers Qodalis Console services, controllers, and log buffer into the DI container.
     /// </summary>
     public static CliBuilder AddAdmin(this CliBuilder builder, Action<AdminConfig>? configure = null)
     {
@@ -49,10 +52,10 @@ public static class CliBuilderAdminExtensions
         builder.Services.AddSingleton(logBuffer);
         builder.Services.TryAddSingleton<ILogStore>(logBuffer);
         builder.Services.AddLogging(logging => logging.AddProvider(logBuffer));
-        // Every entry is also a log:entry event (audience logs:read): the dashboard's Logs page follows them live
+        // Every entry is also a log:entry event (audience logs:read): the Console's Logs page follows them live
         builder.Services.AddHostedService(sp => new LogEntryEvents(logBuffer, sp.GetRequiredService<ICliEventBus>()));
 
-        // Samples the server status every 15 seconds for the dashboard's charts (GET /api/v1/qcli/status/history).
+        // Samples the server status every 15 seconds for the Console's charts (GET /api/v1/qcli/status/history).
         builder.Services.TryAddSingleton<StatusHistory>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<StatusHistory>());
         builder.Services.TryAddSingleton<ServerStatus>();
@@ -78,13 +81,13 @@ public static class CliBuilderAdminExtensions
         builder.AddConfigProvider(sp => AdminConfigProviders.Logs(logBuffer).SetStore(sp.GetRequiredService<AdminConfig>().LogsConfigStore));
         builder.AddRoutePermission("/api/v1/qcli/config", CliConfigPermissions.Read, CliConfigPermissions.Write);
 
-        // Dashboard plugins from the marketplace: pages added and removed at runtime, loaded from installed.json at
-        // startup, their files served at /qcli/modules/<id>/; changes need dashboard:install. Their settings are the
-        // dashboard-plugins config provider, registered at startup.
-        builder.Services.AddSingleton(sp => new DashboardMarketplace(
+        // Console plugins from the marketplace: pages added and removed at runtime, loaded from installed.json at
+        // startup, their files served at /qcli/modules/<id>/; changes need console:install. Their settings are the
+        // console-plugins config provider (alias dashboard-plugins), registered at startup.
+        builder.Services.AddSingleton(sp => new ConsoleMarketplace(
             sp.GetRequiredService<AdminConfig>().Marketplace,
             sp.GetService<IHostEnvironment>()?.ContentRootPath ?? Directory.GetCurrentDirectory(),
-            sp.GetRequiredService<Qodalis.Cli.Models.CliDashboardExtensions>(),
+            sp.GetRequiredService<Qodalis.Cli.Models.CliConsoleExtensions>(),
             () => sp.GetService<Qodalis.Cli.Models.CliInstalledPlugins>()?.All ?? [],
             () => sp.GetService<IAuditStore>(),
             () => sp.GetService<ICliEventBus>(),
@@ -92,13 +95,14 @@ public static class CliBuilderAdminExtensions
             sp.GetService<TimeProvider>(),
             // Kept in the server's data directory unless the marketplace names its own folder
             sp.GetService<Qodalis.Cli.Plugins.CliServerPlugins>()?.DataDir ?? Qodalis.Cli.Plugins.CliServerPluginsOptions.ResolveDataDir()));
-        builder.Services.AddHostedService(sp => new DashboardMarketplaceStartup(sp.GetRequiredService<DashboardMarketplace>(),
+        builder.Services.AddHostedService(sp => new ConsoleMarketplaceStartup(sp.GetRequiredService<ConsoleMarketplace>(),
             sp.GetService<Qodalis.Cli.Config.CliConfigRegistry>(),
             sp.GetService<ServerPluginMarketplace>(),
             sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Admin")));
-        builder.Services.AddTransient<IStartupFilter, DashboardMarketplaceAssets>();
-        builder.AddRoutePermission("/api/v1/qcli/dashboard/marketplace", Qodalis.Cli.Security.CliRoutePolicy.AdminAccess,
-            Qodalis.Cli.Security.CliRoutePolicy.DashboardInstall);
+        builder.Services.AddTransient<IStartupFilter, ConsoleMarketplaceAssets>();
+        // The same entry for the old path: an alias path is never less protected
+        foreach (var path in ConsoleMarketplacePaths)
+            builder.AddRoutePermission(path, Qodalis.Cli.Security.CliRoutePolicy.AdminAccess, Qodalis.Cli.Security.CliRoutePolicy.ConsoleInstall);
 
         // Server plugins from the marketplace (the same marketplace options): NuGet packages installed into
         // <data dir>/server-plugins, loaded at the next start; changes need plugins:install
@@ -125,13 +129,13 @@ public static class CliBuilderAdminExtensions
             var config = sp.GetRequiredService<AdminConfig>();
             var options = config.Marketplace;
             if (!options.Enabled) return null!;
-            var dashboard = sp.GetRequiredService<DashboardMarketplace>();
+            var Console = sp.GetRequiredService<ConsoleMarketplace>();
             var server = sp.GetService<ServerPluginMarketplace>();
             var dataDir = sp.GetService<Qodalis.Cli.Plugins.CliServerPlugins>()?.DataDir ?? Qodalis.Cli.Plugins.CliServerPluginsOptions.ResolveDataDir();
             return new UpdateChecker(new UpdateCheckerSources
             {
-                DashboardSearch = (page, pageSize, ct) => dashboard.SearchAsync(null, page, pageSize, ct),
-                DashboardInstalled = () => dashboard.Records().Select(r => (r.Name, r.Version)),
+                ConsoleSearch = (page, pageSize, ct) => Console.SearchAsync(null, page, pageSize, ct),
+                ConsoleInstalled = () => Console.Records().Select(r => (r.Name, r.Version)),
                 ServerSearch = server == null ? null : (page, pageSize, ct) => server.SearchAsync(null, page, pageSize, "this", ct),
                 ServerInstalled = server == null ? null : () => server.Plugins.Records().Select(r => (r.Name, r.Version)),
                 ServerVersion = () => sp.GetService<Qodalis.Cli.Models.CliInstalledPlugins>()?.All
@@ -175,11 +179,11 @@ public static class CliBuilderAdminExtensions
     /// </summary>
     public static IApplicationBuilder UseQodalisAdmin(this IApplicationBuilder app)
     {
-        // Without CLI routes the dashboard's API is gone: serve nothing rather than a dashboard that cannot work.
+        // Without CLI routes the Console's API is gone: serve nothing rather than a Console that cannot work.
         if (app.ApplicationServices.GetService<Qodalis.Cli.Security.CliServerOptions>()?.CliRoutes == false)
         {
             app.ApplicationServices.GetRequiredService<ILoggerFactory>().CreateLogger("Qodalis.Cli.Plugin.Admin")
-                .LogWarning("[qcli] the CLI routes are turned off (WithoutCliRoutes); the admin dashboard is not served");
+                .LogWarning("[qcli] the CLI routes are turned off (WithoutCliRoutes); the Qodalis Console is not served");
             return app;
         }
 
@@ -188,8 +192,8 @@ public static class CliBuilderAdminExtensions
 
         var config = app.ApplicationServices.GetRequiredService<AdminConfig>();
 
-        // Color scheme, read by the dashboard before its first render. Validated
-        // here so a bad value fails at startup. Public, like the dashboard itself:
+        // Color scheme, read by the Console before its first render. Validated
+        // here so a bad value fails at startup. Public, like the Console itself:
         // the login page uses it too.
         var themeJson = AdminAppearance(config);
         app.Use(async (context, next) =>
@@ -205,14 +209,14 @@ public static class CliBuilderAdminExtensions
             await next();
         });
 
-        // Resolve dashboard file provider: physical path first, then embedded resources
+        // Resolve Console file provider: physical path first, then embedded resources
         var env = app.ApplicationServices.GetRequiredService<IWebHostEnvironment>();
-        var dashboardDir = DashboardResolver.Resolve(config.DashboardPath, env.ContentRootPath);
+        var consoleDir = ConsoleResolver.Resolve(config.ConsolePath, env.ContentRootPath);
 
         IFileProvider? fileProvider = null;
-        if (dashboardDir != null)
+        if (consoleDir != null)
         {
-            fileProvider = new PhysicalFileProvider(dashboardDir);
+            fileProvider = new PhysicalFileProvider(consoleDir);
         }
         else
         {
@@ -230,7 +234,7 @@ public static class CliBuilderAdminExtensions
             }
             catch (Exception e)
             {
-                // No embedded manifest — dashboard not available
+                // No embedded manifest — Console not available
             }
         }
 

@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Qodalis.Cli.Plugin.Admin.Services;
 
 /// <summary>
-/// The name and icon an application ships the admin dashboard under: its title and icon (browser tab, sidebar,
+/// The name and icon an application ships the Qodalis Console under: its title and icon (browser tab, sidebar,
 /// sign-in page) and the name of its terminal (the CLI's welcome banner). Served with the color scheme at
 /// <c>/qcli/admin/theme.json</c>; anything left null keeps the Qodalis default (Qodalis Cli Admin, the Qodalis
 /// Solutions logo, Web CLI).
@@ -17,11 +17,11 @@ public class AdminBranding
         @"^data:image/(?:png|jpeg|gif|webp|svg\+xml|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/]+={0,2}$",
         RegexOptions.CultureInvariant);
 
-    /// <summary>The dashboard's name, e.g. <c>RateBell</c> (default <c>Qodalis Cli Admin</c>).</summary>
+    /// <summary>The Console's name, e.g. <c>RateBell</c> (default <c>Qodalis Cli Admin</c>).</summary>
     public string? Name { get; set; }
 
     /// <summary>
-    /// The dashboard's icon instead of the Qodalis Solutions logo: an absolute http(s) URL, a root-relative path
+    /// The Console's icon instead of the Qodalis Solutions logo: an absolute http(s) URL, a root-relative path
     /// (<c>/favicon.svg</c>) or a base64 <c>data:image/...</c> URL.
     /// </summary>
     public string? IconUrl { get; set; }
