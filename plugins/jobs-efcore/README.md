@@ -79,7 +79,7 @@ The store's options (`AddEfCoreJobStorage(..., o => ...)`) set the names: `Table
 A host that maps the tables in its own model (`modelBuilder.ApplyJobStorageModel()`) gets the new names there too: its next
 `dotnet ef migrations add` generates the `RenameTable`s, or it keeps the old names with `ApplyJobStorageModel("job_executions", "job_log_entries", "job_states")` and `LegacyTableNames = true`.
 
-With the [databases plugin](../databases-efcore), the schema is a source of a database, so the dashboard shows it and startup applies it.
+With the [databases plugin](../databases-efcore), the schema is a source of a database, so the Console shows it and startup applies it.
 
 ```csharp
 cli.AddDatabases(d => d.AddJobStorageSchema("cli", db => db.ApplyMigrationsOnStartup()));
@@ -109,9 +109,9 @@ None of its own: it stores the history of the [jobs plugin](../jobs/README.md#te
 plugin's `server jobs` commands (`server jobs history`, `server jobs runs`, ...). Its migrations show in `databases runs`
 when the [databases plugin](../databases/README.md#terminal-commands) runs them (`AddJobStorageSchema`).
 
-## Install from the dashboard or in code
+## Install from the Console or in code
 
-The package declares an entry point (`JobsEfCorePluginEntry`, plugin id `jobs-efcore`), so it can be installed from the dashboard's
+The package declares an entry point (`JobsEfCorePluginEntry`, plugin id `jobs-efcore`), so it can be installed from the Console's
 marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
@@ -120,7 +120,7 @@ cli.AddPlugin<JobsEfCorePluginEntry>(new { dialect = "postgres", connectionStrin
 
 Its settings (config provider `jobs-efcore` unless noted; code options are their defaults, saved settings override them):
 `dialect`, `connectionString` (secret; empty: the connection of the dialect's driver plugin, database-postgres or database-mssql, which also brings the postgres and mssql providers when installed from the marketplace), `tablePrefix`; kept in `plugin-settings.json` and read at start. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-dashboard).
+[Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## License
 

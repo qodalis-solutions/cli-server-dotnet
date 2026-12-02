@@ -59,7 +59,7 @@ an id wins over the provider's own store.
   changed from their defaults, as JSON), `version` (grows by one on every write) and `updatedAt` (ISO 8601).
 - **Atomic, versioned writes**: a write reads the section, applies the changes (`null` removes a key) and stores them
   with a Lua script (`RedisConfigStore.WriteScript`, the same as the Node and Python servers) that first checks the
-  version is still the one read. A change made with an expected version (the dashboard, `config set --expected-version`,
+  version is still the one read. A change made with an expected version (the Console, `config set --expected-version`,
   `PATCH` with `version`) that is stale, or that loses the race to another server, is refused with
   `CliConfigConflictException` (HTTP 409 with the current version); one without is retried on the new values, so
   concurrent writers never lose a change.
@@ -87,9 +87,9 @@ removed afterwards.
 None of its own: the settings are read and changed with the server's [`config` command](../../README.md#terminal-commands)
 (`config list`, `config get`, `config set`, `config reset`).
 
-## Install from the dashboard or in code
+## Install from the Console or in code
 
-The package declares an entry point (`RedisConfigPluginEntry`, plugin id `config-redis`), so it can be installed from the dashboard's
+The package declares an entry point (`RedisConfigPluginEntry`, plugin id `config-redis`), so it can be installed from the Console's
 marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
@@ -98,4 +98,4 @@ cli.AddPlugin<RedisConfigPluginEntry>(new { url = "redis://cache:6379/0" });
 
 Its settings (config provider `config-redis` unless noted; code options are their defaults, saved settings override them):
 `url` (required secret), `keyPrefix`, `ttlSeconds`; order ConfigStore (20): Redis becomes the default config store; its own settings stay in `plugin-settings.json`, never in Redis. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-dashboard).
+[Server plugins](../../README.md#server-plugins-from-code-or-the-console).

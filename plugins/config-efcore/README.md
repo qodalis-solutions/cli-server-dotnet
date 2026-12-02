@@ -50,7 +50,7 @@ A change reads the row and writes it back with its version as a concurrency toke
 ## Where changes are saved
 
 The store describes itself as `{ "kind": "database", "title": "Database", "detail": "SQL Server database qcli, table QcliConfig", "persistent": true }`
-(the `store` of each provider it keeps, or `defaultStore`, in `GET /api/v1/qcli/config`, the dashboard's Config page and `config list`): the EF Core
+(the `store` of each provider it keeps, or `defaultStore`, in `GET /api/v1/qcli/config`, the Console's Config page and `config list`): the EF Core
 provider, the database's name as the connection reports it (a SQLite file by its name only) and the table. The
 connection string and credentials are never shown.
 
@@ -65,9 +65,9 @@ None of its own: it keeps the writable settings of the config providers, managed
 migrations show in `databases runs` when the [databases plugin](../databases/README.md#terminal-commands) runs them
 (`AddConfigStoreSchema`).
 
-## Install from the dashboard or in code
+## Install from the Console or in code
 
-The package declares an entry point (`ConfigEfCorePluginEntry`, plugin id `config-efcore`), so it can be installed from the dashboard's
+The package declares an entry point (`ConfigEfCorePluginEntry`, plugin id `config-efcore`), so it can be installed from the Console's
 marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
@@ -76,4 +76,4 @@ cli.AddPlugin<ConfigEfCorePluginEntry>(new { connectionString = "config.db" });
 
 Its settings (config provider `config-efcore` unless noted; code options are their defaults, saved settings override them):
 `dialect`, `connectionString` (secret; empty: the connection of the dialect's driver plugin, database-postgres or database-mssql, which also brings the postgres and mssql providers when installed from the marketplace), `tablePrefix`; order ConfigStore (20): the default config store; its own settings stay in `plugin-settings.json`. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-dashboard).
+[Server plugins](../../README.md#server-plugins-from-code-or-the-console).

@@ -72,7 +72,7 @@ host's store for the id (`cli.SetConfigStore(store, "users")`) still wins.
 
 Permissions are `resource:action` strings with `*` wildcards (`*`, `users:*`), matched case-insensitively. A user's effective permissions are the union of their groups' `permissions`. Built-in permissions: `users:read|create|update|delete`, `groups:read|create|update|delete`, `sessions:read|revoke`, `audit:read|clear`, `tokens:read|revoke`, plus the server permissions below.
 
-The plugin adds its 12 permissions (`users:*`, `groups:*`, `sessions:*`, `tokens:*`, groups Users, Groups, Sessions and Tokens) to the server's [permission catalog](../../README.md#permission-catalog), next to core's 11, so the dashboard and the console can offer them by name; `GET /permissions` serves the catalog. The catalog is for choosing only: group permissions and `cli` tokens still accept any permission.
+The plugin adds its 12 permissions (`users:*`, `groups:*`, `sessions:*`, `tokens:*`, groups Users, Groups, Sessions and Tokens) to the server's [permission catalog](../../README.md#permission-catalog), next to core's 11, so the Console and the console can offer them by name; `GET /permissions` serves the catalog. The catalog is for choosing only: group permissions and `cli` tokens still accept any permission.
 
 ### Server protection (`ProtectServer`)
 
@@ -85,12 +85,12 @@ The plugin adds its 12 permissions (`users:*`, `groups:*`, `sessions:*`, `tokens
 | fs write (`upload`, `mkdir`, `rm`, …) | `files:write` |
 | data explorer (`/api/qcli/data-explorer/*`) | `data:query` |
 | jobs read / manage (`/api/v1/qcli/jobs`) | `jobs:read` / `jobs:manage` |
-| admin dashboard API | `admin:access` |
+| admin console API | `admin:access` |
 | events WebSocket | authenticated |
 | logs WebSocket | `logs:read` |
 | shell WebSocket (opt-in `cli.EnableShell()`; required even with `ProtectServer = false`) | `shell:execute` |
 
-Public: `POST /sessions`, `POST /auth/login` (admin dashboard), `/api/qcli/versions`, `/api/cli/versions`, `/api/v1/qcli/version`, `/api/v1/qcli/capabilities`.
+Public: `POST /sessions`, `POST /auth/login` (Qodalis Console), `/api/qcli/versions`, `/api/cli/versions`, `/api/v1/qcli/version`, `/api/v1/qcli/capabilities`.
 
 **Shell sessions** are bound to the session that opened them: logout, expiry, revoke, user disabled/deleted or losing `shell:execute` closes them with `4401`. Audit events `shell_opened` / `shell_closed` (`metadata: { mode, sessionId, durationMs, exitCode, reason }`, never the command). Shell rejections are close codes (`4401`/`4403`/`4404`/`4429`/`4408`), not HTTP statuses. See the main README, "Shell security".
 
@@ -104,7 +104,7 @@ Public: `POST /sessions`, `POST /auth/login` (admin dashboard), `/api/qcli/versi
 
 **Host routes:** protect your own endpoints with `[QcliAuthorize("perm")]` (MVC) or `.RequireQcliAuthorization("perm")` (minimal APIs). These guards are the only routes that accept [host tokens](#host-tokens-iapitokenmanager).
 
-The admin dashboard plugin authenticates through the users plugin when both are installed (login requires `admin:access`).
+The admin console plugin authenticates through the users plugin when both are installed (login requires `admin:access`).
 
 ## API Endpoints
 
@@ -148,7 +148,7 @@ While `mustChangePassword` is true a session may only call `GET/DELETE /sessions
 
 Protections (409): deleting yourself; deleting, disabling or removing `admin` from the last enabled admin; deleting a built-in group; duplicate user name/email or group name. Disabling a user or changing a password revokes sessions. Passwords are stored as PBKDF2-HMAC-SHA256 (`pbkdf2$100000$<salt>$<hash>`).
 
-The admin dashboard plugin keeps its own login at `/auth/login`; both plugins can be mounted at the same prefix.
+The admin console plugin keeps its own login at `/auth/login`; both plugins can be mounted at the same prefix.
 
 ## API tokens
 
@@ -387,7 +387,7 @@ refuse API tokens for an operation that needs an interactive sign-in.
 
 `server add` in the web CLI links a terminal to the server through the browser, like the OAuth device flow:
 
-1. The terminal sends `POST /link` with its name (`{ "client": "Qodalis CLI on Pixel 7" }`, optionally `permissions` for a scoped token) and gets a `linkId` (secret), a code such as `ABCD-2345` and the approval page (`/qcli/admin/link?code=ABCD-2345`, the admin dashboard).
+1. The terminal sends `POST /link` with its name (`{ "client": "Qodalis CLI on Pixel 7" }`, optionally `permissions` for a scoped token) and gets a `linkId` (secret), a code such as `ABCD-2345` and the approval page (`/qcli/admin/link?code=ABCD-2345`, the Qodalis Console).
 2. The user opens the page, signs in, compares the code and approves. Approving creates an API token for that user named `link <client>`, with the requested permissions (never more than the user has), listed and revocable like any token.
 3. The terminal polls `GET /link/{linkId}` every `interval` seconds and receives the token once.
 
@@ -432,7 +432,7 @@ Every entry has the `event`, the user it is about (`username`), who did it (`act
 - `properties`: the application's own values, e.g. the old and new value of a setting.
 
 The log is the [audit plugin](../audit/README.md)'s, which `AddUsers` adds: an application records its own changes in
-the same log through `IAuditStore.LogAsync`, so the dashboard's Audit page, the `audit` command and `GET /audit` show
+the same log through `IAuditStore.LogAsync`, so the Console's Audit page, the `audit` command and `GET /audit` show
 them all. Keep it in a database with [Qodalis.Cli.Plugin.Audit.EfCore](../audit-efcore/README.md)
 (`cli.AddEfCoreAuditStore(...)`); `SetAuditStore` here does the same as `cli.SetAuditStore<T>()`.
 
@@ -461,7 +461,7 @@ public Task<List<User>> QueryUsersAsync(string? query, int skip, int? take) =>
 
 ## External auth adapter
 
-The middleware order and a complete setup with the admin dashboard are in [Use with your app's sign-in](../../README.md#use-with-your-apps-sign-in).
+The middleware order and a complete setup with the admin console are in [Use with your app's sign-in](../../README.md#use-with-your-apps-sign-in).
 
 If the host application already authenticates requests, provide an `IExternalAuthAdapter` or use the delegate shortcut. The adapter receives the `HttpContext` and returns an `ExternalAuthResult` (user + admin flag) or `null`. Login (`POST /sessions`), logout (`DELETE /sessions/current`), `verify-password` and password changes then answer `501`, no `root` user is seeded (the built-in groups still are), and permissions come from the groups the adapter returns (`IsAdmin` adds `admin`) plus the result's
 `Permissions`. Group names missing from the group store grant nothing (and break nothing).
@@ -559,15 +559,15 @@ engine.registerModule(usersModule.configure({ server: 'dotnet' }));
 
 The client then logs in through `POST /sessions`, attaches the bearer token to every request to that server, and gains the `sessions` and `session-kick` commands.
 
-## Dashboard page
+## Console page
 
-The admin dashboard's pages of this plugin come with the package (not in guard-only mode, also when the host application signs users in). They are embedded in the package at build (from the sibling cli-server-dashboard repo, else the npm package) and served outside the API:
+The Qodalis Console's pages of this plugin come with the package (not in guard-only mode, also when the host application signs users in). They are embedded in the package at build (from the sibling qodalis-console (or cli-server-dashboard) repo, else the npm package) and served outside the API:
 
-- **Users** (users, groups, sessions; `users:read`, with the palette's user search): `@qodalis/cli-dashboard-module-users`, at `/qcli/modules/users`.
-- **Account** (the signed-in user's profile and password change; every user, in the dashboard's account menu, group `account`): the same build, served again at `/qcli/modules/account`; the module renders the page for this id and hides the password change when the host application signs users in.
-- **API tokens** (`@qodalis/cli-dashboard-module-tokens`; every user sees their own tokens): at `/qcli/modules/tokens`.
+- **Users** (users, groups, sessions; `users:read`, with the palette's user search): `@qodalis/console-module-users`, at `/qcli/modules/users`.
+- **Account** (the signed-in user's profile and password change; every user, in the Console's account menu, group `account`): the same build, served again at `/qcli/modules/account`; the module renders the page for this id and hides the password change when the host application signs users in.
+- **API tokens** (`@qodalis/console-module-tokens`; every user sees their own tokens): at `/qcli/modules/tokens`.
 
-`cli.ConfigureDashboardModule("users" | "tokens", files)` serves another build, `null` leaves the page out (the Account page follows `users` unless `ConfigureDashboardModule("account", …)` is set; see the root README's [Dashboard modules](../../README.md#dashboard-modules)).
+`cli.ConfigureConsoleModule("users" | "tokens", files)` serves another build, `null` leaves the page out (the Account page follows `users` unless `ConfigureConsoleModule("account", …)` is set; see the root README's [Console modules](../../README.md#console-modules)).
 
 ## Terminal commands
 
@@ -588,12 +588,12 @@ command (`config get users`).
 | `w` (`who`), `sessions` | signed in, `sessions:read` | Who is signed in, active sessions |
 | `session-kick <id>` | signed in (`sessions:revoke` for others) | Ends a session |
 | `token create <name>`, `token list` (`ls`), `token revoke <id>` (`rm`), `token permissions` | signed in (`tokens:revoke` for others' tokens) | API tokens |
-| `link approve <code> [--yes]`, `link deny <code>` | signed in | Approves or denies another terminal's link request (as the dashboard does) |
+| `link approve <code> [--yes]`, `link deny <code>` | signed in | Approves or denies another terminal's link request (as the Console does) |
 | `last [user]`, `audit`, `audit clear` | `audit:read`, `audit:clear` | Sign-in history and the audit log (the [audit plugin](../audit/README.md)) |
 
-## Install from the dashboard or in code
+## Install from the Console or in code
 
-The package declares an entry point (`UsersPluginEntry`, plugin id `users`), so it can be installed from the dashboard's
+The package declares an entry point (`UsersPluginEntry`, plugin id `users`), so it can be installed from the Console's
 marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
@@ -602,7 +602,7 @@ cli.AddPlugin<UsersPluginEntry>(new { protectServer = true });
 
 Its settings (config provider `users` unless noted; code options are their defaults, saved settings override them):
 `protectServer`, `allowNonExpiringTokens`, `defaultAdminPassword` (secret), provider `users-plugin`, read at start; order Auth (10) and its middleware first in the pipeline (do not call `UseQodalisUsers()` too); stores, adapters and guard-only mode need `cli.AddUsers` in code. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-dashboard).
+[Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## License
 

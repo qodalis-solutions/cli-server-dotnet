@@ -287,14 +287,14 @@ the default pages through `QueryExecutionsAsync` and groups in memory). `GET /jo
 
 Lists may leave the log entries out: `JobExecutionQuery.IncludeLogs` (default `false`) asks for them, and a store
 that leaves them out sets `JobExecution.LogCount` (the API's `logCount` reads `LogEntryCount`, either one).
-`GetExecutionAsync` returns one run with its logs; the run detail endpoint, `server jobs logs` and the dashboard read
+`GetExecutionAsync` returns one run with its logs; the run detail endpoint, `server jobs logs` and the Console read
 logs through it. The in-memory store keeps the logs in its lists.
 
 ## Jobs that run elsewhere
 
-The REST API, the MCP tools and the dashboard's jobs page work on an `ICliJobManager`. The default one runs the
+The REST API, the MCP tools and the Console's jobs page work on an `ICliJobManager`. The default one runs the
 jobs registered with `AddJob` in this process. When the host's jobs run somewhere else (a worker service, a queue,
-its own scheduler), implement `ICliJobManager` over them and register it; the CLI and the dashboard then list and
+its own scheduler), implement `ICliJobManager` over them and register it; the CLI and the Console then list and
 control those jobs:
 
 ```csharp
@@ -310,9 +310,9 @@ as the one running run. `StopAsync`, `CancelAsync` and `UpdateAsync` default to 
 `CliJobInfo.Actions` so clients hide what a job does not offer. Throw `KeyNotFoundException` for an unknown job
 (404) and `InvalidOperationException` when the job's state refuses the action (409).
 
-## Dashboard page
+## Console page
 
-The admin dashboard's Jobs page (`@qodalis/cli-dashboard-module-jobs`, `jobs:read`) comes with this package, with its cards on the dashboard's Overview (active jobs, runs of the last 24 hours, failing jobs), the command palette's entries (jump to a job) and its job search. It is embedded in the package at build (from the sibling cli-server-dashboard repo, else the npm package) and served at `/qcli/modules/jobs` outside the API; `cli.ConfigureDashboardModule("jobs", files)` serves another build, `null` leaves it out (see the root README's [Dashboard modules](../../README.md#dashboard-modules)).
+The Qodalis Console's Jobs page (`@qodalis/console-module-jobs`, `jobs:read`) comes with this package, with its cards on the Console's Overview (active jobs, runs of the last 24 hours, failing jobs), the command palette's entries (jump to a job) and its job search. It is embedded in the package at build (from the sibling qodalis-console (or cli-server-dashboard) repo, else the npm package) and served at `/qcli/modules/jobs` outside the API; `cli.ConfigureConsoleModule("jobs", files)` serves another build, `null` leaves it out (see the root README's [Console modules](../../README.md#console-modules)).
 
 ## Terminal commands
 
@@ -338,9 +338,9 @@ changes.
 
 History retention is also a setting: `config get jobs` / `config set jobs.history.<key> <value>` (core `config` command).
 
-## Install from the dashboard or in code
+## Install from the Console or in code
 
-The package declares an entry point (`JobsPluginEntry`, plugin id `jobs`), so it can be installed from the dashboard's
+The package declares an entry point (`JobsPluginEntry`, plugin id `jobs`), so it can be installed from the Console's
 marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
@@ -349,7 +349,7 @@ cli.AddPlugin<JobsPluginEntry>();
 
 Its settings (config provider `jobs` unless noted; code options are their defaults, saved settings override them):
 none of its own: the `jobs` config provider (history retention) is the scheduler's; runs are in memory unless jobs-efcore sets a storage. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-dashboard).
+[Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## License
 
