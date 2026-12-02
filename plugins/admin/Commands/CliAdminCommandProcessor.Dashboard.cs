@@ -27,7 +27,11 @@ public sealed partial class CliAdminCommandProcessor
         }
         catch (DashboardMarketplaceException ex)
         {
-            return string.Join('\n', new[] { $"Error: {ex.Message}" }.Concat((ex.Errors ?? new Dictionary<string, string>()).Select(e => $"  {e.Key}: {e.Value}")));
+            var hint = ex.Details?["code"]?.GetValue<string>() == "dependency-conflict"
+                ? new[] { "Install it alone with --no-deps (it then waits for its dependencies)." }
+                : [];
+            return string.Join('\n', new[] { $"Error: {ex.Message}" }.Concat(hint)
+                .Concat((ex.Errors ?? new Dictionary<string, string>()).Select(e => $"  {e.Key}: {e.Value}")));
         }
     }
 

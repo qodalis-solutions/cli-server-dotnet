@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Abstractions.Plugins;
 using Qodalis.Cli.Abstractions.Restart;
 using Qodalis.Cli.Models;
 using Qodalis.Cli.Plugins;
@@ -38,8 +39,9 @@ public sealed class InstalledServerPlugin
     /// <summary>
     /// <c>loaded</c>: running this version; <c>needs-configuration</c>: running, a required setting has no value;
     /// <c>pending</c>: installed or updated, running after a restart; <c>failed</c>: the last start could not load it
-    /// (<see cref="Error"/>); <c>skipped</c>: the host installed the same package; <c>removed</c>: removed, still running
-    /// until a restart.
+    /// (<see cref="Error"/>); <c>skipped</c>: the host installed the same package; <c>needs-dependencies</c>: a plugin it
+    /// requires is missing, incompatible or did not load (<see cref="Dependencies"/>); <c>removed</c>: removed, still
+    /// running until a restart.
     /// </summary>
     [JsonPropertyName("status")] public required string Status { get; init; }
 
@@ -66,6 +68,38 @@ public sealed class InstalledServerPlugin
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? UpdateAvailable { get; init; }
 
+    /// <summary>Its dependencies on other plugins, as the marketplace declared them at install (normalized: <c>before:&lt;range&gt;</c>).</summary>
+    [JsonPropertyName("requires")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? Requires { get; init; }
+
+    [JsonPropertyName("optional")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? Optional { get; init; }
+
+    [JsonPropertyName("requiresCapability")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? RequiresCapability { get; init; }
+
+    [JsonPropertyName("provides")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Provides { get; init; }
+
+    /// <summary>How its dependencies are doing (this start's, else the unmet ones the last start kept).</summary>
+    [JsonPropertyName("dependencies")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<CliPluginDependencyState>? Dependencies { get; init; }
+
+    /// <summary>The installed and loaded plugins that hard-require it.</summary>
+    [JsonPropertyName("dependents")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Dependents { get; init; }
+
+    /// <summary>True when it was installed as a dependency of another plugin.</summary>
+    [JsonPropertyName("auto")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Auto { get; init; }
+
     // What an install, update or removal answers (202)
 
     [JsonPropertyName("restartRequired")]
@@ -80,13 +114,20 @@ public sealed class InstalledServerPlugin
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? PreviousVersion { get; init; }
 
+    /// <summary>Every package the change installed or updated, in order, ending with the plugin itself.</summary>
+    [JsonPropertyName("installed")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ServerPluginInstalledItem>? Installed { get; init; }
+
     internal InstalledServerPlugin With(bool? restartRequired = null, bool? changed = null, string? previousVersion = null,
-        string? status = null, bool? updateAvailable = null) => new()
+        string? status = null, bool? updateAvailable = null, IReadOnlyList<ServerPluginInstalledItem>? installed = null) => new()
     {
         Name = Name, Package = Package, Version = Version, Title = Title, Icon = Icon, Description = Description,
         InstalledAt = InstalledAt, InstalledBy = InstalledBy, Status = status ?? Status, LoadedVersion = LoadedVersion, Error = Error, Missing = Missing, Settings = Settings,
         UpdateAvailable = updateAvailable ?? UpdateAvailable, RestartRequired = restartRequired ?? RestartRequired,
         Changed = changed ?? Changed, PreviousVersion = previousVersion ?? PreviousVersion,
+        Requires = Requires, Optional = Optional, RequiresCapability = RequiresCapability, Provides = Provides, Dependencies = Dependencies,
+        Dependents = Dependents, Auto = Auto, Installed = installed ?? Installed,
     };
 }
 
@@ -596,7 +637,9 @@ public sealed partial class ServerPluginMarketplace : IDisposable
 
     private CliServerPluginRecord? RecordOf(string name) => _plugins.Records().FirstOrDefault(r => r.Name == name);
 
-    private static bool Running(CliServerPluginState s) => s.Status is CliServerPluginStatuses.Loaded or CliServerPluginStatuses.NeedsConfiguration;
+    /// <summary>Loaded in this process (registered, or waiting for its settings or its dependencies).</summary>
+    private static bool Running(CliServerPluginState s) =>
+        s.Status is CliServerPluginStatuses.Loaded or CliServerPluginStatuses.NeedsConfiguration or CliServerPluginStatuses.NeedsDependencies;
 
     /// <summary>This process's states of installed plugins (not those added in code).</summary>
     private IEnumerable<CliServerPluginState> MarketplaceStates() => _plugins.States().Where(s => s.Source == CliServerPluginSources.Marketplace);
@@ -619,6 +662,10 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         {
             status = loaded == record.Version ? CliServerPluginStatuses.Loaded : "pending";
         }
+        var dependencies = loaded == record.Version ? state!.Dependencies : null;
+        if (dependencies == null && record.UnmetDependencies is { Count: > 0 }) dependencies = record.UnmetDependencies;
+        var declared = Fields(CliPluginDependencyResolver.Normalize(record.Declaration()));
+        var dependents = DependentsOf(record.Name).Select(d => d.Name).ToList();
         return new InstalledServerPlugin
         {
             Name = record.Name,
@@ -634,6 +681,13 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             Error = status is CliServerPluginStatuses.Loaded or "pending" ? null : error,
             Missing = status == CliServerPluginStatuses.NeedsConfiguration ? state?.Missing : null,
             Settings = state?.Settings ?? record.Settings,
+            Requires = declared.Requires,
+            Optional = declared.Optional,
+            RequiresCapability = declared.Capabilities,
+            Provides = declared.Provides,
+            Dependencies = dependencies is { Count: > 0 } ? dependencies.Select(d => d.Clone()).ToList() : null,
+            Dependents = dependents.Count > 0 ? dependents : null,
+            Auto = record.Auto == true ? true : null,
         };
     }
 
@@ -693,22 +747,52 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         }
     }
 
-    /// <summary><c>POST /installed</c>: installs this platform's package of <paramref name="name"/> (the newest compatible version, or <paramref name="version"/>).</summary>
+    /// <summary><c>POST /installed</c>: installs this platform's package of <paramref name="name"/> (the newest compatible version, or <paramref name="version"/>), with the plugins it requires.</summary>
     public Task<InstalledServerPlugin> InstallPluginAsync(string? name, string? version, DashboardMarketplaceActor actor, CancellationToken cancellationToken = default) =>
+        InstallPluginAsync(name, version, actor, new ServerPluginChangeOptions(), cancellationToken);
+
+    /// <summary>
+    /// <c>POST /installed</c>: installs this platform's package of <paramref name="name"/> (the newest compatible version,
+    /// or <paramref name="version"/>), with the plugins it requires first (the plan's <c>install</c> and <c>update</c>,
+    /// dependencies before dependents; <see cref="ServerPluginChangeOptions.Dependencies"/> false installs it alone, it
+    /// then shows <c>needs-dependencies</c>). A conflict refuses everything (409 <c>dependency-conflict</c> with the
+    /// plan); a failure stops there and says what was installed (<c>installed</c>).
+    /// </summary>
+    public Task<InstalledServerPlugin> InstallPluginAsync(string? name, string? version, DashboardMarketplaceActor actor, ServerPluginChangeOptions options,
+        CancellationToken cancellationToken = default) =>
         ExclusiveAsync(async () =>
         {
             var (plugin, own, target) = await PrepareAsync(name, version, cancellationToken);
             var pluginName = Str(plugin, "name")!;
             if (RecordOf(pluginName) is { } existing) throw new DashboardMarketplaceException(409, $"already installed: {pluginName}@{existing.Version}");
+            var installed = new List<ServerPluginInstalledItem>();
+            if (options.Dependencies)
+            {
+                var (plan, steps) = await PlanChangeAsync("install", plugin, own, target, cancellationToken);
+                if (!plan.Ok)
+                    throw new DashboardMarketplaceException(409, $"dependency conflict: {string.Join("; ", plan.Conflicts.Select(c => c.Message))}",
+                        details: new JsonObject { ["code"] = "dependency-conflict", ["plan"] = PlanJson(plan) });
+                await RunStepsAsync(steps, actor, installed, cancellationToken);
+            }
             var record = await InstallPackageAsync(plugin, own, target, actor, cancellationToken);
             _plugins.Save([.. _plugins.Records().Where(r => r.Name != record.Name), record]);
             var restartRequired = SyncRestart(record.Name, $"Install {record.Name} {record.Version}");
             await ChangedAsync("install", record, actor, null);
-            return View(record).With(restartRequired: restartRequired);
+            installed.Add(new ServerPluginInstalledItem(record.Name, record.Version));
+            return View(record).With(restartRequired: restartRequired, installed: installed);
         });
 
     /// <summary><c>PUT /installed/{name}</c>: updates to <paramref name="version"/> (default the newest compatible one); <c>changed: false</c> when it already is.</summary>
     public Task<InstalledServerPlugin> UpdatePluginAsync(string? name, string? version, DashboardMarketplaceActor actor, CancellationToken cancellationToken = default) =>
+        UpdatePluginAsync(name, version, actor, new ServerPluginChangeOptions(), cancellationToken);
+
+    /// <summary>
+    /// <c>PUT /installed/{name}</c>: updates to <paramref name="version"/> (default the newest compatible one), with what the
+    /// new version requires first; <c>changed: false</c> when it already is. Refused (409 <c>breaks-dependents</c> with
+    /// the plan) when an installed plugin requires a range the new version leaves, unless <see cref="ServerPluginChangeOptions.Force"/>.
+    /// </summary>
+    public Task<InstalledServerPlugin> UpdatePluginAsync(string? name, string? version, DashboardMarketplaceActor actor, ServerPluginChangeOptions options,
+        CancellationToken cancellationToken = default) =>
         ExclusiveAsync(async () =>
         {
             if (!CliServerPlugins.IsValidName(name)) throw new DashboardMarketplaceException(400, "invalid plugin name");
@@ -720,22 +804,47 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             var targetVersion = Str(target, "version")!;
             if (string.Equals(targetVersion, current.Version, StringComparison.OrdinalIgnoreCase))
                 return View(current).With(restartRequired: RestartPending(current.Name), changed: false, previousVersion: current.Version);
+            var (plan, steps) = await PlanChangeAsync("update", plugin, own, target, cancellationToken);
+            var breaks = plan.Conflicts.Where(c => c.Reason == "breaks-dependent").ToList();
+            var others = plan.Conflicts.Where(c => c.Reason != "breaks-dependent").ToList();
+            if (others.Count > 0)
+                throw new DashboardMarketplaceException(409, $"dependency conflict: {string.Join("; ", others.Select(c => c.Message))}",
+                    details: new JsonObject { ["code"] = "dependency-conflict", ["plan"] = PlanJson(plan) });
+            if (breaks.Count > 0 && !options.Force)
+                throw new DashboardMarketplaceException(409, $"breaks dependents: {string.Join("; ", breaks.Select(c => c.Message))} (force to update anyway)",
+                    details: new JsonObject { ["code"] = "breaks-dependents", ["plan"] = PlanJson(plan) });
+            var installed = new List<ServerPluginInstalledItem>();
+            await RunStepsAsync(steps, actor, installed, cancellationToken);
             var record = await InstallPackageAsync(plugin, own, target, actor, cancellationToken);
+            if (current.Auto == true) record.Auto = true;
             _plugins.Save(_plugins.Records().Select(r => r.Name == record.Name ? record : r).ToList());
             // The old version's files stay while this process may run them: removed unless they are loaded
             if (LoadedOf(current.Name)?.Version != current.Version) DeleteVersion(current.Package, current.Version);
             var restartRequired = SyncRestart(record.Name, $"Update {record.Name} {current.Version} -> {record.Version}");
             await ChangedAsync("update", record, actor, current.Version);
-            return View(record).With(restartRequired: restartRequired, changed: true, previousVersion: current.Version);
+            installed.Add(new ServerPluginInstalledItem(record.Name, record.Version));
+            return View(record).With(restartRequired: restartRequired, changed: true, previousVersion: current.Version, installed: installed);
         });
 
     /// <summary><c>DELETE /installed/{name}</c>: uninstalls the package; it keeps running until a restart.</summary>
     public Task<InstalledServerPlugin> RemovePluginAsync(string? name, DashboardMarketplaceActor actor) =>
+        RemovePluginAsync(name, actor, new ServerPluginChangeOptions());
+
+    /// <summary>
+    /// <c>DELETE /installed/{name}</c>: uninstalls the package; it keeps running until a restart. Refused (409
+    /// <c>has-dependents</c> with them) while installed or loaded plugins require it, unless <see cref="ServerPluginChangeOptions.Force"/>.
+    /// </summary>
+    public Task<InstalledServerPlugin> RemovePluginAsync(string? name, DashboardMarketplaceActor actor, ServerPluginChangeOptions options) =>
         ExclusiveAsync(async () =>
         {
             if (!CliServerPlugins.IsValidName(name)) throw new DashboardMarketplaceException(400, "invalid plugin name");
             if (!_plugins.Enabled) throw new DashboardMarketplaceException(403, "server plugins disabled");
             var current = RecordOf(name!) ?? throw new DashboardMarketplaceException(404, $"not installed: {name}");
+            var dependents = DependentsOf(current.Name);
+            if (dependents.Count > 0 && !options.Force)
+                throw new DashboardMarketplaceException(409,
+                    $"has dependents: {string.Join(", ", dependents.Select(d => d.Name))} require {current.Name} (force to remove it anyway)",
+                    details: new JsonObject { ["code"] = "has-dependents", ["dependents"] = System.Text.Json.JsonSerializer.SerializeToNode(dependents) });
             _plugins.Save(_plugins.Records().Where(r => r.Name != current.Name).ToList());
             var loaded = LoadedOf(current.Name);
             if (loaded == null) DeleteVersion(current.Package, current.Version);
@@ -935,7 +1044,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         if (IsBuiltIn(Str(plugin, "name"), package, AddedInCode(package)))
         {
             // Part of the server: recorded with the server's copy's version, nothing downloaded or extracted
-            return NewRecord(plugin, package, CliPluginLoadContext.HostVersion(package) ?? version, integrity, new Dictionary<string, string>(), actor);
+            return NewRecord(plugin, target, package, CliPluginLoadContext.HostVersion(package) ?? version, integrity, new Dictionary<string, string>(), actor);
         }
         var bytes = await DownloadAsync(package, version, cancellationToken);
         if (!CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(Sha512Integrity(bytes)), System.Text.Encoding.ASCII.GetBytes(integrity)))
@@ -1080,14 +1189,16 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             throw;
         }
 
-        return NewRecord(plugin, package, version, integrity, files, actor);
+        return NewRecord(plugin, target, package, version, integrity, files, actor);
     }
 
-    private CliServerPluginRecord NewRecord(JsonObject plugin, string package, string version, string integrity, Dictionary<string, string> files,
+    private CliServerPluginRecord NewRecord(JsonObject plugin, JsonObject target, string package, string version, string integrity, Dictionary<string, string> files,
         DashboardMarketplaceActor actor)
     {
         var title = new[] { Str(plugin, "title"), Str(plugin, "name") }.First(t => !string.IsNullOrWhiteSpace(t))!.Trim();
         var description = Str(plugin, "description");
+        // Its dependencies on other plugins, from the marketplace's version: its dependents are known without loading it
+        var declared = Fields(DependenciesOf(target));
         return new CliServerPluginRecord
         {
             Name = Str(plugin, "name")!,
@@ -1100,6 +1211,10 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             Description = description != null && description.Length > 500 ? description[..500] : description,
             InstalledAt = _time.GetUtcNow().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
             InstalledBy = actor.UserName,
+            Requires = declared.Requires,
+            Optional = declared.Optional,
+            RequiresCapability = declared.Capabilities,
+            Provides = declared.Provides,
         };
     }
 

@@ -18,10 +18,11 @@ namespace Qodalis.Cli.Plugin.Admin.Controllers;
 /// <item><c>GET /</c>: <c>{ marketplaceUrl, install, platform: 'dotnet', serverVersion, enabled }</c></item>
 /// <item><c>GET /plugins?query=&amp;page=&amp;pageSize=&amp;platform=</c>: the marketplace's server plugins, annotated (<c>platform</c>, <c>otherPlatforms</c>, <c>autoInstall</c>, <c>updateAvailable</c>, <c>allowed</c>, <c>blockedReason</c>); <c>platform</c>: <c>this</c> (default: the ones with a .NET package), <c>all</c>, <c>node</c>, <c>python</c> or <c>dotnet</c> (400 for anything else). Plugins without a .NET package are not installable here.</item>
 /// <item><c>GET /plugins/{name}</c>: one plugin with its platforms and versions</item>
-/// <item><c>GET /installed</c>: the installed plugins and how they run (<c>status</c>, <c>loadedVersion</c>, <c>error</c>, <c>updateAvailable</c>)</item>
-/// <item><c>POST /installed</c> <c>{ name, version? }</c>: 202, the installed plugin with <c>restartRequired</c></item>
-/// <item><c>PUT /installed/{name}</c> <c>{ version? }</c>: 202 (200 with <c>changed: false</c> when it already is that version)</item>
-/// <item><c>DELETE /installed/{name}</c>: 202, the removed plugin</item>
+/// <item><c>GET /installed</c>: the installed plugins and how they run (<c>status</c>, <c>loadedVersion</c>, <c>error</c>, <c>updateAvailable</c>, <c>requires</c>, <c>dependencies</c>, <c>dependents</c>)</item>
+/// <item><c>GET /plan?action=install|update|remove&amp;name=&amp;version=</c>: what the change does to the other plugins: installed or updated with it, already there, conflicts, dependents (<c>ok</c> false when it cannot be done as is)</item>
+/// <item><c>POST /installed</c> <c>{ name, version?, dependencies? }</c>: 202, the installed plugin with <c>restartRequired</c> and <c>installed</c> (its dependencies first); <c>dependencies: false</c> installs it alone; 409 <c>dependency-conflict</c> with the plan</item>
+/// <item><c>PUT /installed/{name}</c> <c>{ version?, force? }</c>: 202 (200 with <c>changed: false</c> when it already is that version); 409 <c>breaks-dependents</c> with the plan unless <c>force</c></item>
+/// <item><c>DELETE /installed/{name}?force=true</c>: 202, the removed plugin; 409 <c>has-dependents</c> with them unless <c>force</c></item>
 /// </list>
 /// </summary>
 [ApiController]
@@ -37,7 +38,12 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
         return new ContentResult { StatusCode = status, Content = json, ContentType = "application/json; charset=utf-8" };
     }
 
-    private ContentResult Error(int status, string message) => Send(status, new JsonObject { ["error"] = message });
+    private ContentResult Error(int status, string message, JsonObject? details = null)
+    {
+        var body = new JsonObject { ["error"] = message };
+        foreach (var (key, value) in details ?? []) body[key] = value?.DeepClone();
+        return Send(status, body);
+    }
 
     private async Task<IActionResult> Run(Func<ServerPluginMarketplace, Task<IActionResult>> action)
     {
@@ -48,7 +54,7 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
         }
         catch (DashboardMarketplaceException ex)
         {
-            return Error(ex.Status, ex.Message);
+            return Error(ex.Status, ex.Message, ex.Details);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -114,6 +120,14 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
         _ => string.Empty,
     };
 
+    /// <summary>A boolean field: absent is null; anything but true or false is 400 <c>invalid &lt;key&gt; (true or false)</c>.</summary>
+    private static bool? BoolField(JsonObject body, string key) => body[key] switch
+    {
+        null when !body.ContainsKey(key) => null,
+        JsonValue v when v.GetValueKind() is JsonValueKind.True or JsonValueKind.False => v.GetValue<bool>(),
+        _ => throw new DashboardMarketplaceException(400, $"invalid {key} (true or false)"),
+    };
+
     [HttpGet]
     public Task<IActionResult> Info() => Run(m => Task.FromResult<IActionResult>(Send(200, m.Info())));
 
@@ -130,6 +144,13 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
     public Task<IActionResult> Details(string name, CancellationToken cancellationToken) => Run(async m =>
         Send(200, await m.DetailsAsync(NameOf(name), cancellationToken)));
 
+    [HttpGet("plan")]
+    public Task<IActionResult> Plan(CancellationToken cancellationToken) => Run(async m =>
+    {
+        string? One(string key) => Request.Query.TryGetValue(key, out var v) ? v.ToString() : null;
+        return Send(200, await m.PlanAsync(One("action"), One("name"), One("version"), cancellationToken));
+    });
+
     [HttpGet("installed")]
     public Task<IActionResult> Installed(CancellationToken cancellationToken) => Run(async m =>
         Send(200, await m.InstalledAsync(checkUpdates: true, cancellationToken)));
@@ -139,7 +160,9 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
     {
         if (Installer(out var denied) is not { } actor) return denied!;
         var body = await BodyAsync();
-        return Send(202, await m.InstallPluginAsync(Field(body, "name"), Field(body, "version"), actor, HttpContext.RequestAborted));
+        var dependencies = BoolField(body, "dependencies");
+        return Send(202, await m.InstallPluginAsync(Field(body, "name"), Field(body, "version"), actor,
+            new ServerPluginChangeOptions { Dependencies = dependencies != false }, HttpContext.RequestAborted));
     });
 
     [HttpPut("installed/{**name}")]
@@ -147,7 +170,9 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
     {
         if (Installer(out var denied) is not { } actor) return denied!;
         var body = await BodyAsync();
-        var result = await m.UpdatePluginAsync(NameOf(name), Field(body, "version"), actor, HttpContext.RequestAborted);
+        var force = BoolField(body, "force");
+        var result = await m.UpdatePluginAsync(NameOf(name), Field(body, "version"), actor, new ServerPluginChangeOptions { Force = force == true },
+            HttpContext.RequestAborted);
         return Send(result.Changed == false ? 200 : 202, result);
     });
 
@@ -155,6 +180,8 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
     public Task<IActionResult> Remove(string name) => Run(async m =>
     {
         if (Installer(out var denied) is not { } actor) return denied!;
-        return Send(202, await m.RemovePluginAsync(NameOf(name), actor));
+        var force = Request.Query.TryGetValue("force", out var f) ? f.ToString() : null;
+        if (force is not (null or "true" or "false")) throw new DashboardMarketplaceException(400, "invalid force (true or false)");
+        return Send(202, await m.RemovePluginAsync(NameOf(name), actor, new ServerPluginChangeOptions { Force = force == "true" }));
     });
 }

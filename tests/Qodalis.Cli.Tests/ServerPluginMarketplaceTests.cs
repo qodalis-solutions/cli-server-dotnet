@@ -111,6 +111,11 @@ internal sealed class FakeServerMarketplaceNet : HttpMessageHandler
         return v;
     }
 
+    /// <summary>The capabilities the plugin's latest version provides.</summary>
+    private static List<string> LatestProvides(JsonObject plugin) =>
+        ((plugin["versions"] as JsonArray)?.OfType<JsonObject>().LastOrDefault()?["provides"] as JsonArray)?
+            .Select(c => c?.GetValue<string>()).OfType<string>().ToList() ?? [];
+
     private static HttpResponseMessage Json(HttpStatusCode status, JsonNode body) =>
         new(status) { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
 
@@ -126,8 +131,11 @@ internal sealed class FakeServerMarketplaceNet : HttpMessageHandler
             {
                 var items = new JsonArray();
                 var platform = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query)["platform"];
+                var provides = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query)["provides"];
                 foreach (var p in Plugins.Values)
                 {
+                    // provides=<capability>: the plugins whose latest version provides it
+                    if (provides != null && !LatestProvides(p).Contains(provides)) continue;
                     var item = (JsonObject)p.DeepClone();
                     var latest = (item["versions"] as JsonArray)!.OfType<JsonObject>().Select(v => v["version"]!.GetValue<string>()).LastOrDefault();
                     item.Remove("versions");

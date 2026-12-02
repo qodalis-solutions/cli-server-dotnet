@@ -85,12 +85,16 @@ public sealed class DashboardMarketplaceOptions
 /// A refused or failed marketplace operation: the HTTP status and the <c>{ error }</c> text (<see cref="Errors"/>:
 /// per-key messages of settings).
 /// </summary>
-public sealed class DashboardMarketplaceException(int status, string message, IReadOnlyDictionary<string, string>? errors = null) : Exception(message)
+public sealed class DashboardMarketplaceException(int status, string message, IReadOnlyDictionary<string, string>? errors = null,
+    System.Text.Json.Nodes.JsonObject? details = null) : Exception(message)
 {
     public int Status { get; } = status;
 
     /// <summary>Per-key messages of the settings given with an install or update (400 <c>validation failed</c>); null otherwise.</summary>
     public IReadOnlyDictionary<string, string>? Errors { get; } = errors;
+
+    /// <summary>More fields of the error's body (<c>code</c>, <c>plan</c>, <c>dependents</c>, <c>installed</c>); null otherwise.</summary>
+    public System.Text.Json.Nodes.JsonObject? Details { get; } = details;
 }
 
 /// <summary>Who installs or removes a plugin (recorded as <c>installedBy</c> and in the audit log).</summary>
