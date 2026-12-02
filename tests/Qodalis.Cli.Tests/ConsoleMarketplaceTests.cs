@@ -41,7 +41,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
     private const string Jsdelivr = FakeMarketplaceNet.Jsdelivr;
     private const string Unpkg = FakeMarketplaceNet.Unpkg;
     private const string V1 = "/api/v1/qcli";
-    private const string Base = V1 + "/dashboard/marketplace";
+    private const string Base = V1 + "/console/marketplace";
     private const string Tickets = "@acme/cli-dashboard-tickets";
     private const string Jobs = "@qodalis/cli-dashboard-module-jobs";
 
@@ -73,7 +73,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         body["extensions"]!.AsArray().Select(e => e!["id"]!.GetValue<string>()).ToList();
 
     private static async Task<JsonObject?> Extension(Host h, string id) =>
-        (await Json(await h.Get($"{V1}/dashboard/extensions")))["extensions"]!.AsArray()
+        (await Json(await h.Get($"{V1}/console/extensions")))["extensions"]!.AsArray()
         .FirstOrDefault(e => e!["id"]!.GetValue<string>() == id)?.AsObject();
 
     // ---------------------------------------------------------------- helpers
@@ -731,7 +731,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         Assert.Equal("1.2.0", body["version"]!.GetValue<string>());
         Assert.Equal("tickets", body["id"]!.GetValue<string>());
         Assert.Equal(["1.2.0"], Entries(Path.Combine(h.Dir, "@acme+cli-dashboard-tickets")));
-        var pages = (await Json(await h.Get($"{V1}/dashboard/extensions")))["extensions"]!.AsArray().Where(e => e!["id"]!.GetValue<string>() == "tickets").ToList();
+        var pages = (await Json(await h.Get($"{V1}/console/extensions")))["extensions"]!.AsArray().Where(e => e!["id"]!.GetValue<string>() == "tickets").ToList();
         var page = Assert.Single(pages)!;
         Assert.Equal("1.2.0", page["version"]!.GetValue<string>());
         Assert.NotEqual(oldEntry, page["entry"]!.GetValue<string>());
@@ -771,7 +771,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         Assert.Equal("tickets", body["id"]!.GetValue<string>());
         Assert.False(Directory.Exists(Path.Combine(h.Dir, "@acme+cli-dashboard-tickets")));
         Assert.True(File.Exists(Path.Combine(h.Dir, "@qodalis+cli-dashboard-module-jobs", "1.0.0", "extension.js")));
-        var ids = ExtensionIds(await Json(await h.Get($"{V1}/dashboard/extensions")));
+        var ids = ExtensionIds(await Json(await h.Get($"{V1}/console/extensions")));
         Assert.Contains("jobs", ids);
         Assert.DoesNotContain("tickets", ids);
         Assert.Equal(404, (int)(await h.Get("/qcli/modules/tickets/extension.js", auth: false)).StatusCode);
@@ -832,7 +832,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
 
         var second = await StartAsync(net, dir: first.Dir,
             configure: cli => cli.AddConsoleExtension(new CliConsoleExtension { Id = "jobs", Title = "Host jobs", Entry = "/jobs.js" }));
-        var extensions = (await Json(await second.Get($"{V1}/dashboard/extensions")))["extensions"]!.AsArray();
+        var extensions = (await Json(await second.Get($"{V1}/console/extensions")))["extensions"]!.AsArray();
         Assert.DoesNotContain(extensions, e => e!["source"] != null);
         Assert.Equal("Host jobs", extensions.First(e => e!["id"]!.GetValue<string>() == "jobs")!["title"]!.GetValue<string>());
         Assert.Equal(404, (int)(await second.Get("/qcli/modules/tickets/extension.js", auth: false)).StatusCode);
@@ -896,13 +896,13 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         Assert.Equal(200, (int)(await h.GetAsync($"{Base}/plugins", tokens["viewer"])).StatusCode);
         Assert.Equal(200, (int)(await h.GetAsync($"{Base}/installed", tokens["viewer"])).StatusCode);
 
-        var denied = await h.PostAsync($"dashboard/marketplace/installed", tokens["viewer"], new { name = Tickets });
+        var denied = await h.PostAsync($"console/marketplace/installed", tokens["viewer"], new { name = Tickets });
         Assert.Equal(403, (int)denied.StatusCode);
         Assert.Contains("console:install", await denied.Content.ReadAsStringAsync());
         Assert.Equal(403, (int)(await h.SendAsync(HttpMethod.Put, $"{Base}/installed/{Tickets}", tokens["viewer"], new { })).StatusCode);
         Assert.Equal(403, (int)(await h.SendAsync(HttpMethod.Delete, $"{Base}/installed/{Tickets}", tokens["viewer"])).StatusCode);
 
-        var ok = await h.PostAsync("dashboard/marketplace/installed", tokens["installer"], new { name = Tickets });
+        var ok = await h.PostAsync("console/marketplace/installed", tokens["installer"], new { name = Tickets });
         Assert.Equal(201, (int)ok.StatusCode);
         Assert.Equal("installer", (await Json(ok))["installedBy"]!.GetValue<string>());
         Assert.Equal(200, (int)(await h.SendAsync(HttpMethod.Delete, $"{Base}/installed/{Tickets}", tokens["root"])).StatusCode);
@@ -921,7 +921,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
     {
         var (h, net, _, tokens) = await StartProtectedAsync([]);
         net.Publish(Tickets, V("1.0.0"));
-        Assert.Equal(201, (int)(await h.PostAsync("dashboard/marketplace/installed", tokens["root"], new { name = Tickets })).StatusCode);
+        Assert.Equal(201, (int)(await h.PostAsync("console/marketplace/installed", tokens["root"], new { name = Tickets })).StatusCode);
         Assert.Equal(200, (int)(await h.GetAsync("/qcli/modules/tickets/extension.js")).StatusCode);
     }
 
