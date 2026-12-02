@@ -5,15 +5,15 @@ using System.Text.RegularExpressions;
 namespace Qodalis.Cli.Models;
 
 /// <summary>
-/// A page a plugin adds to the admin dashboard: the dashboard lists it in its navigation and, when it is opened,
-/// loads <see cref="Entry"/> (an ES module the plugin serves) and mounts it (see the dashboard's
-/// <c>docs/extensions.md</c>). Registered with <c>CliBuilder.AddDashboardExtension</c>; served by the admin plugin at
-/// <c>GET /api/v1/qcli/dashboard/extensions</c>.
+/// A page a plugin adds to the Qodalis Console (a Console extension): the Console lists it in its navigation and, when it is opened,
+/// loads <see cref="Entry"/> (an ES module the plugin serves) and mounts it (see the Console's
+/// <c>docs/extensions.md</c>). Registered with <c>CliBuilder.AddConsoleExtension</c>; served by the admin plugin at
+/// <c>GET /api/v1/qcli/console/extensions</c>.
 /// </summary>
-public partial class CliDashboardExtension
+public partial class CliConsoleExtension
 {
     /// <summary>
-    /// The navigation groups; any other value becomes <c>system</c>. <c>account</c> is listed in the dashboard's
+    /// The navigation groups; any other value becomes <c>system</c>. <c>account</c> is listed in the Console's
     /// account menu (the signed-in user's menu) instead of the sidebar.
     /// </summary>
     public static readonly IReadOnlyList<string> Groups = ["overview", "operations", "data", "access", "system", "account"];
@@ -38,7 +38,7 @@ public partial class CliDashboardExtension
 
     /// <summary>
     /// Navigation group: <c>overview</c>, <c>operations</c>, <c>data</c>, <c>access</c>, <c>system</c> (default), or
-    /// <c>account</c>: listed in the dashboard's account menu (the signed-in user's menu) instead of the sidebar.
+    /// <c>account</c>: listed in the Console's account menu (the signed-in user's menu) instead of the sidebar.
     /// </summary>
     [JsonPropertyName("group")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -63,14 +63,14 @@ public partial class CliDashboardExtension
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Styles { get; init; }
 
-    /// <summary>Shown in the page's error panel, and as the version added in code on the dashboard's Marketplace tab.</summary>
+    /// <summary>Shown in the page's error panel, and as the version added in code on the Console's Marketplace tab.</summary>
     [JsonPropertyName("version")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Version { get; init; }
 
     /// <summary>
     /// Slots the module fills besides its page (see <see cref="WidgetSlots"/>): <c>overview</c> shows its cards on
-    /// the dashboard's Overview, <c>palette</c> adds entries to its command palette (e.g. jump to a job). Left out of
+    /// the Console's Overview, <c>palette</c> adds entries to its command palette (e.g. jump to a job). Left out of
     /// the JSON when empty.
     /// </summary>
     [JsonPropertyName("widgets")]
@@ -78,7 +78,7 @@ public partial class CliDashboardExtension
     public IReadOnlyList<string>? Widgets { get; init; }
 
     /// <summary>
-    /// A path below the page ending where search text goes (<c>/?q=</c>): the dashboard's command palette offers
+    /// A path below the page ending where search text goes (<c>/?q=</c>): the Console's command palette offers
     /// "Search &lt;title&gt; for …" and opens <c>/x/&lt;id&gt;&lt;search&gt;&lt;text&gt;</c>.
     /// </summary>
     [JsonPropertyName("search")]
@@ -86,7 +86,7 @@ public partial class CliDashboardExtension
     public string? Search { get; init; }
 
     /// <summary>
-    /// The npm package the page comes from (<c>@qodalis/cli-dashboard-module-jobs</c>): the dashboard's Marketplace tab
+    /// The npm package the page comes from (<c>@qodalis/console-module-jobs</c>, or its old name <c>@qodalis/cli-dashboard-module-jobs</c>): the Console's Marketplace tab
     /// shows that package as added in code, and the server refuses to install it from the marketplace.
     /// </summary>
     [JsonPropertyName("package")]
@@ -114,7 +114,7 @@ public partial class CliDashboardExtension
     [GeneratedRegex(@"^(?:@[a-z0-9-~][a-z0-9-._~]*/)?[a-z0-9-~][a-z0-9-._~]*\z")]
     private static partial Regex PackagePattern();
 
-    private static ArgumentException Invalid(string reason) => new($"invalid dashboard extension: {reason}");
+    private static ArgumentException Invalid(string reason) => new($"invalid Console extension: {reason}");
 
     private static bool IsUrl(string? value)
     {
@@ -133,9 +133,9 @@ public partial class CliDashboardExtension
 
     /// <summary>
     /// Validates the extension and returns a copy (an unknown group becomes <c>system</c>). Throws
-    /// <see cref="ArgumentException"/> <c>invalid dashboard extension: &lt;reason&gt;</c>.
+    /// <see cref="ArgumentException"/> <c>invalid Console extension: &lt;reason&gt;</c>.
     /// </summary>
-    public CliDashboardExtension Validate()
+    public CliConsoleExtension Validate()
     {
         if (Id is null || !IdPattern().IsMatch(Id)) throw Invalid($"id must match {IdPattern()}");
         if (string.IsNullOrWhiteSpace(Title) || Title.Length > 40) throw Invalid($"{Id}: title must be 1-40 characters");
@@ -154,7 +154,7 @@ public partial class CliDashboardExtension
             throw Invalid($"{Id}: search must be a path below the page starting with /");
         if (Package is not null && (Package.Length > 214 || !PackagePattern().IsMatch(Package)))
             throw Invalid($"{Id}: package must be an npm package name");
-        return new CliDashboardExtension
+        return new CliConsoleExtension
         {
             Id = Id,
             Title = Title,
@@ -174,23 +174,23 @@ public partial class CliDashboardExtension
 }
 
 /// <summary>
-/// The dashboard extensions of this host, in registration order: the ones registered with
-/// <c>CliBuilder.AddDashboardExtension</c>, then those added and removed at runtime (the admin plugin's marketplace
-/// plugins). <c>GET /api/v1/qcli/dashboard/extensions</c> reads <see cref="All"/> on every request.
+/// The Console extensions of this host, in registration order: the ones registered with
+/// <c>CliBuilder.AddConsoleExtension</c>, then those added and removed at runtime (the admin plugin's marketplace
+/// plugins). <c>GET /api/v1/qcli/console/extensions</c> reads <see cref="All"/> on every request.
 /// </summary>
-public class CliDashboardExtensions
+public class CliConsoleExtensions
 {
     private readonly object _lock = new();
-    private readonly List<CliDashboardExtension> _extensions;
-    private CliDashboardExtension[]? _snapshot;
+    private readonly List<CliConsoleExtension> _extensions;
+    private CliConsoleExtension[]? _snapshot;
 
-    public CliDashboardExtensions(IEnumerable<CliDashboardExtension> extensions)
+    public CliConsoleExtensions(IEnumerable<CliConsoleExtension> extensions)
     {
         _extensions = extensions.ToList();
     }
 
     /// <summary>Every extension now, in registration order (a snapshot).</summary>
-    public IReadOnlyList<CliDashboardExtension> All
+    public IReadOnlyList<CliConsoleExtension> All
     {
         get
         {
@@ -205,18 +205,18 @@ public class CliDashboardExtensions
     }
 
     /// <summary>
-    /// Adds an extension at runtime, validated (see <see cref="CliDashboardExtension.Validate"/>). Throws
+    /// Adds an extension at runtime, validated (see <see cref="CliConsoleExtension.Validate"/>). Throws
     /// <see cref="ArgumentException"/> for an invalid one, <see cref="InvalidOperationException"/>
-    /// <c>dashboard extension already registered: &lt;id&gt;</c> when the id is taken.
+    /// <c>Console extension already registered: &lt;id&gt;</c> when the id is taken.
     /// </summary>
-    public CliDashboardExtension Add(CliDashboardExtension extension)
+    public CliConsoleExtension Add(CliConsoleExtension extension)
     {
         ArgumentNullException.ThrowIfNull(extension);
         var valid = extension.Validate();
         lock (_lock)
         {
             if (_extensions.Any(e => e.Id == valid.Id))
-                throw new InvalidOperationException($"dashboard extension already registered: {valid.Id}");
+                throw new InvalidOperationException($"Console extension already registered: {valid.Id}");
             _extensions.Add(valid);
             _snapshot = null;
         }

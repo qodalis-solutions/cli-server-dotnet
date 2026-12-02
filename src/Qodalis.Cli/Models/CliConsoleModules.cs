@@ -3,14 +3,14 @@ using Qodalis.Cli.Security;
 namespace Qodalis.Cli.Models;
 
 /// <summary>
-/// The dashboard pages of the built-in plugins, each served by the package that owns its API (it embeds the build and
-/// calls <c>CliBuilder.AddDashboardModule</c>): jobs by the jobs plugin, audit by the audit plugin, users, account and
+/// The Console pages of the built-in plugins, each served by the package that owns its API (it embeds the build and
+/// calls <c>CliBuilder.AddConsoleModule</c>): jobs by the jobs plugin, audit by the audit plugin, users, account and
 /// API tokens by the users plugin, filesystem and data explorer by this package (<c>AddFileSystem</c>, <c>AddDataExplorerProvider</c>).
 /// </summary>
-public static class CliDashboardModules
+public static class CliConsoleModules
 {
     /// <summary>Jobs: the page, its Overview cards, palette entries (jump to a job) and the palette's job search.</summary>
-    public static readonly CliDashboardModule Jobs = new()
+    public static readonly CliConsoleModule Jobs = new()
     {
         Id = "jobs",
         Title = "Jobs",
@@ -24,7 +24,7 @@ public static class CliDashboardModules
     };
 
     /// <summary>The audit log, with the palette's audit search.</summary>
-    public static readonly CliDashboardModule Audit = new()
+    public static readonly CliConsoleModule Audit = new()
     {
         Id = "audit",
         Title = "Audit",
@@ -37,7 +37,7 @@ public static class CliDashboardModules
     };
 
     /// <summary>The filesystem API's files.</summary>
-    public static readonly CliDashboardModule FileSystem = new()
+    public static readonly CliConsoleModule FileSystem = new()
     {
         Id = "filesystem",
         Title = "Filesystem",
@@ -49,7 +49,7 @@ public static class CliDashboardModules
     };
 
     /// <summary>The data explorer's sources and queries.</summary>
-    public static readonly CliDashboardModule DataExplorer = new()
+    public static readonly CliConsoleModule DataExplorer = new()
     {
         Id = "data-explorer",
         Title = "Data explorer",
@@ -63,7 +63,7 @@ public static class CliDashboardModules
     };
 
     /// <summary>API tokens: every user sees their own, so no permission.</summary>
-    public static readonly CliDashboardModule Tokens = new()
+    public static readonly CliConsoleModule Tokens = new()
     {
         Id = "tokens",
         Title = "API tokens",
@@ -74,7 +74,7 @@ public static class CliDashboardModules
     };
 
     /// <summary>Users, groups and sessions, with the palette's user search.</summary>
-    public static readonly CliDashboardModule Users = new()
+    public static readonly CliConsoleModule Users = new()
     {
         Id = "users",
         Title = "Users",
@@ -87,10 +87,10 @@ public static class CliDashboardModules
     };
 
     /// <summary>
-    /// The signed-in user's account (profile, password change): every user, in the dashboard's account menu. The
+    /// The signed-in user's account (profile, password change): every user, in the Console's account menu. The
     /// <see cref="Users"/> build renders it for this id; served again at <c>/qcli/modules/account</c>.
     /// </summary>
-    public static readonly CliDashboardModule Account = new()
+    public static readonly CliConsoleModule Account = new()
     {
         Id = "account",
         Title = "Account",

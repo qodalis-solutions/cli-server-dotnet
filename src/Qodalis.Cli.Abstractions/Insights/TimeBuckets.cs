@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Qodalis.Cli.Abstractions.Insights;
 
 /// <summary>
-/// A time range <c>[Since, Until)</c> cut into <see cref="Count"/> equal columns, as the dashboard's charts ask for them
+/// A time range <c>[Since, Until)</c> cut into <see cref="Count"/> equal columns, as the Console's charts ask for them
 /// (<c>since</c>/<c>until</c> or <c>from</c>/<c>to</c>, and <c>buckets</c>): column <c>i</c> covers
 /// <c>[Since + i * BucketMs, Since + (i + 1) * BucketMs)</c>.
 /// </summary>

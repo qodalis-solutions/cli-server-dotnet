@@ -52,7 +52,7 @@ builder.Services
 
         cli.AddAdmin();
 
-        // Logs in Seq, the dashboard's log history, when Seq:ServerUrl is set
+        // Logs in Seq, the Console's log history, when Seq:ServerUrl is set
         // (docker run -e ACCEPT_EULA=Y -e SEQ_FIRSTRUN_NOAUTHENTICATION=true -p 5341:80 datalust/seq).
         if (builder.Configuration["Seq:ServerUrl"] is { Length: > 0 } seqUrl)
         {

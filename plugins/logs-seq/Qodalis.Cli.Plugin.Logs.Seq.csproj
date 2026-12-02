@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Logs.Seq</RootNamespace>
     <Version>1.0.0-beta.35</Version>
-    <Description>Seq logs plugin for Qodalis CLI Server: sends the server's logs to Seq, tagged with the service name, and serves them as the dashboard's log history</Description>
+    <Description>Seq logs plugin for Qodalis CLI Server: sends the server's logs to Seq, tagged with the service name, and serves them as the Console's log history</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
     <PackageProjectUrl>https://qodalis.com/</PackageProjectUrl>
@@ -30,7 +30,7 @@
     <ProjectReference Include="..\..\src\Qodalis.Cli\Qodalis.Cli.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <!-- The package's icon on the admin dashboard's plugins page (CliInstalledPlugin.Icon) -->
+    <!-- The package's icon on the Console's plugins page (CliInstalledPlugin.Icon) -->
     <AssemblyMetadata Include="QodalisCliIcon" Value="📜" />
   </ItemGroup>
 </Project>

@@ -8,7 +8,7 @@ public partial class CliBuilder
     public CliServerRestartOptions RestartOptions { get; } = new();
 
     /// <summary>
-    /// How the server restarts from the dashboard, <c>admin restart</c> or <c>POST /api/v1/qcli/server/restart</c>:
+    /// How the server restarts from the Console, <c>admin restart</c> or <c>POST /api/v1/qcli/server/restart</c>:
     /// <c>Mode</c> <c>auto</c> (default: <c>exit</c> under a detected supervisor, else not supported), <c>exit</c> (the
     /// host stops and the process exits with <c>ExitCode</c>, default 75, for Docker, systemd, PM2, Kubernetes or IIS
     /// to start it again), <c>self</c> (the same command started again once the host stopped: bare runs and

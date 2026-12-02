@@ -56,7 +56,7 @@ public partial class CliBuilder
     /// Adds a server plugin in code through the same entry the marketplace uses (<c>[assembly: CliPlugin(typeof(T))]</c>),
     /// run with the installed plugins in the declared order. <paramref name="options"/> (an object, a dictionary or a
     /// <see cref="JsonObject"/>: <c>{ key: value }</c> for the section <c>settings</c>, or <c>{ section: { key: value } }</c>)
-    /// are the defaults of the plugin's settings, with source <c>code</c>; settings saved from the dashboard or
+    /// are the defaults of the plugin's settings, with source <c>code</c>; settings saved from the Console or
     /// <c>config set</c> override them, so the settings are the same whichever way the plugin was added. A required
     /// setting left without a value lists it as <c>needs-configuration</c>; a plugin that throws is left out and listed
     /// as <c>failed</c>. <paramref name="id"/>: its settings' id (default the attribute's <c>Id</c>, else the assembly's name).
@@ -93,11 +93,11 @@ public partial class CliBuilder
         return this;
     }
 
-    internal sealed record BuilderSnapshot(int Modules, int InstalledPlugins, int DashboardExtensions, int AssemblyParts,
+    internal sealed record BuilderSnapshot(int Modules, int InstalledPlugins, int ConsoleExtensions, int AssemblyParts,
         IFileStorageProvider? FileStorage, bool DataExplorer);
 
     /// <summary>What a plugin's registration may add, to take it back when it throws.</summary>
-    internal BuilderSnapshot Snapshot() => new(_modules.Count, _installedPlugins.Count, _dashboardExtensions.Count,
+    internal BuilderSnapshot Snapshot() => new(_modules.Count, _installedPlugins.Count, _consoleExtensions.Count,
         AdditionalAssemblyParts.Count, FileStorageProvider, HasDataExplorer);
 
     internal void Restore(BuilderSnapshot snapshot)
@@ -105,8 +105,8 @@ public partial class CliBuilder
         if (_modules.Count > snapshot.Modules) _modules.RemoveRange(snapshot.Modules, _modules.Count - snapshot.Modules);
         if (_installedPlugins.Count > snapshot.InstalledPlugins)
             _installedPlugins.RemoveRange(snapshot.InstalledPlugins, _installedPlugins.Count - snapshot.InstalledPlugins);
-        if (_dashboardExtensions.Count > snapshot.DashboardExtensions)
-            _dashboardExtensions.RemoveRange(snapshot.DashboardExtensions, _dashboardExtensions.Count - snapshot.DashboardExtensions);
+        if (_consoleExtensions.Count > snapshot.ConsoleExtensions)
+            _consoleExtensions.RemoveRange(snapshot.ConsoleExtensions, _consoleExtensions.Count - snapshot.ConsoleExtensions);
         if (AdditionalAssemblyParts.Count > snapshot.AssemblyParts)
             AdditionalAssemblyParts.RemoveRange(snapshot.AssemblyParts, AdditionalAssemblyParts.Count - snapshot.AssemblyParts);
         FileStorageProvider = snapshot.FileStorage;

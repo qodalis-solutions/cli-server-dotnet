@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Qodalis.Cli.Appearance;
 
 /// <summary>
-/// The CSS colors the Qodalis UIs (admin dashboard, portal site) accept in a theme: a hex color, a color function with
+/// The CSS colors the Qodalis UIs (Qodalis Console, portal site) accept in a theme: a hex color, a color function with
 /// plain numeric arguments, or a named color. Nothing that can end a declaration (<c>; { }</c>, quotes) or load
 /// anything (<c>url(</c>, <c>var(</c>).
 /// </summary>

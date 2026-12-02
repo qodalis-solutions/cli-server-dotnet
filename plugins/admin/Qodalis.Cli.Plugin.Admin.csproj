@@ -5,12 +5,12 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Admin</RootNamespace>
     <Version>1.0.0-beta.35</Version>
-    <Description>Admin dashboard plugin for Qodalis CLI Server</Description>
+    <Description>Admin plugin for Qodalis CLI Server: the Qodalis Console (the server's admin UI), its API and the marketplace</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
     <PackageProjectUrl>https://qodalis.com/</PackageProjectUrl>
     <RepositoryUrl>https://github.com/qodalis-solutions/cli-server-dotnet</RepositoryUrl>
-    <PackageTags>cli;qodalis;admin;dashboard;plugin</PackageTags>
+    <PackageTags>cli;qodalis;admin;console;dashboard;plugin</PackageTags>
     <PackageOutputPath>nupkg\</PackageOutputPath>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -38,44 +38,52 @@
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.14.0" />
   </ItemGroup>
 
-  <!-- Dashboard SPA embedding -->
+  <!--
+    The Qodalis Console (the admin SPA) embedded at wwwroot/admin: the sibling repo's dist (qodalis-console, else its old
+    name cli-server-dashboard), else the npm package (@qodalis/console, else @qodalis/cli-server-dashboard, the name
+    package.json pins until the new one is published).
+  -->
   <PropertyGroup>
-    <DashboardSourceDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', '..', '..', 'cli-server-dashboard', 'dist'))</DashboardSourceDir>
-    <DashboardNpmDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', 'node_modules', '@qodalis', 'cli-server-dashboard', 'dist'))</DashboardNpmDir>
-    <DashboardStagingDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', 'wwwroot', 'admin'))</DashboardStagingDir>
+    <ConsoleSourceDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', '..', '..', 'qodalis-console', 'dist'))</ConsoleSourceDir>
+    <ConsoleLegacySourceDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', '..', '..', 'cli-server-dashboard', 'dist'))</ConsoleLegacySourceDir>
+    <ConsoleNpmDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', 'node_modules', '@qodalis', 'console', 'dist'))</ConsoleNpmDir>
+    <ConsoleLegacyNpmDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', 'node_modules', '@qodalis', 'cli-server-dashboard', 'dist'))</ConsoleLegacyNpmDir>
+    <ConsoleStagingDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', 'wwwroot', 'admin'))</ConsoleStagingDir>
   </PropertyGroup>
 
-  <!-- Auto-install npm package when neither sibling repo nor node_modules exist -->
-  <Target Name="NpmInstallDashboard" BeforeTargets="ResolveDashboard"
-          Condition="!Exists('$(DashboardSourceDir)') AND !Exists('$(DashboardNpmDir)')">
-    <Message Importance="high" Text="Dashboard not found locally or in node_modules. Running npm install..." />
+  <!-- Auto-install the npm package when neither a sibling repo nor node_modules has the Console -->
+  <Target Name="NpmInstallConsole" BeforeTargets="ResolveConsole"
+          Condition="!Exists('$(ConsoleSourceDir)') AND !Exists('$(ConsoleLegacySourceDir)') AND !Exists('$(ConsoleNpmDir)') AND !Exists('$(ConsoleLegacyNpmDir)')">
+    <Message Importance="high" Text="Qodalis Console not found locally or in node_modules. Running npm install..." />
     <Exec Command="npm install --ignore-scripts" WorkingDirectory="$(MSBuildProjectDirectory)" IgnoreExitCode="true" />
   </Target>
 
-  <!-- Resolve dashboard directory: prefer sibling repo, fall back to npm package -->
-  <Target Name="ResolveDashboard" BeforeTargets="CopyDashboardFiles" DependsOnTargets="NpmInstallDashboard">
+  <!-- Resolve the Console's directory: the sibling repos first, then the npm packages -->
+  <Target Name="ResolveConsole" BeforeTargets="CopyConsoleFiles" DependsOnTargets="NpmInstallConsole">
     <PropertyGroup>
-      <DashboardResolvedDir Condition="Exists('$(DashboardSourceDir)')">$(DashboardSourceDir)</DashboardResolvedDir>
-      <DashboardResolvedDir Condition="'$(DashboardResolvedDir)' == '' AND Exists('$(DashboardNpmDir)')">$(DashboardNpmDir)</DashboardResolvedDir>
+      <ConsoleResolvedDir Condition="Exists('$(ConsoleSourceDir)')">$(ConsoleSourceDir)</ConsoleResolvedDir>
+      <ConsoleResolvedDir Condition="'$(ConsoleResolvedDir)' == '' AND Exists('$(ConsoleLegacySourceDir)')">$(ConsoleLegacySourceDir)</ConsoleResolvedDir>
+      <ConsoleResolvedDir Condition="'$(ConsoleResolvedDir)' == '' AND Exists('$(ConsoleNpmDir)')">$(ConsoleNpmDir)</ConsoleResolvedDir>
+      <ConsoleResolvedDir Condition="'$(ConsoleResolvedDir)' == '' AND Exists('$(ConsoleLegacyNpmDir)')">$(ConsoleLegacyNpmDir)</ConsoleResolvedDir>
     </PropertyGroup>
-    <Message Importance="high" Text="Dashboard resolved: $(DashboardResolvedDir)" Condition="'$(DashboardResolvedDir)' != ''" />
-    <Message Importance="high" Text="Dashboard UI not found. Admin dashboard will not be available." Condition="'$(DashboardResolvedDir)' == ''" />
+    <Message Importance="high" Text="Qodalis Console resolved: $(ConsoleResolvedDir)" Condition="'$(ConsoleResolvedDir)' != ''" />
+    <Message Importance="high" Text="Qodalis Console not found: it will not be served." Condition="'$(ConsoleResolvedDir)' == ''" />
   </Target>
 
-  <Target Name="CopyDashboardFiles" BeforeTargets="PrepareForBuild" DependsOnTargets="ResolveDashboard">
-    <ItemGroup Condition="'$(DashboardResolvedDir)' != ''">
-      <DashboardFiles Include="$(DashboardResolvedDir)**/*" />
+  <Target Name="CopyConsoleFiles" BeforeTargets="PrepareForBuild" DependsOnTargets="ResolveConsole">
+    <ItemGroup Condition="'$(ConsoleResolvedDir)' != ''">
+      <ConsoleFiles Include="$(ConsoleResolvedDir)**/*" />
     </ItemGroup>
-    <Copy SourceFiles="@(DashboardFiles)" DestinationFolder="$(DashboardStagingDir)%(RecursiveDir)" SkipUnchangedFiles="true" Condition="'$(DashboardResolvedDir)' != ''" />
+    <Copy SourceFiles="@(ConsoleFiles)" DestinationFolder="$(ConsoleStagingDir)%(RecursiveDir)" SkipUnchangedFiles="true" Condition="'$(ConsoleResolvedDir)' != ''" />
   </Target>
 
-  <Target Name="IncludeDashboardEmbeddedResources" BeforeTargets="PrepareForBuild;GenerateEmbeddedFilesManifest" DependsOnTargets="CopyDashboardFiles">
-    <ItemGroup Condition="Exists('$(DashboardStagingDir)')">
+  <Target Name="IncludeConsoleEmbeddedResources" BeforeTargets="PrepareForBuild;GenerateEmbeddedFilesManifest" DependsOnTargets="CopyConsoleFiles">
+    <ItemGroup Condition="Exists('$(ConsoleStagingDir)')">
       <EmbeddedResource Include="wwwroot/admin/**/*.*" />
     </ItemGroup>
   </Target>
   <ItemGroup>
-    <!-- The package's icon on the admin dashboard's plugins page (CliInstalledPlugin.Icon) -->
+    <!-- The package's icon on the Console's plugins page (CliInstalledPlugin.Icon) -->
     <AssemblyMetadata Include="QodalisCliIcon" Value="🎛️" />
   </ItemGroup>
 </Project>

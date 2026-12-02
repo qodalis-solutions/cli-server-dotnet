@@ -8,7 +8,7 @@ public partial class CliBuilder
     public CliNotificationsOptions NotificationsOptions { get; } = new();
 
     /// <summary>
-    /// The server's system notifications (<c>GET /api/v1/qcli/notifications</c>, the dashboard's bell, the
+    /// The server's system notifications (<c>GET /api/v1/qcli/notifications</c>, the Console's bell, the
     /// <c>notifications</c> command): <c>Notify(new() { Key, Kind, Severity, Title, Message, Link?, RequiredPermission? })</c>
     /// adds or updates the notification of a key, <c>Resolve(key)</c> removes it once the condition ended. Usable from
     /// the host's code and plugins' registrations (events start once the server runs); the same service is

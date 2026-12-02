@@ -31,10 +31,10 @@ public sealed class CliServerOptions
     public bool RequireAuthentication { get; set; }
 
     /// <summary>
-    /// On a server without authentication, let callers who are not signed in install server and dashboard plugins and
+    /// On a server without authentication, let callers who are not signed in install server and Console plugins and
     /// change settings (<c>plugins:install</c>, <c>dashboard:install</c>, <c>config:write</c>) through <c>/execute</c>,
     /// MCP and the config API. Default <c>false</c>: those need a signed-in caller (the users plugin, or the admin
-    /// dashboard's sign-in); reading stays open. Unsafe: anyone who reaches the server can then run code on it (a startup
+    /// Console's sign-in); reading stays open. Unsafe: anyone who reaches the server can then run code on it (a startup
     /// warning says so). Set with <c>CliBuilder.AllowAnonymousAdmin()</c>.
     /// </summary>
     public bool AllowAnonymousAdmin { get; set; }
@@ -48,7 +48,7 @@ public sealed class CliServerOptions
     /// <summary>
     /// True when requests are authenticated by the host application rather than by the CLI's own
     /// sign-in (set by an authentication plugin, e.g. the users plugin with <c>UseExternalAuth</c>).
-    /// The admin dashboard then signs in through the host (<c>GET /api/v1/qcli/auth/mode</c>).
+    /// The Qodalis Console then signs in through the host (<c>GET /api/v1/qcli/auth/mode</c>).
     /// </summary>
     public bool ExternalAuthentication { get; set; }
 
@@ -75,7 +75,7 @@ public sealed class CliServerOptions
 
     /// <summary>
     /// True when <paramref name="origin"/> is the request's own origin (same-origin requests, such as
-    /// the bundled admin dashboard, are never cross-site and are always allowed) or is listed in
+    /// the bundled Qodalis Console, are never cross-site and are always allowed) or is listed in
     /// <see cref="AllowedOrigins"/>.
     /// </summary>
     public bool IsOriginAllowed(string? origin, HttpRequest request)

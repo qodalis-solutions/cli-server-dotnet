@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace Qodalis.Cli.Abstractions.Restart;
 
-// Restarting the server from the dashboard, the `admin restart` command or the API (/api/v1/qcli/server/restart), and
+// Restarting the server from the Console, the `admin restart` command or the API (/api/v1/qcli/server/restart), and
 // the list of changes waiting for a restart. The same contract and JSON in the Node, .NET and Python servers. The
 // server implements ICliServerRestart (a singleton in the container); plugins mark their own pending changes with
 // MarkRequired.
@@ -86,7 +86,7 @@ public sealed class CliRestartRequirement
 /// <summary><c>GET /api/v1/qcli/server/restart</c>.</summary>
 public sealed class CliServerRestartStatus
 {
-    /// <summary>The server can restart itself (from the dashboard, the command or the API).</summary>
+    /// <summary>The server can restart itself (from the Console, the command or the API).</summary>
     [JsonPropertyName("supported")] public bool Supported { get; init; }
 
     /// <summary>The mode in effect (<c>auto</c> resolves to <c>exit</c>); null when not supported.</summary>

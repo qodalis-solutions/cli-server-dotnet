@@ -30,13 +30,17 @@ public static class CliCommandPermissions
 
     /// <summary>
     /// Permissions a caller who is not signed in never gets on a server without authentication, unless the host sets
-    /// <see cref="CliServerOptions.AllowAnonymousAdmin"/>: installing server and dashboard plugins and changing settings
-    /// (each can run code on the server). Reading stays open.
+    /// <see cref="CliServerOptions.AllowAnonymousAdmin"/>: installing server and Console plugins and changing settings
+    /// (each can run code on the server). Reading stays open. Holds <c>console:install</c> and its old name
+    /// <c>dashboard:install</c>, so a processor requiring either is refused.
     /// </summary>
     public static readonly IReadOnlyList<string> SignInRequired =
     [
         CliRoutePolicy.PluginsInstall,
+        CliRoutePolicy.ConsoleInstall,
+#pragma warning disable CS0618 // the old name stays refused too
         CliRoutePolicy.DashboardInstall,
+#pragma warning restore CS0618
         Qodalis.Cli.Abstractions.Config.CliConfigPermissions.Write,
     ];
 
@@ -59,8 +63,8 @@ public static class CliCommandPermissions
 
     /// <summary>The error of a refused anonymous call: <c>sign-in required: plugins:install (...)</c>.</summary>
     public static string SignInRequiredMessage(IEnumerable<string> refused) =>
-        $"sign-in required: {string.Join(", ", refused)} (protect the server with the users plugin, sign in to the admin " +
-        "dashboard, or set AllowAnonymousAdmin)";
+        $"sign-in required: {string.Join(", ", refused)} (protect the server with the users plugin, sign in to the " +
+        "Qodalis Console, or set AllowAnonymousAdmin)";
 
     /// <summary>The permissions of <paramref name="required"/> that <paramref name="principal"/> lacks.</summary>
     public static List<string> Missing(CliPrincipal principal, IEnumerable<string> required) =>

@@ -8,7 +8,7 @@ namespace Qodalis.Cli.Config;
 /// The config providers of a server and the stores their writable settings are kept in. Every provider that keeps
 /// settings in a store (<see cref="ICliConfigStoreAttachable"/>) gets one, resolved in this order: the host's store for
 /// its id (<c>cli.SetConfigStore(store, id)</c>, <c>ConfigureConfig(o =&gt; o.Stores[id] = store)</c>,
-/// <see cref="SetStore"/>), the provider's own (<see cref="ICliConfigStoreAttachable.OwnStore"/>), the default store
+/// <see cref="SetStore"/>; a store set for one of its <see cref="ICliConfigProvider.Aliases"/> counts), the provider's own (<see cref="ICliConfigStoreAttachable.OwnStore"/>), the default store
 /// (<c>cli.SetConfigStore(store)</c>), else in memory. A store may serve several providers. Started when the server
 /// starts: the providers registered so far get their store, every provider registered later gets it when added, and the
 /// stored values are applied.
@@ -66,7 +66,7 @@ public sealed class CliConfigRegistry
             }
             if (!CliConfigConstants.ProviderId.IsMatch(providerId))
                 throw new ArgumentException($"invalid config provider id: {providerId}");
-            if (_attached.ContainsKey(providerId))
+            if (_attached.ContainsKey(providerId) || _providers.Any(p => _attached.ContainsKey(p.Id) && p.Aliases.Contains(providerId)))
                 throw new InvalidOperationException($"the config store of {providerId} must be set before the provider is registered");
             _stores[providerId] = store;
         }
@@ -79,7 +79,7 @@ public sealed class CliConfigRegistry
     public ICliConfigStore? StoreOf(ICliConfigProvider provider)
     {
         if (provider is not ICliConfigStoreAttachable attachable) return null;
-        lock (_lock) return _attached.TryGetValue(provider.Id, out var attached) ? attached : Resolve(provider.Id, attachable);
+        lock (_lock) return _attached.TryGetValue(provider.Id, out var attached) ? attached : Resolve(provider, attachable);
     }
 
     /// <summary>The store of the provider with this id (see <see cref="StoreOf(ICliConfigProvider)"/>); null when unknown.</summary>
@@ -96,7 +96,7 @@ public sealed class CliConfigRegistry
                 foreach (var provider in _providers)
                 {
                     if (provider is not ICliConfigStoreAttachable attachable) continue;
-                    var store = _attached.TryGetValue(provider.Id, out var attached) ? attached : Resolve(provider.Id, attachable);
+                    var store = _attached.TryGetValue(provider.Id, out var attached) ? attached : Resolve(provider, attachable);
                     if (!all.Contains(store)) all.Add(store);
                 }
                 return all;
@@ -104,11 +104,19 @@ public sealed class CliConfigRegistry
         }
     }
 
-    /// <summary>The resolution order: the host's store for the id, the provider's own, the default store.</summary>
-    private ICliConfigStore Resolve(string providerId, ICliConfigStoreAttachable provider) =>
-        _stores.TryGetValue(providerId, out var hosts) ? hosts : provider.OwnStore ?? _defaultStore;
+    /// <summary>The resolution order: the host's store for the id, else for an alias, the provider's own, the default store.</summary>
+    private ICliConfigStore Resolve(ICliConfigProvider provider, ICliConfigStoreAttachable attachable)
+    {
+        if (_stores.TryGetValue(provider.Id, out var hosts)) return hosts;
+        foreach (var alias in provider.Aliases)
+            if (_stores.TryGetValue(alias, out hosts)) return hosts;
+        return attachable.OwnStore ?? _defaultStore;
+    }
 
-    /// <summary>Registers a provider. Throws <c>invalid config provider: &lt;id&gt;</c> or <c>config provider already registered: &lt;id&gt;</c>.</summary>
+    /// <summary>
+    /// Registers a provider. Throws <c>invalid config provider: &lt;id&gt;</c> or <c>config provider already registered: &lt;id&gt;</c>
+    /// (also when its id or one of its aliases is another provider's id or alias).
+    /// </summary>
     public void Add(ICliConfigProvider provider)
     {
         if (provider == null || string.IsNullOrEmpty(provider.Id) || !CliConfigConstants.ProviderId.IsMatch(provider.Id))
@@ -117,23 +125,24 @@ public sealed class CliConfigRegistry
             throw new ArgumentException($"invalid config provider: {provider.Id} needs a title");
         lock (_lock)
         {
-            if (_providers.Any(p => p.Id == provider.Id))
+            var names = Names(provider).ToList();
+            if (_providers.Any(p => Names(p).Any(names.Contains)))
                 throw new InvalidOperationException($"config provider already registered: {provider.Id}");
             _providers.Add(provider);
             if (_started) Attach(provider);
         }
     }
 
-    /// <summary>True when a provider with this id is registered.</summary>
-    public bool Has(string id)
-    {
-        lock (_lock) return _providers.Any(p => p.Id == id);
-    }
+    /// <summary>True when a provider has this id (or alias).</summary>
+    public bool Has(string id) => Find(id) != null;
 
+    /// <summary>The provider with this id, else the one with this alias (<see cref="ICliConfigProvider.Aliases"/>); null when none.</summary>
     public ICliConfigProvider? Find(string id)
     {
-        lock (_lock) return _providers.FirstOrDefault(p => p.Id == id);
+        lock (_lock) return _providers.FirstOrDefault(p => p.Id == id) ?? _providers.FirstOrDefault(p => p.Aliases.Contains(id));
     }
+
+    private static IEnumerable<string> Names(ICliConfigProvider provider) => [provider.Id, .. provider.Aliases];
 
     /// <summary>The providers sorted by order (default 100), then id.</summary>
     public IReadOnlyList<ICliConfigProvider> Providers
@@ -191,7 +200,7 @@ public sealed class CliConfigRegistry
     private void Attach(ICliConfigProvider provider)
     {
         if (provider is not ICliConfigStoreAttachable attachable) return;
-        var store = Resolve(provider.Id, attachable);
+        var store = Resolve(provider, attachable);
         _attached[provider.Id] = store;
         Task loading;
         try

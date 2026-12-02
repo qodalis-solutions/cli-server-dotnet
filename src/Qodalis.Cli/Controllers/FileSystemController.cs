@@ -37,7 +37,7 @@ public class FileSystemController : ControllerBase, IActionFilter
     [NonAction]
     public void OnActionExecuting(ActionExecutingContext context)
     {
-        // No "error": the dashboard reads a 404 without one as "the filesystem plugin is not installed" (its Files page
+        // No "error": the Console reads a 404 without one as "the filesystem plugin is not installed" (its Files page
         // then says so), as the Node and Python servers' missing route
         if (!_enabled)
             context.Result = NotFound(new { detail = "The filesystem API is not enabled", code = "FS_DISABLED" });

@@ -14,7 +14,7 @@ namespace Qodalis.Cli.Notifications;
 /// </summary>
 public static class CliSystemNotifications
 {
-    /// <summary>The permission the server's own notifications need (the dashboard's audience).</summary>
+    /// <summary>The permission the server's own notifications need (the Console's audience).</summary>
     public const string Permission = CliRoutePolicy.AdminAccess;
 
     /// <summary>"Restart required" while changes wait for a restart; resolved once none do (so after every start).</summary>

@@ -52,15 +52,17 @@ public static class CliPrincipalHttpContextExtensions
 /// <summary>
 /// Permission matching. Permissions are <c>resource:action</c>; a trailing <c>*</c> segment matches
 /// that level and everything below (<c>*</c>, <c>users:*</c>); a <c>*</c> in any other segment matches
-/// exactly one segment (<c>*:read</c> matches <c>users:read</c> only). Case-insensitive. Same semantics as
-/// <c>cliPermissionMatches</c> in <c>@qodalis/cli-core</c>.
+/// exactly one segment (<c>*:read</c> matches <c>users:read</c> only). Case-insensitive. Renamed permissions match
+/// under either name (<see cref="Qodalis.Cli.Abstractions.CliPermissionAliases"/>: <c>dashboard:install</c> =
+/// <c>console:install</c>, <c>dashboard:*</c> = <c>console:*</c>). Same semantics as <c>cliPermissionMatches</c> in
+/// <c>@qodalis/cli-core</c>.
 /// </summary>
 public static class CliPermissionMatcher
 {
     public static bool Matches(string granted, string required)
     {
-        var g = granted.Trim().ToLowerInvariant().Split(':');
-        var r = required.Trim().ToLowerInvariant().Split(':');
+        var g = Qodalis.Cli.Abstractions.CliPermissionAliases.Canonical(granted).Split(':');
+        var r = Qodalis.Cli.Abstractions.CliPermissionAliases.Canonical(required).Split(':');
         for (var i = 0; i < g.Length; i++)
         {
             // Only a trailing '*' grants everything below; elsewhere it matches one segment.

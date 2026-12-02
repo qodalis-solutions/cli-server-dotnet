@@ -173,7 +173,7 @@ public static class WebApplicationExtensions
         if (options is not { AllowAnonymousAdmin: true } || options.RequireAuthentication) return;
         services.GetRequiredService<ILoggerFactory>().CreateLogger("Qodalis.Cli.Security").LogWarning(
             "WARNING: AllowAnonymousAdmin is on and the server has no sign-in: anyone who can reach this server may install " +
-            "server and dashboard plugins and change settings ({Permissions}), which runs code on it.",
+            "server and Console plugins and change settings ({Permissions}), which runs code on it.",
             string.Join(", ", CliCommandPermissions.SignInRequired));
     }
 
