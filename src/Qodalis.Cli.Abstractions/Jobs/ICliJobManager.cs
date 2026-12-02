@@ -1,10 +1,10 @@
 namespace Qodalis.Cli.Abstractions.Jobs;
 
 /// <summary>
-/// The jobs that the jobs API (<c>/api/v1/qcli/jobs</c>), the <c>jobs_*</c> MCP tools and the dashboard show and
+/// The jobs that the jobs API (<c>/api/v1/qcli/jobs</c>), the <c>jobs_*</c> MCP tools and the Console show and
 /// control. The default manager runs the jobs registered with <c>AddJob</c> in this process; a host whose jobs run
 /// elsewhere (another service, a queue, its own scheduler) implements this interface and registers it with
-/// <c>SetJobManager</c>, so the CLI and the dashboard work on those jobs instead.
+/// <c>SetJobManager</c>, so the CLI and the Console work on those jobs instead.
 /// </summary>
 /// <remarks>
 /// Errors: throw <see cref="KeyNotFoundException"/> for an unknown job (404), <see cref="InvalidOperationException"/>

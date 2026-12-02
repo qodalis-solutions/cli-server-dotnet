@@ -24,7 +24,7 @@ public class DataExplorerProviderRegistration
 }
 
 /// <summary>
-/// Rules of the data explorer plugin's entry for the sources added after it (<c>cli.AddPlugin</c> or the dashboard):
+/// Rules of the data explorer plugin's entry for the sources added after it (<c>cli.AddPlugin</c> or the Console):
 /// read-only for all, a row cap, a rate limit for sources without their own. Read when the data explorer is first used.
 /// </summary>
 public sealed class DataExplorerSourcePolicy

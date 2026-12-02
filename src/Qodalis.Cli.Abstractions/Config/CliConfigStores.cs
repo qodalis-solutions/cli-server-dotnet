@@ -51,7 +51,7 @@ public interface ICliConfigStore
 
     /// <summary>
     /// Where it keeps the settings, shown by <c>GET /config</c> (each stored provider's <c>store</c>, and
-    /// <c>defaultStore</c>), the dashboard's Config page and <c>config list</c>: the file name, the database and table or
+    /// <c>defaultStore</c>), the Console's Config page and <c>config list</c>: the file name, the database and table or
     /// the Redis host, never credentials. A store returning null is shown as a <c>custom</c> store
     /// (<see cref="CliConfigStoreHelpers.Describe"/>).
     /// </summary>

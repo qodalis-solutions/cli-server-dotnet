@@ -37,7 +37,7 @@
     <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="10.3.1" />
   </ItemGroup>
   <ItemGroup>
-    <!-- The package's icon on the admin dashboard's plugins page (CliInstalledPlugin.Icon) -->
+    <!-- The package's icon on the Console's plugins page (CliInstalledPlugin.Icon) -->
     <AssemblyMetadata Include="QodalisCliIcon" Value="🔑" />
   </ItemGroup>
 </Project>

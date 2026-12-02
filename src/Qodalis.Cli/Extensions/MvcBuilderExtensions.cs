@@ -107,7 +107,10 @@ public static class MvcBuilderExtensions
         builder.Services.AddSingleton(new CliInstalledPlugins(cliBuilder.InstalledPlugins));
         builder.Services.AddSingleton(cliBuilder.PluginServices);
         // The runtime registry: the builder's extensions when first resolved, then pages added and removed at runtime
-        builder.Services.AddSingleton(_ => new CliDashboardExtensions(cliBuilder.DashboardExtensions));
+        builder.Services.AddSingleton(_ => new CliConsoleExtensions(cliBuilder.ConsoleExtensions));
+#pragma warning disable CS0618 // the old name resolves to the same extensions
+        builder.Services.AddSingleton(sp => new CliDashboardExtensions(sp.GetRequiredService<CliConsoleExtensions>()));
+#pragma warning restore CS0618
 
         var serverOptions = cliBuilder.ServerOptions;
         builder.Services.AddSingleton(serverOptions);
@@ -289,7 +292,7 @@ public static class MvcBuilderExtensions
 public static class CliConfigContexts
 {
     /// <summary>
-    /// The context of a request: the caller's principal when signed in (on a protected server, or the admin dashboard's
+    /// The context of a request: the caller's principal when signed in (on a protected server, or the Qodalis Console's
     /// sign-in), else <see cref="Anonymous"/>.
     /// </summary>
     public static CliConfigContext Of(HttpContext? httpContext, CliServerOptions options, string via)

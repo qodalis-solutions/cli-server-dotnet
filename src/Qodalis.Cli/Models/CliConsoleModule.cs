@@ -1,12 +1,12 @@
 namespace Qodalis.Cli.Models;
 
 /// <summary>
-/// A dashboard module: a page of the admin dashboard built in <c>cli-server-dashboard/modules/&lt;id&gt;</c>
-/// (<c>@qodalis/cli-dashboard-module-&lt;id&gt;</c>), embedded in the plugin that owns its API and registered with
-/// <c>CliBuilder.AddDashboardModule</c>. It is a <see cref="CliDashboardExtension"/> without the URLs: the entry and
+/// A Console module: a page of the Qodalis Console built in <c>qodalis-console/modules/&lt;id&gt;</c>
+/// (<c>@qodalis/console-module-&lt;id&gt;</c>, formerly <c>@qodalis/cli-dashboard-module-&lt;id&gt;</c>), embedded in the
+/// plugin that owns its API and registered with <c>CliBuilder.AddConsoleModule</c>. It is a <see cref="CliConsoleExtension"/> without the URLs: the entry and
 /// stylesheet URLs come from the files, under <see cref="Prefix"/>, carrying their hash.
 /// </summary>
-public sealed class CliDashboardModule
+public class CliConsoleModule
 {
     /// <summary>The extension's id; also the build's folder name (<c>wwwroot/&lt;id&gt;</c>) unless <see cref="Build"/> is set.</summary>
     public required string Id { get; init; }
@@ -22,7 +22,7 @@ public sealed class CliDashboardModule
 
     /// <summary>
     /// Navigation group: <c>overview</c>, <c>operations</c>, <c>data</c>, <c>access</c>, <c>system</c>, or
-    /// <c>account</c>: listed in the dashboard's account menu (the signed-in user's menu) instead of the sidebar.
+    /// <c>account</c>: listed in the Console's account menu (the signed-in user's menu) instead of the sidebar.
     /// </summary>
     public string? Group { get; init; }
 
@@ -43,7 +43,7 @@ public sealed class CliDashboardModule
 
     /// <summary>
     /// The id of another module whose build this page uses (one build rendering several pages, e.g. <c>account</c> from
-    /// <c>users</c>): the files are read from <c>wwwroot/&lt;build&gt;</c>, and <c>ConfigureDashboardModule(build, …)</c>
+    /// <c>users</c>): the files are read from <c>wwwroot/&lt;build&gt;</c>, and <c>ConfigureConsoleModule(build, …)</c>
     /// applies to this page too. Default: the page's own build.
     /// </summary>
     public string? Build { get; init; }

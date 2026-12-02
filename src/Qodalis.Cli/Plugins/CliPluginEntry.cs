@@ -200,13 +200,13 @@ public sealed class CliPluginContext
 
     /// <summary>
     /// The server's notifications (<see cref="CliBuilder.Notifications"/>): <c>Notify(new() { Key, Kind, Severity, Title,
-    /// Message })</c> tells the dashboard's users, <c>Resolve(key)</c> removes it once the condition ended. Usable now.
+    /// Message })</c> tells the Console's users, <c>Resolve(key)</c> removes it once the condition ended. Usable now.
     /// </summary>
     public Qodalis.Cli.Abstractions.Notifications.ICliNotifications Notifications => Builder.Notifications;
 
     /// <summary>
     /// Registers the plugin's settings as a config provider (defaults, validation, values kept in the config store),
-    /// edited from the dashboard's Config page and <c>config set &lt;id&gt;.&lt;section&gt;.&lt;key&gt;</c>. The code
+    /// edited from the Console's Config page and <c>config set &lt;id&gt;.&lt;section&gt;.&lt;key&gt;</c>. The code
     /// options (<see cref="Options"/>) are the defaults, with source <c>code</c>; saved settings override them. Read a
     /// value with <c>provider.GetValue(section, key)</c> once the server started (the stored values load then: read
     /// them lazily). A <c>Required</c> setting without a value marks the plugin <c>needs-configuration</c> (with
@@ -342,7 +342,7 @@ public sealed class CliServerPluginRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Error { get; set; }
 
-    /// <summary>Its status at the last start (<see cref="CliServerPluginStatuses"/>), kept for the dashboard.</summary>
+    /// <summary>Its status at the last start (<see cref="CliServerPluginStatuses"/>), kept for the Console.</summary>
     [JsonPropertyName("status")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Status { get; set; }

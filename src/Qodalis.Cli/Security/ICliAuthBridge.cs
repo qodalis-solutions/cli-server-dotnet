@@ -4,7 +4,7 @@ namespace Qodalis.Cli.Security;
 
 /// <summary>
 /// Bridge to the installed authentication plugin (the users plugin registers one).
-/// Lets other plugins (e.g. the admin dashboard) authenticate through it.
+/// Lets other plugins (e.g. the Qodalis Console) authenticate through it.
 /// </summary>
 public interface ICliAuthBridge
 {

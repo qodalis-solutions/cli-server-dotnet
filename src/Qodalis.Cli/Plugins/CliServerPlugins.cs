@@ -45,7 +45,7 @@ public sealed class CliServerPluginsOptions
     /// <summary>
     /// The server's data directory (default: the <c>QCLI_DATA_DIR</c> environment variable, else
     /// <c>&lt;working directory&gt;/qcli-data</c>): runtime-installed server plugins, their data and settings, and the
-    /// admin plugin's dashboard plugins. It must be writable.
+    /// admin plugin's Console plugins. It must be writable.
     /// </summary>
     public string? DataDir { get; set; }
 
@@ -390,7 +390,7 @@ public sealed partial class CliServerPlugins
 
     /// <summary>
     /// Where the plugins' settings are kept while the server's default config store is in memory:
-    /// <c>&lt;data dir&gt;/plugin-settings.json</c> (mode 0600 on Unix), so a setting saved from the dashboard survives a restart.
+    /// <c>&lt;data dir&gt;/plugin-settings.json</c> (mode 0600 on Unix), so a setting saved from the Console survives a restart.
     /// </summary>
     public ICliConfigStore PluginSettingsStore =>
         _pluginSettingsStore ??= new JsonFileConfigStore(Path.Combine(DataDir, SettingsFile));
@@ -1015,7 +1015,7 @@ public sealed partial class CliServerPlugins
         catch
         {
             // Nothing of a failed plugin stays registered but its settings, so what made it fail (a connection, a
-            // dialect whose provider is missing) can be corrected from the dashboard before the next restart
+            // dialect whose provider is missing) can be corrected from the Console before the next restart
             while (builder.Services.Count > services) builder.Services.RemoveAt(builder.Services.Count - 1);
             builder.Restore(snapshot);
             foreach (var provider in providers) builder.AddConfigProvider(provider);
@@ -1065,7 +1065,7 @@ public sealed partial class CliServerPlugins
 
     /// <summary>
     /// The states on the installed plugins' list (status, missing, settings) and in <c>installed.json</c> (with the
-    /// error of a plugin that could not load, cleared once it loads), for the dashboard.
+    /// error of a plugin that could not load, cleared once it loads), for the Console.
     /// </summary>
     private void Publish()
     {

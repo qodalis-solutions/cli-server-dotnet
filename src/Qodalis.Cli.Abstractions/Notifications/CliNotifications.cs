@@ -99,7 +99,7 @@ public sealed class CliNotificationInput
     /// <summary>Details (at most 2000 characters).</summary>
     public string Message { get; init; } = "";
 
-    /// <summary>A dashboard path (<c>/plugins?tab=updates</c>) or an absolute http(s) URL the notification opens.</summary>
+    /// <summary>A Console path (<c>/plugins?tab=updates</c>) or an absolute http(s) URL the notification opens.</summary>
     public string? Link { get; init; }
 
     /// <summary>Only users holding this permission see it (on a server without sign-in everyone sees everything).</summary>
@@ -244,7 +244,7 @@ public interface ICliNotifications
 /// <summary>Where an update comes from and how it is applied.</summary>
 public static class CliUpdateSources
 {
-    /// <summary>Installed from the marketplace: updated from the dashboard or <c>admin ... update</c>.</summary>
+    /// <summary>Installed from the marketplace: updated from the Console or <c>admin ... update</c>.</summary>
     public const string Marketplace = "marketplace";
 
     /// <summary>Added in the host's code: updated there.</summary>
@@ -257,10 +257,10 @@ public static class CliUpdateSources
 /// <summary>One package with a newer version (<c>GET /api/v1/qcli/updates</c>).</summary>
 public sealed class CliUpdateItem
 {
-    /// <summary><c>dashboard</c> plugin, <c>server</c> plugin, or the server's <c>core</c> package.</summary>
+    /// <summary><c>dashboard</c> (a Console plugin; the wire value), <c>server</c> plugin, or the server's <c>core</c> package.</summary>
     [JsonPropertyName("kind")] public required string Kind { get; init; }
 
-    /// <summary>The marketplace name (<c>weather</c>, <c>@qodalis/cli-dashboard-module-tickets</c>) or the package.</summary>
+    /// <summary>The marketplace name (<c>weather</c>, <c>@qodalis/console-module-tickets</c>) or the package.</summary>
     [JsonPropertyName("name")] public required string Name { get; init; }
 
     /// <summary>The package of this server's platform.</summary>
@@ -288,7 +288,7 @@ public sealed class CliUpdateItem
     /// <summary>A newer version exists.</summary>
     [JsonPropertyName("updateAvailable")] public bool UpdateAvailable { get; set; }
 
-    /// <summary>It can be updated from the dashboard or <c>admin ... update</c> (marketplace installs the policy allows).</summary>
+    /// <summary>It can be updated from the Console or <c>admin ... update</c> (marketplace installs the policy allows).</summary>
     [JsonPropertyName("canUpdate")] public bool CanUpdate { get; init; }
 
     /// <summary>Why it cannot be updated here (<c>update in code</c>, <c>unverified publisher</c>, ...).</summary>
@@ -316,7 +316,7 @@ public sealed class CliUpdatesResult
     /// <summary>A check is running.</summary>
     [JsonPropertyName("checking")] public bool Checking { get; set; }
 
-    /// <summary>Why the last check failed, partly or fully (<c>dashboard plugins: marketplace unreachable</c>).</summary>
+    /// <summary>Why the last check failed, partly or fully (<c>Console plugins: marketplace unreachable</c>).</summary>
     [JsonPropertyName("error")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Error { get; set; }
@@ -326,20 +326,32 @@ public sealed class CliUpdatesResult
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public CliUpdateItem? Server { get; set; }
 
-    /// <summary>Dashboard plugins installed from the marketplace with a newer version.</summary>
-    [JsonPropertyName("dashboardPlugins")] public List<CliUpdateItem> DashboardPlugins { get; set; } = [];
+    /// <summary>Console plugins installed from the marketplace with a newer version (items keep <c>kind: dashboard</c>).</summary>
+    [JsonPropertyName("consolePlugins")] public List<CliUpdateItem> ConsolePlugins { get; set; } = [];
+
+    /// <summary>
+    /// The old name of <see cref="ConsolePlugins"/>: the same list, also sent as <c>dashboardPlugins</c> (Consoles of the old
+    /// version read it) and read from a result saved before the rename.
+    /// </summary>
+    [Obsolete("Use CliUpdatesResult.ConsolePlugins.")]
+    [JsonPropertyName("dashboardPlugins")]
+    public List<CliUpdateItem> DashboardPlugins
+    {
+        get => ConsolePlugins;
+        set => ConsolePlugins = value;
+    }
 
     /// <summary>Server plugins installed from the marketplace with a newer version.</summary>
     [JsonPropertyName("serverPlugins")] public List<CliUpdateItem> ServerPlugins { get; set; } = [];
 
-    /// <summary>Plugins (dashboard and server) the host adds in code whose package has a newer version: update them in code.</summary>
+    /// <summary>Plugins (Console and server) the host adds in code whose package has a newer version: update them in code.</summary>
     [JsonPropertyName("codePlugins")] public List<CliUpdateItem> CodePlugins { get; set; } = [];
 
-    /// <summary>The updates available, all lists and the server together (the dashboard's badge).</summary>
+    /// <summary>The updates available, all lists and the server together (the Console's badge).</summary>
     [JsonPropertyName("count")] public int Count { get; set; }
 
     /// <summary>The three lists plus 1 when the server has an update.</summary>
-    public int CountUpdates() => DashboardPlugins.Count + ServerPlugins.Count + CodePlugins.Count + (Server?.UpdateAvailable == true ? 1 : 0);
+    public int CountUpdates() => ConsolePlugins.Count + ServerPlugins.Count + CodePlugins.Count + (Server?.UpdateAvailable == true ? 1 : 0);
 
     /// <summary>A deep copy.</summary>
     public CliUpdatesResult Clone() => JsonSerializer.Deserialize<CliUpdatesResult>(JsonSerializer.Serialize(this))!;

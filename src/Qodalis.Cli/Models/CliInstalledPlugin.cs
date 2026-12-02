@@ -6,7 +6,7 @@ namespace Qodalis.Cli.Models;
 
 /// <summary>
 /// A server plugin package the host installed (users, admin, jobs, a storage provider, ...), as listed by the
-/// admin dashboard's plugins page. Read from the package's assembly: its name, version, description and icon.
+/// Qodalis Console's plugins page. Read from the package's assembly: its name, version, description and icon.
 /// </summary>
 public class CliInstalledPlugin
 {

@@ -18,7 +18,7 @@ public partial class CliBuilder
 {
     private readonly List<ICliModule> _modules = [];
     private readonly List<CliInstalledPlugin> _installedPlugins = [];
-    private readonly List<CliDashboardExtension> _dashboardExtensions = [];
+    private readonly List<CliConsoleExtension> _consoleExtensions = [];
     private readonly CliPermissionCatalog _permissions = new();
     private readonly CliProcessorModules _processorModules = new();
     private readonly HashSet<string> _permissionSources = new(StringComparer.Ordinal);
@@ -41,38 +41,46 @@ public partial class CliBuilder
     public IReadOnlyList<ICliModule> Modules => _modules;
 
     /// <summary>
-    /// The server plugin packages installed so far, shown on the admin dashboard's plugins page.
+    /// The server plugin packages installed so far, shown on the Console's plugins page.
     /// </summary>
     public IReadOnlyList<CliInstalledPlugin> InstalledPlugins => _installedPlugins;
 
-    /// <summary>The dashboard extensions registered so far, in registration order.</summary>
-    public IReadOnlyList<CliDashboardExtension> DashboardExtensions => _dashboardExtensions;
+    /// <summary>The Console extensions registered so far, in registration order.</summary>
+    public IReadOnlyList<CliConsoleExtension> ConsoleExtensions => _consoleExtensions;
+
+    /// <summary>The old name of <see cref="ConsoleExtensions"/> (the same list).</summary>
+    [Obsolete("Use CliBuilder.ConsoleExtensions.")]
+    public IReadOnlyList<CliConsoleExtension> DashboardExtensions => ConsoleExtensions;
 
     /// <summary>
-    /// Adds a page to the admin dashboard: the dashboard lists it in its navigation and loads
-    /// <see cref="CliDashboardExtension.Entry"/> (an ES module the plugin serves) when it is opened. Served by the
-    /// admin plugin at <c>GET /api/v1/qcli/dashboard/extensions</c>, in registration order. Throws
-    /// <see cref="ArgumentException"/> <c>invalid dashboard extension: &lt;reason&gt;</c> or
-    /// <see cref="InvalidOperationException"/> <c>dashboard extension already registered: &lt;id&gt;</c>.
+    /// Adds a page to the Qodalis Console (a Console extension): the Console lists it in its navigation and loads
+    /// <see cref="CliConsoleExtension.Entry"/> (an ES module the plugin serves) when it is opened. Served by the
+    /// admin plugin at <c>GET /api/v1/qcli/console/extensions</c> (and the old <c>/api/v1/qcli/dashboard/extensions</c>),
+    /// in registration order. Throws <see cref="ArgumentException"/> <c>invalid Console extension: &lt;reason&gt;</c> or
+    /// <see cref="InvalidOperationException"/> <c>Console extension already registered: &lt;id&gt;</c>.
     /// </summary>
     /// <example>
     /// <code>
-    /// cli.AddDashboardExtension(new CliDashboardExtension
+    /// cli.AddConsoleExtension(new CliConsoleExtension
     /// {
     ///     Id = "billing", Title = "Billing", Icon = "💳", Group = "data", Permission = "billing:read",
     ///     Entry = "/billing/admin/extension.js", Styles = ["/billing/admin/extension.css"],
     /// });
     /// </code>
     /// </example>
-    public CliBuilder AddDashboardExtension(CliDashboardExtension extension)
+    public CliBuilder AddConsoleExtension(CliConsoleExtension extension)
     {
         ArgumentNullException.ThrowIfNull(extension);
         var valid = extension.Validate();
-        if (_dashboardExtensions.Any(e => e.Id == valid.Id))
-            throw new InvalidOperationException($"dashboard extension already registered: {valid.Id}");
-        _dashboardExtensions.Add(valid);
+        if (_consoleExtensions.Any(e => e.Id == valid.Id))
+            throw new InvalidOperationException($"Console extension already registered: {valid.Id}");
+        _consoleExtensions.Add(valid);
         return this;
     }
+
+    /// <summary>The old name of <see cref="AddConsoleExtension"/>.</summary>
+    [Obsolete("Use CliBuilder.AddConsoleExtension.")]
+    public CliBuilder AddDashboardExtension(CliConsoleExtension extension) => AddConsoleExtension(extension);
 
     /// <summary>
     /// Lists the package <paramref name="assembly"/> belongs to among the installed plugins (once). The built-in
@@ -107,7 +115,7 @@ public partial class CliBuilder
     }
 
     /// <summary>
-    /// Lets callers who are not signed in install server and dashboard plugins and change settings on a server without
+    /// Lets callers who are not signed in install server and Console plugins and change settings on a server without
     /// authentication (<see cref="CliServerOptions.AllowAnonymousAdmin"/>). Unsafe outside a trusted network; logs a
     /// startup warning.
     /// </summary>
@@ -194,7 +202,7 @@ public partial class CliBuilder
     }
 
     /// <summary>
-    /// Adds permissions to the catalog users choose from when they grant permissions (the dashboard's and the
+    /// Adds permissions to the catalog users choose from when they grant permissions (the Console's and the
     /// console's pickers, <c>GET /api/v1/qcli/permissions</c>). Entries default to the <c>host</c> surface: the
     /// permissions the host application's own routes check, the only ones a <c>host</c> API token may carry.
     /// Plugins pass <see cref="CliPermissionSurface.Cli"/>. Startup only; an invalid or duplicate entry throws.
@@ -369,8 +377,8 @@ public partial class CliBuilder
         Services.AddSingleton<FileSystemPathValidator>();
         AddInstalledPlugin(typeof(FileSystemOptions).Assembly);
         AddInstalledPlugin(FileStorageProvider.GetType().Assembly);
-        // The dashboard's Filesystem page, when this package carries its build
-        AddDashboardModule(CliDashboardModules.FileSystem, typeof(CliBuilder).Assembly);
+        // The Console's Filesystem page, when this package carries its build
+        AddConsoleModule(CliConsoleModules.FileSystem, typeof(CliBuilder).Assembly);
         return this;
     }
 
@@ -385,8 +393,8 @@ public partial class CliBuilder
     {
         HasDataExplorer = true;
         AddInstalledPlugin(typeof(T).Assembly);
-        // The dashboard's Data explorer page (once), when this package carries its build
-        AddDashboardModule(CliDashboardModules.DataExplorer, typeof(CliBuilder).Assembly);
+        // The Console's Data explorer page (once), when this package carries its build
+        AddConsoleModule(CliConsoleModules.DataExplorer, typeof(CliBuilder).Assembly);
 
         var options = new DataExplorerProviderOptions
         {
@@ -418,7 +426,7 @@ public partial class CliBuilder
         ArgumentNullException.ThrowIfNull(create);
         HasDataExplorer = true;
         if (package != null) AddInstalledPlugin(package);
-        AddDashboardModule(CliDashboardModules.DataExplorer, typeof(CliBuilder).Assembly);
+        AddConsoleModule(CliConsoleModules.DataExplorer, typeof(CliBuilder).Assembly);
         Services.AddSingleton(new DataExplorerProviderRegistration
         {
             Options = new DataExplorerProviderOptions { Name = package?.GetName().Name ?? "source", Description = string.Empty },
@@ -440,7 +448,7 @@ public partial class CliBuilder
     {
         HasDataExplorer = true;
         AddInstalledPlugin(provider.GetType().Assembly);
-        AddDashboardModule(CliDashboardModules.DataExplorer, typeof(CliBuilder).Assembly);
+        AddConsoleModule(CliConsoleModules.DataExplorer, typeof(CliBuilder).Assembly);
 
         var options = new DataExplorerProviderOptions
         {

@@ -40,7 +40,7 @@ internal sealed class CliControllerFilter : IApplicationFeatureProvider<Controll
 /// With the CLI routes on, removes the controllers of a plugin assembly (<c>Qodalis.Cli.Plugin.*</c>) the host references
 /// but no plugin added (<see cref="CliBuilder.AddApplicationPart"/>): a host carrying <c>Qodalis.Cli.Plugin.Databases</c>
 /// as a dependency (an EF Core store) without <c>AddDatabases</c> would otherwise route <c>/api/v1/qcli/databases</c>
-/// to a controller whose services are missing (500 instead of 404, so the dashboard could not tell the plugin is not
+/// to a controller whose services are missing (500 instead of 404, so the Console could not tell the plugin is not
 /// installed). Runs after MVC's own provider.
 /// </summary>
 internal sealed class CliUnusedPluginControllerFilter(IReadOnlyCollection<Assembly> pluginParts) : IApplicationFeatureProvider<ControllerFeature>

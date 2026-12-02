@@ -1,13 +1,13 @@
 namespace Qodalis.Cli.Abstractions.Logs;
 
 /// <summary>
-/// Where the dashboard's Logs page reads its history from (<c>GET /api/v1/qcli/logs</c>). The admin plugin keeps the
+/// Where the Console's Logs page reads its history from (<c>GET /api/v1/qcli/logs</c>). The admin plugin keeps the
 /// latest 1000 entries of this process in memory; <c>Qodalis.Cli.Plugin.Logs.Seq</c> reads them from Seq, which keeps
 /// them across restarts and for every service that writes there.
 /// </summary>
 public interface ILogStore
 {
-    /// <summary>A short name for the dashboard, e.g. <c>memory</c> or <c>seq</c>.</summary>
+    /// <summary>A short name for the Console, e.g. <c>memory</c> or <c>seq</c>.</summary>
     string Name { get; }
 
     /// <summary>Whether entries outlive the process (and so are worth filtering by time).</summary>

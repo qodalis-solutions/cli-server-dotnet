@@ -37,24 +37,27 @@
     <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="10.0.15" />
   </ItemGroup>
 
-  <!-- Portal site embedding (as the admin plugin's dashboard) -->
+  <!-- Portal site embedding (as the admin plugin's Console): the Console repo's portal/dist (qodalis-console, else its
+       old name cli-server-dashboard), else the npm package -->
   <PropertyGroup>
-    <PortalSourceDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', '..', '..', 'cli-server-dashboard', 'portal', 'dist'))</PortalSourceDir>
+    <PortalSourceDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', '..', '..', 'qodalis-console', 'portal', 'dist'))</PortalSourceDir>
+    <PortalLegacySourceDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', '..', '..', 'cli-server-dashboard', 'portal', 'dist'))</PortalLegacySourceDir>
     <PortalNpmDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', 'node_modules', '@qodalis', 'cli-server-portal', 'dist'))</PortalNpmDir>
     <PortalStagingDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', 'wwwroot', 'portal'))</PortalStagingDir>
   </PropertyGroup>
 
   <!-- Auto-install npm package when neither sibling repo nor node_modules exist -->
   <Target Name="NpmInstallPortal" BeforeTargets="ResolvePortal"
-          Condition="!Exists('$(PortalSourceDir)') AND !Exists('$(PortalNpmDir)')">
+          Condition="!Exists('$(PortalSourceDir)') AND !Exists('$(PortalLegacySourceDir)') AND !Exists('$(PortalNpmDir)')">
     <Message Importance="high" Text="Portal site not found locally or in node_modules. Running npm install..." />
     <Exec Command="npm install --ignore-scripts" WorkingDirectory="$(MSBuildProjectDirectory)" IgnoreExitCode="true" />
   </Target>
 
-  <!-- Resolve the site directory: prefer the sibling repo, fall back to the npm package -->
+  <!-- Resolve the site directory: prefer the sibling repos, fall back to the npm package -->
   <Target Name="ResolvePortal" BeforeTargets="CopyPortalFiles" DependsOnTargets="NpmInstallPortal">
     <PropertyGroup>
       <PortalResolvedDir Condition="Exists('$(PortalSourceDir)')">$(PortalSourceDir)</PortalResolvedDir>
+      <PortalResolvedDir Condition="'$(PortalResolvedDir)' == '' AND Exists('$(PortalLegacySourceDir)')">$(PortalLegacySourceDir)</PortalResolvedDir>
       <PortalResolvedDir Condition="'$(PortalResolvedDir)' == '' AND Exists('$(PortalNpmDir)')">$(PortalNpmDir)</PortalResolvedDir>
     </PropertyGroup>
     <Message Importance="high" Text="Portal site resolved: $(PortalResolvedDir)" Condition="'$(PortalResolvedDir)' != ''" />
@@ -74,7 +77,7 @@
     </ItemGroup>
   </Target>
   <ItemGroup>
-    <!-- The package's icon on the admin dashboard's plugins page (CliInstalledPlugin.Icon) -->
+    <!-- The package's icon on the Console's plugins page (CliInstalledPlugin.Icon) -->
     <AssemblyMetadata Include="QodalisCliIcon" Value="🌐" />
   </ItemGroup>
 </Project>

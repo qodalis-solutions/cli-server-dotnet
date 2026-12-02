@@ -38,7 +38,14 @@ public static class CliRoutePolicy
     public const string AuditClear = "audit:clear";
     public const string ShellExecute = "shell:execute";
     public const string AdminAccess = "admin:access";
-    /// <summary>Install, update and remove dashboard plugins from the marketplace (the admin plugin).</summary>
+    /// <summary>Install, update and remove Console plugins from the marketplace (the admin plugin).</summary>
+    public const string ConsoleInstall = "console:install";
+    /// <summary>
+    /// The old name of <see cref="ConsoleInstall"/>, with its old value: equivalent wherever a permission is checked or
+    /// granted (<see cref="Qodalis.Cli.Abstractions.CliPermissionAliases"/>), so a grant of it passes a
+    /// <c>console:install</c> requirement.
+    /// </summary>
+    [Obsolete("Use CliRoutePolicy.ConsoleInstall (console:install); dashboard:install stays equivalent.")]
     public const string DashboardInstall = "dashboard:install";
     /// <summary>Restart the server (<c>POST /api/v1/qcli/server/restart</c>, <c>admin restart</c>).</summary>
     public const string ServerRestart = "server:restart";
@@ -58,7 +65,7 @@ public static class CliRoutePolicy
     [
         "/api/qcli/versions", "/api/cli/versions", "/api/v1/qcli/version", "/api/v1/qcli/capabilities",
         "/api/qcli/health", "/api/v1/qcli/health", "/api/cli/health",
-        // Admin dashboard: which sign-in to show (password form or the host's sign-in).
+        // The Qodalis Console: which sign-in to show (password form or the host's sign-in).
         "/api/v1/qcli/auth/mode",
     ];
 
@@ -67,7 +74,8 @@ public static class CliRoutePolicy
     private static readonly string[] AdminPrefixes =
     [
         "/api/v1/qcli/status", "/api/v1/qcli/plugins", "/api/v1/qcli/config", "/api/v1/qcli/logs",
-        "/api/v1/qcli/ws/clients", "/api/v1/qcli/auth/me", "/api/v1/qcli/dashboard",
+        "/api/v1/qcli/ws/clients", "/api/v1/qcli/auth/me", "/api/v1/qcli/console",
+        "/api/v1/qcli/dashboard",
     ];
 
     private static readonly string[] FsReadActions = ["ls", "cat", "stat", "download"];

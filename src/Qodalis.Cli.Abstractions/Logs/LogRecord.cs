@@ -1,6 +1,6 @@
 namespace Qodalis.Cli.Abstractions.Logs;
 
-/// <summary>One log entry as the dashboard shows it.</summary>
+/// <summary>One log entry as the Console shows it.</summary>
 public class LogRecord
 {
     /// <summary>When it was written.</summary>

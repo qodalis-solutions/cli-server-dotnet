@@ -8,7 +8,7 @@ namespace Qodalis.Cli.Abstractions.Config;
 // the host application register. The same contract and JSON in the Node, .NET and Python servers
 // (cli-server-dashboard#61). Values are JSON (JsonNode): a secret is a string, a duration a string such as 30m.
 
-/// <summary>The type of a setting; it decides the input the dashboard shows and how a value is validated.</summary>
+/// <summary>The type of a setting; it decides the input the Console shows and how a value is validated.</summary>
 public static class CliConfigEntryTypes
 {
     public const string String = "string";
@@ -42,8 +42,8 @@ public static class CliConfigSources
 }
 
 /// <summary>
-/// Who decided a setting's current value, for the dashboard: the host's <c>code</c> (a plugin's code options, an
-/// environment variable), a saved <c>setting</c> (config API, <c>config set</c>, the dashboard), or the <c>default</c>.
+/// Who decided a setting's current value, for the Console: the host's <c>code</c> (a plugin's code options, an
+/// environment variable), a saved <c>setting</c> (config API, <c>config set</c>, the Console), or the <c>default</c>.
 /// A saved setting wins over the code's value, which wins over the default.
 /// </summary>
 public static class CliConfigOrigins
@@ -228,12 +228,13 @@ public sealed class CliConfigContext
 
     /// <summary>
     /// <c>resource:action</c> permission matching: a <c>*</c> as the last segment matches that level and everything
-    /// below (<c>*</c>, <c>config:*</c>); a <c>*</c> elsewhere matches one segment. Case-insensitive.
+    /// below (<c>*</c>, <c>config:*</c>); a <c>*</c> elsewhere matches one segment. Case-insensitive. Renamed
+    /// permissions match under either name (<see cref="CliPermissionAliases"/>: <c>dashboard:install</c> = <c>console:install</c>).
     /// </summary>
     public static bool PermissionMatches(string granted, string required)
     {
-        var g = granted.Trim().ToLowerInvariant().Split(':');
-        var r = required.Trim().ToLowerInvariant().Split(':');
+        var g = CliPermissionAliases.Canonical(granted).Split(':');
+        var r = CliPermissionAliases.Canonical(required).Split(':');
         for (var i = 0; i < g.Length; i++)
         {
             if (g[i] == "*" && i == g.Length - 1) return true;
@@ -257,6 +258,13 @@ public interface ICliConfigProvider
     string Id { get; }
 
     string Title { get; }
+
+    /// <summary>
+    /// Other ids that find this provider, after a rename (<c>dashboard-plugins</c> for <c>console-plugins</c>): config
+    /// requests, <c>config get|set|reset</c>, MCP and a store the host set for one of them all resolve to it. Views,
+    /// audit entries and <c>config:changed</c> events carry <see cref="Id"/>. Default: none.
+    /// </summary>
+    IReadOnlyList<string> Aliases => [];
 
     string? Description => null;
 
