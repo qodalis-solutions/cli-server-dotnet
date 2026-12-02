@@ -24,7 +24,7 @@ public class SeqLogsOptions
     public LogLevel MinimumLevel { get; set; } = LogLevel.Information;
 
     /// <summary>
-    /// Whether the dashboard's Logs page reads its history from Seq (default true). Turn it off in a service that only
+    /// Whether the Console's Logs page reads its history from Seq (default true). Turn it off in a service that only
     /// writes, such as a worker without the admin plugin.
     /// </summary>
     public bool ReadHistory { get; set; } = true;

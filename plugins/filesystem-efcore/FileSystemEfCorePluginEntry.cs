@@ -7,7 +7,7 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.FileSystem.EfCore;
 
 /// <summary>
-/// The file storage in a database from the dashboard (or <c>cli.AddPlugin&lt;FileSystemEfCorePluginEntry&gt;(new { connectionString = "files.db" })</c>):
+/// The file storage in a database from the Console (or <c>cli.AddPlugin&lt;FileSystemEfCorePluginEntry&gt;(new { connectionString = "files.db" })</c>):
 /// the filesystem API over files kept through EF Core, read-only unless <c>readOnly</c> is turned off. The dialect,
 /// connection (a secret) and table prefix are kept in <c>plugin-settings.json</c> and read while the server starts;
 /// without a connection it is <c>needs-configuration</c>. Refused when the storage is already set.

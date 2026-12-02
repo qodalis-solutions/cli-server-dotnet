@@ -59,16 +59,16 @@ public static class CliBuilderUsersExtensions
         }
         else
         {
-            // The dashboard's Users, Account (the users build, at its own prefix) and API tokens pages, when the
+            // The Console's Users, Account (the users build, at its own prefix) and API tokens pages, when the
             // package carries their builds
             var assembly = typeof(UsersModuleOptions).Assembly;
-            builder.AddDashboardModule(CliDashboardModules.Users, assembly);
-            builder.AddDashboardModule(CliDashboardModules.Account, assembly);
-            builder.AddDashboardModule(CliDashboardModules.Tokens, assembly);
+            builder.AddConsoleModule(CliConsoleModules.Users, assembly);
+            builder.AddConsoleModule(CliConsoleModules.Account, assembly);
+            builder.AddConsoleModule(CliConsoleModules.Tokens, assembly);
         }
         // B1: protect the whole CLI server (fail closed in core even without the middleware).
         builder.ServerOptions.RequireAuthentication = options.ProtectServer;
-        // The host application signs users in (admin dashboard: GET /api/v1/qcli/auth/mode)
+        // The host application signs users in (the Qodalis Console: GET /api/v1/qcli/auth/mode)
         builder.ServerOptions.ExternalAuthentication = options.UsesExternalAuth;
 
         services.AddSingleton<AuthService>();

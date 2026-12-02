@@ -15,7 +15,7 @@ public static class CliBuilderAuditExtensions
 {
     /// <summary>
     /// Adds the audit log: <see cref="IAuditStore"/> (in memory, the latest 1000 entries, unless a store was set) and
-    /// its API at <c>/api/v1/qcli/audit</c>, shown as the dashboard's Audit page. The users plugin adds it and records
+    /// its API at <c>/api/v1/qcli/audit</c>, shown as the Console's Audit page. The users plugin adds it and records
     /// sign-ins, token and group changes; a host records its own changes through <see cref="IAuditStore"/>.
     /// Every recorded entry is published as <c>audit:recorded</c> (audience <c>audit:read</c>): the store is wrapped in
     /// <see cref="CliEventAuditStore"/>. Calling it again only wraps a store set since.
@@ -31,8 +31,8 @@ public static class CliBuilderAuditExtensions
             builder.Services.AddSingleton<AuditPluginMarker>();
             builder.AddInstalledPlugin(typeof(CliAuditController).Assembly);
             builder.AddApplicationPart(typeof(CliAuditController).Assembly);
-            // The dashboard's Audit page, when the package carries its build
-            builder.AddDashboardModule(CliDashboardModules.Audit, typeof(CliAuditController).Assembly);
+            // The Console's Audit page, when the package carries its build
+            builder.AddConsoleModule(CliConsoleModules.Audit, typeof(CliAuditController).Assembly);
             builder.Services.TryAddSingleton<IAuditStore, InMemoryAuditStore>();
         }
 
@@ -82,7 +82,7 @@ public static class CliBuilderAuditExtensions
 
     /// <summary>
     /// Keeps the audit log in <typeparamref name="T"/> (resolved from DI, a singleton) without adding the plugin: no
-    /// routes, no dashboard page. For a store package (audit-efcore): the audit plugin, added in code or from the
+    /// routes, no Console page. For a store package (audit-efcore): the audit plugin, added in code or from the
     /// marketplace (before or after), keeps this store and publishes its entries. Use <see cref="SetAuditStore{T}"/>
     /// to add the plugin too.
     /// </summary>

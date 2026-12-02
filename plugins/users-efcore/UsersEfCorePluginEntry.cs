@@ -6,7 +6,7 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.Users.EfCore;
 
 /// <summary>
-/// The users plugin's API tokens in a database from the dashboard (or <c>cli.AddPlugin&lt;UsersEfCorePluginEntry&gt;(...)</c>):
+/// The users plugin's API tokens in a database from the Console (or <c>cli.AddPlugin&lt;UsersEfCorePluginEntry&gt;(...)</c>):
 /// loads at order 5, before the users plugin (<see cref="CliPluginOrder.Auth"/>). The dialect, connection (a secret) and
 /// table prefix are settings kept in <c>plugin-settings.json</c> and read while the server starts; without a
 /// connection it is <c>needs-configuration</c> and the tokens stay in memory.

@@ -133,7 +133,7 @@ public sealed class CliPortalCommandProcessor : CliCommandProcessor
 
 /// <summary>
 /// The portal module: describes the <c>portal</c> command (registered on its own with dependency injection, joined by
-/// its <see cref="ICliCommandProcessor.Module"/>) on the dashboard's plugins page and in <c>admin plugins</c>.
+/// its <see cref="ICliCommandProcessor.Module"/>) on the Console's plugins page and in <c>admin plugins</c>.
 /// </summary>
 public sealed class PortalModule : CliModule
 {

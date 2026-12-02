@@ -27,7 +27,7 @@ public static class EfCoreAuditStoreExtensions
         AddEfCoreAuditStorage(builder, configure, options).AddAudit();
 
     /// <summary>
-    /// The store alone (the plugin entry, <c>audit-efcore</c>): no routes and no dashboard page, which the audit plugin
+    /// The store alone (the plugin entry, <c>audit-efcore</c>): no routes and no Console page, which the audit plugin
     /// adds, in code or from the marketplace, before or after it. Installed from the marketplace, this package carries its
     /// own copy of the audit plugin's assembly; adding the plugin from that copy too routed <c>/api/v1/qcli/audit</c>
     /// twice (500).
@@ -51,7 +51,7 @@ public static class EfCoreAuditStoreExtensions
 
     /// <summary>
     /// The audit log's table as source <c>qcli-audit</c> of <paramref name="database"/> in the databases plugin
-    /// (registered on the store's connection when the database is not added yet), so the dashboard shows it and
+    /// (registered on the store's connection when the database is not added yet), so the Console shows it and
     /// startup applies it: <c>cli.AddDatabases(d =&gt; d.AddAuditStoreSchema("cli", db =&gt; db.ApplyMigrationsOnStartup()))</c>.
     /// Call <see cref="AddEfCoreAuditStore"/> too.
     /// </summary>

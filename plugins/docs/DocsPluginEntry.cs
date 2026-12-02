@@ -11,7 +11,7 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.Docs;
 
 /// <summary>
-/// The docs plugin installed from the dashboard (or <c>cli.AddPlugin&lt;DocsPluginEntry&gt;(new { folder = "docs" })</c>):
+/// The docs plugin installed from the Console (or <c>cli.AddPlugin&lt;DocsPluginEntry&gt;(new { folder = "docs" })</c>):
 /// Markdown guides served at <c>basePath</c> (default <c>/qcli/docs</c>), read from a folder (default
 /// <c>&lt;data dir&gt;/plugin-data/docs/pages</c>, created) and the <c>docs</c> command. The folder, path, title and
 /// name are settings, read when the server starts serving (a restart applies a change).

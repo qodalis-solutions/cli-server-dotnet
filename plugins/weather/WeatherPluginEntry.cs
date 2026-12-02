@@ -7,7 +7,7 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.Weather;
 
 /// <summary>
-/// The weather plugin installed from the dashboard (or <c>cli.AddPlugin&lt;WeatherPluginEntry&gt;(new { defaultLocation = "Paris" })</c>):
+/// The weather plugin installed from the Console (or <c>cli.AddPlugin&lt;WeatherPluginEntry&gt;(new { defaultLocation = "Paris" })</c>):
 /// the <c>weather</c> commands, with the default place as a setting (<c>config set weather.settings.defaultLocation Paris</c>),
 /// read on every command.
 /// </summary>

@@ -8,8 +8,8 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.Logs.Seq;
 
 /// <summary>
-/// The server's logs shipped to Seq from the dashboard (or <c>cli.AddPlugin&lt;SeqLogsPluginEntry&gt;(new { serverUrl = "http://seq:5341" })</c>),
-/// and read back by the dashboard's Logs page. The server URL, API key (a secret), service name and minimum level are
+/// The server's logs shipped to Seq from the Console (or <c>cli.AddPlugin&lt;SeqLogsPluginEntry&gt;(new { serverUrl = "http://seq:5341" })</c>),
+/// and read back by the Console's Logs page. The server URL, API key (a secret), service name and minimum level are
 /// settings kept in <c>plugin-settings.json</c> and read while the server starts; without a URL it is <c>needs-configuration</c>.
 /// </summary>
 public sealed class SeqLogsPluginEntry : ICliPluginEntry
@@ -25,7 +25,7 @@ public sealed class SeqLogsPluginEntry : ICliPluginEntry
             Key = "minimumLevel", Label = "Minimum level", Type = CliConfigEntryTypes.Enum, Default = "Information", RequiresRestart = true,
             Validation = new CliConfigValidation { Options = ["Trace", "Debug", "Information", "Warning", "Error", "Critical"] },
         },
-        new() { Key = "readHistory", Label = "Read history", Description = "The dashboard's Logs page reads Seq", Type = CliConfigEntryTypes.Boolean, Default = true, RequiresRestart = true },
+        new() { Key = "readHistory", Label = "Read history", Description = "The Console's Logs page reads Seq", Type = CliConfigEntryTypes.Boolean, Default = true, RequiresRestart = true },
     ];
 
     public void Register(CliPluginContext context)

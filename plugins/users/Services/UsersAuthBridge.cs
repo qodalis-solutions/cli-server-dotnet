@@ -10,7 +10,7 @@ namespace Qodalis.Cli.Plugin.Users.Services;
 
 /// <summary>
 /// <see cref="ICliAuthBridge"/> backed by the users plugin, so other plugins (e.g. the admin
-/// dashboard) authenticate through users, sessions, lockout and audit.
+/// Console) authenticate through users, sessions, lockout and audit.
 /// </summary>
 public sealed class UsersAuthBridge(AuthService auth, IpRateLimiter limiter, IExternalAuthAdapter? adapter = null,
     IServiceProvider? services = null) : ICliAuthBridge

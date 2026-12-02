@@ -10,7 +10,7 @@ using Qodalis.Cli.Portal;
 namespace Qodalis.Cli.Plugin.Portal;
 
 /// <summary>
-/// The portal from the dashboard (or <c>cli.AddPlugin&lt;PortalPluginEntry&gt;(new { path = "/docs" })</c>): the
+/// The portal from the Console (or <c>cli.AddPlugin&lt;PortalPluginEntry&gt;(new { path = "/docs" })</c>): the
 /// prebuilt portal site showing the docs plugin's guides and the public-api plugin's reference. Loads at order 60, after
 /// what it shows: without either it is <c>needs-configuration</c>. Its path, name and logo are settings read while the
 /// server starts; the branding stays its <c>portal</c> config provider's. <c>siteDir</c> (code only) serves a site folder.

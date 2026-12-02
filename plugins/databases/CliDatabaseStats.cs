@@ -46,7 +46,7 @@ public sealed class CliDatabaseConnections
     public long? Max { get; set; }
 }
 
-/// <summary>Counters since the server started; the dashboard turns two samples into rates.</summary>
+/// <summary>Counters since the server started; the Console turns two samples into rates.</summary>
 public sealed class CliDatabaseCounters
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

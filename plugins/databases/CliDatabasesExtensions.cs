@@ -15,7 +15,7 @@ public sealed partial class CliDatabasesBuilder
     private static partial Regex DatabaseName();
 
     /// <summary>
-    /// Registers a database (its name is used in the API, the terminal and the dashboard), or configures one already
+    /// Registers a database (its name is used in the API, the terminal and the Console), or configures one already
     /// registered.
     /// </summary>
     /// <example><c>d.AddDatabase("main", db =&gt; db.UseConnection(_ =&gt; new NpgsqlConnection(cs)).ApplyMigrationsOnStartup())</c></example>
@@ -65,7 +65,7 @@ public static class CliDatabasesExtensions
     /// <summary>
     /// The databases plugin: the server's relational databases (PostgreSQL, MySQL, SQL Server, SQLite) with their size,
     /// connections, load and largest tables, and their migrations, applied under a lock, recorded in
-    /// <c>QcliMigrations</c> / <c>QcliMigrationRuns</c>, and shown, run and rolled back from the dashboard, the terminal
+    /// <c>QcliMigrations</c> / <c>QcliMigrationRuns</c>, and shown, run and rolled back from the Console, the terminal
     /// (<c>databases</c>), MCP and the API at <c>/api/v1/qcli/databases</c>. Call it several times to add databases and
     /// sources (plugins add their schema this way).
     /// </summary>
@@ -105,8 +105,8 @@ public static class CliDatabasesExtensions
         builder.Services.AddMcpToolProvider<DatabasesMcpToolProvider>();
         builder.Services.AddHostedService<MigrationsStartupService>();
 
-        // The dashboard's Databases page, when the package carries its build
-        builder.AddDashboardModule(DatabasesDashboardPage.Module, typeof(DatabasesDashboardPage).Assembly);
+        // The Console's Databases page, when the package carries its build
+        builder.AddConsoleModule(DatabasesConsolePage.Module, typeof(DatabasesConsolePage).Assembly);
     }
 }
 
