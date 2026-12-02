@@ -13,6 +13,9 @@ namespace Qodalis.Cli.Plugin.Users.EfCore;
 /// </summary>
 public sealed class UsersEfCorePluginEntry : ICliPluginEntry
 {
+    /// <summary>It requires the users plugin, which takes its token store, and loads before it (<c>before:</c>).</summary>
+    public IReadOnlyDictionary<string, string>? Requires => new Dictionary<string, string> { ["users"] = "before:*" };
+
     public void Register(CliPluginContext context)
     {
         var (_, configure, tables) = context.EfStore("Users storage", "The database the API tokens are kept in", "users.db");

@@ -15,6 +15,12 @@ namespace Qodalis.Cli.Plugin.DataExplorer.Postgres;
 /// </summary>
 public sealed class PostgresPluginEntry : ICliPluginEntry
 {
+    /// <summary>
+    /// The data explorer's own plugin is optional (a source works without it; with it, its rules apply): loaded first
+    /// when present.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["data-explorer"] = "*" };
+
     /// <summary>What the source is: its defaults, connection settings and provider.</summary>
     public static CliDataExplorerSourceSpec Spec(CliPluginContext? context = null) => new()
     {

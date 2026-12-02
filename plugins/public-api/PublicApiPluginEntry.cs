@@ -18,6 +18,12 @@ namespace Qodalis.Cli.Plugin.PublicApi;
 /// </summary>
 public sealed class PublicApiPluginEntry : ICliPluginEntry
 {
+    /// <summary>
+    /// The users plugin is optional (the host may add it in code; without it, this plugin needs configuration): loaded
+    /// first when present.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["users"] = "*" };
+
     /// <summary>Its settings (code options of the same keys are their defaults).</summary>
     public static IReadOnlyList<CliConfigSettingDefinition> Settings =>
     [
