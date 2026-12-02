@@ -37,7 +37,7 @@ COPY src/ src/
 COPY plugins/ plugins/
 COPY demo/ demo/
 
-# Install dashboard SPA for embedding into the admin plugin
+# Install the Qodalis Console (the admin SPA) for embedding into the admin plugin
 RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm \
     && cd plugins/admin && npm install \
     && (cd ../portal && npm install || echo "portal site not published yet: the portal is not served") \

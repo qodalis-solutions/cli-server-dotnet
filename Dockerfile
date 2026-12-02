@@ -1,5 +1,6 @@
-# The admin dashboard (the version the admin plugin pins) and the pages the plugins embed, from npm
-FROM node:22-alpine AS dashboard
+# The Qodalis Console (the version the admin plugin pins) and the pages the plugins embed, from npm (under their old
+# package names until @qodalis/console and @qodalis/console-module-* are published; the build takes either)
+FROM node:22-alpine AS console
 WORKDIR /dash
 COPY plugins/admin/package.json plugins/admin/package-lock.json admin/
 RUN cd admin && npm ci --ignore-scripts
@@ -26,8 +27,8 @@ COPY assets/ assets/
 COPY build/ build/
 COPY src/ src/
 COPY plugins/ plugins/
-COPY --from=dashboard /dash/admin/node_modules plugins/admin/node_modules
-COPY --from=dashboard /dash/modules/node_modules node_modules
+COPY --from=console /dash/admin/node_modules plugins/admin/node_modules
+COPY --from=console /dash/modules/node_modules node_modules
 RUN dotnet publish src/Qodalis.Cli.Server/Qodalis.Cli.Server.csproj -c Release -o /app/publish
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
