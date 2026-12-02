@@ -222,15 +222,15 @@ public sealed class DatabasesPluginTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ServesTheDashboardsDatabasesPage_ToAnyone_AndRegistersIt()
+    public async Task ServesTheConsolesDatabasesPage_ToAnyone_AndRegistersIt()
     {
         // A build of the page (the package embeds the real one when it was built with it)
         var page = Path.Combine(Path.GetTempPath(), $"qcli-databases-page-{Guid.NewGuid():N}");
         Directory.CreateDirectory(page);
         File.WriteAllText(Path.Combine(page, "extension.js"), "export default {};");
         using var files = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(page);
-        var h = await StartAsync(protect: true, configure: cli => cli.ConfigureDashboardModule("databases", files));
-        var extension = Assert.Single(h.Host.Services.GetRequiredService<Qodalis.Cli.Models.CliDashboardExtensions>().All, e => e.Id == "databases");
+        var h = await StartAsync(protect: true, configure: cli => cli.ConfigureConsoleModule("databases", files));
+        var extension = Assert.Single(h.Host.Services.GetRequiredService<Qodalis.Cli.Models.CliConsoleExtensions>().All, e => e.Id == "databases");
         Assert.Equal("Databases", extension.Title);
         Assert.Equal("data", extension.Group);
         Assert.Equal(DatabasesPermissions.Read, extension.Permission);

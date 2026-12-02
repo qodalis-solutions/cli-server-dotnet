@@ -105,7 +105,7 @@ public class CliRoutesDiscoveryTests : IAsyncLifetime
                         o.SetGroupStore(_ => _groups);
                         o.SetApiTokenStore(_ => _tokens);
                     });
-                    cli.AddAdmin(o => o.DashboardPath = _site);
+                    cli.AddAdmin(o => o.ConsolePath = _site);
                     cli.AddPublicApi();
                     cli.AddDocs(o => o.AddPage("index", "# Welcome"));
                 });

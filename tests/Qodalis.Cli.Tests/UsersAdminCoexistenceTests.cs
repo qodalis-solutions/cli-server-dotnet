@@ -16,7 +16,7 @@ namespace Qodalis.Cli.Tests;
 /// <summary>
 /// The users and admin plugins are registered together in the demo host. Their auth endpoints
 /// must not collide (admin: /api/v1/qcli/auth/login, users: POST /api/v1/qcli/sessions), and with
-/// the users plugin installed the dashboard authenticates through it (B10, admin:access).
+/// the users plugin installed the Console authenticates through it (B10, admin:access).
 /// </summary>
 public class UsersAdminCoexistenceTests : IAsyncLifetime
 {
@@ -93,7 +93,7 @@ public class UsersAdminCoexistenceTests : IAsyncLifetime
     [Fact]
     public async Task AdminLogin_GoesThroughUsersPlugin()
     {
-        // B10: with the users plugin installed, the dashboard's static credentials are not used.
+        // B10: with the users plugin installed, the Console's static credentials are not used.
         var staticCreds = await _client.PostAsJsonAsync("/api/v1/qcli/auth/login",
             new { username = AdminUser, password = AdminPass });
         Assert.Equal(HttpStatusCode.Unauthorized, staticCreds.StatusCode);
@@ -106,7 +106,7 @@ public class UsersAdminCoexistenceTests : IAsyncLifetime
         Assert.False(string.IsNullOrEmpty(token));
         Assert.Equal("root", body.GetProperty("username").GetString());
 
-        // The token is a users session token: it works for the dashboard API and users routes.
+        // The token is a users session token: it works for the Console API and users routes.
         var status = new HttpRequestMessage(HttpMethod.Get, "/api/v1/qcli/status");
         status.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(status)).StatusCode);
@@ -139,7 +139,7 @@ public class UsersAdminCoexistenceTests : IAsyncLifetime
             new { username = "plain", password = "plainpass" });
         Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
 
-        // A users token without admin:access cannot use the dashboard API either.
+        // A users token without admin:access cannot use the Console API either.
         var plainToken = (await (await _client.PostAsJsonAsync("/api/v1/qcli/sessions",
             new { username = "plain", password = "plainpass" })).Content.ReadFromJsonAsync<JsonElement>())
             .GetProperty("token").GetString();

@@ -28,13 +28,13 @@ using Host = Qodalis.Cli.Tests.MarketplaceTestHost;
 namespace Qodalis.Cli.Tests;
 
 /// <summary>
-/// Dashboard plugins from the marketplace (admin plugin): browsing with annotations, the trust policy (verified,
-/// listed, off), the dashboard API, downloads from jsDelivr then unpkg checked against the marketplace's sha384 (a
+/// Console plugins from the marketplace (admin plugin): browsing with annotations, the trust policy (verified,
+/// listed, off), the Console API, downloads from jsDelivr then unpkg checked against the marketplace's sha384 (a
 /// mismatch stores nothing), an unreachable marketplace, install / update / remove, live registration and serving at
 /// /qcli/modules/&lt;id&gt;/, persistence across a restart, id clashes, path-traversal-safe names, permissions on a
-/// protected server, audit and events, and the <c>admin dashboard</c> command. A fake marketplace and CDN: no network.
+/// protected server, audit and events, and the <c>admin console</c> command. A fake marketplace and CDN: no network.
 /// </summary>
-public sealed class DashboardMarketplaceTests : IAsyncLifetime
+public sealed class ConsoleMarketplaceTests : IAsyncLifetime
 {
     private const string Market = FakeMarketplaceNet.Market;
     private const string Api = Market + "/api/v1/qcli/marketplace";
@@ -81,24 +81,24 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
     [Fact]
     public void DerivesThePageId_OfficialModulesBySuffix_ElseTheExtensionId_ElseThePackageName()
     {
-        Assert.Equal("jobs", DashboardMarketplace.PluginId("@qodalis/cli-dashboard-module-jobs"));
-        Assert.Equal("data-explorer", DashboardMarketplace.PluginId("@qodalis/cli-dashboard-module-data-explorer", "other"));
-        Assert.Equal("helpdesk", DashboardMarketplace.PluginId("@acme/cli-dashboard-tickets", "helpdesk"));
-        Assert.Equal("tickets", DashboardMarketplace.PluginId("@acme/cli-dashboard-tickets", "Bad Id"));
-        Assert.Equal("crm", DashboardMarketplace.PluginId("@acme/cli-dashboard-plugin-crm"));
-        Assert.Equal("my-page-v2", DashboardMarketplace.PluginId("my.page_v2"));
-        Assert.Null(DashboardMarketplace.PluginId("___"));
+        Assert.Equal("jobs", ConsoleMarketplace.PluginId("@qodalis/cli-dashboard-module-jobs"));
+        Assert.Equal("data-explorer", ConsoleMarketplace.PluginId("@qodalis/cli-dashboard-module-data-explorer", "other"));
+        Assert.Equal("helpdesk", ConsoleMarketplace.PluginId("@acme/cli-dashboard-tickets", "helpdesk"));
+        Assert.Equal("tickets", ConsoleMarketplace.PluginId("@acme/cli-dashboard-tickets", "Bad Id"));
+        Assert.Equal("crm", ConsoleMarketplace.PluginId("@acme/cli-dashboard-plugin-crm"));
+        Assert.Equal("my-page-v2", ConsoleMarketplace.PluginId("my.page_v2"));
+        Assert.Null(ConsoleMarketplace.PluginId("___"));
     }
 
     [Fact]
     public void KeepsNamesInsideTheStorageDirectory_ScopedNamesBecomeScopePlusName_TraversalIsRefused()
     {
-        Assert.Equal("@acme+tickets", DashboardMarketplace.DirName("@acme/tickets"));
-        Assert.Equal("tickets", DashboardMarketplace.DirName("tickets"));
+        Assert.Equal("@acme+tickets", ConsoleMarketplace.DirName("@acme/tickets"));
+        Assert.Equal("tickets", ConsoleMarketplace.DirName("tickets"));
         foreach (var bad in new[] { "../etc", "..", ".hidden", "@acme/../../x", "a/b", "@acme/x/y", "UPPER", "a\\b", "", new string('x', 215), "@/x", "a\0b", "x\n" })
         {
-            Assert.False(DashboardMarketplace.IsValidName(bad), bad);
-            Assert.Equal("invalid package name", Assert.Throws<DashboardMarketplaceException>(() => DashboardMarketplace.DirName(bad)).Message);
+            Assert.False(ConsoleMarketplace.IsValidName(bad), bad);
+            Assert.Equal("invalid package name", Assert.Throws<ConsoleMarketplaceException>(() => ConsoleMarketplace.DirName(bad)).Message);
         }
     }
 
@@ -106,48 +106,48 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
     public void ComparesVersionsAsSemver_PrereleasesBeforeTheirRelease()
     {
         var sorted = new[] { "1.0.0", "1.0.0-beta.10", "1.0.0-beta.2", "0.9.9", "1.0.0-alpha", "1.10.0", "1.2.0" }
-            .Order(Comparer<string>.Create(DashboardMarketplace.CompareVersions));
+            .Order(Comparer<string>.Create(ConsoleMarketplace.CompareVersions));
         Assert.Equal(["0.9.9", "1.0.0-alpha", "1.0.0-beta.2", "1.0.0-beta.10", "1.0.0", "1.2.0", "1.10.0"], sorted);
     }
 
     [Fact]
     public void ReadsTheDotnetServerPackageFromEitherForm_Sha384AsSri()
     {
-        Assert.Equal("Qodalis.Cli.Plugin.Jobs", DashboardMarketplace.DotnetServerPackage(JsonNode.Parse("""{"node":"@qodalis/cli-server-plugin-jobs","dotnet":"Qodalis.Cli.Plugin.Jobs"}""")));
-        Assert.Equal("Y", DashboardMarketplace.DotnetServerPackage(JsonNode.Parse("""[{"ecosystem":"npm","name":"x"},{"ecosystem":"nuget","name":"Y","install":"dotnet add package Y"}]""")));
-        Assert.Null(DashboardMarketplace.DotnetServerPackage(null));
-        Assert.Null(DashboardMarketplace.DotnetServerPackage(JsonNode.Parse("""{"node":"x"}""")));
-        Assert.Equal(FakeMarketplaceNet.IntegrityOf("abc"u8.ToArray()), DashboardMarketplace.Sha384Integrity("abc"u8));
+        Assert.Equal("Qodalis.Cli.Plugin.Jobs", ConsoleMarketplace.DotnetServerPackage(JsonNode.Parse("""{"node":"@qodalis/cli-server-plugin-jobs","dotnet":"Qodalis.Cli.Plugin.Jobs"}""")));
+        Assert.Equal("Y", ConsoleMarketplace.DotnetServerPackage(JsonNode.Parse("""[{"ecosystem":"npm","name":"x"},{"ecosystem":"nuget","name":"Y","install":"dotnet add package Y"}]""")));
+        Assert.Null(ConsoleMarketplace.DotnetServerPackage(null));
+        Assert.Null(ConsoleMarketplace.DotnetServerPackage(JsonNode.Parse("""{"node":"x"}""")));
+        Assert.Equal(FakeMarketplaceNet.IntegrityOf("abc"u8.ToArray()), ConsoleMarketplace.Sha384Integrity("abc"u8));
     }
 
     [Fact]
     public void RefusesAnInvalidMarketplaceUrlOrPolicy()
     {
-        Assert.StartsWith("invalid marketplace url", Assert.Throws<ArgumentException>(() => new DashboardMarketplaceOptions { Url = "ftp://x" }.Validate()).Message);
-        Assert.StartsWith("invalid marketplace install policy", Assert.Throws<ArgumentException>(() => new DashboardMarketplaceOptions { Install = "everyone" }.Validate()).Message);
-        new DashboardMarketplaceOptions { Enabled = false, Url = "ftp://x" }.Validate();
-        Assert.Throws<ArgumentException>(() => new DashboardMarketplace(new DashboardMarketplaceOptions { Url = "x" }, "/tmp", new CliDashboardExtensions([]), () => []));
+        Assert.StartsWith("invalid marketplace url", Assert.Throws<ArgumentException>(() => new ConsoleMarketplaceOptions { Url = "ftp://x" }.Validate()).Message);
+        Assert.StartsWith("invalid marketplace install policy", Assert.Throws<ArgumentException>(() => new ConsoleMarketplaceOptions { Install = "everyone" }.Validate()).Message);
+        new ConsoleMarketplaceOptions { Enabled = false, Url = "ftp://x" }.Validate();
+        Assert.Throws<ArgumentException>(() => new ConsoleMarketplace(new ConsoleMarketplaceOptions { Url = "x" }, "/tmp", new CliConsoleExtensions([]), () => []));
     }
 
     [Fact]
-    public async Task TheDefaultDirectory_IsDashboardPluginsInTheServersDataDir()
+    public async Task TheDefaultDirectory_IsConsolePluginsInTheServersDataDir()
     {
         var root = TempDir();
         var dataDir = Path.Combine(root, "data");
         var h = await StartAsync(setDir: false, configure: cli => cli.ConfigureServerPlugins(o => o.DataDir = dataDir));
-        Assert.Equal(Path.Combine(Path.GetFullPath(dataDir), "dashboard-plugins"), h.Service<DashboardMarketplace>().Dir);
-        Assert.Equal(PluginsFolder.DataDirHint, h.Service<DashboardMarketplace>().FolderHint);
+        Assert.Equal(Path.Combine(Path.GetFullPath(dataDir), "console-plugins"), h.Service<ConsoleMarketplace>().Dir);
+        Assert.Equal(PluginsFolder.DataDirHint, h.Service<ConsoleMarketplace>().FolderHint);
         // An explicit Dir wins
         var dir = Path.Combine(root, "mine");
         var own = await StartAsync(dir: dir, configure: cli => cli.ConfigureServerPlugins(o => o.DataDir = dataDir));
-        Assert.Equal(Path.GetFullPath(dir), own.Service<DashboardMarketplace>().Dir);
-        Assert.Equal(PluginsFolder.MarketplaceDirHint, own.Service<DashboardMarketplace>().FolderHint);
+        Assert.Equal(Path.GetFullPath(dir), own.Service<ConsoleMarketplace>().Dir);
+        Assert.Equal(PluginsFolder.MarketplaceDirHint, own.Service<ConsoleMarketplace>().FolderHint);
     }
 
     [Fact]
     public void PluginsFolder_NamesTheFolderTheReasonAndTheHint_OnlyForFileSystemErrorsOnIt()
     {
-        var folder = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "app", "qcli-data", "dashboard-plugins"));
+        var folder = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "app", "qcli-data", "console-plugins"));
         var parent = Path.GetDirectoryName(folder)!;
         var message = $"cannot write the plugins folder {folder}: permission denied (EACCES). {PluginsFolder.DataDirHint}";
         Assert.Equal(message, PluginsFolder.ErrorFor(new UnauthorizedAccessException($"Access to the path '{parent}' is denied."), folder, PluginsFolder.DataDirHint));
@@ -207,7 +207,7 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
         var parent = TempDir();
         var dataDir = Path.Combine(parent, "qcli-data");
         var h = await StartAsync(net, setDir: false, install: "verified", configure: cli => cli.ConfigureServerPlugins(o => o.DataDir = dataDir));
-        var folder = Path.Combine(dataDir, "dashboard-plugins");
+        var folder = Path.Combine(dataDir, "console-plugins");
         var expected = $"cannot write the plugins folder {folder}: permission denied (EACCES). {PluginsFolder.DataDirHint}";
         try
         {
@@ -215,7 +215,7 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
             var install = await h.Post(new { name = Tickets, version = "1.0.0" });
             Assert.Equal(500, (int)install.StatusCode);
             Assert.Equal(expected, await Error(install));
-            Assert.Equal($"Error: {expected}", await h.Run($"admin dashboard install {Tickets}@1.0.0"));
+            Assert.Equal($"Error: {expected}", await h.Run($"admin console install {Tickets}@1.0.0"));
 
             // Installed while writable, then the folder turns read-only
             File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -261,13 +261,13 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
     // ---------------------------------------------------------------- browsing
 
     [Fact]
-    public async Task GetRoot_ReportsTheMarketplace_ThePolicy_AndTheDashboardApi()
+    public async Task GetRoot_ReportsTheMarketplace_ThePolicy_AndTheConsoleApi()
     {
         var h = await StartAsync();
         var res = await h.Get(Base);
         Assert.Equal(200, (int)res.StatusCode);
         Assert.Equal("no-store", res.Headers.CacheControl?.ToString());
-        Assert.Equal("""{"marketplaceUrl":"https://market.test","install":"verified","dashboardApi":1}""", await res.Content.ReadAsStringAsync());
+        Assert.Equal("""{"marketplaceUrl":"https://market.test","install":"verified","consoleApi":1,"dashboardApi":1}""", await res.Content.ReadAsStringAsync());
         Assert.Equal(401, (int)(await h.Get(Base, auth: false)).StatusCode);
     }
 
@@ -306,11 +306,11 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
         Assert.Equal("unverified publisher", byName[Tickets]["blockedReason"]!.GetValue<string>());
         Assert.True(byName[Tickets].ContainsKey("requires"));
         Assert.Null(byName[Tickets]["requires"]);
-        Assert.Equal("needs dashboard API 2", byName["@acme/cli-dashboard-next"]["blockedReason"]!.GetValue<string>());
+        Assert.Equal("needs Console API 2", byName["@acme/cli-dashboard-next"]["blockedReason"]!.GetValue<string>());
     }
 
     [Fact]
-    public async Task AMarketplaceIgnoringTheKindFilter_OnlyItsDashboardPlugins_CountedOnTheirOwn()
+    public async Task AMarketplaceIgnoringTheKindFilter_OnlyItsConsolePlugins_CountedOnTheirOwn()
     {
         var net = new FakeMarketplaceNet { IgnoresKind = true };
         net.Publish(Jobs, V("1.0.0"));
@@ -372,7 +372,7 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
             Assert.Equal(["dist/extension.js", "dist/extension.css"], versions["1.0.0"]["files"]!.AsArray().Select(f => f!["path"]!.GetValue<string>()));
             Assert.False(versions["1.1.0"]["allowed"]!.GetValue<bool>());
             Assert.Equal("version flagged", versions["1.1.0"]["blockedReason"]!.GetValue<string>());
-            Assert.Equal("needs dashboard API 2", versions["2.0.0"]["blockedReason"]!.GetValue<string>());
+            Assert.Equal("needs Console API 2", versions["2.0.0"]["blockedReason"]!.GetValue<string>());
         }
         Assert.Equal("plugin not found: @acme/missing", await Error(await h.Get($"{Base}/plugins/@acme/missing")));
         Assert.Equal(400, (int)(await h.Get($"{Base}/plugins/..%2F..%2Fetc")).StatusCode);
@@ -474,14 +474,14 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
 
         // audit and event
         var audit = Assert.Single(h.Audit.Entries);
-        Assert.Equal("dashboard.plugin.install", audit.Event);
+        Assert.Equal("console.plugin.install", audit.Event);
         Assert.Equal("admin", audit.Username);
         Assert.Equal("admin", audit.Actor);
         Assert.Equal(Jobs, audit.Target);
         Assert.Equal($"{Jobs}@1.1.0", audit.Details);
         Assert.Equal("name=@qodalis/cli-dashboard-module-jobs,version=1.1.0,id=jobs", string.Join(',', audit.Properties!.Select(p => $"{p.Key}={p.Value}")));
         var e = Assert.Single(h.Events);
-        Assert.Equal("dashboard:extensions-changed", e.Type);
+        Assert.Equal("console:extensions-changed", e.Type);
         Assert.Equal("admin:access", e.Audience.Permission);
         Assert.Equal("action=install,name=@qodalis/cli-dashboard-module-jobs,version=1.1.0,id=jobs", Data(e));
 
@@ -503,7 +503,7 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
         var h = await StartAsync(net);
         Assert.Equal($"version not found: {Tickets}@9.9.9", await Error(await h.Post(new { name = Tickets, version = "9.9.9" })));
         Assert.Equal(404, (int)(await h.Post(new { name = Tickets, version = "1.1.0" })).StatusCode);
-        Assert.Equal("needs dashboard API 2", await Error(await h.Post(new { name = Tickets, version = "2.0.0" })));
+        Assert.Equal("needs Console API 2", await Error(await h.Post(new { name = Tickets, version = "2.0.0" })));
         Assert.Equal("invalid version", await Error(await h.Post(new { name = Tickets, version = "../1" })));
         Assert.Equal("invalid version", await Error(await h.Post(new { name = Tickets, version = 1 })));
         Assert.Equal("invalid package name", await Error(await h.Post(new { })));
@@ -529,8 +529,8 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
         net.Publish("@acme/cli-dashboard-bad", V("1.0.0"));
         net.Plugins["@acme/cli-dashboard-bad"]["versions"]![0]!["files"]![0]!["path"] = "../../evil.js";
         var h = await StartAsync(net);
-        Assert.Equal("needs dashboard API 2", await Error(await h.Post(new { name = "@acme/cli-dashboard-next" })));
-        Assert.Equal("not a dashboard plugin: @acme/web-thing", await Error(await h.Post(new { name = "@acme/web-thing" })));
+        Assert.Equal("needs Console API 2", await Error(await h.Post(new { name = "@acme/cli-dashboard-next" })));
+        Assert.Equal("not a Console plugin: @acme/web-thing", await Error(await h.Post(new { name = "@acme/web-thing" })));
         var bad = await h.Post(new { name = "@acme/cli-dashboard-bad" });
         Assert.Equal(502, (int)bad.StatusCode);
         Assert.Equal("invalid marketplace record: files", await Error(bad));
@@ -611,7 +611,7 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task EveryMarketplaceCall_AsksForDashboardPlugins()
+    public async Task EveryMarketplaceCall_AsksForConsolePlugins()
     {
         // The marketplace answers /plugins/{name} and its versions only for the kind asked for (default web)
         var net = new FakeMarketplaceNet { FilesOnlyInVersionRecord = true };
@@ -646,11 +646,11 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
         net.Publish("@acme/cli-dashboard-billing", V("1.0.0"), extensionId: "billing");
         var h = await StartAsync(net, configure: cli =>
         {
-            cli.AddDashboardExtension(new CliDashboardExtension { Id = "jobs", Title = "Jobs", Entry = "/qcli/modules/jobs/extension.js", Package = Jobs, Version = "1.0.0" });
+            cli.AddConsoleExtension(new CliConsoleExtension { Id = "jobs", Title = "Jobs", Entry = "/qcli/modules/jobs/extension.js", Package = Jobs, Version = "1.0.0" });
             // no package: an official module's page by its id
-            cli.AddDashboardExtension(new CliDashboardExtension { Id = "users", Title = "Users", Entry = "/qcli/modules/users/extension.js" });
+            cli.AddConsoleExtension(new CliConsoleExtension { Id = "users", Title = "Users", Entry = "/qcli/modules/users/extension.js" });
             // a third-party page without a package is not matched by its id
-            cli.AddDashboardExtension(new CliDashboardExtension { Id = "billing", Title = "Billing", Entry = "/x/billing.js" });
+            cli.AddConsoleExtension(new CliConsoleExtension { Id = "billing", Title = "Billing", Entry = "/x/billing.js" });
         });
         var items = (await Json(await h.Get($"{Base}/plugins")))["items"]!.AsArray().ToDictionary(i => i!["name"]!.GetValue<string>(), i => i!);
         Assert.Equal(("1.0.0", "code", true), (items[Jobs]["installed"]!["version"]!.GetValue<string>(), items[Jobs]["installed"]!["source"]!.GetValue<string>(), items[Jobs]["updateAvailable"]!.GetValue<bool>()));
@@ -675,7 +675,7 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
         var net = new FakeMarketplaceNet();
         net.Publish(Jobs, V("1.0.0"));
         net.Publish("@acme/cli-dashboard-billing", V("1.0.0"), extensionId: "billing");
-        var h = await StartAsync(net, configure: cli => cli.AddDashboardExtension(new CliDashboardExtension { Id = "jobs", Title = "Jobs", Entry = "/qcli/modules/jobs/extension.js" }));
+        var h = await StartAsync(net, configure: cli => cli.AddConsoleExtension(new CliConsoleExtension { Id = "jobs", Title = "Jobs", Entry = "/qcli/modules/jobs/extension.js" }));
         var res = await h.Post(new { name = Jobs });
         Assert.Equal(409, (int)res.StatusCode);
         // jobs is the official module's page: added in code
@@ -737,7 +737,7 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
         Assert.NotEqual(oldEntry, page["entry"]!.GetValue<string>());
         Assert.Contains("version: '1.2.0'", await (await h.Get("/qcli/modules/tickets/extension.js", auth: false)).Content.ReadAsStringAsync());
         var audit = h.Audit.Entries[1];
-        Assert.Equal("dashboard.plugin.update", audit.Event);
+        Assert.Equal("console.plugin.update", audit.Event);
         Assert.Equal($"{Tickets} 1.0.0 -> 1.2.0", audit.Details);
         Assert.Equal("1.0.0", audit.Properties!["previousVersion"]);
         Assert.Equal(["install", "update"], h.Events.Select(e => e.Data["action"]!.ToString()));
@@ -775,7 +775,7 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
         Assert.Contains("jobs", ids);
         Assert.DoesNotContain("tickets", ids);
         Assert.Equal(404, (int)(await h.Get("/qcli/modules/tickets/extension.js", auth: false)).StatusCode);
-        Assert.Equal(["dashboard.plugin.install", "dashboard.plugin.install", "dashboard.plugin.remove"], h.Audit.Entries.Select(a => a.Event));
+        Assert.Equal(["console.plugin.install", "console.plugin.install", "console.plugin.remove"], h.Audit.Entries.Select(a => a.Event));
         Assert.Equal($"action=remove,name={Tickets},version=1.0.0,id=tickets", Data(h.Events[2]));
         Assert.Equal([Jobs], JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(h.Dir, "installed.json")))!["plugins"]!.AsArray()
             .Select(p => p!["name"]!.GetValue<string>()));
@@ -831,7 +831,7 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
         await File.WriteAllTextAsync(Path.Combine(first.Dir, "@acme+cli-dashboard-tickets", "1.0.0", "extension.js"), "alert(\"tampered\")");
 
         var second = await StartAsync(net, dir: first.Dir,
-            configure: cli => cli.AddDashboardExtension(new CliDashboardExtension { Id = "jobs", Title = "Host jobs", Entry = "/jobs.js" }));
+            configure: cli => cli.AddConsoleExtension(new CliConsoleExtension { Id = "jobs", Title = "Host jobs", Entry = "/jobs.js" }));
         var extensions = (await Json(await second.Get($"{V1}/dashboard/extensions")))["extensions"]!.AsArray();
         Assert.DoesNotContain(extensions, e => e!["source"] != null);
         Assert.Equal("Host jobs", extensions.First(e => e!["id"]!.GetValue<string>() == "jobs")!["title"]!.GetValue<string>());
@@ -854,8 +854,8 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
         Assert.Equal(201, (int)(await first.Post(new { name = Tickets })).StatusCode);
         Assert.Equal(201, (int)(await first.Post(new { name = Jobs })).StatusCode);
 
-        var second = await StartAsync(net, dir: first.Dir, configure: cli => cli.AddDashboardExtension(
-            new CliDashboardExtension { Id = "jobs", Title = "Server jobs", Entry = "/qcli/modules/jobs/extension.js", Package = Jobs, Version = "0.9.0" }));
+        var second = await StartAsync(net, dir: first.Dir, configure: cli => cli.AddConsoleExtension(
+            new CliConsoleExtension { Id = "jobs", Title = "Server jobs", Entry = "/qcli/modules/jobs/extension.js", Package = Jobs, Version = "0.9.0" }));
         Assert.Equal([Tickets], (await Json(await second.Get($"{Base}/installed"))).AsArray().Select(p => p!["name"]!.GetValue<string>()));
         Assert.DoesNotContain(Jobs, File.ReadAllText(Path.Combine(first.Dir, "installed.json")));
         Assert.False(Directory.Exists(Path.Combine(first.Dir, "@qodalis+cli-dashboard-module-jobs")));
@@ -874,7 +874,7 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
         var off = await StartAsync(net, dir: first.Dir, enabled: false);
         Assert.Equal(404, (int)(await off.Get(Base)).StatusCode);
         Assert.Equal(404, (int)(await off.Post(new { name = Tickets })).StatusCode);
-        Assert.DoesNotContain(off.Service<ICliCommandRegistry>().FindProcessor("admin")!.Processors!, p => p.Command == "dashboard");
+        Assert.DoesNotContain(off.Service<ICliCommandRegistry>().FindProcessor("admin")!.Processors!, p => p.Command == "console");
         Assert.Null(await Extension(off, "tickets"));
         Assert.Equal(404, (int)(await off.Get("/qcli/modules/tickets/extension.js", auth: false)).StatusCode);
     }
@@ -882,12 +882,12 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
     // ---------------------------------------------------------------- permissions on a protected server
 
     [Fact]
-    public async Task OnAProtectedServer_ReadingNeedsAdminAccess_ChangesNeedDashboardInstall()
+    public async Task OnAProtectedServer_ReadingNeedsAdminAccess_ChangesNeedConsoleInstall()
     {
         var (h, net, _, tokens) = await StartProtectedAsync(new()
         {
             ["viewer"] = ["admin:access"],
-            ["installer"] = ["admin:access", "dashboard:install"],
+            ["installer"] = ["admin:access", "console:install"],
             ["outsider"] = ["files:read"],
         });
         net.Publish(Tickets, V("1.0.0"));
@@ -898,7 +898,7 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
 
         var denied = await h.PostAsync($"dashboard/marketplace/installed", tokens["viewer"], new { name = Tickets });
         Assert.Equal(403, (int)denied.StatusCode);
-        Assert.Contains("dashboard:install", await denied.Content.ReadAsStringAsync());
+        Assert.Contains("console:install", await denied.Content.ReadAsStringAsync());
         Assert.Equal(403, (int)(await h.SendAsync(HttpMethod.Put, $"{Base}/installed/{Tickets}", tokens["viewer"], new { })).StatusCode);
         Assert.Equal(403, (int)(await h.SendAsync(HttpMethod.Delete, $"{Base}/installed/{Tickets}", tokens["viewer"])).StatusCode);
 
@@ -908,12 +908,12 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
         Assert.Equal(200, (int)(await h.SendAsync(HttpMethod.Delete, $"{Base}/installed/{Tickets}", tokens["root"])).StatusCode);
         // the users plugin's audit log has both
         var audit = await h.Service<IAuditStore>().GetEntriesAsync();
-        Assert.Contains(audit, a => a.Event == "dashboard.plugin.install" && a.Actor == "installer" && a.ActorId != null);
-        Assert.Contains(audit, a => a.Event == "dashboard.plugin.remove" && a.Actor == "root");
-        // dashboard:install is in the catalog
+        Assert.Contains(audit, a => a.Event == "console.plugin.install" && a.Actor == "installer" && a.ActorId != null);
+        Assert.Contains(audit, a => a.Event == "console.plugin.remove" && a.Actor == "root");
+        // console:install is in the catalog
         var catalog = (await Json(await h.GetAsync($"{V1}/permissions", tokens["root"]))).AsArray();
         Assert.Contains(catalog, p => p!.ToJsonString() ==
-            """{"name":"dashboard:install","description":"Install, update and remove dashboard plugins from the marketplace","group":"Server","surface":"cli"}""");
+            """{"name":"console:install","description":"Install, update and remove Console plugins from the marketplace (dashboard:install, its old name, is the same)","group":"Server","surface":"cli"}""");
     }
 
     [Fact]
@@ -926,26 +926,26 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task OnAProtectedServer_TheCommand_InstallUpdateRemoveNeedDashboardInstall_ListAndSearchAdminAccess()
+    public async Task OnAProtectedServer_TheCommand_InstallUpdateRemoveNeedConsoleInstall_ListAndSearchAdminAccess()
     {
         var (h, net, _, tokens) = await StartProtectedAsync(new()
         {
             ["viewer"] = ["admin:access", "commands:execute"],
-            ["installer"] = ["admin:access", "commands:execute", "dashboard:install"],
+            ["installer"] = ["admin:access", "commands:execute", "console:install"],
         });
         net.Publish(Tickets, V("1.0.0"));
         var registry = h.Service<ICliCommandRegistry>();
-        var dashboard = registry.FindProcessor("admin")!.Processors!.Single(p => p.Command == "dashboard");
-        Assert.Equal(["list -", "search -", "info -", "install dashboard:install", "update dashboard:install", "remove dashboard:install"],
+        var dashboard = registry.FindProcessor("admin")!.Processors!.Single(p => p.Command == "console");
+        Assert.Equal(["list -", "search -", "info -", "install console:install", "update console:install", "remove console:install"],
             dashboard.Processors!.Select(p => $"{p.Command} {(p.RequiredPermissions == null ? "-" : string.Join(",", p.RequiredPermissions))}"));
-        Assert.Equal(200, (await ConfigCommands.RunAsync(h.Client, registry, "admin dashboard search", tokens["viewer"])).Status);
-        Assert.Equal(403, (await ConfigCommands.RunAsync(h.Client, registry, $"admin dashboard install {Tickets}", tokens["viewer"])).Status);
-        var installed = await ConfigCommands.RunAsync(h.Client, registry, $"admin dashboard install {Tickets}", tokens["installer"]);
-        Assert.Equal($"Installed {Tickets}@1.0.0: the dashboard page \"cli-dashboard-tickets\" (/x/tickets).", installed.Text);
+        Assert.Equal(200, (await ConfigCommands.RunAsync(h.Client, registry, "admin console search", tokens["viewer"])).Status);
+        Assert.Equal(403, (await ConfigCommands.RunAsync(h.Client, registry, $"admin console install {Tickets}", tokens["viewer"])).Status);
+        var installed = await ConfigCommands.RunAsync(h.Client, registry, $"admin console install {Tickets}", tokens["installer"]);
+        Assert.Equal($"Installed {Tickets}@1.0.0: the Console page \"cli-dashboard-tickets\" (/x/tickets).", installed.Text);
         Assert.Equal("installer", (await Json(await h.GetAsync($"{Base}/installed", tokens["root"])))[0]!["installedBy"]!.GetValue<string>());
     }
 
-    // ---------------------------------------------------------------- the admin dashboard command
+    // ---------------------------------------------------------------- the admin console command
 
     [Fact]
     public async Task TheCommand_ListSearchInstallNameAtVersionUpdateRemove()
@@ -955,35 +955,35 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
         net.Publish("@other/cli-dashboard-crm", V("0.1.0"), verified: false);
         var h = await StartAsync(net);
 
-        Assert.Equal($"No dashboard plugins installed (marketplace {Market}, install: verified; admin dashboard search <query> finds some).", await h.Run("admin dashboard"));
+        Assert.Equal($"No Console plugins installed (marketplace {Market}, install: verified; admin console search <query> finds some).", await h.Run("admin console"));
         Assert.Equal(string.Join('\n',
             "Package                      Version  Publisher         Status",
             $"{Tickets}  1.1.0    @acme (verified)  installable; needs server plugin Acme.Cli.Plugin.Tickets",
-            "@other/cli-dashboard-crm     0.1.0    @other            blocked: unverified publisher"), await h.Run("admin dashboard search"));
-        Assert.Equal("No dashboard plugins match \"nothing-like-this\".", await h.Run("admin dashboard search nothing-like-this"));
+            "@other/cli-dashboard-crm     0.1.0    @other            blocked: unverified publisher"), await h.Run("admin console search"));
+        Assert.Equal("No Console plugins match \"nothing-like-this\".", await h.Run("admin console search nothing-like-this"));
 
-        Assert.Equal($"Installed {Tickets}@1.0.0: the dashboard page \"Tickets\" (/x/tickets).", await h.Run($"admin dashboard install {Tickets}@1.0.0"));
-        Assert.Equal($"Error: already installed: {Tickets}@1.0.0", await h.Run($"admin dashboard install {Tickets}"));
-        Assert.Equal("Error: publisher not verified", await h.Run("admin dashboard install @other/cli-dashboard-crm"));
-        Assert.Equal("Error: invalid package name", await h.Run("admin dashboard install ../../etc"));
-        Assert.Equal("Error: name one package: admin dashboard install <name>[@version]", await h.Run("admin dashboard install a b"));
+        Assert.Equal($"Installed {Tickets}@1.0.0: the Console page \"Tickets\" (/x/tickets).", await h.Run($"admin console install {Tickets}@1.0.0"));
+        Assert.Equal($"Error: already installed: {Tickets}@1.0.0", await h.Run($"admin console install {Tickets}"));
+        Assert.Equal("Error: publisher not verified", await h.Run("admin console install @other/cli-dashboard-crm"));
+        Assert.Equal("Error: invalid package name", await h.Run("admin console install ../../etc"));
+        Assert.Equal("Error: name one package: admin console install <name>[@version]", await h.Run("admin console install a b"));
 
-        var list = (await h.Run("admin dashboard list")).Split('\n');
-        Assert.Equal($"1 dashboard plugin(s) from {Market} (install: verified)", list[0]);
+        var list = (await h.Run("admin console list")).Split('\n');
+        Assert.Equal($"1 Console plugin(s) from {Market} (install: verified)", list[0]);
         Assert.Equal("ID       Package                      Version                   Installed            By", list[1]);
         Assert.Matches($@"^tickets  {Regex.Escape(Tickets)}  1\.0\.0 \(update available\)  \d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d  admin$", list[2]);
-        var json = JsonNode.Parse(await h.Run("admin dashboard --json"))!.AsArray();
+        var json = JsonNode.Parse(await h.Run("admin console --json"))!.AsArray();
         Assert.Equal(Tickets, json[0]!["name"]!.GetValue<string>());
         Assert.Equal("1.0.0", json[0]!["version"]!.GetValue<string>());
         Assert.True(json[0]!["updateAvailable"]!.GetValue<bool>());
-        Assert.Contains("installed 1.0.0, update available", await h.Run("admin dashboard search tickets"));
+        Assert.Contains("installed 1.0.0, update available", await h.Run("admin console search tickets"));
 
-        Assert.Equal($"Updated {Tickets} from 1.0.0 to 1.1.0.", await h.Run($"admin dashboard update {Tickets}"));
-        Assert.Equal($"{Tickets} is already at 1.1.0, the newest version.", await h.Run($"admin dashboard update {Tickets}"));
-        Assert.Equal("Error: not installed: @acme/none", await h.Run("admin dashboard update @acme/none"));
-        Assert.Equal($"Removed {Tickets}@1.1.0 (the page tickets).", await h.Run($"admin dashboard remove {Tickets}"));
-        Assert.Equal($"Error: not installed: {Tickets}", await h.Run($"admin dashboard remove {Tickets}"));
-        Assert.Equal(["dashboard.plugin.install admin", "dashboard.plugin.update admin", "dashboard.plugin.remove admin"],
+        Assert.Equal($"Updated {Tickets} from 1.0.0 to 1.1.0.", await h.Run($"admin console update {Tickets}"));
+        Assert.Equal($"{Tickets} is already at 1.1.0, the newest version.", await h.Run($"admin console update {Tickets}"));
+        Assert.Equal("Error: not installed: @acme/none", await h.Run("admin console update @acme/none"));
+        Assert.Equal($"Removed {Tickets}@1.1.0 (the page tickets).", await h.Run($"admin console remove {Tickets}"));
+        Assert.Equal($"Error: not installed: {Tickets}", await h.Run($"admin console remove {Tickets}"));
+        Assert.Equal(["console.plugin.install admin", "console.plugin.update admin", "console.plugin.remove admin"],
             h.Audit.Entries.Select(a => $"{a.Event} {a.Username}"));
     }
 
@@ -991,7 +991,7 @@ public sealed class DashboardMarketplaceTests : IAsyncLifetime
     public async Task TheCommand_ReportsAnUnreachableMarketplace()
     {
         var h = await StartAsync(new FakeMarketplaceNet { MarketplaceDown = true });
-        Assert.Equal("Error: marketplace unreachable", await h.Run("admin dashboard search"));
-        Assert.Equal("Error: marketplace unreachable", await h.Run($"admin dashboard install {Tickets}"));
+        Assert.Equal("Error: marketplace unreachable", await h.Run("admin console search"));
+        Assert.Equal("Error: marketplace unreachable", await h.Run($"admin console install {Tickets}"));
     }
 }

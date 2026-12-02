@@ -967,7 +967,7 @@ public class UsersSecurityTests : IAsyncLifetime
     [Fact]
     public async Task StateChange_WithSameOrigin_NotInAllowedOrigins_Succeeds()
     {
-        // The admin dashboard is served by the server itself, so the browser sends the server's own
+        // The admin console is served by the server itself, so the browser sends the server's own
         // origin (TestServer: http://localhost). Same-origin requests are never cross-site.
         async Task<HttpResponseMessage> Login(string origin)
         {
@@ -1011,7 +1011,7 @@ public class UsersSecurityTests : IAsyncLifetime
     }
 
     // =========================================================================
-    // B10 — admin dashboard
+    // B10 — admin console
     // =========================================================================
 
     [Fact]

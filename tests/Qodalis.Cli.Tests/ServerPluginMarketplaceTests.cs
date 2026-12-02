@@ -250,12 +250,12 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
                     o.Username = "admin";
                     o.Password = "pass";
                     o.JwtSecret = "server-marketplace-test-secret-long-enough-for-hmac";
-                    o.Marketplace = new DashboardMarketplaceOptions
+                    o.Marketplace = new ConsoleMarketplaceOptions
                     {
                         Enabled = enabled,
                         Url = FakeServerMarketplaceNet.Market,
                         NuGetFeed = FakeServerMarketplaceNet.Feed,
-                        Dir = Path.Combine(dataDir, "dashboard-plugins"),
+                        Dir = Path.Combine(dataDir, "console-plugins"),
                         HttpHandler = _net,
                         Install = install,
                         TrustedDependencies = trusted ?? [],
@@ -582,7 +582,7 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
         Assert.Equal("3.699.0", ServerPluginMarketplace.PinFor(pinned, "Acme.Sts", "[3.699.0]")!.Value.Version);
         Assert.Equal("3.709.0", ServerPluginMarketplace.PinFor(pinned, "acme.sts", "3.0.0")!.Value.Version);
         Assert.Null(ServerPluginMarketplace.PinFor(pinned, "Acme.Missing", "1.0.0"));
-        var outside = Assert.Throws<DashboardMarketplaceException>(() => ServerPluginMarketplace.PinFor(pinned, "Acme.Sts", "[4.0.0, )"));
+        var outside = Assert.Throws<ConsoleMarketplaceException>(() => ServerPluginMarketplace.PinFor(pinned, "Acme.Sts", "[4.0.0, )"));
         Assert.Equal("the marketplace pins Acme.Sts 3.709.0, 3.699.0, outside [4.0.0, )", outside.Message);
     }
 
@@ -754,7 +754,7 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
         var resolved = PluginFilePaths.Resolve(dir, name);
         if (safe) Assert.Equal(Path.Combine(Path.GetFullPath(dir), name), resolved);
         else Assert.Null(resolved);
-        if (!safe) Assert.Throws<DashboardMarketplaceException>(() => PluginFilePaths.ResolveOrThrow(dir, name, "Acme.Plugin"));
+        if (!safe) Assert.Throws<ConsoleMarketplaceException>(() => PluginFilePaths.ResolveOrThrow(dir, name, "Acme.Plugin"));
     }
 
     [Fact]
@@ -925,10 +925,10 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
             configureCli: cli =>
             {
                 cli.ConfigureServerPlugins(o => o.DataDir = dir);
-                cli.AddAdmin(o => o.Marketplace = new DashboardMarketplaceOptions
+                cli.AddAdmin(o => o.Marketplace = new ConsoleMarketplaceOptions
                 {
                     Url = FakeServerMarketplaceNet.Market, NuGetFeed = FakeServerMarketplaceNet.Feed, HttpHandler = _net,
-                    Dir = Path.Combine(dir, "dashboard-plugins"),
+                    Dir = Path.Combine(dir, "console-plugins"),
                 });
             },
             configureApp: app => app.UseQodalisAdmin());
@@ -970,13 +970,13 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
         Assert.Contains("installable", search);
         Assert.StartsWith("No server plugins installed from the marketplace", await Run("admin plugins installed"));
 
-        Assert.Equal($"Installed fixture: {Fixture}@1.0.0.\nRestart the server to apply it: admin restart (or the dashboard).",
+        Assert.Equal($"Installed fixture: {Fixture}@1.0.0.\nRestart the server to apply it: admin restart (or the Console).",
             await Run("admin plugins install fixture@1.0.0"));
         var installed = await Run("admin plugins installed");
         Assert.Contains("1 server plugin(s) from https://market.test (install: verified)", installed);
         Assert.Contains("1.0.0 (update available)", installed);
         Assert.Contains("pending restart", installed);
-        Assert.Equal("Updated fixture from 1.0.0 to 1.1.0.\nRestart the server to apply it: admin restart (or the dashboard).",
+        Assert.Equal("Updated fixture from 1.0.0 to 1.1.0.\nRestart the server to apply it: admin restart (or the Console).",
             await Run("admin plugins update fixture"));
         Assert.Equal("fixture is already at 1.1.0.", await Run("admin plugins update fixture"));
         Assert.Equal($"Removed fixture ({Fixture}@1.1.0).\nNo restart needed: the server already runs this.", await Run("admin plugins remove fixture"));
@@ -1033,7 +1033,7 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
         }
         var full = Path.GetFullPath(dataDir);
         Assert.Equal(
-            [$"[qcli-admin] WARNING: the marketplace cannot write the plugins folders {Path.Combine(full, "dashboard-plugins")}: permission denied (EACCES); "
+            [$"[qcli-admin] WARNING: the marketplace cannot write the plugins folders {Path.Combine(full, "console-plugins")}: permission denied (EACCES); "
              + $"{Path.Combine(full, "server-plugins")}: permission denied (EACCES). Installing, updating and removing plugins will fail. "
              + $"Set the marketplace's Dir to a writable folder; {PluginsFolder.DataDirHint}."],
             logs.Messages.Where(m => m.Contains("plugins folder", StringComparison.Ordinal)).ToArray());

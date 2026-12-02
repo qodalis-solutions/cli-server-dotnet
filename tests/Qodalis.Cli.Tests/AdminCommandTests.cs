@@ -95,12 +95,12 @@ public sealed class AdminCommandTests : IAsyncLifetime
     // ---- registration ----
 
     [Fact]
-    public async Task IsTheAdminModule_WithStatusPluginsClientsLogsRestartAndDashboard_AdminAccessOnTheRoot_LogsReadOnLogs()
+    public async Task IsTheAdminModule_WithStatusPluginsClientsLogsRestartAndConsole_AdminAccessOnTheRoot_LogsReadOnLogs()
     {
         var h = await StartAsync();
         var root = h.Service<ICliCommandRegistry>().FindProcessor("admin")!;
         Assert.Equal(["admin:access"], root.RequiredPermissions!);
-        Assert.Equal(["status -", "plugins -", "clients -", "logs logs:read", "restart -", "dashboard -"],
+        Assert.Equal(["status -", "plugins -", "clients -", "logs logs:read", "restart -", "console -"],
             root.Processors!.Select(p => $"{p.Command} {(p.RequiredPermissions == null ? "-" : string.Join(",", p.RequiredPermissions))}"));
         Assert.Contains(h.Service<ModuleRegistry>().List(), m => m.Id == "admin" && m.Processors.SequenceEqual(["admin"]));
         var plugins = root.Processors!.Single(p => p.Command == "plugins");
@@ -316,14 +316,14 @@ public sealed class AdminCommandTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Plugins_TheSameStateAsTheDashboardToggle()
+    public async Task Plugins_TheSameStateAsTheConsoleToggle()
     {
         var h = await StartAsync();
         await Text(h, "admin plugins disable weather");
         await h.SignInAdminAsync();
         var plugin = JsonDocument.Parse(await h.Client.GetStringAsync("/api/v1/qcli/plugins/weather")).RootElement;
         Assert.False(plugin.GetProperty("enabled").GetBoolean());
-        // the dashboard's toggle turns it back on, and the terminal sees it
+        // the Console's toggle turns it back on, and the terminal sees it
         (await h.Client.PostAsync("/api/v1/qcli/plugins/weather/toggle", null)).EnsureSuccessStatusCode();
         Assert.Equal("weather is already enabled.", await Text(h, "admin plugins enable weather"));
     }

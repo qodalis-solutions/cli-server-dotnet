@@ -10,7 +10,7 @@ using Qodalis.Cli.Tests.Helpers;
 
 namespace Qodalis.Cli.Tests;
 
-/// <summary>The admin dashboard is not served without CLI routes: its API is gone.</summary>
+/// <summary>The admin console is not served without CLI routes: its API is gone.</summary>
 public class AdminWithoutCliRoutesTests
 {
     [Fact]
@@ -31,7 +31,7 @@ public class AdminWithoutCliRoutesTests
                     services.AddControllers().AddCli(cli =>
                     {
                         cli.WithoutCliRoutes();
-                        cli.AddAdmin(o => o.DashboardPath = site);
+                        cli.AddAdmin(o => o.ConsolePath = site);
                     });
                 });
                 web.Configure(app =>
@@ -46,7 +46,7 @@ public class AdminWithoutCliRoutesTests
             Assert.Equal(404, (int)(await client.GetAsync("/qcli/admin")).StatusCode);
             Assert.Equal(404, (int)(await client.GetAsync("/qcli/admin/theme.json")).StatusCode);
             Assert.Equal(404, (int)(await client.GetAsync("/api/v1/qcli/status")).StatusCode);
-            Assert.Single(logs.Messages, m => m == "[qcli] the CLI routes are turned off (WithoutCliRoutes); the admin dashboard is not served");
+            Assert.Single(logs.Messages, m => m == "[qcli] the CLI routes are turned off (WithoutCliRoutes); the Qodalis Console is not served");
             await host.StopAsync();
         }
         finally

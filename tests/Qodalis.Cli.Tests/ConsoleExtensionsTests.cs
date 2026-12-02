@@ -15,15 +15,15 @@ using Qodalis.Cli.Plugin.Users.Extensions;
 namespace Qodalis.Cli.Tests;
 
 /// <summary>
-/// Dashboard extensions (cli-server-dashboard <c>docs/extensions.md</c>): <c>CliBuilder.AddDashboardExtension</c>
-/// and <c>GET /api/v1/qcli/dashboard/extensions</c> (admin plugin).
+/// Console extensions (the Console repo's <c>docs/extensions.md</c>): <c>CliBuilder.AddConsoleExtension</c>
+/// and <c>GET /api/v1/qcli/console/extensions</c> (admin plugin).
 /// </summary>
-public class DashboardExtensionsTests
+public class ConsoleExtensionsTests
 {
     private const string AdminUser = "dashadmin";
     private const string AdminPass = "dashpass";
 
-    private static CliDashboardExtension Marketplace() => new()
+    private static CliConsoleExtension Marketplace() => new()
     {
         Id = "marketplace",
         Title = "Marketplace",
@@ -43,32 +43,32 @@ public class DashboardExtensionsTests
     public void KeepsTheRegistrationOrder()
     {
         var builder = Builder()
-            .AddDashboardExtension(Marketplace())
-            .AddDashboardExtension(new CliDashboardExtension { Id = "billing", Title = "Billing", Entry = "https://cdn.example.com/billing.js" });
-        Assert.Equal(["marketplace", "billing"], builder.DashboardExtensions.Select(e => e.Id));
+            .AddConsoleExtension(Marketplace())
+            .AddConsoleExtension(new CliConsoleExtension { Id = "billing", Title = "Billing", Entry = "https://cdn.example.com/billing.js" });
+        Assert.Equal(["marketplace", "billing"], builder.ConsoleExtensions.Select(e => e.Id));
     }
 
     [Fact]
     public void RefusesAnIdRegisteredTwice()
     {
-        var builder = Builder().AddDashboardExtension(Marketplace());
-        var error = Assert.Throws<InvalidOperationException>(() => builder.AddDashboardExtension(Marketplace()));
-        Assert.Equal("dashboard extension already registered: marketplace", error.Message);
+        var builder = Builder().AddConsoleExtension(Marketplace());
+        var error = Assert.Throws<InvalidOperationException>(() => builder.AddConsoleExtension(Marketplace()));
+        Assert.Equal("Console extension already registered: marketplace", error.Message);
     }
 
     [Fact]
     public void TheRuntimeRegistry_AddsAndRemovesExtensions_AndAnIdCanBeRegisteredAgain()
     {
-        var extensions = new CliDashboardExtensions(Builder().AddDashboardExtension(Marketplace()).DashboardExtensions);
+        var extensions = new CliConsoleExtensions(Builder().AddConsoleExtension(Marketplace()).ConsoleExtensions);
         var before = extensions.All;
-        var added = extensions.Add(new CliDashboardExtension { Id = "billing", Title = "Billing", Entry = "/b.js", Group = "elsewhere" });
+        var added = extensions.Add(new CliConsoleExtension { Id = "billing", Title = "Billing", Entry = "/b.js", Group = "elsewhere" });
         Assert.Equal("system", added.Group);
         Assert.Equal(["marketplace"], before.Select(e => e.Id));
         Assert.Equal(["marketplace", "billing"], extensions.All.Select(e => e.Id));
         Assert.True(extensions.Contains("billing"));
-        Assert.Equal("dashboard extension already registered: billing",
-            Assert.Throws<InvalidOperationException>(() => extensions.Add(new CliDashboardExtension { Id = "billing", Title = "B", Entry = "/b.js" })).Message);
-        Assert.Throws<ArgumentException>(() => extensions.Add(new CliDashboardExtension { Id = "Bad Id", Title = "B", Entry = "/b.js" }));
+        Assert.Equal("Console extension already registered: billing",
+            Assert.Throws<InvalidOperationException>(() => extensions.Add(new CliConsoleExtension { Id = "billing", Title = "B", Entry = "/b.js" })).Message);
+        Assert.Throws<ArgumentException>(() => extensions.Add(new CliConsoleExtension { Id = "Bad Id", Title = "B", Entry = "/b.js" }));
         Assert.True(extensions.Remove("marketplace"));
         Assert.False(extensions.Remove("marketplace"));
         Assert.Equal(["billing"], extensions.All.Select(e => e.Id));
@@ -79,15 +79,15 @@ public class DashboardExtensionsTests
     [Fact]
     public async Task TheListReadsTheRuntimeRegistryOnEveryRequest()
     {
-        using var host = await StartAsync(false, cli => cli.AddDashboardExtension(Marketplace()));
+        using var host = await StartAsync(false, cli => cli.AddConsoleExtension(Marketplace()));
         var client = host.GetTestClient();
         var token = await TokenAsync(client, "/api/v1/qcli/auth/login", new { username = AdminUser, password = AdminPass });
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        async Task<List<string>> Ids() => JsonDocument.Parse(await client.GetStringAsync("/api/v1/qcli/dashboard/extensions")).RootElement
+        async Task<List<string>> Ids() => JsonDocument.Parse(await client.GetStringAsync("/api/v1/qcli/console/extensions")).RootElement
             .GetProperty("extensions").EnumerateArray().Select(e => e.GetProperty("id").GetString()!).ToList();
-        var registry = host.Services.GetRequiredService<CliDashboardExtensions>();
+        var registry = host.Services.GetRequiredService<CliConsoleExtensions>();
         Assert.Equal(["marketplace"], (await Ids()).Where(id => id == "marketplace" || id == "added"));
-        registry.Add(new CliDashboardExtension { Id = "added", Title = "Added", Entry = "/added.js" });
+        registry.Add(new CliConsoleExtension { Id = "added", Title = "Added", Entry = "/added.js" });
         Assert.Contains("added", await Ids());
         registry.Remove("marketplace");
         Assert.DoesNotContain("marketplace", await Ids());
@@ -96,36 +96,36 @@ public class DashboardExtensionsTests
     [Fact]
     public void TurnsAnUnknownGroupIntoSystem()
     {
-        var builder = Builder().AddDashboardExtension(new CliDashboardExtension { Id = "x", Title = "X", Entry = "/x.js", Group = "elsewhere" });
-        Assert.Equal("system", builder.DashboardExtensions[0].Group);
+        var builder = Builder().AddConsoleExtension(new CliConsoleExtension { Id = "x", Title = "X", Entry = "/x.js", Group = "elsewhere" });
+        Assert.Equal("system", builder.ConsoleExtensions[0].Group);
     }
 
     public static IEnumerable<object[]> Invalid() =>
     [
-        [new CliDashboardExtension { Id = "Bad Id", Title = "X", Entry = "/x.js" }, "id must match"],
-        [new CliDashboardExtension { Id = "-x", Title = "X", Entry = "/x.js" }, "id must match"],
-        [new CliDashboardExtension { Id = new string('x', 41), Title = "X", Entry = "/x.js" }, "id must match"],
-        [new CliDashboardExtension { Id = "x", Title = "", Entry = "/x.js" }, "title must be 1-40 characters"],
-        [new CliDashboardExtension { Id = "x", Title = new string('y', 41), Entry = "/x.js" }, "title must be 1-40 characters"],
-        [new CliDashboardExtension { Id = "x", Title = "X", Entry = "//evil.example/x.js" }, "entry must be"],
-        [new CliDashboardExtension { Id = "x", Title = "X", Entry = "javascript:alert(1)" }, "entry must be"],
-        [new CliDashboardExtension { Id = "x", Title = "X", Entry = "x.js" }, "entry must be"],
-        [new CliDashboardExtension { Id = "x", Title = "X", Entry = "/x\t.js" }, "entry must be"],
-        [new CliDashboardExtension { Id = "x", Title = "X", Entry = "/x.js", Titles = new Dictionary<string, string> { ["not a code"] = "X" } }, "titles must map"],
-        [new CliDashboardExtension { Id = "x", Title = "X", Entry = "/x.js", Icon = "<img>" }, "icon must be"],
-        [new CliDashboardExtension { Id = "x", Title = "X", Entry = "/x.js", Icon = "ab" }, "icon must be"],
-        [new CliDashboardExtension { Id = "x", Title = "X", Entry = "/x.js", Permission = "" }, "permission must be"],
-        [new CliDashboardExtension { Id = "x", Title = "X", Entry = "/x.js", Styles = ["/a.css", "/b.css", "/c.css", "/d.css", "/e.css", "/f.css"] }, "styles must be"],
-        [new CliDashboardExtension { Id = "x", Title = "X", Entry = "/x.js", Styles = ["//evil/a.css"] }, "styles must be"],
-        [new CliDashboardExtension { Id = "x", Title = "X", Entry = "/x.js", Version = "" }, "version must be"],
+        [new CliConsoleExtension { Id = "Bad Id", Title = "X", Entry = "/x.js" }, "id must match"],
+        [new CliConsoleExtension { Id = "-x", Title = "X", Entry = "/x.js" }, "id must match"],
+        [new CliConsoleExtension { Id = new string('x', 41), Title = "X", Entry = "/x.js" }, "id must match"],
+        [new CliConsoleExtension { Id = "x", Title = "", Entry = "/x.js" }, "title must be 1-40 characters"],
+        [new CliConsoleExtension { Id = "x", Title = new string('y', 41), Entry = "/x.js" }, "title must be 1-40 characters"],
+        [new CliConsoleExtension { Id = "x", Title = "X", Entry = "//evil.example/x.js" }, "entry must be"],
+        [new CliConsoleExtension { Id = "x", Title = "X", Entry = "javascript:alert(1)" }, "entry must be"],
+        [new CliConsoleExtension { Id = "x", Title = "X", Entry = "x.js" }, "entry must be"],
+        [new CliConsoleExtension { Id = "x", Title = "X", Entry = "/x\t.js" }, "entry must be"],
+        [new CliConsoleExtension { Id = "x", Title = "X", Entry = "/x.js", Titles = new Dictionary<string, string> { ["not a code"] = "X" } }, "titles must map"],
+        [new CliConsoleExtension { Id = "x", Title = "X", Entry = "/x.js", Icon = "<img>" }, "icon must be"],
+        [new CliConsoleExtension { Id = "x", Title = "X", Entry = "/x.js", Icon = "ab" }, "icon must be"],
+        [new CliConsoleExtension { Id = "x", Title = "X", Entry = "/x.js", Permission = "" }, "permission must be"],
+        [new CliConsoleExtension { Id = "x", Title = "X", Entry = "/x.js", Styles = ["/a.css", "/b.css", "/c.css", "/d.css", "/e.css", "/f.css"] }, "styles must be"],
+        [new CliConsoleExtension { Id = "x", Title = "X", Entry = "/x.js", Styles = ["//evil/a.css"] }, "styles must be"],
+        [new CliConsoleExtension { Id = "x", Title = "X", Entry = "/x.js", Version = "" }, "version must be"],
     ];
 
     [Theory]
     [MemberData(nameof(Invalid))]
-    public void RefusesAnInvalidExtension(CliDashboardExtension extension, string reason)
+    public void RefusesAnInvalidExtension(CliConsoleExtension extension, string reason)
     {
-        var error = Assert.Throws<ArgumentException>(() => Builder().AddDashboardExtension(extension));
-        Assert.StartsWith("invalid dashboard extension: ", error.Message);
+        var error = Assert.Throws<ArgumentException>(() => Builder().AddConsoleExtension(extension));
+        Assert.StartsWith("invalid Console extension: ", error.Message);
         Assert.Contains(reason, error.Message);
     }
 
@@ -137,8 +137,8 @@ public class DashboardExtensionsTests
     [InlineData("https://cdn.example.com/i.png")]
     public void AcceptsEmojiAndImageUrlsAsIcons(string icon)
     {
-        var builder = Builder().AddDashboardExtension(new CliDashboardExtension { Id = "x", Title = "X", Entry = "/x.js", Icon = icon });
-        Assert.Equal(icon, builder.DashboardExtensions[0].Icon);
+        var builder = Builder().AddConsoleExtension(new CliConsoleExtension { Id = "x", Title = "X", Entry = "/x.js", Icon = icon });
+        Assert.Equal(icon, builder.ConsoleExtensions[0].Icon);
     }
 
     private static async Task<IHost> StartAsync(bool users, Action<CliBuilder> configure)
@@ -190,14 +190,14 @@ public class DashboardExtensionsTests
     public async Task ListsTheExtensionsInRegistrationOrder()
     {
         using var host = await StartAsync(false, cli => cli
-            .AddDashboardExtension(Marketplace())
-            .AddDashboardExtension(new CliDashboardExtension { Id = "billing", Title = "Billing", Entry = "/billing/admin.js" }));
+            .AddConsoleExtension(Marketplace())
+            .AddConsoleExtension(new CliConsoleExtension { Id = "billing", Title = "Billing", Entry = "/billing/admin.js" }));
         var client = host.GetTestClient();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/qcli/dashboard/extensions")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/qcli/console/extensions")).StatusCode);
 
         var token = await TokenAsync(client, "/api/v1/qcli/auth/login", new { username = AdminUser, password = AdminPass });
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        var res = await client.GetAsync("/api/v1/qcli/dashboard/extensions");
+        var res = await client.GetAsync("/api/v1/qcli/console/extensions");
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         Assert.Equal("no-cache", res.Headers.CacheControl?.ToString());
         var json = JsonDocument.Parse(await res.Content.ReadAsStringAsync()).RootElement.GetProperty("extensions");
@@ -221,7 +221,7 @@ public class DashboardExtensionsTests
         var client = host.GetTestClient();
         var token = await TokenAsync(client, "/api/v1/qcli/auth/login", new { username = AdminUser, password = AdminPass });
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        var body = await client.GetStringAsync("/api/v1/qcli/dashboard/extensions");
+        var body = await client.GetStringAsync("/api/v1/qcli/console/extensions");
         Assert.Equal("{\"extensions\":[]}", body);
     }
 
@@ -229,14 +229,14 @@ public class DashboardExtensionsTests
     public async Task NeedsASignInOnAProtectedServer()
     {
         // The users plugin's Users, Account, API tokens and Audit pages are left out, whether or not this build embeds them
-        using var host = await StartAsync(true, cli => cli.AddDashboardExtension(Marketplace())
-            .ConfigureDashboardModule("tokens", null).ConfigureDashboardModule("users", null).ConfigureDashboardModule("audit", null));
+        using var host = await StartAsync(true, cli => cli.AddConsoleExtension(Marketplace())
+            .ConfigureConsoleModule("tokens", null).ConfigureConsoleModule("users", null).ConfigureConsoleModule("audit", null));
         var client = host.GetTestClient();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/qcli/dashboard/extensions")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/qcli/console/extensions")).StatusCode);
 
         var token = await TokenAsync(client, "/api/v1/qcli/sessions", new { username = "root", password = "root-pass-123" });
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        var res = await client.GetAsync("/api/v1/qcli/dashboard/extensions");
+        var res = await client.GetAsync("/api/v1/qcli/console/extensions");
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var ids = JsonDocument.Parse(await res.Content.ReadAsStringAsync()).RootElement.GetProperty("extensions")
             .EnumerateArray().Select(e => e.GetProperty("id").GetString());

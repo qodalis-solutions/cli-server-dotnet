@@ -18,7 +18,7 @@ using Qodalis.Cli.Plugin.Users.Models;
 namespace Qodalis.Cli.Tests;
 
 /// <summary>
-/// <c>GET /api/v1/qcli/auth/mode</c> tells the dashboard which sign-in to show: its own password
+/// <c>GET /api/v1/qcli/auth/mode</c> tells the Console which sign-in to show: its own password
 /// form, or the host application's sign-in when the users plugin uses an external auth adapter.
 /// </summary>
 public class AdminAuthModeTests

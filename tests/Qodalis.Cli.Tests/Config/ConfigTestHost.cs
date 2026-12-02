@@ -58,7 +58,7 @@ internal sealed class ConfigTestHost : IAsyncDisposable
         return host;
     }
 
-    /// <summary>Signs in to the admin dashboard (password mode) and sends its token from now on.</summary>
+    /// <summary>Signs in to the admin console (password mode) and sends its token from now on.</summary>
     public async Task SignInAdminAsync()
     {
         var res = await Client.PostAsJsonAsync("/api/v1/qcli/auth/login", new { username = "admin", password = "admin" });
