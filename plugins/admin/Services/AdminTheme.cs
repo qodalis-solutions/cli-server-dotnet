@@ -4,7 +4,7 @@ using Qodalis.Cli.Appearance;
 namespace Qodalis.Cli.Plugin.Admin.Services;
 
 /// <summary>
-/// Color scheme mode of the admin dashboard.
+/// Color scheme mode of the Qodalis Console.
 /// </summary>
 public enum AdminThemeMode
 {
@@ -17,9 +17,9 @@ public enum AdminThemeMode
 }
 
 /// <summary>
-/// Color overrides for one scheme of the admin dashboard. Every property is a
+/// Color overrides for one scheme of the Qodalis Console. Every property is a
 /// CSS color (hex, <c>rgb()</c>/<c>hsl()</c>/<c>oklch()</c>... or a named color);
-/// <c>null</c> keeps the dashboard default.
+/// <c>null</c> keeps the Console default.
 /// </summary>
 public class AdminThemeColors
 {
@@ -93,9 +93,9 @@ public class AdminThemeColors
 }
 
 /// <summary>
-/// Color scheme of the admin dashboard, served at <c>/qcli/admin/theme.json</c>
-/// and applied before the dashboard's first render. Tokens left unset keep the
-/// dashboard defaults.
+/// Color scheme of the Qodalis Console, served at <c>/qcli/admin/theme.json</c>
+/// and applied before the Console's first render. Tokens left unset keep the
+/// Console defaults.
 /// </summary>
 public class AdminTheme
 {
@@ -106,7 +106,7 @@ public class AdminTheme
     /// <summary>Overrides for the light scheme.</summary>
     public AdminThemeColors Light { get; set; } = new();
 
-    /// <summary>True when <paramref name="value"/> is a color the dashboard accepts (<see cref="CliColor"/>).</summary>
+    /// <summary>True when <paramref name="value"/> is a color the Console accepts (<see cref="CliColor"/>).</summary>
     public static bool IsColor(string? value) => CliColor.IsValid(value);
 
     /// <summary>

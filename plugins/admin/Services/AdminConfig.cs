@@ -6,7 +6,7 @@ namespace Qodalis.Cli.Plugin.Admin.Services;
 
 /// <summary>
 /// Admin configuration: the credentials, JWT settings, appearance and sign-in URL; reads the credentials from
-/// environment variables. The dashboard's Settings page is served by the config providers (<c>auth</c> and <c>logs</c>
+/// environment variables. The Console's Settings page is served by the config providers (<c>auth</c> and <c>logs</c>
 /// here, the server's built-in ones and the plugins').
 /// </summary>
 public class AdminConfig
@@ -18,11 +18,11 @@ public class AdminConfig
     public Qodalis.Cli.Abstractions.Config.ICliConfigStore? LogsConfigStore { get; set; }
 
     /// <summary>
-    /// Dashboard plugins from the marketplace (on by default): the marketplace's URL, who may install
-    /// (<c>verified</c>, <c>listed</c>, <c>off</c>), where installed plugins are kept (default
-    /// <c>&lt;content root&gt;/qcli-data/dashboard-plugins</c>) and the HTTP handler. <c>Enabled = false</c> turns it off.
+    /// Console plugins (and server plugins) from the marketplace (on by default): the marketplace's URL, who may install
+    /// (<c>verified</c>, <c>listed</c>, <c>off</c>), where installed Console plugins are kept (default
+    /// <c>&lt;data dir&gt;/console-plugins</c>) and the HTTP handler. <c>Enabled = false</c> turns it off.
     /// </summary>
-    public DashboardMarketplaceOptions Marketplace { get; set; } = new();
+    public ConsoleMarketplaceOptions Marketplace { get; set; } = new();
 
     /// <summary>
     /// The periodic check for updates while the marketplace is on (marketplace plugins, plugins added in code, the server
@@ -52,31 +52,39 @@ public class AdminConfig
     /// <summary>Duration before JWT tokens expire.</summary>
     public TimeSpan JwtExpiry { get; set; } = TimeSpan.FromHours(24);
 
-    /// <summary>Optional explicit path to the dashboard dist directory.</summary>
-    public string? DashboardPath { get; set; }
+    /// <summary>Optional explicit path to the Qodalis Console's dist directory.</summary>
+    public string? ConsolePath { get; set; }
+
+    /// <summary>The old name of <see cref="ConsolePath"/> (the same value).</summary>
+    [Obsolete("Use AdminConfig.ConsolePath.")]
+    public string? DashboardPath
+    {
+        get => ConsolePath;
+        set => ConsolePath = value;
+    }
 
     /// <summary>
-    /// Color scheme of the dashboard: the mode and per-scheme color overrides.
+    /// Color scheme of the Console: the mode and per-scheme color overrides.
     /// Served at <c>/qcli/admin/theme.json</c>; values are validated at startup.
     /// </summary>
     public AdminTheme Theme { get; set; } = new();
 
     /// <summary>
-    /// The dashboard's name and icon and its terminal's branding, for applications that ship the dashboard under
+    /// The Console's name and icon and its terminal's branding, for applications that ship the Console under
     /// their own name. Served with the color scheme at <c>/qcli/admin/theme.json</c>; values are validated at
     /// startup. Unset: Qodalis Cli Admin with the Qodalis Solutions logo.
     /// </summary>
     public AdminBranding Branding { get; set; } = new();
 
     /// <summary>
-    /// Where the host application signs users in, shown by the dashboard in external sign-in mode
+    /// Where the host application signs users in, shown by the Console in external sign-in mode
     /// (users plugin with an external auth adapter) and returned by <c>GET /api/v1/qcli/auth/mode</c>.
-    /// An absolute <c>http(s)</c> URL or a root-relative path (<c>/sign-in</c>). Null: the dashboard
+    /// An absolute <c>http(s)</c> URL or a root-relative path (<c>/sign-in</c>). Null: the Console
     /// tells users to sign in through the host application.
     /// </summary>
     /// <remarks>
-    /// The dashboard sends users back: it fills <c>{returnTo}</c> in the URL, or appends <c>returnTo=</c>, with the
-    /// dashboard page they were on (e.g. a terminal link's approval page); after signing in, the host opens that URL
+    /// The Console sends users back: it fills <c>{returnTo}</c> in the URL, or appends <c>returnTo=</c>, with the
+    /// Console page they were on (e.g. a terminal link's approval page); after signing in, the host opens that URL
     /// with <c>#token=&lt;bearer token&gt;</c>.
     /// </remarks>
     public string? SignInUrl { get; set; }

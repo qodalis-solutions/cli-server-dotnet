@@ -10,7 +10,7 @@ namespace Qodalis.Cli.Plugin.Admin.Controllers;
 /// <c>/api/v1/qcli/updates</c> (behind the admin sign-in; <c>updates:read</c> or <c>plugins:install</c> on a protected
 /// server, else 403 <c>{ error: "forbidden: missing permission updates:read" }</c>; 404 when the marketplace is off):
 /// <list type="bullet">
-/// <item><c>GET /</c>: the last check's result (<c>checkedAt</c>, <c>checking</c>, <c>server</c>, <c>dashboardPlugins</c>, <c>serverPlugins</c>, <c>codePlugins</c>, <c>count</c>, <c>error?</c>)</item>
+/// <item><c>GET /</c>: the last check's result (<c>checkedAt</c>, <c>checking</c>, <c>server</c>, <c>consolePlugins</c>, <c>dashboardPlugins</c> (the same list, its old name), <c>serverPlugins</c>, <c>codePlugins</c>, <c>count</c>, <c>error?</c>)</item>
 /// <item><c>POST /check</c>: checks now and answers the new result (502 <c>{ error }</c> only when the check itself throws)</item>
 /// </list>
 /// </summary>

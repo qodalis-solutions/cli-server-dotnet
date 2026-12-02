@@ -5,12 +5,14 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Qodalis.Cli.Abstractions.Config;
 
 namespace Qodalis.Cli.Plugin.Admin.Services;
 
-/// <summary>A setting of a dashboard plugin (<c>qodalis.config.entries</c> of its package.json, <c>config.entries</c> of its version record).</summary>
-public sealed class DashboardPluginConfigEntry
+/// <summary>A setting of a Console plugin (<c>qodalis.config.entries</c> of its package.json, <c>config.entries</c> of its version record).</summary>
+public sealed class ConsolePluginConfigEntry
 {
     [JsonPropertyName("key")] public required string Key { get; init; }
 
@@ -22,7 +24,7 @@ public sealed class DashboardPluginConfigEntry
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Description { get; init; }
 
-    /// <summary>One of <see cref="DashboardPluginConfigs.Types"/> (every config entry type but <c>secret</c>).</summary>
+    /// <summary>One of <see cref="ConsolePluginConfigs.Types"/> (every config entry type but <c>secret</c>).</summary>
     [JsonPropertyName("type")] public required string Type { get; init; }
 
     /// <summary>Null when none.</summary>
@@ -38,30 +40,36 @@ public sealed class DashboardPluginConfigEntry
     public string? Check(JsonNode? value) => CliConfigValues.Validate(Type, Validation, Default, value);
 }
 
-/// <summary>A dashboard plugin's settings.</summary>
-public sealed class DashboardPluginConfig
+/// <summary>A Console plugin's settings.</summary>
+public sealed class ConsolePluginConfig
 {
-    [JsonPropertyName("entries")] public required IReadOnlyList<DashboardPluginConfigEntry> Entries { get; init; }
+    [JsonPropertyName("entries")] public required IReadOnlyList<ConsolePluginConfigEntry> Entries { get; init; }
 
-    public DashboardPluginConfigEntry? Entry(string key) => Entries.FirstOrDefault(e => e.Key == key);
+    public ConsolePluginConfigEntry? Entry(string key) => Entries.FirstOrDefault(e => e.Key == key);
 }
 
-/// <summary>A dashboard plugin's settings the marketplace published are not acceptable: <see cref="Exception.Message"/> says why.</summary>
-public sealed class DashboardPluginConfigException(string message) : Exception(message);
+/// <summary>A Console plugin's settings the marketplace published are not acceptable: <see cref="Exception.Message"/> says why.</summary>
+public sealed class ConsolePluginConfigException(string message) : Exception(message);
 
-/// <summary>The rules of a dashboard plugin's settings, the same as the marketplace's.</summary>
-public static partial class DashboardPluginConfigs
+/// <summary>The rules of a Console plugin's settings, the same as the marketplace's.</summary>
+public static partial class ConsolePluginConfigs
 {
-    /// <summary>The config provider of the dashboard plugins' settings: one section per installed plugin with settings.</summary>
-    public const string ProviderId = "dashboard-plugins";
+    /// <summary>The config provider of the Console plugins' settings: one section per installed plugin with settings.</summary>
+    public const string ProviderId = "console-plugins";
 
-    /// <summary>The most settings a dashboard plugin may declare.</summary>
+    /// <summary>
+    /// The provider's old id: an alias (config requests, <c>config get|set|reset</c>, MCP, a store the host set for it),
+    /// and where an older version saved the values, copied to <see cref="ProviderId"/> at start.
+    /// </summary>
+    public const string LegacyProviderId = "dashboard-plugins";
+
+    /// <summary>The most settings a Console plugin may declare.</summary>
     public const int MaxEntries = 50;
 
-    /// <summary>The most bytes a dashboard plugin's <c>config</c> may have as JSON.</summary>
+    /// <summary>The most bytes a Console plugin's <c>config</c> may have as JSON.</summary>
     public const int MaxBytes = 32 * 1024;
 
-    /// <summary>The types a setting may have: every config entry type but <c>secret</c> (a dashboard plugin runs in the browser).</summary>
+    /// <summary>The types a setting may have: every config entry type but <c>secret</c> (a Console plugin runs in the browser).</summary>
     public static readonly IReadOnlyList<string> Types =
     [
         CliConfigEntryTypes.String, CliConfigEntryTypes.Number, CliConfigEntryTypes.Boolean, CliConfigEntryTypes.StringList,
@@ -100,47 +108,47 @@ public static partial class DashboardPluginConfigs
     private static CliConfigValidation? ParseValidation(JsonNode? raw, string key)
     {
         if (raw == null) return null;
-        if (raw is not JsonObject o) throw new DashboardPluginConfigException($"{key}: validation must be an object");
+        if (raw is not JsonObject o) throw new ConsolePluginConfigException($"{key}: validation must be an object");
         var rules = new CliConfigValidation();
         foreach (var rule in new[] { "min", "max" })
         {
             if (!o.TryGetPropertyValue(rule, out var value)) continue;
             if (value is not JsonValue v || v.GetValueKind() != JsonValueKind.Number || !double.IsFinite(v.GetValue<double>()))
-                throw new DashboardPluginConfigException($"{key}: validation.{rule} must be a number");
+                throw new ConsolePluginConfigException($"{key}: validation.{rule} must be a number");
             if (rule == "min") rules.Min = v.GetValue<double>();
             else rules.Max = v.GetValue<double>();
         }
-        if (rules.Min > rules.Max) throw new DashboardPluginConfigException($"{key}: validation.min is above validation.max");
+        if (rules.Min > rules.Max) throw new ConsolePluginConfigException($"{key}: validation.min is above validation.max");
         if (o.TryGetPropertyValue("pattern", out var pattern))
         {
             if (!IsString(pattern) || pattern!.GetValue<string>().Length > 500 || !ValidRegex(pattern.GetValue<string>()))
-                throw new DashboardPluginConfigException($"{key}: validation.pattern must be a regular expression");
+                throw new ConsolePluginConfigException($"{key}: validation.pattern must be a regular expression");
             rules.Pattern = pattern.GetValue<string>();
         }
         if (o.TryGetPropertyValue("options", out var options))
         {
             if (options is not JsonArray list || list.Count > 200 || list.Any(i => !IsString(i)))
-                throw new DashboardPluginConfigException($"{key}: validation.options must be a list of strings");
+                throw new ConsolePluginConfigException($"{key}: validation.options must be a list of strings");
             rules.Options = list.Select(i => i!.GetValue<string>()).ToList();
         }
         if (o.TryGetPropertyValue("required", out var required))
         {
             if (required is not JsonValue r || r.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
-                throw new DashboardPluginConfigException($"{key}: validation.required must be true or false");
+                throw new ConsolePluginConfigException($"{key}: validation.required must be true or false");
             rules.Required = r.GetValue<bool>();
         }
         return rules.Min == null && rules.Max == null && rules.Pattern == null && rules.Options == null && rules.Required == null ? null : rules;
     }
 
     /// <summary>
-    /// A dashboard plugin's <c>config</c> as the marketplace publishes it (<c>{ entries: [...] }</c>), checked as strictly
+    /// A Console plugin's <c>config</c> as the marketplace publishes it (<c>{ entries: [...] }</c>), checked as strictly
     /// as the marketplace does: at most 50 entries with unique keys (<c>^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$</c>), the types of
-    /// the config providers but <c>secret</c> (a dashboard plugin runs in the browser: it cannot keep one), an
+    /// the config providers but <c>secret</c> (a Console plugin runs in the browser: it cannot keep one), an
     /// <c>enum</c> with its options, defaults that pass their own validation, at most 32 KB of JSON. Null for no settings
-    /// (null or no entries); throws <see cref="DashboardPluginConfigException"/> with the reason for a bad one. Unknown
+    /// (null or no entries); throws <see cref="ConsolePluginConfigException"/> with the reason for a bad one. Unknown
     /// fields are dropped.
     /// </summary>
-    public static DashboardPluginConfig? Parse(JsonNode? raw)
+    public static ConsolePluginConfig? Parse(JsonNode? raw)
     {
         try
         {
@@ -149,42 +157,42 @@ public static partial class DashboardPluginConfigs
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FormatException)
         {
             // JSON the parser accepted but cannot read (duplicate keys, ...)
-            throw new DashboardPluginConfigException("config must be JSON");
+            throw new ConsolePluginConfigException("config must be JSON");
         }
     }
 
-    private static DashboardPluginConfig? ParseConfig(JsonNode? raw)
+    private static ConsolePluginConfig? ParseConfig(JsonNode? raw)
     {
         if (raw == null) return null;
-        if (raw is not JsonObject o) throw new DashboardPluginConfigException("config must be an object");
-        if (Encoding.UTF8.GetByteCount(raw.ToJsonString(Compact)) > MaxBytes) throw new DashboardPluginConfigException("config is larger than 32 KB");
+        if (raw is not JsonObject o) throw new ConsolePluginConfigException("config must be an object");
+        if (Encoding.UTF8.GetByteCount(raw.ToJsonString(Compact)) > MaxBytes) throw new ConsolePluginConfigException("config is larger than 32 KB");
         var rawEntries = o["entries"] ?? new JsonArray();
-        if (rawEntries is not JsonArray list) throw new DashboardPluginConfigException("config.entries must be a list");
-        if (list.Count > MaxEntries) throw new DashboardPluginConfigException($"config has more than {MaxEntries} entries");
+        if (rawEntries is not JsonArray list) throw new ConsolePluginConfigException("config.entries must be a list");
+        if (list.Count > MaxEntries) throw new ConsolePluginConfigException($"config has more than {MaxEntries} entries");
         var keys = new HashSet<string>(StringComparer.Ordinal);
-        var entries = new List<DashboardPluginConfigEntry>();
+        var entries = new List<ConsolePluginConfigEntry>();
         foreach (var node in list)
         {
-            if (node is not JsonObject e) throw new DashboardPluginConfigException("every config entry must be an object");
+            if (node is not JsonObject e) throw new ConsolePluginConfigException("every config entry must be an object");
             var keyNode = e["key"];
             if (!IsString(keyNode) || !Key().IsMatch(keyNode!.GetValue<string>()))
-                throw new DashboardPluginConfigException($"invalid config key: {Text(keyNode)}");
+                throw new ConsolePluginConfigException($"invalid config key: {Text(keyNode)}");
             var key = keyNode.GetValue<string>();
-            if (!keys.Add(key)) throw new DashboardPluginConfigException($"duplicate config key: {key}");
+            if (!keys.Add(key)) throw new ConsolePluginConfigException($"duplicate config key: {key}");
             var typeNode = e["type"];
             if (IsString(typeNode) && typeNode!.GetValue<string>() == CliConfigEntryTypes.Secret)
-                throw new DashboardPluginConfigException($"{key}: secret settings are not allowed (a dashboard plugin runs in the browser)");
+                throw new ConsolePluginConfigException($"{key}: secret settings are not allowed (a Console plugin runs in the browser)");
             if (!IsString(typeNode) || !Types.Contains(typeNode!.GetValue<string>()))
-                throw new DashboardPluginConfigException($"{key}: unknown type {Text(typeNode)}");
+                throw new ConsolePluginConfigException($"{key}: unknown type {Text(typeNode)}");
             var type = typeNode.GetValue<string>();
             foreach (var field in new[] { "label", "description" })
             {
-                if (e[field] != null && !IsString(e[field])) throw new DashboardPluginConfigException($"{key}: {field} must be a string");
+                if (e[field] != null && !IsString(e[field])) throw new ConsolePluginConfigException($"{key}: {field} must be a string");
             }
             var validation = ParseValidation(e["validation"], key);
             if (type == CliConfigEntryTypes.Enum && validation?.Options is not { Count: > 0 })
-                throw new DashboardPluginConfigException($"{key}: an enum needs validation.options");
-            var entry = new DashboardPluginConfigEntry
+                throw new ConsolePluginConfigException($"{key}: an enum needs validation.options");
+            var entry = new ConsolePluginConfigEntry
             {
                 Key = key,
                 Label = IsString(e["label"]) ? e["label"]!.GetValue<string>() : null,
@@ -193,17 +201,17 @@ public static partial class DashboardPluginConfigs
                 Default = e["default"]?.DeepClone(),
                 Validation = validation,
             };
-            if (entry.Check(entry.Default) is { } error) throw new DashboardPluginConfigException($"{key}: the default {error}");
+            if (entry.Check(entry.Default) is { } error) throw new ConsolePluginConfigException($"{key}: the default {error}");
             entries.Add(entry);
         }
-        return entries.Count > 0 ? new DashboardPluginConfig { Entries = entries } : null;
+        return entries.Count > 0 ? new ConsolePluginConfig { Entries = entries } : null;
     }
 
     /// <summary>
     /// Values given for a plugin's settings (<c>config</c> of an install or update): per-key errors, the config
     /// providers' validation (<c>unknown setting</c>, the type and rules); empty when valid. Null keeps a setting at its default.
     /// </summary>
-    public static Dictionary<string, string> ValidateValues(DashboardPluginConfig? config, IEnumerable<KeyValuePair<string, JsonNode?>> values)
+    public static Dictionary<string, string> ValidateValues(ConsolePluginConfig? config, IEnumerable<KeyValuePair<string, JsonNode?>> values)
     {
         var errors = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (key, value) in values)
@@ -216,25 +224,38 @@ public static partial class DashboardPluginConfigs
 }
 
 /// <summary>
-/// <c>dashboard-plugins</c>: the settings of the dashboard plugins installed from the marketplace, one section per plugin
-/// with settings (its page id, its title), the entries of the installed version with their defaults. Writable through
-/// the config API, the <c>config</c> command and MCP like any provider (validation, versions, audit, <c>config:changed</c>).
-/// Its store is resolved the usual way: the host's store for <c>dashboard-plugins</c>, else the server's default store.
+/// <c>console-plugins</c> (alias: its old id <c>dashboard-plugins</c>): the settings of the Console plugins installed from
+/// the marketplace, one section per plugin with settings (its page id, its title), the entries of the installed version
+/// with their defaults. Writable through the config API, the <c>config</c> command and MCP like any provider (validation,
+/// versions, audit, <c>config:changed</c>). Its store is resolved the usual way: the host's store for
+/// <c>console-plugins</c> (or <c>dashboard-plugins</c>), else the server's default store.
+/// <para>
+/// Values an older version saved under <c>dashboard-plugins</c> are copied to <c>console-plugins</c> in the same store,
+/// per section, when the section under the new id was never written (version 0 and no values): at attach time for the
+/// sections known then (the installed plugins at start), on first read for later ones. The old values are left in place
+/// (for a rollback); a section reset under the new id is never copied again.
+/// </para>
 /// </summary>
-public sealed class DashboardPluginsConfigProvider : ICliConfigProvider, ICliConfigWriter, ICliConfigStoreAttachable
+public sealed class ConsolePluginsConfigProvider : ICliConfigProvider, ICliConfigWriter, ICliConfigStoreAttachable
 {
-    private sealed record PluginSection(string Id, string Title, DashboardPluginConfig Config, string? Description);
+    private sealed record PluginSection(string Id, string Title, ConsolePluginConfig Config, string? Description);
 
     // Sections in the order the plugins were registered
     private readonly List<PluginSection> _sections = [];
     private readonly Dictionary<string, CliConfigStoredSection> _cache = new(StringComparer.Ordinal);
     private readonly object _lock = new();
+    // Sections whose old values were checked for copying, for the attached store
+    private readonly HashSet<string> _legacyChecked = new(StringComparer.Ordinal);
     private ICliConfigStore? _attached;
     private ICliConfigStore? _fallback;
 
-    public string Id => DashboardPluginConfigs.ProviderId;
-    public string Title => "Dashboard plugins";
-    public string? Description => "Settings of the dashboard plugins installed from the marketplace";
+    public string Id => ConsolePluginConfigs.ProviderId;
+    public IReadOnlyList<string> Aliases { get; } = [ConsolePluginConfigs.LegacyProviderId];
+    public string Title => "Console plugins";
+    public string? Description => "Settings of the Console plugins installed from the marketplace";
+
+    /// <summary>Where the copy of the old values is logged (the admin plugin sets it).</summary>
+    public ILogger Logger { get; set; } = NullLogger.Instance;
     public int Order => 85;
 
     /// <summary>Changes are saved to its config store.</summary>
@@ -250,15 +271,19 @@ public sealed class DashboardPluginsConfigProvider : ICliConfigProvider, ICliCon
     }
 
     /// <inheritdoc />
-    public Task AttachStoreAsync(ICliConfigStore store, CancellationToken cancellationToken = default)
+    public async Task AttachStoreAsync(ICliConfigStore store, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(store);
+        string[] sections;
         lock (_lock)
         {
             _attached = store;
             _cache.Clear();
+            _legacyChecked.Clear();
+            sections = _sections.Select(s => s.Id).ToArray();
         }
-        return Task.CompletedTask;
+        // The values an older version saved under the old id, for the plugins installed now
+        foreach (var section in sections) await StoredAsync(section, cancellationToken);
     }
 
     private ICliConfigStore Store
@@ -278,8 +303,54 @@ public sealed class DashboardPluginsConfigProvider : ICliConfigProvider, ICliCon
         {
             if (_cache.TryGetValue(sectionId, out var cached)) return cached;
         }
-        var stored = await Store.ReadAsync(Id, sectionId, cancellationToken);
+        var store = Store;
+        var stored = await store.ReadAsync(Id, sectionId, cancellationToken);
+        stored = await CopyLegacyAsync(store, sectionId, stored, cancellationToken);
         lock (_lock) _cache[sectionId] = stored;
+        return stored;
+    }
+
+    /// <summary>
+    /// Copies the section's values saved under the old id when the section under the new id was never written; checked
+    /// once per section and store (a store error is logged and retried on the next read).
+    /// </summary>
+    private async Task<CliConfigStoredSection> CopyLegacyAsync(ICliConfigStore store, string sectionId, CliConfigStoredSection stored,
+        CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            if (_legacyChecked.Contains(sectionId)) return stored;
+        }
+        if (stored.Version != 0 || stored.Values.Count > 0)
+        {
+            lock (_lock) _legacyChecked.Add(sectionId);
+            return stored;
+        }
+        try
+        {
+            var legacy = await store.ReadAsync(ConsolePluginConfigs.LegacyProviderId, sectionId, cancellationToken);
+            if (legacy.Values.Count > 0)
+            {
+                try
+                {
+                    stored = await store.WriteAsync(Id, sectionId, legacy.Values.ToDictionary(p => p.Key, p => p.Value?.DeepClone(), StringComparer.Ordinal),
+                        0, cancellationToken);
+                    Logger.LogInformation("[qcli-admin] copied the settings of Console plugin {Section} from {Old} to {New}",
+                        sectionId, ConsolePluginConfigs.LegacyProviderId, Id);
+                }
+                catch (CliConfigConflictException)
+                {
+                    // Written meanwhile under the new id: that wins
+                    stored = await store.ReadAsync(Id, sectionId, cancellationToken);
+                }
+            }
+            lock (_lock) _legacyChecked.Add(sectionId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning("[qcli-admin] could not copy the settings of Console plugin {Section} from {Old}: {Error}",
+                sectionId, ConsolePluginConfigs.LegacyProviderId, ex.Message);
+        }
         return stored;
     }
 
@@ -289,7 +360,7 @@ public sealed class DashboardPluginsConfigProvider : ICliConfigProvider, ICliCon
     }
 
     /// <summary>Adds or replaces a plugin's section.</summary>
-    public void SetSection(string id, string title, DashboardPluginConfig config, string? description = null)
+    public void SetSection(string id, string title, ConsolePluginConfig config, string? description = null)
     {
         lock (_lock)
         {
@@ -309,7 +380,7 @@ public sealed class DashboardPluginsConfigProvider : ICliConfigProvider, ICliCon
     public bool HasSection(string id) => Section(id) != null;
 
     /// <summary>A plugin's settings, as its section declares them.</summary>
-    public DashboardPluginConfig? ConfigOf(string id) => Section(id)?.Config;
+    public ConsolePluginConfig? ConfigOf(string id) => Section(id)?.Config;
 
     /// <summary>The values stored for a section (the settings changed from their defaults), whether it exists or not.</summary>
     public async Task<Dictionary<string, JsonNode?>> StoredValuesAsync(string sectionId, CancellationToken cancellationToken = default) =>

@@ -6,7 +6,7 @@ namespace Qodalis.Cli.Plugin.Admin.Services;
 
 /// <summary>
 /// Publishes every entry the <see cref="LogRingBuffer"/> captures as a <c>log:entry</c> event (<c>timestamp</c>,
-/// <c>level</c>, <c>message</c>, <c>source</c>; audience <c>logs:read</c>), which the dashboard's Logs page follows
+/// <c>level</c>, <c>message</c>, <c>source</c>; audience <c>logs:read</c>), which the Console's Logs page follows
 /// live. Registered by <c>AddAdmin</c>; publishes while the host runs.
 /// </summary>
 public sealed class LogEntryEvents(LogRingBuffer buffer, ICliEventBus bus) : IHostedService, IDisposable

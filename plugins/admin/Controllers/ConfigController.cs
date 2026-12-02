@@ -35,7 +35,7 @@ public class ConfigController : ControllerBase
     }
 
     /// <summary>
-    /// Who is asking: the server's caller on a protected server, else the dashboard session (the static admin of
+    /// Who is asking: the server's caller on a protected server, else the Console session (the static admin of
     /// password mode may do everything).
     /// </summary>
     public static CliConfigContext ContextOf(HttpContext http, CliServerOptions serverOptions)

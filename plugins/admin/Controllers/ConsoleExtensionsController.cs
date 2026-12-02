@@ -7,13 +7,15 @@ using Qodalis.Cli.Plugin.Admin.Services;
 namespace Qodalis.Cli.Plugin.Admin.Controllers;
 
 /// <summary>
-/// The pages plugins add to the dashboard (the dashboard's <c>docs/extensions.md</c>). Every page is listed; the
-/// dashboard hides those the user may not see and each plugin's own API enforces access. Read on every request, so
+/// The pages plugins add to the Qodalis Console (the Console's <c>docs/extensions.md</c>), at
+/// <c>/api/v1/qcli/console/extensions</c> and the old <c>/api/v1/qcli/dashboard/extensions</c> (the same answer). Every
+/// page is listed; the Console hides those the user may not see and each plugin's own API enforces access. Read on every request, so
 /// pages added and removed at runtime (the marketplace's plugins, marked <c>source: marketplace</c>) show at once.
 /// </summary>
 [ApiController]
+[Route("api/v1/qcli/console")]
 [Route("api/v1/qcli/dashboard")]
-public class DashboardExtensionsController(CliDashboardExtensions extensions, DashboardMarketplace? marketplace = null) : ControllerBase
+public class ConsoleExtensionsController(CliConsoleExtensions extensions, ConsoleMarketplace? marketplace = null) : ControllerBase
 {
     /// <summary>The registered extensions, in registration order.</summary>
     [HttpGet("extensions")]

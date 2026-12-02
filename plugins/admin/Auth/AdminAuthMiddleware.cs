@@ -57,7 +57,7 @@ public class AdminAuthMiddleware
 
         // Skip auth for non-admin qcli routes (commands, execute, version, etc.)
         // Only protect admin-specific routes
-        // Restart: behind the dashboard's sign-in when it is the server's only one; with the users plugin the server's
+        // Restart: behind the Console's sign-in when it is the server's only one; with the users plugin the server's
         // auth gate checks server:restart (POST) and admin:access (GET) itself.
         if (!IsAdminRoute(path) && !(bridge == null && IsRestartRoute(path)))
         {
@@ -134,7 +134,7 @@ public class AdminAuthMiddleware
         await _next(context);
     }
 
-    /// <summary>The static admin of the dashboard's password sign-in as the server's caller: every permission.</summary>
+    /// <summary>The static admin of the Console's password sign-in as the server's caller: every permission.</summary>
     internal static CliPrincipal StaticAdmin(ClaimsPrincipal user)
     {
         var name = user.Identity?.Name ?? "admin";
@@ -142,8 +142,8 @@ public class AdminAuthMiddleware
     }
 
     /// <summary>
-    /// On a CLI route outside the admin API (<c>/execute</c>, MCP, ...) of a server whose only sign-in is the dashboard's,
-    /// a valid dashboard token makes the static admin the caller, so it may run the commands an anonymous caller may not
+    /// On a CLI route outside the admin API (<c>/execute</c>, MCP, ...) of a server whose only sign-in is the Console's,
+    /// a valid Console token makes the static admin the caller, so it may run the commands an anonymous caller may not
     /// (installing plugins, changing settings, restarting). Without a token, or with another one, nothing changes.
     /// </summary>
     private void AttachStaticAdmin(HttpContext context, ICliAuthBridge? bridge, string path)
@@ -174,6 +174,7 @@ public class AdminAuthMiddleware
             "/api/v1/qcli/config",
             "/api/v1/qcli/logs",
             "/api/v1/qcli/ws/clients",
+            "/api/v1/qcli/console",
             "/api/v1/qcli/dashboard",
             "/api/v1/qcli/server/marketplace",
             "/api/v1/qcli/updates",

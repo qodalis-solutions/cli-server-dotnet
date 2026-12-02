@@ -11,11 +11,13 @@ using Qodalis.Cli.Security;
 namespace Qodalis.Cli.Plugin.Admin.Controllers;
 
 /// <summary>
-/// Dashboard plugins from the marketplace (<c>/api/v1/qcli/dashboard/marketplace</c>): reading needs
-/// <c>admin:access</c>, installing, updating and removing <c>dashboard:install</c>. 404 when the marketplace is off.
+/// Console plugins from the marketplace (<c>/api/v1/qcli/console/marketplace</c>, and the old
+/// <c>/api/v1/qcli/dashboard/marketplace</c> with the same handlers and protection): reading needs <c>admin:access</c>,
+/// installing, updating and removing <c>console:install</c> (or its old name <c>dashboard:install</c>). 404 when the
+/// marketplace is off.
 /// <list type="bullet">
-/// <item><c>GET /</c>: <c>{ marketplaceUrl, install, dashboardApi }</c></item>
-/// <item><c>GET /plugins?query=&amp;page=&amp;pageSize=</c>: the marketplace's dashboard plugins, annotated (<c>installed</c>, <c>updateAvailable</c>, <c>allowed</c>, <c>blockedReason</c>, <c>requires</c>)</item>
+/// <item><c>GET /</c>: <c>{ marketplaceUrl, install, consoleApi, dashboardApi }</c></item>
+/// <item><c>GET /plugins?query=&amp;page=&amp;pageSize=</c>: the marketplace's Console plugins, annotated (<c>installed</c>, <c>updateAvailable</c>, <c>allowed</c>, <c>blockedReason</c>, <c>requires</c>)</item>
 /// <item><c>GET /plugins/{name}</c>: one plugin with its versions</item>
 /// <item><c>GET /installed</c>: the installed plugins (<c>updateAvailable</c> when the marketplace answers)</item>
 /// <item><c>GET /installed/{name}/config</c>: <c>{ values, version }</c>: its settings' values (stored over defaults), the section's version</item>
@@ -27,8 +29,9 @@ namespace Qodalis.Cli.Plugin.Admin.Controllers;
 /// <c>{ error: 'validation failed', errors: { key: message } }</c>.
 /// </summary>
 [ApiController]
+[Route("api/v1/qcli/console/marketplace")]
 [Route("api/v1/qcli/dashboard/marketplace")]
-public class DashboardMarketplaceController(DashboardMarketplace marketplace, ILogger<DashboardMarketplaceController> logger) : ControllerBase
+public class ConsoleMarketplaceController(ConsoleMarketplace marketplace, ILogger<ConsoleMarketplaceController> logger) : ControllerBase
 {
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -48,7 +51,7 @@ public class DashboardMarketplaceController(DashboardMarketplace marketplace, IL
         {
             return await action();
         }
-        catch (DashboardMarketplaceException ex)
+        catch (ConsoleMarketplaceException ex)
         {
             var body = new JsonObject { ["error"] = ex.Message };
             if (ex.Errors != null)
@@ -61,25 +64,25 @@ public class DashboardMarketplaceController(DashboardMarketplace marketplace, IL
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "[qcli-admin] dashboard marketplace request failed");
+            logger.LogError(ex, "[qcli-admin] Console marketplace request failed");
             return Error(500, "internal server error");
         }
     }
 
-    /// <summary>The caller: the server's principal, else the dashboard session (the static admin may do everything).</summary>
-    private (DashboardMarketplaceActor Actor, bool CanInstall) Caller()
+    /// <summary>The caller: the server's principal, else the Console session (the static admin may do everything).</summary>
+    private (ConsoleMarketplaceActor Actor, bool CanInstall) Caller()
     {
         if (HttpContext.GetCliPrincipal() is { } principal)
-            return (new DashboardMarketplaceActor(principal.UserId, principal.UserName), principal.Can(CliRoutePolicy.DashboardInstall));
+            return (new ConsoleMarketplaceActor(principal.UserId, principal.UserName), principal.Can(CliRoutePolicy.ConsoleInstall));
         var user = HttpContext.Items["AdminUser"] as ClaimsPrincipal;
-        return (new DashboardMarketplaceActor(null, user?.Identity?.Name ?? DashboardMarketplaceActor.Anonymous.UserName), true);
+        return (new ConsoleMarketplaceActor(null, user?.Identity?.Name ?? ConsoleMarketplaceActor.Anonymous.UserName), true);
     }
 
-    /// <summary>The installer, or null with 403 <c>forbidden: missing permission dashboard:install</c>.</summary>
-    private DashboardMarketplaceActor? Installer(out IActionResult? denied)
+    /// <summary>The installer, or null with 403 <c>forbidden: missing permission console:install</c>.</summary>
+    private ConsoleMarketplaceActor? Installer(out IActionResult? denied)
     {
         var (actor, can) = Caller();
-        denied = can ? null : Error(403, $"forbidden: missing permission {CliRoutePolicy.DashboardInstall}");
+        denied = can ? null : Error(403, $"forbidden: missing permission {CliRoutePolicy.ConsoleInstall}");
         return can ? actor : null;
     }
 
@@ -88,7 +91,7 @@ public class DashboardMarketplaceController(DashboardMarketplace marketplace, IL
     {
         if (!Request.Query.TryGetValue(name, out var values) || values.Count == 0 || string.IsNullOrEmpty(values[0])) return null;
         if (values.Count > 1 || !int.TryParse(values[0], NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1 || n > max)
-            throw new DashboardMarketplaceException(400, $"invalid {name}");
+            throw new ConsoleMarketplaceException(400, $"invalid {name}");
         return n;
     }
 
@@ -101,7 +104,7 @@ public class DashboardMarketplaceController(DashboardMarketplace marketplace, IL
         }
         catch (UriFormatException)
         {
-            throw new DashboardMarketplaceException(400, "invalid package name");
+            throw new ConsoleMarketplaceException(400, "invalid package name");
         }
     }
 
@@ -113,11 +116,11 @@ public class DashboardMarketplaceController(DashboardMarketplace marketplace, IL
         if (string.IsNullOrWhiteSpace(text)) return [];
         try
         {
-            return JsonNode.Parse(text) as JsonObject ?? throw new DashboardMarketplaceException(400, "invalid body");
+            return JsonNode.Parse(text) as JsonObject ?? throw new ConsoleMarketplaceException(400, "invalid body");
         }
         catch (JsonException)
         {
-            throw new DashboardMarketplaceException(400, "invalid body");
+            throw new ConsoleMarketplaceException(400, "invalid body");
         }
     }
 

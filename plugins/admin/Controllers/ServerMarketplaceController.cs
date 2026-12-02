@@ -52,7 +52,7 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
         {
             return await action(marketplace);
         }
-        catch (DashboardMarketplaceException ex)
+        catch (ConsoleMarketplaceException ex)
         {
             return Error(ex.Status, ex.Message, ex.Details);
         }
@@ -64,24 +64,24 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
     }
 
     /// <summary>The installer, or null with 403 <c>forbidden: missing permission plugins:install</c> (the static admin may do everything).</summary>
-    private DashboardMarketplaceActor? Installer(out IActionResult? denied)
+    private ConsoleMarketplaceActor? Installer(out IActionResult? denied)
     {
         denied = null;
         if (HttpContext.GetCliPrincipal() is { } principal)
         {
-            if (principal.Can(CliRoutePolicy.PluginsInstall)) return new DashboardMarketplaceActor(principal.UserId, principal.UserName);
+            if (principal.Can(CliRoutePolicy.PluginsInstall)) return new ConsoleMarketplaceActor(principal.UserId, principal.UserName);
             denied = Error(403, $"forbidden: missing permission {CliRoutePolicy.PluginsInstall}");
             return null;
         }
         var user = HttpContext.Items["AdminUser"] as ClaimsPrincipal;
-        return new DashboardMarketplaceActor(null, user?.Identity?.Name ?? DashboardMarketplaceActor.Anonymous.UserName);
+        return new ConsoleMarketplaceActor(null, user?.Identity?.Name ?? ConsoleMarketplaceActor.Anonymous.UserName);
     }
 
     private int? IntParam(string name, int max)
     {
         if (!Request.Query.TryGetValue(name, out var values) || values.Count == 0 || string.IsNullOrEmpty(values[0])) return null;
         if (values.Count > 1 || !int.TryParse(values[0], NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1 || n > max)
-            throw new DashboardMarketplaceException(400, $"invalid {name}");
+            throw new ConsoleMarketplaceException(400, $"invalid {name}");
         return n;
     }
 
@@ -93,7 +93,7 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
         }
         catch (UriFormatException)
         {
-            throw new DashboardMarketplaceException(400, "invalid plugin name");
+            throw new ConsoleMarketplaceException(400, "invalid plugin name");
         }
     }
 
@@ -104,11 +104,11 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
         if (string.IsNullOrWhiteSpace(text)) return [];
         try
         {
-            return JsonNode.Parse(text) as JsonObject ?? throw new DashboardMarketplaceException(400, "invalid body");
+            return JsonNode.Parse(text) as JsonObject ?? throw new ConsoleMarketplaceException(400, "invalid body");
         }
         catch (JsonException)
         {
-            throw new DashboardMarketplaceException(400, "invalid body");
+            throw new ConsoleMarketplaceException(400, "invalid body");
         }
     }
 
@@ -125,7 +125,7 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
     {
         null when !body.ContainsKey(key) => null,
         JsonValue v when v.GetValueKind() is JsonValueKind.True or JsonValueKind.False => v.GetValue<bool>(),
-        _ => throw new DashboardMarketplaceException(400, $"invalid {key} (true or false)"),
+        _ => throw new ConsoleMarketplaceException(400, $"invalid {key} (true or false)"),
     };
 
     [HttpGet]
@@ -181,7 +181,7 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
     {
         if (Installer(out var denied) is not { } actor) return denied!;
         var force = Request.Query.TryGetValue("force", out var f) ? f.ToString() : null;
-        if (force is not (null or "true" or "false")) throw new DashboardMarketplaceException(400, "invalid force (true or false)");
+        if (force is not (null or "true" or "false")) throw new ConsoleMarketplaceException(400, "invalid force (true or false)");
         return Send(202, await m.RemovePluginAsync(NameOf(name), actor, new ServerPluginChangeOptions { Force = force == "true" }));
     });
 }

@@ -54,9 +54,9 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
-    /// Which sign-in the dashboard shows. Public. <c>external</c> when the users plugin uses an
+    /// Which sign-in the Console shows. Public. <c>external</c> when the users plugin uses an
     /// external auth adapter (the host application signs users in and hands its token to the
-    /// dashboard through <c>/qcli/admin/#token=…</c>), otherwise <c>password</c>.
+    /// Console through <c>/qcli/admin/#token=…</c>), otherwise <c>password</c>.
     /// </summary>
     [HttpGet("mode")]
     public IActionResult Mode()
@@ -88,7 +88,7 @@ public class AuthController : ControllerBase
             });
         }
 
-        // When the users plugin is installed the dashboard authenticates through it
+        // When the users plugin is installed the Console authenticates through it
         // (lockout, rate limiting, audit) and requires the admin:access permission;
         // the static admin credentials are only used without the users plugin.
         var bridge = _bridge;

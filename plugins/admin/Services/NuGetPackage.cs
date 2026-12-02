@@ -70,7 +70,7 @@ public static partial class NuGetPackage
         if (xa == null && xb == null) return 0;
         if (xa == null) return 1;
         if (xb == null) return -1;
-        return DashboardMarketplace.CompareVersions($"0.0.0-{xa}", $"0.0.0-{xb}");
+        return ConsoleMarketplace.CompareVersions($"0.0.0-{xa}", $"0.0.0-{xb}");
     }
 
     /// <summary>True for a NuGet version (1 to 4 numeric parts, a prerelease label).</summary>

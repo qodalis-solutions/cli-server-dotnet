@@ -6,7 +6,7 @@ namespace Qodalis.Cli.Plugin.Admin.Commands;
 
 /// <summary>
 /// The admin module: describes the <c>admin</c> command (registered on its own with dependency injection, joined by
-/// its <see cref="ICliCommandProcessor.Module"/>) on the dashboard's plugins page and in <c>admin plugins</c>.
+/// its <see cref="ICliCommandProcessor.Module"/>) on the Console's plugins page and in <c>admin plugins</c>.
 /// </summary>
 public sealed class AdminModule : CliModule
 {
