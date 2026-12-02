@@ -114,7 +114,7 @@ cli.AddPlugin<UsersEfCorePluginEntry>(new { connectionString = "users.db" });
 ```
 
 Its settings (config provider `users-efcore` unless noted; code options are their defaults, saved settings override them):
-`dialect`, `connectionString` (secret; empty: the connection of the dialect's driver plugin, database-postgres or database-mssql, which also brings the postgres and mssql providers when installed from the marketplace), `tablePrefix`; loads at order 5, before the users plugin. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
+`dialect`, `connectionString` (secret; empty: the connection of the dialect's driver plugin, database-postgres or database-mssql, which also brings the postgres and mssql providers when installed from the marketplace), `tablePrefix`; loads at order 5, before the users plugin. It requires the users plugin (`Requires` `users` = `before:*`, [plugin dependencies](../../README.md#plugin-dependencies)): without it, it is `needs-dependencies`, and the marketplace installs users with it. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
 [Server plugins](../../README.md#server-plugins-from-code-or-the-dashboard).
 
 ## License
