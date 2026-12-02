@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json.Serialization;
+using Qodalis.Cli.Abstractions.Plugins;
 
 namespace Qodalis.Cli.Models;
 
@@ -65,6 +66,38 @@ public class CliInstalledPlugin
     [JsonPropertyName("settings")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Settings { get; set; }
+
+    /// <summary>The plugin's marketplace id (<c>users</c>), for a package loaded through its entry.</summary>
+    [JsonPropertyName("pluginId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PluginId { get; set; }
+
+    /// <summary>Its dependencies on other plugins as declared (normalized: <c>before:&lt;range&gt;</c>); absent when none.</summary>
+    [JsonPropertyName("requires")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? Requires { get; set; }
+
+    [JsonPropertyName("optional")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? Optional { get; set; }
+
+    [JsonPropertyName("requiresCapability")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? RequiresCapability { get; set; }
+
+    [JsonPropertyName("provides")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Provides { get; set; }
+
+    /// <summary>Its declared dependencies and how each is doing.</summary>
+    [JsonPropertyName("dependencies")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<CliPluginDependencyState>? Dependencies { get; set; }
+
+    /// <summary>Ids of the plugins that hard-require it.</summary>
+    [JsonPropertyName("dependents")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Dependents { get; set; }
 
     /// <summary>Describes the package an assembly belongs to.</summary>
     public static CliInstalledPlugin FromAssembly(Assembly assembly)

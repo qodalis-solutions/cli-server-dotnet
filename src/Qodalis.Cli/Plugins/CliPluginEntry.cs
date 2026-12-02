@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Cli.Abstractions.Plugins;
 using Qodalis.Cli.Abstractions.Restart;
 using Qodalis.Cli.Extensions;
 
@@ -76,6 +77,36 @@ public interface ICliPluginEntry
     /// server starts). Throwing leaves the plugin out (its services removed); the server starts all the same.
     /// </summary>
     void Register(CliPluginContext context);
+
+    /// <summary>
+    /// The plugins it cannot work without: plugin id -&gt; version range (<c>*</c>, <c>&gt;=1.2</c>, <c>^1.0</c>), or
+    /// <c>"before:&lt;range&gt;"</c> when it extends the other plugin and loads before it (users-efcore gives users its
+    /// stores). Missing, incompatible or not loaded: the plugin is <c>needs-dependencies</c> and registers nothing.
+    /// Null (default): none.
+    /// </summary>
+    IReadOnlyDictionary<string, string>? Requires => null;
+
+    /// <summary>The plugins it uses when present: loaded before it when present and compatible; never blocks. Null (default): none.</summary>
+    IReadOnlyDictionary<string, string>? Optional => null;
+
+    /// <summary>The capabilities it cannot work without (<c>messaging.email</c>): any plugin that provides one satisfies it. Null (default): none.</summary>
+    IReadOnlyList<string>? RequiresCapability => null;
+
+    /// <summary>The capabilities it provides (it always provides its own id). Null (default): none.</summary>
+    IReadOnlyList<string>? Provides => null;
+}
+
+/// <summary>A plugin as <see cref="CliPluginContext.Plugin"/> describes it.</summary>
+public sealed class CliPluginInfo
+{
+    [JsonPropertyName("id")] public required string Id { get; init; }
+
+    [JsonPropertyName("version")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Version { get; init; }
+
+    /// <summary><see cref="CliServerPluginStatuses"/>.</summary>
+    [JsonPropertyName("status")] public required string Status { get; init; }
 }
 
 /// <summary>The settings of a plugin: one <see cref="CliStoredConfigProvider"/>, registered with the server's config providers.</summary>
@@ -105,14 +136,18 @@ public sealed class CliPluginContext
     private readonly Func<CliPluginSettingsOptions, CliStoredConfigProvider> _settings;
     private readonly ICliConfigStore? _settingsFile;
     private readonly Func<bool>? _share;
+    private readonly Action<string, object>? _provide;
+    private readonly Func<string, CliPluginInfo?>? _plugin;
 
     internal CliPluginContext(string pluginId, string packageName, string version, CliBuilder builder, ILogger logger, string dataDir,
         string serverDataDir, ICliServerRestart restart, Func<CliPluginSettingsOptions, CliStoredConfigProvider> settings,
         string source = CliServerPluginSources.Marketplace, System.Text.Json.Nodes.JsonObject? options = null, ICliConfigStore? settingsFile = null,
-        Func<bool>? share = null)
+        Func<bool>? share = null, Action<string, object>? provide = null, Func<string, CliPluginInfo?>? plugin = null)
     {
         _settingsFile = settingsFile;
         _share = share;
+        _provide = provide;
+        _plugin = plugin;
         Source = source;
         Options = options ?? [];
         PluginId = pluginId;
@@ -189,6 +224,26 @@ public sealed class CliPluginContext
     /// </summary>
     public bool ShareAssemblies() => _share?.Invoke() ?? false;
 
+    /// <summary>
+    /// Shares a service with the other plugins (<see cref="CliBuilder.PluginServices"/>, also in the server's services
+    /// as <see cref="CliPluginServices"/>) remembering this plugin as its provider: a warning is logged when another
+    /// plugin replaces it. By convention a capability's name is the name of the service its provider shares.
+    /// </summary>
+    public void Provide(string name, object value)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(value);
+        if (_provide != null) _provide(name, value);
+        else Builder.PluginServices.Set(name, value);
+    }
+
+    /// <summary>
+    /// A plugin or host package of this start (<c>{ Id, Version, Status }</c>), null when there is none or it has not
+    /// been attempted yet (it loads later): how a plugin checks an optional dependency
+    /// (<c>context.Plugin("search")?.Status == "loaded"</c>).
+    /// </summary>
+    public CliPluginInfo? Plugin(string id) => _plugin?.Invoke(id);
+
     /// <summary>What the plugin still needs (<see cref="NeedsConfiguration"/>).</summary>
     internal List<string> Needs { get; } = [];
 
@@ -237,6 +292,9 @@ public static class CliServerPluginStatuses
 
     /// <summary>Loaded, but a required setting has no value: it waits for its settings.</summary>
     public const string NeedsConfiguration = "needs-configuration";
+
+    /// <summary>A plugin it requires is missing, incompatible or did not load: it registered nothing.</summary>
+    public const string NeedsDependencies = "needs-dependencies";
 }
 
 /// <summary>A plugin installed at runtime, as <c>&lt;data dir&gt;/server-plugins/installed.json</c> keeps it.</summary>
@@ -294,10 +352,46 @@ public sealed class CliServerPluginRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Missing { get; set; }
 
+    /// <summary>
+    /// While <c>needs-dependencies</c>: its dependencies on other plugins that are not ok (named so: the NuGet packages
+    /// installed with it are its files).
+    /// </summary>
+    [JsonPropertyName("unmetDependencies")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<CliPluginDependencyState>? UnmetDependencies { get; set; }
+
     /// <summary>The config provider of its settings (<c>config set &lt;settings&gt;.settings.&lt;key&gt;</c>).</summary>
     [JsonPropertyName("settings")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Settings { get; set; }
+
+    /// <summary>Its dependencies on other plugins, copied from the marketplace's version at install (normalized: <c>before:&lt;range&gt;</c>).</summary>
+    [JsonPropertyName("requires")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? Requires { get; set; }
+
+    [JsonPropertyName("optional")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? Optional { get; set; }
+
+    [JsonPropertyName("requiresCapability")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? RequiresCapability { get; set; }
+
+    [JsonPropertyName("provides")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Provides { get; set; }
+
+    /// <summary>True when it was installed as a dependency of another plugin.</summary>
+    [JsonPropertyName("auto")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Auto { get; set; }
+
+    /// <summary>Its declared dependencies as a declaration (null fields: not declared).</summary>
+    public CliPluginDependencyDeclaration Declaration() => new()
+    {
+        Requires = Requires, Optional = Optional, RequiresCapability = RequiresCapability, Provides = Provides,
+    };
 }
 
 /// <summary>A plugin the server tried to load at startup.</summary>
@@ -327,9 +421,43 @@ public sealed class CliServerPluginState
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Settings { get; set; }
 
+    /// <summary>Its dependencies on other plugins as declared (normalized: <c>before:&lt;range&gt;</c>); absent when none.</summary>
+    [JsonPropertyName("requires")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? Requires { get; set; }
+
+    [JsonPropertyName("optional")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? Optional { get; set; }
+
+    [JsonPropertyName("requiresCapability")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? RequiresCapability { get; set; }
+
+    [JsonPropertyName("provides")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Provides { get; set; }
+
+    /// <summary>Its declared dependencies and how each is doing (all of them; <c>needs-dependencies</c>: some are not <c>ok</c>).</summary>
+    [JsonPropertyName("dependencies")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<CliPluginDependencyState>? Dependencies { get; set; }
+
+    /// <summary>Ids of the plugins of this start that hard-require it.</summary>
+    [JsonPropertyName("dependents")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Dependents { get; set; }
+
+    /// <summary>Its declared dependencies as a declaration (null fields: not declared).</summary>
+    public CliPluginDependencyDeclaration Declaration() => new()
+    {
+        Requires = Requires, Optional = Optional, RequiresCapability = RequiresCapability, Provides = Provides,
+    };
+
     internal CliServerPluginState Clone() => new()
     {
         Name = Name, Package = Package, Version = Version, Status = Status, Error = Error, Source = Source, Missing = Missing?.ToList(),
-        Settings = Settings,
+        Settings = Settings, Requires = Requires?.ToDictionary(), Optional = Optional?.ToDictionary(), RequiresCapability = RequiresCapability?.ToList(),
+        Provides = Provides?.ToList(), Dependencies = Dependencies?.Select(d => d.Clone()).ToList(), Dependents = Dependents?.ToList(),
     };
 }

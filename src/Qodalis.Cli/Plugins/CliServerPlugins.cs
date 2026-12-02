@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Cli.Abstractions.Plugins;
 using Qodalis.Cli.Abstractions.Restart;
 using Qodalis.Cli.Config;
 using Qodalis.Cli.Extensions;
@@ -600,9 +601,36 @@ public sealed partial class CliServerPlugins
         lock (_lock) return _states.Select(s => s.Clone()).ToList();
     }
 
-    /// <summary>A plugin to register: from the installed list (<see cref="Record"/>) or added in code.</summary>
+    /// <summary>
+    /// A plugin to register: from the installed list (<see cref="Record"/>) or added in code, with its dependencies on
+    /// other plugins (the record's, the entry's winning per field).
+    /// </summary>
     private sealed record Candidate(CliServerPluginRecord? Record, CliServerPluginState State, ICliPluginEntry Entry, int Order, int Index,
-        string Name, string Package, string Version, string? Title, string Source, JsonObject? Options);
+        string Name, string Package, string Version, string? Title, string Source, JsonObject? Options, CliPluginDependencies Dependencies);
+
+    /// <summary>The declarations of an entry (<see cref="ICliPluginEntry.Requires"/>, ...; null fields: not declared).</summary>
+    public static CliPluginDependencyDeclaration DeclarationOf(ICliPluginEntry entry) => new()
+    {
+        Requires = entry.Requires, Optional = entry.Optional, RequiresCapability = entry.RequiresCapability, Provides = entry.Provides,
+    };
+
+    /// <summary>The host's packages (installed without an entry) at this start: loaded plugins for the dependencies.</summary>
+    private List<CliPluginGraphHost> _hostPackages = [];
+
+    /// <summary>The states of the candidates not attempted yet (<see cref="CliPluginContext.Plugin"/> does not see them).</summary>
+    private readonly HashSet<CliServerPluginState> _pending = [];
+
+    /// <summary>Which plugin shared a service (<see cref="CliPluginContext.Provide"/>).</summary>
+    private readonly Dictionary<string, string> _providers = new(StringComparer.Ordinal);
+
+    /// <summary>The host's packages (installed without an entry) this start counted as loaded plugins.</summary>
+    public IReadOnlyList<CliPluginGraphHost> HostPackages
+    {
+        get
+        {
+            lock (_lock) return [.. _hostPackages];
+        }
+    }
 
     /// <summary>A plugin added in code (<c>cli.AddPlugin</c>), run with the installed ones.</summary>
     private sealed record CodePlugin(ICliPluginEntry Entry, string? Id, JsonObject Options);
@@ -649,12 +677,22 @@ public sealed partial class CliServerPlugins
                 Name = name, Package = package, Version = version, Status = CliServerPluginStatuses.Loaded, Source = CliServerPluginSources.Code,
             };
             lock (_lock) _states.Add(state);
-            candidates.Add(new Candidate(null, state, plugin.Entry, attribute?.Order ?? CliPluginOrder.Default, index++, name, package, version,
-                null, CliServerPluginSources.Code, plugin.Options));
+            try
+            {
+                var dependencies = CliPluginDependencyResolver.Normalize(DeclarationOf(plugin.Entry));
+                candidates.Add(new Candidate(null, state, plugin.Entry, attribute?.Order ?? CliPluginOrder.Default, index++, name, package, version,
+                    null, CliServerPluginSources.Code, plugin.Options, dependencies));
+            }
+            catch (Exception ex)
+            {
+                Fail(state, ex);
+            }
         }
         // Before anything is loaded: the folders of versions updated or removed while the last run had them loaded
         if (Enabled) RemoveStaleVersions();
         var records = Enabled ? Records() : [];
+        // Installed packages that cannot be prepared are still installed: a plugin requiring one is not-loaded
+        var unprepared = new List<CliPluginGraphNode>();
         foreach (var record in records)
         {
             var state = new CliServerPluginState { Name = record.Name, Package = record.Package, Version = record.Version, Status = CliServerPluginStatuses.Loaded };
@@ -662,26 +700,147 @@ public sealed partial class CliServerPlugins
             try
             {
                 var (entry, order) = Prepare(builder, record);
+                var dependencies = CliPluginDependencyResolver.Normalize(record.Declaration(), DeclarationOf(entry));
                 candidates.Add(new Candidate(record, state, entry, order, index++, record.Name, record.Package, record.Version, record.Title,
-                    CliServerPluginSources.Marketplace, null));
+                    CliServerPluginSources.Marketplace, null, dependencies));
             }
             catch (Exception ex)
             {
                 Fail(state, ex);
+                if (ex is not SkippedException)
+                    unprepared.Add(new CliPluginGraphNode { Id = record.Name, Version = record.Version, Source = CliServerPluginSources.Marketplace });
             }
         }
-        foreach (var candidate in candidates.OrderBy(c => c.Order).ThenBy(c => c.Index))
+        // The host's own packages (AddModule, its extension methods) count as loaded plugins
+        var entryPackages = candidates.Select(c => c.Package).Concat(records.Select(r => r.Package)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var hostPackages = builder.InstalledPlugins
+            .Where(p => p.Source != CliInstalledPlugin.MarketplaceSource && !entryPackages.Contains(p.Id))
+            .Select(p => new CliPluginGraphHost(CliPluginDependencyResolver.PluginIdOfPackage(p.Id), p.Version))
+            .ToList();
+        var hostIds = hostPackages.Select(h => h.Id).ToHashSet(StringComparer.Ordinal);
+        lock (_lock)
         {
+            _hostPackages = hostPackages;
+            foreach (var c in candidates) _pending.Add(c.State);
+        }
+        // The load order: by order (code first on a tie), dependencies first; without declarations, by order alone
+        var resolution = CliPluginDependencyResolver.Resolve(
+            [
+                .. candidates.Select(c => new CliPluginGraphNode
+                {
+                    Id = c.Name, Version = c.Version, Order = c.Order, Source = c.Source, Dependencies = c.Dependencies.ToDeclaration(),
+                }),
+                .. unprepared,
+            ],
+            hostPackages);
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            if (resolution.Plugins[i].Blocked) NeedsDependencies(builder, candidates[i], resolution.Plugins[i], resolution.Plugins[i].Dependencies);
+        }
+        foreach (var i in resolution.Indexes.Where(i => i < candidates.Count))
+        {
+            var candidate = candidates[i];
+            var resolved = resolution.Plugins[i];
+            // Every hard dependency must be loaded by now
+            var atLoad = CliPluginDependencyResolver.AtLoad(resolved.Dependencies, IsLoaded, hostIds.Contains);
+            if (atLoad.Any(d => d.Status == CliPluginDependencyStatuses.NotLoaded))
+            {
+                NeedsDependencies(builder, candidate, resolved, atLoad);
+                continue;
+            }
+            lock (_lock) _pending.Remove(candidate.State);
             try
             {
-                Register(builder, candidate);
+                Register(builder, candidate, resolved);
             }
             catch (Exception ex)
             {
                 Fail(candidate.State, ex is TargetInvocationException { InnerException: { } inner } ? inner : ex);
             }
         }
+        lock (_lock) _pending.Clear();
         Publish();
+    }
+
+    /// <summary>True when a plugin of this start was attempted and is <c>loaded</c>.</summary>
+    private bool IsLoaded(string id)
+    {
+        lock (_lock) return _states.Any(s => s.Name == id && !_pending.Contains(s) && s.Status == CliServerPluginStatuses.Loaded);
+    }
+
+    /// <summary><see cref="CliPluginContext.Plugin"/>: a plugin of this start (attempted already) or a host package.</summary>
+    private CliPluginInfo? PluginInfo(string id)
+    {
+        lock (_lock)
+        {
+            var state = _states.LastOrDefault(s => s.Name == id && !_pending.Contains(s));
+            if (state != null) return new CliPluginInfo { Id = id, Version = state.Version, Status = state.Status };
+            var package = _hostPackages.FirstOrDefault(h => h.Id == id);
+            return package != null ? new CliPluginInfo { Id = id, Version = package.Version, Status = CliServerPluginStatuses.Loaded } : null;
+        }
+    }
+
+    /// <summary>The dependency fields of a state and its listing (absent when the plugin declares none and nothing needs it).</summary>
+    private static void SetDependencyFields(CliServerPluginState state, Candidate candidate, CliPluginResolved? resolved,
+        IReadOnlyList<CliPluginDependencyState> dependencies)
+    {
+        var d = candidate.Dependencies;
+        state.Requires = d.Requires.Count > 0 ? new Dictionary<string, string>(d.Requires) : null;
+        state.Optional = d.Optional.Count > 0 ? new Dictionary<string, string>(d.Optional) : null;
+        state.RequiresCapability = d.RequiresCapability.Count > 0 ? [.. d.RequiresCapability] : null;
+        state.Provides = d.Provides.Count > 0 ? [.. d.Provides] : null;
+        state.Dependencies = dependencies.Count > 0 ? dependencies.Select(x => x.Clone()).ToList() : null;
+        state.Dependents = resolved?.Dependents.Count > 0 ? [.. resolved.Dependents] : null;
+    }
+
+    /// <summary>Copies the dependency fields of a state onto its listing among the installed plugins.</summary>
+    private static void SetDependencyFields(CliInstalledPlugin listing, CliServerPluginState state)
+    {
+        listing.PluginId = state.Name;
+        listing.Requires = state.Requires;
+        listing.Optional = state.Optional;
+        listing.RequiresCapability = state.RequiresCapability;
+        listing.Provides = state.Provides;
+        listing.Dependencies = state.Dependencies?.Select(x => x.Clone()).ToList();
+        listing.Dependents = state.Dependents;
+    }
+
+    /// <summary>
+    /// A plugin whose hard dependencies are not all <c>ok</c> (statically, or not loaded at its turn): it registers
+    /// nothing, is listed <c>needs-dependencies</c> with them, and runs once they are there and the server restarts.
+    /// </summary>
+    private void NeedsDependencies(CliBuilder builder, Candidate candidate, CliPluginResolved resolved, IReadOnlyList<CliPluginDependencyState> dependencies)
+    {
+        var state = candidate.State;
+        CliInstalledPlugin listing;
+        lock (_lock)
+        {
+            _pending.Remove(state);
+            state.Status = CliServerPluginStatuses.NeedsDependencies;
+            state.Error = null;
+            SetDependencyFields(state, candidate, resolved, dependencies);
+        }
+        if (candidate.Source == CliServerPluginSources.Marketplace)
+        {
+            var record = candidate.Record!;
+            listing = new CliInstalledPlugin
+            {
+                Id = record.Package, Name = record.Title ?? record.Name, Version = record.Version, Description = record.Description, Icon = record.Icon,
+                Source = CliInstalledPlugin.MarketplaceSource,
+            };
+        }
+        else
+        {
+            listing = CliInstalledPlugin.FromAssembly(candidate.Entry.GetType().Assembly);
+            listing.Source = CliInstalledPlugin.CodeSource;
+        }
+        listing.Status = CliServerPluginStatuses.NeedsDependencies;
+        SetDependencyFields(listing, state);
+        builder.AddInstalledPlugin(listing);
+        if (builder.InstalledPlugins.Contains(listing))
+        {
+            lock (_lock) _installed[state] = listing;
+        }
     }
 
     private static void Fail(CliServerPluginState state, Exception ex)
@@ -795,15 +954,16 @@ public sealed partial class CliServerPlugins
         }).ToList();
     }
 
-    private void Register(CliBuilder builder, Candidate candidate)
+    private void Register(CliBuilder builder, Candidate candidate, CliPluginResolved? resolved = null)
     {
         var services = builder.Services.Count;
         var snapshot = builder.Snapshot();
+        lock (_lock) SetDependencyFields(candidate.State, candidate, resolved, resolved?.Dependencies ?? []);
         if (candidate.Source == CliServerPluginSources.Marketplace)
         {
             // Listed first, as installed from the marketplace (the plugin's own listing of its assembly is then ignored)
             var record = candidate.Record!;
-            builder.AddInstalledPlugin(new CliInstalledPlugin
+            var listing = new CliInstalledPlugin
             {
                 Id = record.Package,
                 Name = record.Title ?? record.Name,
@@ -811,7 +971,9 @@ public sealed partial class CliServerPlugins
                 Description = record.Description,
                 Icon = record.Icon,
                 Source = CliInstalledPlugin.MarketplaceSource,
-            });
+            };
+            SetDependencyFields(listing, candidate.State);
+            builder.AddInstalledPlugin(listing);
         }
         else
         {
@@ -835,7 +997,17 @@ public sealed partial class CliServerPlugins
             builder.AddConfigProvider(provider);
             providers.Add(provider);
             return provider;
-        }, candidate.Source, candidate.Options, PluginSettingsStore, () => ShareAssemblies(candidate.Entry));
+        }, candidate.Source, candidate.Options, PluginSettingsStore, () => ShareAssemblies(candidate.Entry), (name, value) =>
+        {
+            string? previous;
+            lock (_lock)
+            {
+                previous = _providers.GetValueOrDefault(name);
+                _providers[name] = candidate.Name;
+            }
+            if (previous != null && previous != candidate.Name) logger.LogWarning("replaces the service {Name} provided by {Previous}", name, previous);
+            builder.PluginServices.Set(name, value);
+        }, PluginInfo);
         try
         {
             candidate.Entry.Register(context);
@@ -861,7 +1033,15 @@ public sealed partial class CliServerPlugins
         // An entry of the server itself (the filesystem's) is not a package of its own
         var listed = candidate.Entry.GetType().Assembly == typeof(CliBuilder).Assembly ? null
             : builder.InstalledPlugins.FirstOrDefault(p => string.Equals(p.Id, candidate.Package, StringComparison.OrdinalIgnoreCase));
-        if (listed != null && candidate.Source == CliServerPluginSources.Code) listed.Source = CliInstalledPlugin.CodeSource;
+        if (listed != null && candidate.Source == CliServerPluginSources.Code)
+        {
+            listed.Source = CliInstalledPlugin.CodeSource;
+            // One listing per package: the first plugin of an assembly describes it
+            if (listed.PluginId == null || listed.PluginId == candidate.Name)
+            {
+                lock (_lock) SetDependencyFields(listed, candidate.State);
+            }
+        }
         lock (_lock)
         {
             _loggers.Add(logger);
@@ -908,11 +1088,16 @@ public sealed partial class CliServerPlugins
                 var state = states.FirstOrDefault(s => s.Source == CliServerPluginSources.Marketplace && s.Name == record.Name && s.Version == record.Version);
                 if (state == null) continue;
                 var error = state.Status is CliServerPluginStatuses.Failed or CliServerPluginStatuses.Skipped ? state.Error : null;
+                var unmet = state.Status == CliServerPluginStatuses.NeedsDependencies
+                    ? (state.Dependencies ?? []).Where(d => d.Status != CliPluginDependencyStatuses.Ok).ToList()
+                    : null;
                 if (record.Error == error && record.Status == state.Status && record.Settings == state.Settings
-                    && (record.Missing ?? []).SequenceEqual(state.Missing ?? [])) continue;
+                    && (record.Missing ?? []).SequenceEqual(state.Missing ?? [])
+                    && JsonSerializer.Serialize(record.UnmetDependencies) == JsonSerializer.Serialize(unmet)) continue;
                 record.Error = error;
                 record.Status = state.Status;
                 record.Missing = state.Missing?.ToList();
+                record.UnmetDependencies = unmet;
                 record.Settings = state.Settings;
                 changed = true;
             }
@@ -942,6 +1127,8 @@ public sealed partial class CliServerPlugins
             foreach (var state in States())
             {
                 if (state.Status == CliServerPluginStatuses.Loaded) log.LogInformation("Loaded {Name} ({Package} {Version})", state.Name, state.Package, state.Version);
+                else if (state.Status == CliServerPluginStatuses.NeedsDependencies)
+                    log.LogWarning("{Name} needs dependencies: {Problems}", state.Name, CliPluginDependencyResolver.Problems(state.Dependencies ?? []));
                 else log.LogWarning("{Name} ({Package} {Version}) not loaded: {Error}", state.Name, state.Package, state.Version, state.Error);
             }
         }

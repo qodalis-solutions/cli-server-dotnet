@@ -71,6 +71,9 @@ public static class CliNotificationKeys
     /// <summary><c>plugin.needs-configuration:&lt;plugin name&gt;</c>: required settings without a value.</summary>
     public const string PluginNeedsConfigurationPrefix = "plugin.needs-configuration:";
 
+    /// <summary><c>plugin.needs-dependencies:&lt;plugin name&gt;</c>: a plugin it requires is missing, incompatible or did not load.</summary>
+    public const string PluginNeedsDependenciesPrefix = "plugin.needs-dependencies:";
+
     /// <summary><c>update:dashboard:&lt;name&gt;</c>, <c>update:server:&lt;name&gt;</c>, <c>update:code:&lt;kind&gt;:&lt;package&gt;</c>, <c>update:core:&lt;package&gt;</c>.</summary>
     public const string UpdatePrefix = "update:";
 }
