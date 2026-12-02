@@ -62,7 +62,8 @@ cli.AddAdmin(config =>
 | `/api/v1/qcli/logs` | GET | Query log entries: `level` (comma list), `search`, `service`, `from`, `to`, `limit`, `offset`. The latest 1000 entries of this process, or Seq with [`Qodalis.Cli.Plugin.Logs.Seq`](../logs-seq/README.md) (any `ILogStore`) |
 | `/api/v1/qcli/logs/histogram` | GET | Entries per level (`DEBUG`, `INFO`, `WARN`, `ERROR`) in `buckets` equal columns (default 24, 1..200) of `[from, to)` (default the last 24 hours), with the filters of `/logs`. Counts the buffer, or asks Seq to count |
 | `/api/v1/qcli/plugins` | GET | List registered plugin modules |
-| `/api/v1/qcli/plugins/installed` | GET | List the installed server plugin packages (`id`, `name`, `version`, `description`) |
+| `/api/v1/qcli/plugins/installed` | GET | List the installed server plugin packages (`id`, `name`, `version`, `description`), each with its `pluginId`; a plugin loaded through its entry adds its dependencies (`requires`, `dependencies`, `dependents`, ...) |
+| `/api/v1/qcli/plugins/dependencies` | GET | The plugins' dependency graph: `{ nodes, edges }` ([plugin dependencies](../../README.md#plugin-dependencies)) |
 | `/api/v1/qcli/plugins/{name}/toggle` | POST | Enable or disable a plugin module |
 | `/api/v1/qcli/ws/clients` | GET | List active WebSocket connections |
 | `/api/v1/qcli/dashboard/extensions` | GET | The dashboard's pages (`{ extensions }`), read on every request; the marketplace's plugins carry `source: "marketplace"` |
@@ -571,10 +572,11 @@ answer 404 when the marketplace is off.
 | `GET /` | `{ marketplaceUrl, install, platform: "dotnet", serverVersion, enabled }` |
 | `GET /plugins?query=&page=&pageSize=&platform=` | `platform`: `this` (default: fetched with `kind=server&platform=dotnet&serverVersion=<this server's>`), `all` (`kind=server`, every server plugin), `node`, `python` or `dotnet` (passed on as `platform=`), 400 for anything else; a plugin without a .NET package is listed with `platform: null`, `allowed: false`, `blockedReason: "not available for dotnet"`. Each item annotated with `platform: { package, latest, installed, compatible, reason? }`, `otherPlatforms`, `autoInstall`, `updateAvailable`, `allowed`, `blockedReason` |
 | `GET /plugins/{name}` | One plugin with its platforms and versions (this platform's with `allowed` and `blockedReason`) |
-| `GET /installed` | The installed plugins and how they run |
-| `POST /installed` `{ name, version? }` | 202: the installed plugin with `restartRequired` |
-| `PUT /installed/{name}` `{ version? }` | 202 with `changed` and `previousVersion`; 200 `changed: false` when it already is that version |
-| `DELETE /installed/{name}` | 202: the removed plugin |
+| `GET /installed` | The installed plugins and how they run, with their plugin dependencies (`requires`, `optional`, `requiresCapability`, `provides`, `dependencies`, `dependents`, `auto` for one installed as a dependency) |
+| `GET /plan?action=install\|update\|remove&name=&version=` | What the change does to the other plugins: `install`, `update`, `satisfied`, `optional`, `capabilities`, `conflicts`, `dependents`, `ok` ([plugin dependencies](../../README.md#plugin-dependencies)) |
+| `POST /installed` `{ name, version?, dependencies? }` | 202: the installed plugin with `restartRequired` and `installed` (the plugins it requires first, then it); `dependencies: false` installs it alone; 409 `{ code: "dependency-conflict", plan }` |
+| `PUT /installed/{name}` `{ version?, force? }` | 202 with `changed`, `previousVersion` and `installed`; 200 `changed: false` when it already is that version; 409 `{ code: "breaks-dependents", plan }` unless `force` |
+| `DELETE /installed/{name}?force=true` | 202: the removed plugin; 409 `{ code: "has-dependents", dependents }` while installed plugins require it, unless `force` |
 
 An installed plugin as `GET /installed` lists it:
 
@@ -596,6 +598,7 @@ An installed plugin as `GET /installed` lists it:
 - `pending`: installed or updated, runs after a restart
 - `failed`, with `error`
 - `skipped`: the host has the package
+- `needs-dependencies`: a plugin it requires is missing, incompatible or did not load (`dependencies`)
 - `removed`: still running until a restart
 
 `settings` is the config provider of its settings: `config set <settings>.settings.<key> <value>`.
@@ -656,9 +659,10 @@ route).
 | `admin plugins enable <id>`, `admin plugins disable <id>` | `admin:access` | Turns a module's commands on or off, like `POST /plugins/{id}/toggle` but idempotent (`... is already enabled.`); the `admin` module itself cannot be disabled from the terminal |
 | `admin plugins search [<query>] [--platform this\|all\|node\|python\|dotnet] [--json]` | `admin:access` | The marketplace's server plugins: package, version, platforms, publisher, installable or blocked and why (`GET /server/marketplace/plugins`) |
 | `admin plugins installed [--json]` | `admin:access` | The server plugins installed from the marketplace: package, version (update available), status (loaded, needs-configuration, pending restart, failed with the reason), when and by whom |
-| `admin plugins install <name>[@version]` | `admin:access`, `plugins:install` | Installs this server's package (the newest compatible version, or the one given); runs after a restart (`POST /server/marketplace/installed`) |
-| `admin plugins update <name>[@version]` | `admin:access`, `plugins:install` | Updates an installed server plugin; runs after a restart |
-| `admin plugins remove <name>` | `admin:access`, `plugins:install` | Removes it; it runs until a restart |
+| `admin plugins deps [<id>] [--json]` | `admin:access` | Plugin dependencies: what a plugin requires (a status per line) and what requires it; without an id, every plugin with dependencies and the problems (`GET /plugins/dependencies`) |
+| `admin plugins install <name>[@version] [--no-deps]` | `admin:access`, `plugins:install` | Installs this server's package (the newest compatible version, or the one given), and the plugins it requires first (`--no-deps`: alone); runs after a restart (`POST /server/marketplace/installed`) |
+| `admin plugins update <name>[@version] [--force]` | `admin:access`, `plugins:install` | Updates an installed server plugin with what it requires; refused when installed plugins need the current version, unless `--force`; runs after a restart |
+| `admin plugins remove <name> [--force]` | `admin:access`, `plugins:install` | Removes it; refused while installed plugins require it, unless `--force`; it runs until a restart |
 | `admin clients [--json]` | `admin:access` | Connected WebSocket clients: id, type, connected since, address (`GET /ws/clients`) |
 | `admin logs [--level warn,error] [--search <text>] [--service <name>] [--since 5m\|1h\|7d\|<ISO date>] [-n 50] [--json]` | `admin:access`, `logs:read` | The newest matching log entries (1-1000), oldest first, from the log store `GET /logs` reads: the in-memory history, or Seq with `Qodalis.Cli.Plugin.Logs.Seq` (`--service` filters by the service that wrote the entries, which only a persistent store such as Seq records) |
 | `admin restart [--yes] [--reason <text>]` | `admin:access`, `server:restart` | Without `--yes` (server commands cannot ask): the changes waiting for a restart and how to confirm; with it, restarts the server like `POST /server/restart` (audited with `via: command`; see [Restart](../../README.md#restart)) |

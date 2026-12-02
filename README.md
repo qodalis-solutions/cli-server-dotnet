@@ -669,8 +669,113 @@ their declared order, then in the order they were added:
 | | 60 | portal |
 | `CliPluginOrder.Source` | 70 | the data explorer sources |
 
-**Statuses.** Each plugin ends up `loaded`, `failed`, `skipped` (the host already has the package) or
-`needs-configuration`:
+A plugin's declared dependencies (below) come first: a plugin required by another loads before it, and a plugin
+takes the lowest order of the plugins that require it (its *effective order*). Without declarations the order is
+exactly the one above.
+
+### Plugin dependencies
+
+A plugin declares the plugins (or capabilities) it needs; the server loads them first, and a plugin whose dependencies
+are missing is not loaded instead of failing at runtime. The marketplace installer installs them with it and protects
+the plugins that need them. The same contract on the Node and Python servers (shared test vectors).
+
+**Declaring.** Four properties of `ICliPluginEntry`, default-implemented (null: none), so an entry declares only what
+it needs:
+
+```csharp
+[assembly: CliPlugin(typeof(StorePluginEntry), Id = "store")]
+
+public sealed class StorePluginEntry : ICliPluginEntry
+{
+    // hard: not loaded without them; "before:<range>" when it extends the other plugin and loads before it
+    public IReadOnlyDictionary<string, string>? Requires => new Dictionary<string, string> { ["contacts"] = ">=1.2", ["users"] = "before:*" };
+
+    // loaded first when present and in range; never blocks
+    public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["search"] = "*" };
+
+    // hard: any loaded plugin that provides it
+    public IReadOnlyList<string>? RequiresCapability => ["messaging.email"];
+
+    // capabilities (its own id always)
+    public IReadOnlyList<string>? Provides => ["store"];
+
+    public void Register(CliPluginContext context) { /* ... */ }
+}
+```
+
+- Keys are marketplace ids (`users`, `data-explorer-postgres`); capabilities match `^[a-z0-9][a-z0-9._-]{0,63}$`
+  (`messaging.email`) and are, by convention, the name of the service the provider shares.
+- `before:<range>` (`{ "range": "*", "order": "before" }` in JSON): the plugin extends the other one and loads
+  **before** it (users-efcore gives users its token store). Presence and version are checked the same way.
+- A plugin installed from the marketplace also has the declarations the marketplace gives for its version (copied to
+  `installed.json` at install, so its dependents are known without loading it); a property of its entry wins.
+- A package the host added without an entry (`AddModule`, its extension methods) counts as a loaded plugin whose id is
+  its package name without `Qodalis.Cli.Plugin.`, lower-cased, dots to dashes (`Qodalis.Cli.Plugin.Users.EfCore` ->
+  `users-efcore`).
+- An invalid declaration (bad id or capability, a range that cannot be read, a plugin requiring itself) never throws: the
+  dependency is `invalid` (and, when hard, the plugin `needs-dependencies`).
+
+**Ranges.** `*` or empty (anything); comparators separated by spaces, all of which must hold: `>=1.2`, `>1.0`, `<2`,
+`<=1.2.3`, `=1.2.3`, `^1.2` (`>=1.2.0 <2.0.0`; `^0.3` = `>=0.3.0 <0.4.0`), `~1.2` (`>=1.2.0 <1.3.0`), `1.2.3` (exact),
+`1.2` (a prefix: `>=1.2.0 <1.3.0`). No `||`, no `x`. A comparator without a prerelease tag compares the release only, so
+`1.0.0-beta.35` satisfies `>=1.0`; one with a tag uses semver precedence (`>=1.0.0-beta.36` refuses `1.0.0-beta.35`).
+Versions are normalized first (Python's `1.0.0b35` is `1.0.0-beta.35`, a leading `v` and `+build` dropped); a version
+that cannot be read satisfies only `*`. `CliPluginDependencyResolver.Satisfies(version, range)` in
+`Qodalis.Cli.Abstractions` (namespace `Qodalis.Cli.Abstractions.Plugins`, with the resolver of the load order).
+
+**Statuses.** A plugin with a hard dependency `missing`, `incompatible` (outside the range), `invalid` or in a `cycle`
+is `needs-dependencies`: it registers nothing and startup goes on. So is a plugin whose dependency did not load at its
+turn (failed, needs configuration, needs dependencies itself): `not-loaded`. `CliServerPlugins.States()` and the
+installed plugins (`GET /api/v1/qcli/plugins/installed`, with `pluginId`) carry `requires`, `optional`,
+`requiresCapability`, `provides`, `dependencies` (each `{ kind, id, range, order?, status, version?, providedBy?,
+message? }`) and `dependents`; `installed.json` keeps `status: "needs-dependencies"` with `unmetDependencies`. The log
+says `store needs dependencies: contacts (missing), messaging >=1.2 (found 1.1.0)`, and the notification
+`plugin.needs-dependencies:<id>` ("Plugin store needs other plugins") is resolved once it loads.
+
+**Services between plugins.** `context.Services` stays; `context.Provide(name, value)` shares a service with the
+other plugins (`builder.PluginServices`, also `CliPluginServices` in the server's services) remembering its provider
+(a warning when another plugin replaces it), and `context.Plugin(id)` describes a plugin or host package of this start,
+`{ Id, Version, Status }` (null when none, or one that loads later): how a plugin checks an optional dependency,
+`if (context.Plugin("search")?.Status == "loaded")`. Interfaces of shared services belong in small `*.Abstractions`
+packages versioned with their provider (a convention).
+
+**Installing.** The admin plugin's server marketplace (`/api/v1/qcli/server/marketplace`) reads the four fields from
+the marketplace's version records (an older marketplace without them: no dependencies, as before):
+
+- `GET /plan?action=install|update|remove&name=<id>&version=<v>`: what the change does: `install` and `update` (the
+  plugins installed or updated with it: the newest version in range that this server can install), `satisfied`,
+  `optional` (listed, never installed), `capabilities`, `conflicts` (`missing`, `incompatible`, `invalid`,
+  `needs-setup`, `blocked`, `capability`, `breaks-dependent`) and `dependents`; `ok` is false with conflicts (install,
+  update) or dependents (remove). A capability nobody present provides is never installed automatically: the
+  conflict names the marketplace's providers.
+- `POST /installed { name, version?, dependencies? }` installs what it requires first (dependencies before
+  dependents, each package's integrity checked, marked `auto: true`), then the plugin; `installed` lists them in order.
+  `dependencies: false` installs it alone (it shows `needs-dependencies`). A conflict: `409 { error, code:
+  "dependency-conflict", plan }`; a failure stops there: `{ error, code: "dependency-failed", failed, installed }`.
+- `PUT /installed/{name} { version?, force? }` installs what the new version requires; `409 { code:
+  "breaks-dependents", plan }` when an installed plugin requires a range it leaves, unless `force`.
+- `DELETE /installed/{name}?force=true`: `409 { code: "has-dependents", dependents }` while installed or loaded
+  plugins require it (or a capability only it provides), unless `force`.
+- `GET /api/v1/qcli/plugins/dependencies`: the graph, `{ nodes: [{ id, package, version, status, source, provides }],
+  edges: [{ from, to, kind, range, order?, capability?, status, version?, message? }] }`; a dependency nobody has is a
+  node with `status: "missing"`.
+
+In code: `ServerPluginMarketplace.PlanAsync`, and `InstallPluginAsync`, `UpdatePluginAsync`, `RemovePluginAsync` with
+`ServerPluginChangeOptions { Dependencies, Force }`.
+
+**Commands.** `admin plugins deps [id]`: what a plugin requires (a status per line) and what requires it; without an
+id, every plugin with dependencies and the problems. `admin plugins install <name> [--no-deps]` installs the plugins it
+requires with it; `admin plugins remove|update <name> [--force]` refuse while installed plugins need it.
+
+**Official plugins.** `users-efcore` requires `users` (`before:*`). The data explorer sources declare `data-explorer`
+optional (a source works without it; with it, its rules apply), `public-api` declares `users` optional (without it,
+it needs configuration) and `portal` `docs` and `public-api` optional (it needs one of them). The other stores
+(`audit-efcore`, `config-efcore`, `jobs-efcore`, `public-api-efcore`, `filesystem-*`) and the database drivers declare
+nothing. Today's official set loads in the same order as before (a test).
+
+**Statuses.** Each plugin ends up `loaded`, `failed`, `skipped` (the host already has the package),
+`needs-configuration` or `needs-dependencies` (a plugin it requires is missing, incompatible or did not load: see
+[Plugin dependencies](#plugin-dependencies)):
 
 - **`needs-configuration`:** a `Required` setting has no value, or the plugin called `NeedsConfiguration`. The
   missing keys are listed in `missing` (`<section>.<key>` of the provider in `settings`, e.g. `settings.connectionString`). The plugin's settings stay registered so they
@@ -681,8 +786,8 @@ their declared order, then in the order they were added:
 
 The state is shown in these places:
 
-- `CliServerPlugins.States()`: `{ name, package, version, status, error?, source, missing?, settings? }`.
-- The installed plugins list (`GET /api/v1/qcli/plugins/installed`: `source`, `status`, `missing`, `settings`).
+- `CliServerPlugins.States()`: `{ name, package, version, status, error?, source, missing?, settings?, requires?, optional?, requiresCapability?, provides?, dependencies?, dependents? }`.
+- The installed plugins list (`GET /api/v1/qcli/plugins/installed`: `source`, `status`, `missing`, `settings`, `pluginId`, the dependency fields).
 - `installed.json`, for installed plugins.
 
 **Settings storage.** When the server keeps its settings in memory (no default store set), the plugins' settings go
