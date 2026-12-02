@@ -802,5 +802,5 @@ given), `admin dashboard ...` (an alias of `admin console ...`), the official mo
 which replaces its record and folder and keeps the page id), `AdminConfig.DashboardPath` and `DashboardMarketplaceOptions`
 (obsolete aliases of `ConsolePath` and `ConsoleMarketplaceOptions`). Updates carry `consolePlugins` and `dashboardPlugins`
 (the same list); `GET /` of the marketplace answers `consoleApi` and `dashboardApi`. The npm pin in `package.json`
-stays `@qodalis/cli-server-dashboard` until `@qodalis/console` is published; the build takes the sibling
+is `@qodalis/console`; the build takes the sibling
 `qodalis-console` or `cli-server-dashboard` repo, then `@qodalis/console` or `@qodalis/cli-server-dashboard`.
