@@ -10,8 +10,8 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.Audit;
 
 /// <summary>
-/// The audit plugin installed from the dashboard (or <c>cli.AddPlugin&lt;AuditPluginEntry&gt;(new { maxEntries = 5000 })</c>):
-/// the audit log (<c>/api/v1/qcli/audit</c>) and the dashboard's Audit page, kept in memory with its size a setting
+/// The audit plugin installed from the Console (or <c>cli.AddPlugin&lt;AuditPluginEntry&gt;(new { maxEntries = 5000 })</c>):
+/// the audit log (<c>/api/v1/qcli/audit</c>) and the Console's Audit page, kept in memory with its size a setting
 /// (read when the log is first used: a restart applies a change). A store the host set is kept.
 /// </summary>
 public sealed class AuditPluginEntry : ICliPluginEntry

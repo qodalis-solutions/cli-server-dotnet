@@ -307,7 +307,10 @@ public partial class AuthService
     // Permissions
     // -------------------------------------------------------------------------
 
-    /// <summary>Effective permissions: union of the permissions of the user's groups.</summary>
+    /// <summary>
+    /// Effective permissions: union of the permissions of the user's groups, with the new name of every renamed one
+    /// appended (<c>dashboard:install</c> also lists <c>console:install</c>, see <see cref="Qodalis.Cli.Abstractions.CliPermissionAliases"/>).
+    /// </summary>
     public async Task<List<string>> GetEffectivePermissionsAsync(User user)
     {
         var lists = new List<IEnumerable<string>?>();
@@ -316,7 +319,7 @@ public partial class AuthService
             var group = await _groupStore.GetGroupAsync(groupName);
             lists.Add(group?.Permissions);
         }
-        return PermissionMatcher.Merge(lists);
+        return Qodalis.Cli.Abstractions.CliPermissionAliases.WithAliases(PermissionMatcher.Merge(lists));
     }
 
     // -------------------------------------------------------------------------
@@ -891,12 +894,12 @@ public partial class AuthService
 
     /// <summary>
     /// Effective permissions of a token: the user's live permissions, narrowed to the scope entries
-    /// the user still holds when the token is scoped.
+    /// the user still holds when the token is scoped (renamed permissions listed under their new name too).
     /// </summary>
     public static List<string> ScopePermissions(List<string> userPermissions, List<string>? scope) =>
         scope == null
             ? userPermissions
-            : scope.Where(p => PermissionMatcher.HasPermission(userPermissions, p)).ToList();
+            : Qodalis.Cli.Abstractions.CliPermissionAliases.WithAliases(scope.Where(p => PermissionMatcher.HasPermission(userPermissions, p)));
 
     /// <summary>Validates a stored token: not expired, live user present and enabled (401 otherwise).</summary>
     private async Task<UsersAuthContext> ValidateApiTokenAsync(ApiToken token)

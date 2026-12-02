@@ -27,7 +27,7 @@ public sealed partial class LinkService
     /// <summary>Link requests created per client address and minute at most.</summary>
     public const int CreateRateLimit = 10;
 
-    /// <summary>The approval page of the admin dashboard.</summary>
+    /// <summary>The approval page of the Qodalis Console.</summary>
     public const string DefaultApprovalUrl = "/qcli/admin/link";
 
     public const string NotFoundMessage = "link request not found or expired";

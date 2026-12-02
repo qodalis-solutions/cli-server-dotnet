@@ -8,7 +8,7 @@ namespace Qodalis.Cli.Plugin.Audit.Controllers;
 
 /// <summary>
 /// The audit log API: <c>GET</c> lists entries (<c>audit:read</c> on a protected server), <c>DELETE</c> clears the
-/// log (<c>audit:clear</c>). The admin dashboard's Audit page and the CLI's <c>audit</c> command read it.
+/// log (<c>audit:clear</c>). The Qodalis Console's Audit page and the CLI's <c>audit</c> command read it.
 /// </summary>
 // No [ApiController]: refusals answer { error } like the rest of the users and audit APIs, not ProblemDetails
 [Route("api/v1/qcli/audit")]

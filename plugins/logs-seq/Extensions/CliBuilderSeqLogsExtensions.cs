@@ -14,7 +14,7 @@ public static class CliBuilderSeqLogsExtensions
 {
     /// <summary>
     /// Sends the application's logs to Seq, each entry tagged with <see cref="SeqLogsOptions.ServiceName"/>, and (with
-    /// <see cref="SeqLogsOptions.ReadHistory"/>) makes Seq the dashboard's log history: persistent, filterable by
+    /// <see cref="SeqLogsOptions.ReadHistory"/>) makes Seq the Console's log history: persistent, filterable by
     /// service, level, text and time. Without it the history is the admin plugin's in-memory buffer. The live tail is
     /// unchanged. Call it in every service that writes to the same Seq.
     /// </summary>

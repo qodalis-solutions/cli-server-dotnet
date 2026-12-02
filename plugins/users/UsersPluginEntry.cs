@@ -10,7 +10,7 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.Users;
 
 /// <summary>
-/// The users plugin from the dashboard (or <c>cli.AddPlugin&lt;UsersPluginEntry&gt;(new { protectServer = true })</c>):
+/// The users plugin from the Console (or <c>cli.AddPlugin&lt;UsersPluginEntry&gt;(new { protectServer = true })</c>):
 /// sign-in, users, groups, permissions, sessions, API tokens and the audit log. It loads first
 /// (<see cref="CliPluginOrder.Auth"/>) and its middleware runs ahead of the host's pipeline, so it protects every route
 /// and socket from the first request (do not also call <c>UseQodalisUsers</c>). Its setup is its settings (provider

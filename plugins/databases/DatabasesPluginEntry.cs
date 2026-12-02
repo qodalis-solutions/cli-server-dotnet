@@ -6,9 +6,9 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.Databases;
 
 /// <summary>
-/// The databases plugin from the dashboard (or <c>cli.AddPlugin&lt;DatabasesPluginEntry&gt;(new { dialect = "sqlite", connectionString = "app.db" })</c>):
+/// The databases plugin from the Console (or <c>cli.AddPlugin&lt;DatabasesPluginEntry&gt;(new { dialect = "sqlite", connectionString = "app.db" })</c>):
 /// one database from its settings (name, dialect, connection a secret, migrations folder, apply on startup), shown with
-/// its size, load, largest tables and migrations on the dashboard, in the terminal (<c>databases</c>), over MCP and at
+/// its size, load, largest tables and migrations on the Console, in the terminal (<c>databases</c>), over MCP and at
 /// <c>/api/v1/qcli/databases</c>. Loads at order Core, before the plugins that keep their data in it. The settings are
 /// kept in <c>plugin-settings.json</c> and read while the server starts; without a connection it is
 /// <c>needs-configuration</c>. The dialect's driver comes from the host or from its driver plugin (database-postgres,
@@ -21,7 +21,7 @@ public sealed class DatabasesPluginEntry : ICliPluginEntry
     [
         new()
         {
-            Key = "name", Label = "Name", Description = "The database in the API, the terminal and the dashboard", Type = CliConfigEntryTypes.String,
+            Key = "name", Label = "Name", Description = "The database in the API, the terminal and the Console", Type = CliConfigEntryTypes.String,
             Default = "main", RequiresRestart = true, Validation = new CliConfigValidation { Required = true, Pattern = "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" },
         },
         new()

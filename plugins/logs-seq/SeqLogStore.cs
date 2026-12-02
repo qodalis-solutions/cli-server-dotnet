@@ -5,7 +5,7 @@ using Qodalis.Cli.Abstractions.Logs;
 namespace Qodalis.Cli.Plugin.Logs.Seq;
 
 /// <summary>
-/// The dashboard's log history from Seq (<c>/api/events</c>): every service that writes there, across restarts.
+/// The Console's log history from Seq (<c>/api/events</c>): every service that writes there, across restarts.
 /// Seq does not count matches, so a page reports <see cref="LogPage.HasMore"/> instead of a total, and paging stops
 /// <see cref="MaxDepth"/> entries back (narrow the filters or the time range to look further).
 /// </summary>
@@ -84,7 +84,7 @@ internal sealed class SeqLogStore : ILogStore, IDisposable
         catch (Exception ex) when (ex is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException
             || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            // The list only fills the dashboard's service filter: without Seq's answer, offer this service.
+            // The list only fills the Console's service filter: without Seq's answer, offer this service.
             return [_serviceName];
         }
 
@@ -190,7 +190,7 @@ internal sealed class SeqLogStore : ILogStore, IDisposable
         return clauses.Count == 0 ? null : string.Join(" and ", clauses);
     }
 
-    /// <summary>The Seq levels of a dashboard level (Seq also accepts short and lower-case names writers send).</summary>
+    /// <summary>The Seq levels of a Console level (Seq also accepts short and lower-case names writers send).</summary>
     private static IEnumerable<string> SeqLevels(string level) => level switch
     {
         LogLevels.Debug => ["Verbose", "Debug", "Trace", "verbose", "debug", "trace"],

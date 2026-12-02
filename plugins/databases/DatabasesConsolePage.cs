@@ -3,12 +3,12 @@ using Qodalis.Cli.Models;
 namespace Qodalis.Cli.Plugin.Databases;
 
 /// <summary>
-/// The admin dashboard's Databases page (<c>@qodalis/cli-dashboard-module-databases</c>), embedded in the package
-/// and served at <c>/qcli/databases</c> by <c>CliBuilder.AddDashboardModule</c>; it also shows cards on the Overview.
+/// The Qodalis Console's Databases page (<c>@qodalis/cli-dashboard-module-databases</c>), embedded in the package
+/// and served at <c>/qcli/databases</c> by <c>CliBuilder.AddConsoleModule</c>; it also shows cards on the Overview.
 /// </summary>
-internal static class DatabasesDashboardPage
+internal static class DatabasesConsolePage
 {
-    public static readonly CliDashboardModule Module = new()
+    public static readonly CliConsoleModule Module = new()
     {
         Id = "databases",
         Title = "Databases",

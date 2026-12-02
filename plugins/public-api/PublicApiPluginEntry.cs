@@ -10,7 +10,7 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.PublicApi;
 
 /// <summary>
-/// The public-api plugin from the dashboard (or <c>cli.AddPlugin&lt;PublicApiPluginEntry&gt;(new { requestsPerDay = 1000 })</c>):
+/// The public-api plugin from the Console (or <c>cli.AddPlugin&lt;PublicApiPluginEntry&gt;(new { requestsPerDay = 1000 })</c>):
 /// the guard of the host's public routes (tokens of the users plugin, per-account quotas), usage counters, and the
 /// OpenAPI document (<c>public</c>, added when the host has none) with Swagger UI at <c>basePath</c>. Needs the users
 /// plugin (it authenticates the tokens): without it, it is <c>needs-configuration</c>. Settings are read while the

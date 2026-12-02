@@ -9,7 +9,7 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.Aws;
 
 /// <summary>
-/// The AWS plugin installed from the dashboard (or <c>cli.AddPlugin&lt;AwsPluginEntry&gt;(new { region = "eu-north-1" })</c>):
+/// The AWS plugin installed from the Console (or <c>cli.AddPlugin&lt;AwsPluginEntry&gt;(new { region = "eu-north-1" })</c>):
 /// the <c>aws</c> commands. The region, profile and access keys are settings (the keys secrets: kept server-side, never
 /// returned), applied at start and when changed; without keys the AWS default credential chain is used.
 /// <c>aws configure set</c> still changes them until the next change or restart.

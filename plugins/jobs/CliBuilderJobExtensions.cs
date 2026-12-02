@@ -99,7 +99,7 @@ public static class CliBuilderJobExtensions
     }
 
     /// <summary>
-    /// Replaces the job manager behind the jobs API, the <c>jobs_*</c> MCP tools and the dashboard's jobs page
+    /// Replaces the job manager behind the jobs API, the <c>jobs_*</c> MCP tools and the Console's jobs page
     /// with <typeparamref name="T"/> (a scoped service, so it may use the request's services), for a host whose
     /// jobs run elsewhere. Jobs registered with <see cref="AddJob{T}"/> still run, but are no longer listed.
     /// </summary>
@@ -128,8 +128,8 @@ public static class CliBuilderJobExtensions
         // Register the jobs plugin controller assembly
         builder.AddApplicationPart(typeof(CliJobsController).Assembly);
 
-        // The dashboard's Jobs page and Overview cards, when the package carries its build
-        builder.AddDashboardModule(CliDashboardModules.Jobs, typeof(CliJobsController).Assembly);
+        // The Console's Jobs page and Overview cards, when the package carries its build
+        builder.AddConsoleModule(CliConsoleModules.Jobs, typeof(CliJobsController).Assembly);
 
         // Default in-memory storage (can be overridden by SetJobStorageProvider); kept out when a provider
         // such as AddEfCoreJobStorage was registered before the first job
@@ -180,7 +180,7 @@ public static class CliBuilderJobExtensions
         builder.Services.AddSingleton<ICliJobRegistry>(sp => sp.GetRequiredService<CliJobScheduler>());
         builder.Services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<CliJobScheduler>());
 
-        // What the API, MCP tools and dashboard work on (replaceable with SetJobManager)
+        // What the API, MCP tools and Console work on (replaceable with SetJobManager)
         builder.Services.AddScoped<ICliJobManager, SchedulerJobManager>();
 
         // MCP tools (jobs_*), listed when the MCP endpoint is enabled

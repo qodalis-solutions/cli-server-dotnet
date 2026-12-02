@@ -7,8 +7,8 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.DataExplorer.Sql;
 
 /// <summary>
-/// The SQLite source installed from the dashboard (or <c>cli.AddPlugin&lt;SqlPluginEntry&gt;(new { ... })</c>): one source of the
-/// data explorer (<c>/api/qcli/data-explorer</c>, the dashboard's Data explorer page, the <c>data_*</c> MCP tools), its
+/// The SQLite source installed from the Console (or <c>cli.AddPlugin&lt;SqlPluginEntry&gt;(new { ... })</c>): one source of the
+/// data explorer (<c>/api/qcli/data-explorer</c>, the Console's Data explorer page, the <c>data_*</c> MCP tools), its
 /// connection as settings (secrets kept server-side, never returned), read-only by default. Nothing is added until it
 /// is configured (the plugin is <c>needs-configuration</c> until then); a change applies after a restart. Loads after
 /// the data explorer's own entry.

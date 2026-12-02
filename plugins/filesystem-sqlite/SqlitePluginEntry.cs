@@ -6,7 +6,7 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.FileSystem.Sqlite;
 
 /// <summary>
-/// The SQLite file storage from the dashboard (or <c>cli.AddPlugin&lt;SqlitePluginEntry&gt;(new { database = "files.db" })</c>):
+/// The SQLite file storage from the Console (or <c>cli.AddPlugin&lt;SqlitePluginEntry&gt;(new { database = "files.db" })</c>):
 /// the filesystem API over a SQLite database file (default <c>&lt;data dir&gt;/plugin-data/filesystem-sqlite/files.db</c>),
 /// read-only unless <c>readOnly</c> is turned off. Refused when the storage is already set.
 /// </summary>

@@ -6,7 +6,7 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.Config.Redis;
 
 /// <summary>
-/// The config-redis plugin from the dashboard (or <c>cli.AddPlugin&lt;RedisConfigPluginEntry&gt;(new { url = "redis://cache:6379/0" })</c>):
+/// The config-redis plugin from the Console (or <c>cli.AddPlugin&lt;RedisConfigPluginEntry&gt;(new { url = "redis://cache:6379/0" })</c>):
 /// Redis becomes the server's default config store (order <see cref="CliPluginOrder.ConfigStore"/>), so the settings of
 /// every provider without a store of its own are kept there. Its own settings (the URL a secret) are kept in
 /// <c>&lt;data dir&gt;/plugin-settings.json</c>, never in Redis itself, and read while the server starts. Without a URL

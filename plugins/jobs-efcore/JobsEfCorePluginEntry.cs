@@ -6,7 +6,7 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.Jobs.EfCore;
 
 /// <summary>
-/// The jobs' database storage from the dashboard (or <c>cli.AddPlugin&lt;JobsEfCorePluginEntry&gt;(new { dialect = "postgres", connectionString = "..." })</c>):
+/// The jobs' database storage from the Console (or <c>cli.AddPlugin&lt;JobsEfCorePluginEntry&gt;(new { dialect = "postgres", connectionString = "..." })</c>):
 /// job states, runs and logs kept through EF Core. The dialect, connection (a secret) and table prefix are settings kept
 /// in <c>plugin-settings.json</c> and read while the server starts; without a connection it is <c>needs-configuration</c>
 /// and runs stay in memory. The dialect's EF Core provider comes from the host or is installed with the plugin.

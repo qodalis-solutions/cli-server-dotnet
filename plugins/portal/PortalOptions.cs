@@ -21,7 +21,7 @@ public sealed class PortalOptions
     /// <summary>The header's logo: an http(s) URL, a root-relative path or a base64 <c>data:image/…</c> URL (up to 200 000 characters); null = none.</summary>
     public string? LogoUrl { get; set; }
 
-    /// <summary>The colour scheme, as the admin dashboard's theme (portal default mode: system).</summary>
+    /// <summary>The colour scheme, as the Console's theme (portal default mode: system).</summary>
     public PortalTheme Theme { get; set; } = new();
 
     /// <summary>Links in the footer (at most 20; label 1-80 characters, URL http(s) or root-relative).</summary>
@@ -29,7 +29,7 @@ public sealed class PortalOptions
 
     /// <summary>
     /// A folder holding the built site (<c>index.html</c>, <c>assets/</c>), used instead of the npm package, the sibling
-    /// <c>cli-server-dashboard/portal/dist</c> and the embedded copy. When set, only this folder is used.
+    /// Console repo's <c>portal/dist</c> (<c>qodalis-console</c> or <c>cli-server-dashboard</c>) and the embedded copy. When set, only this folder is used.
     /// </summary>
     public string? SitePath { get; set; }
 }
@@ -62,7 +62,7 @@ public sealed class PortalTheme
 }
 
 /// <summary>
-/// Colour overrides for one scheme of the portal: the admin dashboard's 21 tokens. Every property is a CSS colour
+/// Colour overrides for one scheme of the portal: the Console's 21 tokens. Every property is a CSS colour
 /// (hex, <c>rgb()</c>/<c>hsl()</c>/<c>oklch()</c>... or a named colour); <c>null</c> keeps the site's default.
 /// </summary>
 public sealed class PortalThemeColors

@@ -6,7 +6,7 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.FileSystem.Json;
 
 /// <summary>
-/// The JSON file storage from the dashboard (or <c>cli.AddPlugin&lt;JsonFilePluginEntry&gt;(new { file = "files.json", readOnly = false })</c>):
+/// The JSON file storage from the Console (or <c>cli.AddPlugin&lt;JsonFilePluginEntry&gt;(new { file = "files.json", readOnly = false })</c>):
 /// the filesystem API over a virtual tree kept in one JSON file (default
 /// <c>&lt;data dir&gt;/plugin-data/filesystem-json/files.json</c>), read-only unless <c>readOnly</c> is turned off.
 /// Refused when the host or another plugin already set the filesystem storage.
