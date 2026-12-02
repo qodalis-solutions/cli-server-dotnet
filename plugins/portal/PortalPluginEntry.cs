@@ -17,6 +17,9 @@ namespace Qodalis.Cli.Plugin.Portal;
 /// </summary>
 public sealed class PortalPluginEntry : ICliPluginEntry
 {
+    /// <summary>Its sections come from the docs and public-api plugins (one of them): both optional, loaded first when present.</summary>
+    public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["docs"] = "*", ["public-api"] = "*" };
+
     /// <summary>Its settings (code options of the same keys are their defaults).</summary>
     public static IReadOnlyList<CliConfigSettingDefinition> Settings =>
     [
