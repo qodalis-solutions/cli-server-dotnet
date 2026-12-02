@@ -30,6 +30,17 @@ public sealed partial class CliAdminCommandProcessor
 
     private static string? Str(JsonNode? node, string key) => Text(node?[key]);
 
+    private static CliCommandParameterDescriptor ForceParam(string what) => new()
+    {
+        Name = "force", Description = $"{what} even when installed plugins require it", Type = CommandParameterType.Boolean,
+    };
+
+    /// <summary>The plugins installed or updated with the one asked for: <c>contacts 1.3.0, media 1.0.0</c>.</summary>
+    private static string[] WithIt(InstalledServerPlugin r) =>
+        (r.Installed ?? []).Where(i => i.Name != r.Name).ToList() is { Count: > 0 } with
+            ? [$"With the plugins it requires: {string.Join(", ", with.Select(i => $"{i.Name} {i.Version}"))}."]
+            : [];
+
     private sealed class ServerPluginsSearchProcessor(ServerPluginMarketplace marketplace) : CliCommandProcessor
     {
         public override string Command { get; set; } = "search";
@@ -127,14 +138,22 @@ public sealed partial class CliAdminCommandProcessor
     {
         public override string Command { get; set; } = "install";
         public override string Description { get; set; } =
-            "Installs a server plugin from the marketplace (this server's package, the newest compatible version or name@version); runs after a restart";
+            "Installs a server plugin from the marketplace (this server's package, the newest compatible version or name@version) with the plugins it requires; runs after a restart";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
         public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.PluginsInstall];
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
+        [
+            new CliCommandParameterDescriptor
+            {
+                Name = "no-deps", Description = "Install the plugin alone, not the plugins it requires (it waits for them)", Type = CommandParameterType.Boolean,
+            },
+        ];
         public override IEnumerable<CliCommandExample>? Examples { get; set; } =
         [
             new("admin plugins install weather", "The newest compatible version"),
             new("admin plugins install jobs@1.0.0-beta.31", "A given version"),
+            new("admin plugins install store --no-deps", "Without the plugins it requires"),
         ];
 
         public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) => MarketplaceCall(async () =>
@@ -142,8 +161,14 @@ public sealed partial class CliAdminCommandProcessor
             var words = CliValueHelpers.GetPositionals(command);
             if (words.Count != 1) return "Error: name one plugin: admin plugins install <name>[@version]";
             var (name, version) = PluginSpec(words[0]);
-            var r = await marketplace.InstallPluginAsync(name, version, TerminalActor(services), cancellationToken);
-            return $"Installed {r.Name}: {r.Package}@{r.Version}.\n{RestartLine(r)}";
+            var noDeps = Flag(command, "no-deps") || (command.Args.TryGetValue("deps", out var deps) && deps?.ToString() is "False" or "false");
+            var r = await marketplace.InstallPluginAsync(name, version, TerminalActor(services), new ServerPluginChangeOptions { Dependencies = !noDeps },
+                cancellationToken);
+            var lines = new List<string> { $"Installed {r.Name}: {r.Package}@{r.Version}." };
+            lines.AddRange(WithIt(r));
+            if (noDeps && r.Requires is { Count: > 0 }) lines.Add($"Not installed with it (--no-deps): {string.Join(", ", r.Requires.Keys)}.");
+            lines.Add(RestartLine(r));
+            return string.Join('\n', lines);
         });
     }
 
@@ -151,19 +176,21 @@ public sealed partial class CliAdminCommandProcessor
     {
         public override string Command { get; set; } = "update";
         public override string Description { get; set; } =
-            "Updates an installed server plugin to the newest compatible version (or name@version); runs after a restart";
+            "Updates an installed server plugin to the newest compatible version (or name@version) with what it requires; refused when installed plugins need the current version, unless --force; runs after a restart";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
         public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.PluginsInstall];
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [ForceParam("Update it")];
 
         public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) => MarketplaceCall(async () =>
         {
             var words = CliValueHelpers.GetPositionals(command);
             if (words.Count != 1) return "Error: name one plugin: admin plugins update <name>[@version]";
             var (name, version) = PluginSpec(words[0]);
-            var r = await marketplace.UpdatePluginAsync(name, version, TerminalActor(services), cancellationToken);
+            var r = await marketplace.UpdatePluginAsync(name, version, TerminalActor(services), new ServerPluginChangeOptions { Force = Flag(command, "force") },
+                cancellationToken);
             if (r.Changed == false) return $"{r.Name} is already at {r.Version}.";
-            return $"Updated {r.Name} from {r.PreviousVersion} to {r.Version}.\n{RestartLine(r)}";
+            return string.Join('\n', new[] { $"Updated {r.Name} from {r.PreviousVersion} to {r.Version}." }.Concat(WithIt(r)).Append(RestartLine(r)));
         });
     }
 
@@ -171,16 +198,18 @@ public sealed partial class CliAdminCommandProcessor
     {
         public override string Command { get; set; } = "remove";
         public override IEnumerable<string>? Aliases { get; set; } = ["uninstall"];
-        public override string Description { get; set; } = "Removes a server plugin installed from the marketplace; it runs until a restart";
+        public override string Description { get; set; } =
+            "Removes a server plugin installed from the marketplace (refused while installed plugins require it, unless --force); it runs until a restart";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
         public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.PluginsInstall];
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [ForceParam("Remove it")];
 
         public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) => MarketplaceCall(async () =>
         {
             var words = CliValueHelpers.GetPositionals(command);
             if (words.Count != 1) return "Error: name one plugin: admin plugins remove <name>";
-            var r = await marketplace.RemovePluginAsync(words[0], TerminalActor(services));
+            var r = await marketplace.RemovePluginAsync(words[0], TerminalActor(services), new ServerPluginChangeOptions { Force = Flag(command, "force") });
             return $"Removed {r.Name} ({r.Package}@{r.Version}).\n{RestartLine(r)}";
         });
     }

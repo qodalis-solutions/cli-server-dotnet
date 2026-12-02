@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Qodalis.Cli.Models;
 using Qodalis.Cli.Plugin.Admin.Services;
+using Qodalis.Cli.Plugins;
 
 namespace Qodalis.Cli.Plugin.Admin.Controllers;
 
@@ -13,6 +14,7 @@ public class PluginsController : ControllerBase
 {
     private readonly ModuleRegistry _moduleRegistry;
     private readonly CliInstalledPlugins _installedPlugins;
+    private readonly IServiceProvider? _services;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PluginsController"/> class.
@@ -24,12 +26,38 @@ public class PluginsController : ControllerBase
     }
 
     /// <summary>
-    /// Lists the installed server plugin packages (users, admin, jobs, storage providers, ...) with their versions.
+    /// Initializes a new instance of the <see cref="PluginsController"/> class with the server's services (the runtime
+    /// plugins' states, for the dependencies).
+    /// </summary>
+    [Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
+    public PluginsController(ModuleRegistry moduleRegistry, CliInstalledPlugins installedPlugins, IServiceProvider services)
+        : this(moduleRegistry, installedPlugins)
+    {
+        _services = services;
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions RelaxedJson =
+        new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private IReadOnlyList<CliServerPluginState> States() =>
+        (_services?.GetService(typeof(CliServerPlugins)) as CliServerPlugins)?.States() ?? [];
+
+    /// <summary>
+    /// Lists the installed server plugin packages (users, admin, jobs, storage providers, ...) with their versions; each
+    /// with its <c>pluginId</c>, a plugin loaded through its entry with <c>requires</c>, <c>optional</c>,
+    /// <c>requiresCapability</c>, <c>provides</c>, <c>dependencies</c>, and the plugins that require it (<c>dependents</c>).
     /// </summary>
     [HttpGet("installed")]
     public IActionResult Installed()
     {
-        return Ok(_installedPlugins.All);
+        return Ok(PluginDependencyGraph.InstalledWithIds(_installedPlugins.All, States()));
+    }
+
+    /// <summary>The plugins' dependency graph (<c>{ nodes, edges }</c>): this start's plugins, host packages, missing dependencies.</summary>
+    [HttpGet("dependencies")]
+    public IActionResult Dependencies()
+    {
+        return Content(PluginDependencyGraph.Of(States(), _installedPlugins.All).ToJson().ToJsonString(RelaxedJson), "application/json; charset=utf-8");
     }
 
     /// <summary>
