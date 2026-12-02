@@ -51,7 +51,7 @@ app.MapControllers();
 | `Path` | `/qcli/portal` | The mount: starts with `/`, no trailing `/`; `/` mounts the site at the root. A mount holding the CLI's routes or inside them (`/api`, `/ws`, `/api/v1`, `/api/v1/qcli/...`, `/api/qcli/...`, `/api/cli/...`, any case) is refused |
 | `Name` | `Documentation` | The portal's name: 1-80 characters without control characters |
 | `LogoUrl` | `null` | An http(s) URL, a root-relative path or a base64 `data:image/…` URL (up to 200 000 characters) |
-| `Theme` | mode `System`, no colours | `Mode` (`System`, `Dark`, `Light`) and the `Dark` / `Light` colours: the admin dashboard's 21 tokens (`Primary`, `PrimaryHover`, `OnPrimary`, `Accent`, `Background`, `BackgroundAccent`, `Sidebar`, `Surface`, `Popover`, `Control`, `ControlHover`, `Border`, `Overlay`, `Heading`, `Text`, `Muted`, `Subtle`, `Success`, `Warning`, `Error`, `Info`) |
+| `Theme` | mode `System`, no colours | `Mode` (`System`, `Dark`, `Light`) and the `Dark` / `Light` colours: the Qodalis Console's 21 tokens (`Primary`, `PrimaryHover`, `OnPrimary`, `Accent`, `Background`, `BackgroundAccent`, `Sidebar`, `Surface`, `Popover`, `Control`, `ControlHover`, `Border`, `Overlay`, `Heading`, `Text`, `Muted`, `Subtle`, `Success`, `Warning`, `Error`, `Info`) |
 | `FooterLinks` | empty | At most 20 `PortalLink(Label, Url)`: label 1-80 characters, URL http(s) or root-relative |
 | `SitePath` | none | A folder with the built site, used instead of the package's (and then only that folder) |
 
@@ -150,7 +150,7 @@ Where the site came from: `SitePath`, `@qodalis/cli-server-portal`, `cli-server-
 ## Configuration
 
 The plugin brings the `portal` config provider (the server's [config providers](../../README.md#config-providers)):
-the branding changes at runtime, through `config set`, the dashboard's Settings page or
+the branding changes at runtime, through `config set`, the Console's Settings page or
 `PATCH /api/v1/qcli/config/portal/branding` (`config:write`). The options' values are the defaults, stored values
 override them, and every change is in the next `/portal.json`, no restart. `null` (`config reset`) brings the options'
 value back. The changes are kept in the server's default config store unless the plugin gets its own,
@@ -175,9 +175,9 @@ $ config reset portal.branding.logoUrl
 The theme's colour tokens (`Theme.Dark`, `Theme.Light`) stay in code: 21 tokens per scheme would make a long settings
 page, and a wrong colour is easier to catch in review.
 
-## Install from the dashboard or in code
+## Install from the Console or in code
 
-The package declares an entry point (`PortalPluginEntry`, plugin id `portal`), so it can be installed from the dashboard's
+The package declares an entry point (`PortalPluginEntry`, plugin id `portal`), so it can be installed from the Console's
 marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
@@ -186,7 +186,7 @@ cli.AddPlugin<PortalPluginEntry>(new { path = "/docs" });
 
 Its settings (config provider `portal` unless noted; code options are their defaults, saved settings override them):
 `path`, `name`, `logoUrl` (provider `portal-plugin`; the branding stays the `portal` provider's), `siteDir` in code only; order 60, needs docs or public-api (else `needs-configuration`). A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-dashboard).
+[Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## License
 

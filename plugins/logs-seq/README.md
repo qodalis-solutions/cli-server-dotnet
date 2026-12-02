@@ -1,7 +1,7 @@
 # Qodalis.Cli.Plugin.Logs.Seq
 
 Keeps the server's logs in [Seq](https://datalust.co/seq): every entry is sent there, tagged with the service that
-wrote it, and the admin dashboard's **Logs** page reads its history from there. Without this plugin the history is
+wrote it, and the Qodalis Console's **Logs** page reads its history from there. Without this plugin the history is
 the admin plugin's in-memory buffer: the latest 1000 entries of one process, gone when it stops. With it the history
 survives restarts and outages, and several services (an API and its jobs worker, say) share one log, filtered by
 service, level, text and time. The live tail is unchanged.
@@ -47,7 +47,7 @@ cli.AddSeqLogs(seq =>
 |---|---|---|
 | `ServerUrl` | (required) | The Seq server, an absolute http(s) URL |
 | `ApiKey` | none | Sent as `X-Seq-ApiKey`; needs Ingest, and Read when `ReadHistory` is on |
-| `ServiceName` | the application name | The `Service` property of every entry, and the dashboard's service filter |
+| `ServiceName` | the application name | The `Service` property of every entry, and the Console's service filter |
 | `MinimumLevel` | `Information` | The lowest level sent; the `Logging` configuration applies too (provider alias `Seq`) |
 | `ReadHistory` | `true` | Whether the Logs page reads its history from Seq |
 | `QueueLimit` | 10000 | Entries kept while Seq is slow or down; the oldest are dropped beyond it |
@@ -73,7 +73,7 @@ most 500) and `offset`. With Seq it answers `store: "seq"`, `persistent: true`, 
 with `hasMore`, because Seq does not count matches; paging reaches 10000 entries back (narrow the filters or the time
 range to look further). When Seq cannot be reached the endpoint answers 502 with `{ error }`.
 
-`GET /api/v1/qcli/logs/histogram` (the dashboard's log chart) takes the same filters, `from`/`to` and `buckets`, and
+`GET /api/v1/qcli/logs/histogram` (the Console's log chart) takes the same filters, `from`/`to` and `buckets`, and
 asks Seq to count (`/api/data`: `select count(*) ... group by @Level, <column>`) instead of reading the events, so it
 covers the whole range however many entries it holds. It answers `store: "seq"`, and 502 when Seq cannot be reached.
 
@@ -103,9 +103,9 @@ and `logs:read`) reads the history from Seq, and `server logs` (web CLI plugin
 [`@qodalis/cli-server-logs`](https://www.npmjs.com/package/@qodalis/cli-server-logs)) follows the live log
 (`/ws/v1/qcli/logs`, `logs:read`).
 
-## Install from the dashboard or in code
+## Install from the Console or in code
 
-The package declares an entry point (`SeqLogsPluginEntry`, plugin id `logs-seq`), so it can be installed from the dashboard's
+The package declares an entry point (`SeqLogsPluginEntry`, plugin id `logs-seq`), so it can be installed from the Console's
 marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
@@ -114,4 +114,4 @@ cli.AddPlugin<SeqLogsPluginEntry>(new { serverUrl = "http://seq:5341" });
 
 Its settings (config provider `logs-seq` unless noted; code options are their defaults, saved settings override them):
 `serverUrl` (required), `apiKey` (secret), `serviceName`, `minimumLevel`, `readHistory`; read at start. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-dashboard).
+[Server plugins](../../README.md#server-plugins-from-code-or-the-console).

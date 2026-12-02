@@ -9,9 +9,9 @@ the stores ship their SQLite provider, not a PostgreSQL driver. Install this plu
 folder's assemblies with the other plugins, each of which loads the driver in its own context (bound to its own copy of
 EF Core), and registers the `postgres` dialect with one connection they all can use.
 
-## Install from the dashboard
+## Install from the Console
 
-Install **database-postgres** from the dashboard's marketplace (Plugins > Server), set its connection, then restart:
+Install **database-postgres** from the Console's marketplace (Plugins > Server), set its connection, then restart:
 
 | Setting | Type | Default | |
 |---|---|---|---|
@@ -50,7 +50,7 @@ builder.Services.AddControllers().AddCli(cli =>
 
 The entry (plugin id `database-postgres`, order Driver (1), before every other plugin) is `CliDatabaseDriverPluginEntry` of
 `Qodalis.Cli`: the drivers it registers are on `CliBuilder.DatabaseDrivers`. See
-[Server plugins](../../README.md#server-plugins-from-code-or-the-dashboard).
+[Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## Dependencies
 

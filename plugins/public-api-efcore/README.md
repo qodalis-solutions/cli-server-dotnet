@@ -40,7 +40,7 @@ The store's options (`AddEfCorePublicApiUsageStore(..., o => ...)`) set the name
 A host that maps the table in its own model (`modelBuilder.ApplyPublicApiUsageModel()`) gets the new name there too: its next
 `dotnet ef migrations add` generates the `RenameTable`, or it keeps the old name with `ApplyPublicApiUsageModel("qcli_api_usage")` and `LegacyTableNames = true`.
 
-With the [databases plugin](../databases-efcore), the schema is a source of a database, so the dashboard shows it and startup applies it.
+With the [databases plugin](../databases-efcore), the schema is a source of a database, so the Console shows it and startup applies it.
 
 ```csharp
 cli.AddDatabases(d => d.AddPublicApiUsageSchema("cli", db => db.ApplyMigrationsOnStartup()));
@@ -84,9 +84,9 @@ None of its own: it stores the usage counters of the [public-api plugin](../publ
 shown by that plugin's `api usage`. Its migrations show in `databases runs` when the
 [databases plugin](../databases/README.md#terminal-commands) runs them (`AddPublicApiUsageSchema`).
 
-## Install from the dashboard or in code
+## Install from the Console or in code
 
-The package declares an entry point (`PublicApiEfCorePluginEntry`, plugin id `public-api-efcore`), so it can be installed from the dashboard's
+The package declares an entry point (`PublicApiEfCorePluginEntry`, plugin id `public-api-efcore`), so it can be installed from the Console's
 marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
@@ -95,7 +95,7 @@ cli.AddPlugin<PublicApiEfCorePluginEntry>(new { connectionString = "public-api.d
 
 Its settings (config provider `public-api-efcore` unless noted; code options are their defaults, saved settings override them):
 `dialect`, `connectionString` (secret; empty: the connection of the dialect's driver plugin, database-postgres or database-mssql, which also brings the postgres and mssql providers when installed from the marketplace), `tablePrefix`. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-dashboard).
+[Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## License
 

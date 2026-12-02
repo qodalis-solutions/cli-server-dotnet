@@ -1,6 +1,6 @@
 # Qodalis.Cli.Plugin.Users.EfCore
 
-Entity Framework Core store for the [users plugin](../users/README.md)'s API tokens. Keeps the tokens (`token create`, the dashboard's Tokens page, and the tokens of terminals linked with `server add`) in a database, so they survive restarts and are shared by every instance of the server. Only each token's SHA-256 is stored.
+Entity Framework Core store for the [users plugin](../users/README.md)'s API tokens. Keeps the tokens (`token create`, the Console's Tokens page, and the tokens of terminals linked with `server add`) in a database, so they survive restarts and are shared by every instance of the server. Only each token's SHA-256 is stored.
 
 ## Install
 
@@ -47,7 +47,7 @@ The store's options (`AddEfCoreApiTokenStore(..., o => ...)`) set the names: `Ta
 A host that maps the table in its own model (`modelBuilder.ApplyApiTokenStorageModel()`) gets the new name there too: its next
 `dotnet ef migrations add` generates the `RenameTable`, or it keeps the old name with `ApplyApiTokenStorageModel("api_tokens")` and `LegacyTableNames = true`.
 
-With the [databases plugin](../databases-efcore), the schema is a source of a database, so the dashboard shows it and startup applies it.
+With the [databases plugin](../databases-efcore), the schema is a source of a database, so the Console shows it and startup applies it.
 
 ```csharp
 cli.AddDatabases(d => d.AddApiTokenStoreSchema("cli", db => db.ApplyMigrationsOnStartup()));
@@ -104,9 +104,9 @@ None of its own: it stores the API tokens of the [users plugin](../users/README.
 plugin's `token` commands. Its migrations show in `databases runs` when the
 [databases plugin](../databases/README.md#terminal-commands) runs them (`AddApiTokenStoreSchema`).
 
-## Install from the dashboard or in code
+## Install from the Console or in code
 
-The package declares an entry point (`UsersEfCorePluginEntry`, plugin id `users-efcore`), so it can be installed from the dashboard's
+The package declares an entry point (`UsersEfCorePluginEntry`, plugin id `users-efcore`), so it can be installed from the Console's
 marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
@@ -115,7 +115,7 @@ cli.AddPlugin<UsersEfCorePluginEntry>(new { connectionString = "users.db" });
 
 Its settings (config provider `users-efcore` unless noted; code options are their defaults, saved settings override them):
 `dialect`, `connectionString` (secret; empty: the connection of the dialect's driver plugin, database-postgres or database-mssql, which also brings the postgres and mssql providers when installed from the marketplace), `tablePrefix`; loads at order 5, before the users plugin. It requires the users plugin (`Requires` `users` = `before:*`, [plugin dependencies](../../README.md#plugin-dependencies)): without it, it is `needs-dependencies`, and the marketplace installs users with it. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-dashboard).
+[Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## License
 

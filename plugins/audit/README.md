@@ -1,7 +1,7 @@
 # Qodalis.Cli.Plugin.Audit
 
 The audit log of the Qodalis CLI Server: who did what, to whom or what, and when. It keeps the entries
-(`IAuditStore`), serves them at `/api/v1/qcli/audit` and is the admin dashboard's **Audit** page and the CLI's `audit`
+(`IAuditStore`), serves them at `/api/v1/qcli/audit` and is the Qodalis Console's **Audit** page and the CLI's `audit`
 command. The [users plugin](../users/README.md) adds it and records sign-ins, failed sign-ins, user, group, token and
 shell events; an application records its own changes in the same log.
 
@@ -68,9 +68,9 @@ the rest). Keep the log in a database with [Qodalis.Cli.Plugin.Audit.EfCore](../
 (`cli.AddEfCoreAuditStore(...)`), or implement `IAuditStore` and register it with `cli.SetAuditStore<T>()`.
 `IAuditStore.PruneAsync(before)` deletes old entries; run it on a schedule for a store that keeps everything.
 
-## Dashboard page
+## Console page
 
-The admin dashboard's Audit page (`@qodalis/cli-dashboard-module-audit`, `audit:read`) comes with this package, with the command palette's audit search. It is embedded in the package at build (from the sibling cli-server-dashboard repo, else the npm package) and served at `/qcli/modules/audit` outside the API; `cli.ConfigureDashboardModule("audit", files)` serves another build, `null` leaves it out (see the root README's [Dashboard modules](../../README.md#dashboard-modules)).
+The Qodalis Console's Audit page (`@qodalis/console-module-audit`, `audit:read`) comes with this package, with the command palette's audit search. It is embedded in the package at build (from the sibling qodalis-console (or cli-server-dashboard) repo, else the npm package) and served at `/qcli/modules/audit` outside the API; `cli.ConfigureConsoleModule("audit", files)` serves another build, `null` leaves it out (see the root README's [Console modules](../../README.md#console-modules)).
 
 ## Terminal commands
 
@@ -83,9 +83,9 @@ reads the log through `GET/DELETE /api/v1/qcli/audit`.
 | `last [user]` | `audit:read` | Sign-in history (logins, logouts, failures) |
 | `audit clear` | `audit:clear` | Clears the audit log (asks first) |
 
-## Install from the dashboard or in code
+## Install from the Console or in code
 
-The package declares an entry point (`AuditPluginEntry`, plugin id `audit`), so it can be installed from the dashboard's
+The package declares an entry point (`AuditPluginEntry`, plugin id `audit`), so it can be installed from the Console's
 marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
@@ -94,7 +94,7 @@ cli.AddPlugin<AuditPluginEntry>(new { maxEntries = 5000 });
 
 Its settings (config provider `audit` unless noted; code options are their defaults, saved settings override them):
 `maxEntries` (the in-memory log's size); a store the host set is kept. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-dashboard).
+[Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## License
 

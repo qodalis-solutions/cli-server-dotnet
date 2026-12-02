@@ -2,7 +2,7 @@
 
 The Qodalis CLI server's relational databases (PostgreSQL, MySQL/MariaDB, SQL Server, SQLite): their size,
 connections, load and largest tables, and their migrations, which are versioned schema changes applied under a lock,
-recorded with who ran them, when and how long they took, and shown, run and rolled back from the admin dashboard, the
+recorded with who ran them, when and how long they took, and shown, run and rolled back from the Qodalis Console, the
 web terminal (`databases`), MCP and the API. The same plugin exists on the Node and Python servers, with the same API,
 tables and commands.
 
@@ -42,7 +42,7 @@ in the same plugin, in place of `Database.MigrateAsync()`.
 | cache hit ratio | blocks hit / read | buffer pool | buffer cache | |
 | largest tables | 10 by size, live rows | 10 by size, estimated rows | 10 by reserved size, rows | 10 by size (dbstat) else rows |
 
-Counters run since the server started; the dashboard samples them while the page is open and charts their rates.
+Counters run since the server started; the Console samples them while the page is open and charts their rates.
 Each group is read on its own: one the database user may not read (e.g. SQL Server without `VIEW SERVER STATE`) is
 left out and listed in `unavailable` with the error. The list (`GET /api/v1/qcli/databases`) carries each database's
 size as `sizeBytes`.
@@ -115,15 +115,15 @@ Started             Dir  Status    Count Trigger
 2026-11-25 10:00:00 up   succeeded     2 startup
 ```
 
-## Dashboard page
+## Console page
 
-The admin dashboard shows a Databases page (group Data, `databases:read`): the databases with their size, and for each
+The admin console shows a Databases page (group Data, `databases:read`): the databases with their size, and for each
 one its stats (size, connections, load over time, largest tables), its migrations by status and the runs, and, with
 `databases:migrate`, Apply pending / Migrate to here / Roll back to here with the SQL each run executes. It is
-`@qodalis/cli-dashboard-module-databases`, embedded in the package at build (from the sibling `cli-server-dashboard`
-repo, else the npm package), served at `/qcli/databases` and registered as a dashboard extension by `AddDatabases`,
-with its cards on the dashboard's Overview (`Widgets = ["overview"]`); nothing else to call.
-`cli.ConfigureDashboardModule("databases", files)` serves another build, `null` leaves the page out.
+`@qodalis/console-module-databases`, embedded in the package at build (from the sibling `cli-server-dashboard`
+repo, else the npm package), served at `/qcli/databases` and registered as a Console extension by `AddDatabases`,
+with its cards on the Console's Overview (`Widgets = ["overview"]`); nothing else to call.
+`cli.ConfigureConsoleModule("databases", files)` serves another build, `null` leaves the page out.
 
 ## Helpers for store authors
 
@@ -138,9 +138,9 @@ names, keeping the data) work on every dialect. `CliMigrationRunner` runs a stor
 `QCLI_TEST_POSTGRES_CS`, `QCLI_TEST_MYSQL_CS` and `QCLI_TEST_MSSQL_CS` hold ADO.NET connection strings to databases
 the tests may write to.
 
-## Install from the dashboard or in code
+## Install from the Console or in code
 
-The package declares an entry point (`DatabasesPluginEntry`, plugin id `databases`), so it can be installed from the dashboard's
+The package declares an entry point (`DatabasesPluginEntry`, plugin id `databases`), so it can be installed from the Console's
 marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
@@ -149,4 +149,4 @@ cli.AddPlugin<DatabasesPluginEntry>(new { dialect = "sqlite", connectionString =
 
 Its settings (config provider `databases` unless noted; code options are their defaults, saved settings override them):
 `name`, `dialect` (postgres, mysql, mssql, sqlite), `connectionString` (secret; empty: the connection of the dialect's driver plugin), `migrationsFolder`, `applyOnStartup`; order Core (30); the driver (Npgsql, MySqlConnector, Microsoft.Data.SqlClient, Microsoft.Data.Sqlite) comes from the host, from the driver plugin installed from the marketplace (database-postgres, database-mssql) or is installed with the plugin. Without any connection it is `needs-configuration` (`settings.connectionString or the database-postgres plugin's connection`). A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-dashboard).
+[Server plugins](../../README.md#server-plugins-from-code-or-the-console).

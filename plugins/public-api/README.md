@@ -7,7 +7,7 @@ Public API plugin for the Qodalis CLI Server. It turns the host's own routes int
 - **Quotas per account**: requests per UTC day and per UTC minute, summed over every token of the account (revoked
   ones included), with `X-RateLimit-*` headers.
 - **Usage per token and day**, shown as `usage` on the users plugin's token views (`GET /api/v1/qcli/tokens`, the
-  dashboard) and through `IPublicApiUsage` for the host's own account pages.
+  Console) and through `IPublicApiUsage` for the host's own account pages.
 - **The public OpenAPI document** at `/qcli/api/openapi.json` (the host's `AddOpenApi("public")` document with the
   bearer scheme and each route's permission) and **Swagger UI** at `/qcli/api/swagger`.
 - **The portal's API section**: with the portal plugin, the API reference appears on the portal site.
@@ -301,9 +301,9 @@ both ...`), in either order.
 Tokens must be created and revoked from one service only: the users plugin checks token names and the 20-token limit
 in the process that creates the token. Every service may validate tokens over the shared stores.
 
-## Install from the dashboard or in code
+## Install from the Console or in code
 
-The package declares an entry point (`PublicApiPluginEntry`, plugin id `public-api`), so it can be installed from the dashboard's
+The package declares an entry point (`PublicApiPluginEntry`, plugin id `public-api`), so it can be installed from the Console's
 marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
@@ -312,7 +312,7 @@ cli.AddPlugin<PublicApiPluginEntry>(new { requestsPerDay = 1000 });
 
 Its settings (config provider `public-api` unless noted; code options are their defaults, saved settings override them):
 `basePath`, `title`, `serverUrl`, `requestsPerDay`, `requestsPerMinute`, `usageRetentionDays`; needs the users plugin (else `needs-configuration`); adds the `public` OpenAPI document when the host has none and serves it without `UseQodalisPublicApi()`. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-dashboard).
+[Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## License
 
