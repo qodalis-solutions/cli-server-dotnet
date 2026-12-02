@@ -13,7 +13,7 @@ namespace Qodalis.Cli.Tests;
 
 /// <summary>
 /// A server without sign-in (the admin plugin's password sign-in, no users plugin): a caller who is not signed in may
-/// not install server or dashboard plugins nor change settings (through <c>/execute</c>, MCP or the restart route), the
+/// not install server or Console plugins nor change settings (through <c>/execute</c>, MCP or the restart route), the
 /// static admin's token may, reads stay open, and <c>AllowAnonymousAdmin</c> opts back in with a startup warning.
 /// </summary>
 public sealed class AnonymousAdminTests : IAsyncDisposable
@@ -39,7 +39,7 @@ public sealed class AnonymousAdminTests : IAsyncDisposable
     [Theory]
     [InlineData("admin plugins install fixture", "plugins:install")]
     [InlineData("admin plugins remove fixture", "plugins:install")]
-    [InlineData("admin dashboard install @acme/cli-dashboard-tickets", "dashboard:install")]
+    [InlineData("admin console install @acme/cli-dashboard-tickets", "console:install")]
     [InlineData("config set logs.buffer.minLevel DEBUG", "config:write")]
     public async Task WithoutSignIn_InstallingAndChangingSettingsAreRefused(string line, string permission)
     {
@@ -55,7 +55,7 @@ public sealed class AnonymousAdminTests : IAsyncDisposable
         var h = await _servers.StartAsync();
         Assert.Equal(200, (await h.RunAnonymous("config list")).Status);
         Assert.Equal(200, (await h.RunAnonymous("admin plugins installed")).Status);
-        Assert.Equal(200, (await h.RunAnonymous("admin dashboard")).Status);
+        Assert.Equal(200, (await h.RunAnonymous("admin console")).Status);
     }
 
     [Fact]
@@ -70,7 +70,7 @@ public sealed class AnonymousAdminTests : IAsyncDisposable
         var install = await ConfigCommands.RunAsync(h.Client, registry, "admin plugins install fixture", h.Token);
         Assert.Equal(200, install.Status);
         Assert.DoesNotContain("sign-in required", install.Text);
-        // a token that is not the dashboard's is no sign-in
+        // a token that is not the Console's is no sign-in
         Assert.Equal(403, (await ConfigCommands.RunAsync(h.Client, registry, "admin plugins install fixture", "not-a-jwt")).Status);
     }
 
@@ -89,7 +89,7 @@ public sealed class AnonymousAdminTests : IAsyncDisposable
         Assert.NotEqual(403, (await h.RunAnonymous("admin plugins install fixture")).Status);
         lock (logs.Lines)
             Assert.Contains(logs.Lines, l => l.StartsWith("Warning: WARNING: AllowAnonymousAdmin is on") &&
-                                             l.Contains("plugins:install, dashboard:install, config:write"));
+                                             l.Contains("plugins:install, console:install, dashboard:install, config:write"));
     }
 
     [Fact]
@@ -124,7 +124,7 @@ public sealed class AnonymousAdminTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task Restart_IsBehindTheDashboardSignIn_AndTheStaticAdminMayRestart()
+    public async Task Restart_IsBehindTheConsoleSignIn_AndTheStaticAdminMayRestart()
     {
         var runtime = new FakeRestartRuntime();
         var h = await _servers.StartAsync(configure: cli => cli.ConfigureRestart(o =>

@@ -514,7 +514,7 @@ public class PluginEntriesTests : IAsyncLifetime
     [Fact]
     public async Task TheFilesystemApiTurnedOff_AnswersAMissingRoute()
     {
-        // 404 without "error": the dashboard's Files page then says the filesystem plugin is not installed
+        // 404 without "error": the Console's Files page then says the filesystem plugin is not installed
         var (host, _) = await StartAsync(_ => { });
         var res = await host.GetTestClient().GetAsync("/api/qcli/fs/ls?path=/");
         Assert.Equal(System.Net.HttpStatusCode.NotFound, res.StatusCode);

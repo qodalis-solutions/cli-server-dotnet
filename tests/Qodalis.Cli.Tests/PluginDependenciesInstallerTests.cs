@@ -111,12 +111,12 @@ public class PluginDependenciesInstallerTests : IAsyncLifetime
                     o.Username = "admin";
                     o.Password = "pass";
                     o.JwtSecret = "server-marketplace-test-secret-long-enough-for-hmac";
-                    o.Marketplace = new DashboardMarketplaceOptions
+                    o.Marketplace = new ConsoleMarketplaceOptions
                     {
                         Enabled = true,
                         Url = FakeServerMarketplaceNet.Market,
                         NuGetFeed = FakeServerMarketplaceNet.Feed,
-                        Dir = Path.Combine(dataDir, "dashboard-plugins"),
+                        Dir = Path.Combine(dataDir, "console-plugins"),
                         HttpHandler = _net,
                         Install = "verified",
                     };
@@ -468,9 +468,9 @@ public class PluginDependenciesInstallerTests : IAsyncLifetime
         Shop();
         var h = await StartAsync();
         Assert.Equal(string.Join('\n', "Installed store: Acme.Store@1.0.0.", "With the plugins it requires: contacts 1.3.0, media 1.0.0.",
-            "Restart the server to apply it: admin restart (or the dashboard)."), await h.Run("admin plugins install store@1.0.0"));
+            "Restart the server to apply it: admin restart (or the Console)."), await h.Run("admin plugins install store@1.0.0"));
         Assert.Equal(string.Join('\n', "Installed site: Acme.Site@1.0.0.", "Not installed with it (--no-deps): store.",
-            "Restart the server to apply it: admin restart (or the dashboard)."), await h.Run("admin plugins install site --no-deps"));
+            "Restart the server to apply it: admin restart (or the Console)."), await h.Run("admin plugins install site --no-deps"));
         Assert.Equal("Error: dependency conflict: orphan needs nowhere *: the marketplace has no such plugin\nInstall it alone with --no-deps (it then waits for its dependencies).",
             await h.Run("admin plugins install orphan"));
         Assert.Equal("Error: has dependents: store require contacts (force to remove it anyway)", await h.Run("admin plugins remove contacts"));

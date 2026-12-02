@@ -11,7 +11,7 @@ public class PermissionCatalogTests
     private static readonly string[] CoreNames =
     [
         "commands:execute", "shell:execute", "http:request", "files:read", "files:write", "data:query", "jobs:read",
-        "jobs:manage", "logs:read", "admin:access", "dashboard:install", "server:restart",
+        "jobs:manage", "logs:read", "admin:access", "console:install", "server:restart",
         "updates:read", "notifications:manage", "plugins:install", "config:read", "config:write", "audit:read", "audit:clear",
     ];
 

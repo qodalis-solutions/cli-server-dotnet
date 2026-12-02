@@ -10,20 +10,20 @@ using Host = Qodalis.Cli.Tests.MarketplaceTestHost;
 namespace Qodalis.Cli.Tests;
 
 /// <summary>
-/// Settings of dashboard plugins from the marketplace (admin plugin): the <c>dashboard-plugins</c> config provider with a
+/// Settings of Console plugins from the marketplace (admin plugin): the <c>console-plugins</c> config provider with a
 /// section per installed plugin with settings (entries and defaults from the version's <c>config.entries</c>),
 /// install-time values checked before anything is downloaded, values kept or dropped on update, deleted on remove,
 /// restored after a restart from installed.json (offline), invalid or secret settings from the marketplace refused, GET
 /// /installed/{name}/config, <c>config set</c> through the existing command, <c>config:changed</c>, the store
-/// resolution, permissions, and <c>admin dashboard install|update --config</c> and <c>admin dashboard info</c>. No network.
+/// resolution, permissions, and <c>admin console install|update --config</c> and <c>admin console info</c>. No network.
 /// </summary>
-public sealed class DashboardPluginConfigTests : IAsyncLifetime
+public sealed class ConsolePluginConfigTests : IAsyncLifetime
 {
     private const string Market = FakeMarketplaceNet.Market;
     private const string V1 = "/api/v1/qcli";
     private const string Base = MarketplaceTestHost.Base;
     private const string ConfigApi = V1 + "/config";
-    private const string Section = ConfigApi + "/dashboard-plugins/tickets";
+    private const string Section = ConfigApi + "/console-plugins/tickets";
     private const string Tickets = "@acme/cli-dashboard-tickets";
 
     /// <summary>The settings of the tickets page, version 1.</summary>
@@ -69,7 +69,7 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
     private static async Task<string> Values(Host h, string name = Tickets) =>
         (await Json(await h.Get($"{Base}/installed/{name}/config"))).ToJsonString();
 
-    private static async Task<JsonNode> ProviderOf(Host h) => await Json(await h.Get($"{ConfigApi}/dashboard-plugins"));
+    private static async Task<JsonNode> ProviderOf(Host h) => await Json(await h.Get($"{ConfigApi}/console-plugins"));
 
     private static async Task<JsonArray> Sections(Host h) => (await ProviderOf(h))["sections"]!.AsArray();
 
@@ -87,7 +87,7 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
     [Fact]
     public void ParsesAConfig_KnownFieldsKept_DefaultsFilledWithNull_NoEntriesIsNoSettings()
     {
-        var config = DashboardPluginConfigs.Parse(JsonNode.Parse("""
+        var config = ConsolePluginConfigs.Parse(JsonNode.Parse("""
             {"entries":[
               {"key":"a","type":"string","extra":1},
               {"key":"b.c-d_e","label":"B","description":"The b","type":"duration","default":"30s","validation":{"min":1000,"unknown":true}},
@@ -105,9 +105,9 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
               {"key":"f","type":"boolean","default":false}
             ]}
             """), System.Text.Json.JsonSerializer.Serialize(config));
-        Assert.Null(DashboardPluginConfigs.Parse(null));
-        Assert.Null(DashboardPluginConfigs.Parse(JsonNode.Parse("""{"entries":[]}""")));
-        Assert.Null(DashboardPluginConfigs.Parse(new JsonObject()));
+        Assert.Null(ConsolePluginConfigs.Parse(null));
+        Assert.Null(ConsolePluginConfigs.Parse(JsonNode.Parse("""{"entries":[]}""")));
+        Assert.Null(ConsolePluginConfigs.Parse(new JsonObject()));
     }
 
     [Fact]
@@ -116,12 +116,12 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         static string Entry(string extra) => $$$"""{"entries":[{"key":"k","type":"string"{{{extra}}}}]}""";
         var many = new JsonObject
         {
-            ["entries"] = new JsonArray(Enumerable.Range(0, DashboardPluginConfigs.MaxEntries + 1)
+            ["entries"] = new JsonArray(Enumerable.Range(0, ConsolePluginConfigs.MaxEntries + 1)
                 .Select(i => (JsonNode?)new JsonObject { ["key"] = $"k{i}", ["type"] = "string" }).ToArray()),
         };
         var cases = new (JsonNode Config, string Reason)[]
         {
-            (JsonNode.Parse("""{"entries":[{"key":"k","type":"secret"}]}""")!, "k: secret settings are not allowed (a dashboard plugin runs in the browser)"),
+            (JsonNode.Parse("""{"entries":[{"key":"k","type":"secret"}]}""")!, "k: secret settings are not allowed (a Console plugin runs in the browser)"),
             (JsonValue.Create("text"), "config must be an object"),
             (new JsonArray(), "config must be an object"),
             (JsonNode.Parse("""{"entries":"x"}""")!, "config.entries must be a list"),
@@ -150,24 +150,24 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         // JSON the parser cannot read
         cases = [.. cases, (JsonNode.Parse("""{"entries":[{"key":"k","type":"string","type":"number"}]}""")!, "config must be JSON")];
         foreach (var (config, reason) in cases)
-            Assert.Equal(reason, Assert.Throws<DashboardPluginConfigException>(() => DashboardPluginConfigs.Parse(config)).Message);
+            Assert.Equal(reason, Assert.Throws<ConsolePluginConfigException>(() => ConsolePluginConfigs.Parse(config)).Message);
     }
 
     [Fact]
     public void ChecksValuesAgainstTheSettings_UnknownKeysTypesAndRules_NullKeepsTheDefault()
     {
-        var config = DashboardPluginConfigs.Parse(SettingsV1);
+        var config = ConsolePluginConfigs.Parse(SettingsV1);
         static Dictionary<string, JsonNode?> Of(string json) => JsonNode.Parse(json)!.AsObject().ToDictionary(p => p.Key, p => p.Value?.DeepClone());
-        Assert.Empty(DashboardPluginConfigs.ValidateValues(config, Of("""{"refreshSeconds":60,"columns":["a"],"mode":"full"}""")));
-        Assert.Empty(DashboardPluginConfigs.ValidateValues(config, Of("""{"refreshSeconds":null}""")));
+        Assert.Empty(ConsolePluginConfigs.ValidateValues(config, Of("""{"refreshSeconds":60,"columns":["a"],"mode":"full"}""")));
+        Assert.Empty(ConsolePluginConfigs.ValidateValues(config, Of("""{"refreshSeconds":null}""")));
         Assert.Equal(new Dictionary<string, string>
         {
             ["refreshSeconds"] = "must be at least 5",
             ["columns"] = "must be a list of strings",
             ["mode"] = "must be one of: compact, full",
             ["nope"] = "unknown setting",
-        }, DashboardPluginConfigs.ValidateValues(config, Of("""{"refreshSeconds":1,"columns":"a","mode":"huge","nope":1}""")));
-        Assert.Equal(new Dictionary<string, string> { ["a"] = "unknown setting" }, DashboardPluginConfigs.ValidateValues(null, Of("""{"a":1}""")));
+        }, ConsolePluginConfigs.ValidateValues(config, Of("""{"refreshSeconds":1,"columns":"a","mode":"huge","nope":1}""")));
+        Assert.Equal(new Dictionary<string, string> { ["a"] = "unknown setting" }, ConsolePluginConfigs.ValidateValues(null, Of("""{"a":1}""")));
     }
 
     // ---------------------------------------------------------------- install
@@ -185,7 +185,7 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         Assert.Null(body["warnings"]);
 
         var provider = await ProviderOf(h);
-        Assert.Equal(("dashboard-plugins", "Dashboard plugins", true, "store", "memory"),
+        Assert.Equal(("console-plugins", "Console plugins", true, "store", "memory"),
             (provider["id"]!.GetValue<string>(), provider["title"]!.GetValue<string>(), provider["writable"]!.GetValue<bool>(),
                 provider["storage"]!["kind"]!.GetValue<string>(), provider["store"]!["kind"]!.GetValue<string>()));
         Assert.Equal(J($$$"""
@@ -202,9 +202,9 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
             }]
             """), provider["sections"]!.ToJsonString());
         // the entries are kept with the plugin, for restarts
-        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(DashboardPluginConfigs.Parse(SettingsV1)),
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(ConsolePluginConfigs.Parse(SettingsV1)),
             InstalledJson(h)["plugins"]![0]!["config"]!.ToJsonString());
-        // the values the dashboard passes to the page
+        // the values the Console passes to the page
         var values = await h.Get($"{Base}/installed/{Tickets}/config");
         Assert.Equal(200, (int)values.StatusCode);
         Assert.Equal("no-store", values.Headers.CacheControl?.ToString());
@@ -264,9 +264,9 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         var e = Assert.Single(events);
         Assert.Equal("config:changed", e.Type);
         Assert.Equal("config:read", e.Audience?.Permission);
-        Assert.Equal(Data("""{"provider":"dashboard-plugins","section":"tickets","keys":["refreshSeconds","mode"],"version":"1","requiresRestart":false,"store":"memory","user":"admin"}"""),
+        Assert.Equal(Data("""{"provider":"console-plugins","section":"tickets","keys":["refreshSeconds","mode"],"version":"1","requiresRestart":false,"store":"memory","user":"admin"}"""),
             ConfigEventData(h)[0]);
-        var audit = h.Audit.Entries.Single(a => a.Event == "dashboard.plugin.install");
+        var audit = h.Audit.Entries.Single(a => a.Event == "console.plugin.install");
         Assert.Equal(J($$$"""{"name":"{{{Tickets}}}","version":"1.0.0","id":"tickets","config":["refreshSeconds","mode"]}"""),
             System.Text.Json.JsonSerializer.Serialize(audit.Properties));
     }
@@ -316,7 +316,7 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         Assert.Equal(201, (int)secret.StatusCode);
         var body = await Json(secret);
         Assert.False(body["hasConfig"]!.GetValue<bool>());
-        Assert.Equal(J("""["the settings of @acme/cli-dashboard-secret@1.0.0 are invalid and were ignored: token: secret settings are not allowed (a dashboard plugin runs in the browser)"]"""),
+        Assert.Equal(J("""["the settings of @acme/cli-dashboard-secret@1.0.0 are invalid and were ignored: token: secret settings are not allowed (a Console plugin runs in the browser)"]"""),
             body["warnings"]!.ToJsonString());
         Assert.Equal(J("""["the settings of @acme/cli-dashboard-broken@2.0.0 are invalid and were ignored: n: the default must be at least 5"]"""),
             (await Json(await Install(h, new { name = "@acme/cli-dashboard-broken" })))["warnings"]!.ToJsonString());
@@ -362,12 +362,12 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         Assert.Equal($"{Tickets}@2.0.0", section["description"]!.GetValue<string>());
         Assert.Equal(["refreshSeconds:default", "columns:runtime", "theme:default"],
             section["entries"]!.AsArray().Select(e => $"{e!["key"]}:{e["source"]}"));
-        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(DashboardPluginConfigs.Parse(SettingsV2)),
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(ConsolePluginConfigs.Parse(SettingsV2)),
             InstalledJson(h)["plugins"]![0]!["config"]!.ToJsonString());
-        Assert.Equal([Data("""{"provider":"dashboard-plugins","section":"tickets","keys":["refreshSeconds","mode"],"version":"2","requiresRestart":false,"store":"memory","user":"admin"}""")],
+        Assert.Equal([Data("""{"provider":"console-plugins","section":"tickets","keys":["refreshSeconds","mode"],"version":"2","requiresRestart":false,"store":"memory","user":"admin"}""")],
             ConfigEventData(h));
         Assert.Equal(J($$$"""{"name":"{{{Tickets}}}","version":"2.0.0","id":"tickets","previousVersion":"1.0.0","configDropped":["refreshSeconds","mode"]}"""),
-            System.Text.Json.JsonSerializer.Serialize(h.Audit.Entries.Single(a => a.Event == "dashboard.plugin.update").Properties));
+            System.Text.Json.JsonSerializer.Serialize(h.Audit.Entries.Single(a => a.Event == "console.plugin.update").Properties));
         // the extensions event carries the plugin only
         var changed = h.Events.Last();
         Assert.Equal("update", changed.Data["action"]);
@@ -411,7 +411,7 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         var body = await Json(ok);
         Assert.Equal(("2.0.0", """["mode"]"""), (body["version"]!.GetValue<string>(), body["configDropped"]!.ToJsonString()));
         Assert.Equal(J("""{"refreshSeconds":20,"columns":["name"],"theme":"dark"}"""), JsonNode.Parse(await Values(h))!["values"]!.ToJsonString());
-        var audit = h.Audit.Entries.Single(a => a.Event == "dashboard.plugin.update").Properties!;
+        var audit = h.Audit.Entries.Single(a => a.Event == "console.plugin.update").Properties!;
         Assert.Equal(("""["theme","refreshSeconds"]""", """["mode"]"""),
             (System.Text.Json.JsonSerializer.Serialize(audit["config"]), System.Text.Json.JsonSerializer.Serialize(audit["configDropped"])));
     }
@@ -456,18 +456,18 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         var net = new FakeMarketplaceNet();
         PublishTickets(net);
         var store = new InMemoryConfigStore();
-        var h = await StartAsync(net, configure: cli => cli.SetConfigStore(store, "dashboard-plugins"));
+        var h = await StartAsync(net, configure: cli => cli.SetConfigStore(store, "console-plugins"));
         Assert.Equal(201, (int)(await Install(h, JsonNode.Parse($$$"""{"name":"{{{Tickets}}}","config":{"refreshSeconds":60,"mode":"full"}}""")!)).StatusCode);
-        Assert.Equal(J("""{"refreshSeconds":60,"mode":"full"}"""), (await store.ReadAsync("dashboard-plugins", "tickets")).ValuesToJson().ToJsonString());
+        Assert.Equal(J("""{"refreshSeconds":60,"mode":"full"}"""), (await store.ReadAsync("console-plugins", "tickets")).ValuesToJson().ToJsonString());
         lock (h.ConfigEvents) h.ConfigEvents.Clear();
 
         Assert.Equal(200, (int)(await h.Delete(Tickets)).StatusCode);
-        var stored = await store.ReadAsync("dashboard-plugins", "tickets");
+        var stored = await store.ReadAsync("console-plugins", "tickets");
         Assert.Equal(("{}", 2L), (stored.ValuesToJson().ToJsonString(), stored.Version));
         Assert.Empty(await Sections(h));
         Assert.Equal(404, (int)(await h.Get($"{Base}/installed/{Tickets}/config")).StatusCode);
         Assert.Equal(404, (int)(await h.Send(HttpMethod.Patch, Section, new { changes = new { mode = "full" } })).StatusCode);
-        Assert.Equal([Data("""{"provider":"dashboard-plugins","section":"tickets","keys":["refreshSeconds","mode"],"version":"2","requiresRestart":false,"store":"memory","user":"admin"}""")],
+        Assert.Equal([Data("""{"provider":"console-plugins","section":"tickets","keys":["refreshSeconds","mode"],"version":"2","requiresRestart":false,"store":"memory","user":"admin"}""")],
             ConfigEventData(h));
 
         Assert.Equal(201, (int)(await Install(h, new { name = Tickets })).StatusCode);
@@ -480,10 +480,10 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         var net = new FakeMarketplaceNet();
         PublishTickets(net);
         var store = new InMemoryConfigStore();
-        await store.WriteAsync("dashboard-plugins", "tickets", new Dictionary<string, JsonNode?> { ["mode"] = "full", ["stale"] = 1 });
-        var h = await StartAsync(net, configure: cli => cli.SetConfigStore(store, "dashboard-plugins"));
+        await store.WriteAsync("console-plugins", "tickets", new Dictionary<string, JsonNode?> { ["mode"] = "full", ["stale"] = 1 });
+        var h = await StartAsync(net, configure: cli => cli.SetConfigStore(store, "console-plugins"));
         Assert.Equal(201, (int)(await Install(h, JsonNode.Parse($$$"""{"name":"{{{Tickets}}}","config":{"refreshSeconds":10}}""")!)).StatusCode);
-        Assert.Equal(J("""{"refreshSeconds":10}"""), (await store.ReadAsync("dashboard-plugins", "tickets")).ValuesToJson().ToJsonString());
+        Assert.Equal(J("""{"refreshSeconds":10}"""), (await store.ReadAsync("console-plugins", "tickets")).ValuesToJson().ToJsonString());
     }
 
     // ---------------------------------------------------------------- restart and stores
@@ -495,14 +495,14 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         PublishTickets(net);
         var dir = _servers.TempDir();
         var file = Path.Combine(dir, "qcli-config.json");
-        var h1 = await StartAsync(net, dir, cli => cli.SetConfigStore(new JsonFileConfigStore(file), "dashboard-plugins"));
+        var h1 = await StartAsync(net, dir, cli => cli.SetConfigStore(new JsonFileConfigStore(file), "console-plugins"));
         Assert.Equal(201, (int)(await Install(h1, JsonNode.Parse($$$"""{"name":"{{{Tickets}}}","config":{"refreshSeconds":120}}""")!)).StatusCode);
         var saved = JsonNode.Parse(File.ReadAllText(file))!;
-        Assert.Equal(("""{"refreshSeconds":120}""", 1), (saved["dashboard-plugins"]!["tickets"]!["values"]!.ToJsonString(),
-            saved["dashboard-plugins"]!["tickets"]!["version"]!.GetValue<int>()));
+        Assert.Equal(("""{"refreshSeconds":120}""", 1), (saved["console-plugins"]!["tickets"]!["values"]!.ToJsonString(),
+            saved["console-plugins"]!["tickets"]!["version"]!.GetValue<int>()));
 
         var offline = new FakeMarketplaceNet { MarketplaceDown = true };
-        var h2 = await StartAsync(offline, dir, cli => cli.SetConfigStore(new JsonFileConfigStore(file), "dashboard-plugins"));
+        var h2 = await StartAsync(offline, dir, cli => cli.SetConfigStore(new JsonFileConfigStore(file), "console-plugins"));
         var provider = await ProviderOf(h2);
         Assert.Equal(("file", true), (provider["store"]!["kind"]!.GetValue<string>(), provider["store"]!["persistent"]!.GetValue<bool>()));
         Assert.Equal(["tickets Tickets 1"],
@@ -531,7 +531,7 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TheProvidersStore_TheHostsStoreForDashboardPlugins_ElseTheDefaultStore_ElseMemory()
+    public async Task TheProvidersStore_TheHostsStoreForConsolePlugins_ElseTheDefaultStore_ElseMemory()
     {
         var net = new FakeMarketplaceNet();
         PublishTickets(net);
@@ -540,30 +540,30 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         var withOwn = await StartAsync(net, configure: cli =>
         {
             cli.SetConfigStore(fallback);
-            cli.SetConfigStore(own, "dashboard-plugins");
+            cli.SetConfigStore(own, "console-plugins");
         });
-        Assert.Same(own, withOwn.Service<CliConfigRegistry>().StoreOf("dashboard-plugins"));
+        Assert.Same(own, withOwn.Service<CliConfigRegistry>().StoreOf("console-plugins"));
         Assert.Equal(201, (int)(await Install(withOwn, JsonNode.Parse($$$"""{"name":"{{{Tickets}}}","config":{"mode":"full"}}""")!)).StatusCode);
-        Assert.Equal(J("""{"mode":"full"}"""), (await own.ReadAsync("dashboard-plugins", "tickets")).ValuesToJson().ToJsonString());
-        Assert.Equal(0, (await fallback.ReadAsync("dashboard-plugins", "tickets")).Version);
+        Assert.Equal(J("""{"mode":"full"}"""), (await own.ReadAsync("console-plugins", "tickets")).ValuesToJson().ToJsonString());
+        Assert.Equal(0, (await fallback.ReadAsync("console-plugins", "tickets")).Version);
 
         var defaultStore = new InMemoryConfigStore();
         var withDefault = await StartAsync(net, configure: cli => cli.SetConfigStore(defaultStore));
-        Assert.Same(defaultStore, withDefault.Service<CliConfigRegistry>().StoreOf("dashboard-plugins"));
+        Assert.Same(defaultStore, withDefault.Service<CliConfigRegistry>().StoreOf("console-plugins"));
         Assert.Equal(201, (int)(await Install(withDefault, JsonNode.Parse($$$"""{"name":"{{{Tickets}}}","config":{"mode":"full"}}""")!)).StatusCode);
-        Assert.Equal(J("""{"mode":"full"}"""), (await defaultStore.ReadAsync("dashboard-plugins", "tickets")).ValuesToJson().ToJsonString());
+        Assert.Equal(J("""{"mode":"full"}"""), (await defaultStore.ReadAsync("console-plugins", "tickets")).ValuesToJson().ToJsonString());
 
         var plain = await StartAsync(net);
         Assert.Equal(J("""{"kind":"memory","title":"In memory","detail":"","persistent":false}"""), (await ProviderOf(plain))["store"]!.ToJsonString());
-        Assert.Same(plain.Service<DashboardMarketplace>().Config, plain.Service<CliConfigRegistry>().Find("dashboard-plugins"));
+        Assert.Same(plain.Service<ConsoleMarketplace>().Config, plain.Service<CliConfigRegistry>().Find("console-plugins"));
     }
 
     [Fact]
     public async Task TheMarketplaceTurnedOff_RegistersNoProvider()
     {
         var h = await _servers.StartAsync(enabled: false);
-        Assert.False(h.Service<CliConfigRegistry>().Has("dashboard-plugins"));
-        Assert.Equal(404, (int)(await h.Get($"{ConfigApi}/dashboard-plugins")).StatusCode);
+        Assert.False(h.Service<CliConfigRegistry>().Has("console-plugins"));
+        Assert.Equal(404, (int)(await h.Get($"{ConfigApi}/console-plugins")).StatusCode);
     }
 
     // ---------------------------------------------------------------- through the config providers
@@ -577,36 +577,36 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         Assert.Equal(201, (int)(await Install(h, new { name = Tickets })).StatusCode);
         lock (h.ConfigEvents) h.ConfigEvents.Clear();
 
-        Assert.Equal("Error: validation failed\n  refreshSeconds: must be at least 5", await h.Run("config set dashboard-plugins.tickets.refreshSeconds 2"));
-        Assert.StartsWith("Error: ", await h.Run("config set dashboard-plugins.tickets.refreshSeconds soon"));
-        Assert.Equal("Error: validation failed\n  mode: must be one of: compact, full", await h.Run("config set dashboard-plugins.tickets.mode huge"));
-        Assert.Equal("Error: validation failed\n  nope: unknown setting", await h.Run("config set dashboard-plugins.tickets.nope 1"));
-        Assert.StartsWith("Error: unknown config section: dashboard-plugins.other", await h.Run("config set dashboard-plugins.other.mode full"));
+        Assert.Equal("Error: validation failed\n  refreshSeconds: must be at least 5", await h.Run("config set console-plugins.tickets.refreshSeconds 2"));
+        Assert.StartsWith("Error: ", await h.Run("config set console-plugins.tickets.refreshSeconds soon"));
+        Assert.Equal("Error: validation failed\n  mode: must be one of: compact, full", await h.Run("config set console-plugins.tickets.mode huge"));
+        Assert.Equal("Error: validation failed\n  nope: unknown setting", await h.Run("config set console-plugins.tickets.nope 1"));
+        Assert.StartsWith("Error: unknown config section: console-plugins.other", await h.Run("config set console-plugins.other.mode full"));
         Assert.Empty(h.ConfigEvents);
 
-        Assert.Equal("Updated dashboard-plugins.tickets.refreshSeconds = 60 (version 1)", await h.Run("config set dashboard-plugins.tickets.refreshSeconds 60"));
-        Assert.Equal("Updated dashboard-plugins.tickets.columns = [\"id\",\"title\"] (version 2)", await h.Run("config set dashboard-plugins.tickets.columns id,title"));
-        Assert.Equal("Error: version conflict (current version 2)", await h.Run("config set dashboard-plugins.tickets.mode full --expected-version 1"));
+        Assert.Equal("Updated console-plugins.tickets.refreshSeconds = 60 (version 1)", await h.Run("config set console-plugins.tickets.refreshSeconds 60"));
+        Assert.Equal("Updated console-plugins.tickets.columns = [\"id\",\"title\"] (version 2)", await h.Run("config set console-plugins.tickets.columns id,title"));
+        Assert.Equal("Error: version conflict (current version 2)", await h.Run("config set console-plugins.tickets.mode full --expected-version 1"));
         Assert.Equal(string.Join('\n',
-            "dashboard-plugins.tickets  Tickets  (version 2)",
+            "console-plugins.tickets  Tickets  (version 2)",
             "  refreshSeconds  60  [number, runtime]",
             "  columns         [\"id\",\"title\"]  [string[], runtime]",
-            "  mode            compact  [enum, default]"), await h.Run("config get dashboard-plugins.tickets"));
+            "  mode            compact  [enum, default]"), await h.Run("config get console-plugins.tickets"));
         Assert.Equal(
         [
-            Data("""{"provider":"dashboard-plugins","section":"tickets","keys":["refreshSeconds"],"version":"1","requiresRestart":false,"store":"memory","user":"admin"}"""),
-            Data("""{"provider":"dashboard-plugins","section":"tickets","keys":["columns"],"version":"2","requiresRestart":false,"store":"memory","user":"admin"}"""),
+            Data("""{"provider":"console-plugins","section":"tickets","keys":["refreshSeconds"],"version":"1","requiresRestart":false,"store":"memory","user":"admin"}"""),
+            Data("""{"provider":"console-plugins","section":"tickets","keys":["columns"],"version":"2","requiresRestart":false,"store":"memory","user":"admin"}"""),
         ], ConfigEventData(h));
         Assert.Equal(
         [
-            """config:dashboard-plugins.tickets [{"key":"refreshSeconds","old":30,"new":60}]""",
-            """config:dashboard-plugins.tickets [{"key":"columns","old":["name","status"],"new":["id","title"]}]""",
+            """config:console-plugins.tickets [{"key":"refreshSeconds","old":30,"new":60}]""",
+            """config:console-plugins.tickets [{"key":"columns","old":["name","status"],"new":["id","title"]}]""",
         ], h.Audit.Entries.Where(a => a.Event == "config.update")
             .Select(a => $"{a.Target} {System.Text.Json.JsonSerializer.Serialize(a.Properties!["changes"])}"));
         // the page's values follow
         Assert.Equal(J("""{"values":{"refreshSeconds":60,"columns":["id","title"],"mode":"compact"},"version":"2"}"""), await Values(h));
         // reset to the default
-        Assert.Contains("dashboard-plugins.tickets.refreshSeconds", await h.Run("config reset dashboard-plugins.tickets.refreshSeconds"));
+        Assert.Contains("console-plugins.tickets.refreshSeconds", await h.Run("config reset console-plugins.tickets.refreshSeconds"));
         Assert.Equal(30, JsonNode.Parse(await Values(h))!["values"]!["refreshSeconds"]!.GetValue<int>());
     }
 
@@ -624,7 +624,7 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         var ok = await h.Send(HttpMethod.Patch, Section, new { changes = new { mode = "full" }, version = "0" });
         Assert.Equal(200, (int)ok.StatusCode);
         var body = await Json(ok);
-        Assert.Equal(("dashboard-plugins", """["mode"]""", "1"),
+        Assert.Equal(("console-plugins", """["mode"]""", "1"),
             (body["provider"]!.GetValue<string>(), body["applied"]!.ToJsonString(), body["version"]!.GetValue<string>()));
         var stale = await h.Send(HttpMethod.Patch, Section, new { changes = new { mode = "compact" }, version = "0" });
         Assert.Equal(409, (int)stale.StatusCode);
@@ -634,14 +634,14 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
     // ---------------------------------------------------------------- permissions on a protected server
 
     [Fact]
-    public async Task OnAProtectedServer_ValuesNeedAdminAccess_ChangesConfigWrite_InstallTimeValuesDashboardInstall()
+    public async Task OnAProtectedServer_ValuesNeedAdminAccess_ChangesConfigWrite_InstallTimeValuesConsoleInstall()
     {
         var (h, net, _, tokens) = await _servers.StartProtectedAsync(new()
         {
             ["viewer"] = ["admin:access"],
             ["reader"] = ["admin:access", "config:read"],
             ["writer"] = ["admin:access", "config:read", "config:write"],
-            ["installer"] = ["admin:access", "dashboard:install"],
+            ["installer"] = ["admin:access", "console:install"],
             ["outsider"] = ["files:read"],
         });
         PublishTickets(net);
@@ -649,7 +649,7 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
             h.PostAsync($"{Base}/installed", token, $$$"""{"name":"{{{Tickets}}}","config":{"refreshSeconds":60}}""");
         async Task<JsonNode> ValuesAs(string token) => (await Json(await h.GetAsync($"{Base}/installed/{Tickets}/config", token)))["values"]!;
 
-        // install-time values: dashboard:install, not config:write
+        // install-time values: console:install, not config:write
         Assert.Equal(403, (int)(await InstallAs(tokens["writer"])).StatusCode);
         var installed = await InstallAs(tokens["installer"]);
         Assert.Equal(201, (int)installed.StatusCode);
@@ -661,8 +661,8 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         Assert.Equal(401, (int)(await h.GetAsync($"{Base}/installed/{Tickets}/config")).StatusCode);
 
         // the config API: config:read to see, config:write to change
-        Assert.Equal(403, (int)(await h.GetAsync($"{ConfigApi}/dashboard-plugins", tokens["viewer"])).StatusCode);
-        Assert.False((await Json(await h.GetAsync($"{ConfigApi}/dashboard-plugins", tokens["reader"])))["writable"]!.GetValue<bool>());
+        Assert.Equal(403, (int)(await h.GetAsync($"{ConfigApi}/console-plugins", tokens["viewer"])).StatusCode);
+        Assert.False((await Json(await h.GetAsync($"{ConfigApi}/console-plugins", tokens["reader"])))["writable"]!.GetValue<bool>());
         const string change = """{"changes":{"mode":"full"}}""";
         Assert.Equal(403, (int)(await h.SendAsync(HttpMethod.Patch, Section, tokens["reader"], change)).StatusCode);
         Assert.Equal(403, (int)(await h.SendAsync(HttpMethod.Patch, Section, tokens["installer"], change)).StatusCode);
@@ -670,33 +670,33 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         var values = await ValuesAs(tokens["viewer"]);
         Assert.Equal((60, "full"), (values["refreshSeconds"]!.GetValue<int>(), values["mode"]!.GetValue<string>()));
 
-        // updating with values: dashboard:install
+        // updating with values: console:install
         const string update = """{"config":{"mode":"compact"}}""";
         Assert.Equal(403, (int)(await h.SendAsync(HttpMethod.Put, $"{Base}/installed/{Tickets}", tokens["writer"], update)).StatusCode);
         Assert.Equal(200, (int)(await h.SendAsync(HttpMethod.Put, $"{Base}/installed/{Tickets}", tokens["installer"], update)).StatusCode);
     }
 
     [Fact]
-    public async Task OnAProtectedServer_TheCommand_InstallAndUpdateConfigNeedDashboardInstall_InfoAdminAccess()
+    public async Task OnAProtectedServer_TheCommand_InstallAndUpdateConfigNeedConsoleInstall_InfoAdminAccess()
     {
         var (h, net, _, tokens) = await _servers.StartProtectedAsync(new()
         {
             ["viewer"] = ["admin:access", "commands:execute"],
-            ["installer"] = ["admin:access", "commands:execute", "dashboard:install"],
+            ["installer"] = ["admin:access", "commands:execute", "console:install"],
         });
         PublishTickets(net);
         var registry = h.Service<ICliCommandRegistry>();
-        var dashboard = registry.FindProcessor("admin")!.Processors!.Single(p => p.Command == "dashboard");
+        var dashboard = registry.FindProcessor("admin")!.Processors!.Single(p => p.Command == "console");
         Assert.Null(dashboard.Processors!.Single(p => p.Command == "info").RequiredPermissions);
         Task<(int Status, string Text, System.Text.Json.JsonElement Body)> Run(string line, string token) =>
             ConfigCommands.RunAsync(h.Client, registry, line, token);
-        Assert.Equal(403, (await Run($"admin dashboard install {Tickets} --config '{{\"mode\":\"full\"}}'", tokens["viewer"])).Status);
-        Assert.Contains($"Installed {Tickets}@1.0.0", (await Run($"admin dashboard install {Tickets} --config '{{\"mode\":\"full\"}}'", tokens["installer"])).Text);
-        Assert.Contains("mode            full *", (await Run($"admin dashboard info {Tickets}", tokens["viewer"])).Text);
-        Assert.Equal(403, (await Run($"admin dashboard update {Tickets} --config '{{\"mode\":\"compact\"}}'", tokens["viewer"])).Status);
+        Assert.Equal(403, (await Run($"admin console install {Tickets} --config '{{\"mode\":\"full\"}}'", tokens["viewer"])).Status);
+        Assert.Contains($"Installed {Tickets}@1.0.0", (await Run($"admin console install {Tickets} --config '{{\"mode\":\"full\"}}'", tokens["installer"])).Text);
+        Assert.Contains("mode            full *", (await Run($"admin console info {Tickets}", tokens["viewer"])).Text);
+        Assert.Equal(403, (await Run($"admin console update {Tickets} --config '{{\"mode\":\"compact\"}}'", tokens["viewer"])).Status);
     }
 
-    // ---------------------------------------------------------------- the admin dashboard command
+    // ---------------------------------------------------------------- the admin console command
 
     [Fact]
     public async Task TheCommand_InstallWithConfig_Applied_PerKeyErrorsListed_ABadConfigRefused()
@@ -707,19 +707,19 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         var h = await StartAsync(net);
 
         Assert.Equal(string.Join('\n', "Error: validation failed", "  refreshSeconds: must be at least 5", "  mode: must be one of: compact, full", "  nope: unknown setting"),
-            await h.Run($$$"""admin dashboard install {{{Tickets}}} --config '{"refreshSeconds":1,"mode":"huge","nope":1}'"""));
-        Assert.Equal("""Error: invalid --config: use a JSON object, e.g. --config '{"key":"value"}'""", await h.Run($"admin dashboard install {Tickets} --config 'not json'"));
-        Assert.Equal("""Error: invalid --config: use a JSON object, e.g. --config '{"key":"value"}'""", await h.Run($"admin dashboard install {Tickets} --config '[1]'"));
+            await h.Run($$$"""admin console install {{{Tickets}}} --config '{"refreshSeconds":1,"mode":"huge","nope":1}'"""));
+        Assert.Equal("""Error: invalid --config: use a JSON object, e.g. --config '{"key":"value"}'""", await h.Run($"admin console install {Tickets} --config 'not json'"));
+        Assert.Equal("""Error: invalid --config: use a JSON object, e.g. --config '{"key":"value"}'""", await h.Run($"admin console install {Tickets} --config '[1]'"));
         Assert.Empty(CdnCalls(net));
 
-        Assert.Equal(string.Join('\n', $"Installed {Tickets}@1.0.0: the dashboard page \"Tickets\" (/x/tickets).", $"Its settings: admin dashboard info {Tickets}"),
-            await h.Run($$$"""admin dashboard install {{{Tickets}}} --config '{"refreshSeconds":60,"columns":["id"]}'"""));
+        Assert.Equal(string.Join('\n', $"Installed {Tickets}@1.0.0: the Console page \"Tickets\" (/x/tickets).", $"Its settings: admin console info {Tickets}"),
+            await h.Run($$$"""admin console install {{{Tickets}}} --config '{"refreshSeconds":60,"columns":["id"]}'"""));
         Assert.Equal(J("""{"refreshSeconds":60,"columns":["id"],"mode":"compact"}"""), JsonNode.Parse(await Values(h))!["values"]!.ToJsonString());
 
         Assert.Equal(string.Join('\n',
-            "Installed @acme/cli-dashboard-secret@1.0.0: the dashboard page \"cli-dashboard-secret\" (/x/secret).",
-            "Warning: the settings of @acme/cli-dashboard-secret@1.0.0 are invalid and were ignored: token: secret settings are not allowed (a dashboard plugin runs in the browser)"),
-            await h.Run("admin dashboard install @acme/cli-dashboard-secret"));
+            "Installed @acme/cli-dashboard-secret@1.0.0: the Console page \"cli-dashboard-secret\" (/x/secret).",
+            "Warning: the settings of @acme/cli-dashboard-secret@1.0.0 are invalid and were ignored: token: secret settings are not allowed (a Console plugin runs in the browser)"),
+            await h.Run("admin console install @acme/cli-dashboard-secret"));
     }
 
     [Fact]
@@ -729,37 +729,37 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         PublishTickets(net);
         net.Publish("@acme/cli-dashboard-plain", [new FakeVersion("1.0.0", Css: null)]);
         var h = await StartAsync(net);
-        await h.Run($$$"""admin dashboard install {{{Tickets}}} --config '{"refreshSeconds":60}'""");
-        await h.Run("admin dashboard install @acme/cli-dashboard-plain");
+        await h.Run($$$"""admin console install {{{Tickets}}} --config '{"refreshSeconds":60}'""");
+        await h.Run("admin console install @acme/cli-dashboard-plain");
 
-        var info = (await h.Run($"admin dashboard info {Tickets}")).Split('\n');
+        var info = (await h.Run($"admin console info {Tickets}")).Split('\n');
         Assert.Equal($"{Tickets}@1.0.0", info[0]);
         Assert.Equal("  Page        Tickets (/x/tickets)", info[1]);
         Assert.Matches(@"^ {2}Installed {3}\d{4}-\d\d-\d\d \d\d:\d\d:\d\d by admin$", info[2]);
         Assert.Matches(@"^ {2}Files {7}extension\.js \(\d+ bytes\), extension\.css \(\d+ bytes\)$", info[3]);
         Assert.Equal(
         [
-            "Settings (config set dashboard-plugins.tickets.<key> <value>; version 1):",
+            "Settings (config set console-plugins.tickets.<key> <value>; version 1):",
             "Key             Value              Type      Default            Rule",
             "refreshSeconds  60 *               number    30                 min 5; max 3600",
             "columns         [\"name\",\"status\"]  string[]  [\"name\",\"status\"]  -",
             "mode            compact            enum      compact            one of compact, full",
             "* changed from the default",
         ], info.Skip(4));
-        var plain = (await h.Run("admin dashboard info @acme/cli-dashboard-plain")).Split('\n');
+        var plain = (await h.Run("admin console info @acme/cli-dashboard-plain")).Split('\n');
         Assert.Matches(@"^ {2}Files {7}extension\.js \(\d+ bytes\)$", plain[3]);
         Assert.Equal("  Settings    none", plain[4]);
 
-        var json = JsonNode.Parse(await h.Run($"admin dashboard info {Tickets} --json"))!;
+        var json = JsonNode.Parse(await h.Run($"admin console info {Tickets} --json"))!;
         Assert.Equal((Tickets, "tickets", true, "1"), (json["plugin"]!["name"]!.GetValue<string>(), json["plugin"]!["id"]!.GetValue<string>(),
             json["plugin"]!["hasConfig"]!.GetValue<bool>(), json["configVersion"]!.GetValue<string>()));
         Assert.Equal(J("""
             {"key":"refreshSeconds","label":"Refresh every","description":"Seconds between two refreshes","type":"number","default":30,"validation":{"min":5,"max":3600},"value":60,"isDefault":false}
             """), json["settings"]![0]!.ToJsonString());
 
-        Assert.Equal("Error: not installed: @acme/none", await h.Run("admin dashboard info @acme/none"));
-        Assert.Equal("Error: invalid package name", await h.Run("admin dashboard info ../x"));
-        Assert.Equal("Error: name one package: admin dashboard info <name>", await h.Run("admin dashboard info"));
+        Assert.Equal("Error: not installed: @acme/none", await h.Run("admin console info @acme/none"));
+        Assert.Equal("Error: invalid package name", await h.Run("admin console info ../x"));
+        Assert.Equal("Error: name one package: admin console info <name>", await h.Run("admin console info"));
     }
 
     [Fact]
@@ -768,16 +768,16 @@ public sealed class DashboardPluginConfigTests : IAsyncLifetime
         var net = new FakeMarketplaceNet();
         PublishTickets(net, Version("1.0.0", SettingsV1));
         var h = await StartAsync(net);
-        await h.Run($$$"""admin dashboard install {{{Tickets}}} --config '{"refreshSeconds":120,"mode":"full"}'""");
+        await h.Run($$$"""admin console install {{{Tickets}}} --config '{"refreshSeconds":120,"mode":"full"}'""");
         Assert.Equal($"{Tickets} is already at 1.0.0, the newest version. Its settings were changed.",
-            await h.Run($$$"""admin dashboard update {{{Tickets}}} --config '{"mode":"compact"}'"""));
-        Assert.Equal("Error: validation failed\n  mode: must be one of: compact, full", await h.Run($$$"""admin dashboard update {{{Tickets}}} --config '{"mode":"x"}'"""));
+            await h.Run($$$"""admin console update {{{Tickets}}} --config '{"mode":"compact"}'"""));
+        Assert.Equal("Error: validation failed\n  mode: must be one of: compact, full", await h.Run($$$"""admin console update {{{Tickets}}} --config '{"mode":"x"}'"""));
 
         PublishTickets(net, Version("1.0.0", SettingsV1), Version("2.0.0", SettingsV2));
         Assert.Equal(string.Join('\n',
             $"Updated {Tickets} from 1.0.0 to 2.0.0.",
             "Settings dropped (the new version no longer accepts them): refreshSeconds, mode",
-            $"Its settings: admin dashboard info {Tickets}"), await h.Run($$$"""admin dashboard update {{{Tickets}}} --config '{"theme":"dark"}'"""));
+            $"Its settings: admin console info {Tickets}"), await h.Run($$$"""admin console update {{{Tickets}}} --config '{"theme":"dark"}'"""));
         Assert.Equal(J("""{"refreshSeconds":15,"columns":["name"],"theme":"dark"}"""), JsonNode.Parse(await Values(h))!["values"]!.ToJsonString());
     }
 }

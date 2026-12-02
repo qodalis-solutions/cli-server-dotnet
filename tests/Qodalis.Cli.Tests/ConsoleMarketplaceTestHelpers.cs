@@ -23,7 +23,7 @@ using Qodalis.Cli.Tests.Helpers;
 namespace Qodalis.Cli.Tests;
 
 /// <summary>A fake version of a marketplace plugin: what it publishes and what the CDNs serve.</summary>
-internal sealed record FakeVersion(string Version, string Status = "listed", int DashboardApi = 1, string? Js = null, string? Css = "",
+internal sealed record FakeVersion(string Version, string Status = "listed", int DashboardApi = 1, int? ConsoleApi = null, string? Js = null, string? Css = "",
     string? Jsdelivr = "", string? Unpkg = "", JsonNode? Config = null)
 {
     // "" = the published bytes, null = nothing (404), other text = those bytes instead; Config: the version's settings
@@ -45,7 +45,7 @@ internal sealed class FakeMarketplaceNet : HttpMessageHandler
     public bool FilesOnlyInVersionRecord;
     /// <summary>Answer details without the versions' <c>config</c>: the version record has it.</summary>
     public bool ConfigOnlyInVersionRecord;
-    /// <summary>Ignore the <c>kind</c> filter (the marketplace before dashboard plugins): every plugin listed and counted.</summary>
+    /// <summary>Ignore the <c>kind</c> filter (the marketplace before Console plugins): every plugin listed and counted.</summary>
     public bool IgnoresKind;
     /// <summary>Answers every marketplace request with this status instead.</summary>
     public HttpStatusCode? MarketplaceStatus;
@@ -83,6 +83,7 @@ internal sealed class FakeMarketplaceNet : HttpMessageHandler
                 ["kind"] = kind,
                 ["files"] = files,
                 ["dashboardApi"] = v.DashboardApi,
+                ["consoleApi"] = v.ConsoleApi,
                 ["publishedAt"] = "2026-11-20T10:00:00.000Z",
             };
             if (serverPackages != null) record["serverPackages"] = serverPackages.DeepClone();
@@ -91,7 +92,7 @@ internal sealed class FakeMarketplaceNet : HttpMessageHandler
         }
         var listed = records.Select(r => r!["version"]!.GetValue<string>())
             .Where(v => records.First(r => r!["version"]!.GetValue<string>() == v)!["status"]!.GetValue<string>() == "listed")
-            .OrderBy(v => v, Comparer<string>.Create(DashboardMarketplace.CompareVersions)).ToList();
+            .OrderBy(v => v, Comparer<string>.Create(ConsoleMarketplace.CompareVersions)).ToList();
         var latest = listed.LastOrDefault();
         var scope = name.StartsWith('@') ? name[..name.IndexOf('/')] : name;
         var plugin = new JsonObject
@@ -204,7 +205,7 @@ internal sealed class MarketplaceAuditList : IAuditStore
 /// <summary>A server with the admin plugin (password sign-in) and the fake marketplace.</summary>
 internal sealed class MarketplaceTestHost(IHost host, string dir, FakeMarketplaceNet net, MarketplaceAuditList audit) : IAsyncDisposable
 {
-    public const string Base = "/api/v1/qcli/dashboard/marketplace";
+    public const string Base = "/api/v1/qcli/console/marketplace";
 
     public IHost Server { get; } = host;
     public HttpClient Client { get; } = host.GetTestClient();
@@ -212,8 +213,11 @@ internal sealed class MarketplaceTestHost(IHost host, string dir, FakeMarketplac
     public FakeMarketplaceNet Net { get; } = net;
     public MarketplaceAuditList Audit { get; } = audit;
 
-    /// <summary>The <c>dashboard:*</c> events.</summary>
+    /// <summary>The <c>console:*</c> events.</summary>
     public List<CliEvent> Events { get; } = [];
+
+    /// <summary>The <c>dashboard:*</c> events (the old names, published next to the new ones).</summary>
+    public List<CliEvent> LegacyEvents { get; } = [];
 
     /// <summary>The <c>config:*</c> events.</summary>
     public List<CliEvent> ConfigEvents { get; } = [];
@@ -235,7 +239,7 @@ internal sealed class MarketplaceTestHost(IHost host, string dir, FakeMarketplac
     public Task<HttpResponseMessage> Put(string name, object? body = null) => Send(HttpMethod.Put, $"{Base}/installed/{name}", body ?? new { });
     public Task<HttpResponseMessage> Delete(string name) => Send(HttpMethod.Delete, $"{Base}/installed/{name}");
 
-    /// <summary>Runs a command as the static admin (the dashboard's sign-in).</summary>
+    /// <summary>Runs a command as the static admin (the Console's sign-in).</summary>
     public async Task<string> Run(string line) =>
         (await ConfigCommands.RunAsync(Client, Service<ICliCommandRegistry>(), line, Token.Length > 0 ? Token : null)).Text;
 
@@ -274,7 +278,7 @@ internal sealed class MarketplaceTestServers : IAsyncDisposable
 
     public string TempDir()
     {
-        var dir = Path.Combine(Path.GetTempPath(), $"qcli-dashboard-plugins-{Guid.NewGuid():N}");
+        var dir = Path.Combine(Path.GetTempPath(), $"qcli-console-plugins-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
         _dirs.Add(dir);
         return dir;
@@ -299,8 +303,8 @@ internal sealed class MarketplaceTestServers : IAsyncDisposable
                 {
                     o.Username = "admin";
                     o.Password = "pass";
-                    o.JwtSecret = "dashboard-marketplace-test-secret-long-enough-for-hmac";
-                    o.Marketplace = new DashboardMarketplaceOptions
+                    o.JwtSecret = "console-marketplace-test-secret-long-enough-for-hmac";
+                    o.Marketplace = new ConsoleMarketplaceOptions
                     {
                         Enabled = enabled,
                         Url = FakeMarketplaceNet.Market,
@@ -323,9 +327,14 @@ internal sealed class MarketplaceTestServers : IAsyncDisposable
         var host = new MarketplaceTestHost(await builder.StartAsync(), dir, net, audit);
         _hosts.Add(host);
         var bus = host.Service<ICliEventBus>();
-        bus.Subscribe("dashboard:*", (e, _) =>
+        bus.Subscribe("console:*", (e, _) =>
         {
             lock (host.Events) host.Events.Add(e);
+            return Task.CompletedTask;
+        });
+        bus.Subscribe("dashboard:*", (e, _) =>
+        {
+            lock (host.LegacyEvents) host.LegacyEvents.Add(e);
             return Task.CompletedTask;
         });
         bus.Subscribe("config:*", (e, _) =>
@@ -338,14 +347,14 @@ internal sealed class MarketplaceTestServers : IAsyncDisposable
         return host;
     }
 
-    /// <summary>A protected server (users plugin) whose dashboard signs in through it; one user per entry with those permissions.</summary>
+    /// <summary>A protected server (users plugin) whose Console signs in through it; one user per entry with those permissions.</summary>
     public async Task<(UsersTestHost Host, FakeMarketplaceNet Net, string Dir, Dictionary<string, string> Tokens)> StartProtectedAsync(
         Dictionary<string, string[]> users)
     {
         var net = new FakeMarketplaceNet();
         var dir = TempDir();
         var host = await UsersTestHost.StartAsync(o => o.MinPasswordLength = 4,
-            configureCli: cli => cli.AddAdmin(o => o.Marketplace = new DashboardMarketplaceOptions { Url = FakeMarketplaceNet.Market, Dir = dir, HttpHandler = net }),
+            configureCli: cli => cli.AddAdmin(o => o.Marketplace = new ConsoleMarketplaceOptions { Url = FakeMarketplaceNet.Market, Dir = dir, HttpHandler = net }),
             configureApp: app => app.UseQodalisAdmin());
         _hosts.Add(host);
         var tokens = new Dictionary<string, string> { ["root"] = await host.RootTokenAsync() };

@@ -99,7 +99,7 @@ internal sealed class FakeJobContext : ICliJobExecutionContext
 }
 
 /// <summary>
-/// The update checker: dashboard and server plugins installed from the marketplace with a newer version (Update),
+/// The update checker: Console and server plugins installed from the marketplace with a newer version (Update),
 /// plugins added in code (Update in code, with the install commands per platform), the server package (NuGet), the
 /// notifications it publishes and resolves, failures keeping the last items, joining a running check, its persisted
 /// result, its schedule (a job of the jobs plugin, else a timer), <c>/api/v1/qcli/updates</c> with its permissions, the
@@ -152,8 +152,8 @@ public sealed class UpdatesTests : IAsyncLifetime
         {
             ServerSearch = server == null ? null : server.SearchAsync,
             ServerInstalled = () => serverInstalled ?? [],
-            DashboardSearch = dashboard == null ? null : dashboard.SearchAsync,
-            DashboardInstalled = () => dashboardInstalled ?? [],
+            ConsoleSearch = dashboard == null ? null : dashboard.SearchAsync,
+            ConsoleInstalled = () => dashboardInstalled ?? [],
             ServerVersion = () => version,
             NuGetFeed = FakeNuGetFeed.Feed,
             HttpHandler = nuget ?? new FakeNuGetFeed(),
@@ -263,7 +263,7 @@ public sealed class UpdatesTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task DashboardPlugins_MarketplaceInstalls_AndPagesAddedInCode_WithTheNpmCommand()
+    public async Task ConsolePlugins_MarketplaceInstalls_AndPagesAddedInCode_WithTheNpmCommand()
     {
         var dashboard = new FakeUpdateSearch
         {
@@ -276,7 +276,7 @@ public sealed class UpdatesTests : IAsyncLifetime
         };
         var notifications = new CliNotificationService();
         var result = await Checker(dashboard: dashboard, notifications: notifications).CheckAsync();
-        var tickets = Assert.Single(result.DashboardPlugins);
+        var tickets = Assert.Single(result.ConsolePlugins);
         Assert.Equal(("dashboard", Tickets, Tickets, "Tickets", "1.0.0", "1.1.0", "marketplace", true), (tickets.Kind, tickets.Name, tickets.Package, tickets.Title,
             tickets.Current, tickets.Latest, tickets.Source, tickets.CanUpdate));
         Assert.Null(tickets.Install);
@@ -340,12 +340,12 @@ public sealed class UpdatesTests : IAsyncLifetime
         var notifications = new CliNotificationService();
         var c = Checker(server, dashboard, notifications: notifications);
         await c.CheckAsync();
-        server.Failures.Enqueue(new DashboardMarketplaceException(502, "marketplace unreachable"));
-        dashboard.Failures.Enqueue(new DashboardMarketplaceException(502, "marketplace unreachable"));
+        server.Failures.Enqueue(new ConsoleMarketplaceException(502, "marketplace unreachable"));
+        dashboard.Failures.Enqueue(new ConsoleMarketplaceException(502, "marketplace unreachable"));
         var result = await c.CheckAsync();
-        Assert.Equal("dashboard plugins: marketplace unreachable; server plugins: marketplace unreachable", result.Error);
+        Assert.Equal("Console plugins: marketplace unreachable; server plugins: marketplace unreachable", result.Error);
         Assert.Equal(["weather"], result.ServerPlugins.Select(i => i.Name));
-        Assert.Equal([Tickets], result.DashboardPlugins.Select(i => i.Name));
+        Assert.Equal([Tickets], result.ConsolePlugins.Select(i => i.Name));
         Assert.Equal(["jobs"], result.CodePlugins.Select(i => i.Name));
         Assert.Equal(3, result.Count);
         Assert.NotNull(notifications.Get("update:server:weather"));
@@ -356,10 +356,10 @@ public sealed class UpdatesTests : IAsyncLifetime
         server.Answers.Enqueue([]);
         dashboard.Failures.Enqueue(new HttpRequestException("boom"));
         var partly = await c.CheckAsync();
-        Assert.Equal("dashboard plugins: boom", partly.Error);
+        Assert.Equal("Console plugins: boom", partly.Error);
         Assert.Empty(partly.ServerPlugins);
         Assert.Empty(partly.CodePlugins);
-        Assert.Equal([Tickets], partly.DashboardPlugins.Select(i => i.Name));
+        Assert.Equal([Tickets], partly.ConsolePlugins.Select(i => i.Name));
         Assert.Null(notifications.Get("update:server:weather"));
         Assert.NotNull(notifications.Get($"update:dashboard:{Tickets}"));
     }
@@ -411,7 +411,7 @@ public sealed class UpdatesTests : IAsyncLifetime
 
         // before the first check
         var empty = Checker(server, file: Path.Combine(TempDir(), "none.json")).Result();
-        Assert.Equal("{\"checkedAt\":null,\"checking\":false,\"server\":null,\"dashboardPlugins\":[],\"serverPlugins\":[],\"codePlugins\":[],\"count\":0}", J(empty));
+        Assert.Equal("{\"checkedAt\":null,\"checking\":false,\"server\":null,\"consolePlugins\":[],\"dashboardPlugins\":[],\"serverPlugins\":[],\"codePlugins\":[],\"count\":0}", J(empty));
         // a damaged file is ignored
         var bad = Path.Combine(TempDir(), "bad.json");
         File.WriteAllText(bad, "{ nope");
@@ -462,7 +462,7 @@ public sealed class UpdatesTests : IAsyncLifetime
         await job.ExecuteAsync(context, CancellationToken.None);
         Assert.Equal(2, server.Calls.Count);
         Assert.Equal(["0 update(s) available"], context.Lines);
-        server.Failures.Enqueue(new DashboardMarketplaceException(502, "marketplace unreachable"));
+        server.Failures.Enqueue(new ConsoleMarketplaceException(502, "marketplace unreachable"));
         var failed = await Assert.ThrowsAsync<InvalidOperationException>(() => job.ExecuteAsync(new FakeJobContext(), CancellationToken.None));
         Assert.Equal("server plugins: marketplace unreachable", failed.Message);
         // no timer of its own besides the first check's (fired)
@@ -542,7 +542,7 @@ public sealed class UpdatesTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Api_FindsANewerDashboardPluginAndAPageAddedInCode_UpdateClearsIt()
+    public async Task Api_FindsANewerConsolePluginAndAPageAddedInCode_UpdateClearsIt()
     {
         var dataDir = TempDir();
         var net = new FakeMarketplaceNet();
@@ -551,18 +551,18 @@ public sealed class UpdatesTests : IAsyncLifetime
         var h = await _servers.StartAsync(net, configure: cli =>
         {
             cli.ConfigureServerPlugins(o => o.DataDir = dataDir);
-            cli.AddDashboardExtension(new CliDashboardExtension { Id = "jobs", Title = "Jobs", Entry = "/qcli/modules/jobs/extension.js", Package = JobsModule, Version = "1.0.0" });
+            cli.AddConsoleExtension(new CliConsoleExtension { Id = "jobs", Title = "Jobs", Entry = "/qcli/modules/jobs/extension.js", Package = JobsModule, Version = "1.0.0" });
         });
         Assert.Equal(201, (int)(await h.Post(new { name = Tickets })).StatusCode);
 
         // before any check
         var before = await Json(await h.Get(Url));
-        Assert.Equal((null, 0, 0), (before["checkedAt"]?.GetValue<string>(), before["count"]!.GetValue<int>(), before["dashboardPlugins"]!.AsArray().Count));
+        Assert.Equal((null, 0, 0), (before["checkedAt"]?.GetValue<string>(), before["count"]!.GetValue<int>(), before["consolePlugins"]!.AsArray().Count));
         Assert.Null(before["server"]);
 
         net.Publish(Tickets, [new FakeVersion("1.0.0"), new FakeVersion("1.1.0")], title: "Tickets");
         var checkedResult = await Json(await h.Send(HttpMethod.Post, $"{Url}/check"));
-        var tickets = checkedResult["dashboardPlugins"]!.AsArray().Single()!;
+        var tickets = checkedResult["consolePlugins"]!.AsArray().Single()!;
         Assert.Equal((Tickets, "1.0.0", "1.1.0", "marketplace", true), (tickets["name"]!.GetValue<string>(), tickets["current"]!.GetValue<string>(),
             tickets["latest"]!.GetValue<string>(), tickets["source"]!.GetValue<string>(), tickets["canUpdate"]!.GetValue<bool>()));
         var code = checkedResult["codePlugins"]!.AsArray().Single()!;
@@ -582,10 +582,10 @@ public sealed class UpdatesTests : IAsyncLifetime
         Assert.Contains($"update:dashboard:{Tickets}", notes);
         Assert.Contains($"update:code:dashboard:{JobsModule}", notes);
 
-        // updated from the dashboard: gone from the list, its notification resolved
+        // updated from the Console: gone from the list, its notification resolved
         Assert.Equal(200, (int)(await h.Put(Uri.EscapeDataString(Tickets))).StatusCode);
         var after = await Json(await h.Get(Url));
-        Assert.Equal((1, 0), (after["count"]!.GetValue<int>(), after["dashboardPlugins"]!.AsArray().Count));
+        Assert.Equal((1, 0), (after["count"]!.GetValue<int>(), after["consolePlugins"]!.AsArray().Count));
         Assert.Null(h.Service<CliNotificationService>().Get($"update:dashboard:{Tickets}"));
     }
 
@@ -609,7 +609,7 @@ public sealed class UpdatesTests : IAsyncLifetime
             configureCli: cli =>
             {
                 cli.ConfigureServerPlugins(o => o.DataDir = dataDir);
-                cli.AddAdmin(o => o.Marketplace = new DashboardMarketplaceOptions { Url = FakeMarketplaceNet.Market, HttpHandler = net, NuGetFeed = FakeNuGetFeed.Feed });
+                cli.AddAdmin(o => o.Marketplace = new ConsoleMarketplaceOptions { Url = FakeMarketplaceNet.Market, HttpHandler = net, NuGetFeed = FakeNuGetFeed.Feed });
                 cli.AddMcp();
             },
             configureApp: app => app.UseQodalisAdmin());

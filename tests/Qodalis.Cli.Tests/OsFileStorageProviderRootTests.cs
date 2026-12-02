@@ -108,7 +108,7 @@ public sealed class OsFileStorageProviderRootTests : IDisposable
     [Fact]
     public async Task AFolderAboveAllowedRoots_ListsOnlyTheFoldersLeadingToThem()
     {
-        // The dashboard's Files page opens at "/": with roots set, it shows the way down to them instead of "Access denied"
+        // The Console's Files page opens at "/": with roots set, it shows the way down to them instead of "Access denied"
         var baseDir = Path.GetDirectoryName(_root)!;
         File.WriteAllText(Path.Combine(baseDir, "secret.txt"), "x");
         Directory.CreateDirectory(Path.Combine(baseDir, "hidden"));
