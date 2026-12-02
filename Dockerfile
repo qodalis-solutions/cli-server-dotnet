@@ -1,13 +1,13 @@
-# The Qodalis Console (the version the admin plugin pins) and the pages the plugins embed, from npm (under their old
-# package names until @qodalis/console and @qodalis/console-module-* are published; the build takes either)
+# The Qodalis Console (the version the admin plugin pins) and the pages the plugins embed, from npm
 FROM node:22-alpine AS console
 WORKDIR /dash
 COPY plugins/admin/package.json plugins/admin/package-lock.json admin/
 RUN cd admin && npm ci --ignore-scripts
 RUN npm install --no-save --no-package-lock --ignore-scripts --prefix modules \
-      @qodalis/cli-dashboard-module-databases @qodalis/cli-dashboard-module-jobs @qodalis/cli-dashboard-module-audit \
-      @qodalis/cli-dashboard-module-filesystem @qodalis/cli-dashboard-module-data-explorer \
-      @qodalis/cli-dashboard-module-tokens @qodalis/cli-dashboard-module-users
+      @qodalis/console-module-databases@1.0.0-beta.33 @qodalis/console-module-jobs@1.0.0-beta.33 \
+      @qodalis/console-module-audit@1.0.0-beta.33 @qodalis/console-module-filesystem@1.0.0-beta.33 \
+      @qodalis/console-module-data-explorer@1.0.0-beta.33 @qodalis/console-module-tokens@1.0.0-beta.33 \
+      @qodalis/console-module-users@1.0.0-beta.33
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
