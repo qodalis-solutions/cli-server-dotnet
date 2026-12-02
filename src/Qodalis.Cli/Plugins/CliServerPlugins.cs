@@ -1058,7 +1058,8 @@ public sealed partial class CliServerPlugins
                 candidate.State.Missing = [.. context.Needs];
                 candidate.State.Error = $"needs configuration: {string.Join(", ", context.Needs)}";
             }
-            if (listed != null) _installed[candidate.State] = listed;
+            // One listing per package: the first plugin of an assembly describes it (its status, settings, dependencies)
+            if (listed != null && !_installed.Values.Contains(listed)) _installed[candidate.State] = listed;
         }
     }
 
