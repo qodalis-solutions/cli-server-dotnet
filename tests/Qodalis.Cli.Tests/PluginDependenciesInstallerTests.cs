@@ -451,7 +451,13 @@ public class PluginDependenciesInstallerTests : IAsyncLifetime
         Assert.Contains("store", all);
         Assert.Contains("users-efcore", all);
         Assert.Contains("1 plugin(s) need other plugins:\n  mailer: messaging.email (missing)", all);
-        Assert.Equal("Error: unknown plugin: nope (admin plugins deps lists them)", await h.Run("admin plugins deps nope"));
+        var registry = h.Host.Services.GetRequiredService<ICliCommandRegistry>();
+        var unknown = await ConfigCommands.RunAsync(h.Client, registry, "admin plugins deps nope", h.Token);
+        Assert.Equal("Error: unknown plugin: nope (admin plugins deps lists them)", unknown.Text);
+        Assert.Equal((1, "error"), (unknown.Body.GetProperty("exitCode").GetInt32(), unknown.Body.GetProperty("outputs")[0].GetProperty("style").GetString()));
+        var two = await ConfigCommands.RunAsync(h.Client, registry, "admin plugins deps a b", h.Token);
+        Assert.Equal(("Error: name one plugin: admin plugins deps [id]", 1), (two.Text, two.Body.GetProperty("exitCode").GetInt32()));
+        Assert.Equal(0, (await ConfigCommands.RunAsync(h.Client, registry, "admin plugins deps store", h.Token)).Body.GetProperty("exitCode").GetInt32());
         var json = JsonNode.Parse(await h.Run("admin plugins deps users --json"))!;
         Assert.Equal(("users", """["users-efcore"]"""), (json["node"]!["id"]!.GetValue<string>(), J(json["dependents"])));
     }

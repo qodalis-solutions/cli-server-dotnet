@@ -162,6 +162,16 @@ public class PluginDependenciesVectorsTests
             new CliPluginGraphNode { Id = "messaging", Version = "1.1.0" },
         ]);
         Assert.Equal("contacts (missing), messaging >=1.2 (found 1.1.0)", R.Problems(r.Blocked["store"]));
+        // never an optional dependency, present or not
+        var withOptional = R.Resolve([
+            new CliPluginGraphNode
+            {
+                Id = "store",
+                Dependencies = new() { Requires = new Dictionary<string, string> { ["contacts"] = ">=1.2" }, Optional = new Dictionary<string, string> { ["search"] = "*" } },
+            },
+        ]);
+        Assert.Equal("contacts >=1.2 (missing)", R.Problems(withOptional.Plugins[0].Dependencies));
+        Assert.Equal(["contacts"], R.Blocking(withOptional.Plugins[0].Dependencies).Select(d => d.Id));
         Assert.Equal(["needs contacts: not installed", "needs messaging >=1.2: 1.1.0 is installed"], r.Blocked["store"].Select(d => d.Message));
     }
 

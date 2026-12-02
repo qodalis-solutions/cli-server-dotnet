@@ -118,7 +118,8 @@ public static class CliSystemNotifications
                 var key = CliNotificationKeys.PluginNeedsDependenciesPrefix + s.Name;
                 if (!CliNotificationInput.IsValidKey(key)) continue;
                 dependencies.Add(key);
-                var problems = (s.Dependencies ?? []).Where(d => d.Status != CliPluginDependencyStatuses.Ok).ToList();
+                // Only what blocks it: an optional plugin that is absent is no problem
+                var problems = CliPluginDependencyResolver.Blocking(s.Dependencies ?? []);
                 var message = problems.Count > 0
                     ? string.Join('\n', problems.Select(d => d.Message ?? CliPluginDependencyResolver.Message(d)))
                     : "A plugin it requires did not load.";

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Plugins;
 using Qodalis.Cli.Extensions;
 using Qodalis.Cli.Models;
@@ -48,6 +49,29 @@ public class PluginDependenciesLoaderTests : IAsyncLifetime
     private readonly List<string> _dirs = [];
     private readonly List<IHost> _hosts = [];
 
+    /// <summary>What the servers logged (category: message).</summary>
+    private readonly List<string> _logs = [];
+
+    private sealed class ListLoggerProvider(List<string> lines) : ILoggerProvider, ILogger
+    {
+        private string _category = "";
+
+        public ILogger CreateLogger(string categoryName) => new ListLoggerProvider(lines) { _category = categoryName };
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (lines) lines.Add($"{_category}: {formatter(state, exception)}");
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
     /// <summary>The version of every code plugin of these tests (the test assembly's).</summary>
     private static readonly string CodeVersion = CliInstalledPlugin.FromAssembly(typeof(DepsEntry).Assembly).Version!;
 
@@ -83,7 +107,7 @@ public class PluginDependenciesLoaderTests : IAsyncLifetime
     private async Task<IHost> StartAsync(string? dataDir = null, Action<CliBuilder>? configure = null)
     {
         dataDir ??= TempDir();
-        var host = await new HostBuilder().ConfigureWebHost(web =>
+        var host = await new HostBuilder().ConfigureLogging(l => l.AddProvider(new ListLoggerProvider(_logs))).ConfigureWebHost(web =>
         {
             web.UseTestServer();
             web.ConfigureServices(s => s.AddControllers().AddCli(cli =>
@@ -152,7 +176,7 @@ public class PluginDependenciesLoaderTests : IAsyncLifetime
         var log = new List<string>();
         var registered = false;
         var host = await StartAsync(configure: cli => cli
-            .AddPlugin(new DepsEntry(log, "store", _ => registered = true) { Requires = Map(("contacts", "*"), ("media", ">=2")) }, id: "store")
+            .AddPlugin(new DepsEntry(log, "store", _ => registered = true) { Requires = Map(("contacts", "*"), ("media", ">=2")), Optional = Map(("search", "*")) }, id: "store")
             .AddPlugin(new DepsEntry(log, "media"), id: "media")
             .AddPlugin(new DepsEntry(log, "notes"), id: "notes"));
         Assert.Equal(["media", "notes"], log);
@@ -161,7 +185,7 @@ public class PluginDependenciesLoaderTests : IAsyncLifetime
         Assert.Equal(CliServerPluginStatuses.NeedsDependencies, store.Status);
         Assert.Null(store.Error);
         Assert.Equal(
-            $$"""[{"kind":"requires","id":"contacts","range":"*","status":"missing","message":"needs contacts: not installed"},{"kind":"requires","id":"media","range":">=2","status":"incompatible","version":"{{CodeVersion}}","message":"needs media >=2: {{CodeVersion}} is installed"}]""",
+            $$"""[{"kind":"requires","id":"contacts","range":"*","status":"missing","message":"needs contacts: not installed"},{"kind":"requires","id":"media","range":">=2","status":"incompatible","version":"{{CodeVersion}}","message":"needs media >=2: {{CodeVersion}} is installed"},{"kind":"optional","id":"search","range":"*","status":"missing","message":"needs search: not installed"}]""",
             Json(store.Dependencies));
         var package = typeof(DepsEntry).Assembly.GetName().Name!;
         var notification = host.Services.GetRequiredService<CliNotificationService>().Get("plugin.needs-dependencies:store")!;
@@ -171,6 +195,10 @@ public class PluginDependenciesLoaderTests : IAsyncLifetime
         Assert.Equal(("store", package, "code"), (notification.Data!["plugin"]!.GetValue<string>(), notification.Data["package"]!.GetValue<string>(),
             notification.Data["source"]!.GetValue<string>()));
         Assert.Equal(2, notification.Data["dependencies"]!.AsArray().Count);
+        // The log line lists what blocks it only (search is optional, kept in the state)
+        List<string> lines;
+        lock (_logs) lines = _logs.Where(l => l.Contains("needs dependencies", StringComparison.Ordinal)).ToList();
+        Assert.Equal([$"Qodalis.Cli.Plugins: store needs dependencies: contacts (missing), media >=2 (found {CodeVersion})"], lines);
     }
 
     [Fact]
@@ -331,6 +359,7 @@ public class PluginDependenciesLoaderTests : IAsyncLifetime
     {
         var dataDir = TempDir();
         var store = InstallCopy(dataDir, "store", Map(("contacts", ">=1.0")));
+        store.Optional = Map(("search", "*"));
         new CliServerPlugins(new CliServerPluginsOptions { DataDir = dataDir }).Save([store]);
         var first = await StartAsync(dataDir);
         var state = StateOf(first, "store")!;

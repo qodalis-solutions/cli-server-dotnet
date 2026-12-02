@@ -1090,7 +1090,7 @@ public sealed partial class CliServerPlugins
                 if (state == null) continue;
                 var error = state.Status is CliServerPluginStatuses.Failed or CliServerPluginStatuses.Skipped ? state.Error : null;
                 var unmet = state.Status == CliServerPluginStatuses.NeedsDependencies
-                    ? (state.Dependencies ?? []).Where(d => d.Status != CliPluginDependencyStatuses.Ok).ToList()
+                    ? CliPluginDependencyResolver.Blocking(state.Dependencies ?? [])
                     : null;
                 if (record.Error == error && record.Status == state.Status && record.Settings == state.Settings
                     && (record.Missing ?? []).SequenceEqual(state.Missing ?? [])
