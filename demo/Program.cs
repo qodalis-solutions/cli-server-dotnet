@@ -277,13 +277,13 @@ builder.Services
 
         cli.AddUsers(o => o.DefaultAdminPassword = "root");
         cli.AddAdmin();
-        // Restart from the dashboard or `admin restart --yes`: the demo runs bare (dotnet run), with no supervisor, so it
+        // Restart from the Console or `admin restart --yes`: the demo runs bare (dotnet run), with no supervisor, so it
         // starts itself again once the host stopped (self: the same command, environment and working directory). Under
         // Docker, systemd, PM2, Kubernetes or IIS leave the mode out (auto stops with exit code 75 for the supervisor).
         cli.ConfigureRestart(o => o.Mode = CliServerRestartModes.Self);
 
         // ---------------------------------------------------------------
-        // Config stores: settings changed from the dashboard's Config page, `config set` or MCP `config_set` are kept
+        // Config stores: settings changed from the Console's Config page, `config set` or MCP `config_set` are kept
         // and applied again at the next start. Each provider may keep its settings in a store of its own:
         //
         //   - the default store, for every provider without one: a JSON file (QCLI_DEMO_CONFIG)

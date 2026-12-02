@@ -5,7 +5,7 @@ namespace Qodalis.Cli.Demo;
 
 /// <summary>
 /// The demo's own example commands (echo, status, time, hello, math, system, hash, base64) as one module: <c>GET /commands</c> lists them
-/// with <c>module: "demo"</c>, and the dashboard's plugins page shows them as the demo plugin (enable/disable).
+/// with <c>module: "demo"</c>, and the Console's plugins page shows them as the demo plugin (enable/disable).
 /// </summary>
 public class DemoModule : Cli.CliModule
 {
