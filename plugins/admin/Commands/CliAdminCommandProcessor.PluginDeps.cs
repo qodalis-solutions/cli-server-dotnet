@@ -11,7 +11,7 @@ public sealed partial class CliAdminCommandProcessor
     /// <c>admin plugins deps [id]</c>: the dependencies of a plugin (what it requires, each with its status, and what
     /// requires it), or every plugin with dependencies and a summary of the problems.
     /// </summary>
-    private sealed class PluginsDepsProcessor(Func<PluginDependencyGraph> graph) : CliCommandProcessor
+    private sealed class PluginsDepsProcessor(Func<PluginDependencyGraph> graph) : CliCommandProcessor, ICliCommandProcessor
     {
         public override string Command { get; set; } = "deps";
         public override IEnumerable<string>? Aliases { get; set; } = ["dependencies"];
@@ -40,18 +40,33 @@ public sealed partial class CliAdminCommandProcessor
             return e.Version != null ? $"ok ({e.Version})" : "ok";
         }
 
-        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Run(command).Text);
+
+        /// <summary>The text, exit code 1 with the error style for an error (an unknown plugin, more than one id).</summary>
+        Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        {
+            var (text, error) = Run(command);
+            var response = new Qodalis.Cli.Services.CliResponseBuilder();
+            response.WriteText(text, error ? "error" : null);
+            response.SetExitCode(error ? 1 : 0);
+            return Task.FromResult<ICliStructuredResponse?>(response.Build());
+        }
+
+        private (string Text, bool Error) Run(CliProcessCommand command)
         {
             var g = graph();
             var words = CliValueHelpers.GetPositionals(command);
-            if (words.Count > 1) return Task.FromResult("Error: name one plugin: admin plugins deps [id]");
-            return Task.FromResult(words.Count == 1 ? One(g, words[0], Flag(command, "json")) : All(g, Flag(command, "json")));
+            if (words.Count > 1) return ("Error: name one plugin: admin plugins deps [id]", true);
+            if (words.Count == 0) return (All(g, Flag(command, "json")), false);
+            return One(g, words[0], Flag(command, "json")) is { } text ? (text, false) : ($"Error: unknown plugin: {words[0]} (admin plugins deps lists them)", true);
         }
 
-        private static string One(PluginDependencyGraph g, string id, bool asJson)
+        /// <summary>Null for an unknown plugin.</summary>
+        private static string? One(PluginDependencyGraph g, string id, bool asJson)
         {
             var node = g.Nodes.FirstOrDefault(n => n.Id == id || n.Package == id);
-            if (node == null || node.Status == "missing") return $"Error: unknown plugin: {id} (admin plugins deps lists them)";
+            if (node == null || node.Status == "missing") return null;
             var output = g.Edges.Where(e => e.From == node.Id).ToList();
             var dependents = g.Edges.Where(e => e.To == node.Id && e.Kind != "optional").Select(e => e.From).Distinct().ToList();
             if (asJson)

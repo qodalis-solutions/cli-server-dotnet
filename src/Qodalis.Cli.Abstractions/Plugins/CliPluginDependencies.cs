@@ -539,9 +539,15 @@ public static partial class CliPluginDependencyResolver
         };
     }
 
-    /// <summary><c>contacts (missing), messaging &gt;=1.2 (found 1.1.0)</c>: the problems of a plugin in one line (logs, the command).</summary>
-    public static string Problems(IEnumerable<CliPluginDependencyState> dependencies) => string.Join(", ", dependencies
-        .Where(d => d.Status != CliPluginDependencyStatuses.Ok)
+    /// <summary>The dependencies that block a plugin: its hard ones (requires, capabilities) that are not <c>ok</c>; never an optional one.</summary>
+    public static List<CliPluginDependencyState> Blocking(IEnumerable<CliPluginDependencyState> dependencies) =>
+        dependencies.Where(d => d.Kind != CliPluginDependencyKinds.Optional && d.Status != CliPluginDependencyStatuses.Ok).ToList();
+
+    /// <summary>
+    /// <c>contacts (missing), messaging &gt;=1.2 (found 1.1.0)</c>: the problems that block a plugin in one line (logs,
+    /// the command); optional dependencies are never listed.
+    /// </summary>
+    public static string Problems(IEnumerable<CliPluginDependencyState> dependencies) => string.Join(", ", Blocking(dependencies)
         .Select(d => $"{Named(d.Id, d.Range)} ({(d.Status == CliPluginDependencyStatuses.Incompatible ? $"found {d.Version ?? "unknown"}" : d.Status)})"));
 
     private static CliPluginDependencyState State(CliPluginDependencyEntry entry, string status, string? version = null, IReadOnlyList<string>? providedBy = null)
