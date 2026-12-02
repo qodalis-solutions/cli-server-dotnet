@@ -42,6 +42,12 @@ public partial class CliBuilder
     /// </summary>
     public CliDatabaseDrivers DatabaseDrivers { get; } = new();
 
+    /// <summary>
+    /// What plugins share with each other by name (<see cref="CliPluginContext.Provide"/>); in the server's services as
+    /// <see cref="CliPluginServices"/>.
+    /// </summary>
+    public CliPluginServices PluginServices { get; } = new();
+
     private readonly List<(ICliPluginEntry Entry, string? Id, JsonObject Options)> _codePlugins = [];
 
     internal IReadOnlyList<(ICliPluginEntry Entry, string? Id, JsonObject Options)> CodePlugins => _codePlugins;

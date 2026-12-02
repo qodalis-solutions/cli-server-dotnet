@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Qodalis.Cli.Abstractions.Notifications;
+using Qodalis.Cli.Abstractions.Plugins;
 using Qodalis.Cli.Abstractions.Restart;
 using Qodalis.Cli.Plugins;
 using Qodalis.Cli.Security;
@@ -59,13 +60,14 @@ public static class CliSystemNotifications
     }
 
     /// <summary>
-    /// "Plugin failed to load" and "Plugin needs configuration" from what this start loaded; the notifications of plugins
-    /// that load now (or are gone) are resolved.
+    /// "Plugin failed to load", "Plugin needs configuration" and "Plugin needs other plugins" from what this start
+    /// loaded; the notifications of plugins that load now (or are gone) are resolved.
     /// </summary>
     public static void SyncPlugins(ICliNotifications notifications, IReadOnlyList<CliServerPluginState> states)
     {
         var failed = new List<string>();
         var needs = new List<string>();
+        var dependencies = new List<string>();
         foreach (var s in states)
         {
             if (s.Status == CliServerPluginStatuses.Failed)
@@ -111,9 +113,35 @@ public static class CliSystemNotifications
                     },
                 });
             }
+            else if (s.Status == CliServerPluginStatuses.NeedsDependencies)
+            {
+                var key = CliNotificationKeys.PluginNeedsDependenciesPrefix + s.Name;
+                if (!CliNotificationInput.IsValidKey(key)) continue;
+                dependencies.Add(key);
+                var problems = (s.Dependencies ?? []).Where(d => d.Status != CliPluginDependencyStatuses.Ok).ToList();
+                var message = problems.Count > 0
+                    ? string.Join('\n', problems.Select(d => d.Message ?? CliPluginDependencyResolver.Message(d)))
+                    : "A plugin it requires did not load.";
+                notifications.Notify(new CliNotificationInput
+                {
+                    Key = key,
+                    Kind = "plugin",
+                    Severity = CliNotificationSeverities.Warning,
+                    Title = Title($"Plugin {s.Name} needs other plugins"),
+                    Message = message.Length > 2000 ? message[..2000] : message,
+                    Link = $"/plugins/{Uri.EscapeDataString(s.Package)}",
+                    RequiredPermission = Permission,
+                    Data = new JsonObject
+                    {
+                        ["plugin"] = s.Name, ["package"] = s.Package, ["version"] = s.Version, ["source"] = s.Source,
+                        ["dependencies"] = System.Text.Json.JsonSerializer.SerializeToNode(problems.Take(20).ToList()),
+                    },
+                });
+            }
         }
         notifications.ResolveMissing(CliNotificationKeys.PluginFailedPrefix, failed);
         notifications.ResolveMissing(CliNotificationKeys.PluginNeedsConfigurationPrefix, needs);
+        notifications.ResolveMissing(CliNotificationKeys.PluginNeedsDependenciesPrefix, dependencies);
     }
 
     private static string Title(string title) => title.Length > 200 ? title[..200] : title;

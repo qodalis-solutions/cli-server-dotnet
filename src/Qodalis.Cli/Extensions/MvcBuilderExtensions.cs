@@ -105,6 +105,7 @@ public static class MvcBuilderExtensions
         AddNotificationServices(builder.Services, cliBuilder);
 
         builder.Services.AddSingleton(new CliInstalledPlugins(cliBuilder.InstalledPlugins));
+        builder.Services.AddSingleton(cliBuilder.PluginServices);
         // The runtime registry: the builder's extensions when first resolved, then pages added and removed at runtime
         builder.Services.AddSingleton(_ => new CliDashboardExtensions(cliBuilder.DashboardExtensions));
 
