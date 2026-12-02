@@ -55,7 +55,7 @@ internal sealed class FakeMarketplaceNet : HttpMessageHandler
     public List<string> CdnCalls() => Calls.Where(c => !c.StartsWith(Market, StringComparison.Ordinal)).ToList();
 
     public void Publish(string name, IEnumerable<FakeVersion> versions, bool verified = true, string kind = "dashboard", string? title = null,
-        string? icon = null, JsonNode? serverPackages = null, string? extensionId = null)
+        string? icon = null, JsonNode? serverPackages = null, string? extensionId = null, IReadOnlyList<string>? aliases = null)
     {
         var records = new JsonArray();
         foreach (var v in versions)
@@ -110,6 +110,8 @@ internal sealed class FakeMarketplaceNet : HttpMessageHandler
         plugin["dashboardApi"] = records.FirstOrDefault(r => r!["version"]!.GetValue<string>() == latest)?["dashboardApi"]?.GetValue<int>() ?? 1;
         if (serverPackages != null) plugin["serverPackages"] = serverPackages.DeepClone();
         if (extensionId != null) plugin["extension"] = new JsonObject { ["id"] = extensionId };
+        // Old names that answer this entry (an official module's old package name)
+        if (aliases != null) plugin["aliases"] = new JsonArray(aliases.Select(a => (JsonNode?)a).ToArray());
         if (records.FirstOrDefault(r => r!["version"]!.GetValue<string>() == latest)?["config"] is { } latestConfig)
             plugin["config"] = latestConfig.DeepClone();
         plugin["versions"] = records;
@@ -161,7 +163,10 @@ internal sealed class FakeMarketplaceNet : HttpMessageHandler
         }
         var m = Regex.Match(path, "^/plugins/(.+?)(?:/versions/([^/]+))?$");
         if (!m.Success) return Json(HttpStatusCode.NotFound, new JsonObject { ["error"] = "not found" });
-        if (!Plugins.TryGetValue(Uri.UnescapeDataString(m.Groups[1].Value), out var plugin))
+        var asked = Uri.UnescapeDataString(m.Groups[1].Value);
+        // As the marketplace: an old name listed in an entry's aliases answers that entry
+        if (!Plugins.TryGetValue(asked, out var plugin)
+            && (plugin = Plugins.Values.FirstOrDefault(p => p["aliases"] is JsonArray a && a.Any(x => x?.GetValue<string>() == asked))) == null)
             return Json(HttpStatusCode.NotFound, new JsonObject { ["error"] = "plugin not found" });
         // As the marketplace: a plugin of another kind than the query's (default web) is not found
         var pluginKind = plugin["kind"]!.GetValue<string>();
