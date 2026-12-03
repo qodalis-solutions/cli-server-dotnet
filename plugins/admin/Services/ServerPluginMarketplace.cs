@@ -282,7 +282,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         {
             if (NuGetPackage.SatisfiesNuGetRange(pin.Version, range)) return pin;
         }
-        throw new ConsoleMarketplaceException(502, $"the marketplace pins {id} {string.Join(", ", pins.Select(p => p.Version))}, outside {range}");
+        throw new ConsoleMarketplaceException(502, $"the plugin store pins {id} {string.Join(", ", pins.Select(p => p.Version))}, outside {range}");
     }
 
     /// <summary>The server's runtime plugins.</summary>
@@ -487,7 +487,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         if (page != null) qs += $"&page={page}";
         if (pageSize != null) qs += $"&pageSize={pageSize}";
         var body = await GetJsonAsync($"{Url}{ConsoleMarketplace.MarketplaceApiPath}/plugins?{qs}", cancellationToken) as JsonObject;
-        if (body?["items"] is not JsonArray all) throw new ConsoleMarketplaceException(502, "marketplace unreachable");
+        if (body?["items"] is not JsonArray all) throw new ConsoleMarketplaceException(502, "plugin store unreachable");
         var items = all.OfType<JsonObject>().Where(i => CliServerPlugins.IsValidName(Str(i, "name")) && Str(i, "kind") == "server").ToList();
         var filtered = items.Count == all.Count;
         var annotated = new JsonArray();
@@ -605,7 +605,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
 
     private async Task<JsonNode?> GetJsonAsync(string url, CancellationToken cancellationToken)
     {
-        var what = url.StartsWith(Url, StringComparison.Ordinal) ? "marketplace unreachable" : "NuGet feed unreachable";
+        var what = url.StartsWith(Url, StringComparison.Ordinal) ? "plugin store unreachable" : "NuGet feed unreachable";
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -629,7 +629,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         if (await GetJsonAsync($"{Url}{ConsoleMarketplace.MarketplaceApiPath}/plugins/{Uri.EscapeDataString(name!)}?{PlatformQuery()}", cancellationToken)
             is not JsonObject plugin)
             throw new ConsoleMarketplaceException(404, $"plugin not found: {name}");
-        if (Str(plugin, "name") != name) throw new ConsoleMarketplaceException(502, "marketplace unreachable");
+        if (Str(plugin, "name") != name) throw new ConsoleMarketplaceException(502, "plugin store unreachable");
         return plugin;
     }
 
@@ -738,7 +738,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && PluginsFolder.ErrorFor(ex, _plugins.Dir, FolderHint) != null)
         {
-            _logger.LogError(ex, "[qcli-admin] server marketplace: the plugins folder cannot be written");
+            _logger.LogError(ex, "[qcli-admin] server plugin store: the plugins folder cannot be written");
             throw new ConsoleMarketplaceException(500, PluginsFolder.ErrorFor(ex, _plugins.Dir, FolderHint)!);
         }
         finally
@@ -800,7 +800,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             var (plugin, own, target) = await PrepareAsync(name, version, cancellationToken);
             var package = Str(own, "package")!;
             if (!string.Equals(package, current.Package, StringComparison.OrdinalIgnoreCase))
-                throw new ConsoleMarketplaceException(409, $"the marketplace's package is {package}, {current.Package} is installed: remove it first");
+                throw new ConsoleMarketplaceException(409, $"the plugin store's package is {package}, {current.Package} is installed: remove it first");
             var targetVersion = Str(target, "version")!;
             if (string.Equals(targetVersion, current.Version, StringComparison.OrdinalIgnoreCase))
                 return View(current).With(restartRequired: RestartPending(current.Name), changed: false, previousVersion: current.Version);
@@ -881,7 +881,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         if (Install == "off") throw new ConsoleMarketplaceException(403, "install disabled");
         if (Install == "verified" && !IsTrue(plugin["publisher"]?["verified"])) throw new ConsoleMarketplaceException(403, "publisher not verified");
         var own = PlatformsOf(plugin).GetValueOrDefault(Platform) ?? throw new ConsoleMarketplaceException(400, $"not available for {Platform}: {name}");
-        if (!CliServerPlugins.IsValidPackage(Str(own, "package"))) throw new ConsoleMarketplaceException(502, "invalid marketplace record: package");
+        if (!CliServerPlugins.IsValidPackage(Str(own, "package"))) throw new ConsoleMarketplaceException(502, "invalid plugin store record: package");
         var listed = ListedVersions(plugin, own);
         var server = ServerVersion;
         JsonObject? target;
@@ -1040,7 +1040,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         var version = Str(target, "version")!;
         var integrity = Str(target, "integrity");
         if (integrity == null || !Sha512().IsMatch(integrity))
-            throw new ConsoleMarketplaceException(502, "the marketplace record has no sha512 integrity");
+            throw new ConsoleMarketplaceException(502, "the plugin store record has no sha512 integrity");
         if (IsBuiltIn(Str(plugin, "name"), package, AddedInCode(package)))
         {
             // Part of the server: recorded with the server's copy's version, nothing downloaded or extracted
@@ -1150,7 +1150,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
                 else
                 {
                     throw new ConsoleMarketplaceException(400,
-                        $"untrusted dependency: {dependency.Id} (the marketplace gives no sha512 for it; a host can allow it with TrustedDependencies)");
+                        $"untrusted dependency: {dependency.Id} (the plugin store gives no sha512 for it; a host can allow it with TrustedDependencies)");
                 }
                 var depBytes = await DownloadAsync(dependency.Id, resolved, cancellationToken);
                 if (expected != null && !CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(Sha512Integrity(depBytes)),

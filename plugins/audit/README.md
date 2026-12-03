@@ -86,7 +86,7 @@ reads the log through `GET/DELETE /api/v1/qcli/audit`.
 ## Install from the Console or in code
 
 The package declares an entry point (`AuditPluginEntry`, plugin id `audit`), so it can be installed from the Console's
-marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
+plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
 cli.AddPlugin<AuditPluginEntry>(new { maxEntries = 5000 });

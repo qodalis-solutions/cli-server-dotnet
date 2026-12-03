@@ -106,7 +106,7 @@ public sealed partial class CliAdminCommandProcessor
         public override string Command { get; set; } = "console";
         // The command's old name
         public override IEnumerable<string>? Aliases { get; set; } = ["dashboard"];
-        public override string Description { get; set; } = "Console plugins from the marketplace: list the installed ones, search, info, install, update, remove (alias: admin dashboard)";
+        public override string Description { get; set; } = "Console plugins from the plugin store: list the installed ones, search, info, install, update, remove (alias: admin dashboard)";
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
 
@@ -118,7 +118,7 @@ public sealed partial class CliAdminCommandProcessor
     {
         public override string Command { get; set; } = "list";
         public override IEnumerable<string>? Aliases { get; set; } = ["ls"];
-        public override string Description { get; set; } = "Lists the Console plugins installed from the marketplace: page id, package, version, who installed them";
+        public override string Description { get; set; } = "Lists the Console plugins installed from the plugin store: page id, package, version, who installed them";
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
 
@@ -127,7 +127,7 @@ public sealed partial class CliAdminCommandProcessor
             var plugins = await marketplace.InstalledAsync(checkUpdates: true, cancellationToken);
             if (Flag(command, "json")) return ToJson(plugins);
             if (plugins.Count == 0)
-                return $"No Console plugins installed (marketplace {marketplace.Url}, install: {marketplace.Install}; admin console search <query> finds some).";
+                return $"No Console plugins installed (plugin store {marketplace.Url}, install: {marketplace.Install}; admin console search <query> finds some).";
             return $"{plugins.Count} Console plugin(s) from {marketplace.Url} (install: {marketplace.Install})\n" + AdminFormat.Table(
                 ["ID", "Package", "Version", "Installed", "By"],
                 plugins.Select(p => new[]
@@ -141,7 +141,7 @@ public sealed partial class CliAdminCommandProcessor
     private sealed class ConsoleSearchProcessor(ConsoleMarketplace marketplace) : CliCommandProcessor
     {
         public override string Command { get; set; } = "search";
-        public override string Description { get; set; } = "Searches the marketplace's Console plugins: package, version, publisher, whether it can be installed";
+        public override string Description { get; set; } = "Searches the plugin store's Console plugins: package, version, publisher, whether it can be installed";
         public override string? Module { get; set; } = ModuleName;
         public override bool? AcceptsRawInput => true;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
@@ -153,14 +153,14 @@ public sealed partial class CliAdminCommandProcessor
             var result = await marketplace.SearchAsync(query, pageSize: 50, cancellationToken: cancellationToken);
             if (Flag(command, "json")) return result.ToJsonString(Json);
             var items = result["items"]!.AsArray().OfType<JsonObject>().ToList();
-            if (items.Count == 0) return query.Length > 0 ? $"No Console plugins match \"{query}\"." : "The marketplace lists no Console plugins.";
+            if (items.Count == 0) return query.Length > 0 ? $"No Console plugins match \"{query}\"." : "The plugin store lists no Console plugins.";
             static string Status(JsonObject p)
             {
                 string status;
                 if (p["installed"] is JsonObject code && Text(code["source"]) == "code")
                 {
                     var version = Text(code["version"]);
-                    status = $"added in code{(version != null ? $" {version}" : "")}{(p["updateAvailable"]?.GetValue<bool>() == true ? ", newer version in the marketplace" : "")}";
+                    status = $"added in code{(version != null ? $" {version}" : "")}{(p["updateAvailable"]?.GetValue<bool>() == true ? ", newer version in the plugin store" : "")}";
                 }
                 else if (p["installed"] is JsonObject installed)
                 {
@@ -191,7 +191,7 @@ public sealed partial class CliAdminCommandProcessor
     private sealed class ConsoleInstallProcessor(ConsoleMarketplace marketplace, IServiceProvider services) : CliCommandProcessor
     {
         public override string Command { get; set; } = "install";
-        public override string Description { get; set; } = "Installs a Console plugin from the marketplace (the newest version this Console runs, or name@version)";
+        public override string Description { get; set; } = "Installs a Console plugin from the plugin store (the newest version this Console runs, or name@version)";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
         public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.ConsoleInstall];

@@ -112,14 +112,14 @@ when the [databases plugin](../databases/README.md#terminal-commands) runs them 
 ## Install from the Console or in code
 
 The package declares an entry point (`JobsEfCorePluginEntry`, plugin id `jobs-efcore`), so it can be installed from the Console's
-marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
+plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
 cli.AddPlugin<JobsEfCorePluginEntry>(new { dialect = "postgres", connectionString = "Host=db;Database=app;Username=app;Password=..." });
 ```
 
 Its settings (config provider `jobs-efcore` unless noted; code options are their defaults, saved settings override them):
-`dialect`, `connectionString` (secret; empty: the connection of the dialect's driver plugin, database-postgres or database-mssql, which also brings the postgres and mssql providers when installed from the marketplace), `tablePrefix`; kept in `plugin-settings.json` and read at start. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
+`dialect`, `connectionString` (secret; empty: the connection of the dialect's driver plugin, database-postgres or database-mssql, which also brings the postgres and mssql providers when installed from the plugin store), `tablePrefix`; kept in `plugin-settings.json` and read at start. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
 [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## License

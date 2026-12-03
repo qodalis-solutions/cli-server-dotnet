@@ -341,7 +341,7 @@ History retention is also a setting: `config get jobs` / `config set jobs.histor
 ## Install from the Console or in code
 
 The package declares an entry point (`JobsPluginEntry`, plugin id `jobs`), so it can be installed from the Console's
-marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
+plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
 cli.AddPlugin<JobsPluginEntry>();

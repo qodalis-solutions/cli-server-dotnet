@@ -41,7 +41,7 @@ None of its own: the provider is queried through the [data explorer](../../READM
 ## Install from the Console or in code
 
 The package declares an entry point (`MysqlPluginEntry`, plugin id `data-explorer-mysql`), so it can be installed from the Console's
-marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
+plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
 cli.AddPlugin<MysqlPluginEntry>(new { name = "app" });

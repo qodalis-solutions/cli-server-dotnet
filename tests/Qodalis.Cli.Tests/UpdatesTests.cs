@@ -44,7 +44,7 @@ internal sealed class FakeUpdateSearch
         };
     }
 
-    public async Task WaitForCallAsync() => Assert.True(await Called.WaitAsync(TimeSpan.FromSeconds(10)), "the marketplace was not asked");
+    public async Task WaitForCallAsync() => Assert.True(await Called.WaitAsync(TimeSpan.FromSeconds(10)), "the plugin store was not asked");
 }
 
 /// <summary>The NuGet flat container's <c>qodalis.cli/index.json</c> in memory.</summary>
@@ -340,10 +340,10 @@ public sealed class UpdatesTests : IAsyncLifetime
         var notifications = new CliNotificationService();
         var c = Checker(server, dashboard, notifications: notifications);
         await c.CheckAsync();
-        server.Failures.Enqueue(new ConsoleMarketplaceException(502, "marketplace unreachable"));
-        dashboard.Failures.Enqueue(new ConsoleMarketplaceException(502, "marketplace unreachable"));
+        server.Failures.Enqueue(new ConsoleMarketplaceException(502, "plugin store unreachable"));
+        dashboard.Failures.Enqueue(new ConsoleMarketplaceException(502, "plugin store unreachable"));
         var result = await c.CheckAsync();
-        Assert.Equal("Console plugins: marketplace unreachable; server plugins: marketplace unreachable", result.Error);
+        Assert.Equal("Console plugins: plugin store unreachable; server plugins: plugin store unreachable", result.Error);
         Assert.Equal(["weather"], result.ServerPlugins.Select(i => i.Name));
         Assert.Equal([Tickets], result.ConsolePlugins.Select(i => i.Name));
         Assert.Equal(["jobs"], result.CodePlugins.Select(i => i.Name));
@@ -462,9 +462,9 @@ public sealed class UpdatesTests : IAsyncLifetime
         await job.ExecuteAsync(context, CancellationToken.None);
         Assert.Equal(2, server.Calls.Count);
         Assert.Equal(["0 update(s) available"], context.Lines);
-        server.Failures.Enqueue(new ConsoleMarketplaceException(502, "marketplace unreachable"));
+        server.Failures.Enqueue(new ConsoleMarketplaceException(502, "plugin store unreachable"));
         var failed = await Assert.ThrowsAsync<InvalidOperationException>(() => job.ExecuteAsync(new FakeJobContext(), CancellationToken.None));
-        Assert.Equal("server plugins: marketplace unreachable", failed.Message);
+        Assert.Equal("server plugins: plugin store unreachable", failed.Message);
         // no timer of its own besides the first check's (fired)
         Assert.Equal(0, clock.ArmedTimers);
         c.Stop();

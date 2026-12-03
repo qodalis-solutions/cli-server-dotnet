@@ -123,8 +123,8 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
     [Fact]
     public void RefusesAnInvalidMarketplaceUrlOrPolicy()
     {
-        Assert.StartsWith("invalid marketplace url", Assert.Throws<ArgumentException>(() => new ConsoleMarketplaceOptions { Url = "ftp://x" }.Validate()).Message);
-        Assert.StartsWith("invalid marketplace install policy", Assert.Throws<ArgumentException>(() => new ConsoleMarketplaceOptions { Install = "everyone" }.Validate()).Message);
+        Assert.StartsWith("invalid plugin store url", Assert.Throws<ArgumentException>(() => new ConsoleMarketplaceOptions { Url = "ftp://x" }.Validate()).Message);
+        Assert.StartsWith("invalid plugin store install policy", Assert.Throws<ArgumentException>(() => new ConsoleMarketplaceOptions { Install = "everyone" }.Validate()).Message);
         new ConsoleMarketplaceOptions { Enabled = false, Url = "ftp://x" }.Validate();
         Assert.Throws<ArgumentException>(() => new ConsoleMarketplace(new ConsoleMarketplaceOptions { Url = "x" }, "/tmp", new CliConsoleExtensions([]), () => []));
     }
@@ -174,7 +174,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         {
             File.SetUnixFileMode(root, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             Assert.Equal("EACCES", PluginsFolder.UnwritableCode(folder));
-            Assert.Equal($"the marketplace cannot write the plugins folder {folder}: permission denied (EACCES). Installing, updating and removing plugins will fail. {PluginsFolder.DataDirHint}.",
+            Assert.Equal($"the plugin store cannot write the plugins folder {folder}: permission denied (EACCES). Installing, updating and removing plugins will fail. {PluginsFolder.DataDirHint}.",
                 PluginsFolder.UnwritableWarning([(folder, PluginsFolder.DataDirHint)]));
             Assert.Null(PluginsFolder.UnwritableWarning([]));
         }
@@ -386,7 +386,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         foreach (var res in new[] { await h.Get($"{Base}/plugins"), await h.Get($"{Base}/plugins/{Tickets}"), await h.Post(new { name = Tickets }) })
         {
             Assert.Equal(502, (int)res.StatusCode);
-            Assert.Equal("""{"error":"marketplace unreachable"}""", await res.Content.ReadAsStringAsync());
+            Assert.Equal("""{"error":"plugin store unreachable"}""", await res.Content.ReadAsStringAsync());
         }
         Assert.Empty(Entries(h.Dir));
         // a marketplace answering 500 counts as unreachable too
@@ -533,7 +533,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         Assert.Equal("not a Console plugin: @acme/web-thing", await Error(await h.Post(new { name = "@acme/web-thing" })));
         var bad = await h.Post(new { name = "@acme/cli-dashboard-bad" });
         Assert.Equal(502, (int)bad.StatusCode);
-        Assert.Equal("invalid marketplace record: files", await Error(bad));
+        Assert.Equal("invalid plugin store record: files", await Error(bad));
         Assert.Empty(Entries(h.Dir));
     }
 
@@ -913,7 +913,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         // console:install is in the catalog
         var catalog = (await Json(await h.GetAsync($"{V1}/permissions", tokens["root"]))).AsArray();
         Assert.Contains(catalog, p => p!.ToJsonString() ==
-            """{"name":"console:install","description":"Install, update and remove Console plugins from the marketplace (dashboard:install, its old name, is the same)","group":"Server","surface":"cli"}""");
+            """{"name":"console:install","description":"Install, update and remove Console plugins from the plugin store (dashboard:install, its old name, is the same)","group":"Server","surface":"cli"}""");
     }
 
     [Fact]
@@ -955,7 +955,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         net.Publish("@other/cli-dashboard-crm", V("0.1.0"), verified: false);
         var h = await StartAsync(net);
 
-        Assert.Equal($"No Console plugins installed (marketplace {Market}, install: verified; admin console search <query> finds some).", await h.Run("admin console"));
+        Assert.Equal($"No Console plugins installed (plugin store {Market}, install: verified; admin console search <query> finds some).", await h.Run("admin console"));
         Assert.Equal(string.Join('\n',
             "Package                      Version  Publisher         Status",
             $"{Tickets}  1.1.0    @acme (verified)  installable; needs server plugin Acme.Cli.Plugin.Tickets",
@@ -991,7 +991,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
     public async Task TheCommand_ReportsAnUnreachableMarketplace()
     {
         var h = await StartAsync(new FakeMarketplaceNet { MarketplaceDown = true });
-        Assert.Equal("Error: marketplace unreachable", await h.Run("admin console search"));
-        Assert.Equal("Error: marketplace unreachable", await h.Run($"admin console install {Tickets}"));
+        Assert.Equal("Error: plugin store unreachable", await h.Run("admin console search"));
+        Assert.Equal("Error: plugin store unreachable", await h.Run($"admin console install {Tickets}"));
     }
 }

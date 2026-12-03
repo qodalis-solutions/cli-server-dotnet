@@ -304,7 +304,7 @@ in the process that creates the token. Every service may validate tokens over th
 ## Install from the Console or in code
 
 The package declares an entry point (`PublicApiPluginEntry`, plugin id `public-api`), so it can be installed from the Console's
-marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
+plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
 cli.AddPlugin<PublicApiPluginEntry>(new { requestsPerDay = 1000 });

@@ -211,7 +211,7 @@ public sealed class UpdateChecker : IDisposable
                     {
                         Id = JobId,
                         Name = JobId,
-                        Description = "Checks the marketplace and NuGet for newer versions of the plugins and the server",
+                        Description = "Checks the plugin store and NuGet for newer versions of the plugins and the server",
                         Group = "system",
                         Tags = ["system", "updates"],
                         Interval = interval,

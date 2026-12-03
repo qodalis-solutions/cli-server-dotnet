@@ -45,7 +45,7 @@ None of its own: the storage is reached through the [filesystem plugin](../files
 ## Install from the Console or in code
 
 The package declares an entry point (`SqlitePluginEntry`, plugin id `filesystem-sqlite`), so it can be installed from the Console's
-marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
+plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
 cli.AddPlugin<SqlitePluginEntry>(new { readOnly = false });

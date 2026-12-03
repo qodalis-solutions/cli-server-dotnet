@@ -2,16 +2,16 @@
 
 The PostgreSQL driver of [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet): `Npgsql` (ADO.NET, for the databases plugin) and `Npgsql.EntityFrameworkCore.PostgreSQL` (EF Core, for the EF Core stores), in one package, so the
 [databases plugin](../databases/README.md) and the EF Core stores (audit-efcore, config-efcore, filesystem-efcore,
-jobs-efcore, public-api-efcore, users-efcore) installed from the marketplace can keep their data in PostgreSQL.
+jobs-efcore, public-api-efcore, users-efcore) installed from the plugin store can keep their data in PostgreSQL.
 
-A plugin installed from the marketplace runs in a load context of its own with the assemblies of its own dependencies:
+A plugin installed from the plugin store runs in a load context of its own with the assemblies of its own dependencies:
 the stores ship their SQLite provider, not a PostgreSQL driver. Install this plugin next to them: it shares its
 folder's assemblies with the other plugins, each of which loads the driver in its own context (bound to its own copy of
 EF Core), and registers the `postgres` dialect with one connection they all can use.
 
 ## Install from the Console
 
-Install **database-postgres** from the Console's marketplace (Plugins > Server), set its connection, then restart:
+Install **database-postgres** from the Console's plugin store (Plugins > Server), set its connection, then restart:
 
 | Setting | Type | Default | |
 |---|---|---|---|

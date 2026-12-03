@@ -47,7 +47,7 @@ None of its own: the provider is queried through the [data explorer](../../READM
 ## Install from the Console or in code
 
 The package declares an entry point (`ElasticsearchPluginEntry`, plugin id `data-explorer-elasticsearch`), so it can be installed from the Console's
-marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
+plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
 cli.AddPlugin<ElasticsearchPluginEntry>(new { name = "app" });

@@ -202,7 +202,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor
         public override string Command { get; set; } = "plugins";
         public override IEnumerable<string>? Aliases { get; set; } = ["modules"];
         public override string Description { get; set; } =
-            "Command modules: list them, enable or disable one; plugin dependencies (deps); server plugins from the marketplace: search, installed, install, update, remove";
+            "Command modules: list them, enable or disable one; plugin dependencies (deps); server plugins from the plugin store: search, installed, install, update, remove";
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
 

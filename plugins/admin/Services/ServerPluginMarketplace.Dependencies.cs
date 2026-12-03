@@ -328,7 +328,7 @@ public sealed partial class ServerPluginMarketplace
                     Conflict(new ServerPluginPlanConflict
                     {
                         Id = entry.Id, Kind = "capability", Reason = "capability",
-                        Message = $"{from} needs a plugin that provides {entry.Id}: none is installed{(offered.Count > 0 ? $" (the marketplace has: {string.Join(", ", offered)})" : "")}",
+                        Message = $"{from} needs a plugin that provides {entry.Id}: none is installed{(offered.Count > 0 ? $" (the plugin store has: {string.Join(", ", offered)})" : "")}",
                         RequiredBy = [from],
                     });
                     continue;
@@ -427,7 +427,7 @@ public sealed partial class ServerPluginMarketplace
         }
         catch (ConsoleMarketplaceException ex) when (ex.Status == 404)
         {
-            return (null, null, "missing", "the marketplace has no such plugin");
+            return (null, null, "missing", "the plugin store has no such plugin");
         }
         var own = PlatformsOf(plugin).GetValueOrDefault(Platform);
         if (Str(plugin, "kind") != "server" || own == null || !CliServerPlugins.IsValidPackage(Str(own, "package")))

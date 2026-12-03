@@ -74,10 +74,10 @@ public class ConsoleMarketplaceOptions
         if (!Enabled) return;
         var url = (Url ?? string.Empty).Trim().TrimEnd('/');
         if (!Regex.IsMatch(url, @"^https?://[^/\s]+", RegexOptions.IgnoreCase))
-            throw new ArgumentException($"invalid marketplace url: {Url}", nameof(Url));
+            throw new ArgumentException($"invalid plugin store url: {Url}", nameof(Url));
         if (Install is not ("verified" or "listed" or "off"))
-            throw new ArgumentException($"invalid marketplace install policy: {Install}", nameof(Install));
-        if (Timeout <= TimeSpan.Zero) throw new ArgumentException("invalid marketplace timeout", nameof(Timeout));
+            throw new ArgumentException($"invalid plugin store install policy: {Install}", nameof(Install));
+        if (Timeout <= TimeSpan.Zero) throw new ArgumentException("invalid plugin store timeout", nameof(Timeout));
         if (!Regex.IsMatch((NuGetFeed ?? string.Empty).Trim(), @"^https?://[^/\s]+", RegexOptions.IgnoreCase))
             throw new ArgumentException($"invalid NuGet feed: {NuGetFeed}", nameof(NuGetFeed));
     }
@@ -595,7 +595,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
     /// <summary>The files to store: exactly one <c>.js</c> (as <c>extension.js</c>) and at most one <c>.css</c> (as <c>extension.css</c>).</summary>
     private static List<PlannedFile> PlannedFiles(JsonNode? files)
     {
-        static ConsoleMarketplaceException Invalid() => new(502, "invalid marketplace record: files");
+        static ConsoleMarketplaceException Invalid() => new(502, "invalid plugin store record: files");
         if (files is not JsonArray list || list.Count == 0 || list.Count > 2) throw Invalid();
         var planned = new List<PlannedFile>();
         foreach (var node in list)
@@ -634,7 +634,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
         if (page != null) qs.Add($"page={page}");
         if (pageSize != null) qs.Add($"pageSize={pageSize}");
         var body = await GetJsonAsync($"/plugins?{string.Join('&', qs)}", cancellationToken) as JsonObject;
-        if (body?["items"] is not JsonArray all) throw new ConsoleMarketplaceException(502, "marketplace unreachable");
+        if (body?["items"] is not JsonArray all) throw new ConsoleMarketplaceException(502, "plugin store unreachable");
         // Only Console plugins (kind dashboard, or console), whatever an older marketplace sends
         var items = all.OfType<JsonObject>().Where(i => IsValidName(Str(i, "name")) && IsConsoleKind(Str(i, "kind"))).ToList();
         // A marketplace that ignored the kind filter counted its other plugins too: its total only holds when it sent nothing else
@@ -769,12 +769,12 @@ public sealed partial class ConsoleMarketplace : IDisposable
                 }
                 return null;
             }
-            if (!response.IsSuccessStatusCode) throw new ConsoleMarketplaceException(502, "marketplace unreachable");
+            if (!response.IsSuccessStatusCode) throw new ConsoleMarketplaceException(502, "plugin store unreachable");
             return JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         }
         catch (Exception ex) when (ex is not ConsoleMarketplaceException && !cancellationToken.IsCancellationRequested)
         {
-            throw new ConsoleMarketplaceException(502, "marketplace unreachable");
+            throw new ConsoleMarketplaceException(502, "plugin store unreachable");
         }
     }
 
@@ -796,7 +796,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
         }
         var aliased = plugin["aliases"] is JsonArray aliases && aliases.Any(a => a is JsonValue v && v.GetValueKind() == JsonValueKind.String && v.GetValue<string>() == name)
             && SamePlugin(Str(plugin, "name"), name);
-        if (Str(plugin, "name") != name && !aliased) throw new ConsoleMarketplaceException(502, "marketplace unreachable");
+        if (Str(plugin, "name") != name && !aliased) throw new ConsoleMarketplaceException(502, "plugin store unreachable");
         if (plugin["versions"] is not JsonArray) plugin["versions"] = new JsonArray();
         return plugin;
     }
@@ -1100,7 +1100,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && PluginsFolder.ErrorFor(ex, Dir, FolderHint) != null)
         {
-            _logger.LogError(ex, "[qcli-admin] Console marketplace: the plugins folder cannot be written");
+            _logger.LogError(ex, "[qcli-admin] Console plugin store: the plugins folder cannot be written");
             throw new ConsoleMarketplaceException(500, PluginsFolder.ErrorFor(ex, Dir, FolderHint)!);
         }
         finally

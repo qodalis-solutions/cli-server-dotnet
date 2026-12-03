@@ -64,7 +64,7 @@ public class ConsoleMarketplaceController(ConsoleMarketplace marketplace, ILogge
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "[qcli-admin] Console marketplace request failed");
+            logger.LogError(ex, "[qcli-admin] Console plugin store request failed");
             return Error(500, "internal server error");
         }
     }
