@@ -20,6 +20,8 @@ public class CliController : ControllerBase
     private static readonly JsonSerializerOptions _jsonOptions = new JsonSerializerOptions
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        // Output blocks as the Node and Python servers write them ("·", not "\u00B7")
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
     private readonly ICliCommandRegistry _registry;

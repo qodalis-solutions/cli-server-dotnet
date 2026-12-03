@@ -93,10 +93,10 @@ public interface ICliOutput
     // Live
 
     /// <summary>
-    /// Starts a progress (a spinner, or a bar with <paramref name="total"/>) and sends it. Its id is
+    /// Starts a progress (a spinner, or a bar with <paramref name="total"/>) and sends it at once. Its id is
     /// <paramref name="id"/>, or <c>progress-1</c>, <c>progress-2</c>, ...
     /// </summary>
-    ICliProgress Progress(string? label = null, double? total = null, string? id = null);
+    ICliProgress Progress(string? label = null, double? total = null, string? id = null, double? value = null);
 
     /// <summary>Sends <paramref name="block"/> under <paramref name="id"/>: it replaces the earlier block of that id.</summary>
     void Update(string id, CliServerOutput block);
@@ -108,7 +108,7 @@ public interface ICliOutput
 
     /// <summary>
     /// Asks yes or no. <c>true</c> without asking when the command line has <c>--</c><paramref name="flag"/>
-    /// (pass <c>null</c> for no flag); when the client cannot answer, <paramref name="default"/>, or
+    /// set to true (pass <c>null</c> for no flag); when the client cannot answer, <paramref name="default"/>, or
     /// <see cref="CliPromptUnavailableException"/> without one. Cancelled or timed out: <c>false</c>.
     /// </summary>
     Task<bool> ConfirmAsync(string message, bool? @default = null, string? flag = "yes");

@@ -59,14 +59,14 @@ public class OutputV2EndpointTests
     }
 
     /// <summary>Reads SSE events from an open stream, answering prompts through <paramref name="onPrompt"/>.</summary>
-    private static async Task<List<(string Event, JsonElement Data)>> StreamAsync(HttpClient client, object body,
+    private static async Task<List<(string Event, JsonElement Data, string Raw)>> StreamAsync(HttpClient client, object body,
         Func<JsonElement, Task>? onPrompt = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/qcli/execute/stream") { Content = JsonContent.Create(body) };
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
         response.EnsureSuccessStatusCode();
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync());
-        var events = new List<(string, JsonElement)>();
+        var events = new List<(string, JsonElement, string)>();
         string? name = null;
         while (await reader.ReadLineAsync() is { } line)
         {
@@ -74,7 +74,7 @@ public class OutputV2EndpointTests
             else if (line.StartsWith("data: ", StringComparison.Ordinal))
             {
                 var data = JsonDocument.Parse(line["data: ".Length..]).RootElement.Clone();
-                events.Add((name!, data));
+                events.Add((name!, data, line["data: ".Length..]));
                 if (name == "prompt" && onPrompt != null) await onPrompt(data);
                 if (name is "done" or "error") break;
             }
@@ -103,6 +103,9 @@ public class OutputV2EndpointTests
         await using var h = await StartAsync();
 
         var events = await StreamAsync(h.Client, Body("demo", ["output"], version: version));
+        // The same bytes too: key order and the raw "·"
+        var lines = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "fixtures", "output-v2", file)).Where(l => l.Length > 0).ToList();
+        Assert.Equal(lines, events.Where(e => e.Event == "output").Select(e => e.Raw));
         var outputs = events.Where(e => e.Event == "output").Select(e => JsonNode.Parse(e.Data.GetRawText())).ToList();
 
         Assert.Equal(expected.Count, outputs.Count);
@@ -264,6 +267,36 @@ public class OutputV2EndpointTests
         var withYes = await ExecuteAsync(h.Client, Body("ask", args: new Dictionary<string, object> { ["yes"] = true }, version: 2));
         Assert.Equal(0, withYes.GetProperty("exitCode").GetInt32());
         Assert.Equal(["deleted", "name: x"], withYes.GetProperty("outputs").EnumerateArray().Select(o => o.GetProperty("value").GetString()));
+    }
+
+    [Fact]
+    public async Task AbortedRequest_CancelsTheWaitingPrompt_AndClosesTheStream()
+    {
+        await using var h = await StartAsync();
+        var broker = h.Host.Services.GetRequiredService<CliPromptBroker>();
+        using var abort = new CancellationTokenSource();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/qcli/execute/stream")
+        {
+            Content = JsonContent.Create(Body("demo", ["output"], new Dictionary<string, object> { ["prompt"] = true }, version: 2, interactive: true)),
+        };
+        var response = await h.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, abort.Token);
+        var reader = new StreamReader(await response.Content.ReadAsStreamAsync(abort.Token));
+        string? streamId = null;
+        while (streamId == null && await reader.ReadLineAsync(abort.Token) is { } line)
+        {
+            if (line.StartsWith("data: {\"streamId\"", StringComparison.Ordinal))
+                streamId = JsonDocument.Parse(line["data: ".Length..]).RootElement.GetProperty("streamId").GetString();
+        }
+        Assert.NotNull(streamId);
+        Assert.Equal(1, broker.OpenStreams);
+
+        // The client goes away
+        abort.Cancel();
+        reader.Dispose();
+        response.Dispose();
+        for (var i = 0; i < 100 && broker.OpenStreams > 0; i++) await Task.Delay(20);
+        Assert.Equal(0, broker.OpenStreams);
+        Assert.Equal(HttpStatusCode.NotFound, (await AnswerAsync(h.Client, new { streamId, id = "p1", value = true })).StatusCode);
     }
 
     [Fact]

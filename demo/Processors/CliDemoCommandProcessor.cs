@@ -121,6 +121,7 @@ public class CliDemoOutputProcessor : CliCommandProcessor, ICliOutputCommandProc
 
     private static KeyValuePair<string, object?> Entry(string key, object? value) => new(key, value);
 
+    /// <summary>A flag set to true or "true".</summary>
     private static bool IsSet(CliProcessCommand command, string flag) =>
-        command.Args.TryGetValue(flag, out var value) && value?.ToString() is not ("False" or "false");
+        command.Args.TryGetValue(flag, out var value) && value?.ToString() is "True" or "true";
 }

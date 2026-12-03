@@ -238,10 +238,10 @@ public abstract class CliOutputBase : ICliOutput
     public void Actions(IEnumerable<CliAction> items) => Emit(new ActionsOutput { Items = [.. items] });
 
     /// <inheritdoc />
-    public ICliProgress Progress(string? label = null, double? total = null, string? id = null)
+    public ICliProgress Progress(string? label = null, double? total = null, string? id = null, double? value = null)
     {
-        var progress = new ProgressHandle(this, id ?? $"progress-{Interlocked.Increment(ref _progressCount)}", label, total);
-        Emit(new ProgressOutput { Id = progress.Id, Label = label, Total = total });
+        var progress = new ProgressHandle(this, id ?? $"progress-{Interlocked.Increment(ref _progressCount)}", label, total, value);
+        Emit(new ProgressOutput { Id = progress.Id, Label = label, Value = value, Total = total });
         return progress;
     }
 
@@ -302,20 +302,17 @@ public abstract class CliOutputBase : ICliOutput
 
     private string NextPromptId() => $"p{Interlocked.Increment(ref _promptCount)}";
 
-    /// <summary>Whether the command line has <c>--</c><paramref name="flag"/> (and it is not <c>false</c>).</summary>
+    /// <summary>Whether the command line has <c>--</c><paramref name="flag"/> set to <c>true</c> or <c>"true"</c>.</summary>
     private bool HasFlag(string flag)
     {
-        if (_command?.Args == null) return false;
-        var match = _command.Args.FirstOrDefault(a => string.Equals(a.Key, flag, StringComparison.OrdinalIgnoreCase));
-        if (match.Key == null) return false;
-        return match.Value switch
+        if (_command?.Args == null || !_command.Args.TryGetValue(flag, out var value)) return false;
+        return value switch
         {
-            null => true,
             bool b => b,
-            JsonElement { ValueKind: JsonValueKind.False } => false,
-            JsonElement { ValueKind: JsonValueKind.String } s => !string.Equals(s.GetString(), "false", StringComparison.OrdinalIgnoreCase),
-            string s => !string.Equals(s, "false", StringComparison.OrdinalIgnoreCase),
-            _ => true,
+            JsonElement { ValueKind: JsonValueKind.True } => true,
+            JsonElement { ValueKind: JsonValueKind.String } s => s.GetString() == "true",
+            string s => s == "true",
+            _ => false,
         };
     }
 
@@ -385,10 +382,10 @@ public abstract class CliOutputBase : ICliOutput
         _ => value,
     };
 
-    private sealed class ProgressHandle(CliOutputBase output, string id, string? label, double? total) : ICliProgress
+    private sealed class ProgressHandle(CliOutputBase output, string id, string? label, double? total, double? value) : ICliProgress
     {
         private string? _label = label;
-        private double? _value;
+        private double? _value = value;
 
         public string Id { get; } = id;
 
