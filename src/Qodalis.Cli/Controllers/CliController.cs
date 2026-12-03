@@ -29,6 +29,7 @@ public class CliController : ControllerBase
     private readonly CliServerOptions _serverOptions;
     private readonly CliCommandUsage? _usage;
     private readonly ICliEventBus? _events;
+    private readonly CliPromptBroker? _prompts;
 
     /// <summary>
     /// Initializes a new instance of <see cref="CliController"/>.
@@ -40,6 +41,7 @@ public class CliController : ControllerBase
     /// <param name="serverOptions">Server options.</param>
     /// <param name="usage">The command execution counters (<c>GET commands/stats</c>).</param>
     /// <param name="eventBus">Publishes <c>command:executed</c> for the executions the executor does not run.</param>
+    /// <param name="prompts">Holds the prompts of interactive streams; null: no prompts.</param>
     public CliController(
         ICliCommandRegistry registry,
         ICliCommandExecutorService executor,
@@ -47,8 +49,10 @@ public class CliController : ControllerBase
         ILogger<CliController> logger,
         CliServerOptions? serverOptions = null,
         CliCommandUsage? usage = null,
-        ICliEventBus? eventBus = null)
+        ICliEventBus? eventBus = null,
+        CliPromptBroker? prompts = null)
     {
+        _prompts = prompts;
         _usage = usage;
         _events = eventBus;
         _serverOptions = serverOptions ?? new CliServerOptions();
@@ -192,6 +196,7 @@ public class CliController : ControllerBase
         // Executions the executor does not run (unknown, disabled, streaming processors) are counted here.
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         bool? countedHere = null;
+        CliStreamingOutput? output = null;
         var known = false;
         var failed = true;
         try
@@ -215,24 +220,45 @@ public class CliController : ControllerBase
 
             int exitCode;
 
-            if (processor is ICliStreamCommandProcessor streamProcessor)
+            if (processor is ICliOutputCommandProcessor outputProcessor)
             {
                 countedHere = true;
-                exitCode = await streamProcessor.HandleStreamAsync(command, async output =>
+                output = NewStreamingOutput(command, WriteEvent, cancellationToken);
+                try
+                {
+                    exitCode = await outputProcessor.HandleOutputAsync(command, output, cancellationToken);
+                }
+                catch (CliPromptUnavailableException ex)
+                {
+                    output.Error(ex.Message);
+                    exitCode = 1;
+                }
+                await output.FlushAsync();
+                failed = exitCode != 0;
+            }
+            else if (processor is ICliStreamCommandProcessor streamProcessor)
+            {
+                countedHere = true;
+                // Blocks go through the output (row limit; downgrade for a v1 client), other values as they are
+                output = NewStreamingOutput(command, WriteEvent, cancellationToken);
+                exitCode = await streamProcessor.HandleStreamAsync(command, async value =>
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    await WriteEvent("output", output is CliServerOutput block ? CliOutputLimits.Apply(block, _serverOptions.MaxTableRows) : output);
+                    if (value is CliServerOutput block) output.Emit(block);
+                    else output.EmitRaw(value);
+                    await output.FlushAsync();
                 }, cancellationToken);
+                await output.FlushAsync();
                 failed = exitCode != 0;
             }
             else
             {
                 countedHere = false;
                 var response = await _executor.ExecuteAsync(command, cancellationToken);
-                foreach (var output in response.Outputs)
+                foreach (var block in response.Outputs)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    await WriteEvent("output", output);
+                    await WriteEvent("output", block);
                 }
                 exitCode = response.ExitCode;
             }
@@ -241,16 +267,20 @@ public class CliController : ControllerBase
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            await SettleAsync(output);
             // Client disconnected — silently end the stream
             _logger.LogDebug("Stream cancelled for command: {Command}", command.Command);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Stream execution failed: {Command}", command.Command);
+            await SettleAsync(output);
             await WriteEvent("error", new { message = $"Error executing command: {ex.Message}" });
         }
         finally
         {
+            // Ends the prompt stream: a waiting prompt is cancelled and later answers get 404
+            output?.Dispose();
             if (countedHere == true)
             {
                 var duration = System.Diagnostics.Stopwatch.GetElapsedTime(started);
@@ -258,5 +288,40 @@ public class CliController : ControllerBase
                 await CliCommandEvents.PublishAsync(_events, command.Command, known, !failed, duration, HttpContext?.GetCliPrincipal());
             }
         }
+    }
+
+    private CliStreamingOutput NewStreamingOutput(CliProcessCommand command, Func<string, object, Task> send,
+        CancellationToken cancellationToken) =>
+        new(send, command.OutputVersion ?? 1, command.Interactive == true, command, _serverOptions.MaxTableRows,
+            _prompts, HttpContext?.GetCliPrincipal()?.UserId,
+            TimeSpan.FromSeconds(Math.Max(0, _serverOptions.PromptTimeoutSeconds)), cancellationToken);
+
+    /// <summary>Waits for the blocks already queued, so an <c>error</c> event never interleaves with them.</summary>
+    private static async Task SettleAsync(CliStreamingOutput? output)
+    {
+        if (output == null) return;
+        try
+        {
+            await output.FlushAsync();
+        }
+        catch
+        {
+            // The stream failed or was aborted: nothing more to send
+        }
+    }
+
+    /// <summary>
+    /// Answers a prompt of an interactive <c>/execute/stream</c> request (server output v2): <c>204</c>, or
+    /// <c>404</c> for an unknown or finished stream or prompt, or a stream of another signed-in user.
+    /// </summary>
+    /// <param name="request"><c>{ streamId, id, value }</c> or <c>{ streamId, id, cancelled: true }</c>.</param>
+    [HttpPost("execute/stream/answer")]
+    public IActionResult AnswerPrompt([FromBody] CliPromptAnswerRequest request)
+    {
+        var answer = request.Cancelled == true || request.Value is not { } value
+            ? Abstractions.Output.CliPromptAnswer.Cancel
+            : new Abstractions.Output.CliPromptAnswer(false, value);
+        var answered = _prompts?.TryAnswer(request.StreamId, request.Id, HttpContext?.GetCliPrincipal()?.UserId, answer) == true;
+        return answered ? NoContent() : NotFound(new { error = "Unknown or finished prompt" });
     }
 }

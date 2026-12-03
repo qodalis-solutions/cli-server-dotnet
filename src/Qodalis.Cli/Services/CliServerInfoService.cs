@@ -126,6 +126,14 @@ public sealed class CliServerCapabilities
     [JsonPropertyName("streaming")]
     public bool Streaming { get; init; } = true;
 
+    /// <summary>The highest server output version this server writes (2: typed blocks, live updates).</summary>
+    [JsonPropertyName("outputVersion")]
+    public int OutputVersion { get; init; } = 2;
+
+    /// <summary>Interactive <c>/execute/stream</c> requests can get prompts (<c>event: prompt</c>).</summary>
+    [JsonPropertyName("prompts")]
+    public bool Prompts { get; init; } = true;
+
     /// <summary>
     /// Shell access mode when the shell is enabled: <c>users</c>, <c>token</c>, <c>custom</c>,
     /// <c>anonymous</c> or <c>locked</c> (see <see cref="CliShellAuthModes"/>).

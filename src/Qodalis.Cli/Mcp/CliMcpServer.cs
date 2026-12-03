@@ -434,16 +434,22 @@ public sealed partial class CliMcpServer
     public static string RenderText(IEnumerable<CliServerOutput> outputs)
     {
         var blocks = new List<string>();
-        foreach (var output in outputs)
+        // v2 blocks are rendered from their v1 downgrade (spec section 1: MCP text is the downgraded blocks)
+        foreach (var output in outputs.SelectMany(o => o is TextOutput or TableOutput or ListOutput or JsonOutput or KeyValueOutput
+                     ? [o] : Qodalis.Cli.Abstractions.Output.CliOutputDowngrade.DowngradeOutput(o)))
         {
             switch (output)
             {
                 case TextOutput text:
                     blocks.Add(text.Value ?? string.Empty);
                     break;
-                case TableOutput table:
+                case TableOutput typed:
+                    var table = typed.Columns != null
+                        ? (TableOutput)Qodalis.Cli.Abstractions.Output.CliOutputDowngrade.DowngradeOutput(typed)[0]
+                        : typed;
                     var lines = new List<string> { string.Join(" | ", table.Headers ?? []) };
-                    lines.AddRange((table.Rows ?? []).Select(r => string.Join(" | ", r ?? [])));
+                    lines.AddRange((table.Rows ?? []).Select(r => string.Join(" | ",
+                        (r ?? []).Select(c => Qodalis.Cli.Abstractions.Output.CliOutputFormat.FormatCell("text", c)))));
                     if (table.Page is { } page) lines.Add(DescribePage(page, table.Rows?.Length ?? 0));
                     blocks.Add(string.Join('\n', lines));
                     break;
@@ -454,7 +460,8 @@ public sealed partial class CliMcpServer
                     blocks.Add(ToNode(json.Value)?.ToJsonString(OutputJson) ?? "null");
                     break;
                 case KeyValueOutput kv:
-                    blocks.Add(string.Join('\n', (kv.Entries ?? []).Select(e => $"{e.Key}: {e.Value}")));
+                    blocks.Add(string.Join('\n', (kv.Entries ?? []).Select(e =>
+                        $"{e.Key}: {Qodalis.Cli.Abstractions.Output.CliOutputFormat.FormatCell(e.Type ?? "text", e.Value)}")));
                     break;
                 default:
                     blocks.Add(JsonSerializer.Serialize(output, OutputJson));

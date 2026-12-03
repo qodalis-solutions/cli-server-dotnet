@@ -32,5 +32,6 @@ public class DemoModule : Cli.CliModule
         new CliSystemCommandProcessor(),
         new CliHashCommandProcessor(),
         new CliBase64CommandProcessor(),
+        new CliDemoCommandProcessor(),
     ];
 }

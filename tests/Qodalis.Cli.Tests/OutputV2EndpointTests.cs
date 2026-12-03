@@ -1,0 +1,274 @@
+extern alias demo;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Abstractions;
+using Qodalis.Cli.Services;
+using DemoCommand = demo::Qodalis.Cli.Demo.Processors.CliDemoCommandProcessor;
+
+namespace Qodalis.Cli.Tests;
+
+/// <summary>Server output v2 on the endpoints: negotiation, collecting, streaming, prompts and answers.</summary>
+public class OutputV2EndpointTests
+{
+    /// <summary>A command that asks without a default (needs an answer or <c>--yes</c>).</summary>
+    private sealed class AskProcessor : CliCommandProcessor, ICliOutputCommandProcessor
+    {
+        public override string Command { get; set; } = "ask";
+        public override string Description { get; set; } = "Asks";
+
+        public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+        {
+            var ok = await output.ConfirmAsync("Delete 14 runs?");
+            output.Text(ok ? "deleted" : "kept");
+            var name = await output.InputAsync("Name?", @default: "x");
+            output.Text($"name: {name ?? "(none)"}");
+            return ok ? 0 : 2;
+        }
+    }
+
+    private static Task<McpPlainHost> StartAsync(int promptTimeoutSeconds = 300) =>
+        McpPlainHost.StartAsync(cli =>
+        {
+            cli.ServerOptions.PromptTimeoutSeconds = promptTimeoutSeconds;
+            cli.AddProcessor(new DemoCommand()).AddProcessor(new AskProcessor());
+        });
+
+    private static object Body(string command, string[]? chain = null, object? args = null, int? version = null, bool? interactive = null)
+    {
+        var body = new Dictionary<string, object?>
+        {
+            ["command"] = command,
+            ["chainCommands"] = chain ?? [],
+            ["rawCommand"] = string.Join(' ', new[] { command }.Concat(chain ?? [])),
+            ["args"] = args ?? new Dictionary<string, object>(),
+        };
+        if (version != null) body["outputVersion"] = version;
+        if (interactive != null) body["interactive"] = interactive;
+        return body;
+    }
+
+    private static async Task<JsonElement> ExecuteAsync(HttpClient client, object body)
+    {
+        var response = await client.PostAsJsonAsync("/api/v1/qcli/execute", body);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<JsonElement>();
+    }
+
+    /// <summary>Reads SSE events from an open stream, answering prompts through <paramref name="onPrompt"/>.</summary>
+    private static async Task<List<(string Event, JsonElement Data)>> StreamAsync(HttpClient client, object body,
+        Func<JsonElement, Task>? onPrompt = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/qcli/execute/stream") { Content = JsonContent.Create(body) };
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        response.EnsureSuccessStatusCode();
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync());
+        var events = new List<(string, JsonElement)>();
+        string? name = null;
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            if (line.StartsWith("event: ", StringComparison.Ordinal)) name = line["event: ".Length..];
+            else if (line.StartsWith("data: ", StringComparison.Ordinal))
+            {
+                var data = JsonDocument.Parse(line["data: ".Length..]).RootElement.Clone();
+                events.Add((name!, data));
+                if (name == "prompt" && onPrompt != null) await onPrompt(data);
+                if (name is "done" or "error") break;
+            }
+        }
+        return events;
+    }
+
+    private static string? Value(JsonElement block) =>
+        block.TryGetProperty("value", out var value) ? value.ToString() : null;
+
+    private static Task<HttpResponseMessage> AnswerAsync(HttpClient client, object answer) =>
+        client.PostAsJsonAsync("/api/v1/qcli/execute/stream/answer", answer);
+
+    [Fact]
+    public async Task Capabilities_SayOutputVersion2_AndPrompts()
+    {
+        await using var h = await StartAsync();
+        var caps = await h.Client.GetFromJsonAsync<JsonElement>("/api/v1/qcli/capabilities");
+        Assert.Equal(2, caps.GetProperty("outputVersion").GetInt32());
+        Assert.True(caps.GetProperty("prompts").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Execute_V2_CollectsTheLastVersionOfEachId()
+    {
+        await using var h = await StartAsync();
+        var result = await ExecuteAsync(h.Client, Body("demo", ["output"], version: 2));
+
+        Assert.Equal(0, result.GetProperty("exitCode").GetInt32());
+        var outputs = result.GetProperty("outputs").EnumerateArray().ToList();
+        Assert.Equal(
+            ["heading", "text", "table", "key-value", "panel", "tree", "code", "diff", "chart", "chart", "callout", "link", "progress", "actions"],
+            outputs.Select(o => o.GetProperty("type").GetString()));
+        var progress = outputs.Single(o => o.GetProperty("type").GetString() == "progress");
+        Assert.Equal("Finished", progress.GetProperty("label").GetString());
+        Assert.True(progress.GetProperty("done").GetBoolean());
+        var table = outputs[2];
+        Assert.Equal(1048576, table.GetProperty("rows")[0][2].GetInt64());
+        Assert.Equal("1048576", table.GetProperty("rows")[0][2].GetRawText());
+        Assert.False(table.TryGetProperty("interactive", out _));
+    }
+
+    [Fact]
+    public async Task Execute_WithoutAVersion_AnswersV1Only()
+    {
+        await using var h = await StartAsync();
+        var result = await ExecuteAsync(h.Client, Body("demo", ["output"]));
+
+        var outputs = result.GetProperty("outputs").EnumerateArray().ToList();
+        Assert.All(outputs, o => Assert.Contains(o.GetProperty("type").GetString(), new[] { "text", "table", "list", "json", "key-value" }));
+        Assert.All(outputs, o => Assert.False(o.TryGetProperty("id", out _)));
+        Assert.Equal("Output v2", outputs[0].GetProperty("value").GetString());
+        Assert.Contains(outputs, o => o.GetProperty("type").GetString() == "text" && o.GetProperty("value").GetString() == "Finished");
+        Assert.DoesNotContain(outputs, o => o.GetProperty("type").GetString() == "text" && o.GetProperty("value").GetString() == "Working");
+        var table = outputs.Single(o => o.GetProperty("type").GetString() == "table");
+        Assert.Equal("1.0 MB", table.GetProperty("rows")[0][2].GetString());
+        Assert.False(table.TryGetProperty("columns", out _));
+    }
+
+    [Fact]
+    public async Task Stream_V2_SendsEveryVersion_ThenDone()
+    {
+        await using var h = await StartAsync();
+        var events = await StreamAsync(h.Client, Body("demo", ["output"], version: 2));
+
+        var progress = events.Where(e => e.Event == "output" && e.Data.GetProperty("type").GetString() == "progress").ToList();
+        Assert.Equal(2, progress.Count);
+        Assert.Equal("Working", progress[0].Data.GetProperty("label").GetString());
+        Assert.Equal("done", events[^1].Event);
+        Assert.Equal(0, events[^1].Data.GetProperty("exitCode").GetInt32());
+    }
+
+    [Fact]
+    public async Task Stream_Prompt_IsAnswered_ThroughTheAnswerEndpoint()
+    {
+        await using var h = await StartAsync();
+        JsonElement? prompt = null;
+        var events = await StreamAsync(h.Client,
+            Body("demo", ["output"], new Dictionary<string, object> { ["prompt"] = true }, version: 2, interactive: true),
+            async p =>
+            {
+                prompt = p;
+                // Another prompt id and an unknown stream are refused
+                Assert.Equal(HttpStatusCode.NotFound, (await AnswerAsync(h.Client, new { streamId = p.GetProperty("streamId").GetString(), id = "p9", value = true })).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await AnswerAsync(h.Client, new { streamId = "nope", id = "p1", value = true })).StatusCode);
+                var answered = await AnswerAsync(h.Client, new { streamId = p.GetProperty("streamId").GetString(), id = "p1", value = false });
+                Assert.Equal(HttpStatusCode.NoContent, answered.StatusCode);
+            });
+
+        Assert.NotNull(prompt);
+        Assert.Equal("p1", prompt!.Value.GetProperty("id").GetString());
+        Assert.Equal("confirm", prompt.Value.GetProperty("kind").GetString());
+        Assert.Equal("Continue?", prompt.Value.GetProperty("message").GetString());
+        Assert.True(prompt.Value.GetProperty("default").GetBoolean());
+        Assert.False(prompt.Value.TryGetProperty("options", out _));
+        Assert.Equal(22, prompt.Value.GetProperty("streamId").GetString()!.Length); // 128 bits, base64url
+        Assert.Contains(events, e => e.Event == "output" && Value(e.Data) == "Answer: no");
+        Assert.Equal("done", events[^1].Event);
+
+        // The stream is finished: a late answer is refused
+        var late = await AnswerAsync(h.Client, new { streamId = prompt.Value.GetProperty("streamId").GetString(), id = "p1", value = true });
+        Assert.Equal(HttpStatusCode.NotFound, late.StatusCode);
+        Assert.Equal(0, h.Host.Services.GetRequiredService<CliPromptBroker>().OpenStreams);
+    }
+
+    [Fact]
+    public async Task Stream_CancelledPrompt_IsFalse()
+    {
+        await using var h = await StartAsync();
+        var events = await StreamAsync(h.Client,
+            Body("demo", ["output"], new Dictionary<string, object> { ["prompt"] = true }, version: 2, interactive: true),
+            async p => await AnswerAsync(h.Client, new { streamId = p.GetProperty("streamId").GetString(), id = "p1", cancelled = true }));
+
+        Assert.Contains(events, e => e.Event == "output" && Value(e.Data) == "Answer: no");
+    }
+
+    [Fact]
+    public async Task Stream_PromptTimesOut_AsCancelled()
+    {
+        await using var h = await StartAsync(promptTimeoutSeconds: 1);
+        var events = await StreamAsync(h.Client,
+            Body("demo", ["output"], new Dictionary<string, object> { ["prompt"] = true }, version: 2, interactive: true));
+
+        Assert.Contains(events, e => e.Event == "prompt");
+        Assert.Contains(events, e => e.Event == "output" && Value(e.Data) == "Answer: no");
+    }
+
+    [Fact]
+    public async Task Stream_FlagAnswersWithoutAsking()
+    {
+        await using var h = await StartAsync();
+        var events = await StreamAsync(h.Client,
+            Body("demo", ["output"], new Dictionary<string, object> { ["prompt"] = true, ["yes"] = true }, version: 2, interactive: true));
+
+        Assert.DoesNotContain(events, e => e.Event == "prompt");
+        Assert.Contains(events, e => e.Event == "output" && Value(e.Data) == "Answer: yes");
+    }
+
+    [Fact]
+    public async Task NotInteractive_TakesTheDefault_OrEndsWithTheError()
+    {
+        await using var h = await StartAsync();
+
+        var demoResult = await ExecuteAsync(h.Client, Body("demo", ["output"], new Dictionary<string, object> { ["prompt"] = true }, version: 2));
+        Assert.Contains(demoResult.GetProperty("outputs").EnumerateArray(), o => Value(o) == "Answer: yes");
+
+        var ask = await ExecuteAsync(h.Client, Body("ask", version: 2));
+        Assert.Equal(1, ask.GetProperty("exitCode").GetInt32());
+        var error = Assert.Single(ask.GetProperty("outputs").EnumerateArray());
+        Assert.Equal("This command needs an answer: Delete 14 runs?. Run it in an interactive terminal, or pass --yes", error.GetProperty("value").GetString());
+        Assert.Equal("error", error.GetProperty("style").GetString());
+
+        // A stream that is not interactive ends the same way, with done
+        var events = await StreamAsync(h.Client, Body("ask", version: 2));
+        Assert.Equal("error", events[0].Data.GetProperty("style").GetString());
+        Assert.Equal(1, events[^1].Data.GetProperty("exitCode").GetInt32());
+
+        var withYes = await ExecuteAsync(h.Client, Body("ask", args: new Dictionary<string, object> { ["yes"] = true }, version: 2));
+        Assert.Equal(0, withYes.GetProperty("exitCode").GetInt32());
+        Assert.Equal(["deleted", "name: x"], withYes.GetProperty("outputs").EnumerateArray().Select(o => o.GetProperty("value").GetString()));
+    }
+
+    [Fact]
+    public async Task Answer_WithoutAStream_Is404()
+    {
+        await using var h = await StartAsync();
+        var response = await AnswerAsync(h.Client, new { streamId = "x", id = "p1", value = true });
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(body.TryGetProperty("error", out _));
+    }
+
+    [Fact]
+    public async Task Mcp_GetsTheTextOfTheDowngradedBlocks()
+    {
+        await using var h = await StartAsync();
+        var executor = h.Host.Services.GetRequiredService<ICliCommandExecutorService>();
+        var response = await executor.ExecuteAsync(new CliProcessCommand { Command = "demo", ChainCommands = ["output"] });
+        var text = Qodalis.Cli.Mcp.CliMcpServer.RenderText(response.Outputs);
+
+        Assert.Contains("Output v2", text);
+        Assert.Contains("backup | running | 1.0 MB | 1.5 s | 2026-12-03T10:15:00Z | yes | db, nightly", text);
+        Assert.Contains("Uptime: 2h 5m", text);
+        Assert.Contains("Restart: admin restart", text);
+    }
+
+    [Fact]
+    public async Task TextMethod_OfAnOutputProcessor_IsThePlainTextOfItsBlocks()
+    {
+        var text = await new demo::Qodalis.Cli.Demo.Processors.CliDemoOutputProcessor()
+            .HandleAsync(new CliProcessCommand { Command = "demo", ChainCommands = ["output"] });
+
+        Assert.StartsWith("Output v2\n2 jobs failed\nName | State | Size", text);
+        Assert.Contains("Heads up: 2 jobs failed", text);
+        Assert.EndsWith("Restart: admin restart\nLogs: server logs", text);
+    }
+}

@@ -124,6 +124,7 @@ public static class MvcBuilderExtensions
 
         builder.Services.TryAddSingleton<CliCommandUsage>();
         builder.Services.AddSingleton<ICliCommandExecutorService, CliCommandExecutorService>();
+        builder.Services.TryAddSingleton<CliPromptBroker>();
         builder.Services.AddSingleton<ICliServerInfoService, CliServerInfoService>();
         builder.Services.AddSingleton<CliMcpServer>();
         // One event bus per server; the events WebSocket subscribes to it (a host may register its own bus first)
