@@ -88,6 +88,35 @@ public class OutputV2EndpointTests
     private static Task<HttpResponseMessage> AnswerAsync(HttpClient client, object answer) =>
         client.PostAsJsonAsync("/api/v1/qcli/execute/stream/answer", answer);
 
+    /// <summary>
+    /// <c>demo output</c> writes the same blocks as the Node server's reference streams
+    /// (cli-server-node <c>demo/output-v2.expected.jsonl</c> and <c>output-v1.expected.jsonl</c>, copied to
+    /// <c>fixtures/output-v2/</c>), compared as parsed JSON.
+    /// </summary>
+    [Theory]
+    [InlineData(2, "output-v2.expected.jsonl")]
+    [InlineData(1, "output-v1.expected.jsonl")]
+    public async Task DemoOutput_StreamsTheReferenceBlocks(int version, string file)
+    {
+        var expected = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "fixtures", "output-v2", file))
+            .Where(l => l.Length > 0).Select(l => JsonNode.Parse(l)).ToList();
+        await using var h = await StartAsync();
+
+        var events = await StreamAsync(h.Client, Body("demo", ["output"], version: version));
+        var outputs = events.Where(e => e.Event == "output").Select(e => JsonNode.Parse(e.Data.GetRawText())).ToList();
+
+        Assert.Equal(expected.Count, outputs.Count);
+        for (var i = 0; i < expected.Count; i++)
+            Assert.True(JsonNode.DeepEquals(expected[i], outputs[i]), $"Block {i}:\nexpected {expected[i]!.ToJsonString()}\nactual   {outputs[i]!.ToJsonString()}");
+        if (version == 1)
+        {
+            // /execute gives a v1 client the same blocks
+            var collected = await ExecuteAsync(h.Client, Body("demo", ["output"]));
+            var blocks = collected.GetProperty("outputs").EnumerateArray().Select(o => JsonNode.Parse(o.GetRawText())).ToList();
+            Assert.True(expected.Zip(blocks).All(p => JsonNode.DeepEquals(p.First, p.Second)) && blocks.Count == expected.Count);
+        }
+    }
+
     [Fact]
     public async Task Capabilities_SayOutputVersion2_AndPrompts()
     {
