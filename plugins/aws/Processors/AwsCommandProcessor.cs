@@ -1,6 +1,7 @@
 using Amazon.SecurityToken;
 using Amazon.SecurityToken.Model;
 using Qodalis.Cli.Abstractions;
+using Qodalis.Cli.Models;
 using Qodalis.Cli.Plugin.Aws.Services;
 using Qodalis.Cli.Services;
 
@@ -9,7 +10,7 @@ namespace Qodalis.Cli.Plugin.Aws.Processors;
 /// <summary>
 /// Handles the "aws configure set" command to persist AWS credentials and region.
 /// </summary>
-internal class AwsConfigureSetProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class AwsConfigureSetProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "set";
@@ -72,55 +73,51 @@ internal class AwsConfigureSetProcessor : CliCommandProcessor, ICliCommandProces
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a success text, then an action Test the connection -> <c>aws status</c>.</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
+        var key = AwsOutput.Arg(command, "key");
+        var secret = AwsOutput.Arg(command, "secret");
+        var region = AwsOutput.Arg(command, "region");
+        var profile = AwsOutput.Arg(command, "profile");
 
-        var key = command.Args.TryGetValue("key", out var k) ? k.ToString() : null;
-        var secret = command.Args.TryGetValue("secret", out var s) ? s.ToString() : null;
-        var region = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profile = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-
-        if (!string.IsNullOrEmpty(key) && !string.IsNullOrEmpty(secret))
+        if (key != null && secret != null)
         {
             _configService.SetCredentials(key, secret);
             _credentialManager.ClearCache();
         }
-        else if (!string.IsNullOrEmpty(key) || !string.IsNullOrEmpty(secret))
+        else if (key != null || secret != null)
         {
-            builder.WriteText("Both --key and --secret must be provided together.", "error");
-            builder.SetExitCode(1);
-            return Task.FromResult<ICliStructuredResponse?>(builder.Build());
+            return Task.FromResult(AwsOutput.Error(output, "Both --key and --secret must be provided together."));
         }
 
-        if (!string.IsNullOrEmpty(region))
+        if (region != null)
         {
             _configService.SetRegion(region);
             _credentialManager.ClearCache();
         }
 
-        if (!string.IsNullOrEmpty(profile))
+        if (profile != null)
         {
             _configService.SetProfile(profile);
             _credentialManager.ClearCache();
         }
 
-        if (string.IsNullOrEmpty(key) && string.IsNullOrEmpty(secret) && string.IsNullOrEmpty(region) && string.IsNullOrEmpty(profile))
+        if (key == null && secret == null && region == null && profile == null)
         {
-            builder.WriteText("Provide at least one of --key/--secret, --region, or --profile.", "error");
-            builder.SetExitCode(1);
-            return Task.FromResult<ICliStructuredResponse?>(builder.Build());
+            return Task.FromResult(AwsOutput.Error(output, "Provide at least one of --key/--secret, --region, or --profile."));
         }
 
-        builder.WriteText("AWS configuration updated.", "success");
-        return Task.FromResult<ICliStructuredResponse?>(builder.Build());
+        output.Success("AWS configuration updated.");
+        output.Actions([new CliAction { Label = "Test the connection", Command = "aws status" }]);
+        return Task.FromResult(0);
     }
 }
 
 /// <summary>
 /// Handles the "aws configure get" command to display the current AWS configuration with secrets masked.
 /// </summary>
-internal class AwsConfigureGetProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class AwsConfigureGetProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "get";
@@ -140,19 +137,19 @@ internal class AwsConfigureGetProcessor : CliCommandProcessor, ICliCommandProces
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a key-value Access Key ID, Secret Access Key, Region, Profile (texts, secrets masked).</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var summary = _configService.GetConfigSummary();
-        builder.WriteKeyValue(summary);
-        return Task.FromResult<ICliStructuredResponse?>(builder.Build());
+        output.KeyValue(summary.Select(e => new KeyValuePair<string, object?>(e.Key, e.Value)));
+        return Task.FromResult(0);
     }
 }
 
 /// <summary>
 /// Handles the "aws configure profiles" command to list available AWS profiles from disk.
 /// </summary>
-internal class AwsConfigureProfilesProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class AwsConfigureProfilesProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "profiles";
@@ -164,10 +161,10 @@ internal class AwsConfigureProfilesProcessor : CliCommandProcessor, ICliCommandP
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a table Profile (text), one row per profile, sorted.</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
-        var profiles = new SortedSet<string>();
+        var profiles = new SortedSet<string>(StringComparer.Ordinal);
 
         var credentialsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".aws", "credentials");
         var configPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".aws", "config");
@@ -177,12 +174,12 @@ internal class AwsConfigureProfilesProcessor : CliCommandProcessor, ICliCommandP
 
         if (profiles.Count == 0)
         {
-            builder.WriteText("No AWS profiles found in ~/.aws/credentials or ~/.aws/config.", "warning");
-            return Task.FromResult<ICliStructuredResponse?>(builder.Build());
+            output.Info("No AWS profiles found in ~/.aws/credentials or ~/.aws/config.");
+            return Task.FromResult(0);
         }
 
-        builder.WriteList(profiles.ToArray());
-        return Task.FromResult<ICliStructuredResponse?>(builder.Build());
+        output.Table(profiles.Select(p => new object?[] { p }).ToList(), [Col.Text("Profile")]);
+        return Task.FromResult(0);
     }
 
     private static void ParseProfiles(string filePath, string pattern, SortedSet<string> profiles)
@@ -206,7 +203,7 @@ internal class AwsConfigureProfilesProcessor : CliCommandProcessor, ICliCommandP
 /// <summary>
 /// Parent processor for the "aws configure" command group, aggregating set, get, and profiles sub-commands.
 /// </summary>
-internal class AwsConfigureProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class AwsConfigureProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "configure";
@@ -235,12 +232,16 @@ internal class AwsConfigureProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
+
+    /// <summary>Output v2: the sub-commands (a heading and a table Command, Description).</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+        AwsOutput.WriteSubCommands(output, "aws configure", Description, Processors);
 }
 
 /// <summary>
 /// Handles the "aws status" command to verify AWS connectivity using STS GetCallerIdentity.
 /// </summary>
-internal class AwsStatusProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class AwsStatusProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "status";
@@ -260,40 +261,36 @@ internal class AwsStatusProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a progress, a success text, a key-value Account, Arn, UserId.</summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
-
         try
         {
             var client = _credentialManager.GetClient<AmazonSecurityTokenServiceClient>();
-            var response = await client.GetCallerIdentityAsync(new GetCallerIdentityRequest(), ct);
+            var response = await AwsOutput.WithProgress(output, command, "Checking the AWS connection ...",
+                () => client.GetCallerIdentityAsync(new GetCallerIdentityRequest(), cancellationToken));
 
-            builder.WriteText("AWS connection successful.", "success");
-            builder.WriteKeyValue(new Dictionary<string, string>
-            {
-                ["Account"] = response.Account ?? "(unknown)",
-                ["Arn"] = response.Arn ?? "(unknown)",
-                ["UserId"] = response.UserId ?? "(unknown)",
-            });
+            output.Success("AWS connection successful.");
+            output.KeyValue(
+            [
+                new KeyValuePair<string, object?>("Account", response.Account ?? "(unknown)"),
+                new KeyValuePair<string, object?>("Arn", response.Arn ?? "(unknown)"),
+                new KeyValuePair<string, object?>("UserId", response.UserId ?? "(unknown)"),
+            ]);
+            return 0;
         }
         catch (Exception ex) when (
-            ex.GetType().Name == "CredentialsProviderError" ||
+            ex.GetType().Name is "CredentialsProviderError" or "NoSuchKey" ||
             ex.Message?.Contains("Could not load credentials") == true ||
             ex.Message?.Contains("No credentials") == true)
         {
-            builder.WriteText(
-                "No AWS credentials configured. Run \"aws configure set --key <key> --secret <secret>\" or set AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY environment variables.",
-                "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output,
+                "No AWS credentials configured. Run \"aws configure set --key <key> --secret <secret>\" or set AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY environment variables.");
         }
         catch (Exception ex)
         {
-            builder.WriteText($"AWS status check failed: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"AWS status check failed: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
@@ -301,7 +298,7 @@ internal class AwsStatusProcessor : CliCommandProcessor, ICliCommandProcessor
 /// Root command processor for all AWS operations, registering service-specific sub-processors
 /// (S3, EC2, Lambda, CloudWatch, SNS, SQS, ECS, DynamoDB, IAM).
 /// </summary>
-public class AwsCommandProcessor : CliCommandProcessor, ICliCommandProcessor
+public class AwsCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "aws";
@@ -348,7 +345,14 @@ public class AwsCommandProcessor : CliCommandProcessor, ICliCommandProcessor
         ];
     }
 
+    /// <summary>The client factory (tests replace the clients with fakes).</summary>
+    internal AwsCredentialManager CredentialManager => _credentialManager;
+
     /// <inheritdoc />
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
+
+    /// <summary>Output v2: a heading "AWS cloud resource management" and a table of the sub-commands.</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+        AwsOutput.WriteSubCommands(output, "aws", Description, Processors);
 }

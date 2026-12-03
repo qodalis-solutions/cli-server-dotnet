@@ -1,7 +1,9 @@
+using System.Globalization;
 using Amazon.ECS;
 using Amazon.ECS.Model;
 using Qodalis.Cli.Abstractions;
 using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Cli.Models;
 using Qodalis.Cli.Plugin.Aws.Services;
 using Qodalis.Cli.Services;
 using Task = System.Threading.Tasks.Task;
@@ -9,9 +11,9 @@ using Task = System.Threading.Tasks.Task;
 namespace Qodalis.Cli.Plugin.Aws.Processors;
 
 /// <summary>
-/// Handles the "ecs clusters" command to list all ECS clusters with their task counts.
+/// Handles the "ecs clusters" command to list all ECS clusters with their status and task counts.
 /// </summary>
-internal class EcsClustersProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class EcsClustersProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "clusters";
@@ -21,22 +23,7 @@ internal class EcsClustersProcessor : CliCommandProcessor, ICliCommandProcessor
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-    [
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
-    ];
+        [AwsOutput.RegionParameter(), AwsOutput.ProfileParameter(), AwsOutput.OutputParameter()];
 
     private readonly AwsCredentialManager _credentialManager;
 
@@ -50,56 +37,56 @@ internal class EcsClustersProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>
+    /// Output v2: one progress around ListClusters and DescribeClusters, then a table Cluster Name, Status (status),
+    /// Running Tasks, Pending Tasks (numbers); a row lists the cluster's services.
+    /// </summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonECSClient>(regionOverride, profileOverride);
-
         try
         {
-            var listResponse = await client.ListClustersAsync(new ListClustersRequest(), ct);
-            var clusterArns = listResponse.ClusterArns ?? [];
-
-            if (clusterArns.Count == 0)
+            var client = AwsOutput.Client<AmazonECSClient>(_credentialManager, command);
+            var clusters = await AwsOutput.WithProgress(output, command, "Listing ECS clusters ...", async () =>
             {
-                builder.WriteText("No ECS clusters found.", "warning");
-                return builder.Build();
+                var list = await client.ListClustersAsync(new ListClustersRequest(), cancellationToken);
+                var arns = list.ClusterArns ?? [];
+                if (arns.Count == 0) return new List<Cluster>();
+                var described = await client.DescribeClustersAsync(new DescribeClustersRequest { Clusters = arns }, cancellationToken);
+                return described.Clusters ?? new List<Cluster>();
+            });
+
+            if (clusters.Count == 0)
+            {
+                output.Info("No ECS clusters found.");
+                return 0;
             }
 
-            var describeResponse = await client.DescribeClustersAsync(new DescribeClustersRequest
-            {
-                Clusters = clusterArns,
-            }, ct);
-
-            var clusters = describeResponse.Clusters ?? [];
-
-            var headers = new[] { "Cluster Name", "Status", "Running Tasks", "Pending Tasks" };
-            var rows = clusters.Select(cluster => new[]
-            {
-                cluster.ClusterName ?? "(unknown)",
-                cluster.Status ?? "(unknown)",
-                (cluster.RunningTasksCount).ToString(),
-                (cluster.PendingTasksCount).ToString(),
-            }).ToArray();
-
-            builder.WriteTable(headers, rows);
+            return AwsOutput.WriteList(output, command, clusters,
+                clusters.Select(c => new object?[] { c.ClusterName, c.Status, c.RunningTasksCount, c.PendingTasksCount }).ToList(),
+                [
+                    Col.Text("Cluster Name"), Col.Status("Status", AwsOutput.EcsClusterTones),
+                    Col.Number("Running Tasks"), Col.Number("Pending Tasks"),
+                ],
+                clusters.Select(c => string.IsNullOrEmpty(c.ClusterName) ? null : $"aws ecs services {c.ClusterName}").ToList(),
+                textRows: clusters.Select(c => new[]
+                {
+                    c.ClusterName ?? "(unknown)",
+                    c.Status ?? "(unknown)",
+                    c.RunningTasksCount.ToString(CultureInfo.InvariantCulture),
+                    c.PendingTasksCount.ToString(CultureInfo.InvariantCulture),
+                }).ToList());
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to list ECS clusters: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to list ECS clusters: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
-/// Handles the "ecs services" command to list ECS services within a specified cluster.
+/// Handles the "ecs services" command to list services within an ECS cluster.
 /// </summary>
-internal class EcsServicesProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class EcsServicesProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "services";
@@ -112,22 +99,7 @@ internal class EcsServicesProcessor : CliCommandProcessor, ICliCommandProcessor
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-    [
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
-    ];
+        [AwsOutput.RegionParameter(), AwsOutput.ProfileParameter(), AwsOutput.OutputParameter()];
 
     private readonly AwsCredentialManager _credentialManager;
 
@@ -141,71 +113,64 @@ internal class EcsServicesProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>
+    /// Output v2: a progress, a table Service Name, Status (status), Desired, Running, Pending (numbers), then an
+    /// action Tasks -> <c>aws ecs tasks &lt;cluster&gt;</c> (default format only).
+    /// </summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var cluster = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(cluster))
-        {
-            builder.WriteText("Cluster name or ARN is required. Usage: ecs services <cluster>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
-
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonECSClient>(regionOverride, profileOverride);
+            return AwsOutput.Error(output, "Cluster name or ARN is required. Usage: ecs services <cluster>");
 
         try
         {
-            var listResponse = await client.ListServicesAsync(new ListServicesRequest
+            var client = AwsOutput.Client<AmazonECSClient>(_credentialManager, command);
+            var services = await AwsOutput.WithProgress(output, command, $"Listing ECS services in {cluster} ...", async () =>
             {
-                Cluster = cluster,
-            }, ct);
+                var list = await client.ListServicesAsync(new ListServicesRequest { Cluster = cluster }, cancellationToken);
+                var arns = list.ServiceArns ?? [];
+                if (arns.Count == 0) return new List<Service>();
+                var described = await client.DescribeServicesAsync(new DescribeServicesRequest { Cluster = cluster, Services = arns }, cancellationToken);
+                return described.Services ?? new List<Service>();
+            });
 
-            var serviceArns = listResponse.ServiceArns ?? [];
-
-            if (serviceArns.Count == 0)
+            if (services.Count == 0)
             {
-                builder.WriteText($"No ECS services found in cluster \"{cluster}\".", "warning");
-                return builder.Build();
+                output.Info($"No ECS services found in cluster \"{cluster}\".");
+                return 0;
             }
 
-            var describeResponse = await client.DescribeServicesAsync(new DescribeServicesRequest
-            {
-                Cluster = cluster,
-                Services = serviceArns,
-            }, ct);
-
-            var services = describeResponse.Services ?? [];
-
-            var headers = new[] { "Service Name", "Status", "Desired", "Running", "Pending" };
-            var rows = services.Select(service => new[]
-            {
-                service.ServiceName ?? "(unknown)",
-                service.Status ?? "(unknown)",
-                (service.DesiredCount).ToString(),
-                (service.RunningCount).ToString(),
-                (service.PendingCount).ToString(),
-            }).ToArray();
-
-            builder.WriteTable(headers, rows);
+            AwsOutput.WriteList(output, command, services,
+                services.Select(s => new object?[] { s.ServiceName, s.Status, s.DesiredCount, s.RunningCount, s.PendingCount }).ToList(),
+                [
+                    Col.Text("Service Name"), Col.Status("Status", AwsOutput.EcsServiceTones),
+                    Col.Number("Desired"), Col.Number("Running"), Col.Number("Pending"),
+                ],
+                textRows: services.Select(s => new[]
+                {
+                    s.ServiceName ?? "(unknown)",
+                    s.Status ?? "(unknown)",
+                    s.DesiredCount.ToString(CultureInfo.InvariantCulture),
+                    s.RunningCount.ToString(CultureInfo.InvariantCulture),
+                    s.PendingCount.ToString(CultureInfo.InvariantCulture),
+                }).ToList());
+            if (AwsOutput.Format(command) == "table")
+                output.Actions([new CliAction { Label = "Tasks", Command = $"aws ecs tasks {cluster}" }]);
+            return 0;
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to list ECS services: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to list ECS services: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
-/// Handles the "ecs tasks" command to list ECS tasks within a specified cluster.
+/// Handles the "ecs tasks" command to list tasks within an ECS cluster.
 /// </summary>
-internal class EcsTasksProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class EcsTasksProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "tasks";
@@ -218,22 +183,7 @@ internal class EcsTasksProcessor : CliCommandProcessor, ICliCommandProcessor
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-    [
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
-    ];
+        [AwsOutput.RegionParameter(), AwsOutput.ProfileParameter(), AwsOutput.OutputParameter()];
 
     private readonly AwsCredentialManager _credentialManager;
 
@@ -247,70 +197,59 @@ internal class EcsTasksProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>
+    /// Output v2: a progress, then a table Task ID (code), Status (status), Definition, Started (datetime).
+    /// </summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var cluster = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(cluster))
-        {
-            builder.WriteText("Cluster name or ARN is required. Usage: ecs tasks <cluster>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
-
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonECSClient>(regionOverride, profileOverride);
+            return AwsOutput.Error(output, "Cluster name or ARN is required. Usage: ecs tasks <cluster>");
 
         try
         {
-            var listResponse = await client.ListTasksAsync(new ListTasksRequest
+            var client = AwsOutput.Client<AmazonECSClient>(_credentialManager, command);
+            var tasks = await AwsOutput.WithProgress(output, command, $"Listing ECS tasks in {cluster} ...", async () =>
             {
-                Cluster = cluster,
-            }, ct);
+                var list = await client.ListTasksAsync(new ListTasksRequest { Cluster = cluster }, cancellationToken);
+                var arns = list.TaskArns ?? [];
+                if (arns.Count == 0) return new List<Amazon.ECS.Model.Task>();
+                var described = await client.DescribeTasksAsync(new DescribeTasksRequest { Cluster = cluster, Tasks = arns }, cancellationToken);
+                return described.Tasks ?? new List<Amazon.ECS.Model.Task>();
+            });
 
-            var taskArns = listResponse.TaskArns ?? [];
-
-            if (taskArns.Count == 0)
+            if (tasks.Count == 0)
             {
-                builder.WriteText($"No ECS tasks found in cluster \"{cluster}\".", "warning");
-                return builder.Build();
+                output.Info($"No ECS tasks found in cluster \"{cluster}\".");
+                return 0;
             }
 
-            var describeResponse = await client.DescribeTasksAsync(new DescribeTasksRequest
-            {
-                Cluster = cluster,
-                Tasks = taskArns,
-            }, ct);
-
-            var tasks = describeResponse.Tasks ?? [];
-
-            var headers = new[] { "Task ID", "Status", "Definition", "Started" };
-            var rows = tasks.Select(task => new[]
-            {
-                task.TaskArn?.Split('/').LastOrDefault() ?? "(unknown)",
-                task.LastStatus ?? "(unknown)",
-                task.TaskDefinitionArn?.Split('/').LastOrDefault() ?? "(unknown)",
-                task.StartedAt != default ? task.StartedAt.ToString("yyyy-MM-dd HH:mm:ss") : "(not started)",
-            }).ToArray();
-
-            builder.WriteTable(headers, rows);
+            return AwsOutput.WriteList(output, command, tasks,
+                tasks.Select(t => new object?[]
+                {
+                    t.TaskArn?.Split('/').Last(), t.LastStatus, t.TaskDefinitionArn?.Split('/').Last(), AwsOutput.Date(t.StartedAt),
+                }).ToList(),
+                [Col.Code("Task ID"), Col.Status("Status", AwsOutput.EcsTaskTones), Col.Text("Definition"), Col.DateTime("Started")],
+                textRows: tasks.Select(t => new[]
+                {
+                    t.TaskArn?.Split('/').Last() ?? "(unknown)",
+                    t.LastStatus ?? "(unknown)",
+                    t.TaskDefinitionArn?.Split('/').Last() ?? "(unknown)",
+                    AwsOutput.DateText(t.StartedAt, "yyyy-MM-dd HH:mm:ss", "(not started)"),
+                }).ToList());
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to list ECS tasks: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to list ECS tasks: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Parent processor for ECS commands, aggregating clusters, services, and tasks sub-commands.
 /// </summary>
-public class EcsProcessor : CliCommandProcessor, ICliCommandProcessor
+public class EcsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "ecs";
@@ -338,4 +277,8 @@ public class EcsProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
+
+    /// <summary>Output v2: the sub-commands (a heading and a table Command, Description).</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+        AwsOutput.WriteSubCommands(output, "aws ecs", Description, Processors);
 }

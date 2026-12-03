@@ -8,9 +8,9 @@ using Qodalis.Cli.Services;
 namespace Qodalis.Cli.Plugin.Aws.Processors;
 
 /// <summary>
-/// Handles the "sns topics" command to list all SNS topics in the account.
+/// Handles the "sns topics" command to list all SNS topics.
 /// </summary>
-internal class SnsTopicsProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class SnsTopicsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "topics";
@@ -20,22 +20,7 @@ internal class SnsTopicsProcessor : CliCommandProcessor, ICliCommandProcessor
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-    [
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
-    ];
+        [AwsOutput.RegionParameter(), AwsOutput.ProfileParameter(), AwsOutput.OutputParameter()];
 
     private readonly AwsCredentialManager _credentialManager;
 
@@ -49,41 +34,42 @@ internal class SnsTopicsProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>
+    /// Output v2: a progress, then a table Name (after the last <c>:</c> of the ARN), Topic ARN (code); a row lists
+    /// the topic's subscriptions.
+    /// </summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonSimpleNotificationServiceClient>(regionOverride, profileOverride);
-
         try
         {
-            var response = await client.ListTopicsAsync(new ListTopicsRequest(), ct);
+            var client = AwsOutput.Client<AmazonSimpleNotificationServiceClient>(_credentialManager, command);
+            var response = await AwsOutput.WithProgress(output, command, "Listing SNS topics ...",
+                () => client.ListTopicsAsync(new ListTopicsRequest(), cancellationToken));
             var topics = response.Topics ?? [];
 
             if (topics.Count == 0)
             {
-                builder.WriteText("No SNS topics found.", "warning");
-                return builder.Build();
+                output.Info("No SNS topics found.");
+                return 0;
             }
 
-            var arns = topics.Select(t => t.TopicArn ?? "(unknown)").ToArray();
-            builder.WriteList(arns);
+            return AwsOutput.WriteList(output, command, topics,
+                topics.Select(t => new object?[] { t.TopicArn?.Split(':').Last(), t.TopicArn }).ToList(),
+                [Col.Text("Name"), Col.Code("Topic ARN")],
+                topics.Select(t => string.IsNullOrEmpty(t.TopicArn) ? null : $"aws sns subscriptions {t.TopicArn}").ToList(),
+                textItems: topics.Select(t => t.TopicArn ?? "(unknown)").ToList());
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to list SNS topics: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to list SNS topics: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Handles the "sns publish" command to publish a message to an SNS topic.
 /// </summary>
-internal class SnsPublishProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class SnsPublishProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "publish";
@@ -100,28 +86,9 @@ internal class SnsPublishProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
     [
-        new CliCommandParameterDescriptor
-        {
-            Name = "message",
-            Aliases = ["-m"],
-            Description = "Message to publish",
-            Type = CommandParameterType.String,
-            Required = true,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
+        AwsOutput.Param("message", "-m", "Message to publish", required: true),
+        AwsOutput.RegionParameter(),
+        AwsOutput.ProfileParameter(),
     ];
 
     private readonly AwsCredentialManager _credentialManager;
@@ -136,57 +103,42 @@ internal class SnsPublishProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a progress, then a success text with the MessageId. Not destructive: no confirm.</summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var topicArn = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(topicArn))
-        {
-            builder.WriteText("Topic ARN is required. Usage: sns publish <topic-arn> --message <message>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
+            return AwsOutput.Error(output, "Topic ARN is required. Usage: sns publish <topic-arn> --message <message>");
 
-        var message = command.Args.TryGetValue("message", out var m) ? m.ToString() : null;
+        var message = AwsOutput.Arg(command, "message");
         if (string.IsNullOrEmpty(message))
-        {
-            builder.WriteText("--message is required. Usage: sns publish <topic-arn> --message <message>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
-
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonSimpleNotificationServiceClient>(regionOverride, profileOverride);
+            return AwsOutput.Error(output, "--message is required. Usage: sns publish <topic-arn> --message <message>");
 
         try
         {
-            var response = await client.PublishAsync(new PublishRequest
-            {
-                TopicArn = topicArn,
-                Message = message,
-            }, ct);
-
-            builder.WriteText($"Message published successfully. MessageId: {response.MessageId ?? "(unknown)"}", "success");
+            var client = AwsOutput.Client<AmazonSimpleNotificationServiceClient>(_credentialManager, command);
+            var response = await AwsOutput.WithProgress(output, command, $"Publishing to {topicArn} ...",
+                () => client.PublishAsync(new PublishRequest { TopicArn = topicArn, Message = message }, cancellationToken));
+            output.Success($"Message published successfully. MessageId: {response.MessageId ?? "(unknown)"}");
+            return 0;
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to publish message: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to publish message: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Handles the "sns subscriptions" command to list SNS subscriptions, optionally filtered by topic ARN.
 /// </summary>
-internal class SnsSubscriptionsProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class SnsSubscriptionsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "subscriptions";
+
+    /// <inheritdoc />
     public override bool? AcceptsRawInput { get; set; } = true;
 
     /// <inheritdoc />
@@ -194,22 +146,7 @@ internal class SnsSubscriptionsProcessor : CliCommandProcessor, ICliCommandProce
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-    [
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
-    ];
+        [AwsOutput.RegionParameter(), AwsOutput.ProfileParameter(), AwsOutput.OutputParameter()];
 
     private readonly AwsCredentialManager _credentialManager;
 
@@ -223,63 +160,53 @@ internal class SnsSubscriptionsProcessor : CliCommandProcessor, ICliCommandProce
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a progress, then a table Subscription ARN (code), Protocol, Endpoint, Topic ARN (code).</summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var topicArn = CliValueHelpers.GetPositionalText(command);
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonSimpleNotificationServiceClient>(regionOverride, profileOverride);
 
         try
         {
-            List<Subscription> subscriptions;
-
-            if (!string.IsNullOrEmpty(topicArn))
+            var client = AwsOutput.Client<AmazonSimpleNotificationServiceClient>(_credentialManager, command);
+            var subscriptions = await AwsOutput.WithProgress(output, command, "Listing SNS subscriptions ...", async () =>
             {
-                var response = await client.ListSubscriptionsByTopicAsync(new ListSubscriptionsByTopicRequest
+                if (!string.IsNullOrEmpty(topicArn))
                 {
-                    TopicArn = topicArn,
-                }, ct);
-                subscriptions = response.Subscriptions ?? [];
-            }
-            else
-            {
-                var response = await client.ListSubscriptionsAsync(new ListSubscriptionsRequest(), ct);
-                subscriptions = response.Subscriptions ?? [];
-            }
+                    var byTopic = await client.ListSubscriptionsByTopicAsync(new ListSubscriptionsByTopicRequest { TopicArn = topicArn }, cancellationToken);
+                    return byTopic.Subscriptions ?? new List<Subscription>();
+                }
+                var all = await client.ListSubscriptionsAsync(new ListSubscriptionsRequest(), cancellationToken);
+                return all.Subscriptions ?? new List<Subscription>();
+            });
 
             if (subscriptions.Count == 0)
             {
-                builder.WriteText("No SNS subscriptions found.", "warning");
-                return builder.Build();
+                output.Info("No SNS subscriptions found.");
+                return 0;
             }
 
-            var headers = new[] { "SubscriptionArn", "Protocol", "Endpoint", "TopicArn" };
-            var rows = subscriptions.Select(sub => new[]
-            {
-                sub.SubscriptionArn ?? "(unknown)",
-                sub.Protocol ?? "(unknown)",
-                sub.Endpoint ?? "(unknown)",
-                sub.TopicArn ?? "(unknown)",
-            }).ToArray();
-
-            builder.WriteTable(headers, rows);
+            return AwsOutput.WriteList(output, command, subscriptions,
+                subscriptions.Select(s => new object?[] { s.SubscriptionArn, s.Protocol, s.Endpoint, s.TopicArn }).ToList(),
+                [Col.Code("Subscription ARN"), Col.Text("Protocol"), Col.Text("Endpoint"), Col.Code("Topic ARN")],
+                textRows: subscriptions.Select(s => new[]
+                {
+                    s.SubscriptionArn ?? "(unknown)",
+                    s.Protocol ?? "(unknown)",
+                    s.Endpoint ?? "(unknown)",
+                    s.TopicArn ?? "(unknown)",
+                }).ToList());
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to list SNS subscriptions: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to list SNS subscriptions: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Parent processor for SNS commands, aggregating topics, publish, and subscriptions sub-commands.
 /// </summary>
-public class SnsProcessor : CliCommandProcessor, ICliCommandProcessor
+public class SnsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "sns";
@@ -307,4 +234,8 @@ public class SnsProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
+
+    /// <summary>Output v2: the sub-commands (a heading and a table Command, Description).</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+        AwsOutput.WriteSubCommands(output, "aws sns", Description, Processors);
 }
