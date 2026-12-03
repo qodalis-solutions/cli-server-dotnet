@@ -150,10 +150,13 @@ public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputComma
         if (s.Counters is { } k)
         {
             var counters = new List<string>();
-            if (k.Queries is { } q) counters.Add($"{Count(q)} queries");
-            if (k.Transactions is { } t) counters.Add($"{Count(t)} transactions");
-            if (k.RowsRead is { } r) counters.Add($"{Count(r)} rows read");
-            if (k.RowsWritten is { } w) counters.Add($"{Count(w)} rows written");
+            // As the Node server: the counter's JSON name and value
+            if (k.Queries is { } q) counters.Add($"queries {Count(q)}");
+            if (k.Transactions is { } t) counters.Add($"transactions {Count(t)}");
+            if (k.Commits is { } cm) counters.Add($"commits {Count(cm)}");
+            if (k.Rollbacks is { } rb) counters.Add($"rollbacks {Count(rb)}");
+            if (k.RowsRead is { } r) counters.Add($"rowsRead {Count(r)}");
+            if (k.RowsWritten is { } w) counters.Add($"rowsWritten {Count(w)}");
             if (counters.Count > 0) entries.Add(new("Counters", $"{string.Join(", ", counters)}{(s.CountersScope == "server" ? " (server)" : "")}"));
         }
         if (s.CacheHitRatio is { } ratio) entries.Add(new("Cache hits", $"{(ratio * 100).ToString("0.0", CultureInfo.InvariantCulture)}%"));
@@ -169,7 +172,7 @@ public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputComma
         return 0;
     }
 
-    private static string Count(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
+    private static string Count(long value) => value.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>The database named on the command, or the only one.</summary>
     private string? DatabaseOf(CliProcessCommand command)
@@ -187,7 +190,7 @@ public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputComma
         command.Args.TryGetValue(name, out var value) && value?.ToString() is "True" or "true" or "";
 
     /// <summary>
-    /// Output v2: a heading (name, dialect), a table Status (status), Migration (code), Name, Applied (datetime), By;
+    /// Output v2: a heading (name, dialect), a table Status (status), Migration (code), Name, Applied (datetime);
     /// action Apply when some are pending.
     /// </summary>
     private async Task<int> StatusAsync(CliProcessCommand command, ICliOutput output, CancellationToken ct)
@@ -204,8 +207,8 @@ public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputComma
                 return 0;
             }
             output.Heading($"{db.Name} ({db.Dialect})", icon: CliIcons.Db);
-            output.Table(states.Select(m => new object?[] { m.Status, $"{m.Source}:{m.Id}", m.Name, m.AppliedAt, m.AppliedBy ?? "" }),
-                [Col.Status("Status", MigrationTones), Col.Code("Migration"), Col.Text("Name"), Col.DateTime("Applied"), Col.Text("By")]);
+            output.Table(states.Select(m => new object?[] { m.Status, $"{m.Source}:{m.Id}", m.Name, m.AppliedAt }),
+                [Col.Status("Status", MigrationTones), Col.Code("Migration"), Col.Text("Name"), Col.DateTime("Applied")]);
             if (states.Any(m => m.Status == "pending"))
                 output.Actions([new CliAction { Label = "Apply", Command = $"databases up {db.Name}" }]);
             return 0;
@@ -232,7 +235,7 @@ public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputComma
             if (Flag(command, "dry-run"))
             {
                 var sql = await Databases.Require(name).ScriptAsync(direction, to, ct);
-                if (string.IsNullOrEmpty(sql)) output.Info(direction == "up" ? "Nothing pending" : "Nothing to roll back");
+                if (string.IsNullOrEmpty(sql)) output.Info("Nothing to run.");
                 else output.Code(sql, language: "sql", title: "SQL");
                 return 0;
             }

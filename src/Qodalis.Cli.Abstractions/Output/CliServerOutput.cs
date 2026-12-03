@@ -34,6 +34,7 @@ public abstract class CliServerOutput
     /// (live updates). Required on <see cref="ProgressOutput"/>.
     /// </summary>
     [JsonPropertyName("id")]
+    [JsonPropertyOrder(-1)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Id { get; set; }
 }
