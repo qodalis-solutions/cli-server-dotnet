@@ -375,7 +375,7 @@ public sealed class NotificationsApiTests : IAsyncLifetime
     // ---------------------------------------------------------------- command and MCP
 
     private static async Task<string> Run(HttpClient client, IServiceProvider services, string line, string? token = null) =>
-        (await Qodalis.Cli.Tests.Config.ConfigCommands.RunAsync(client, services.GetRequiredService<ICliCommandRegistry>(), line, token)).Text;
+        (await Qodalis.Cli.Tests.Config.ConfigCommands.PlainAsync(client, services.GetRequiredService<ICliCommandRegistry>(), line, token)).Text;
 
     [Fact]
     public async Task Command_ListsReadsAndClears()
@@ -384,9 +384,9 @@ public sealed class NotificationsApiTests : IAsyncLifetime
         var services = h.Server.Services;
         var n = h.Notifications.Notify(Note("cmd", "error", title: "Something broke"));
         var listed = await Run(h.Client, services, "notifications list");
-        Assert.StartsWith("1 notification(s), 1 unread\n* x ", listed);
-        Assert.Contains($"Something broke  ({n.Id})", listed);
-        Assert.Contains("\n      Details", listed);
+        Assert.StartsWith("1 notification(s), 1 unread\nState | Severity | Updated | Title | Message | ID\nunread | error | ", listed);
+        Assert.Contains($" | Something broke | Details | {n.Id}", listed);
+        Assert.EndsWith("\nMark all read: notifications read --all", listed);
         Assert.Contains("Something broke", await Run(h.Client, services, "notifications"));
 
         Assert.Equal("Read: Something broke", await Run(h.Client, services, $"notifications read {n.Id[..6]}"));

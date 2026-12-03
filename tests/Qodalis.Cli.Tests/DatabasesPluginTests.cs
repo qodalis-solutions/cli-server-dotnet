@@ -156,24 +156,31 @@ public sealed class DatabasesPluginTests : IAsyncLifetime
         rawCommand = $"databases {sub} {value}".Trim(),
     };
 
-    private static async Task<string> OutputAsync(HttpResponseMessage res) => (await JsonAsync(res)).ToString();
+    /// <summary>The plain text of the command's blocks (v1 client), as MCP renders them.</summary>
+    private static async Task<string> OutputAsync(HttpResponseMessage res) =>
+        Qodalis.Cli.Abstractions.Output.CliOutputDowngrade.RenderText((await JsonAsync(res)).GetProperty("outputs")
+            .Deserialize<List<Qodalis.Cli.Models.CliServerOutput>>(OutputV2VectorTests.Json)!);
 
     [Fact]
     public async Task TerminalCommands_ShowRunAndRollBack()
     {
         var h = await StartAsync();
-        Assert.Matches(@"main \(sqlite, [0-9.]+ K?B\): 0 applied, 2 pending", await OutputAsync(await h.PostAsync("execute", null, Exec(""))));
-        Assert.Matches(@"main \(sqlite, [0-9.]+ K?B\): 0 applied, 2 pending", await OutputAsync(await h.PostAsync("execute", null, Exec("list"))));
+        var list = await OutputAsync(await h.PostAsync("execute", null, Exec("")));
+        Assert.Matches(@"^Name \| Dialect \| Size \| Applied \| Pending \| Problems \| Error\nmain \| sqlite \| [0-9.]+ K?B \| 0 \| 2 \| 0 \| \nApply main: databases up main$", list);
+        Assert.Equal(list, await OutputAsync(await h.PostAsync("execute", null, Exec("list"))));
         Assert.Contains("CREATE TABLE", await OutputAsync(await h.PostAsync("execute", null, Exec("up", "main", new() { ["dry-run"] = true }))));
         Assert.Contains("Applied 1 migration(s) (succeeded)", await OutputAsync(await h.PostAsync("execute", null, Exec("up", "main", new() { ["to"] = "1" }))));
-        Assert.Matches(@"applied\s+app:1 create notes", await OutputAsync(await h.PostAsync("execute", null, Exec("migrations", "main"))));
+        Assert.Matches(@"\napplied \| app:1 \| create notes \| \d{4}-", await OutputAsync(await h.PostAsync("execute", null, Exec("migrations", "main"))));
         Assert.Contains("--to is required", await OutputAsync(await h.PostAsync("execute", null, Exec("down", "main"))));
-        Assert.Contains("Rolled back 1 migration(s)", await OutputAsync(await h.PostAsync("execute", null, Exec("down", "main", new() { ["to"] = "base" }))));
+        // Rolling back asks first: a request that cannot answer needs --yes
+        Assert.Equal("This command needs an answer: Roll back main to base?. Run it in an interactive terminal, or pass --yes",
+            await OutputAsync(await h.PostAsync("execute", null, Exec("down", "main", new() { ["to"] = "base" }))));
+        Assert.Contains("Rolled back 1 migration(s)", await OutputAsync(await h.PostAsync("execute", null, Exec("down", "main", new() { ["to"] = "base", ["yes"] = true }))));
         var runs = await h.Host.Services.GetRequiredService<CliDatabases>().Require("main").RunsAsync();
         Assert.All(runs.Items, r => Assert.Equal("terminal", r.Trigger));
         var stats = await OutputAsync(await h.PostAsync("execute", null, Exec("stats", "main")));
-        Assert.Contains("Server:      SQLite 3.", stats);
-        Assert.Contains("Size:        ", stats);
+        Assert.StartsWith("main (sqlite)  SQLite 3.", stats);
+        Assert.Contains("\nSize: ", stats);
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using Qodalis.Cli.Abstractions;
 using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Cli.Models;
 using Qodalis.Cli.Plugin.Admin.Services;
 
 namespace Qodalis.Cli.Plugin.Admin.Commands;
@@ -11,7 +12,7 @@ public sealed partial class CliAdminCommandProcessor
     /// <c>admin plugins deps [id]</c>: the dependencies of a plugin (what it requires, each with its status, and what
     /// requires it), or every plugin with dependencies and a summary of the problems.
     /// </summary>
-    private sealed class PluginsDepsProcessor(Func<PluginDependencyGraph> graph) : CliCommandProcessor, ICliCommandProcessor
+    private sealed class PluginsDepsProcessor(Func<PluginDependencyGraph> graph) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         public override string Command { get; set; } = "deps";
         public override IEnumerable<string>? Aliases { get; set; } = ["dependencies"];
@@ -32,76 +33,99 @@ public sealed partial class CliAdminCommandProcessor
             return $"{what}{(e.Range != null && e.Range != "*" ? $" {e.Range}" : "")}{(e.Order == "before" ? " (before)" : "")}";
         }
 
-        /// <summary><c>ok (1.3.0)</c>, <c>ok: smtp</c>, <c>missing: needs contacts: not installed</c>.</summary>
-        private static string StatusOf(PluginDependencyGraphEdge e)
+        /// <summary><c>1.3.0</c>, <c>smtp</c> (the provider of a capability), the message of a problem, or empty.</summary>
+        private static string DetailOf(PluginDependencyGraphEdge e)
         {
-            if (e.Status != "ok") return e.Message != null ? $"{e.Status}: {e.Message}" : e.Status;
-            if (e.Kind == "capability") return $"ok: {e.To}";
-            return e.Version != null ? $"ok ({e.Version})" : "ok";
+            if (e.Status != "ok") return e.Message ?? "";
+            if (e.Kind == "capability") return e.To;
+            return e.Version ?? "";
         }
 
-        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Run(command).Text);
-
-        /// <summary>The text, exit code 1 with the error style for an error (an unknown plugin, more than one id).</summary>
-        Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
-        {
-            var (text, error) = Run(command);
-            var response = new Qodalis.Cli.Services.CliResponseBuilder();
-            response.WriteText(text, error ? "error" : null);
-            response.SetExitCode(error ? 1 : 0);
-            return Task.FromResult<ICliStructuredResponse?>(response.Build());
-        }
-
-        private (string Text, bool Error) Run(CliProcessCommand command)
+        /// <summary>Exit code 1 for an error (an unknown plugin, more than one id).</summary>
+        public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
             var g = graph();
             var words = CliValueHelpers.GetPositionals(command);
-            if (words.Count > 1) return ("Error: name one plugin: admin plugins deps [id]", true);
-            if (words.Count == 0) return (All(g, Flag(command, "json")), false);
-            return One(g, words[0], Flag(command, "json")) is { } text ? (text, false) : ($"Error: unknown plugin: {words[0]} (admin plugins deps lists them)", true);
+            if (words.Count > 1)
+            {
+                output.Error("Error: name one plugin: admin plugins deps [id]");
+                return Task.FromResult(1);
+            }
+            if (words.Count == 0)
+            {
+                All(g, Flag(command, "json"), output);
+                return Task.FromResult(0);
+            }
+            if (!One(g, words[0], Flag(command, "json"), output))
+            {
+                output.Error($"Error: unknown plugin: {words[0]} (admin plugins deps lists them)");
+                return Task.FromResult(1);
+            }
+            return Task.FromResult(0);
         }
 
-        /// <summary>Null for an unknown plugin.</summary>
-        private static string? One(PluginDependencyGraph g, string id, bool asJson)
+        /// <summary>
+        /// Output v2: a heading (the plugin and its version), a key-value Status (status), Source, Required by, and a
+        /// table Dependency, Kind, Status (status), Detail. False for an unknown plugin.
+        /// </summary>
+        private static bool One(PluginDependencyGraph g, string id, bool asJson, ICliOutput output)
         {
             var node = g.Nodes.FirstOrDefault(n => n.Id == id || n.Package == id);
-            if (node == null || node.Status == "missing") return null;
-            var output = g.Edges.Where(e => e.From == node.Id).ToList();
+            if (node == null || node.Status == "missing") return false;
+            var edges = g.Edges.Where(e => e.From == node.Id).ToList();
             var dependents = g.Edges.Where(e => e.To == node.Id && e.Kind != "optional").Select(e => e.From).Distinct().ToList();
             if (asJson)
             {
-                return new System.Text.Json.Nodes.JsonObject
+                output.Text(new System.Text.Json.Nodes.JsonObject
                 {
                     ["node"] = node.ToJson(),
-                    ["dependencies"] = new System.Text.Json.Nodes.JsonArray([.. output.Select(e => (System.Text.Json.Nodes.JsonNode)e.ToJson())]),
+                    ["dependencies"] = new System.Text.Json.Nodes.JsonArray([.. edges.Select(e => (System.Text.Json.Nodes.JsonNode)e.ToJson())]),
                     ["dependents"] = new System.Text.Json.Nodes.JsonArray([.. dependents.Select(d => (System.Text.Json.Nodes.JsonNode)d)]),
-                }.ToJsonString(Json);
+                }.ToJsonString(Json));
+                return true;
             }
-            var lines = new List<string> { $"{node.Id}{(node.Version != null ? $" {node.Version}" : "")} ({node.Status}, {node.Source ?? "-"})" };
-            var width = output.Count > 0 ? output.Max(e => Wanted(e).Length) : 0;
-            foreach (var (kind, title) in new[] { ("requires", "Requires"), ("capability", "Capabilities"), ("optional", "Optional") })
+            output.Heading($"{node.Id}{(node.Version != null ? $" {node.Version}" : "")}", icon: CliIcons.Plug);
+            output.KeyValue(
+            [
+                Entry("Status", CliTyped.Status(node.Status, PluginStatusTones)),
+                Entry("Source", node.Source ?? "-"),
+                Entry("Required by", dependents.Count > 0 ? string.Join(", ", dependents) : "none"),
+            ]);
+            // Requires, then capabilities, then optional ones
+            string[] order = ["requires", "capability", "optional"];
+            var sorted = edges.OrderBy(e => Array.IndexOf(order, e.Kind)).ToList();
+            if (sorted.Count == 0)
             {
-                var edges = output.Where(e => e.Kind == kind).ToList();
-                if (edges.Count == 0) continue;
-                lines.Add($"{title}:");
-                lines.AddRange(edges.Select(e => $"  {Wanted(e).PadRight(width)}  {StatusOf(e)}"));
+                output.Text("Requires nothing.");
+                return true;
             }
-            if (output.Count == 0) lines.Add("Requires nothing.");
-            lines.Add($"Required by: {(dependents.Count > 0 ? string.Join(", ", dependents) : "none")}");
-            return string.Join('\n', lines);
+            output.Table(sorted.Select(e => new object?[] { Wanted(e), e.Kind, e.Status, DetailOf(e) }),
+                [Col.Text("Dependency"), Col.Text("Kind"), Col.Status("Status", DependencyStatusTones), Col.Text("Detail")]);
+            return true;
         }
 
-        private static string All(PluginDependencyGraph g, bool asJson)
+        /// <summary>
+        /// Output v2: a table Plugin, Version, Status (status), Requires, Required by (each row opens <c>admin plugins
+        /// deps &lt;id&gt;</c>), then a callout: warning with one line per plugin that needs others, or success.
+        /// </summary>
+        private static void All(PluginDependencyGraph g, bool asJson, ICliOutput output)
         {
-            if (asJson) return g.ToJson().ToJsonString(Json);
+            if (asJson)
+            {
+                output.Text(g.ToJson().ToJsonString(Json));
+                return;
+            }
             var involved = g.Nodes.Where(n => n.Status != "missing" && g.Edges.Any(e => e.From == n.Id || (e.To == n.Id && e.Kind != "optional"))).ToList();
-            if (involved.Count == 0) return "No plugin declares dependencies.";
+            if (involved.Count == 0)
+            {
+                output.Info("No plugin declares dependencies.");
+                return;
+            }
             var rows = involved.Select(n =>
             {
                 var requires = g.Edges.Where(e => e.From == n.Id && e.Kind != "optional").ToList();
                 var dependents = g.Edges.Where(e => e.To == n.Id && e.Kind != "optional").Select(e => e.From).Distinct().ToList();
-                return new[]
+                return new object?[]
                 {
                     n.Id,
                     n.Version ?? "-",
@@ -110,15 +134,44 @@ public sealed partial class CliAdminCommandProcessor
                     dependents.Count > 0 ? string.Join(", ", dependents) : "-",
                 };
             }).ToList();
+            output.Table(rows,
+                [Col.Text("Plugin"), Col.Text("Version"), Col.Status("Status", PluginStatusTones), Col.Text("Requires"), Col.Text("Required by")],
+                new CliTableOptions { RowCommand = row => $"admin plugins deps {((object?[])row)[0]}" });
             var problems = involved.Where(n => n.Status == "needs-dependencies").ToList();
-            var summary = problems.Count > 0
-                ? new[] { $"{problems.Count} plugin(s) need other plugins:" }.Concat(problems.Select(n =>
-                {
-                    var bad = g.Edges.Where(e => e.From == n.Id && e.Kind != "optional" && e.Status != "ok").ToList();
-                    return $"  {n.Id}: {(bad.Count > 0 ? string.Join(", ", bad.Select(e => $"{Wanted(e)} ({e.Status})")) : "a dependency did not load")}";
-                })).ToList()
-                : ["No dependency problems."];
-            return string.Join('\n', new[] { AdminFormat.Table(["Plugin", "Version", "Status", "Requires", "Required by"], rows) }.Concat(summary));
+            if (problems.Count == 0)
+            {
+                output.Callout("success", "No dependency problems.");
+                return;
+            }
+            output.Callout("warning", string.Join('\n', problems.Select(n =>
+            {
+                var bad = g.Edges.Where(e => e.From == n.Id && e.Kind != "optional" && e.Status != "ok").ToList();
+                return $"{n.Id}: {(bad.Count > 0 ? string.Join(", ", bad.Select(e => $"{Wanted(e)} ({e.Status})")) : "a dependency did not load")}";
+            })), title: $"{problems.Count} plugin(s) need other plugins");
         }
     }
+
+    /// <summary>Tones of a plugin's status (<c>loaded</c>, <c>needs-dependencies</c>, ...).</summary>
+    internal static readonly Dictionary<string, string> PluginStatusTones = new()
+    {
+        ["loaded"] = CliTones.Success,
+        ["pending"] = CliTones.Warning,
+        ["needs-configuration"] = CliTones.Warning,
+        ["needs-dependencies"] = CliTones.Warning,
+        ["failed"] = CliTones.Error,
+        ["skipped"] = CliTones.Muted,
+        ["removed"] = CliTones.Muted,
+        ["disabled"] = CliTones.Muted,
+    };
+
+    /// <summary>Tones of a dependency's status.</summary>
+    internal static readonly Dictionary<string, string> DependencyStatusTones = new()
+    {
+        ["ok"] = CliTones.Success,
+        ["missing"] = CliTones.Error,
+        ["incompatible"] = CliTones.Error,
+        ["not-loaded"] = CliTones.Warning,
+        ["cycle"] = CliTones.Error,
+        ["invalid"] = CliTones.Error,
+    };
 }

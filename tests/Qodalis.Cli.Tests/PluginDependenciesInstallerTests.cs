@@ -89,7 +89,7 @@ public class PluginDependenciesInstallerTests : IAsyncLifetime
         public Task<(int Status, JsonNode? Body)> Get(string path) => Send(HttpMethod.Get, path);
 
         public async Task<string> Run(string line) =>
-            (await ConfigCommands.RunAsync(Client, Host.Services.GetRequiredService<ICliCommandRegistry>(), line, Token)).Text;
+            (await ConfigCommands.PlainAsync(Client, Host.Services.GetRequiredService<ICliCommandRegistry>(), line, Token)).Text;
 
         public JsonArray InstalledJson() =>
             JsonNode.Parse(File.ReadAllText(Path.Combine(DataDir, CliServerPlugins.DirName, CliServerPlugins.InstalledFile)))!["plugins"]!.AsArray();
@@ -444,13 +444,15 @@ public class PluginDependenciesInstallerTests : IAsyncLifetime
             (mine["pluginId"]!.GetValue<string>(), mine["status"]!.GetValue<string>(), J(mine["requiresCapability"])));
 
         // admin plugins deps
-        Assert.Equal(string.Join('\n', $"store {version} (loaded, code)", "Requires:", "  contacts >=1.2  ok (1.3.0)", "Optional:",
-            "  search          missing: needs search: not installed", "Required by: none"), await h.Run("admin plugins deps store"));
-        Assert.Equal(string.Join('\n', $"users {version} (loaded, code)", "Requires nothing.", "Required by: users-efcore"), await h.Run("admin plugins deps users"));
+        Assert.Equal(string.Join('\n', $"store {version}", "Status: loaded", "Source: code", "Required by: none",
+            "Dependency | Kind | Status | Detail", "contacts >=1.2 | requires | ok | 1.3.0",
+            "search | optional | missing | needs search: not installed"), await h.Run("admin plugins deps store"));
+        Assert.Equal(string.Join('\n', $"users {version}", "Status: loaded", "Source: code", "Required by: users-efcore", "Requires nothing."),
+            await h.Run("admin plugins deps users"));
         var all = await h.Run("admin plugins deps");
         Assert.Contains("store", all);
         Assert.Contains("users-efcore", all);
-        Assert.Contains("1 plugin(s) need other plugins:\n  mailer: messaging.email (missing)", all);
+        Assert.Contains("\n1 plugin(s) need other plugins: mailer: messaging.email (missing)", all);
         var registry = h.Host.Services.GetRequiredService<ICliCommandRegistry>();
         var unknown = await ConfigCommands.RunAsync(h.Client, registry, "admin plugins deps nope", h.Token);
         Assert.Equal("Error: unknown plugin: nope (admin plugins deps lists them)", unknown.Text);

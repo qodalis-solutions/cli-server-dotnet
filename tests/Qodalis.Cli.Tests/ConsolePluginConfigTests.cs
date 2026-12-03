@@ -589,9 +589,10 @@ public sealed class ConsolePluginConfigTests : IAsyncLifetime
         Assert.Equal("Error: version conflict (current version 2)", await h.Run("config set console-plugins.tickets.mode full --expected-version 1"));
         Assert.Equal(string.Join('\n',
             "console-plugins.tickets  Tickets  (version 2)",
-            "  refreshSeconds  60  [number, runtime]",
-            "  columns         [\"id\",\"title\"]  [string[], runtime]",
-            "  mode            compact  [enum, default]"), await h.Run("config get console-plugins.tickets"));
+            "Key | Value | Type | Source | Mutable | Restart",
+            "refreshSeconds | 60 | number | runtime | yes | no",
+            "columns | [\"id\",\"title\"] | string[] | runtime | yes | no",
+            "mode | compact | enum | default | yes | no"), await h.Run("config get console-plugins.tickets"));
         Assert.Equal(
         [
             Data("""{"provider":"console-plugins","section":"tickets","keys":["refreshSeconds"],"version":"1","requiresRestart":false,"store":"memory","user":"admin"}"""),

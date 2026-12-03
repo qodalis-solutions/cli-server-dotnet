@@ -27,12 +27,18 @@ public sealed partial class CliAdminCommandProcessor
         }
         catch (ConsoleMarketplaceException ex)
         {
-            var hint = ex.Details?["code"]?.GetValue<string>() == "dependency-conflict"
-                ? new[] { "Install it alone with --no-deps (it then waits for its dependencies)." }
-                : [];
-            return string.Join('\n', new[] { $"Error: {ex.Message}" }.Concat(hint)
-                .Concat((ex.Errors ?? new Dictionary<string, string>()).Select(e => $"  {e.Key}: {e.Value}")));
+            return MarketplaceError(ex);
         }
+    }
+
+    /// <summary><c>Error: &lt;reason&gt;</c>, a hint for a dependency conflict, and a line per setting refused.</summary>
+    private static string MarketplaceError(ConsoleMarketplaceException ex)
+    {
+        var hint = ex.Details?["code"]?.GetValue<string>() == "dependency-conflict"
+            ? new[] { "Install it alone with --no-deps (it then waits for its dependencies)." }
+            : [];
+        return string.Join('\n', new[] { $"Error: {ex.Message}" }.Concat(hint)
+            .Concat((ex.Errors ?? new Dictionary<string, string>()).Select(e => $"  {e.Key}: {e.Value}")));
     }
 
     private static readonly CliCommandParameterDescriptor ConfigParam = new()

@@ -1,6 +1,7 @@
 using Qodalis.Cli.Abstractions;
 using Qodalis.Cli.Abstractions.Helpers;
 using Qodalis.Cli.Abstractions.Notifications;
+using Qodalis.Cli.Models;
 
 namespace Qodalis.Cli.Notifications;
 
@@ -9,7 +10,7 @@ namespace Qodalis.Cli.Notifications;
 /// <c>read &lt;id&gt;|--all</c>, <c>clear &lt;id&gt; [--all]</c> (<c>--all</c> clears it for everyone and needs
 /// <c>notifications:manage</c>). An id may be shortened to a unique prefix, or be the notification's key.
 /// </summary>
-public sealed class CliNotificationsCommandProcessor : CliCommandProcessor
+public sealed class CliNotificationsCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     private readonly NotificationsListProcessor _list;
 
@@ -26,8 +27,9 @@ public sealed class CliNotificationsCommandProcessor : CliCommandProcessor
     public override string? Module { get; set; } = "notifications";
     public override string? Icon { get; set; } = "🔔";
 
-    public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) =>
-        _list.HandleAsync(command, cancellationToken);
+    /// <summary><c>notifications</c> alone: the list.</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+        _list.HandleOutputAsync(command, output, cancellationToken);
 
     private static readonly Dictionary<string, string> SeverityMark = new()
     {
@@ -41,6 +43,22 @@ public sealed class CliNotificationsCommandProcessor : CliCommandProcessor
         $"{(n.Read == true ? " " : "*")} {SeverityMark.GetValueOrDefault(n.Severity, " ")} {ShortTime(n.UpdatedAt)}  {n.Title}  ({n.Id})";
 
     private static string ShortTime(string iso) => iso.Replace('T', ' ')[..Math.Min(16, iso.Length)];
+
+    private static readonly Dictionary<string, string> StateTones = new() { ["unread"] = CliTones.Accent, ["read"] = CliTones.Muted };
+
+    private static readonly Dictionary<string, string> SeverityTones = new()
+    {
+        [CliNotificationSeverities.Info] = CliTones.Info,
+        [CliNotificationSeverities.Warning] = CliTones.Warning,
+        [CliNotificationSeverities.Error] = CliTones.Error,
+    };
+
+    /// <summary>An error text, exit code 1.</summary>
+    private static Task<int> Fail(ICliOutput output, string text)
+    {
+        output.Error(text);
+        return Task.FromResult(1);
+    }
 
     internal static bool Flag(CliProcessCommand command, string name) =>
         command.Args.TryGetValue(name, out var value) && value?.ToString() is "True" or "true" or "";
@@ -58,7 +76,7 @@ public sealed class CliNotificationsCommandProcessor : CliCommandProcessor
         };
     }
 
-    private sealed class NotificationsListProcessor(CliNotificationService service, Func<CliNotificationViewer> viewer) : CliCommandProcessor
+    private sealed class NotificationsListProcessor(CliNotificationService service, Func<CliNotificationViewer> viewer) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         public override string Command { get; set; } = "list";
         public override string Description { get; set; } = "Lists your notifications, newest first (* unread)";
@@ -73,23 +91,36 @@ public sealed class CliNotificationsCommandProcessor : CliCommandProcessor
             },
         ];
 
-        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Output v2: an info line (count, unread), a table State (status unread/read), Severity (status), Updated
+        /// (datetime), Title, Message, ID (code); each row opens <c>notifications read &lt;id&gt;</c>; action Mark all read.
+        /// </summary>
+        public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
             var unread = Flag(command, "unread");
             var severity = command.Args.TryGetValue("severity", out var raw) ? raw?.ToString() : null;
             var list = service.List(viewer(), unread, string.IsNullOrEmpty(severity) ? null : severity);
-            if (list.Items.Count == 0) return Task.FromResult(unread ? "No unread notifications." : "No notifications.");
-            var lines = new List<string> { $"{list.Items.Count} notification(s), {list.UnreadCount} unread" };
-            foreach (var n in list.Items)
+            if (list.Items.Count == 0)
             {
-                lines.Add(FormatLine(n));
-                if (n.Message.Length > 0) lines.Add($"      {n.Message.Replace("\n", "\n      ")}");
+                output.Info(unread ? "No unread notifications." : "No notifications.");
+                return Task.FromResult(0);
             }
-            return Task.FromResult(string.Join('\n', lines));
+            output.Info($"{list.Items.Count} notification(s), {list.UnreadCount} unread");
+            output.Table(list.Items.Select(n => new object?[] { n.Read == true ? "read" : "unread", n.Severity, n.UpdatedAt, n.Title, n.Message, n.Id }),
+            [
+                Col.Status("State", StateTones),
+                Col.Status("Severity", SeverityTones),
+                Col.DateTime("Updated"),
+                Col.Text("Title"),
+                Col.Text("Message"),
+                Col.Code("ID"),
+            ], new CliTableOptions { RowCommand = row => $"notifications read {((object?[])row)[5]}" });
+            if (list.UnreadCount > 0) output.Actions([new CliAction { Label = "Mark all read", Command = "notifications read --all" }]);
+            return Task.FromResult(0);
         }
     }
 
-    private sealed class NotificationsReadProcessor(CliNotificationService service, Func<CliNotificationViewer> viewer) : CliCommandProcessor
+    private sealed class NotificationsReadProcessor(CliNotificationService service, Func<CliNotificationViewer> viewer) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         public override string Command { get; set; } = "read";
         public override string Description { get; set; } = "Marks a notification read (notifications read <id>), or all of them (--all)";
@@ -100,20 +131,26 @@ public sealed class CliNotificationsCommandProcessor : CliCommandProcessor
             new CliCommandParameterDescriptor { Name = "all", Description = "Mark every notification read", Type = CommandParameterType.Boolean },
         ];
 
-        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        /// <summary>Output v2: a success text.</summary>
+        public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
             var reader = viewer();
-            if (Flag(command, "all")) return Task.FromResult($"Marked {service.MarkAllRead(reader)} notification(s) read.");
+            if (Flag(command, "all"))
+            {
+                output.Success($"Marked {service.MarkAllRead(reader)} notification(s) read.");
+                return Task.FromResult(0);
+            }
             var reference = CliValueHelpers.GetPositionals(command).FirstOrDefault();
-            if (string.IsNullOrEmpty(reference)) return Task.FromResult("Error: usage: notifications read <id> | notifications read --all");
+            if (string.IsNullOrEmpty(reference)) return Fail(output, "Error: usage: notifications read <id> | notifications read --all");
             var (found, error) = Find(service, reader, reference);
-            if (found == null) return Task.FromResult(error!);
+            if (found == null) return Fail(output, error!);
             service.MarkRead(reader, found.Id);
-            return Task.FromResult($"Read: {found.Title}");
+            output.Success($"Read: {found.Title}");
+            return Task.FromResult(0);
         }
     }
 
-    private sealed class NotificationsClearProcessor(CliNotificationService service, Func<CliNotificationViewer> viewer) : CliCommandProcessor
+    private sealed class NotificationsClearProcessor(CliNotificationService service, Func<CliNotificationViewer> viewer) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         public override string Command { get; set; } = "clear";
         public override string Description { get; set; } =
@@ -128,23 +165,26 @@ public sealed class CliNotificationsCommandProcessor : CliCommandProcessor
             },
         ];
 
-        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        /// <summary>Output v2: a success text.</summary>
+        public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
             var reader = viewer();
             var reference = CliValueHelpers.GetPositionals(command).FirstOrDefault();
-            if (string.IsNullOrEmpty(reference)) return Task.FromResult("Error: usage: notifications clear <id> [--all]");
+            if (string.IsNullOrEmpty(reference)) return Fail(output, "Error: usage: notifications clear <id> [--all]");
             var all = Flag(command, "all");
             if (all && !reader.Can(CliNotificationConstants.ManagePermission))
-                return Task.FromResult($"Error: forbidden: missing permission {CliNotificationConstants.ManagePermission}");
+                return Fail(output, $"Error: forbidden: missing permission {CliNotificationConstants.ManagePermission}");
             var (found, error) = Find(service, reader, reference);
-            if (found == null) return Task.FromResult(error!);
+            if (found == null) return Fail(output, error!);
             if (all)
             {
                 service.Clear(reader, found.Id);
-                return Task.FromResult($"Cleared for everyone: {found.Title}");
+                output.Success($"Cleared for everyone: {found.Title}");
+                return Task.FromResult(0);
             }
             service.Dismiss(reader, found.Id);
-            return Task.FromResult($"Dismissed: {found.Title}");
+            output.Success($"Dismissed: {found.Title}");
+            return Task.FromResult(0);
         }
     }
 }

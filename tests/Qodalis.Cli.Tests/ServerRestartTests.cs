@@ -724,22 +724,24 @@ public sealed class ServerRestartTests : IAsyncLifetime
         var (h, tokens) = await StartProtectedAsync(o => { o.Mode = CliServerRestartModes.Self; o.Runtime = runtime; }, []);
         var restart = h.Host.Services.GetRequiredService<CliServerRestart>();
         var registry = h.Host.Services.GetRequiredService<ICliCommandRegistry>();
-        Task<(int Status, string Text, JsonElement Body)> Run(string line, string token) => ConfigCommands.RunAsync(h.Client, registry, line, token);
+        Task<(int ExitCode, string Text)> Run(string line, string token) => ConfigCommands.PlainAsync(h.Client, registry, line, token);
         restart.MarkRequired(new("config:cors.cors.mode", "config", "CORS: Mode changed"));
 
-        var preview = (await Run("admin restart", tokens["root"])).Text;
-        Assert.Contains("1 change(s) take effect after a restart:", preview);
-        Assert.Contains("  - CORS: Mode changed (config, since ", preview);
-        Assert.Contains("Restart mode: self (starts itself again)", preview);
-        Assert.Contains("Run admin restart --yes [--reason \"<why>\"] to restart the server now.", preview);
+        // A request that cannot answer the confirm shows what is pending, then needs --yes
+        var (previewExit, preview) = await Run("admin restart", tokens["root"]);
+        Assert.Equal(1, previewExit);
+        Assert.Contains("1 change(s) take effect after a restart\nChange | Source | Since\nCORS: Mode changed | config | ", preview);
+        Assert.Contains("Mode: self (starts itself again)", preview);
+        Assert.EndsWith("This command needs an answer: Restart the server now?. Run it in an interactive terminal, or pass --yes", preview);
         Assert.Empty(runtime.Calls);
 
-        Assert.Matches(@"^Running since \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\nRestart mode: self", (await Run("admin restart status", tokens["root"])).Text);
+        Assert.Matches(@"^Running since: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S*\nMode: self \(starts itself again\)\nSupported: yes\n", (await Run("admin restart status", tokens["root"])).Text);
+        Assert.EndsWith("Restart: admin restart", (await Run("admin restart status", tokens["root"])).Text);
         var json = JsonNode.Parse((await Run("admin restart status --json", tokens["root"])).Text)!;
         Assert.Equal((true, "self", "config:cors.cors.mode"),
             (json["supported"]!.GetValue<bool>(), json["mode"]!.GetValue<string>(), json["pending"]![0]!["id"]!.GetValue<string>()));
 
-        Assert.Equal("Restarting the server to apply 1 pending change(s) (self mode). The connection drops and comes back once it runs again.",
+        Assert.EndsWith("Restarting the server to apply 1 pending change(s) (self mode): The connection drops and comes back once it runs again.",
             (await Run("admin restart --yes --reason \"apply CORS\"", tokens["root"])).Text);
         await restart.Completion!;
         Assert.Equal(["stop 0", "start"], runtime.Calls);
@@ -770,7 +772,7 @@ public sealed class ServerRestartTests : IAsyncLifetime
         var registry = h.Host.Services.GetRequiredService<ICliCommandRegistry>();
         Assert.Contains("Error: restart not supported: no supervisor detected; set restart.mode",
             (await ConfigCommands.RunAsync(h.Client, registry, "admin restart --yes", tokens["root"])).Text);
-        Assert.Contains("Restart from here: not supported", (await ConfigCommands.RunAsync(h.Client, registry, "admin restart status", tokens["root"])).Text);
+        Assert.Contains("Mode: not supported (", (await ConfigCommands.PlainAsync(h.Client, registry, "admin restart status", tokens["root"])).Text);
     }
 
     [Fact]
@@ -779,7 +781,7 @@ public sealed class ServerRestartTests : IAsyncLifetime
         var runtime = new FakeRestartRuntime();
         var h = await StartAsync(o => { o.Mode = CliServerRestartModes.Exit; o.Runtime = runtime; }, admin: true);
         var registry = h.Service<ICliCommandRegistry>();
-        Assert.StartsWith("Error: restart needs sign-in", (await ConfigCommands.RunAsync(h.Client, registry, "admin restart --yes")).Text);
+        Assert.Contains("\nError: restart needs sign-in", (await ConfigCommands.RunAsync(h.Client, registry, "admin restart --yes")).Text);
         Assert.Empty(runtime.Calls);
     }
 }

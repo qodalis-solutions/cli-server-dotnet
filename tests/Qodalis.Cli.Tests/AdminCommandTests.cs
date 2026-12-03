@@ -88,7 +88,9 @@ public sealed class AdminCommandTests : IAsyncLifetime
     private static async Task<(int Status, string Text, JsonElement Body)> Run(ConfigTestHost h, string line, string? token = null) =>
         await ConfigCommands.RunAsync(h.Client, h.Service<ICliCommandRegistry>(), line, token);
 
-    private static async Task<string> Text(ConfigTestHost h, string line) => (await Run(h, line)).Text;
+    /// <summary>The plain text of the command's blocks (v1 client): key-value as <c>key: value</c>, tables as <c>a | b</c>.</summary>
+    private static async Task<string> Text(ConfigTestHost h, string line) =>
+        (await ConfigCommands.PlainAsync(h.Client, h.Service<ICliCommandRegistry>(), line)).Text;
 
     private static string[] Lines(string text) => text.Split('\n');
 
@@ -113,18 +115,20 @@ public sealed class AdminCommandTests : IAsyncLifetime
     public async Task Status_PrintsVersionPlatformUptimeMemoryCpuConnectionsCommandsJobsAndFeatures()
     {
         var h = await StartAsync();
-        var (_, text, body) = await Run(h, "admin status");
-        Assert.Equal(0, body.GetProperty("exitCode").GetInt32());
+        var (exitCode, text) = await ConfigCommands.PlainAsync(h.Client, h.Service<ICliCommandRegistry>(), "admin status");
+        Assert.Equal(0, exitCode);
         var lines = Lines(text);
-        Assert.Matches(@"^Server {6}Qodalis\.Cli \S+", lines[0]);
-        Assert.Equal($"Platform    dotnet {RuntimeInformation.FrameworkDescription} ({RuntimeInformation.OSDescription})", lines[1]);
-        Assert.Matches(@"^Uptime {6}\d+ (s|min|h \d+ min|d \d+ h) \(since \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\)$", lines[2]);
-        Assert.Matches(@"^Memory {6}[\d.]+ MB( \(process\) · (machine|container) .+)?$", lines[3]);
-        Assert.Matches(@"^CPU {9}(n/a|[\d.]+%)$", lines[4]);
-        Assert.Equal("Connections 0 WebSocket, 0 shell", lines[5]);
-        Assert.Matches(@"^Commands {4}\d+$", lines[6]);
-        Assert.Equal("Jobs        0", lines[7]);
-        Assert.Equal("Features    none", lines[8]);
+        Assert.Matches(@"^Server: Qodalis\.Cli \S+", lines[0]);
+        Assert.Equal($"Platform: dotnet {RuntimeInformation.FrameworkDescription} ({RuntimeInformation.OSDescription})", lines[1]);
+        Assert.Matches(@"^Uptime: (\d+ ms|[\d.]+ s|\d+m \d+s|\d+h \d+m|\d+d \d+h)$", lines[2]);
+        Assert.Matches(@"^Started: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d", lines[3]);
+        Assert.Matches(@"^Memory: [\d.]+ MB( \(process\) · (machine|container) .+)?$", lines[4]);
+        Assert.Matches(@"^CPU: (n/a|[\d.]+%)$", lines[5]);
+        Assert.Equal("Connections: 0 WebSocket, 0 shell", lines[6]);
+        Assert.Matches(@"^Commands: \d+$", lines[7]);
+        Assert.Equal("Jobs: 0", lines[8]);
+        Assert.Equal("Features: ", lines[9]);
+        Assert.Equal(["History: admin status --history", "Logs: admin logs"], lines[10..]);
         // admin alone is the status
         Assert.Equal(lines[0], Lines(await Text(h, "admin"))[0]);
     }
@@ -162,7 +166,7 @@ public sealed class AdminCommandTests : IAsyncLifetime
     public async Task StatusMemory_TheMachineUse()
     {
         var h = await StartAsync(memory: Memory());
-        Assert.Matches(@"(?m)^Memory {6}[\d.]+ MB \(process\) · machine 10 GB of 16 GB used \(63%\)$", await Text(h, "admin status"));
+        Assert.Matches(@"(?m)^Memory: [\d.]+ MB \(process\) · machine 10 GB of 16 GB used \(63%\)$", await Text(h, "admin status"));
         var body = JsonDocument.Parse(await Text(h, "admin status --json")).RootElement;
         Assert.Equal(16384, body.GetProperty("systemMemoryTotalMb").GetInt64());
         Assert.Equal(10240, body.GetProperty("systemMemoryUsedMb").GetInt64());
@@ -173,7 +177,7 @@ public sealed class AdminCommandTests : IAsyncLifetime
     public async Task StatusMemory_TheContainerLimitAndItsUsage()
     {
         var h = await StartAsync(memory: Memory(limit: () => 512 * Mb, usage: () => 300 * Mb));
-        Assert.Matches(@"(?m)^Memory {6}[\d.]+ MB \(process\) · container 300 MB of 512 MB used \(59%\)$", await Text(h, "admin status"));
+        Assert.Matches(@"(?m)^Memory: [\d.]+ MB \(process\) · container 300 MB of 512 MB used \(59%\)$", await Text(h, "admin status"));
         var body = JsonDocument.Parse(await Text(h, "admin status --json")).RootElement;
         Assert.Equal(512, body.GetProperty("systemMemoryTotalMb").GetInt64());
         Assert.Equal(300, body.GetProperty("systemMemoryUsedMb").GetInt64());
@@ -187,7 +191,7 @@ public sealed class AdminCommandTests : IAsyncLifetime
     public async Task StatusMemory_Unreadable_IsNull_AndTheLineIsTheProcessAlone()
     {
         var h = await StartAsync(memory: Memory(installed: Throws, available: Throws, limit: Throws, usage: Throws));
-        Assert.Matches(@"(?m)^Memory {6}[\d.]+ MB$", await Text(h, "admin status"));
+        Assert.Matches(@"(?m)^Memory: [\d.]+ MB$", await Text(h, "admin status"));
         var body = JsonDocument.Parse(await Text(h, "admin status --json")).RootElement;
         foreach (var key in new[] { "systemMemoryTotalMb", "systemMemoryUsedMb", "memoryLimited" })
             Assert.Equal(JsonValueKind.Null, body.GetProperty(key).ValueKind);
@@ -234,7 +238,7 @@ public sealed class AdminCommandTests : IAsyncLifetime
     {
         var h = await StartAsync();
         (await FirstSampleAsync(h)).Add(new StatusSample(DateTime.UtcNow, 10, 3.5, 0, 0));
-        Assert.Contains("CPU         3.5%", await Text(h, "admin status"));
+        Assert.Contains("CPU: 3.5%", await Text(h, "admin status"));
     }
 
     [Fact]
@@ -249,11 +253,15 @@ public sealed class AdminCommandTests : IAsyncLifetime
         history.Add(new StatusSample(At(10), 120, 4, 2, 0));
 
         var lines = Lines(await Text(h, "admin status --history"));
-        Assert.Matches(@"^Last 60 min: 3 sample\(s\) every 15 s, \S+ \S+ to \S+ \S+$", lines[0]);
-        Assert.Equal("Memory      min 100 MB  avg 110 MB  max 120 MB", lines[1]);
-        Assert.Equal("CPU         min 2%  avg 3%  max 4%", lines[2]);
-        Assert.Equal("Peak        3 WebSocket, 1 shell", lines[3]);
-        Assert.Contains("4 sample(s)", await Text(h, "admin status --history --minutes 180"));
+        Assert.Equal("Last 60 min", lines[0]);
+        Assert.Equal("Samples: 3", lines[1]);
+        Assert.Equal("Interval: 15 s", lines[2]);
+        Assert.Matches(@"^From: \d{4}-\d\d-\d\dT", lines[3]);
+        Assert.Matches(@"^To: \d{4}-\d\d-\d\dT", lines[4]);
+        Assert.Equal("Memory: min 100 MB  avg 110 MB  max 120 MB", lines[5]);
+        Assert.Equal("CPU: min 2%  avg 3%  max 4%", lines[6]);
+        Assert.Equal("Peak: 3 WebSocket, 1 shell", lines[7]);
+        Assert.Contains("Samples: 4", await Text(h, "admin status --history --minutes 180"));
 
         var json = JsonDocument.Parse(await Text(h, "admin status --history --minutes 15 --json")).RootElement;
         Assert.Equal(15, json.GetProperty("minutes").GetInt32());
@@ -268,7 +276,7 @@ public sealed class AdminCommandTests : IAsyncLifetime
         var (h, history) = await StartWithoutRecentSampleAsync();
         Assert.Equal("No status samples in the last 60 min.", await Text(h, "admin status --history"));
         history.Add(new StatusSample(DateTime.UtcNow, 50, null, 0, 0));
-        Assert.Contains("CPU         n/a", await Text(h, "admin status --history"));
+        Assert.Contains("CPU: n/a", await Text(h, "admin status --history"));
     }
 
     [Fact]
@@ -288,9 +296,9 @@ public sealed class AdminCommandTests : IAsyncLifetime
         var h = await StartAsync();
         var text = await Text(h, "admin plugins");
         var lines = Lines(text);
-        Assert.Matches(@"^ID\s+Name\s+Version\s+Status\s+Commands$", lines[0]);
-        Assert.Matches(@"^weather\s+weather\s+2\.0\.0\s+enabled\s+1$", lines.Single(l => l.StartsWith("weather")));
-        Assert.Matches(@"^admin\s+admin\s+\S+\s+enabled\s+1$", lines.Single(l => l.StartsWith("admin")));
+        Assert.Equal("ID | Name | Version | Status | Commands", lines[0]);
+        Assert.Equal("weather | weather | 2.0.0 | enabled | 1", lines.Single(l => l.StartsWith("weather")));
+        Assert.Matches(@"^admin \| admin \| \S+ \| enabled \| 1$", lines.Single(l => l.StartsWith("admin")));
         Assert.Equal(text, await Text(h, "admin plugins list"));
         Assert.Equal(text, await Text(h, "admin modules ls"));
         var json = JsonDocument.Parse(await Text(h, "admin plugins --json")).RootElement;
@@ -306,7 +314,7 @@ public sealed class AdminCommandTests : IAsyncLifetime
         Assert.Equal("sunny", await Text(h, "forecast"));
         Assert.Equal("Disabled weather (1 command).", await Text(h, "admin plugins disable Weather"));
         Assert.Equal("weather is already disabled.", await Text(h, "admin plugins disable weather"));
-        Assert.Matches(@"weather\s+weather\s+2\.0\.0\s+disabled", await Text(h, "admin plugins"));
+        Assert.Contains("weather | weather | 2.0.0 | disabled | 1", await Text(h, "admin plugins"));
         var blocked = await Run(h, "forecast");
         Assert.Equal(1, blocked.Body.GetProperty("exitCode").GetInt32());
         Assert.Contains("disabled", blocked.Text);

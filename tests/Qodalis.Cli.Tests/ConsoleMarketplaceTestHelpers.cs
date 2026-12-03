@@ -246,7 +246,7 @@ internal sealed class MarketplaceTestHost(IHost host, string dir, FakeMarketplac
 
     /// <summary>Runs a command as the static admin (the Console's sign-in).</summary>
     public async Task<string> Run(string line) =>
-        (await ConfigCommands.RunAsync(Client, Service<ICliCommandRegistry>(), line, Token.Length > 0 ? Token : null)).Text;
+        (await ConfigCommands.PlainAsync(Client, Service<ICliCommandRegistry>(), line, Token.Length > 0 ? Token : null)).Text;
 
     /// <summary>Runs a command without signing in.</summary>
     public Task<(int Status, string Text, System.Text.Json.JsonElement Body)> RunAnonymous(string line) =>
