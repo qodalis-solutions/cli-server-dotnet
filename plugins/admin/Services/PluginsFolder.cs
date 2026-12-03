@@ -13,7 +13,7 @@ public static class PluginsFolder
     public const string DataDirHint = "Set DataDir (or QCLI_DATA_DIR) to a writable folder";
 
     /// <summary>What to do about an unwritable Console plugins folder the host named (<c>Marketplace.Dir</c>).</summary>
-    public const string MarketplaceDirHint = "Set the marketplace's Dir to a writable folder";
+    public const string MarketplaceDirHint = "Set the plugin store's Dir to a writable folder";
 
     /// <summary>What to do about an unwritable server plugins folder the host named (<c>ConfigureServerPlugins(o =&gt; o.Dir)</c>).</summary>
     public const string ServerPluginsDirHint = "Set the server plugins' Dir to a writable folder";
@@ -167,6 +167,6 @@ public static class PluginsFolder
         if (bad.Count == 0) return null;
         var hints = string.Join("; ", bad.Select(f => f.Hint).Distinct());
         var list = string.Join("; ", bad.Select(f => $"{f.Dir}: {Reason(f.Code!)}"));
-        return $"the marketplace cannot write the plugins folder{(bad.Count > 1 ? "s" : "")} {list}. Installing, updating and removing plugins will fail. {hints}.";
+        return $"the plugin store cannot write the plugins folder{(bad.Count > 1 ? "s" : "")} {list}. Installing, updating and removing plugins will fail. {hints}.";
     }
 }

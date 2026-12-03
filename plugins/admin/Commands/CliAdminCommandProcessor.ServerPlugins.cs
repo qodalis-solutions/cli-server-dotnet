@@ -45,7 +45,7 @@ public sealed partial class CliAdminCommandProcessor
     {
         public override string Command { get; set; } = "search";
         public override string Description { get; set; } =
-            "Searches the marketplace's server plugins: this server's package, version, platforms, whether it can be installed";
+            "Searches the plugin store's server plugins: this server's package, version, platforms, whether it can be installed";
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
@@ -70,7 +70,7 @@ public sealed partial class CliAdminCommandProcessor
             var result = await marketplace.SearchAsync(query, pageSize: 50, platform: platform, cancellationToken: cancellationToken);
             if (Flag(command, "json")) return result.ToJsonString(Json);
             var items = (result["items"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
-            if (items.Count == 0) return query.Length > 0 ? $"No server plugins match \"{query}\"." : "The marketplace lists no server plugins.";
+            if (items.Count == 0) return query.Length > 0 ? $"No server plugins match \"{query}\"." : "The plugin store lists no server plugins.";
             var rows = items.Select(p =>
             {
                 var platform = p["platform"] as JsonObject;
@@ -79,7 +79,7 @@ public sealed partial class CliAdminCommandProcessor
                 var allowed = p["allowed"] is JsonValue a && a.TryGetValue<bool>(out var ok) && ok;
                 var code = p["installed"] is JsonObject i && Str(i, "source") == "code" ? i : null;
                 var status = code != null
-                    ? $"added in code{(Str(code, "version") is { } cv ? $" {cv}" : "")}{(update ? ", newer version in the marketplace" : "")}"
+                    ? $"added in code{(Str(code, "version") is { } cv ? $" {cv}" : "")}{(update ? ", newer version in the plugin store" : "")}"
                     : installed != null
                     ? update ? $"installed {installed}, update available" : $"installed {installed}"
                     : allowed ? "installable" : $"blocked: {Str(p, "blockedReason")}{(Str(p, "autoInstallReason") is { } why ? $" ({why})" : "")}";
@@ -107,7 +107,7 @@ public sealed partial class CliAdminCommandProcessor
     {
         public override string Command { get; set; } = "installed";
         public override string Description { get; set; } =
-            "Lists the server plugins installed from the marketplace: package, version, status (loaded, pending restart, failed)";
+            "Lists the server plugins installed from the plugin store: package, version, status (loaded, pending restart, failed)";
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
 
@@ -116,7 +116,7 @@ public sealed partial class CliAdminCommandProcessor
             var plugins = await marketplace.InstalledAsync(checkUpdates: true, cancellationToken);
             if (Flag(command, "json")) return ToJson(plugins);
             if (plugins.Count == 0)
-                return $"No server plugins installed from the marketplace ({marketplace.Url}, install: {marketplace.Install}; admin plugins search <query> finds some).";
+                return $"No server plugins installed from the plugin store ({marketplace.Url}, install: {marketplace.Install}; admin plugins search <query> finds some).";
             static string Status(InstalledServerPlugin p) => p.Status switch
             {
                 "pending" => "pending restart",
@@ -138,7 +138,7 @@ public sealed partial class CliAdminCommandProcessor
     {
         public override string Command { get; set; } = "install";
         public override string Description { get; set; } =
-            "Installs a server plugin from the marketplace (this server's package, the newest compatible version or name@version) with the plugins it requires; runs after a restart";
+            "Installs a server plugin from the plugin store (this server's package, the newest compatible version or name@version) with the plugins it requires; runs after a restart";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
         public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.PluginsInstall];
@@ -199,7 +199,7 @@ public sealed partial class CliAdminCommandProcessor
         public override string Command { get; set; } = "remove";
         public override IEnumerable<string>? Aliases { get; set; } = ["uninstall"];
         public override string Description { get; set; } =
-            "Removes a server plugin installed from the marketplace (refused while installed plugins require it, unless --force); it runs until a restart";
+            "Removes a server plugin installed from the plugin store (refused while installed plugins require it, unless --force); it runs until a restart";
         public override string? Module { get; set; } = ModuleName;
         public override bool? ValueRequired { get; set; } = true;
         public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.PluginsInstall];

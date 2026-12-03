@@ -584,21 +584,21 @@ cli.ConfigureNotifications(o => o.MaxAgeDays = 7); // File (<data dir>/notificat
 - **The server's own** (`admin:access`): `server.restart-required` (changes wait for a restart), `security.anonymous-admin`
   (`AllowAnonymousAdmin` without sign-in), `plugin.failed:<name>` and `plugin.needs-configuration:<name>` (at this start;
   resolved at the next start when the plugin loads).
-- **Updates** (admin plugin, while the marketplace is on): `GET /api/v1/qcli/updates` and `POST /api/v1/qcli/updates/check`
+- **Updates** (admin plugin, while the plugin store is on): `GET /api/v1/qcli/updates` and `POST /api/v1/qcli/updates/check`
   (permission **`updates:read`** or `plugins:install`; MCP `updates_list`) list the Console and server plugins installed
-  from the marketplace with a newer version, the plugins added in code with a newer package (and the install command per
+  from the plugin store with a newer version, the plugins added in code with a newer package (and the install command per
   platform) and the server package (`Qodalis.Cli`'s newest version on NuGet). Checked 60 s after a start, then every 6
   hours: the jobs plugin's job `updates:check` when it is mounted, else a timer (`AddAdmin(o => o.UpdateChecks.Enabled =
   false)` turns it off; Check now still works). Each update is a notification (`update:*`, `updates:read`); the last
-  result is kept in `<data dir>/updates.json`, and a marketplace that does not answer keeps the last items.
+  result is kept in `<data dir>/updates.json`, and a plugin store that does not answer keeps the last items.
 
 ## Server plugins from code or the Console
 
 Every official plugin except `admin` can be added two ways, through the same entry point and with the same settings:
 
 - **In code:** `cli.AddPlugin<TEntry>(options)`. The options are the defaults of the plugin's settings, with origin `code`.
-- **From the Console:** installed at runtime from the marketplace (see the admin plugin's
-  [server plugins](plugins/admin/README.md#server-plugins-from-the-marketplace)) and loaded at the next start.
+- **From the Console:** installed at runtime from the plugin store (see the admin plugin's
+  [server plugins](plugins/admin/README.md#server-plugins-from-the-plugin-store)) and loaded at the next start.
 
 Either way the plugin's settings appear on the Console's Config page, in `config list` and in MCP `config_*`. A
 saved setting overrides the code's value, which overrides the default.
@@ -676,7 +676,7 @@ exactly the one above.
 ### Plugin dependencies
 
 A plugin declares the plugins (or capabilities) it needs; the server loads them first, and a plugin whose dependencies
-are missing is not loaded instead of failing at runtime. The marketplace installer installs them with it and protects
+are missing is not loaded instead of failing at runtime. The plugin store installer installs them with it and protects
 the plugins that need them. The same contract on the Node and Python servers (shared test vectors).
 
 **Declaring.** Four properties of `ICliPluginEntry`, default-implemented (null: none), so an entry declares only what
@@ -703,11 +703,11 @@ public sealed class StorePluginEntry : ICliPluginEntry
 }
 ```
 
-- Keys are marketplace ids (`users`, `data-explorer-postgres`); capabilities match `^[a-z0-9][a-z0-9._-]{0,63}$`
+- Keys are plugin store ids (`users`, `data-explorer-postgres`); capabilities match `^[a-z0-9][a-z0-9._-]{0,63}$`
   (`messaging.email`) and are, by convention, the name of the service the provider shares.
 - `before:<range>` (`{ "range": "*", "order": "before" }` in JSON): the plugin extends the other one and loads
   **before** it (users-efcore gives users its token store). Presence and version are checked the same way.
-- A plugin installed from the marketplace also has the declarations the marketplace gives for its version (copied to
+- A plugin installed from the plugin store also has the declarations the plugin store gives for its version (copied to
   `installed.json` at install, so its dependents are known without loading it); a property of its entry wins.
 - A package the host added without an entry (`AddModule`, its extension methods) counts as a loaded plugin whose id is
   its package name without `Qodalis.Cli.Plugin.`, lower-cased, dots to dashes (`Qodalis.Cli.Plugin.Users.EfCore` ->
@@ -739,15 +739,15 @@ other plugins (`builder.PluginServices`, also `CliPluginServices` in the server'
 `if (context.Plugin("search")?.Status == "loaded")`. Interfaces of shared services belong in small `*.Abstractions`
 packages versioned with their provider (a convention).
 
-**Installing.** The admin plugin's server marketplace (`/api/v1/qcli/server/marketplace`) reads the four fields from
-the marketplace's version records (an older marketplace without them: no dependencies, as before):
+**Installing.** The admin plugin's server plugin store (`/api/v1/qcli/server/marketplace`) reads the four fields from
+the plugin store's version records (an older plugin store without them: no dependencies, as before):
 
 - `GET /plan?action=install|update|remove&name=<id>&version=<v>`: what the change does: `install` and `update` (the
   plugins installed or updated with it: the newest version in range that this server can install), `satisfied`,
   `optional` (listed, never installed), `capabilities`, `conflicts` (`missing`, `incompatible`, `invalid`,
   `needs-setup`, `blocked`, `capability`, `breaks-dependent`) and `dependents`; `ok` is false with conflicts (install,
   update) or dependents (remove). A capability nobody present provides is never installed automatically: the
-  conflict names the marketplace's providers.
+  conflict names the plugin store's providers.
 - `POST /installed { name, version?, dependencies? }` installs what it requires first (dependencies before
   dependents, each package's integrity checked, marked `auto: true`), then the plugin; `installed` lists them in order.
   `dependencies: false` installs it alone (it shows `needs-dependencies`). A conflict: `409 { error, code:
@@ -810,11 +810,11 @@ has an origin too, and its value is never returned.
 The data directory defaults to the `QCLI_DATA_DIR` environment variable, else `qcli-data` in the working directory; set
 it with `cli.ConfigureServerPlugins(o => o.DataDir = ...)`. It holds everything the server writes at runtime:
 `server-plugins/`, the admin plugin's `console-plugins/`, `plugin-data/<id>/` and `plugin-settings.json`, so it must be
-writable. In a container that runs as a non-root user, point it at a volume. When the admin marketplace is on and a
+writable. In a container that runs as a non-root user, point it at a volume. When the admin plugin store is on and a
 plugins folder cannot be created or written, the server logs one startup WARNING naming it, and installing, updating or
 removing a plugin answers 500 with `{ "error": "cannot write the plugins folder <folder>: permission denied (EACCES).
 Set DataDir (or QCLI_DATA_DIR) to a writable folder" }` (the `admin console|plugins install` commands print the same).
-The admin plugin's marketplace writes this file. Each package's assemblies live in `server-plugins/<package>/<version>/`.
+The admin plugin's plugin store writes this file. Each package's assemblies live in `server-plugins/<package>/<version>/`.
 
 At startup, every package loads into a collectible `CliPluginLoadContext`. An assembly the host already has
 resolves to the host's copy, so the contracts exist once and a plugin never replaces a host assembly. These are
@@ -824,7 +824,7 @@ resolves to the host's copy, so the contracts exist once and a plugin never repl
 
 A package that needs the host's code declares
 `[assembly: AssemblyMetadata("QodalisCliAutoInstall", "false")]` (with `QodalisCliAutoInstallReason`). It is listed
-in the marketplace but never installed.
+in the plugin store but never installed.
 
 ### Official entries
 
@@ -856,7 +856,7 @@ the plugin:
 - The databases entry finds its ADO.NET driver (`Microsoft.Data.Sqlite`, `Npgsql`, `MySqlConnector`,
   `Microsoft.Data.SqlClient`).
 
-**PostgreSQL and SQL Server from the marketplace**: install the driver plugin of the database,
+**PostgreSQL and SQL Server from the plugin store**: install the driver plugin of the database,
 [database-postgres](plugins/database-postgres) (`Qodalis.Cli.Plugin.Database.Postgres`: Npgsql and its EF Core provider)
 or [database-mssql](plugins/database-mssql) (`Qodalis.Cli.Plugin.Database.SqlServer`: Microsoft.Data.SqlClient and the
 EF Core SQL Server provider), and set its connection. It loads first (order `CliPluginOrder.Driver`), shares its folder's
@@ -1026,8 +1026,8 @@ sign-out, expiry and revocation. The control messages `connected`, `disconnect` 
 | [`Qodalis.Cli.Plugin.Databases`](plugins/databases) | Databases (PostgreSQL, MySQL, SQL Server, SQLite): size, connections, load and largest tables, and migrations applied under a lock, tracked, run from the Console, terminal, MCP and API | `cli.AddDatabases(...)` |
 | [`Qodalis.Cli.Plugin.Config.EfCore`](plugins/config-efcore) | The config providers' settings in a database (table `QcliConfig`) | `cli.AddEfCoreConfigStore(..., providerId?)` |
 | [`Qodalis.Cli.Plugin.Config.Redis`](plugins/config-redis) | The config providers' settings in Redis: one hash per section, versioned writes checked atomically | `cli.AddRedisConfigStore(o => o.Url = ..., providerId?)` |
-| [`Qodalis.Cli.Plugin.Database.Postgres`](plugins/database-postgres) | The PostgreSQL driver of the databases plugin and the EF Core stores installed from the marketplace (Npgsql and its EF Core provider) | `cli.AddPlugin<PostgresDatabasePluginEntry>(...)` |
-| [`Qodalis.Cli.Plugin.Database.SqlServer`](plugins/database-mssql) | The SQL Server driver of the databases plugin and the EF Core stores installed from the marketplace (Microsoft.Data.SqlClient and its EF Core provider) | `cli.AddPlugin<SqlServerDatabasePluginEntry>(...)` |
+| [`Qodalis.Cli.Plugin.Database.Postgres`](plugins/database-postgres) | The PostgreSQL driver of the databases plugin and the EF Core stores installed from the plugin store (Npgsql and its EF Core provider) | `cli.AddPlugin<PostgresDatabasePluginEntry>(...)` |
+| [`Qodalis.Cli.Plugin.Database.SqlServer`](plugins/database-mssql) | The SQL Server driver of the databases plugin and the EF Core stores installed from the plugin store (Microsoft.Data.SqlClient and its EF Core provider) | `cli.AddPlugin<SqlServerDatabasePluginEntry>(...)` |
 | [`Qodalis.Cli.Plugin.Databases.EfCore`](plugins/databases-efcore) | A DbContext's EF Core migrations in the databases plugin; the EF Core stores' schemas as sources | `d.AddEfCore<AppDbContext>("main")` |
 | [`Qodalis.Cli.Plugin.Users`](plugins/users) | Users, sessions, groups, permissions, API tokens | `cli.AddUsers(...)` + `app.UseQodalisUsers()` |
 | [`Qodalis.Cli.Plugin.Audit`](plugins/audit) | Audit log: who did what and when (the users plugin adds it) | `cli.AddAudit()` |

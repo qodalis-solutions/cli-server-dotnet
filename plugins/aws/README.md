@@ -174,7 +174,7 @@ This plugin uses the AWS SDK for .NET:
 ## Install from the Console or in code
 
 The package declares an entry point (`AwsPluginEntry`, plugin id `aws`), so it can be installed from the Console's
-marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
+plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
 cli.AddPlugin<AwsPluginEntry>(new { region = "eu-north-1" });

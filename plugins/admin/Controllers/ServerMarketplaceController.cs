@@ -58,7 +58,7 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "[qcli-admin] server marketplace request failed");
+            logger.LogError(ex, "[qcli-admin] server plugin store request failed");
             return Error(500, "internal server error");
         }
     }

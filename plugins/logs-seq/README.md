@@ -106,7 +106,7 @@ and `logs:read`) reads the history from Seq, and `server logs` (web CLI plugin
 ## Install from the Console or in code
 
 The package declares an entry point (`SeqLogsPluginEntry`, plugin id `logs-seq`), so it can be installed from the Console's
-marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
+plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
 cli.AddPlugin<SeqLogsPluginEntry>(new { serverUrl = "http://seq:5341" });

@@ -214,11 +214,11 @@ public class PluginDependenciesInstallerTests : IAsyncLifetime
         var (_, mailer) = await h.Get(Plan("install", "mailer"));
         Assert.False(mailer!["ok"]!.GetValue<bool>());
         Assert.Equal(
-            """[{"id":"messaging.email","kind":"capability","reason":"capability","message":"mailer needs a plugin that provides messaging.email: none is installed (the marketplace has: smtp)","requiredBy":["mailer"]}]""",
+            """[{"id":"messaging.email","kind":"capability","reason":"capability","message":"mailer needs a plugin that provides messaging.email: none is installed (the plugin store has: smtp)","requiredBy":["mailer"]}]""",
             J(mailer["conflicts"]));
         var (_, orphan) = await h.Get(Plan("install", "orphan"));
         Assert.Equal(
-            """[{"id":"nowhere","kind":"requires","reason":"missing","range":"*","message":"orphan needs nowhere *: the marketplace has no such plugin","requiredBy":["orphan"]}]""",
+            """[{"id":"nowhere","kind":"requires","reason":"missing","range":"*","message":"orphan needs nowhere *: the plugin store has no such plugin","requiredBy":["orphan"]}]""",
             J(orphan!["conflicts"]));
         var (_, secure) = await h.Get(Plan("install", "secure"));
         Assert.Equal(("vault", "needs-setup"), (secure!["conflicts"]![0]!["id"]!.GetValue<string>(), secure["conflicts"]![0]!["reason"]!.GetValue<string>()));
@@ -307,7 +307,7 @@ public class PluginDependenciesInstallerTests : IAsyncLifetime
         var h = await StartAsync();
         var (status, body) = await h.Send(HttpMethod.Post, $"{Base}/installed", new { name = "orphan" });
         Assert.Equal(409, status);
-        Assert.Equal("dependency conflict: orphan needs nowhere *: the marketplace has no such plugin", body!["error"]!.GetValue<string>());
+        Assert.Equal("dependency conflict: orphan needs nowhere *: the plugin store has no such plugin", body!["error"]!.GetValue<string>());
         Assert.Equal("dependency-conflict", body["code"]!.GetValue<string>());
         Assert.False(body["plan"]!["ok"]!.GetValue<bool>());
         Assert.Equal(("nowhere", "missing"), (body["plan"]!["conflicts"]![0]!["id"]!.GetValue<string>(), body["plan"]!["conflicts"]![0]!["reason"]!.GetValue<string>()));
@@ -471,7 +471,7 @@ public class PluginDependenciesInstallerTests : IAsyncLifetime
             "Restart the server to apply it: admin restart (or the Console)."), await h.Run("admin plugins install store@1.0.0"));
         Assert.Equal(string.Join('\n', "Installed site: Acme.Site@1.0.0.", "Not installed with it (--no-deps): store.",
             "Restart the server to apply it: admin restart (or the Console)."), await h.Run("admin plugins install site --no-deps"));
-        Assert.Equal("Error: dependency conflict: orphan needs nowhere *: the marketplace has no such plugin\nInstall it alone with --no-deps (it then waits for its dependencies).",
+        Assert.Equal("Error: dependency conflict: orphan needs nowhere *: the plugin store has no such plugin\nInstall it alone with --no-deps (it then waits for its dependencies).",
             await h.Run("admin plugins install orphan"));
         Assert.Equal("Error: has dependents: store require contacts (force to remove it anyway)", await h.Run("admin plugins remove contacts"));
         Assert.Equal("Error: breaks dependents: site needs store ^1.0, not 2.0.0 (force to update anyway)", await h.Run("admin plugins update store"));

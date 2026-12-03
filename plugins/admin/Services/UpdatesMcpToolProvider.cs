@@ -21,7 +21,7 @@ internal sealed class UpdatesMcpToolProvider(IServiceProvider services) : IMcpTo
             new()
             {
                 Name = "updates_list",
-                Description = "List the available updates: Console and server plugins installed from the marketplace with a newer version, plugins added in code with a newer package, and the server package; check: true asks the marketplace first",
+                Description = "List the available updates: Console and server plugins installed from the plugin store with a newer version, plugins added in code with a newer package, and the server package; check: true asks the plugin store first",
                 InputSchema = McpSchema.Object(new JsonObject { ["check"] = McpSchema.Property("boolean", "Check now instead of answering the last result") }),
                 RequiredPermissions = [],
                 Annotations = McpToolAnnotations.ReadOnly,

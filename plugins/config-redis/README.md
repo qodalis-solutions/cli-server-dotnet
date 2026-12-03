@@ -90,7 +90,7 @@ None of its own: the settings are read and changed with the server's [`config` c
 ## Install from the Console or in code
 
 The package declares an entry point (`RedisConfigPluginEntry`, plugin id `config-redis`), so it can be installed from the Console's
-marketplace (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
+plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
 cli.AddPlugin<RedisConfigPluginEntry>(new { url = "redis://cache:6379/0" });

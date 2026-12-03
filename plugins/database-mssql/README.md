@@ -2,16 +2,16 @@
 
 The SQL Server driver of [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet): `Microsoft.Data.SqlClient` (ADO.NET, for the databases plugin) and `Microsoft.EntityFrameworkCore.SqlServer` (EF Core, for the EF Core stores), in one package, so the
 [databases plugin](../databases/README.md) and the EF Core stores (audit-efcore, config-efcore, filesystem-efcore,
-jobs-efcore, public-api-efcore, users-efcore) installed from the marketplace can keep their data in SQL Server.
+jobs-efcore, public-api-efcore, users-efcore) installed from the plugin store can keep their data in SQL Server.
 
-A plugin installed from the marketplace runs in a load context of its own with the assemblies of its own dependencies:
+A plugin installed from the plugin store runs in a load context of its own with the assemblies of its own dependencies:
 the stores ship their SQLite provider, not a SQL Server driver. Install this plugin next to them: it shares its
 folder's assemblies with the other plugins, each of which loads the driver in its own context (bound to its own copy of
 EF Core), and registers the `mssql` dialect with one connection they all can use.
 
 ## Install from the Console
 
-Install **database-mssql** from the Console's marketplace (Plugins > Server), set its connection, then restart:
+Install **database-mssql** from the Console's plugin store (Plugins > Server), set its connection, then restart:
 
 | Setting | Type | Default | |
 |---|---|---|---|

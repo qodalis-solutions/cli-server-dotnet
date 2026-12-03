@@ -583,7 +583,7 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
         Assert.Equal("3.709.0", ServerPluginMarketplace.PinFor(pinned, "acme.sts", "3.0.0")!.Value.Version);
         Assert.Null(ServerPluginMarketplace.PinFor(pinned, "Acme.Missing", "1.0.0"));
         var outside = Assert.Throws<ConsoleMarketplaceException>(() => ServerPluginMarketplace.PinFor(pinned, "Acme.Sts", "[4.0.0, )"));
-        Assert.Equal("the marketplace pins Acme.Sts 3.709.0, 3.699.0, outside [4.0.0, )", outside.Message);
+        Assert.Equal("the plugin store pins Acme.Sts 3.709.0, 3.699.0, outside [4.0.0, )", outside.Message);
     }
 
     [Fact]
@@ -777,7 +777,7 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
         // No sha512 in the record at all
         _net.Publish("bare", "Acme.Bare", [FakeServerMarketplaceNet.Version("1.0.0")]);
         (status, body) = await Send(client, token, HttpMethod.Post, $"{Base}/installed", new { name = "bare" });
-        Assert.Equal((502, "the marketplace record has no sha512 integrity"), (status, body!["error"]!.GetValue<string>()));
+        Assert.Equal((502, "the plugin store record has no sha512 integrity"), (status, body!["error"]!.GetValue<string>()));
     }
 
     [Fact]
@@ -968,7 +968,7 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
         Assert.Contains("dotnet, node", search);
         Assert.Contains("Qodalis (verified)", search);
         Assert.Contains("installable", search);
-        Assert.StartsWith("No server plugins installed from the marketplace", await Run("admin plugins installed"));
+        Assert.StartsWith("No server plugins installed from the plugin store", await Run("admin plugins installed"));
 
         Assert.Equal($"Installed fixture: {Fixture}@1.0.0.\nRestart the server to apply it: admin restart (or the Console).",
             await Run("admin plugins install fixture@1.0.0"));
@@ -1033,9 +1033,9 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
         }
         var full = Path.GetFullPath(dataDir);
         Assert.Equal(
-            [$"[qcli-admin] WARNING: the marketplace cannot write the plugins folders {Path.Combine(full, "console-plugins")}: permission denied (EACCES); "
+            [$"[qcli-admin] WARNING: the plugin store cannot write the plugins folders {Path.Combine(full, "console-plugins")}: permission denied (EACCES); "
              + $"{Path.Combine(full, "server-plugins")}: permission denied (EACCES). Installing, updating and removing plugins will fail. "
-             + $"Set the marketplace's Dir to a writable folder; {PluginsFolder.DataDirHint}."],
+             + $"Set the plugin store's Dir to a writable folder; {PluginsFolder.DataDirHint}."],
             logs.Messages.Where(m => m.Contains("plugins folder", StringComparison.Ordinal)).ToArray());
     }
 }

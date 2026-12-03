@@ -252,7 +252,7 @@ public sealed class ConsolePluginsConfigProvider : ICliConfigProvider, ICliConfi
     public string Id => ConsolePluginConfigs.ProviderId;
     public IReadOnlyList<string> Aliases { get; } = [ConsolePluginConfigs.LegacyProviderId];
     public string Title => "Console plugins";
-    public string? Description => "Settings of the Console plugins installed from the marketplace";
+    public string? Description => "Settings of the Console plugins installed from the plugin store";
 
     /// <summary>Where the copy of the old values is logged (the admin plugin sets it).</summary>
     public ILogger Logger { get; set; } = NullLogger.Instance;
