@@ -1,6 +1,8 @@
 # Qodalis.Cli.Plugin.Weather
 
-Weather command plugin for [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet). Provides CLI commands for fetching current weather conditions and multi-day forecasts using the [wttr.in](https://wttr.in) API.
+Weather plugin for [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet): commands for the
+current weather and a 3-day forecast, a REST API for the same data and the Qodalis Console's Weather page, all from the
+[wttr.in](https://wttr.in) API.
 
 ## Install
 
@@ -15,9 +17,13 @@ using Qodalis.Cli.Plugin.Weather;
 
 builder.Services.AddControllers().AddCli(cli =>
 {
-    cli.AddModule(new WeatherModule());
+    cli.AddWeather(o => o.DefaultLocation = () => "Paris");   // commands, API and Console page
 });
 ```
+
+`AddWeather` options: `DefaultLocation` (read on every command and request; null or blank: London), `HttpClient` (the
+client that calls wttr.in; tests pass one with a fake handler) and `TimeProvider` (the API cache's clock).
+`cli.AddModule(new WeatherModule())` still adds the commands alone, without the API or the page.
 
 ## Commands
 
@@ -61,17 +67,64 @@ Pressure (hPa): 1015
 (`Error: failed to fetch weather data: <message>`), exit code 1. `new WeatherModule(defaultLocation, httpClient)` takes
 the `HttpClient` that calls wttr.in (tests pass one with a fake handler).
 
+## REST API
+
+Mounted under the server's API base, `/api/v1/qcli/weather`. JSON is camelCase; a number wttr.in sent no usable value
+for is `null`.
+
+`GET /api/v1/qcli/weather/current?location=<place>`: `location` is optional (missing or blank: the `defaultLocation`
+setting, default London).
+
+```json
+{ "query": "paris", "location": "Paris, France", "condition": "Partly cloudy", "temperatureC": 12,
+  "feelsLikeC": 10, "humidity": 71, "windKmh": 14, "windDirection": "WSW", "visibilityKm": 10,
+  "pressureHpa": 1016, "observedAt": "2026-12-03T10:15:00Z" }
+```
+
+`query` is the place asked for (after the default was applied), `location` is `<area>, <country>` as the commands print
+it, `observedAt` is the moment the server received wttr.in's answer, in UTC (wttr.in's local observation time carries
+no zone).
+
+`GET /api/v1/qcli/weather/forecast?location=<place>&days=<1-3>`: `days` is optional (default 3; blank is the default).
+
+```json
+{ "query": "paris", "location": "Paris, France",
+  "days": [ { "date": "2026-12-03", "condition": "Light rain", "minC": 6, "maxC": 11, "rain": 80 } ] }
+```
+
+The values `weather forecast` shows: the condition and `rain` (chance of rain, %) at noon, the day's min and max.
+
+| Status | Body |
+|---|---|
+| 400 | `{ "error": "location is too long (100 characters at most)" }` |
+| 400 | `{ "error": "days must be a number from 1 to 3" }` (forecast) |
+| 502 | `{ "error": "failed to fetch weather data: <message>" }`: wttr.in failed or answered something unusable |
+
+Answers are cached in memory per place (lower-cased, trimmed) for 10 minutes, at most 100 places (the oldest dropped),
+and shared by both routes: one wttr.in call serves both. The commands keep fetching live. On a protected server
+(users plugin) the routes need a signed-in caller and no specific permission, like the commands.
+
+## Console page
+
+The package embeds the Console module `@qodalis/console-module-weather` and serves it at `/qcli/modules/weather`:
+Weather in the Console's sidebar (group `system`, no permission), with the current conditions, the 3-day forecast,
+recent places and a card on the Overview. The build copies the module from the sibling Console repo
+(`qodalis-console/modules/weather/dist`), else the npm package installed at the repository root
+(`npm install --prefix . @qodalis/console-module-weather`); built without it, the package simply has no page.
+`cli.ConfigureConsoleModule("weather", fileProvider)` serves another build, and `null` leaves the page out.
+
 ## Install from the Console or in code
 
 The package declares an entry point (`WeatherPluginEntry`, plugin id `weather`), so it can be installed from the Console's
-plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
+plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry; either
+way it brings the commands, the API and the Console page:
 
 ```csharp
 cli.AddPlugin<WeatherPluginEntry>(new { defaultLocation = "Paris" });
 ```
 
 Its settings (config provider `weather` unless noted; code options are their defaults, saved settings override them):
-`defaultLocation` (default London), read on every command. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
+`defaultLocation` (default London), read on every command and API request. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
 [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## License

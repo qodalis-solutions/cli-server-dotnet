@@ -692,7 +692,7 @@ public sealed class WeatherPluginEntry : ICliPluginEntry
         [
             new() { Key = "defaultLocation", Type = CliConfigEntryTypes.String, Default = "London" },
         ] });
-        context.Builder.AddModule(new WeatherModule(() => settings.GetValue("settings", "defaultLocation")?.ToString()));
+        context.Builder.AddWeather(o => o.DefaultLocation = () => settings.GetValue("settings", "defaultLocation")?.ToString());
     }
 }
 ```
@@ -1104,7 +1104,7 @@ sign-out, expiry and revocation. The control messages `connected`, `disconnect` 
 | [`Qodalis.Cli.Plugin.Portal`](plugins/portal) | The documentation site (guides, API reference) at one mount | `cli.AddPortal(...)` + `app.UseQodalisPortal()` |
 | [`Qodalis.Cli.Plugin.Logs.Seq`](plugins/logs-seq) | Logs in Seq: persistent, shared by several services, the Console's log history | `cli.AddSeqLogs(...)` |
 | [`Qodalis.Cli.Plugin.Admin`](plugins/admin) | Qodalis Console at `/qcli/admin` and the `admin` command | `cli.AddAdmin(...)` + `app.UseQodalisAdmin()` |
-| [`Qodalis.Cli.Plugin.Weather`](plugins/weather) | Example module (`weather current`, `weather forecast`) | `cli.AddModule(new WeatherModule())` |
+| [`Qodalis.Cli.Plugin.Weather`](plugins/weather) | Example plugin: `weather current`, `weather forecast`, the weather API (`/api/v1/qcli/weather`) and the Console's Weather page | `cli.AddWeather()` |
 | [`plugins/aws`](plugins/aws) | AWS commands (S3, EC2, Lambda, CloudWatch, SNS, SQS, IAM, DynamoDB, ECS) | `cli.AddModule(new AwsModule())` |
 
 Each plugin folder has a README with its options and namespaces (for example, the `UseOsFileSystem` / `UseInMemory` helpers come from `using Qodalis.Cli.Plugin.FileSystem;`). Custom file storage implements `IFileStorageProvider` (`o.Provider = new MyProvider()`); custom data sources implement `IDataExplorerProvider`.
@@ -1220,6 +1220,7 @@ The Console's plugin pages are modules (`@qodalis/console-module-<id>`, built in
 | Filesystem | `Qodalis.Cli` | `AddFileSystem` | `/qcli/modules/filesystem` |
 | Data explorer | `Qodalis.Cli` | `AddDataExplorerProvider` | `/qcli/modules/data-explorer` |
 | Databases (Overview cards) | `Qodalis.Cli.Plugin.Databases` | `AddDatabases` | `/qcli/databases` |
+| Weather (Overview card) | `Qodalis.Cli.Plugin.Weather` | `AddWeather` (also its plugin entry) | `/qcli/modules/weather` |
 
 The files are served outside the API (no token; the page's API enforces access) with `Cache-Control: no-cache`, and
 the extension's URLs carry their hash, so a new build loads at once. A package built without the module simply has
