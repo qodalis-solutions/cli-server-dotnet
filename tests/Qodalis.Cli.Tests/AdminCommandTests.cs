@@ -102,11 +102,11 @@ public sealed class AdminCommandTests : IAsyncLifetime
         var h = await StartAsync();
         var root = h.Service<ICliCommandRegistry>().FindProcessor("admin")!;
         Assert.Equal(["admin:access"], root.RequiredPermissions!);
-        Assert.Equal(["status -", "plugins -", "clients -", "logs logs:read", "restart -", "console -"],
+        Assert.Equal(["status -", "plugins -", "clients -", "logs logs:read", "restart -", "updates -", "console -"],
             root.Processors!.Select(p => $"{p.Command} {(p.RequiredPermissions == null ? "-" : string.Join(",", p.RequiredPermissions))}"));
         Assert.Contains(h.Service<ModuleRegistry>().List(), m => m.Id == "admin" && m.Processors.SequenceEqual(["admin"]));
         var plugins = root.Processors!.Single(p => p.Command == "plugins");
-        Assert.Equal(["list", "enable", "disable", "deps", "search", "installed", "install", "update", "remove"], plugins.Processors!.Select(p => p.Command));
+        Assert.Equal(["list", "show", "enable", "disable", "deps", "search", "info", "installed", "install", "update", "remove"], plugins.Processors!.Select(p => p.Command));
     }
 
     // ---- admin status ----
@@ -312,7 +312,7 @@ public sealed class AdminCommandTests : IAsyncLifetime
     {
         var h = await StartAsync();
         Assert.Equal("sunny", await Text(h, "forecast"));
-        Assert.Equal("Disabled weather (1 command).", await Text(h, "admin plugins disable Weather"));
+        Assert.Equal("Disabled weather (1 command).", await Text(h, "admin plugins disable Weather --yes"));
         Assert.Equal("weather is already disabled.", await Text(h, "admin plugins disable weather"));
         Assert.Contains("weather | weather | 2.0.0 | disabled | 1", await Text(h, "admin plugins"));
         var blocked = await Run(h, "forecast");
@@ -327,7 +327,7 @@ public sealed class AdminCommandTests : IAsyncLifetime
     public async Task Plugins_TheSameStateAsTheConsoleToggle()
     {
         var h = await StartAsync();
-        await Text(h, "admin plugins disable weather");
+        await Text(h, "admin plugins disable weather -y");
         await h.SignInAdminAsync();
         var plugin = JsonDocument.Parse(await h.Client.GetStringAsync("/api/v1/qcli/plugins/weather")).RootElement;
         Assert.False(plugin.GetProperty("enabled").GetBoolean());
@@ -370,10 +370,10 @@ public sealed class AdminCommandTests : IAsyncLifetime
         var registry = h.Service<ICliCommandRegistry>();
         Assert.Equal(string.Join('\n',
                 "2 client(s)",
-                "ID        Type    Connected            Address",
-                "c1        events  2026-11-25 10:00:00  127.0.0.1",
-                "client-2  events  2026-11-25 11:30:15  -"),
-            (await ConfigCommands.RunAsync(h.Client, registry, "admin clients")).Text);
+                "ID | Type | Connected | Address",
+                "c1 | events | 2026-11-25T10:00:00.000Z | 127.0.0.1",
+                "client-2 | events | 2026-11-25T11:30:15.500Z | -"),
+            (await ConfigCommands.PlainAsync(h.Client, registry, "admin clients")).Text);
         Assert.Equal(2, JsonDocument.Parse((await ConfigCommands.RunAsync(h.Client, registry, "admin clients --json")).Text).RootElement.GetArrayLength());
     }
 
@@ -400,9 +400,10 @@ public sealed class AdminCommandTests : IAsyncLifetime
     {
         var h = await WithLogsAsync();
         var lines = Lines(await Text(h, "admin logs"));
-        Assert.Equal(5, lines.Length);
-        Assert.Matches(@"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d INFO  \[server\] started$", lines[0]);
-        Assert.Matches(@"ERROR \[db\] connection timeout$", lines[3]);
+        Assert.Equal(6, lines.Length);
+        Assert.Equal("Time | Level | Source | Message", lines[0]);
+        Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z \| INFO \| server \| started$", lines[1]);
+        Assert.Matches(@" \| ERROR \| db \| connection timeout$", lines[4]);
     }
 
     [Fact]
@@ -411,22 +412,22 @@ public sealed class AdminCommandTests : IAsyncLifetime
         var h = await WithLogsAsync();
         var lines = Lines(await Text(h, "admin logs -n 2"));
         Assert.Equal("Last 2 of 5 entries", lines[0]);
-        Assert.Contains("connection timeout", lines[1]);
-        Assert.Contains("request served", lines[2]);
-        Assert.Equal(5, Lines(await Text(h, "admin logs --limit 5")).Length);
+        Assert.Contains("connection timeout", lines[2]);
+        Assert.Contains("request served", lines[3]);
+        Assert.Equal(6, Lines(await Text(h, "admin logs --limit 5")).Length);
     }
 
     [Fact]
     public async Task Logs_FiltersByLevel_Search_AndSince()
     {
         var h = await WithLogsAsync();
-        Assert.Equal(2, Lines(await Text(h, "admin logs --level warn,error")).Length);
+        Assert.Equal(3, Lines(await Text(h, "admin logs --level warn,error")).Length);
         Assert.Contains("slow job cleanup", await Text(h, "admin logs --level WARNING"));
         Assert.Contains("connection timeout", await Text(h, "admin logs --search TIMEOUT"));
-        Assert.Equal(2, Lines(await Text(h, "admin logs --search jobs")).Length);
-        Assert.Equal(2, Lines(await Text(h, "admin logs --since 30m")).Length);
+        Assert.Equal(3, Lines(await Text(h, "admin logs --search jobs")).Length);
+        Assert.Equal(3, Lines(await Text(h, "admin logs --since 30m")).Length);
         var iso = DateTime.UtcNow.AddMinutes(-65).ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
-        Assert.Equal(3, Lines(await Text(h, $"admin logs --since {iso}")).Length);
+        Assert.Equal(4, Lines(await Text(h, $"admin logs --since {iso}")).Length);
         Assert.Equal("No log entries match.", await Text(h, "admin logs --search nothing-like-this"));
         // entries of this process carry no service (a persistent store such as Seq has them)
         Assert.Equal("No log entries match.", await Text(h, "admin logs --service jobs"));
@@ -471,8 +472,9 @@ public sealed class AdminCommandTests : IAsyncLifetime
         var h = await StartAsync(store);
         var lines = Lines(await Text(h, "admin logs -n 1000 --level info --search x --service api --since 1h"));
         Assert.Equal("Last 1000 of 1200 entries", lines[0]);
-        Assert.EndsWith("message 0", lines[^1]); // the newest last
-        Assert.EndsWith("message 999", lines[1]);
+        Assert.EndsWith("message 999", lines[2]); // the oldest of the newest 1000 first
+        // a v1 client gets the first rows of the table (MaxTableRows)
+        Assert.StartsWith("(first 200 ", lines[^1]);
         Assert.Equal([(500, 0), (500, 500)], store.Pages);
         var options = store.Last!;
         Assert.Equal(["INFO"], options.Levels);

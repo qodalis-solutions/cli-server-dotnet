@@ -936,12 +936,12 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         net.Publish(Tickets, V("1.0.0"));
         var registry = h.Service<ICliCommandRegistry>();
         var dashboard = registry.FindProcessor("admin")!.Processors!.Single(p => p.Command == "console");
-        Assert.Equal(["list -", "search -", "info -", "install console:install", "update console:install", "remove console:install"],
+        Assert.Equal(["list -", "search -", "info -", "config -", "install console:install", "update console:install", "remove console:install"],
             dashboard.Processors!.Select(p => $"{p.Command} {(p.RequiredPermissions == null ? "-" : string.Join(",", p.RequiredPermissions))}"));
         Assert.Equal(200, (await ConfigCommands.RunAsync(h.Client, registry, "admin console search", tokens["viewer"])).Status);
         Assert.Equal(403, (await ConfigCommands.RunAsync(h.Client, registry, $"admin console install {Tickets}", tokens["viewer"])).Status);
-        var installed = await ConfigCommands.RunAsync(h.Client, registry, $"admin console install {Tickets}", tokens["installer"]);
-        Assert.Equal($"Installed {Tickets}@1.0.0: the Console page \"cli-dashboard-tickets\" (/x/tickets).", installed.Text);
+        var installed = await ConfigCommands.PlainAsync(h.Client, registry, $"admin console install {Tickets}", tokens["installer"]);
+        Assert.Equal($"Installed {Tickets}@1.0.0: the Console page \"cli-dashboard-tickets\" (/x/tickets).\nInfo: admin console info {Tickets}", installed.Text);
         Assert.Equal("installer", (await Json(await h.GetAsync($"{Base}/installed", tokens["root"])))[0]!["installedBy"]!.GetValue<string>());
     }
 
@@ -957,12 +957,13 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
 
         Assert.Equal($"No Console plugins installed (plugin store {Market}, install: verified; admin console search <query> finds some).", await h.Run("admin console"));
         Assert.Equal(string.Join('\n',
-            "Package                      Version  Publisher         Status",
-            $"{Tickets}  1.1.0    @acme (verified)  installable; needs server plugin Acme.Cli.Plugin.Tickets",
-            "@other/cli-dashboard-crm     0.1.0    @other            blocked: unverified publisher"), await h.Run("admin console search"));
+            "Package | Version | Publisher | Verified | Status | Detail",
+            $"{Tickets} | 1.1.0 | @acme | yes | installable | needs server plugin Acme.Cli.Plugin.Tickets",
+            "@other/cli-dashboard-crm | 0.1.0 | @other | no | blocked | unverified publisher"), await h.Run("admin console search"));
         Assert.Equal("No Console plugins match \"nothing-like-this\".", await h.Run("admin console search nothing-like-this"));
 
-        Assert.Equal($"Installed {Tickets}@1.0.0: the Console page \"Tickets\" (/x/tickets).", await h.Run($"admin console install {Tickets}@1.0.0"));
+        Assert.Equal($"Installed {Tickets}@1.0.0: the Console page \"Tickets\" (/x/tickets).\nInfo: admin console info {Tickets}",
+            await h.Run($"admin console install {Tickets}@1.0.0"));
         Assert.Equal($"Error: already installed: {Tickets}@1.0.0", await h.Run($"admin console install {Tickets}"));
         Assert.Equal("Error: publisher not verified", await h.Run("admin console install @other/cli-dashboard-crm"));
         Assert.Equal("Error: invalid package name", await h.Run("admin console install ../../etc"));
@@ -970,18 +971,19 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
 
         var list = (await h.Run("admin console list")).Split('\n');
         Assert.Equal($"1 Console plugin(s) from {Market} (install: verified)", list[0]);
-        Assert.Equal("ID       Package                      Version                   Installed            By", list[1]);
-        Assert.Matches($@"^tickets  {Regex.Escape(Tickets)}  1\.0\.0 \(update available\)  \d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d  admin$", list[2]);
+        Assert.Equal("ID | Package | Version | Update | Installed | By", list[1]);
+        Assert.Matches($@"^tickets \| {Regex.Escape(Tickets)} \| 1\.0\.0 \| yes \| \d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{{3}}Z \| admin$", list[2]);
+        Assert.Equal($"Update {Tickets}: admin console update {Tickets}", list[3]);
         var json = JsonNode.Parse(await h.Run("admin console --json"))!.AsArray();
         Assert.Equal(Tickets, json[0]!["name"]!.GetValue<string>());
         Assert.Equal("1.0.0", json[0]!["version"]!.GetValue<string>());
         Assert.True(json[0]!["updateAvailable"]!.GetValue<bool>());
-        Assert.Contains("installed 1.0.0, update available", await h.Run("admin console search tickets"));
+        Assert.Contains("| update available | installed 1.0.0", await h.Run("admin console search tickets"));
 
         Assert.Equal($"Updated {Tickets} from 1.0.0 to 1.1.0.", await h.Run($"admin console update {Tickets}"));
         Assert.Equal($"{Tickets} is already at 1.1.0, the newest version.", await h.Run($"admin console update {Tickets}"));
         Assert.Equal("Error: not installed: @acme/none", await h.Run("admin console update @acme/none"));
-        Assert.Equal($"Removed {Tickets}@1.1.0 (the page tickets).", await h.Run($"admin console remove {Tickets}"));
+        Assert.Equal($"Removed {Tickets}@1.1.0 (the page tickets).", await h.Run($"admin console remove {Tickets} --yes"));
         Assert.Equal($"Error: not installed: {Tickets}", await h.Run($"admin console remove {Tickets}"));
         Assert.Equal(["console.plugin.install admin", "console.plugin.update admin", "console.plugin.remove admin"],
             h.Audit.Entries.Select(a => $"{a.Event} {a.Username}"));

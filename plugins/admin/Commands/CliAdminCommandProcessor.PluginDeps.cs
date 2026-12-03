@@ -88,7 +88,7 @@ public sealed partial class CliAdminCommandProcessor
             output.KeyValue(
             [
                 Entry("Status", CliTyped.Status(node.Status, PluginStatusTones)),
-                Entry("Source", node.Source ?? "-"),
+                Entry("Source", SourceText(node.Source)),
                 Entry("Required by", dependents.Count > 0 ? string.Join(", ", dependents) : "none"),
             ]);
             // Requires, then capabilities, then optional ones

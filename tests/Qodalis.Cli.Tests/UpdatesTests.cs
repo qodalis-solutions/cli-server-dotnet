@@ -590,6 +590,69 @@ public sealed class UpdatesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheCommand_TheLastResult_CheckNow_RowsOpenTheUpdate()
+    {
+        var net = new FakeMarketplaceNet();
+        net.Publish(Tickets, [new FakeVersion("1.0.0")], title: "Tickets");
+        net.Publish(JobsModule, [new FakeVersion("1.0.0"), new FakeVersion("1.3.0")], title: "Jobs");
+        var h = await _servers.StartAsync(net, configure: cli =>
+        {
+            cli.ConfigureServerPlugins(o => o.DataDir = TempDir());
+            cli.AddConsoleExtension(new CliConsoleExtension { Id = "jobs", Title = "Jobs", Entry = "/qcli/modules/jobs/extension.js", Package = JobsModule, Version = "1.0.0" });
+        });
+        Assert.Equal(201, (int)(await h.Post(new { name = Tickets })).StatusCode);
+
+        Assert.Equal((0, string.Join('\n',
+            "Last checked: never",
+            "Updates: 0",
+            "Not checked yet: admin updates check asks the plugin store now.",
+            "Check now: admin updates check")), await h.Plain("admin updates"));
+        var before = JsonNode.Parse((await h.Plain("admin updates --json")).Text)!;
+        Assert.Equal((null, 0), (before["checkedAt"]?.GetValue<string>(), before["count"]!.GetValue<int>()));
+
+        net.Publish(Tickets, [new FakeVersion("1.0.0"), new FakeVersion("1.1.0")], title: "Tickets");
+        var (exit, text) = await h.Plain("admin updates check");
+        var lines = text.Split('\n');
+        Assert.Equal(0, exit);
+        Assert.Equal("Checked.", lines[0]);
+        Assert.Matches(@"^Last checked: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$", lines[1]);
+        Assert.Equal("Updates: 2", lines[2]);
+        Assert.Equal("Kind | Name | Package | Current | Latest | Update with", lines[3]);
+        Assert.Equal($"Console plugin | {Tickets} | {Tickets} | 1.0.0 | 1.1.0 | admin console update {Tickets}", lines[4]);
+        Assert.Equal($"Console plugin | {JobsModule} | {JobsModule} | 1.0.0 | 1.3.0 | update in code", lines[5]);
+        Assert.Equal("Check now: admin updates check", lines[^1]);
+
+        var v2 = await h.Stream("admin updates");
+        var table = v2.Blocks.OfType<TableOutput>().Single();
+        Assert.Equal([$"admin console update {Tickets}", null], table.RowCommands!);
+        Assert.Equal(("updateWith", "code"), (table.Columns![5].Key, table.Columns[5].Type));
+        var checkedV2 = await h.Stream("admin updates check");
+        Assert.Equal(("progress-1", "Checked."), (Assert.IsType<ProgressOutput>(checkedV2.Blocks[0]).Id, ((ProgressOutput)checkedV2.Blocks[0]).Label));
+        Assert.Equal(2, JsonNode.Parse((await h.Plain("admin updates check --json")).Text)!["count"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task TheCommand_ProtectedServer_UpdatesReadOrPluginsInstall()
+    {
+        var net = new FakeMarketplaceNet();
+        var host = await UsersTestHost.StartAsync(o => o.MinPasswordLength = 4,
+            configureCli: cli =>
+            {
+                cli.ConfigureServerPlugins(o => o.DataDir = TempDir());
+                cli.AddAdmin(o => o.Marketplace = new ConsoleMarketplaceOptions { Url = FakeMarketplaceNet.Market, HttpHandler = net, NuGetFeed = FakeNuGetFeed.Feed });
+            },
+            configureApp: app => app.UseQodalisAdmin());
+        _hosts.Add(host);
+        var root = await host.RootTokenAsync();
+        var viewer = await host.UserWithPermissionsAsync(root, "viewer", "admin:access", "commands:execute");
+        var reader = await host.UserWithPermissionsAsync(root, "reader", "admin:access", "updates:read", "commands:execute");
+        var registry = host.Service<Qodalis.Cli.Services.ICliCommandRegistry>();
+        Assert.Equal((1, "Error: forbidden: missing permission updates:read"), await Qodalis.Cli.Tests.Config.ConfigCommands.PlainAsync(host.Client, registry, "admin updates", viewer));
+        Assert.Equal((1, "Error: forbidden: missing permission updates:read"), await Qodalis.Cli.Tests.Config.ConfigCommands.PlainAsync(host.Client, registry, "admin updates check", viewer));
+        Assert.Equal(0, (await Qodalis.Cli.Tests.Config.ConfigCommands.PlainAsync(host.Client, registry, "admin updates", reader)).ExitCode);
+    }
+
+    [Fact]
     public async Task Api_NeedsTheAdminSignIn_404WithoutTheMarketplace()
     {
         var h = await _servers.StartAsync(configure: cli => cli.ConfigureServerPlugins(o => o.DataDir = TempDir()));

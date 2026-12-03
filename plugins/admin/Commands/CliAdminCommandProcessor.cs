@@ -16,10 +16,12 @@ using Qodalis.Cli.Services;
 namespace Qodalis.Cli.Plugin.Admin.Commands;
 
 /// <summary>
-/// <c>admin</c>: <c>status [--history]</c>, <c>plugins [list|enable|disable &lt;id&gt;]</c>, <c>clients</c>,
-/// <c>logs [...]</c>, <c>restart [--yes] [--reason] | restart status</c>, <c>console [list|search|info|install|update|remove]</c> (alias <c>dashboard</c>).
+/// <c>admin</c>: <c>status [--history]</c>, <c>plugins [list|show|enable|disable &lt;id&gt;|deps|search|info|installed|install|update|remove]</c>,
+/// <c>clients</c>, <c>logs [...]</c>, <c>restart [--yes] [--reason] | restart status</c>, <c>updates [check]</c>,
+/// <c>console [list|search|info|config|install|update|remove]</c> (alias <c>dashboard</c>).
 /// Needs <c>admin:access</c> on a protected server; <c>logs</c> also <c>logs:read</c>, <c>restart</c> (not <c>restart
-/// status</c>) also <c>server:restart</c>, <c>console install|update|remove</c> also <c>console:install</c>.
+/// status</c>) also <c>server:restart</c>, <c>plugins install|update|remove</c> also <c>plugins:install</c>, <c>updates</c>
+/// <c>updates:read</c> or <c>plugins:install</c>, <c>console install|update|remove</c> also <c>console:install</c>.
 /// Server settings are the core <c>config</c> command. Reads the services the admin routes use.
 /// </summary>
 public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
@@ -42,13 +44,16 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
         // Restart (core's restart service)
         if (services.GetService<Qodalis.Cli.Abstractions.Restart.ICliServerRestart>() is { } restart)
             Processors = [.. Processors, new RestartProcessor(restart, services)];
+        // Updates (the update checker: plugin store on and a fetch available)
+        if (services.GetService<UpdateChecker>() is { } checker)
+            Processors = [.. Processors, new UpdatesProcessor(checker, services)];
         // Console plugins from the marketplace, unless it is turned off
         if (services.GetService<ConsoleMarketplace>() is { Enabled: true } marketplace)
             Processors = [.. Processors, new ConsoleProcessor(marketplace, services)];
     }
 
     public override string Command { get; set; } = "admin";
-    public override string Description { get; set; } = "Server administration: status, command modules, WebSocket clients, logs, restart, Console plugins";
+    public override string Description { get; set; } = "Server administration: status, plugins and command modules, WebSocket clients, logs, restart, updates, Console plugins";
     public override string? Module { get; set; } = ModuleName;
     public override string? Icon { get; set; } = "🛠️";
     public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.AdminAccess];
@@ -223,7 +228,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
         public PluginsProcessor(IServiceProvider services)
         {
             _list = new PluginsListProcessor(services);
-            Processors = [_list, new PluginsSwitchProcessor(services, true), new PluginsSwitchProcessor(services, false)];
+            Processors = [_list, new PluginsShowProcessor(services), new PluginsSwitchProcessor(services, true), new PluginsSwitchProcessor(services, false)];
             // The plugins' dependencies (this start's)
             if (services.GetService<Qodalis.Cli.Plugins.CliServerPlugins>() is { } plugins)
             {
@@ -238,7 +243,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
         public override string Command { get; set; } = "plugins";
         public override IEnumerable<string>? Aliases { get; set; } = ["modules"];
         public override string Description { get; set; } =
-            "Command modules: list them, enable or disable one; plugin dependencies (deps); server plugins from the plugin store: search, installed, install, update, remove";
+            "Plugins and command modules: list them, show one, enable or disable one; plugin dependencies (deps); server plugins from the plugin store: search, info, installed, install, update, remove";
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
 
@@ -254,7 +259,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
 
-        /// <summary>Output v2: a table ID, Name, Version, Status (enabled/disabled), Commands (number).</summary>
+        /// <summary>Output v2: a table ID, Name, Version, Status (enabled/disabled), Commands (number); each row opens <c>admin plugins show &lt;id&gt;</c>.</summary>
         public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
             var modules = services.GetRequiredService<ModuleRegistry>().List();
@@ -265,13 +270,14 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
                 output.Table(modules.Select(m => new object?[]
                 {
                     m.Id, m.Name, string.IsNullOrEmpty(m.Version) ? "-" : m.Version, m.Enabled ? "enabled" : "disabled", m.ProcessorCount,
-                }), [Col.Text("ID"), Col.Text("Name"), Col.Text("Version"), Col.Status("Status", ModuleTones), Col.Number("Commands")]);
+                }), [Col.Text("ID"), Col.Text("Name"), Col.Text("Version"), Col.Status("Status", ModuleTones), Col.Number("Commands")],
+                new CliTableOptions { RowCommand = row => $"admin plugins show {((object?[])row)[0]}" });
             }
             return Task.FromResult(0);
         }
     }
 
-    private sealed class PluginsSwitchProcessor : CliCommandProcessor
+    private sealed class PluginsSwitchProcessor : CliCommandProcessor, ICliOutputCommandProcessor
     {
         private readonly IServiceProvider _services;
         private readonly bool _enable;
@@ -283,52 +289,95 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
             Command = enable ? "enable" : "disable";
             Description = enable
                 ? "Enables a command module (its commands run again)"
-                : "Disables a command module: its commands are refused until it is enabled";
+                : "Disables a command module after a confirm (--yes skips it): its commands are refused until it is enabled";
             Examples = [new($"admin plugins {Command} weather", $"{(enable ? "Enable" : "Disable")} the weather module")];
+            Parameters = enable ? [JsonParam] : [YesParam("Disable"), JsonParam];
         }
 
         public override string Command { get; set; }
         public override string Description { get; set; }
         public override bool? ValueRequired { get; set; } = true;
         public override string? Module { get; set; } = ModuleName;
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; }
 
-        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Output v2: success <c>Enabled|Disabled &lt;id&gt; (&lt;n&gt; command(s)).</c>, or info <c>&lt;id&gt; is already
+        /// enabled|disabled.</c>; disable asks <c>Disable &lt;id&gt;? Its &lt;n&gt; command(s) is|are refused until it is
+        /// enabled again.</c> (flag <c>yes</c>, also <c>-y</c>). <c>--json</c>: the module after the change with <c>changed</c>.
+        /// </summary>
+        public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
             var words = CliValueHelpers.GetPositionals(command);
             if (words.Count != 1)
-                return Task.FromResult($"Error: name one module: admin plugins {Command} <id> (admin plugins lists them)");
+            {
+                output.Error($"Error: name one module: admin plugins {Command} <id> (admin plugins lists them)");
+                return 1;
+            }
             var registry = _services.GetRequiredService<ModuleRegistry>();
             var id = words[0];
-            if (registry.GetById(id) is not { } target) return Task.FromResult($"Error: unknown module: {id} (admin plugins lists them)");
+            if (registry.GetById(id) is not { } target)
+            {
+                output.Error($"Error: unknown module: {id} (admin plugins lists them)");
+                return 1;
+            }
             if (!_enable && string.Equals(target.Id, ModuleName, StringComparison.OrdinalIgnoreCase))
-                return Task.FromResult("Error: the admin module cannot be disabled from the terminal: it would disable this command");
+            {
+                output.Error("Error: the admin module cannot be disabled from the terminal: it would disable this command");
+                return 1;
+            }
+            var n = target.ProcessorCount;
+            var commands = $"{n} command{(n == 1 ? "" : "s")}";
+            if (!_enable && target.Enabled
+                && !await Confirmed(output, command, $"Disable {target.Id}? Its {commands} {(n == 1 ? "is" : "are")} refused until it is enabled again."))
+            {
+                output.Info("Not disabled.");
+                return 0;
+            }
             var (module, changed) = registry.SetEnabled(id, _enable)!.Value;
-            if (!changed) return Task.FromResult($"{module.Id} is already {(_enable ? "enabled" : "disabled")}.");
-            var n = module.ProcessorCount;
-            return Task.FromResult($"{(_enable ? "Enabled" : "Disabled")} {module.Id} ({n} command{(n == 1 ? "" : "s")}).");
+            if (Flag(command, "json"))
+            {
+                var body = JsonSerializer.SerializeToNode(module, Json)!.AsObject();
+                body["changed"] = changed;
+                output.Text(body.ToJsonString(RouteJson));
+                return 0;
+            }
+            if (!changed) output.Info($"{module.Id} is already {(_enable ? "enabled" : "disabled")}.");
+            else output.Success($"{(_enable ? "Enabled" : "Disabled")} {module.Id} ({commands}).");
+            return 0;
         }
     }
 
-    private sealed class ClientsProcessor(IServiceProvider services) : CliCommandProcessor
+    private sealed class ClientsProcessor(IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         public override string Command { get; set; } = "clients";
         public override string Description { get; set; } = "Lists the connected WebSocket clients: id, type, connected since, address";
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
 
-        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        /// <summary>Output v2: an info line <c>&lt;n&gt; client(s)</c>, a table ID, Type, Connected (datetime), Address.</summary>
+        public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
             var clients = services.GetRequiredService<ICliEventSocketManager>().GetClients();
-            if (Flag(command, "json")) return Task.FromResult(ToJson(clients));
-            if (clients.Count == 0) return Task.FromResult("No WebSocket clients connected.");
-            return Task.FromResult($"{clients.Count} client(s)\n" + AdminFormat.Table(["ID", "Type", "Connected", "Address"],
-                clients.Select(c => new[] { c.Id, c.Type, AdminFormat.ShortTime(c.ConnectedAt), string.IsNullOrEmpty(c.RemoteAddress) ? "-" : c.RemoteAddress })
-                    .ToList()));
+            if (Flag(command, "json")) output.Text(ToJson(clients));
+            else if (clients.Count == 0) output.Info("No WebSocket clients connected.");
+            else
+            {
+                output.Info($"{clients.Count} client(s)");
+                output.Table(clients.Select(c => new object?[] { c.Id, c.Type, IsoTime(c.ConnectedAt), string.IsNullOrEmpty(c.RemoteAddress) ? "-" : c.RemoteAddress }),
+                    [Col.Text("ID"), Col.Text("Type"), Col.DateTime("Connected"), Col.Text("Address")]);
+            }
+            return Task.FromResult(0);
         }
     }
 
-    private sealed class LogsProcessor(IServiceProvider services) : CliCommandProcessor
+    private sealed class LogsProcessor(IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
+        /// <summary>Tones of the log levels.</summary>
+        private static readonly Dictionary<string, string> LevelTones = new()
+        {
+            ["DEBUG"] = CliTones.Muted, ["INFO"] = CliTones.Info, ["WARN"] = CliTones.Warning, ["ERROR"] = CliTones.Error,
+        };
+
         private const int MaxLines = 1000;
         private static readonly HashSet<string> LevelNames = ["DEBUG", "INFO", "WARN", "ERROR"];
 
@@ -362,16 +411,45 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
             new("admin logs --search timeout -n 200", "The last 200 entries mentioning timeout"),
         ];
 
-        public override async Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Output v2: <c>Last &lt;n&gt; of &lt;total&gt; entries</c> (info) when there are more, then a table Time
+        /// (datetime), Level (status), Source, Message, oldest first. Exit 1 for a bad argument.
+        /// </summary>
+        public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+        {
+            var (text, entries, count) = await QueryAsync(command, cancellationToken);
+            if (text != null)
+            {
+                output.Error(text);
+                return 1;
+            }
+            if (Flag(command, "json"))
+            {
+                output.Text(ToJson(new { entries = entries!.Select(AdminLogView.Of), total = count }));
+                return 0;
+            }
+            if (entries!.Count == 0)
+            {
+                output.Info("No log entries match.");
+                return 0;
+            }
+            if (count > entries.Count) output.Info($"Last {entries.Count} of {count} entries");
+            output.Table(entries.Select(e => new object?[] { e.Timestamp, e.Level, string.IsNullOrEmpty(e.Source) ? "-" : e.Source, e.Message }),
+                [Col.DateTime("Time"), Col.Status("Level", LevelTones), Col.Text("Source"), Col.Text("Message")]);
+            return 0;
+        }
+
+        /// <summary>The newest matching entries (oldest first) and how many match, or the error text of a bad argument.</summary>
+        private async Task<(string? Error, List<LogRecord>? Entries, int Count)> QueryAsync(CliProcessCommand command, CancellationToken cancellationToken)
         {
             var (limit, limitError) = IntArg(command, ["limit", "n"], 50, MaxLines, "--limit");
-            if (limitError != null) return limitError;
+            if (limitError != null) return (limitError, null, 0);
             var texts = new Dictionary<string, string?>();
             foreach (var name in new[] { "level", "search", "service", "since" })
             {
                 if (!command.Args.TryGetValue(name, out var raw) || raw == null) continue;
                 var text = raw.ToString();
-                if (text is null or "True" or "true" || text.Trim().Length == 0) return $"Error: --{name} needs a value";
+                if (text is null or "True" or "true" || text.Trim().Length == 0) return ($"Error: --{name} needs a value", null, 0);
                 texts[name] = text.Trim();
             }
             var levels = new List<string>();
@@ -380,7 +458,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
                 var names = level.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
                     .Select(l => l.ToUpperInvariant() == "WARNING" ? "WARN" : l.ToUpperInvariant()).ToList();
                 var bad = names.Where(l => !LevelNames.Contains(l)).ToList();
-                if (bad.Count > 0) return $"Error: unknown level {string.Join(", ", bad.Select(b => b.ToLowerInvariant()))} (debug, info, warn, error)";
+                if (bad.Count > 0) return ($"Error: unknown level {string.Join(", ", bad.Select(b => b.ToLowerInvariant()))} (debug, info, warn, error)", null, 0);
                 levels = names.Distinct().ToList();
             }
             DateTimeOffset? since = null;
@@ -392,7 +470,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
                 }
                 catch (AdminQueryException ex)
                 {
-                    return $"Error: {ex.Message}";
+                    return ($"Error: {ex.Message}", null, 0);
                 }
             }
 
@@ -421,16 +499,10 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
             catch (Exception ex) when (ex is HttpRequestException or TimeoutException
                 || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
             {
-                return $"Error: the log store ({store.Name}) is unavailable: {ex.Message}";
+                return ($"Error: the log store ({store.Name}) is unavailable: {ex.Message}", null, 0);
             }
             entries.Reverse();
-            var count = total ?? entries.Count;
-            if (Flag(command, "json")) return ToJson(new { entries = entries.Select(AdminLogView.Of), total = count });
-            if (entries.Count == 0) return "No log entries match.";
-            var lines = new List<string>();
-            if (count > entries.Count) lines.Add($"Last {entries.Count} of {count} entries");
-            lines.AddRange(entries.Select(AdminFormat.LogLine));
-            return string.Join('\n', lines);
+            return (null, entries, total ?? entries.Count);
         }
     }
 }

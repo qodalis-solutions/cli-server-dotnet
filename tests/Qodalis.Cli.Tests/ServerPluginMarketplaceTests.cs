@@ -23,6 +23,7 @@ using Qodalis.Cli.Plugin.Weather;
 using Qodalis.Cli.Plugins;
 using Qodalis.Cli.Services;
 using Qodalis.Cli.Tests.Config;
+using Qodalis.Cli.Tests.Helpers;
 
 namespace Qodalis.Cli.Tests;
 
@@ -506,9 +507,9 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
     {
         PublishPlatforms();
         var (host, client, token) = await StartAsync(TempDir());
-        async Task<string> Run(string line) => (await ConfigCommands.RunAsync(client, host.Services.GetRequiredService<ICliCommandRegistry>(), line, token)).Text;
+        async Task<string> Run(string line) => (await ConfigCommands.PlainAsync(client, host.Services.GetRequiredService<ICliCommandRegistry>(), line, token)).Text;
         var all = await Run("admin plugins search --platform all");
-        Assert.Matches(@"(?m)^nodeonly\s+\(not for dotnet\)\s+-\s+node\s+Qodalis \(verified\)\s+blocked: not available for dotnet\s*$", all);
+        Assert.Matches(@"(?m)^nodeonly \| \(not for dotnet\) \|  \| node \| Qodalis \| yes \| blocked \| not available for dotnet$", all);
         Assert.Null(System.Web.HttpUtility.ParseQueryString(new Uri(_net.Calls.Last()).Query)["platform"]);
         var python = await Run("admin plugins search --platform python");
         Assert.Contains("pythononly", python);
@@ -966,23 +967,69 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
         Assert.Contains("Plugin", search);
         Assert.Contains(Fixture, search);
         Assert.Contains("dotnet, node", search);
-        Assert.Contains("Qodalis (verified)", search);
+        Assert.Contains("| Qodalis | yes | installable |", search);
         Assert.Contains("installable", search);
         Assert.StartsWith("No server plugins installed from the plugin store", await Run("admin plugins installed"));
 
-        Assert.Equal($"Installed fixture: {Fixture}@1.0.0.\nRestart the server to apply it: admin restart (or the Console).",
-            await Run("admin plugins install fixture@1.0.0"));
+        const string restart = "Restart required: Restart the server to apply it: admin restart (or the Console).\nRestart: admin restart";
+        Assert.Equal($"Installed fixture: {Fixture}@1.0.0.\n{restart}", await Run("admin plugins install fixture@1.0.0"));
         var installed = await Run("admin plugins installed");
         Assert.Contains("1 server plugin(s) from https://market.test (install: verified)", installed);
         Assert.Contains("\nPlugin | Package | Version | Update | Status | Error | Installed | By\n", installed);
         Assert.Contains(" | 1.0.0 | yes | pending |  | ", installed);
-        Assert.EndsWith("\nUpdate fixture: admin plugins update fixture", installed);
-        Assert.Equal("Updated fixture from 1.0.0 to 1.1.0.\nRestart the server to apply it: admin restart (or the Console).",
-            await Run("admin plugins update fixture"));
+        Assert.EndsWith(string.Join('\n',
+            "Restart required: fixture: Restart the server to apply it: admin restart (or the Console).",
+            "Update fixture: admin plugins update fixture",
+            "Restart: admin restart"), installed);
+        Assert.Equal($"Updated fixture from 1.0.0 to 1.1.0.\n{restart}", await Run("admin plugins update fixture"));
         Assert.Equal("fixture is already at 1.1.0.", await Run("admin plugins update fixture"));
-        Assert.Equal($"Removed fixture ({Fixture}@1.1.0).\nNo restart needed: the server already runs this.", await Run("admin plugins remove fixture"));
+        Assert.Equal($"Removed fixture ({Fixture}@1.1.0).\nNo restart needed: the server already runs this.", await Run("admin plugins remove fixture --yes"));
         Assert.Equal("Error: not installed: fixture", await Run("admin plugins remove fixture"));
         Assert.Equal("Error: name one plugin: admin plugins install <name>[@version]", await Run("admin plugins install a b"));
+    }
+
+    [Fact]
+    public async Task AdminPluginsInfoAndShow_TheStoreEntry_ThenTheInstalledPlugin()
+    {
+        PublishFixture();
+        var (host, client, token) = await StartAsync(TempDir());
+        var registry = host.Services.GetRequiredService<ICliCommandRegistry>();
+        Task<(int ExitCode, string Text)> Run(string line) => ConfigCommands.PlainAsync(client, registry, line, token);
+
+        var (exit, text) = await Run("admin plugins info fixture");
+        var info = text.Split('\n');
+        Assert.Equal(0, exit);
+        Assert.Equal(["Plugin: fixture", $"Package: {Fixture}", "Latest: 1.1.0", "Installed: no", "Status: installable"], info[1..6]);
+        Assert.Contains("Verified: yes", info);
+        Assert.Contains("Platforms: dotnet, node", info);
+        Assert.Contains("Versions", info);
+        Assert.Contains("Version | Published | Server | Requires | Allowed | Reason", info);
+        Assert.Contains(info, l => l.StartsWith("1.1.0 | ", StringComparison.Ordinal) && l.EndsWith(" | yes | ", StringComparison.Ordinal));
+        Assert.Equal("Install: admin plugins install fixture", info[^1]);
+        Assert.Equal("fixture", JsonNode.Parse((await Run("admin plugins info fixture --json")).Text)!["name"]!.GetValue<string>());
+        Assert.Equal((1, "Error: name one plugin: admin plugins info <name>"), await Run("admin plugins info"));
+        Assert.Equal(1, (await Run("admin plugins info nope")).ExitCode);
+        var search = await OutputCommands.StreamAsync(client, registry, "admin plugins search fixture", token: token);
+        Assert.Equal("admin plugins info fixture", Assert.IsType<TableOutput>(search.Blocks[0]).RowCommands!.Single());
+
+        await Run("admin plugins install fixture@1.0.0");
+        var installed = (await Run("admin plugins info fixture")).Text.Split('\n');
+        Assert.Contains("Installed: 1.0.0", installed);
+        Assert.Contains("Status: update available", installed);
+        Assert.Equal(["Update: admin plugins update fixture", "Show: admin plugins show fixture", "Remove: admin plugins remove fixture"], installed[^3..]);
+
+        var show = (await Run("admin plugins show fixture")).Text.Split('\n');
+        Assert.Equal("fixture 1.0.0", show[0]);
+        Assert.Contains("Status: pending", show);
+        Assert.Contains("Source: plugin store", show);
+        Assert.Contains($"Package: {Fixture}", show);
+        Assert.Contains("Restart required: Installed or updated: 1.0.0 runs after a restart (admin restart, or the Console).", show);
+        Assert.Equal(["Restart: admin restart", "Remove: admin plugins remove fixture"], show[^2..]);
+        var json = JsonNode.Parse((await Run("admin plugins show fixture --json")).Text)!;
+        Assert.Equal(("fixture", "pending"), (json["installed"]!["name"]!.GetValue<string>(), json["installed"]!["status"]!.GetValue<string>()));
+        Assert.Null(json["module"]);
+        var installedRows = await OutputCommands.StreamAsync(client, registry, "admin plugins installed", token: token);
+        Assert.Equal("admin plugins show fixture", installedRows.Blocks.OfType<TableOutput>().Single().RowCommands!.Single());
     }
 
     // ---------------------------------------------------------------- the plugins folder

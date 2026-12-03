@@ -91,6 +91,12 @@ public class PluginDependenciesInstallerTests : IAsyncLifetime
         public async Task<string> Run(string line) =>
             (await ConfigCommands.PlainAsync(Client, Host.Services.GetRequiredService<ICliCommandRegistry>(), line, Token)).Text;
 
+        public Task<(int ExitCode, string Text)> Plain(string line) =>
+            ConfigCommands.PlainAsync(Client, Host.Services.GetRequiredService<ICliCommandRegistry>(), line, Token);
+
+        public Task<Qodalis.Cli.Tests.Helpers.OutputCommands.Result> Stream(string line, Func<JsonElement, object?>? answer = null) =>
+            Qodalis.Cli.Tests.Helpers.OutputCommands.StreamAsync(Client, Host.Services.GetRequiredService<ICliCommandRegistry>(), line, answer, Token);
+
         public JsonArray InstalledJson() =>
             JsonNode.Parse(File.ReadAllText(Path.Combine(DataDir, CliServerPlugins.DirName, CliServerPlugins.InstalledFile)))!["plugins"]!.AsArray();
     }
@@ -469,15 +475,129 @@ public class PluginDependenciesInstallerTests : IAsyncLifetime
     {
         Shop();
         var h = await StartAsync();
-        Assert.Equal(string.Join('\n', "Installed store: Acme.Store@1.0.0.", "With the plugins it requires: contacts 1.3.0, media 1.0.0.",
-            "Restart the server to apply it: admin restart (or the Console)."), await h.Run("admin plugins install store@1.0.0"));
+        // The plan first (other plugins come with it), then the install (a request that cannot answer goes ahead: default yes)
+        var store = (await h.Run("admin plugins install store@1.0.0")).Split('\n');
+        Assert.Equal(["Plugin | Action | Version | From | Detail", "store | install | 1.0.0 |  | "], store[..2]);
+        Assert.Contains(store, l => l.StartsWith("contacts | install | 1.3.0 |  | required by store (", StringComparison.Ordinal));
+        Assert.Contains(store, l => l.StartsWith("media | install | 1.0.0 |  | required by ", StringComparison.Ordinal));
+        Assert.Equal(["Installed store: Acme.Store@1.0.0.", "With the plugins it requires: contacts 1.3.0, media 1.0.0.",
+            "Restart required: Restart the server to apply it: admin restart (or the Console).", "Restart: admin restart"], store[^4..]);
         Assert.Equal(string.Join('\n', "Installed site: Acme.Site@1.0.0.", "Not installed with it (--no-deps): store.",
-            "Restart the server to apply it: admin restart (or the Console)."), await h.Run("admin plugins install site --no-deps"));
+            "Restart required: Restart the server to apply it: admin restart (or the Console).", "Restart: admin restart"),
+            await h.Run("admin plugins install site --no-deps"));
         Assert.Equal("Error: dependency conflict: orphan needs nowhere *: the plugin store has no such plugin\nInstall it alone with --no-deps (it then waits for its dependencies).",
             await h.Run("admin plugins install orphan"));
         Assert.Equal("Error: has dependents: store require contacts (force to remove it anyway)", await h.Run("admin plugins remove contacts"));
         Assert.Equal("Error: breaks dependents: site needs store ^1.0, not 2.0.0 (force to update anyway)", await h.Run("admin plugins update store"));
         Assert.Contains("Updated store from 1.0.0 to 2.0.0.", await h.Run("admin plugins update store --force"));
         Assert.Contains("Removed contacts", await h.Run("admin plugins remove contacts --force"));
+    }
+
+    // ---------------------------------------------------------------- output v2: the plan, --dry-run, the confirms
+
+    private static readonly string[] PlanHeader = ["Plugin | Action | Version | From | Detail"];
+
+    [Fact]
+    public async Task DryRun_ThePlanOnly_NothingChanged()
+    {
+        Shop();
+        var h = await StartAsync();
+        var (exit, text) = await h.Plain("admin plugins install store@1.0.0 --dry-run");
+        var lines = text.Split('\n');
+        Assert.Equal(0, exit);
+        Assert.Equal([.. PlanHeader, "store | install | 1.0.0 |  | "], lines[..2]);
+        Assert.Contains(lines, l => l.StartsWith("contacts | install | 1.3.0 |  | required by store (>=1.2)", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.StartsWith("search | optional |  |  | not installed (*)", StringComparison.Ordinal));
+        Assert.Equal("The plan can be carried out: Nothing was changed (--dry-run).", lines[^1]);
+        Assert.Equal(0, (await h.Get($"{Base}/installed")).Body!.AsArray().Count);
+
+        // the plugin alone: the table anyway
+        Assert.Equal((0, string.Join('\n', PlanHeader[0], "smtp | install | 1.0.0 |  | ", "The plan can be carried out: Nothing was changed (--dry-run).")),
+            await h.Plain("admin plugins install smtp --dry-run"));
+        var v2 = await h.Stream("admin plugins install smtp --dry-run");
+        var table = Assert.IsType<TableOutput>(v2.Blocks[0]);
+        Assert.Equal(("action", "status", "info"), (table.Columns![1].Key, table.Columns[1].Type, table.Columns[1].Tones!["install"]));
+        Assert.Equal(("info", "The plan can be carried out"), (Assert.IsType<CalloutOutput>(v2.Blocks[1]).Tone, ((CalloutOutput)v2.Blocks[1]).Title));
+
+        var orphan = await h.Plain("admin plugins install orphan --dry-run");
+        Assert.Equal(1, orphan.ExitCode);
+        Assert.Contains("\nnowhere | conflict |  |  | ", orphan.Text);
+        Assert.Matches(@"\nThe plan cannot be carried out as is: .*nowhere", orphan.Text);
+
+        var json = JsonNode.Parse((await h.Plain("admin plugins install store@1.0.0 --dry-run --json")).Text)!;
+        Assert.Equal(("install", true, "store"), (json["action"]!.GetValue<string>(), json["ok"]!.GetValue<bool>(), json["plugin"]!["name"]!.GetValue<string>()));
+        Assert.Equal(1, (await h.Plain("admin plugins install orphan --dry-run --json")).ExitCode);
+        Assert.Equal((0, "Installed alone (--no-deps): nothing else is installed with it. Nothing was changed (--dry-run)."),
+            await h.Plain("admin plugins install store --no-deps --dry-run"));
+        Assert.Equal(0, (await h.Get($"{Base}/installed")).Body!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task DryRun_RemoveWithDependents_AndUpdate()
+    {
+        Shop();
+        var h = await StartAsync();
+        await h.Run("admin plugins install store@1.0.0");
+        var remove = await h.Plain("admin plugins remove contacts --dry-run");
+        Assert.Equal(1, remove.ExitCode);
+        Assert.Contains("\nstore | requires it | 1.0.0 |  | >=1.2\n", remove.Text);
+        Assert.EndsWith("The plan cannot be carried out as is: Installed plugins require it: store (>=1.2); --force removes it anyway.", remove.Text);
+        var update = await h.Plain("admin plugins update store --dry-run");
+        Assert.Equal(0, update.ExitCode);
+        Assert.StartsWith($"{PlanHeader[0]}\nstore | update | 2.0.0 | 1.0.0 | ", update.Text);
+        Assert.Equal((1, "Error: not installed: nope"), await h.Plain("admin plugins remove nope --dry-run"));
+    }
+
+    [Fact]
+    public async Task Install_Confirms_WithADefaultYes_DeclinedInstallsNothing()
+    {
+        Shop();
+        var h = await StartAsync();
+        var declined = await h.Stream("admin plugins install store@1.0.0", _ => false);
+        var prompt = Assert.Single(declined.Prompts);
+        Assert.Equal(("Install store 1.0.0 with 2 other plugin(s)?", true), (prompt.GetProperty("message").GetString(), prompt.GetProperty("default").GetBoolean()));
+        Assert.Equal(0, declined.ExitCode);
+        Assert.StartsWith(PlanHeader[0], declined.Text);
+        Assert.EndsWith("\nNot installed.", declined.Text);
+        Assert.Equal(0, (await h.Get($"{Base}/installed")).Body!.AsArray().Count);
+
+        // alone: no table, still asked; --yes does not ask
+        var alone = await h.Stream("admin plugins install smtp", _ => true);
+        Assert.Equal("Install smtp 1.0.0?", Assert.Single(alone.Prompts).GetProperty("message").GetString());
+        var progress = Assert.IsType<ProgressOutput>(alone.Blocks[0]);
+        Assert.Equal(("progress-1", "Installed smtp: Acme.Smtp@1.0.0."), (progress.Id, progress.Label));
+        var json = JsonNode.Parse((await h.Plain("admin plugins install media --yes --json")).Text)!;
+        Assert.Equal(("media", true), (json["name"]!.GetValue<string>(), json["restartRequired"]!.GetValue<bool>()));
+    }
+
+    [Fact]
+    public async Task Update_Confirms_WithADefaultYes()
+    {
+        Shop();
+        var h = await StartAsync();
+        await h.Run("admin plugins install store@1.0.0");
+        var declined = await h.Stream("admin plugins update store", _ => false);
+        Assert.Equal("Update store from 1.0.0 to 2.0.0?", Assert.Single(declined.Prompts).GetProperty("message").GetString());
+        Assert.EndsWith("Not updated.", declined.Text);
+        var json = JsonNode.Parse((await h.Plain("admin plugins update store --json")).Text)!;
+        Assert.Equal(("2.0.0", "1.0.0"), (json["version"]!.GetValue<string>(), json["previousVersion"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task Remove_Confirms_WithoutADefault()
+    {
+        Shop();
+        var h = await StartAsync();
+        await h.Run("admin plugins install smtp");
+        var declined = await h.Stream("admin plugins remove smtp", _ => false);
+        var prompt = Assert.Single(declined.Prompts);
+        Assert.Equal("Remove the server plugin smtp 1.0.0?", prompt.GetProperty("message").GetString());
+        Assert.False(prompt.TryGetProperty("default", out _));
+        Assert.Equal((0, "Not removed."), (declined.ExitCode, declined.Text));
+        Assert.Equal((1, "This command needs an answer (Remove the server plugin smtp 1.0.0?). Run it in an interactive terminal, or pass --yes"),
+            await h.Plain("admin plugins remove smtp"));
+        var json = JsonNode.Parse((await h.Plain("admin plugins remove smtp -y --json")).Text)!;
+        Assert.Equal("smtp", json["name"]!.GetValue<string>());
+        Assert.Equal((1, "Error: not installed: smtp"), await h.Plain("admin plugins remove smtp --yes"));
     }
 }

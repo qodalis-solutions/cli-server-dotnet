@@ -1,3 +1,4 @@
+using Qodalis.Cli.Models;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Qodalis.Cli.Abstractions.Config;
@@ -693,7 +694,8 @@ public sealed class ConsolePluginConfigTests : IAsyncLifetime
             ConfigCommands.RunAsync(h.Client, registry, line, token);
         Assert.Equal(403, (await Run($"admin console install {Tickets} --config '{{\"mode\":\"full\"}}'", tokens["viewer"])).Status);
         Assert.Contains($"Installed {Tickets}@1.0.0", (await Run($"admin console install {Tickets} --config '{{\"mode\":\"full\"}}'", tokens["installer"])).Text);
-        Assert.Contains("mode            full *", (await Run($"admin console info {Tickets}", tokens["viewer"])).Text);
+        Assert.Contains("\nmode | full | enum | compact | one of compact, full | yes\n",
+            (await ConfigCommands.PlainAsync(h.Client, registry, $"admin console info {Tickets}", tokens["viewer"])).Text);
         Assert.Equal(403, (await Run($"admin console update {Tickets} --config '{{\"mode\":\"compact\"}}'", tokens["viewer"])).Status);
     }
 
@@ -713,13 +715,15 @@ public sealed class ConsolePluginConfigTests : IAsyncLifetime
         Assert.Equal("""Error: invalid --config: use a JSON object, e.g. --config '{"key":"value"}'""", await h.Run($"admin console install {Tickets} --config '[1]'"));
         Assert.Empty(CdnCalls(net));
 
-        Assert.Equal(string.Join('\n', $"Installed {Tickets}@1.0.0: the Console page \"Tickets\" (/x/tickets).", $"Its settings: admin console info {Tickets}"),
+        Assert.Equal(string.Join('\n', $"Installed {Tickets}@1.0.0: the Console page \"Tickets\" (/x/tickets).",
+                $"Settings: admin console config {Tickets}", $"Info: admin console info {Tickets}"),
             await h.Run($$$"""admin console install {{{Tickets}}} --config '{"refreshSeconds":60,"columns":["id"]}'"""));
         Assert.Equal(J("""{"refreshSeconds":60,"columns":["id"],"mode":"compact"}"""), JsonNode.Parse(await Values(h))!["values"]!.ToJsonString());
 
         Assert.Equal(string.Join('\n',
             "Installed @acme/cli-dashboard-secret@1.0.0: the Console page \"cli-dashboard-secret\" (/x/secret).",
-            "Warning: the settings of @acme/cli-dashboard-secret@1.0.0 are invalid and were ignored: token: secret settings are not allowed (a Console plugin runs in the browser)"),
+            "Warning: the settings of @acme/cli-dashboard-secret@1.0.0 are invalid and were ignored: token: secret settings are not allowed (a Console plugin runs in the browser)",
+            "Info: admin console info @acme/cli-dashboard-secret"),
             await h.Run("admin console install @acme/cli-dashboard-secret"));
     }
 
@@ -735,21 +739,25 @@ public sealed class ConsolePluginConfigTests : IAsyncLifetime
 
         var info = (await h.Run($"admin console info {Tickets}")).Split('\n');
         Assert.Equal($"{Tickets}@1.0.0", info[0]);
-        Assert.Equal("  Page        Tickets (/x/tickets)", info[1]);
-        Assert.Matches(@"^ {2}Installed {3}\d{4}-\d\d-\d\d \d\d:\d\d:\d\d by admin$", info[2]);
-        Assert.Matches(@"^ {2}Files {7}extension\.js \(\d+ bytes\), extension\.css \(\d+ bytes\)$", info[3]);
+        Assert.Equal("Page: Tickets (/x/tickets)", info[1]);
+        Assert.Matches(@"^Installed: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$", info[2]);
+        Assert.Equal("By: admin", info[3]);
+        Assert.Matches(@"^Files: extension\.js \(\d+ bytes\), extension\.css \(\d+ bytes\)$", info[4]);
         Assert.Equal(
         [
-            "Settings (config set console-plugins.tickets.<key> <value>; version 1):",
-            "Key             Value              Type      Default            Rule",
-            "refreshSeconds  60 *               number    30                 min 5; max 3600",
-            "columns         [\"name\",\"status\"]  string[]  [\"name\",\"status\"]  -",
-            "mode            compact            enum      compact            one of compact, full",
-            "* changed from the default",
-        ], info.Skip(4));
+            "Settings (version 1)",
+            "Key | Value | Type | Default | Rule | Changed",
+            "refreshSeconds | 60 | number | 30 | min 5; max 3600 | yes",
+            "columns | [\"name\",\"status\"] | string[] | [\"name\",\"status\"] |  | no",
+            "mode | compact | enum | compact | one of compact, full | no",
+            "Change one: config set console-plugins.tickets.<key> <value>",
+            $"Settings: admin console config {Tickets}",
+            $"Update: admin console update {Tickets}",
+            $"Remove: admin console remove {Tickets}",
+        ], info.Skip(5));
         var plain = (await h.Run("admin console info @acme/cli-dashboard-plain")).Split('\n');
-        Assert.Matches(@"^ {2}Files {7}extension\.js \(\d+ bytes\)$", plain[3]);
-        Assert.Equal("  Settings    none", plain[4]);
+        Assert.Matches(@"^Files: extension\.js \(\d+ bytes\)$", plain[4]);
+        Assert.Equal("Settings: none", plain[5]);
 
         var json = JsonNode.Parse(await h.Run($"admin console info {Tickets} --json"))!;
         Assert.Equal((Tickets, "tickets", true, "1"), (json["plugin"]!["name"]!.GetValue<string>(), json["plugin"]!["id"]!.GetValue<string>(),
@@ -778,7 +786,107 @@ public sealed class ConsolePluginConfigTests : IAsyncLifetime
         Assert.Equal(string.Join('\n',
             $"Updated {Tickets} from 1.0.0 to 2.0.0.",
             "Settings dropped (the new version no longer accepts them): refreshSeconds, mode",
-            $"Its settings: admin console info {Tickets}"), await h.Run($$$"""admin console update {{{Tickets}}} --config '{"theme":"dark"}'"""));
+            $"Settings: admin console config {Tickets}"), await h.Run($$$"""admin console update {{{Tickets}}} --config '{"theme":"dark"}'"""));
         Assert.Equal(J("""{"refreshSeconds":15,"columns":["name"],"theme":"dark"}"""), JsonNode.Parse(await Values(h))!["values"]!.ToJsonString());
+    }
+
+    // ---------------------------------------------------------------- output v2: config, info --store, remove, --json
+
+    [Fact]
+    public async Task TheCommand_Config_TheSettingsTable_WhereTheyLive_AndActions()
+    {
+        var net = new FakeMarketplaceNet();
+        PublishTickets(net);
+        net.Publish("@acme/cli-dashboard-plain", [new FakeVersion("1.0.0", Css: null)]);
+        var h = await StartAsync(net);
+        await h.Run($$$"""admin console install {{{Tickets}}} --config '{"refreshSeconds":60}'""");
+        await h.Run("admin console install @acme/cli-dashboard-plain");
+
+        Assert.Equal((0, string.Join('\n',
+            $"{Tickets} settings",
+            "Key | Value | Type | Default | Rule | Changed",
+            "refreshSeconds | 60 | number | 30 | min 5; max 3600 | yes",
+            "columns | [\"name\",\"status\"] | string[] | [\"name\",\"status\"] |  | no",
+            "mode | compact | enum | compact | one of compact, full | no",
+            "Changing them: They live in the config provider console-plugins, section tickets (version 1): config set console-plugins.tickets.<key> <value> changes one, config reset console-plugins.tickets.<key> restores its default.",
+            "Show in config: config get console-plugins.tickets",
+            "Change: config set console-plugins.tickets.refreshSeconds <value>")), await h.Plain($"admin console config {Tickets}"));
+        Assert.Equal(await h.Plain($"admin console config {Tickets}"), await h.Plain($"admin console settings {Tickets}"));
+        var v2 = await h.Stream($"admin console config {Tickets}");
+        Assert.Equal(("key", "code"), (Assert.IsType<HeadingOutput>(v2.Blocks[0]).Icon, Assert.IsType<TableOutput>(v2.Blocks[1]).Columns![0].Type));
+        Assert.Equal(J("""{"values":{"refreshSeconds":60,"columns":["name","status"],"mode":"compact"},"version":"1"}"""),
+            JsonNode.Parse((await h.Plain($"admin console config {Tickets} --json")).Text)!.ToJsonString());
+        Assert.Equal((0, "@acme/cli-dashboard-plain has no settings."), await h.Plain("admin console config @acme/cli-dashboard-plain"));
+        Assert.Equal((1, "Error: not installed: @acme/none"), await h.Plain("admin console config @acme/none"));
+        Assert.Equal((1, "Error: name one package: admin console config <name>"), await h.Plain("admin console config"));
+    }
+
+    [Fact]
+    public async Task TheCommand_InfoStore_TheEntryAndItsVersions()
+    {
+        var net = new FakeMarketplaceNet();
+        PublishTickets(net, Version("1.0.0"), Version("1.1.0"));
+        var h = await StartAsync(net);
+        var (exit, text) = await h.Plain($"admin console info {Tickets} --store");
+        var lines = text.Split('\n');
+        Assert.Equal(0, exit);
+        Assert.Equal(["Tickets", $"Package: {Tickets}", "Latest: 1.1.0", "Installed: no", "Status: installable", "Publisher: @acme", "Verified: yes", "Versions",
+            "Version | Published | Allowed | Reason"], lines[..9]);
+        Assert.Contains(lines, l => l.StartsWith("1.1.0 | ", StringComparison.Ordinal) && l.EndsWith(" | yes | ", StringComparison.Ordinal));
+        Assert.Equal($"Install: admin console install {Tickets}", lines[^1]);
+        Assert.Equal(Tickets, JsonNode.Parse((await h.Plain($"admin console info {Tickets} --store --json")).Text)!["name"]!.GetValue<string>());
+
+        await h.Run($"admin console install {Tickets}@1.0.0");
+        var installed = (await h.Plain($"admin console info {Tickets} --store")).Text.Split('\n');
+        Assert.Contains("Installed: 1.0.0", installed);
+        Assert.Contains("Status: update available", installed);
+        Assert.Contains("Detail: installed 1.0.0", installed);
+        Assert.DoesNotContain(installed, l => l.StartsWith("Install:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task TheCommand_Remove_Asks_DeclinedYesAndNotInteractive()
+    {
+        var net = new FakeMarketplaceNet();
+        PublishTickets(net);
+        var h = await StartAsync(net);
+        await h.Run($"admin console install {Tickets}");
+        const string question = $"Remove the Console plugin {Tickets}@1.0.0 (the page tickets) and its settings?";
+
+        var declined = await h.Stream($"admin console remove {Tickets}", _ => false);
+        Assert.Equal(question, Assert.Single(declined.Prompts).GetProperty("message").GetString());
+        Assert.Equal((0, "Not removed."), (declined.ExitCode, declined.Text));
+        Assert.Equal((1, $"This command needs an answer ({question}). Run it in an interactive terminal, or pass --yes"),
+            await h.Plain($"admin console remove {Tickets}"));
+        Assert.Contains("tickets", await h.Run("admin console list"));
+
+        var json = JsonNode.Parse((await h.Plain($"admin console remove {Tickets} -y --json")).Text)!;
+        Assert.Equal((Tickets, "tickets"), (json["name"]!.GetValue<string>(), json["id"]!.GetValue<string>()));
+        // not installed: not asked, the refusal
+        var gone = await h.Stream($"admin console remove {Tickets}", _ => throw new InvalidOperationException("asked"));
+        Assert.Equal((1, $"Error: not installed: {Tickets}"), (gone.ExitCode, gone.Text));
+    }
+
+    [Fact]
+    public async Task TheCommand_InstallAndUpdate_Progress_Json()
+    {
+        var net = new FakeMarketplaceNet();
+        PublishTickets(net, Version("1.0.0", SettingsV1));
+        var h = await StartAsync(net);
+
+        var installed = await h.Stream($$$"""admin console install {{{Tickets}}} --config '{"refreshSeconds":120,"mode":"full"}'""");
+        var progress = Assert.IsType<ProgressOutput>(installed.Blocks[0]);
+        Assert.Equal(("progress-1", true, $"Installed {Tickets}@1.0.0: the Console page \"Tickets\" (/x/tickets)."), (progress.Id, progress.Done, progress.Label));
+        var actions = Assert.IsType<ActionsOutput>(installed.Blocks[^1]);
+        Assert.Equal(["Settings", "Info"], actions.Items.Select(a => a.Label));
+
+        var refused = await h.Stream($"admin console install {Tickets}");
+        var failed = Assert.IsType<ProgressOutput>(Assert.Single(refused.Blocks));
+        Assert.Equal((1, "error", $"Error: already installed: {Tickets}@1.0.0"), (refused.ExitCode, failed.Tone, failed.Label));
+
+        PublishTickets(net, Version("1.0.0", SettingsV1), Version("2.0.0", SettingsV2));
+        var updated = JsonNode.Parse((await h.Plain($"admin console update {Tickets} --json")).Text)!;
+        Assert.Equal(("2.0.0", J("""["refreshSeconds","mode"]""")), (updated["version"]!.GetValue<string>(), updated["configDropped"]!.ToJsonString()));
+        Assert.Equal((0, $"{Tickets} is already at 2.0.0, the newest version."), await h.Plain($"admin console update {Tickets}"));
     }
 }

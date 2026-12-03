@@ -60,14 +60,18 @@ internal static class OutputCommands
                         else blocks.Add(block);
                         break;
                     case "prompt":
+                    {
                         prompts.Add(data);
                         var value = answer?.Invoke(data);
                         object reply = value == null
                             ? new { streamId = data.GetProperty("streamId").GetString(), id = data.GetProperty("id").GetString(), cancelled = true }
                             : new { streamId = data.GetProperty("streamId").GetString(), id = data.GetProperty("id").GetString(), value };
-                        var answered = await client.PostAsJsonAsync("/api/v1/qcli/execute/stream/answer", reply);
+                        using var post = new HttpRequestMessage(HttpMethod.Post, "/api/v1/qcli/execute/stream/answer") { Content = JsonContent.Create(reply) };
+                        if (token != null) post.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                        using var answered = await client.SendAsync(post);
                         answered.EnsureSuccessStatusCode();
                         break;
+                    }
                     case "done":
                         exitCode = data.GetProperty("exitCode").GetInt32();
                         break;
