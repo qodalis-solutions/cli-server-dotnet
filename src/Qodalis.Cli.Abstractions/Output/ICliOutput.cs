@@ -189,7 +189,7 @@ public sealed class CliPromptUnavailableException : Exception
 {
     /// <summary>Creates the exception for a prompt's message and flag.</summary>
     public CliPromptUnavailableException(string promptMessage, string? flag = null)
-        : base($"This command needs an answer: {promptMessage}. Run it in an interactive terminal"
+        : base($"This command needs an answer ({promptMessage}). Run it in an interactive terminal"
                + (string.IsNullOrEmpty(flag) ? string.Empty : $", or pass --{flag}"))
     {
         PromptMessage = promptMessage;

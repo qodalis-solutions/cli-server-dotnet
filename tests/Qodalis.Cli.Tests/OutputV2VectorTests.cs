@@ -215,9 +215,9 @@ public class OutputV2VectorTests
         Assert.Equal("stg", await withDefault.SelectAsync("Where?", [new CliPromptOption("Staging", "stg")], "stg"));
 
         var none = await Assert.ThrowsAsync<CliPromptUnavailableException>(() => withDefault.ConfirmAsync("Delete 14 runs?"));
-        Assert.Equal("This command needs an answer: Delete 14 runs?. Run it in an interactive terminal, or pass --yes", none.Message);
+        Assert.Equal("This command needs an answer (Delete 14 runs?). Run it in an interactive terminal, or pass --yes", none.Message);
         var input = await Assert.ThrowsAsync<CliPromptUnavailableException>(() => withDefault.InputAsync("Name?"));
-        Assert.Equal("This command needs an answer: Name?. Run it in an interactive terminal", input.Message);
+        Assert.Equal("This command needs an answer (Name?). Run it in an interactive terminal", input.Message);
         await Assert.ThrowsAsync<CliPromptUnavailableException>(() => withDefault.PasswordAsync("Password?"));
     }
 

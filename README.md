@@ -281,7 +281,7 @@ public class CliJobsListProcessor : CliCommandProcessor, ICliOutputCommandProces
   answers with `POST /api/v1/qcli/execute/stream/answer` (`{ streamId, id, value }` or `{ streamId, id, cancelled:
   true }`; 204, or 404 for an unknown, finished or someone else's prompt). A confirm is answered `true` by its flag
   (`--yes` by default). Without a client that can answer, a prompt returns its default, or throws
-  `CliPromptUnavailableException`: uncaught, the command ends with exit code 1 and `This command needs an answer: ...`.
+  `CliPromptUnavailableException`: uncaught, the command ends with exit code 1 and `This command needs an answer (...)`.
   A prompt waits `CliServerOptions.PromptTimeoutSeconds` (default 300) and is cancelled when the request ends.
   Prompts live in the server's memory: behind a load balancer, use sticky sessions.
 - **Live updates**: a block written again with the same id (`output.Update(id, block)`, a progress handle) replaces

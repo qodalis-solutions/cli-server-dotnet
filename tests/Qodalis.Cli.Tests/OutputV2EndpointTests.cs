@@ -256,7 +256,7 @@ public class OutputV2EndpointTests
         var ask = await ExecuteAsync(h.Client, Body("ask", version: 2));
         Assert.Equal(1, ask.GetProperty("exitCode").GetInt32());
         var error = Assert.Single(ask.GetProperty("outputs").EnumerateArray());
-        Assert.Equal("This command needs an answer: Delete 14 runs?. Run it in an interactive terminal, or pass --yes", error.GetProperty("value").GetString());
+        Assert.Equal("This command needs an answer (Delete 14 runs?). Run it in an interactive terminal, or pass --yes", error.GetProperty("value").GetString());
         Assert.Equal("error", error.GetProperty("style").GetString());
 
         // A stream that is not interactive ends the same way, with done
