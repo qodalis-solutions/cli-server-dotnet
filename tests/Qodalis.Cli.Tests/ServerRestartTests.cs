@@ -732,7 +732,7 @@ public sealed class ServerRestartTests : IAsyncLifetime
         Assert.Equal(1, previewExit);
         Assert.Contains("1 change(s) take effect after a restart\nChange | Source | Since\nCORS: Mode changed | config | ", preview);
         Assert.Contains("Mode: self (starts itself again)", preview);
-        Assert.EndsWith("This command needs an answer: Restart the server now?. Run it in an interactive terminal, or pass --yes", preview);
+        Assert.EndsWith("This command needs an answer (Restart the server now?). Run it in an interactive terminal, or pass --yes", preview);
         Assert.Empty(runtime.Calls);
 
         Assert.Matches(@"^Running since: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S*\nMode: self \(starts itself again\)\nSupported: yes\n", (await Run("admin restart status", tokens["root"])).Text);

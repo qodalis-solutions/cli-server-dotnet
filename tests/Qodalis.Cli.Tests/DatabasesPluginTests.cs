@@ -173,7 +173,7 @@ public sealed class DatabasesPluginTests : IAsyncLifetime
         Assert.Matches(@"\napplied \| app:1 \| create notes \| \d{4}-", await OutputAsync(await h.PostAsync("execute", null, Exec("migrations", "main"))));
         Assert.Contains("--to is required", await OutputAsync(await h.PostAsync("execute", null, Exec("down", "main"))));
         // Rolling back asks first: a request that cannot answer needs --yes
-        Assert.Equal("This command needs an answer: Roll back main to base?. Run it in an interactive terminal, or pass --yes",
+        Assert.Equal("This command needs an answer (Roll back main to base?). Run it in an interactive terminal, or pass --yes",
             await OutputAsync(await h.PostAsync("execute", null, Exec("down", "main", new() { ["to"] = "base" }))));
         Assert.Contains("Rolled back 1 migration(s)", await OutputAsync(await h.PostAsync("execute", null, Exec("down", "main", new() { ["to"] = "base", ["yes"] = true }))));
         var runs = await h.Host.Services.GetRequiredService<CliDatabases>().Require("main").RunsAsync();
