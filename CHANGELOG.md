@@ -3,9 +3,10 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
-## Unreleased
+## 1.0.0-beta.37
 
 - The marketplace is now called the **plugin store** in every text a person reads (admin command descriptions and output, error and log messages, permission descriptions, READMEs). Paths (`/api/v1/qcli/.../marketplace`), the `marketplace:moderate` permission, settings (`AdminConfig.Marketplace`), `source: "marketplace"` and every identifier keep their names.
+- The admin plugin embeds Qodalis Console 1.0.0-beta.34 (the same wording in the 11 languages).
 
 ## 1.0.0-beta.36
 
