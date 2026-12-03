@@ -7,7 +7,7 @@ RUN npm install --no-save --no-package-lock --ignore-scripts --prefix modules \
       @qodalis/console-module-databases@1.0.0-beta.34 @qodalis/console-module-jobs@1.0.0-beta.34 \
       @qodalis/console-module-audit@1.0.0-beta.34 @qodalis/console-module-filesystem@1.0.0-beta.34 \
       @qodalis/console-module-data-explorer@1.0.0-beta.34 @qodalis/console-module-tokens@1.0.0-beta.34 \
-      @qodalis/console-module-users@1.0.0-beta.34
+      @qodalis/console-module-users@1.0.0-beta.34 @qodalis/console-module-weather@1.0.0-beta.34
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
