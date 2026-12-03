@@ -1,0 +1,14 @@
+namespace Qodalis.Cli.Plugin.Weather;
+
+/// <summary>The weather plugin's options (<c>cli.AddWeather(o =&gt; …)</c>).</summary>
+public sealed class WeatherOptions
+{
+    /// <summary>The place when a command or request names none, read every time (null or blank: London).</summary>
+    public Func<string?>? DefaultLocation { get; set; }
+
+    /// <summary>The client that calls wttr.in (default: one shared client; tests pass one with a fake handler).</summary>
+    public HttpClient? HttpClient { get; set; }
+
+    /// <summary>The clock of the API's cache (default: the system clock).</summary>
+    public TimeProvider? TimeProvider { get; set; }
+}

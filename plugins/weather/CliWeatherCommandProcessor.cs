@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Net.Http.Json;
-using System.Text.Json;
 using Qodalis.Cli.Abstractions;
 using Qodalis.Cli.Abstractions.Helpers;
 
@@ -12,7 +10,7 @@ namespace Qodalis.Cli.Plugin.Weather;
 /// </summary>
 public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCommandProcessor
 {
-    private static readonly HttpClient SharedHttpClient = new();
+    internal static readonly HttpClient SharedHttpClient = new();
 
     /// <inheritdoc />
     public override string Command { get; set; } = "weather";
@@ -92,38 +90,6 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
         return fallback;
     }
 
-    /// <summary>
-    /// The wttr.in answer for <paramref name="location"/> (<c>?format=j1</c>, header <c>User-Agent: qodalis-cli/1.0</c>);
-    /// a non-2xx answer throws <see cref="HttpRequestException"/> <c>HTTP &lt;status&gt;: &lt;reason&gt;</c>.
-    /// </summary>
-    private static async Task<JsonElement> FetchDataAsync(HttpClient http, string location, CancellationToken cancellationToken)
-    {
-        var url = $"https://wttr.in/{Uri.EscapeDataString(location)}?format=j1";
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Add("User-Agent", "qodalis-cli/1.0");
-        using var response = await http.SendAsync(request, cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"HTTP {((int)response.StatusCode).ToString(CultureInfo.InvariantCulture)}: {response.ReasonPhrase}");
-        return await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: cancellationToken);
-    }
-
-    /// <summary>A wttr.in number (sent as a string) as a number; null when it is not a finite one.</summary>
-    private static double? Num(JsonElement value)
-    {
-        if (value.ValueKind == JsonValueKind.Number) return value.GetDouble();
-        if (value.ValueKind != JsonValueKind.String) return null;
-        var text = value.GetString();
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        return double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && double.IsFinite(n) ? n : null;
-    }
-
-    /// <summary><c>Paris, France</c>: the nearest area wttr.in found.</summary>
-    private static string PlaceOf(JsonElement json)
-    {
-        var area = json.GetProperty("nearest_area")[0];
-        return $"{area.GetProperty("areaName")[0].GetProperty("value").GetString()}, {area.GetProperty("country")[0].GetProperty("value").GetString()}";
-    }
-
     /// <summary>A failed fetch or an answer without the fields read (not a cancellation of the request).</summary>
     private static bool IsFetchFailure(Exception ex, CancellationToken cancellationToken) =>
         ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested;
@@ -139,22 +105,20 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
         var progress = output.Progress($"Fetching the weather for {location}");
         try
         {
-            var json = await FetchDataAsync(http, location, cancellationToken);
-            var current = json.GetProperty("current_condition")[0];
-            var place = PlaceOf(json);
+            var weather = WeatherData.Current(await WeatherData.FetchAsync(http, location, cancellationToken), location, DateTimeOffset.UtcNow);
             var entries = new List<KeyValuePair<string, object?>>
             {
-                new("Condition", current.GetProperty("weatherDesc")[0].GetProperty("value").GetString()),
-                new("Temperature (°C)", CliTyped.Number(Num(current.GetProperty("temp_C")))),
-                new("Feels like (°C)", CliTyped.Number(Num(current.GetProperty("FeelsLikeC")))),
-                new("Humidity (%)", CliTyped.Number(Num(current.GetProperty("humidity")))),
-                new("Wind (km/h)", CliTyped.Number(Num(current.GetProperty("windspeedKmph")))),
-                new("Wind direction", current.GetProperty("winddir16Point").GetString()),
-                new("Visibility (km)", CliTyped.Number(Num(current.GetProperty("visibility")))),
-                new("Pressure (hPa)", CliTyped.Number(Num(current.GetProperty("pressure")))),
+                new("Condition", weather.Condition),
+                new("Temperature (°C)", CliTyped.Number(weather.TemperatureC)),
+                new("Feels like (°C)", CliTyped.Number(weather.FeelsLikeC)),
+                new("Humidity (%)", CliTyped.Number(weather.Humidity)),
+                new("Wind (km/h)", CliTyped.Number(weather.WindKmh)),
+                new("Wind direction", weather.WindDirection),
+                new("Visibility (km)", CliTyped.Number(weather.VisibilityKm)),
+                new("Pressure (hPa)", CliTyped.Number(weather.PressureHpa)),
             };
             progress.Done();
-            output.Heading($"Weather for {place}", level: 2);
+            output.Heading($"Weather for {weather.Location}", level: 2);
             output.KeyValue(entries);
             return 0;
         }
@@ -177,22 +141,10 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
         var progress = output.Progress($"Fetching the forecast for {location}");
         try
         {
-            var json = await FetchDataAsync(http, location, cancellationToken);
-            var place = PlaceOf(json);
-            var rows = json.GetProperty("weather").EnumerateArray().Select(day =>
-            {
-                var noon = day.GetProperty("hourly")[4];
-                return new object?[]
-                {
-                    day.GetProperty("date").GetString(),
-                    noon.GetProperty("weatherDesc")[0].GetProperty("value").GetString(),
-                    Num(day.GetProperty("mintempC")),
-                    Num(day.GetProperty("maxtempC")),
-                    Num(noon.GetProperty("chanceofrain")),
-                };
-            }).ToList();
+            var forecast = WeatherData.Forecast(await WeatherData.FetchAsync(http, location, cancellationToken), location);
+            var rows = forecast.Days.Select(day => new object?[] { day.Date, day.Condition, day.MinC, day.MaxC, day.Rain }).ToList();
             progress.Done();
-            output.Heading($"3-day forecast for {place}", level: 2);
+            output.Heading($"3-day forecast for {forecast.Location}", level: 2);
             output.Table(rows,
                 [Col.Text("Date"), Col.Text("Condition"), Col.Number("Min (°C)", "min"), Col.Number("Max (°C)", "max"), Col.Number("Rain (%)", "rain")]);
             return 0;
@@ -205,6 +157,8 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
         }
     }
 
+    private static string N(double? value) => value?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+
     /// <summary>
     /// Fetches current weather conditions from wttr.in for the specified location (the text before output v2).
     /// </summary>
@@ -212,25 +166,14 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
     {
         try
         {
-            var json = await FetchDataAsync(http, location, cancellationToken);
-
-            var current = json.GetProperty("current_condition")[0];
-            var temp = current.GetProperty("temp_C").GetString();
-            var feelsLike = current.GetProperty("FeelsLikeC").GetString();
-            var humidity = current.GetProperty("humidity").GetString();
-            var windSpeed = current.GetProperty("windspeedKmph").GetString();
-            var windDir = current.GetProperty("winddir16Point").GetString();
-            var desc = current.GetProperty("weatherDesc")[0].GetProperty("value").GetString();
-            var visibility = current.GetProperty("visibility").GetString();
-            var pressure = current.GetProperty("pressure").GetString();
-
-            return $"Weather for {PlaceOf(json)}\n" +
-                   $"  Condition:   {desc}\n" +
-                   $"  Temperature: {temp}°C (feels like {feelsLike}°C)\n" +
-                   $"  Humidity:    {humidity}%\n" +
-                   $"  Wind:        {windSpeed} km/h {windDir}\n" +
-                   $"  Visibility:  {visibility} km\n" +
-                   $"  Pressure:    {pressure} hPa";
+            var w = WeatherData.Current(await WeatherData.FetchAsync(http, location, cancellationToken), location, DateTimeOffset.UtcNow);
+            return $"Weather for {w.Location}\n" +
+                   $"  Condition:   {w.Condition}\n" +
+                   $"  Temperature: {N(w.TemperatureC)}°C (feels like {N(w.FeelsLikeC)}°C)\n" +
+                   $"  Humidity:    {N(w.Humidity)}%\n" +
+                   $"  Wind:        {N(w.WindKmh)} km/h {w.WindDirection}\n" +
+                   $"  Visibility:  {N(w.VisibilityKm)} km\n" +
+                   $"  Pressure:    {N(w.PressureHpa)} hPa";
         }
         catch (HttpRequestException ex)
         {
@@ -245,21 +188,10 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
     {
         try
         {
-            var json = await FetchDataAsync(http, location, cancellationToken);
-
-            var lines = new List<string> { $"3-day forecast for {PlaceOf(json)}\n" };
-
-            foreach (var day in json.GetProperty("weather").EnumerateArray())
-            {
-                var date = day.GetProperty("date").GetString();
-                var maxTemp = day.GetProperty("maxtempC").GetString();
-                var minTemp = day.GetProperty("mintempC").GetString();
-                var desc = day.GetProperty("hourly")[4].GetProperty("weatherDesc")[0].GetProperty("value").GetString();
-                var chanceOfRain = day.GetProperty("hourly")[4].GetProperty("chanceofrain").GetString();
-
-                lines.Add($"  {date}: {desc}, {minTemp}°C - {maxTemp}°C, rain {chanceOfRain}%");
-            }
-
+            var forecast = WeatherData.Forecast(await WeatherData.FetchAsync(http, location, cancellationToken), location);
+            var lines = new List<string> { $"3-day forecast for {forecast.Location}\n" };
+            foreach (var day in forecast.Days)
+                lines.Add($"  {day.Date}: {day.Condition}, {N(day.MinC)}°C - {N(day.MaxC)}°C, rain {N(day.Rain)}%");
             return string.Join("\n", lines);
         }
         catch (HttpRequestException ex)

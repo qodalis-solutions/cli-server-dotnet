@@ -33,4 +33,9 @@
     <!-- The package's icon on the Console's plugins page (CliInstalledPlugin.Icon) -->
     <AssemblyMetadata Include="QodalisCliIcon" Value="🌤️" />
   </ItemGroup>
+  <!-- The Console pages this package serves (build/Qcli.ConsoleModules.targets) -->
+  <ItemGroup>
+    <QcliConsoleModule Include="weather" />
+  </ItemGroup>
+  <Import Project="..\..\build\Qcli.ConsoleModules.targets" />
 </Project>

@@ -8,8 +8,8 @@ namespace Qodalis.Cli.Plugin.Weather;
 
 /// <summary>
 /// The weather plugin installed from the Console (or <c>cli.AddPlugin&lt;WeatherPluginEntry&gt;(new { defaultLocation = "Paris" })</c>):
-/// the <c>weather</c> commands, with the default place as a setting (<c>config set weather.settings.defaultLocation Paris</c>),
-/// read on every command.
+/// the <c>weather</c> commands, the weather API (<c>/api/v1/qcli/weather</c>) and the Console's Weather page, with the
+/// default place as a setting (<c>config set weather.settings.defaultLocation Paris</c>), read on every command and request.
 /// </summary>
 public sealed class WeatherPluginEntry : ICliPluginEntry
 {
@@ -29,6 +29,6 @@ public sealed class WeatherPluginEntry : ICliPluginEntry
         {
             Title = "Weather", Description = "The weather commands (wttr.in)", Settings = [.. Settings],
         });
-        context.Builder.AddModule(new WeatherModule(() => settings.GetValue("settings", "defaultLocation")?.ToString()));
+        context.Builder.AddWeather(o => o.DefaultLocation = () => settings.GetValue("settings", "defaultLocation")?.ToString());
     }
 }
