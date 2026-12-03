@@ -120,7 +120,7 @@ public static class CliRoutePolicy
         if (HttpMethodsEquals(method, "OPTIONS")) return new(true, true, null, false);
         if (IsPublicLinkRoute(method, path)) return new(true, true, null, false);
 
-        if (path is "/api/v1/qcli/execute" or "/api/v1/qcli/execute/stream") return new(true, false, CommandsExecute, false);
+        if (path is "/api/v1/qcli/execute" or "/api/v1/qcli/execute/stream" or "/api/v1/qcli/execute/stream/answer") return new(true, false, CommandsExecute, false);
         // MCP: POST needs commands:execute (tools are further filtered per command); GET/DELETE only answer 405.
         if (path == McpPath)
             return HttpMethodsEquals(method, "POST") ? new(true, false, CommandsExecute, false) : new(true, true, null, false);

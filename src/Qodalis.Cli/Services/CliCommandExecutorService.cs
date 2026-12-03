@@ -110,33 +110,43 @@ public class CliCommandExecutorService : ICliCommandExecutorService
             return builder.Build();
         }
 
-        var responseBuilder = new CliResponseBuilder();
+        // Every block goes through one output: the table row limit, and for a v1 client the downgrade and id rules
+        var output = new Abstractions.Output.CliCollectingOutput(command.OutputVersion ?? 1, command, _maxTableRows);
+        var exitCode = 0;
 
         try
         {
-            var structured = await processor.HandleStructuredAsync(command, cancellationToken);
-            if (structured is CliServerResponse structuredResponse)
+            if (processor is ICliOutputCommandProcessor outputProcessor)
             {
+                exitCode = await outputProcessor.HandleOutputAsync(command, output, cancellationToken);
+                _logger.LogInformation("Command completed (output): {Command}", fullCommand);
+            }
+            else if (await processor.HandleStructuredAsync(command, cancellationToken) is CliServerResponse structuredResponse)
+            {
+                foreach (var block in structuredResponse.Outputs ?? []) output.Emit(block);
+                exitCode = structuredResponse.ExitCode;
                 _logger.LogInformation("Command completed (structured): {Command}", fullCommand);
-                return CliOutputLimits.Apply(structuredResponse, _maxTableRows);
             }
-
-            var result = await processor.HandleAsync(command, cancellationToken);
-
-            if (!string.IsNullOrEmpty(result))
+            else
             {
-                responseBuilder.WriteText(result);
+                var result = await processor.HandleAsync(command, cancellationToken);
+                if (!string.IsNullOrEmpty(result)) output.Text(result);
+                _logger.LogInformation("Command completed: {Command}", fullCommand);
             }
-
-            _logger.LogInformation("Command completed: {Command}", fullCommand);
+        }
+        catch (CliPromptUnavailableException ex)
+        {
+            _logger.LogInformation("Command needs an answer: {Command}", fullCommand);
+            output.Error(ex.Message);
+            exitCode = 1;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Command failed: {Command}", fullCommand);
-            responseBuilder.WriteText($"Error executing command: {ex.Message}", "error");
-            responseBuilder.SetExitCode(1);
+            output.Error($"Error executing command: {ex.Message}");
+            exitCode = 1;
         }
 
-        return responseBuilder.Build();
+        return new CliServerResponse { ExitCode = exitCode, Outputs = [.. output.Blocks] };
     }
 }

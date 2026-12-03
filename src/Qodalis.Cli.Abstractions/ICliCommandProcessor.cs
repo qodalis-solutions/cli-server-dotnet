@@ -146,4 +146,19 @@ public class CliProcessCommand
     /// Gets or sets the named arguments parsed from the command input.
     /// </summary>
     public Dictionary<string, object> Args { get; set; } = [];
+
+    /// <summary>
+    /// The highest output version the client renders (server output v2); missing means 1, and the server answers
+    /// with v1 blocks only.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonPropertyName("outputVersion")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? OutputVersion { get; set; }
+
+    /// <summary>
+    /// Whether the client can answer prompts on this request (only on <c>/execute/stream</c>); missing means false.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonPropertyName("interactive")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Interactive { get; set; }
 }

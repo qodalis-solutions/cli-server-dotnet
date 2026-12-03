@@ -56,10 +56,21 @@ public abstract class CliCommandProcessor : ICliCommandProcessor
     /// <inheritdoc />
     public virtual string? Icon { get; set; }
 
-    /// <inheritdoc />
-    public abstract Task<string> HandleAsync
+    /// <summary>
+    /// Handles the command and returns plain text. A processor that implements
+    /// <see cref="ICliOutputCommandProcessor"/> need not override it: the text is then the plain text of the
+    /// output method's blocks, downgraded to v1 (not interactive: prompts take their default or fail).
+    /// </summary>
+    public virtual async Task<string> HandleAsync
         (
         CliProcessCommand command,
         CancellationToken cancellationToken = default
-        );
+        )
+    {
+        if (this is not ICliOutputCommandProcessor outputProcessor)
+            throw new NotImplementedException($"{GetType().Name} implements neither HandleAsync nor HandleOutputAsync.");
+        var output = new Abstractions.Output.CliCollectingOutput(1, command);
+        await outputProcessor.HandleOutputAsync(command, output, cancellationToken);
+        return Abstractions.Output.CliOutputDowngrade.RenderText(output.Blocks);
+    }
 }
