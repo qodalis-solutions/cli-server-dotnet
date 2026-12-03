@@ -173,7 +173,8 @@ public class MathCommandProcessor : CliCommandProcessor
 |---|---|---|---|
 | `Command` | `string` | required | Command name |
 | `Description` | `string` | required | Help text |
-| `HandleAsync` | method | required | Execution logic, returns the output text |
+| `HandleAsync` | method | required (unless the output method is written) | Execution logic, returns the output text |
+| `HandleOutputAsync` | method (`ICliOutputCommandProcessor`) | – | Writes typed blocks, see [Output v2](#output-v2-the-output-method) |
 | `Parameters` | `IEnumerable<ICliCommandParameterDescriptor>?` | `null` | Declared parameters |
 | `Processors` | `IEnumerable<ICliCommandProcessor>?` | `null` | Sub-commands |
 | `AllowUnlistedCommands` | `bool?` | `null` | Accept sub-commands not in `Processors` |
@@ -228,6 +229,68 @@ public async Task<ICliStructuredResponse?> HandleStructuredAsync(CliProcessComma
 ```
 
 Tables from commands that do not page are cut at `CliServerOptions.MaxTableRows` (default 200, `0` = no limit) and the terminal says rows were left out.
+
+### Output v2: the output method
+
+A command that implements `ICliOutputCommandProcessor` writes typed blocks through `ICliOutput` instead of returning
+text: headings, typed tables (statuses with a tone, sizes, durations, dates, booleans, tags), key-values, panels,
+badges, trees, code, diffs, sparkline and bar charts, callouts, links, follow-up actions, live progress and prompts.
+The server sends each block as it is written on `/execute/stream` and collects them on `/execute` and MCP. A client
+that only renders v1 blocks (no `outputVersion: 2` in the request: older web CLIs, MCP) gets them downgraded to
+text, tables, lists and key-values, so the command is written once. The output method wins over the stream,
+structured and text methods; `CliCommandProcessor.HandleAsync` returns the plain text of the blocks, so a processor
+that writes the output method does not need to override it.
+
+```csharp
+using Qodalis.Cli.Abstractions;
+using Qodalis.Cli.Models;
+
+public class CliJobsListProcessor : CliCommandProcessor, ICliOutputCommandProcessor
+{
+    public override string Command { get; set; } = "jobs";
+    public override string Description { get; set; } = "Lists the jobs";
+
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken ct)
+    {
+        var jobs = await store.ListAsync(ct);
+        output.Heading("Jobs", icon: CliIcons.Clock);
+        output.Table(jobs,                                   // objects: cells read by key (Last run -> lastRun)
+            [
+                Col.Text("Name"),
+                Col.Status("State", new() { ["running"] = CliTones.Success, ["failed"] = CliTones.Error }),
+                Col.Duration("Took"),                        // milliseconds or a TimeSpan: "1.5 s", "5m 3s"
+                Col.DateTime("Last run"),                    // a DateTime: ISO 8601, shown "3 min ago"
+            ],
+            new CliTableOptions { RowCommand = j => $"jobs show {((Job)j).Name}" });
+        if (jobs.Any(j => j.State == "failed")) output.Callout("warning", "Some jobs failed", title: "Heads up");
+
+        if (await output.ConfirmAsync("Prune the history?", @default: false))   // --yes answers it
+        {
+            var progress = output.Progress("Pruning", total: jobs.Count);
+            // ... progress.Update(n); ...
+            progress.Done("Pruned");
+        }
+        output.Actions([new CliAction { Label = "Logs", Command = "admin logs" }]);
+        return 0;
+    }
+}
+```
+
+- **Prompts** (`ConfirmAsync`, `SelectAsync`, `MultiSelectAsync`, `InputAsync`, `PasswordAsync`) are asked only on an
+  interactive `/execute/stream` request (`interactive: true`): the server sends `event: prompt` and the client
+  answers with `POST /api/v1/qcli/execute/stream/answer` (`{ streamId, id, value }` or `{ streamId, id, cancelled:
+  true }`; 204, or 404 for an unknown, finished or someone else's prompt). A confirm is answered `true` by its flag
+  (`--yes` by default). Without a client that can answer, a prompt returns its default, or throws
+  `CliPromptUnavailableException`: uncaught, the command ends with exit code 1 and `This command needs an answer: ...`.
+  A prompt waits `CliServerOptions.PromptTimeoutSeconds` (default 300) and is cancelled when the request ends.
+  Prompts live in the server's memory: behind a load balancer, use sticky sessions.
+- **Live updates**: a block written again with the same id (`output.Update(id, block)`, a progress handle) replaces
+  the earlier one; `/execute` keeps the last version of each id.
+- `Col.*`, `CliTyped.*` (typed key-value entries), `Span.Of` / `Icon.Of` (rich text), `CliTones`, `CliIcons` and
+  `CliColumnTypes` are in `Qodalis.Cli.Abstractions` / `Qodalis.Cli.Models`. `CliCollectingOutput` collects the
+  blocks for tests. `CliOutputFormat.FormatCell` and `CliOutputDowngrade.DowngradeOutput` are the shared rules
+  (the same in the Node and Python servers). The demo's `demo output [--prompt]` writes one of every block.
+- `GET /capabilities` reports `outputVersion: 2` and `prompts: true`.
 
 ### Registration
 
@@ -300,6 +363,7 @@ All options are set on the `CliBuilder` passed to `AddCli(cli => ...)`.
 | `AddPermissions(Action<CliPermissionCatalogBuilder>, surface = "host")` | Adds entries to the permission catalog users pick from (see [Permission catalog](#permission-catalog)) |
 | `Services` | The `IServiceCollection`, for plugin registrations |
 | `ServerOptions.MaxTableRows` | Rows an unpaged table may return before it is cut (default 200, `0` = no limit); see [Paging](#paging) |
+| `ServerOptions.PromptTimeoutSeconds` | Seconds a prompt waits for its answer before it is cancelled (default 300); see [Output v2](#output-v2-the-output-method) |
 | `AddConfigProvider<T>()`, `AddConfigProvider(instance)`, `AddConfigProvider(sp => ...)` | Registers a config provider (see [Config providers](#config-providers)) |
 | `SetConfigStore(store)`, `ConfigureConfig(o => ...)` | Where writable settings are kept; the `config` command and what the `host` provider lists |
 | `WithoutCliRoutes()` | Leaves out every CLI route and socket (`/api/qcli/*`, `/api/v1/qcli/*`, `/api/v2/qcli/*`, `/api/cli/*`, `/ws/*`): no controllers of core or plugins (also those MVC discovers on its own: a Web SDK host lists every referenced `Qodalis.Cli*` assembly as an application part, and `AddCli` removes their controllers; the host's own controllers stay), `UseCli()` throws. For a service that only uses the guards and services, e.g. with the users plugin's `UseGuardOnly()`; the permission catalog, events and services stay |
@@ -933,7 +997,8 @@ Details: [plugins/users/README.md](plugins/users/README.md#external-auth-adapter
 | GET | `/api/v1/qcli/commands` | Registered commands |
 | GET | `/api/v1/qcli/commands/stats` | Executions per root command since start (count, failures, mean duration, last times) |
 | POST | `/api/v1/qcli/execute` | Execute a command |
-| POST | `/api/v1/qcli/execute/stream` | Execute with streamed output (SSE) |
+| POST | `/api/v1/qcli/execute/stream` | Execute with streamed output (SSE: `output`, `prompt`, `done`, `error`) |
+| POST | `/api/v1/qcli/execute/stream/answer` | Answer a prompt of an interactive stream (see [Output v2](#output-v2-the-output-method)) |
 | GET | `/api/qcli/fs/ls`, `cat`, `stat`, `download` | File system, with `AddFileSystem()` |
 | POST | `/api/qcli/fs/upload`, `mkdir` | File system |
 | DELETE | `/api/qcli/fs/rm` | File system |
