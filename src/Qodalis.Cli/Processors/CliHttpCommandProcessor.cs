@@ -8,7 +8,7 @@ namespace Qodalis.Cli.Processors;
 /// <c>cli.AddProcessor&lt;CliHttpCommandProcessor&gt;()</c>; running it needs <see cref="Permission"/>
 /// (<c>http:request</c>) on a protected server.
 /// </summary>
-public class CliHttpCommandProcessor : CliCommandProcessor
+public class CliHttpCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <summary>The permission the command needs: <c>http:request</c> (core catalog, group Commands).</summary>
     public const string Permission = "http:request";
@@ -42,6 +42,16 @@ public class CliHttpCommandProcessor : CliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
     {
         return Task.FromResult("Usage: http get|post <url> [--body <json>] [--headers]");
+    }
+
+    /// <summary>
+    /// <c>http</c> alone, output v2: the usage as an error (exit 1). <c>get</c> and <c>post</c> keep their stream and
+    /// text methods (an output method would stop them streaming).
+    /// </summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+    {
+        output.Error("Error: usage: http get|post <url> [--body <json>] [--headers]");
+        return Task.FromResult(1);
     }
 }
 

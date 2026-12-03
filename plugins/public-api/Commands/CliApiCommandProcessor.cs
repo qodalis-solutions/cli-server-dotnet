@@ -15,7 +15,7 @@ namespace Qodalis.Cli.Plugin.PublicApi;
 /// of an account (<see cref="IPublicApiUsage"/>). Your own with commands:execute; another account's with
 /// <c>tokens:read</c>, like <c>GET /tokens?all=true</c>.
 /// </summary>
-public sealed class CliApiCommandProcessor : CliCommandProcessor
+public sealed class CliApiCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <summary>The users plugin's permission to see every user's tokens: needed for another account's usage.</summary>
     public const string TokensReadPermission = UsersPermissions.TokensRead;
@@ -45,8 +45,8 @@ public sealed class CliApiCommandProcessor : CliCommandProcessor
         if ((quota.RequestsPerDay ?? 1) <= 0 || (quota.RequestsPerMinute ?? 1) <= 0) return "no API access";
         var parts = new[]
         {
-            quota.RequestsPerDay is { } day ? $"{day} per day" : null,
-            quota.RequestsPerMinute is { } minute ? $"{minute} per minute" : null,
+            quota.RequestsPerDay is { } day ? $"{Count(day)} per day" : null,
+            quota.RequestsPerMinute is { } minute ? $"{Count(minute)} per minute" : null,
         }.OfType<string>().ToList();
         return parts.Count > 0 ? string.Join(", ", parts) : "unlimited";
     }
@@ -81,9 +81,44 @@ public sealed class CliApiCommandProcessor : CliCommandProcessor
         return string.Join('\n', lines);
     }
 
+    /// <summary>
+    /// The account's usage as output v2: a key-value User, Requests today (number), Quota; then (no tokens: an info
+    /// <c>&lt;name&gt; has no API tokens.</c>) a table Day (text, <c>YYYY-MM-DD</c>), one number column per token
+    /// (title: the token's name, key <c>token1</c>, <c>token2</c>, ...), Total (number), one row per day, oldest
+    /// first, and a last row <c>Total</c>.
+    /// </summary>
+    public static void WriteAccountUsage(ICliOutput output, string name, PublicApiAccountUsage usage, int days)
+    {
+        output.KeyValue(new List<KeyValuePair<string, object?>>
+        {
+            new("User", name),
+            new("Requests today", CliTyped.Number(usage.Today)),
+            new("Quota", FormatQuota(usage.Quota)),
+        });
+        if (usage.Tokens.Count == 0)
+        {
+            output.Info($"{name} has no API tokens.");
+            return;
+        }
+        var dates = usage.Tokens[0].Usage.Days.TakeLast(days).Select(d => d.Date).ToList();
+        var rows = dates.Select(date =>
+        {
+            var counts = usage.Tokens.Select(t => (long)(t.Usage.Days.FirstOrDefault(d => d.Date == date)?.Requests ?? 0)).ToList();
+            return new object?[] { date }.Concat(counts.Cast<object?>()).Append(counts.Sum()).ToArray();
+        }).ToList();
+        var totals = usage.Tokens.Select(t => (long)t.Usage.Days.TakeLast(days).Sum(d => d.Requests)).ToList();
+        rows.Add(new object?[] { "Total" }.Concat(totals.Cast<object?>()).Append(totals.Sum()).ToArray());
+        output.Table(rows,
+            [Col.Text("Day"), .. usage.Tokens.Select((t, i) => Col.Number(t.Name, $"token{(i + 1).ToString(CultureInfo.InvariantCulture)}")), Col.Number("Total", "total")]);
+    }
+
+    /// <summary><c>api</c> alone: the usage.</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+        _usage.HandleOutputAsync(command, output, cancellationToken);
+
     private static string Count(long n) => n.ToString(CultureInfo.InvariantCulture);
 
-    private sealed class UsageProcessor(IServiceProvider services) : CliCommandProcessor
+    private sealed class UsageProcessor(IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
         {
@@ -115,57 +150,81 @@ public sealed class CliApiCommandProcessor : CliCommandProcessor
             new("api usage --user alice --days 30", "alice's requests of the last 30 days"),
         ];
 
-        public override async Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        /// <summary>What a valid request resolves to: the account, the days and its usage.</summary>
+        private sealed record Resolved(string UserId, string UserName, int Days, PublicApiAccountUsage Account);
+
+        /// <summary>Checks the flags and loads the usage; the error text (starting with <c>Error: </c>) otherwise.</summary>
+        private async Task<(string? Error, Resolved? Value)> ResolveAsync(CliProcessCommand command, CancellationToken cancellationToken)
         {
             var days = 7;
             if (command.Args.TryGetValue("days", out var rawDays) && rawDays != null
                 && !(int.TryParse(rawDays.ToString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out days) && days >= 1 && days <= UsageDays))
-                return $"Error: --days must be a whole number from 1 to {UsageDays}";
+                return ($"Error: --days must be a whole number from 1 to {UsageDays}", null);
             var caller = services.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal();
             string userId, userName;
             if (!command.Args.TryGetValue("user", out var rawUser) || rawUser == null)
             {
-                if (caller == null) return "Error: no signed-in user: name the account with --user <name|id>";
+                if (caller == null) return ("Error: no signed-in user: name the account with --user <name|id>", null);
                 (userId, userName) = (caller.UserId, caller.UserName);
             }
             else
             {
                 var key = rawUser.ToString()?.Trim();
-                if (string.IsNullOrEmpty(key) || key is "True" or "true") return "Error: --user needs a name or id";
+                if (string.IsNullOrEmpty(key) || key is "True" or "true") return ("Error: --user needs a name or id", null);
                 await using var scope = services.CreateAsyncScope();
                 var user = await scope.ServiceProvider.GetRequiredService<IUserStore>().GetUserAsync(key);
-                if (user == null) return $"Error: user not found: {key}";
+                if (user == null) return ($"Error: user not found: {key}", null);
                 if (caller != null && user.Id != caller.UserId && !caller.Can(TokensReadPermission))
-                    return $"Error: another account's usage needs {TokensReadPermission}";
+                    return ($"Error: another account's usage needs {TokensReadPermission}", null);
                 (userId, userName) = (user.Id, user.Name);
             }
 
-            PublicApiAccountUsage account;
             try
             {
-                account = await services.GetRequiredService<IPublicApiUsage>().GetAccountUsageAsync(userId, cancellationToken);
+                var account = await services.GetRequiredService<IPublicApiUsage>().GetAccountUsageAsync(userId, cancellationToken);
+                return (null, new Resolved(userId, userName, days, account));
             }
             catch (UsersApiException ex)
             {
-                return $"Error: {ex.Message}";
+                return ($"Error: {ex.Message}", null);
             }
-            if (command.Args.TryGetValue("json", out var json) && json?.ToString() is "True" or "true" or "")
+        }
+
+        /// <summary>The <c>--json</c> text: the same object as before output v2, byte for byte.</summary>
+        private static string ToJson(Resolved r) => JsonSerializer.Serialize(new
+        {
+            user = new { id = r.UserId, name = r.UserName },
+            days = r.Days,
+            today = r.Account.Today,
+            quota = r.Account.Quota,
+            tokens = r.Account.Tokens.Select(t => new
             {
-                return JsonSerializer.Serialize(new
-                {
-                    user = new { id = userId, name = userName },
-                    days,
-                    today = account.Today,
-                    quota = account.Quota,
-                    tokens = account.Tokens.Select(t => new
-                    {
-                        tokenId = t.TokenId,
-                        name = t.Name,
-                        usage = new { today = t.Usage.Today, last30Days = t.Usage.Last30Days, days = t.Usage.Days.TakeLast(days) },
-                    }),
-                }, Json);
+                tokenId = t.TokenId,
+                name = t.Name,
+                usage = new { today = t.Usage.Today, last30Days = t.Usage.Last30Days, days = t.Usage.Days.TakeLast(r.Days) },
+            }),
+        }, Json);
+
+        public override async Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        {
+            var (error, r) = await ResolveAsync(command, cancellationToken);
+            if (error != null) return error;
+            if (command.Args.TryGetValue("json", out var json) && json?.ToString() is "True" or "true" or "") return ToJson(r!);
+            return FormatAccountUsage(r!.UserName, r.Account, r.Days);
+        }
+
+        /// <summary>Output v2: see <see cref="WriteAccountUsage"/>; <c>--json</c> the usage as before.</summary>
+        public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+        {
+            var (error, r) = await ResolveAsync(command, cancellationToken);
+            if (error != null)
+            {
+                output.Error(error);
+                return 1;
             }
-            return FormatAccountUsage(userName, account, days);
+            if (command.Args.TryGetValue("json", out var json) && json?.ToString() is "True" or "true" or "") output.Text(ToJson(r!));
+            else WriteAccountUsage(output, r!.UserName, r.Account, r.Days);
+            return 0;
         }
     }
 }

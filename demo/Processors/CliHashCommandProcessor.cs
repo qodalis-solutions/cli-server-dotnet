@@ -5,7 +5,7 @@ using Qodalis.Cli.Abstractions.Helpers;
 
 namespace Qodalis.Cli.Demo.Processors;
 
-public class CliHashCommandProcessor : CliCommandProcessor
+public class CliHashCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     private static readonly string[] SupportedAlgorithms = ["md5", "sha1", "sha256", "sha512"];
 
@@ -36,16 +36,12 @@ public class CliHashCommandProcessor : CliCommandProcessor
         },
     ];
 
-    public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+    private static string Algorithm(CliProcessCommand command) =>
+        command.Args.TryGetValue("algorithm", out var a) ? a.ToString()!.ToLowerInvariant() : "sha256";
+
+    /// <summary><c>&lt;algorithm&gt;: &lt;hex digest of the UTF-8 text&gt;</c>.</summary>
+    private static string Digest(string algo, string text)
     {
-        var text = CliValueHelpers.GetPositionalText(command);
-        if (string.IsNullOrWhiteSpace(text))
-            return Task.FromResult("Usage: hash <text> [--algorithm sha256]");
-
-        var algo = command.Args.TryGetValue("algorithm", out var a) ? a.ToString()!.ToLower() : "sha256";
-        if (!SupportedAlgorithms.Contains(algo))
-            return Task.FromResult($"Unsupported algorithm: {algo}. Supported: {string.Join(", ", SupportedAlgorithms)}");
-
         var bytes = Encoding.UTF8.GetBytes(text);
         byte[] hash = algo switch
         {
@@ -55,8 +51,40 @@ public class CliHashCommandProcessor : CliCommandProcessor
             "sha512" => SHA512.HashData(bytes),
             _ => throw new InvalidOperationException($"Unsupported algorithm: {algo}"),
         };
+        return $"{algo}: {Convert.ToHexString(hash).ToLowerInvariant()}";
+    }
 
-        var hex = Convert.ToHexString(hash).ToLower();
-        return Task.FromResult($"{algo}: {hex}");
+    public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+    {
+        var text = CliValueHelpers.GetPositionalText(command);
+        if (string.IsNullOrWhiteSpace(text))
+            return Task.FromResult("Usage: hash <text> [--algorithm sha256]");
+
+        var algo = Algorithm(command);
+        if (!SupportedAlgorithms.Contains(algo))
+            return Task.FromResult($"Unsupported algorithm: {algo}. Supported: {string.Join(", ", SupportedAlgorithms)}");
+
+        return Task.FromResult(Digest(algo, text));
+    }
+
+    /// <summary>Output v2: one text <c>&lt;algorithm&gt;: &lt;digest&gt;</c>; the usage and an unknown algorithm are errors (exit 1).</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+    {
+        var text = CliValueHelpers.GetPositionalText(command);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            output.Error("Error: usage: hash <text> [--algorithm sha256]");
+            return Task.FromResult(1);
+        }
+
+        var algo = Algorithm(command);
+        if (!SupportedAlgorithms.Contains(algo))
+        {
+            output.Error($"Error: unsupported algorithm: {algo}. Supported: {string.Join(", ", SupportedAlgorithms)}");
+            return Task.FromResult(1);
+        }
+
+        output.Text(Digest(algo, text));
+        return Task.FromResult(0);
     }
 }

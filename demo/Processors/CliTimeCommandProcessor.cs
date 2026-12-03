@@ -1,8 +1,9 @@
+using System.Globalization;
 using Qodalis.Cli.Abstractions;
 
 namespace Qodalis.Cli.Demo.Processors;
 
-public class CliTimeCommandProcessor : CliCommandProcessor
+public class CliTimeCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     public override string Command { get; set; } = "time";
     public override string Description { get; set; } = "Shows the current server date and time";
@@ -27,7 +28,8 @@ public class CliTimeCommandProcessor : CliCommandProcessor
         }
     ];
 
-    public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+    /// <summary><c>UTC: ...</c> with <c>--utc</c>, else <c>Local: ...</c>, in the <c>--format</c> (invariant culture).</summary>
+    private static string Now(CliProcessCommand command)
     {
         var useUtc = command.Args.ContainsKey("utc");
         var format = command.Args.TryGetValue("format", out var fmt) ? fmt.ToString() : "yyyy-MM-dd HH:mm:ss";
@@ -35,6 +37,16 @@ public class CliTimeCommandProcessor : CliCommandProcessor
         var now = useUtc ? DateTime.UtcNow : DateTime.Now;
         var label = useUtc ? "UTC" : "Local";
 
-        return Task.FromResult($"{label}: {now.ToString(format)}");
+        return $"{label}: {now.ToString(format, CultureInfo.InvariantCulture)}";
+    }
+
+    public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Now(command));
+
+    /// <summary>Output v2: one text, the same as before.</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+    {
+        output.Text(Now(command));
+        return Task.FromResult(0);
     }
 }
