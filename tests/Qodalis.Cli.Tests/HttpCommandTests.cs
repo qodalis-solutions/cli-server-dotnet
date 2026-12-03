@@ -41,6 +41,21 @@ public class HttpCommandTests
 
         var allowed = await ConfigCommands.RunAsync(h.Client, registry, "http", requester);
         Assert.Equal(200, allowed.Status);
-        Assert.Contains("Usage: http get|post", allowed.Text);
+        Assert.Equal("Error: usage: http get|post <url> [--body <json>] [--headers]", allowed.Text);
+    }
+
+    [Fact]
+    public async Task HttpAlone_TheUsageAsAnError_Exit1()
+    {
+        await using var h = await ConfigTestHost.StartAsync(cli => cli.AddProcessor<CliHttpCommandProcessor>());
+        var registry = h.Service<ICliCommandRegistry>();
+        Assert.Equal((1, "Error: usage: http get|post <url> [--body <json>] [--headers]"), await ConfigCommands.PlainAsync(h.Client, registry, "http"));
+        var result = await OutputCommands.StreamAsync(h.Client, registry, "http");
+        Assert.Equal(1, result.ExitCode);
+        var text = Assert.IsType<Qodalis.Cli.Models.TextOutput>(Assert.Single(result.Blocks));
+        Assert.Equal("error", text.Style);
+        // get and post keep streaming (no output method): without a URL, their usage as a plain text
+        Assert.IsNotAssignableFrom<Qodalis.Cli.Abstractions.ICliOutputCommandProcessor>(new CliHttpGetProcessor());
+        Assert.IsNotAssignableFrom<Qodalis.Cli.Abstractions.ICliOutputCommandProcessor>(new CliHttpPostProcessor());
     }
 }

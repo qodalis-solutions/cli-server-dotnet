@@ -3,7 +3,7 @@ using Qodalis.Cli.Abstractions.Helpers;
 
 namespace Qodalis.Cli.Demo.Processors;
 
-public class CliBase64CommandProcessor : CliCommandProcessor
+public class CliBase64CommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     public override string Command { get; set; } = "base64";
     public override string Description { get; set; } = "Encodes or decodes Base64 text";
@@ -30,9 +30,16 @@ public class CliBase64CommandProcessor : CliCommandProcessor
     {
         return Task.FromResult("Usage: base64 encode|decode <text>");
     }
+
+    /// <summary><c>base64</c> alone: the usage as an error (exit 1).</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+    {
+        output.Error("Error: usage: base64 encode|decode <text>");
+        return Task.FromResult(1);
+    }
 }
 
-public class CliBase64EncodeProcessor : CliCommandProcessor
+public class CliBase64EncodeProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     public override string Command { get; set; } = "encode";
     public override string Description { get; set; } = "Encodes text to Base64";
@@ -53,9 +60,22 @@ public class CliBase64EncodeProcessor : CliCommandProcessor
 
         return Task.FromResult(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(text)));
     }
+
+    /// <summary>Output v2: one text, the Base64 of the UTF-8 text; without text the usage as an error (exit 1).</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+    {
+        var text = CliValueHelpers.GetPositionalText(command);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            output.Error("Error: usage: base64 encode <text>");
+            return Task.FromResult(1);
+        }
+        output.Text(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(text)));
+        return Task.FromResult(0);
+    }
 }
 
-public class CliBase64DecodeProcessor : CliCommandProcessor
+public class CliBase64DecodeProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     public override string Command { get; set; } = "decode";
     public override string Description { get; set; } = "Decodes Base64 to text";
@@ -82,5 +102,31 @@ public class CliBase64DecodeProcessor : CliCommandProcessor
         {
             return Task.FromResult("Error: Invalid Base64 input");
         }
+    }
+
+    /// <summary>
+    /// Output v2: one text, the decoded bytes as UTF-8; without text the usage, and input that is not Base64
+    /// <c>Error: Invalid Base64 input</c>, as errors (exit 1).
+    /// </summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+    {
+        var text = CliValueHelpers.GetPositionalText(command);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            output.Error("Error: usage: base64 decode <base64string>");
+            return Task.FromResult(1);
+        }
+        string decoded;
+        try
+        {
+            decoded = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(text));
+        }
+        catch (FormatException)
+        {
+            output.Error("Error: Invalid Base64 input");
+            return Task.FromResult(1);
+        }
+        output.Text(decoded);
+        return Task.FromResult(0);
     }
 }

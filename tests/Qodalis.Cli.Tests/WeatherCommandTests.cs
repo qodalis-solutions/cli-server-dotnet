@@ -1,0 +1,143 @@
+using System.Net;
+using System.Text;
+using Qodalis.Cli.Models;
+using Qodalis.Cli.Plugin.Weather;
+using Qodalis.Cli.Services;
+using Qodalis.Cli.Tests.Config;
+using Qodalis.Cli.Tests.Helpers;
+
+namespace Qodalis.Cli.Tests;
+
+/// <summary>
+/// The weather plugin's commands on output v2 (wttr.in answered by a fake handler): <c>weather</c> /
+/// <c>weather current</c> (progress, heading, typed key-value), <c>weather forecast</c> / <c>fc</c> (progress, heading,
+/// table), the v1 plain text, and failed fetches (the progress fails, an error, exit 1).
+/// </summary>
+public sealed class WeatherCommandTests
+{
+    private const string Answer = """
+        {
+          "current_condition": [{ "temp_C": "12", "FeelsLikeC": "10", "humidity": "81", "windspeedKmph": "15", "winddir16Point": "WSW",
+                                  "weatherDesc": [{ "value": "Partly cloudy" }], "visibility": "10", "pressure": "1015" }],
+          "nearest_area": [{ "areaName": [{ "value": "Paris" }], "country": [{ "value": "France" }] }],
+          "weather": [
+            { "date": "2026-12-03", "maxtempC": "9", "mintempC": "4", "hourly": [{}, {}, {}, {}, { "weatherDesc": [{ "value": "Sunny" }], "chanceofrain": "0" }] },
+            { "date": "2026-12-04", "maxtempC": "7.5", "mintempC": "-1", "hourly": [{}, {}, {}, {}, { "weatherDesc": [{ "value": "Light rain" }], "chanceofrain": "85" }] },
+            { "date": "2026-12-05", "maxtempC": "n/a", "mintempC": "2", "hourly": [{}, {}, {}, {}, { "weatherDesc": [{ "value": "Cloudy" }], "chanceofrain": "20" }] }
+          ]
+        }
+        """;
+
+    /// <summary>Answers every request with <paramref name="status"/> and <paramref name="body"/>, recording the requests.</summary>
+    private sealed class FakeHandler(HttpStatusCode status, string body) : HttpMessageHandler
+    {
+        public List<HttpRequestMessage> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+        }
+    }
+
+    private static async Task<(ConfigTestHost Host, FakeHandler Handler)> StartAsync(HttpStatusCode status = HttpStatusCode.OK, string body = Answer,
+        Func<string?>? defaultLocation = null)
+    {
+        var handler = new FakeHandler(status, body);
+        var host = await ConfigTestHost.StartAsync(cli => cli.AddModule(new WeatherModule(defaultLocation, new HttpClient(handler))));
+        return (host, handler);
+    }
+
+    private static Task<OutputCommands.Result> Stream(ConfigTestHost h, string line) =>
+        OutputCommands.StreamAsync(h.Client, h.Service<ICliCommandRegistry>(), line);
+
+    private static Task<(int ExitCode, string Text)> Plain(ConfigTestHost h, string line) =>
+        ConfigCommands.PlainAsync(h.Client, h.Service<ICliCommandRegistry>(), line);
+
+    private const string CurrentText =
+        "Fetching the weather for Paris\nWeather for Paris, France\nCondition: Partly cloudy\nTemperature (°C): 12\nFeels like (°C): 10\n" +
+        "Humidity (%): 81\nWind (km/h): 15\nWind direction: WSW\nVisibility (km): 10\nPressure (hPa): 1015";
+
+    [Fact]
+    public async Task Current_V1PlainText_AndTheWeatherAloneIsCurrent()
+    {
+        var (h, handler) = await StartAsync();
+        await using var _ = h;
+        Assert.Equal((0, CurrentText), await Plain(h, "weather current Paris"));
+        Assert.Equal((0, CurrentText), await Plain(h, "weather Paris"));
+        Assert.Equal((0, CurrentText), await Plain(h, "weather --location Paris"));
+        var request = handler.Requests[0];
+        Assert.Equal("https://wttr.in/Paris?format=j1", request.RequestUri!.ToString());
+        Assert.Equal("qodalis-cli/1.0", string.Join(' ', request.Headers.GetValues("User-Agent")));
+    }
+
+    [Fact]
+    public async Task Current_V2_ProgressThenHeadingAndTypedKeyValue()
+    {
+        var (h, _) = await StartAsync(defaultLocation: () => "New York");
+        await using var __ = h;
+        var result = await Stream(h, "weather");
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(["ProgressOutput", "HeadingOutput", "KeyValueOutput"], result.Blocks.Select(b => b.GetType().Name));
+        var progress = Assert.IsType<ProgressOutput>(result.Blocks[0]);
+        Assert.Equal(("progress-1", "Fetching the weather for New York", true, (string?)null), (progress.Id, progress.Label, progress.Done, progress.Tone));
+        var heading = Assert.IsType<HeadingOutput>(result.Blocks[1]);
+        Assert.Equal(("Weather for Paris, France", 2), (heading.Text, heading.Level));
+        var entries = Assert.IsType<KeyValueOutput>(result.Blocks[2]).Entries!;
+        Assert.Equal(["Condition", "Temperature (°C)", "Feels like (°C)", "Humidity (%)", "Wind (km/h)", "Wind direction", "Visibility (km)", "Pressure (hPa)"],
+            entries.Select(e => e.Key));
+        Assert.Equal([null, "number", "number", "number", "number", null, "number", "number"], entries.Select(e => e.Type));
+        Assert.Equal("12", entries[1].Value!.ToString());
+    }
+
+    [Fact]
+    public async Task Forecast_V2AndV1_ATablePerDay_NonNumbersAreNull()
+    {
+        var (h, _) = await StartAsync();
+        await using var __ = h;
+        var result = await Stream(h, "weather forecast Paris");
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(["ProgressOutput", "HeadingOutput", "TableOutput"], result.Blocks.Select(b => b.GetType().Name));
+        Assert.Equal("Fetching the forecast for Paris", Assert.IsType<ProgressOutput>(result.Blocks[0]).Label);
+        Assert.Equal("3-day forecast for Paris, France", Assert.IsType<HeadingOutput>(result.Blocks[1]).Text);
+        var table = Assert.IsType<TableOutput>(result.Blocks[2]);
+        Assert.Equal(["date text Date", "condition text Condition", "min number Min (°C)", "max number Max (°C)", "rain number Rain (%)"],
+            table.Columns!.Select(c => $"{c.Key} {c.Type} {c.Title}"));
+        Assert.Null(table.RowCommands);
+        Assert.Equal(string.Join('\n',
+            "Fetching the forecast for Paris",
+            "3-day forecast for Paris, France",
+            "Date | Condition | Min (°C) | Max (°C) | Rain (%)",
+            "2026-12-03 | Sunny | 4 | 9 | 0",
+            "2026-12-04 | Light rain | -1 | 7.5 | 85",
+            "2026-12-05 | Cloudy | 2 |  | 20"), result.Text);
+        Assert.Equal((0, result.Text), await Plain(h, "weather fc Paris"));
+    }
+
+    [Fact]
+    public async Task AFailedFetch_TheProgressFails_ThenAnError_Exit1()
+    {
+        var (h, _) = await StartAsync(HttpStatusCode.ServiceUnavailable, "down");
+        await using var __ = h;
+        var result = await Stream(h, "weather Paris");
+        Assert.Equal(1, result.ExitCode);
+        var progress = Assert.IsType<ProgressOutput>(result.Blocks[0]);
+        Assert.Equal((true, "error"), (progress.Done, progress.Tone));
+        var error = Assert.IsType<TextOutput>(result.Blocks[1]);
+        Assert.Equal(("error", "Error: failed to fetch weather data: HTTP 503: Service Unavailable"), (error.Style, error.Value));
+        var forecast = await Stream(h, "weather forecast Paris");
+        Assert.Equal(1, forecast.ExitCode);
+        Assert.Equal("Error: failed to fetch forecast data: HTTP 503: Service Unavailable", Assert.IsType<TextOutput>(forecast.Blocks[^1]).Value);
+        Assert.Equal(1, (await Plain(h, "weather Paris")).ExitCode);
+    }
+
+    [Fact]
+    public async Task AnAnswerWithoutTheFields_IsAFailedFetch()
+    {
+        var (h, _) = await StartAsync(body: "{}");
+        await using var __ = h;
+        var result = await Stream(h, "weather current Paris");
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith("Error: failed to fetch weather data: ", Assert.IsType<TextOutput>(result.Blocks[^1]).Value);
+    }
+}

@@ -10,7 +10,7 @@ namespace Qodalis.Cli.Plugin.Docs;
 /// <c>docs</c> (= <c>docs list</c>), <c>docs list [--group &lt;g&gt;] [--json]</c>, <c>docs read &lt;slug&gt; [--json]</c>
 /// (aliases <c>show</c>, <c>cat</c>): public like the pages, no permission beyond <c>commands:execute</c>.
 /// </summary>
-public sealed class CliDocsCommandProcessor : CliCommandProcessor
+public sealed class CliDocsCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -39,10 +39,21 @@ public sealed class CliDocsCommandProcessor : CliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) =>
         _list.HandleAsync(command, cancellationToken);
 
+    /// <summary><c>docs</c> alone: the list.</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+        _list.HandleOutputAsync(command, output, cancellationToken);
+
     private static bool Flag(CliProcessCommand command, string name) =>
         command.Args.TryGetValue(name, out var value) && value?.ToString() is "True" or "true" or "";
 
-    private sealed class ListProcessor(Func<DocsPages> pages) : CliCommandProcessor
+    /// <summary>An error as one error text (exit code 1).</summary>
+    private static Task<int> Fail(ICliOutput output, string text)
+    {
+        output.Error(text);
+        return Task.FromResult(1);
+    }
+
+    private sealed class ListProcessor(Func<DocsPages> pages) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         public override string Command { get; set; } = "list";
         public override IEnumerable<string>? Aliases { get; set; } = ["ls"];
@@ -61,17 +72,49 @@ public sealed class CliDocsCommandProcessor : CliCommandProcessor
             new("docs list --group Guides --json", "The pages of one group as JSON"),
         ];
 
-        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        /// <summary>The pages after the <c>--group</c> filter (compared ignoring case), or the error.</summary>
+        private (string? Error, string? Group, List<DocsPageSummary> Pages) Load(CliProcessCommand command)
         {
             string? group = null;
             if (command.Args.TryGetValue("group", out var raw))
             {
                 group = raw?.ToString();
-                if (group is null or "True" or "true" || group.Trim().Length == 0) return Task.FromResult("Error: --group needs a group name");
+                if (group is null or "True" or "true" || group.Trim().Length == 0) return ("Error: --group needs a group name", null, []);
             }
             var docs = pages();
             var list = docs.List(docs.Variables(string.Empty));
             if (group != null) list = list.Where(p => string.Equals(p.Group, group, StringComparison.OrdinalIgnoreCase)).ToList();
+            return (null, group, list);
+        }
+
+        /// <summary>
+        /// Output v2: a table Group, Slug (code), Title; the groups in the order each first appears in the page order,
+        /// all of a group's rows together; each row opens <c>docs read &lt;slug&gt;</c>. <c>--json</c>: the list as before.
+        /// </summary>
+        public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+        {
+            var (error, group, list) = Load(command);
+            if (error != null) return Fail(output, error);
+            if (Flag(command, "json"))
+            {
+                output.Text(JsonSerializer.Serialize(list, Json));
+                return Task.FromResult(0);
+            }
+            if (list.Count == 0)
+            {
+                output.Info(group != null ? $"No documentation pages in the group {group}." : "No documentation pages.");
+                return Task.FromResult(0);
+            }
+            output.Table(list.GroupBy(p => p.Group).SelectMany(g => g).Select(p => new object?[] { p.Group, p.Slug, p.Title }),
+                [Col.Text("Group"), Col.Code("Slug"), Col.Text("Title")],
+                new CliTableOptions { RowCommand = row => $"docs read {((object?[])row)[1]}" });
+            return Task.FromResult(0);
+        }
+
+        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        {
+            var (error, group, list) = Load(command);
+            if (error != null) return Task.FromResult(error);
             if (Flag(command, "json")) return Task.FromResult(JsonSerializer.Serialize(list, Json));
             if (list.Count == 0)
                 return Task.FromResult(group != null ? $"No documentation pages in the group {group}." : "No documentation pages.");
@@ -88,7 +131,7 @@ public sealed class CliDocsCommandProcessor : CliCommandProcessor
         }
     }
 
-    private sealed class ReadProcessor(Func<DocsPages> pages) : CliCommandProcessor
+    private sealed class ReadProcessor(Func<DocsPages> pages) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         public override string Command { get; set; } = "read";
         public override IEnumerable<string>? Aliases { get; set; } = ["show", "cat"];
@@ -97,19 +140,39 @@ public sealed class CliDocsCommandProcessor : CliCommandProcessor
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
         public override IEnumerable<CliCommandExample>? Examples { get; set; } = [new("docs read getting-started", "The page getting-started")];
 
-        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        /// <summary>The page asked for (variables replaced), or the error.</summary>
+        private (string? Error, DocsPageView? View) Load(CliProcessCommand command)
         {
             var words = CliValueHelpers.GetPositionals(command);
-            if (words.Count == 0) return Task.FromResult("Error: name the page: docs read <slug> (docs list shows them)");
-            if (words.Count > 1) return Task.FromResult("Error: one page at a time: docs read <slug>");
+            if (words.Count == 0) return ("Error: name the page: docs read <slug> (docs list shows them)", null);
+            if (words.Count > 1) return ("Error: one page at a time: docs read <slug>", null);
             var docs = pages();
-            if (docs.Find(words[0]) is not { } page)
-                return Task.FromResult($"Error: page not found: {words[0]} (docs list shows the pages)");
-            var view = DocsPages.View(page, docs.Variables(string.Empty));
-            if (Flag(command, "json")) return Task.FromResult(JsonSerializer.Serialize(view, Json));
+            if (docs.Find(words[0]) is not { } page) return ($"Error: page not found: {words[0]} (docs list shows the pages)", null);
+            return (null, DocsPages.View(page, docs.Variables(string.Empty)));
+        }
+
+        /// <summary>The page's markdown, trimmed; the title (from the front matter) as a heading unless the page starts with its own.</summary>
+        private static string Markdown(DocsPageView view)
+        {
             var markdown = view.Markdown.Trim();
-            // The title lives in the front matter; shown as a heading unless the page starts with its own
-            return Task.FromResult(markdown.StartsWith('#') ? markdown : $"# {view.Title}{(markdown.Length > 0 ? $"\n\n{markdown}" : "")}");
+            return markdown.StartsWith('#') ? markdown : $"# {view.Title}{(markdown.Length > 0 ? $"\n\n{markdown}" : "")}";
+        }
+
+        /// <summary>Output v2: one code block (language markdown, no title); <c>--json</c>: the page view as before.</summary>
+        public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+        {
+            var (error, view) = Load(command);
+            if (error != null) return Fail(output, error);
+            if (Flag(command, "json")) output.Text(JsonSerializer.Serialize(view, Json));
+            else output.Code(Markdown(view!), "markdown");
+            return Task.FromResult(0);
+        }
+
+        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        {
+            var (error, view) = Load(command);
+            if (error != null) return Task.FromResult(error);
+            return Task.FromResult(Flag(command, "json") ? JsonSerializer.Serialize(view, Json) : Markdown(view!));
         }
     }
 }

@@ -124,7 +124,13 @@ public sealed class PortalCommandTests
     private static Task<(int Status, string Text, JsonElement Body)> Run(IHost host, string line, string? token = null) =>
         ConfigCommands.RunAsync(host.GetTestClient(), host.Services.GetRequiredService<ICliCommandRegistry>(), line, token);
 
-    private static async Task<string> Text(IHost host, string line) => (await Run(host, line)).Text;
+    /// <summary>The plain text a v1 client (and MCP) sees; asserts exit code 0.</summary>
+    private static async Task<string> Text(IHost host, string line)
+    {
+        var (exitCode, text) = await ConfigCommands.PlainAsync(host.GetTestClient(), host.Services.GetRequiredService<ICliCommandRegistry>(), line);
+        Assert.Equal(0, exitCode);
+        return text;
+    }
 
     private static int PageCount(IHost host) => host.Services.GetRequiredService<DocsPages>().All.Count;
 
@@ -284,19 +290,41 @@ public sealed class PortalCommandTests
         var pages = PageCount(host);
         var expected = string.Join('\n',
             "Portal: /qcli/portal",
-            $"Site: found, SitePath ({Site})",
-            "Sections:",
-            $"  docs  Guides, {pages} pages (/qcli/docs/pages)",
-            "  api   API reference (/qcli/api/openapi.json)",
-            "Branding:",
-            "  name         RateBell API",
-            "  logoUrl      /logo.svg",
-            "  themeMode    system",
-            "  footerLinks  Terms (/terms)",
-            "",
-            Hint);
+            "Site: found",
+            "Source: SitePath",
+            $"Directory: {Site}",
+            "Sections",
+            "Section | Title | Pages | URL",
+            $"docs | Guides | {pages} | /qcli/docs/pages",
+            "api | API reference |  | /qcli/api/openapi.json",
+            "Branding",
+            "name: RateBell API",
+            "logoUrl: /logo.svg",
+            "themeMode: system",
+            "footerLinks: Terms (/terms)",
+            Hint,
+            "Branding: config get portal.branding");
         Assert.Equal(expected, await Text(host, "portal"));
         Assert.Equal(expected, await Text(host, "portal status"));
+    }
+
+    [Fact]
+    public async Task Portal_V2Blocks_TypedSiteStatusSectionsTableCalloutAndAction()
+    {
+        using var host = await StartAsync();
+        var result = await OutputCommands.StreamAsync(host.GetTestClient(), host.Services.GetRequiredService<ICliCommandRegistry>(), "portal");
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(["KeyValueOutput", "HeadingOutput", "TableOutput", "HeadingOutput", "KeyValueOutput", "CalloutOutput", "ActionsOutput"], result.Blocks.Select(b => b.GetType().Name));
+        var site = Assert.IsType<Qodalis.Cli.Models.KeyValueOutput>(result.Blocks[0]).Entries!;
+        Assert.Equal(["Portal", "Site", "Source", "Directory"], site.Select(e => e.Key));
+        Assert.Equal(("status", "success"), (site[1].Type, site[1].Tones!["found"]));
+        var heading = Assert.IsType<Qodalis.Cli.Models.HeadingOutput>(result.Blocks[1]);
+        Assert.Equal(("Sections", 2), (heading.Text, heading.Level));
+        var table = Assert.IsType<Qodalis.Cli.Models.TableOutput>(result.Blocks[2]);
+        Assert.Equal(["section code", "title text", "pages number", "url code"], table.Columns!.Select(c => $"{c.Key} {c.Type}"));
+        Assert.Null(table.RowCommands);
+        var callout = Assert.IsType<Qodalis.Cli.Models.CalloutOutput>(result.Blocks[5]);
+        Assert.Equal(("info", Hint, (string?)null), (callout.Tone, callout.Value, callout.Title));
     }
 
     [Fact]
@@ -306,8 +334,8 @@ public sealed class PortalCommandTests
         await ConfigCommands.RunAsync(host.GetTestClient(), "config set portal.branding.name Acme");
         await ConfigCommands.RunAsync(host.GetTestClient(), "config set portal.branding.logoUrl data:image/png;base64,iVBORw0KGgo=");
         var text = await Text(host, "portal");
-        Assert.Contains("  name         Acme\n", text);
-        Assert.Contains("  logoUrl      data:image/png;base64,… (34 characters)\n", text);
+        Assert.Contains("\nname: Acme\n", text);
+        Assert.Contains("\nlogoUrl: data:image/png;base64,… (34 characters)\n", text);
     }
 
     [Fact]
@@ -316,15 +344,18 @@ public sealed class PortalCommandTests
         using var host = await StartAsync(o => o.Path = "/help", sections: false, named: false);
         Assert.Equal(string.Join('\n',
                 "Portal: /help",
-                $"Site: found, SitePath ({Site})",
-                "Sections: none (the site shows \"Nothing published yet\")",
-                "Branding:",
-                "  name         Documentation",
-                "  logoUrl      (none)",
-                "  themeMode    system",
-                "  footerLinks  (none)",
-                "",
-                Hint),
+                "Site: found",
+                "Source: SitePath",
+                $"Directory: {Site}",
+                "Sections",
+                "No sections: the site shows \"Nothing published yet\".",
+                "Branding",
+                "name: Documentation",
+                "logoUrl: (none)",
+                "themeMode: system",
+                "footerLinks: (none)",
+                Hint,
+                "Branding: config get portal.branding"),
             await Text(host, "portal"));
     }
 
@@ -336,9 +367,12 @@ public sealed class PortalCommandTests
             services: s => s.AddSingleton<ILoggerProvider>(logs));
         Assert.Contains("[qcli] portal site not found; the portal is not served", logs.Messages);
         var text = await Text(host, "portal");
-        Assert.Equal(["Portal: /qcli/portal", "Site: not found, the portal is not served (install @qodalis/cli-server-portal or set SitePath)"],
-            text.Split('\n').Take(2));
-        Assert.Contains($"  docs  Guides, {PageCount(host)} pages (/qcli/docs/pages)", text);
+        Assert.Equal(["Portal: /qcli/portal", "Site: not found", "The portal is not served: install @qodalis/cli-server-portal or set SitePath.", "Sections"],
+            text.Split('\n').Take(4));
+        Assert.Contains($"\ndocs | Guides | {PageCount(host)} | /qcli/docs/pages\n", text);
+        var callout = (await OutputCommands.StreamAsync(host.GetTestClient(), host.Services.GetRequiredService<ICliCommandRegistry>(), "portal"))
+            .Blocks.OfType<Qodalis.Cli.Models.CalloutOutput>().First();
+        Assert.Equal(("warning", (string?)null), (callout.Tone, callout.Title));
         Assert.Equal("false", Json(Entry(await SectionAsync(host, "site"), "siteFound").Value));
         var json = JsonSerializer.Deserialize<JsonElement>(await Text(host, "portal --json"));
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse("{\"path\":\"/qcli/portal\",\"found\":false,\"source\":null,\"dir\":null}"),
@@ -403,8 +437,9 @@ public sealed class PortalCommandProtectedTests : IAsyncLifetime
         Assert.Equal(403, (await Run("portal", _runner)).Status);
         var ok = await Run("portal status", _reader);
         Assert.Equal(200, ok.Status);
-        Assert.Equal("Portal: /qcli/portal", ok.Text.Split('\n')[0]);
-        Assert.Contains("  name         RateBell API", (await Run("portal", _root)).Text);
+        var plain = await ConfigCommands.PlainAsync(_h.Client, _h.Service<ICliCommandRegistry>(), "portal status", _reader);
+        Assert.Equal((0, "Portal: /qcli/portal"), (plain.ExitCode, plain.Text.Split('\n')[0]));
+        Assert.Contains("\nname: RateBell API\n", (await ConfigCommands.PlainAsync(_h.Client, _h.Service<ICliCommandRegistry>(), "portal", _root)).Text);
         // changing the branding needs config:write
         Assert.Equal(403, (await ConfigCommands.RunAsync(_h.Client, "config set portal.branding.name Nope", _reader)).Status);
         Assert.Equal("Updated portal.branding.name = Acme (version 1)",

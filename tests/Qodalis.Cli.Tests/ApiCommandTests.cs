@@ -41,6 +41,24 @@ public sealed class ApiCommandTests : IAsyncLifetime
     private async Task<(int Status, string Text, JsonElement Body)> Run(string line, string? token) =>
         await ConfigCommands.RunAsync(_h!.Client, _h.Service<ICliCommandRegistry>(), line, token);
 
+    /// <summary>The plain text a v1 client (and MCP) sees; asserts exit code 0.</summary>
+    private async Task<string> Plain(string line, string? token)
+    {
+        var (exitCode, text) = await ConfigCommands.PlainAsync(_h!.Client, _h.Service<ICliCommandRegistry>(), line, token);
+        Assert.Equal(0, exitCode);
+        return text;
+    }
+
+    /// <summary>An error: one error text, exit code 1.</summary>
+    private async Task<string> Error(string line, string? token)
+    {
+        var result = await OutputCommands.StreamAsync(_h!.Client, _h.Service<ICliCommandRegistry>(), line, token: token);
+        Assert.Equal(1, result.ExitCode);
+        var text = Assert.IsType<Qodalis.Cli.Models.TextOutput>(Assert.Single(result.Blocks));
+        Assert.Equal("error", text.Style);
+        return text.Value!;
+    }
+
     /// <summary>A host token of the user and <paramref name="requests"/> counted on each of the days.</summary>
     private async Task<(string UserId, string TokenId)> TokenWithUsageAsync(string userName, string name, Dictionary<string, int> requests)
     {
@@ -75,16 +93,36 @@ public sealed class ApiCommandTests : IAsyncLifetime
         await TokenWithUsageAsync("alice", "website", new() { ["2026-11-19"] = 3, ["2026-11-18"] = 2, ["2026-11-04"] = 9 });
         await TokenWithUsageAsync("alice", "ci-bot", new() { ["2026-11-19"] = 10 });
         Assert.Equal(string.Join('\n',
-            "alice: 13 request(s) today (every token, revoked ones too)",
+            "User: alice",
+            "Requests today: 13",
             "Quota: 1000 per day, 60 per minute",
-            "Day         website  ci-bot  Total",
-            "2026-11-17        0       0      0",
-            "2026-11-18        2       0      2",
-            "2026-11-19        3      10     13",
-            "Total             5      10     15"), (await Run("api usage --days 3", _alice)).Text);
+            "Day | website | ci-bot | Total",
+            "2026-11-17 | 0 | 0 | 0",
+            "2026-11-18 | 2 | 0 | 2",
+            "2026-11-19 | 3 | 10 | 13",
+            "Total | 5 | 10 | 15"), await Plain("api usage --days 3", _alice));
         // api alone is api usage, 7 days by default
-        Assert.Equal(2 + 1 + 7 + 1, (await Run("api", _alice)).Text.Split('\n').Length);
-        Assert.Contains("Total            14      10     24", (await Run("api usage --days 30", _alice)).Text);
+        Assert.Equal(3 + 1 + 7 + 1, (await Plain("api", _alice)).Split('\n').Length);
+        Assert.EndsWith("\nTotal | 14 | 10 | 24", await Plain("api usage --days 30", _alice));
+    }
+
+    [Fact]
+    public async Task Usage_V2_TypedKeyValue_AndOneNumberColumnPerTokenByPosition()
+    {
+        await StartAsync(_ => new PublicApiQuota(1000, 60));
+        await TokenWithUsageAsync("alice", "website", new() { ["2026-11-19"] = 3 });
+        await TokenWithUsageAsync("alice", "ci-bot", new() { ["2026-11-18"] = 1 });
+        var result = await OutputCommands.StreamAsync(_h!.Client, _h.Service<ICliCommandRegistry>(), "api usage --days 2", token: _alice);
+        Assert.Equal(0, result.ExitCode);
+        var kv = Assert.IsType<Qodalis.Cli.Models.KeyValueOutput>(result.Blocks[0]).Entries!;
+        Assert.Equal(["User", "Requests today", "Quota"], kv.Select(e => e.Key));
+        Assert.Equal([null, "number", null], kv.Select(e => e.Type));
+        Assert.Equal(["alice", "3", "1000 per day, 60 per minute"], kv.Select(e => e.Value?.ToString()));
+        var table = Assert.IsType<Qodalis.Cli.Models.TableOutput>(result.Blocks[1]);
+        Assert.Equal(["day text Day", "token1 number website", "token2 number ci-bot", "total number Total"],
+            table.Columns!.Select(c => $"{c.Key} {c.Type} {c.Title}"));
+        Assert.Equal(["2026-11-18", "2026-11-19", "Total"], table.Rows.Select(r => r[0]!.ToString()));
+        Assert.Null(table.RowCommands);
     }
 
     [Fact]
@@ -102,8 +140,11 @@ public sealed class ApiCommandTests : IAsyncLifetime
     public async Task AnAccountWithoutTokens_Unlimited()
     {
         await StartAsync();
-        Assert.Equal(string.Join('\n', "alice: 0 request(s) today (every token, revoked ones too)", "Quota: unlimited", "alice has no API tokens."),
-            (await Run("api usage", _alice)).Text);
+        Assert.Equal(string.Join('\n', "User: alice", "Requests today: 0", "Quota: unlimited", "alice has no API tokens."),
+            await Plain("api usage", _alice));
+        var info = Assert.IsType<Qodalis.Cli.Models.TextOutput>(
+            (await OutputCommands.StreamAsync(_h!.Client, _h.Service<ICliCommandRegistry>(), "api usage", token: _alice)).Blocks[^1]);
+        Assert.Equal(("info", "alice has no API tokens."), (info.Style, info.Value));
     }
 
     [Fact]
@@ -111,30 +152,32 @@ public sealed class ApiCommandTests : IAsyncLifetime
     {
         await StartAsync();
         var (userId, _) = await TokenWithUsageAsync("alice", "website", new() { ["2026-11-19"] = 1 });
-        Assert.Equal("Error: another account's usage needs tokens:read", (await Run("api usage --user auditor", _alice)).Text);
-        Assert.Contains("alice: 1 request(s) today", (await Run("api usage --user alice", _auditor)).Text);
-        Assert.Contains("alice: 1 request(s) today", (await Run($"api usage --user {userId}", _auditor)).Text);
-        Assert.Contains("alice: 1 request(s) today", (await Run("api usage --user ALICE", _root)).Text);
+        Assert.Equal("Error: another account's usage needs tokens:read", await Error("api usage --user auditor", _alice));
+        Assert.StartsWith("User: alice\nRequests today: 1\n", await Plain("api usage --user alice", _auditor));
+        Assert.StartsWith("User: alice\nRequests today: 1\n", await Plain($"api usage --user {userId}", _auditor));
+        Assert.StartsWith("User: alice\nRequests today: 1\n", await Plain("api usage --user ALICE", _root));
         // naming yourself needs nothing more
-        Assert.Contains("alice: 1 request(s) today", (await Run("api usage --user alice", _alice)).Text);
+        Assert.StartsWith("User: alice\nRequests today: 1\n", await Plain("api usage --user alice", _alice));
     }
 
     [Fact]
     public async Task RefusesUnknownUsersAndBadArguments()
     {
         await StartAsync();
-        Assert.Equal("Error: user not found: nobody", (await Run("api usage --user nobody", _root)).Text);
-        Assert.Equal("Error: --user needs a name or id", (await Run("api usage --user", _root)).Text);
+        Assert.Equal("Error: user not found: nobody", await Error("api usage --user nobody", _root));
+        Assert.Equal("Error: --user needs a name or id", await Error("api usage --user", _root));
         foreach (var bad in new[] { "0", "31", "x", "2.5" })
-            Assert.Equal("Error: --days must be a whole number from 1 to 30", (await Run($"api usage --days {bad}", _root)).Text);
+            Assert.Equal("Error: --days must be a whole number from 1 to 30", await Error($"api usage --days {bad}", _root));
+        Assert.Equal((1, "Error: user not found: nobody"),
+            await ConfigCommands.PlainAsync(_h!.Client, _h.Service<ICliCommandRegistry>(), "api usage --user nobody", _root));
     }
 
     [Fact]
     public async Task TheQuota_AsTheResolverGivesItForTheAccount()
     {
         await StartAsync(name => name == "alice" ? new PublicApiQuota(0, null) : new PublicApiQuota(null, 5));
-        Assert.Contains("Quota: no API access", (await Run("api usage", _alice)).Text);
-        Assert.Contains("Quota: 5 per minute", (await Run("api usage", _auditor)).Text);
+        Assert.Contains("\nQuota: no API access", await Plain("api usage", _alice));
+        Assert.Contains("\nQuota: 5 per minute", await Plain("api usage", _auditor));
     }
 
     [Fact]
@@ -148,9 +191,8 @@ public sealed class ApiCommandTests : IAsyncLifetime
     public async Task OnAnOpenServer_NeedsTheAccount()
     {
         _h = await PublicApiTestHost.StartAsync(configureUsers: o => o.ProtectServer = false);
-        Assert.Equal("Error: no signed-in user: name the account with --user <name|id>", (await Run("api usage", null)).Text);
-        Assert.Equal("root: 0 request(s) today (every token, revoked ones too)\nQuota: unlimited\nroot has no API tokens.",
-            (await Run("api usage --user root", null)).Text);
+        Assert.Equal("Error: no signed-in user: name the account with --user <name|id>", await Error("api usage", null));
+        Assert.Equal("User: root\nRequests today: 0\nQuota: unlimited\nroot has no API tokens.", await Plain("api usage --user root", null));
     }
 
     [Fact]

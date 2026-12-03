@@ -7,7 +7,8 @@ using Qodalis.Cli.Tests.Helpers;
 namespace Qodalis.Cli.Tests;
 
 /// <summary>
-/// The docs plugin's <c>docs</c> terminal command through <c>POST /execute</c>: list (grouped, --group, --json), read
+/// The docs plugin's <c>docs</c> terminal command through <c>POST /execute</c> (v1 plain text) and the v2 stream:
+/// list (a table Group, Slug, Title; --group, --json), read
 /// (markdown with variables, --json, heading from the title), no pages, unknown or missing slugs, and a protected
 /// server (no permission beyond commands:execute, like the public pages).
 /// </summary>
@@ -42,8 +43,24 @@ public sealed class DocsCommandTests : IAsyncLifetime
         return host;
     }
 
-    private static async Task<string> Run(ConfigTestHost h, string line) =>
-        (await ConfigCommands.RunAsync(h.Client, h.Service<ICliCommandRegistry>(), line)).Text;
+    /// <summary>The plain text a v1 client (and MCP) sees; asserts exit code 0.</summary>
+    private static async Task<string> Run(ConfigTestHost h, string line)
+    {
+        var (exitCode, text) = await ConfigCommands.PlainAsync(h.Client, h.Service<ICliCommandRegistry>(), line);
+        Assert.Equal(0, exitCode);
+        return text;
+    }
+
+    /// <summary>An error: exit code 1 and one error text.</summary>
+    private static async Task<string> Error(ConfigTestHost h, string line)
+    {
+        var result = await OutputCommands.StreamAsync(h.Client, h.Service<ICliCommandRegistry>(), line);
+        Assert.Equal(1, result.ExitCode);
+        var text = Assert.IsType<Qodalis.Cli.Models.TextOutput>(Assert.Single(result.Blocks));
+        Assert.Equal("error", text.Style);
+        Assert.Equal((1, text.Value), await ConfigCommands.PlainAsync(h.Client, h.Service<ICliCommandRegistry>(), line));
+        return text.Value!;
+    }
 
     [Fact]
     public async Task IsRegisteredWithListAndRead_NeedingNoPermissionBeyondCommandsExecute()
@@ -59,20 +76,38 @@ public sealed class DocsCommandTests : IAsyncLifetime
     public async Task DocsAndDocsList_ThePagesByGroup_SlugAndTitle_WithVariablesReplaced()
     {
         var h = await StartAsync();
-        var expected = string.Join('\n', "Guides", "  intro   Welcome to RateBell API", "  auth    Authentication", "", "Reference",
-            "  errors  Errors", "  limits  Rate limits");
+        var expected = string.Join('\n', "Group | Slug | Title", "Guides | intro | Welcome to RateBell API", "Guides | auth | Authentication",
+            "Reference | errors | Errors", "Reference | limits | Rate limits");
         Assert.Equal(expected, await Run(h, "docs"));
         Assert.Equal(expected, await Run(h, "docs list"));
         Assert.Equal(expected, await Run(h, "docs ls"));
     }
 
     [Fact]
+    public async Task DocsList_V2_ATableGroupSlugTitle_EachRowOpensThePage()
+    {
+        var h = await StartAsync();
+        var result = await OutputCommands.StreamAsync(h.Client, h.Service<ICliCommandRegistry>(), "docs list");
+        Assert.Equal(0, result.ExitCode);
+        var table = Assert.IsType<Qodalis.Cli.Models.TableOutput>(Assert.Single(result.Blocks));
+        Assert.Equal(["Group", "Slug", "Title"], table.Headers);
+        Assert.Equal(["group text", "slug code", "title text"], table.Columns!.Select(c => $"{c.Key} {c.Type}"));
+        Assert.Equal(["docs read intro", "docs read auth", "docs read errors", "docs read limits"], table.RowCommands!);
+    }
+
+    [Fact]
     public async Task GroupFilters_CaseInsensitive_AndJsonPrintsTheList()
     {
         var h = await StartAsync();
-        Assert.Equal("Reference\n  errors  Errors\n  limits  Rate limits", await Run(h, "docs list --group reference"));
+        Assert.Equal("Group | Slug | Title\nReference | errors | Errors\nReference | limits | Rate limits", await Run(h, "docs list --group reference"));
         Assert.Equal("No documentation pages in the group Nope.", await Run(h, "docs list --group Nope"));
-        Assert.Equal("Error: --group needs a group name", await Run(h, "docs list --group"));
+        Assert.Equal("Error: --group needs a group name", await Error(h, "docs list --group"));
+        var info = Assert.IsType<Qodalis.Cli.Models.TextOutput>(Assert.Single(
+            (await OutputCommands.StreamAsync(h.Client, h.Service<ICliCommandRegistry>(), "docs list --group Nope")).Blocks));
+        Assert.Equal("info", info.Style);
+        var jsonText = Assert.IsType<Qodalis.Cli.Models.TextOutput>(Assert.Single(
+            (await OutputCommands.StreamAsync(h.Client, h.Service<ICliCommandRegistry>(), "docs list --json")).Blocks));
+        Assert.Null(jsonText.Style);
         var json = JsonDocument.Parse(await Run(h, "docs list --json")).RootElement;
         Assert.Equal(4, json.GetArrayLength());
         Assert.Equal("""{"slug":"intro","title":"Welcome to RateBell API","group":"Guides","order":1}""",
@@ -86,7 +121,7 @@ public sealed class DocsCommandTests : IAsyncLifetime
             .AddPage("a", "---\ntitle: A\norder: 1\n---\n")
             .AddPage("b", "---\ntitle: B\ngroup: Other\norder: 2\n---\n")
             .AddPage("c", "---\ntitle: C\norder: 3\n---\n"));
-        Assert.Equal("Guides\n  a  A\n  c  C\n\nOther\n  b  B", await Run(h, "docs"));
+        Assert.Equal("Group | Slug | Title\nGuides | a | A\nGuides | c | C\nOther | b | B", await Run(h, "docs"));
     }
 
     [Fact]
@@ -106,6 +141,9 @@ public sealed class DocsCommandTests : IAsyncLifetime
         Assert.Equal("# Rate limits", await Run(h, "docs read limits"));
         Assert.Equal("# Errors\n\n{{unknown}} stays.", await Run(h, "docs show errors"));
         Assert.Equal("# Sign in\n\nUse a token.", await Run(h, "docs cat auth"));
+        var code = Assert.IsType<Qodalis.Cli.Models.CodeOutput>(Assert.Single(
+            (await OutputCommands.StreamAsync(h.Client, h.Service<ICliCommandRegistry>(), "docs read auth")).Blocks));
+        Assert.Equal(("# Sign in\n\nUse a token.", "markdown", (string?)null), (code.Value, code.Language, code.Title));
     }
 
     [Fact]
@@ -133,9 +171,9 @@ public sealed class DocsCommandTests : IAsyncLifetime
     public async Task Read_MissingUnknownOrSeveralSlugs()
     {
         var h = await StartAsync();
-        Assert.Equal("Error: name the page: docs read <slug> (docs list shows them)", await Run(h, "docs read"));
-        Assert.Equal("Error: page not found: nope (docs list shows the pages)", await Run(h, "docs read nope"));
-        Assert.Equal("Error: one page at a time: docs read <slug>", await Run(h, "docs read intro auth"));
+        Assert.Equal("Error: name the page: docs read <slug> (docs list shows them)", await Error(h, "docs read"));
+        Assert.Equal("Error: page not found: nope (docs list shows the pages)", await Error(h, "docs read nope"));
+        Assert.Equal("Error: one page at a time: docs read <slug>", await Error(h, "docs read intro auth"));
     }
 
     [Fact]

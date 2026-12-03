@@ -109,26 +109,33 @@ comes from the [docs plugin](../docs/README.md#terminal-commands) (`docs list`, 
 |---|---|---|
 | `portal`, `portal status [--json]` | `config:read` | The mount, whether the site was found and where from, the sections (docs with its page count, the API's title and OpenAPI URL) and the current branding |
 
+The web terminal shows the portal and site as key-value (Site as a found / not found status), a Sections table
+(Section, Title, Pages, URL), the Branding key-value, the hint as a callout and the action Branding (`config get
+portal.branding`). As plain text (MCP, older clients):
+
 ```text
 $ portal
 Portal: /qcli/portal
-Site: found, @qodalis/cli-server-portal (/app/node_modules/@qodalis/cli-server-portal/dist)
-Sections:
-  docs  Guides, 12 pages (/qcli/docs/pages)
-  api   API reference (/qcli/api/openapi.json)
-Branding:
-  name         RateBell API
-  logoUrl      /logo.svg
-  themeMode    system
-  footerLinks  Terms (https://example.com/terms)
-
+Site: found
+Source: @qodalis/cli-server-portal
+Directory: /app/node_modules/@qodalis/cli-server-portal/dist
+Sections
+Section | Title | Pages | URL
+docs | Guides | 12 | /qcli/docs/pages
+api | API reference |  | /qcli/api/openapi.json
+Branding
+name: RateBell API
+logoUrl: /logo.svg
+themeMode: system
+footerLinks: Terms (https://example.com/terms)
 Change the branding with config set portal.branding.<key> <value> (name, logoUrl, themeMode, footerLinks).
+Branding: config get portal.branding
 ```
 
-Where the site came from: `SitePath`, `@qodalis/cli-server-portal`, `cli-server-dashboard/portal/dist` or
-`bundled with the plugin` (the embedded copy, shown without a folder); without one,
-`Site: not found, the portal is not served (install @qodalis/cli-server-portal or set SitePath)`. Without sections:
-`Sections: none (the site shows "Nothing published yet")`.
+Where the site came from (Source): `SitePath`, `@qodalis/cli-server-portal`, `qodalis-console/portal/dist (or
+cli-server-dashboard/portal/dist)` or `bundled with the plugin` (the embedded copy, shown without a Directory); without
+one, `Site: not found` and the warning `The portal is not served: install @qodalis/cli-server-portal or set SitePath.`
+Without sections: `No sections: the site shows "Nothing published yet".`
 
 `--json` prints `portal.json` (with the current branding; `docs` adds `pageCount`) and the site:
 

@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Abstractions;
 using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Cli.Models;
 
 namespace Qodalis.Cli.Plugin.Portal;
 
@@ -11,7 +12,7 @@ namespace Qodalis.Cli.Plugin.Portal;
 /// <c>config:read</c> (it shows the portal's settings, as <c>config get portal</c> does); the portal itself stays public.
 /// The branding is changed with <c>config set portal.branding.&lt;key&gt;</c>.
 /// </summary>
-public sealed class CliPortalCommandProcessor : CliCommandProcessor
+public sealed class CliPortalCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <summary>The module the command belongs to.</summary>
     public const string ModuleName = "portal";
@@ -51,7 +52,10 @@ public sealed class CliPortalCommandProcessor : CliCommandProcessor
     private static bool Flag(CliProcessCommand command, string name) =>
         command.Args.TryGetValue(name, out var value) && value?.ToString() is "True" or "true" or "";
 
-    /// <summary>The status as text: the mount, the site, the sections and the branding.</summary>
+    /// <summary>
+    /// The status as text (the v1 text of <c>portal status</c> before output v2): the mount, the site, the sections
+    /// and the branding. Kept for callers; the command writes <see cref="Write"/>.
+    /// </summary>
     public static string Format(JsonObject status)
     {
         var site = status["site"]!.AsObject();
@@ -108,7 +112,79 @@ public sealed class CliPortalCommandProcessor : CliCommandProcessor
         return string.Join('\n', lines);
     }
 
-    private sealed class StatusProcessor(Func<PortalState> state) : CliCommandProcessor
+    /// <summary>A logo as shown: <c>(none)</c>, a data URL shortened to its header and length, else the URL.</summary>
+    private static string DescribeLogo(string? logo) => logo == null
+        ? "(none)"
+        : logo.StartsWith("data:", StringComparison.Ordinal)
+            ? $"{logo[..(logo.IndexOf(',') + 1)]}… ({logo.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)} characters)"
+            : logo;
+
+    /// <summary>Footer links as shown: <c>Terms (/terms), Blog (/blog)</c>, <c>(none)</c>.</summary>
+    private static string DescribeLinks(JsonArray links) => links.Count > 0
+        ? string.Join(", ", links.Select(l => $"{(string?)l!["label"]} ({(string?)l["url"]})"))
+        : "(none)";
+
+    /// <summary>
+    /// The status as output v2: a key-value Portal, Site (status found / not found), Source and Directory (when
+    /// found; no Directory for the embedded copy); a warning callout when the site is missing; a heading Sections and a table Section, Title, Pages, URL
+    /// (or an info when there are none); a heading Branding and a key-value name, logoUrl, themeMode, footerLinks; the
+    /// branding hint as an info callout; the action Branding -> <c>config get portal.branding</c>.
+    /// </summary>
+    public static void Write(ICliOutput output, JsonObject status)
+    {
+        var site = status["site"]!.AsObject();
+        var source = (string?)site["source"];
+        var found = (bool?)site["found"] == true && source != null;
+        var entries = new List<KeyValueEntry>
+        {
+            new() { Key = "Portal", Value = (string?)site["path"] },
+            new()
+            {
+                Key = "Site", Value = found ? "found" : "not found", Type = CliColumnTypes.Status,
+                Tones = new() { ["found"] = CliTones.Success, ["not found"] = CliTones.Error },
+            },
+        };
+        if (found)
+        {
+            entries.Add(new() { Key = "Source", Value = PortalSiteSources.Title(source!) });
+            // the embedded copy has no folder
+            if ((string?)site["dir"] is { } dir) entries.Add(new() { Key = "Directory", Value = dir });
+        }
+        output.KeyValue(entries);
+        if (!found) output.Callout("warning", "The portal is not served: install @qodalis/cli-server-portal or set SitePath.");
+
+        output.Heading("Sections", level: 2);
+        var docs = status["docs"] as JsonObject;
+        var api = status["api"] as JsonObject;
+        if (docs == null && api == null)
+        {
+            output.Info("No sections: the site shows \"Nothing published yet\".");
+        }
+        else
+        {
+            var rows = new List<object?[]>();
+            if (docs != null) rows.Add(["docs", (string?)docs["title"], (int?)docs["pageCount"], (string?)docs["pages"]]);
+            if (api != null) rows.Add(["api", (string?)api["title"], null, (string?)api["openapi"]]);
+            output.Table(rows, [Col.Code("Section"), Col.Text("Title"), Col.Number("Pages"), Col.Code("URL", "url")]);
+        }
+
+        output.Heading("Branding", level: 2);
+        output.KeyValue(new List<KeyValueEntry>
+        {
+            new() { Key = "name", Value = (string?)status["name"] },
+            new() { Key = "logoUrl", Value = DescribeLogo((string?)status["logo"]) },
+            new() { Key = "themeMode", Value = (string?)status["theme"]!["mode"] },
+            new() { Key = "footerLinks", Value = DescribeLinks(status["footerLinks"]!.AsArray()) },
+        });
+        output.Callout("info", BrandingHint);
+        output.Actions([new CliAction { Label = "Branding", Command = "config get portal.branding" }]);
+    }
+
+    /// <summary><c>portal</c> alone: the status.</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+        _status.HandleOutputAsync(command, output, cancellationToken);
+
+    private sealed class StatusProcessor(Func<PortalState> state) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         private static readonly JsonSerializerOptions Indented = new(PortalState.JsonOptions) { WriteIndented = true };
 
@@ -127,6 +203,15 @@ public sealed class CliPortalCommandProcessor : CliCommandProcessor
         {
             var status = state().Document(string.Empty, status: true);
             return Task.FromResult(Flag(command, "json") ? status.ToJsonString(Indented) : Format(status));
+        }
+
+        /// <summary>Output v2: see <see cref="Write"/>; <c>--json</c> the status as before.</summary>
+        public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+        {
+            var status = state().Document(string.Empty, status: true);
+            if (Flag(command, "json")) output.Text(status.ToJsonString(Indented));
+            else Write(output, status);
+            return Task.FromResult(0);
         }
     }
 }
