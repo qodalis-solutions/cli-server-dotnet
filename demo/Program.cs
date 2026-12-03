@@ -63,7 +63,7 @@ builder.Services
 
         cli.AddModule(new DemoModule());
         cli.AddProcessor<CliHttpCommandProcessor>();
-        cli.AddModule(new WeatherModule());
+        cli.AddWeather();
         cli.AddModule(new AwsModule());
 
         cli.AddJob<SampleHealthCheckJob>(o =>

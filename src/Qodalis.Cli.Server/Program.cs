@@ -28,7 +28,7 @@ builder.Services
 
         // The built-in http command (http:request); the example commands live in the demo app (demo/)
         cli.AddProcessor<CliHttpCommandProcessor>();
-        cli.AddModule(new WeatherModule());
+        cli.AddWeather();
         cli.AddFileSystem(o => o.AllowedPaths.Add("/tmp"));
         cli.AddJob(new SampleHealthCheckJob(), o =>
         {
