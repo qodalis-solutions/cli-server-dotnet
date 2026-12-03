@@ -827,7 +827,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
     }
 
     /// <summary>The installed record of <paramref name="name"/>: the same name, else an official module installed under its other name.</summary>
-    private InstalledConsolePluginRecord? RecordOf(string? name)
+    internal InstalledConsolePluginRecord? RecordOf(string? name)
     {
         lock (_lock) return _plugins.FirstOrDefault(p => p.Name == name) ?? _plugins.FirstOrDefault(p => SamePlugin(p.Name, name));
     }

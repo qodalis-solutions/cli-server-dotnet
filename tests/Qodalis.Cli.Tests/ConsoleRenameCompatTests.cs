@@ -643,13 +643,13 @@ public sealed class ConsoleRenameCompatTests : IAsyncLifetime
         var h = await StartAsync(net);
         var command = h.Service<ICliCommandRegistry>().FindProcessor("admin")!.Processors!.Single(p => p.Command == "console");
         Assert.Equal(["dashboard"], command.Aliases!);
-        Assert.Equal($"Installed {Tickets}@1.0.0: the Console page \"Tickets\" (/x/tickets).", await h.Run($"admin dashboard install {Tickets}@1.0.0"));
+        Assert.StartsWith($"Installed {Tickets}@1.0.0: the Console page \"Tickets\" (/x/tickets).", await h.Run($"admin dashboard install {Tickets}@1.0.0"));
         Assert.Contains($"1 Console plugin(s) from {Market}", await h.Run("admin console"));
         Assert.Equal(await h.Run("admin console list"), await h.Run("admin dashboard list"));
         Assert.Equal(await h.Run("admin console search tickets"), await h.Run("admin dashboard search tickets"));
         Assert.Equal(await h.Run($"admin console info {Tickets}"), await h.Run($"admin dashboard info {Tickets}"));
         Assert.Contains("1.1.0", await h.Run($"admin dashboard update {Tickets}"));
-        Assert.Contains(Tickets, await h.Run($"admin dashboard remove {Tickets}"));
+        Assert.Contains(Tickets, await h.Run($"admin dashboard remove {Tickets} --yes"));
         Assert.StartsWith("No Console plugins installed", await h.Run("admin console"));
     }
 

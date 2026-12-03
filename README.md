@@ -829,7 +829,7 @@ In code: `ServerPluginMarketplace.PlanAsync`, and `InstallPluginAsync`, `UpdateP
 
 **Commands.** `admin plugins deps [id]`: what a plugin requires (a status per line) and what requires it; without an
 id, every plugin with dependencies and the problems. `admin plugins install <name> [--no-deps]` installs the plugins it
-requires with it; `admin plugins remove|update <name> [--force]` refuse while installed plugins need it.
+requires with it (`--dry-run` shows the plan); `admin plugins remove|update <name> [--force]` refuse while installed plugins need it.
 
 **Official plugins.** `users-efcore` requires `users` (`before:*`). The data explorer sources declare `data-explorer`
 optional (a source works without it; with it, its rules apply), `public-api` declares `users` optional (without it,
@@ -1116,7 +1116,7 @@ Every plugin README has a `Terminal commands` section. Commands served by this s
 
 | Plugin | Commands | Permission |
 |---|---|---|
-| [admin](plugins/admin/README.md#terminal-commands) | `admin status [--history]`, `admin plugins [list\|enable\|disable <id>]`, `admin clients`, `admin logs [--level] [--search] [--service] [--since] [-n]` | `admin:access`; `logs` also `logs:read` |
+| [admin](plugins/admin/README.md#terminal-commands) | `admin status [--history]`, `admin plugins [list\|show\|enable\|disable <id>\|deps\|search\|info\|installed\|install\|update\|remove]` (plan with `--dry-run`; disable and remove ask first), `admin updates [check]`, `admin console [list\|search\|info\|config\|install\|update\|remove]` (remove asks first), `admin clients`, `admin logs [--level] [--search] [--service] [--since] [-n]`, `admin restart [--yes]` (asks first) | `admin:access`; `logs` also `logs:read`; `restart` also `server:restart`; plugin changes `plugins:install`, Console plugin changes `console:install`; `updates` `updates:read` or `plugins:install` |
 | [databases](plugins/databases/README.md#terminal-commands) | `databases list\|stats\|migrations\|runs\|up\|down` | `databases:read`; `up`/`down` `databases:migrate` |
 | [docs](plugins/docs/README.md#terminal-commands) | `docs list [--group]`, `docs read <slug>` | none |
 | [public-api](plugins/public-api/README.md#terminal-commands) | `api usage [--user <name\|id>] [--days N]` | none for your own; `tokens:read` for another account |
