@@ -553,22 +553,26 @@ public sealed class ConfigMultiStoreServerTests : IAsyncLifetime
     [Fact]
     public async Task ConfigList_TheDefaultStoreFirst_ThenEachStoredProviderWithItsStore()
     {
-        var text = (await ConfigCommands.RunAsync(_host.Client, "config list")).Text;
-        var heads = text.Split('\n').Where(l => !l.StartsWith("  ")).ToList();
-        Assert.StartsWith("host  Host  (read-only; from Server options", heads[3]);
-        heads.RemoveAt(3);
+        var lines = (await ConfigCommands.PlainAsync(_host.Client, "config list")).Text.Split('\n');
+        Assert.Equal("Default store: JSON file (app.json, section qcli), kept across restarts", lines[0]);
+        Assert.Equal("Provider | Title | Section | Settings | Version | Writable | Store | From", lines[1]);
+        // One row per section: provider, title, ..., writable, store, from
+        var providers = lines[2..].Select(l => l.Split(" | ")).DistinctBy(c => c[0])
+            .Select(c => $"{c[0]}  {c[1]}  {(c[5] == "no" ? "read-only" : "writable")}  {c[6]}").ToList();
+        Assert.StartsWith("host  Host  read-only", providers[2]);
+        Assert.Contains("| Server options", lines.First(l => l.StartsWith("host | ")));
+        providers.RemoveAt(2);
         Assert.Equal(
         [
-            "Default store: JSON file (app.json, section qcli), kept across restarts",
-            "server  Server  (read-only)",
-            "auth  Authentication  (read-only)",
-            "cors  CORS  · JSON file (app.json, section qcli)",
-            "mcp  MCP  · JSON file (app.json, section qcli)",
-            "jobs  Jobs  · Database (SQLite database qcli-demo.db, table QcliConfig)",
-            "logs  Logs  · logs-store (logs-store-detail)",
-            "console-plugins  Console plugins  · JSON file (app.json, section qcli)",
-            "billing  Billing  · Redis (Redis-detail)",
-            "custom  Custom  · Redis (Redis-detail)",
-        ], heads);
+            "server  Server  read-only  ",
+            "auth  Authentication  read-only  ",
+            "cors  CORS  writable  JSON file (app.json, section qcli)",
+            "mcp  MCP  writable  JSON file (app.json, section qcli)",
+            "jobs  Jobs  writable  Database (SQLite database qcli-demo.db, table QcliConfig)",
+            "logs  Logs  writable  logs-store (logs-store-detail)",
+            "console-plugins  Console plugins  writable  JSON file (app.json, section qcli)",
+            "billing  Billing  writable  Redis (Redis-detail)",
+            "custom  Custom  writable  Redis (Redis-detail)",
+        ], providers);
     }
 }

@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Qodalis.Cli.Abstractions;
 using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Cli.Models;
 using Qodalis.Cli.Plugin.Admin.Services;
 using Qodalis.Cli.Security;
 
@@ -103,7 +104,7 @@ public sealed partial class CliAdminCommandProcessor
         });
     }
 
-    private sealed class ServerPluginsInstalledProcessor(ServerPluginMarketplace marketplace) : CliCommandProcessor
+    private sealed class ServerPluginsInstalledProcessor(ServerPluginMarketplace marketplace) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         public override string Command { get; set; } = "installed";
         public override string Description { get; set; } =
@@ -111,27 +112,48 @@ public sealed partial class CliAdminCommandProcessor
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
 
-        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) => MarketplaceCall(async () =>
+        /// <summary>
+        /// Output v2: an info line (count, plugin store, install mode), a table Plugin, Package, Version, Update (bool:
+        /// update available), Status (status), Error, Installed (datetime), By; actions Update &lt;name&gt; for each update.
+        /// </summary>
+        public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
-            var plugins = await marketplace.InstalledAsync(checkUpdates: true, cancellationToken);
-            if (Flag(command, "json")) return ToJson(plugins);
-            if (plugins.Count == 0)
-                return $"No server plugins installed from the plugin store ({marketplace.Url}, install: {marketplace.Install}; admin plugins search <query> finds some).";
-            static string Status(InstalledServerPlugin p) => p.Status switch
+            List<InstalledServerPlugin> plugins;
+            try
             {
-                "pending" => "pending restart",
-                "removed" => "removed, running until a restart",
-                _ => p.Error != null ? $"{p.Status}: {p.Error}" : p.Status,
-            };
-            return $"{plugins.Count} server plugin(s) from {marketplace.Url} (install: {marketplace.Install})\n" + AdminFormat.Table(
-                ["Plugin", "Package", "Version", "Status", "Installed", "By"],
-                plugins.Select(p => new[]
-                {
-                    p.Name, p.Package, $"{p.Version}{(p.UpdateAvailable == true ? " (update available)" : "")}", Status(p),
-                    string.IsNullOrEmpty(p.InstalledAt) ? "-" : AdminFormat.ShortTime(p.InstalledAt),
-                    string.IsNullOrEmpty(p.InstalledBy) ? "-" : p.InstalledBy,
-                }).ToList());
-        });
+                plugins = [.. await marketplace.InstalledAsync(checkUpdates: true, cancellationToken)];
+            }
+            catch (ConsoleMarketplaceException ex)
+            {
+                output.Error(MarketplaceError(ex));
+                return 1;
+            }
+            if (Flag(command, "json"))
+            {
+                output.Text(ToJson(plugins));
+                return 0;
+            }
+            if (plugins.Count == 0)
+            {
+                output.Info($"No server plugins installed from the plugin store ({marketplace.Url}, install: {marketplace.Install}; admin plugins search <query> finds some).");
+                return 0;
+            }
+            output.Info($"{plugins.Count} server plugin(s) from {marketplace.Url} (install: {marketplace.Install})");
+            output.Table(plugins.Select(p => new object?[]
+            {
+                p.Name, p.Package, p.Version, p.UpdateAvailable == true, p.Status, p.Error ?? "",
+                string.IsNullOrEmpty(p.InstalledAt) ? null : p.InstalledAt,
+                string.IsNullOrEmpty(p.InstalledBy) ? "-" : p.InstalledBy,
+            }),
+            [
+                Col.Text("Plugin"), Col.Text("Package"), Col.Text("Version"), Col.Bool("Update"),
+                Col.Status("Status", PluginStatusTones), Col.Text("Error"), Col.DateTime("Installed"), Col.Text("By"),
+            ]);
+            var updates = plugins.Where(p => p.UpdateAvailable == true).ToList();
+            if (updates.Count > 0)
+                output.Actions(updates.Select(p => new CliAction { Label = $"Update {p.Name}", Command = $"admin plugins update {p.Name}" }));
+            return 0;
+        }
     }
 
     private sealed class ServerPluginsInstallProcessor(ServerPluginMarketplace marketplace, IServiceProvider services) : CliCommandProcessor

@@ -292,8 +292,8 @@ public sealed class RedisConfigStoreTests
         var stale = await Assert.ThrowsAsync<CliConfigException>(() =>
             host.Config.UpdateAsync("billing", "main", new CliConfigUpdateRequest { Changes = C("{\"limit\":3}"), Version = "0" }, ConfigTestHost.All));
         Assert.Equal((409, "1"), (stale.Status, stale.Version));
-        var text = (await ConfigCommands.RunAsync(host.Client, "config list")).Text;
-        Assert.Contains("\nbilling  Billing  · Redis (cache:6379/0, prefix qcli:config)\n", text);
+        var text = (await ConfigCommands.PlainAsync(host.Client, "config list")).Text;
+        Assert.Matches(@"\nbilling \| Billing \| [^|]+ \| \d+ \| \d+ \| yes \| Redis \(cache:6379/0, prefix qcli:config\) \| \n", text);
         Assert.StartsWith("Default store: In memory, changes are lost on restart", text);
     }
 

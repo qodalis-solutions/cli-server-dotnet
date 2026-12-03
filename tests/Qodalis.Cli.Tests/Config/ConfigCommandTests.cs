@@ -82,6 +82,24 @@ internal static class ConfigCommands
     public static Task<(int Status, string Text, JsonElement Body)> RunAsync(HttpClient client, ICliCommandRegistry registry, string line, string? token = null) =>
         SendAsync(client, Body(line, registry), token, structured: true);
 
+    /// <summary>
+    /// Runs <paramref name="line"/> (chain through <paramref name="registry"/>) as a v1 client and returns the plain
+    /// text of the blocks, as MCP renders them: key-value as <c>key: value</c>, tables as <c>a | b</c> rows.
+    /// </summary>
+    public static Task<(int ExitCode, string Text)> PlainAsync(HttpClient client, ICliCommandRegistry registry, string line, string? token = null) =>
+        PlainAsync(client, Body(line, registry), token);
+
+    /// <summary>The plain text of <paramref name="line"/> (a <c>config</c> command line), as a v1 client and MCP see it.</summary>
+    public static Task<(int ExitCode, string Text)> PlainAsync(HttpClient client, string line, string? token = null) =>
+        PlainAsync(client, Body(line), token);
+
+    private static async Task<(int ExitCode, string Text)> PlainAsync(HttpClient client, object payload, string? token)
+    {
+        var (_, _, body) = await SendAsync(client, payload, token, structured: true);
+        var blocks = body.GetProperty("outputs").Deserialize<List<Qodalis.Cli.Models.CliServerOutput>>(OutputV2VectorTests.Json)!;
+        return (body.GetProperty("exitCode").GetInt32(), Qodalis.Cli.Abstractions.Output.CliOutputDowngrade.RenderText(blocks));
+    }
+
     private static async Task<(int Status, string Text, JsonElement Body)> SendAsync(HttpClient client, object payload, string? token, bool structured)
     {
         var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/qcli/execute")
@@ -137,7 +155,7 @@ public sealed class ConfigCommandTests : IAsyncLifetime
 
     public async Task DisposeAsync() => await _host.DisposeAsync();
 
-    private async Task<string> Run(string line) => (await ConfigCommands.RunAsync(_host.Client, line)).Text;
+    private async Task<string> Run(string line) => (await ConfigCommands.PlainAsync(_host.Client, line)).Text;
 
     [Fact]
     public void IsRegisteredWithItsSubCommandsAndPermissions()
@@ -154,9 +172,10 @@ public sealed class ConfigCommandTests : IAsyncLifetime
     {
         var text = await Run("config list");
         Assert.Equal("Default store: In memory, changes are lost on restart", text.Split('\n')[0]);
-        Assert.Contains("server  Server  (read-only)\n", text);
-        Assert.Matches(@"\nhost  Host  \(read-only; from Server options[^)]*\)\n", text);
-        Assert.Matches(@"app  App  · In memory\n  main +7 setting\(s\)  version 0\n  main\.extra +1 setting\(s\)  version 0", text);
+        Assert.Equal("Provider | Title | Section | Settings | Version | Writable | Store | From", text.Split('\n')[1]);
+        Assert.Matches(@"\nserver \| Server \| \S+ \| \d+ \|  \| no \|  \| \n", text);
+        Assert.Matches(@"\nhost \| Host \| \S+ \| \d+ \|  \| no \|  \| Server options", text);
+        Assert.Contains("\napp | App | main | 7 | 0 | yes | In memory | \napp | App | main.extra | 1 | 0 | yes | In memory | ", text);
         Assert.Equal(text, await Run("config"));
     }
 
@@ -164,26 +183,28 @@ public sealed class ConfigCommandTests : IAsyncLifetime
     public async Task ConfigGet_ProviderSectionAndKey()
     {
         var provider = await Run("config get app");
-        Assert.Contains("app  App  The app", provider);
-        Assert.Contains("app.main  Main  (version 0)", provider);
-        Assert.Matches(@"limit +5  \[number, default\]", provider);
-        Assert.Matches(@"apiKey +\(not set\)  \[secret, default\]", provider);
-        Assert.Matches(@"fixed +x  \[string, default, read-only\]", provider);
-        Assert.Matches(@"timeout +30s  \[duration, default, restart\]", provider);
+        Assert.StartsWith("app  App\nThe app\napp.main  Main  (version 0)\nKey | Value | Type | Source | Mutable | Restart\n", provider);
+        Assert.Contains("\nlimit | 5 | number | default | yes | no\n", provider);
+        Assert.Contains("\napiKey | (not set) | secret | default | yes | no\n", provider);
+        Assert.Contains("\nfixed | x | string | default | no | no\n", provider);
+        Assert.Contains("\ntimeout | 30s | duration | default | yes | yes", provider);
         var section = await Run("config get app.main.extra");
         Assert.Contains("app.main.extra", section);
         Assert.Contains("deep.key", section);
         Assert.Equal(string.Join('\n',
             "app.main.limit",
-            "  Label         limit",
-            "  Type          number",
-            "  Value         5",
-            "  Default       5",
-            "  Source        default",
-            "  Mutable       yes",
-            "  Validation    min 1; max 10",
-            "  Version       0"), await Run("config get app.main.limit"));
-        Assert.Contains("Value         d", await Run("config get app.main.extra.deep.key"));
+            "Label: limit",
+            "Type: number",
+            "Value: 5",
+            "Default: 5",
+            "Source: default",
+            "Origin: default",
+            "Mutable: yes",
+            "Restart required: no",
+            "Validation: min 1; max 10",
+            "Version: 0",
+            "Reset: config reset app.main.limit"), await Run("config get app.main.limit"));
+        Assert.Contains("Value: d", await Run("config get app.main.extra.deep.key"));
     }
 
     [Fact]
@@ -201,7 +222,7 @@ public sealed class ConfigCommandTests : IAsyncLifetime
         Assert.Equal("Updated app.main.tags = [\"a\",\"b\",\"c\"] (version 2)", await Run("config set app.main.tags a,b, c"));
         Assert.Equal("Updated app.main.beta = true (version 3)", await Run("config set app.main.beta yes"));
         Assert.Equal("Updated app.main.mode = b (version 4)", await Run("config set app.main.mode b"));
-        Assert.Contains("Value         [\"a\",\"b\",\"c\"]", await Run("config get app.main.tags"));
+        Assert.Contains("Value: [\"a\",\"b\",\"c\"]", await Run("config get app.main.tags"));
     }
 
     [Fact]
@@ -239,7 +260,7 @@ public sealed class ConfigCommandTests : IAsyncLifetime
         var all = await Run("config get app") + await Run("config get app.main.apiKey");
         Assert.DoesNotContain("sk_cmd_secret", all);
         var entry = await Run("config get app.main.apiKey");
-        Assert.Contains("Value         (set)", entry);
+        Assert.Contains("Value: (set)", entry);
         Assert.DoesNotContain("Default", entry);
         Assert.Matches(@"^Reset app\.main\.apiKey = \(not set\)", await Run("config reset app.main.apiKey"));
     }
@@ -251,7 +272,7 @@ public sealed class ConfigCommandTests : IAsyncLifetime
         Assert.Matches(@"^Reset app\.main\.limit = 5 \(version \d+\)$", await Run("config reset app.main.limit"));
         Assert.Equal("Updated custom.custom.motd = Hello there (version 1)", await Run("config set custom.custom.motd Hello there"));
         Assert.Equal("Updated custom.custom.retries = 3 (version 2)", await Run("config set custom.custom.retries 3"));
-        Assert.Contains("Type          number", await Run("config get custom.custom.retries"));
+        Assert.Contains("Type: number", await Run("config get custom.custom.retries"));
         Assert.Equal("Reset custom.custom.motd (version 3)", await Run("config reset custom.custom.motd"));
         Assert.StartsWith("Error: version conflict", await Run("config reset app.main.limit --expected-version 0"));
         Assert.Contains("usage: config reset", await Run("config reset"));
@@ -312,9 +333,9 @@ public sealed class ConfigCommandProtectedTests : IAsyncLifetime
     public async Task ConfigRead_ForListAndGet()
     {
         Assert.Equal(403, (await ConfigCommands.RunAsync(_h.Client, "config list", _runner)).Status);
-        var ok = await ConfigCommands.RunAsync(_h.Client, "config get app.main.limit", _reader);
-        Assert.Equal(200, ok.Status);
-        Assert.Contains("Value         5", ok.Text);
+        var ok = await ConfigCommands.PlainAsync(_h.Client, "config get app.main.limit", _reader);
+        Assert.Equal(0, ok.ExitCode);
+        Assert.Contains("Value: 5", ok.Text);
     }
 
     [Fact]
@@ -353,7 +374,7 @@ public sealed class ConfigCommandStoreTests : IDisposable
     public async Task AJsonFileOutsideTheApp_ItsNameOnly_KeptAcrossRestarts()
     {
         await using var host = await ConfigTestHost.StartAsync(cli => cli.SetConfigStore(new JsonFileConfigStore(Path.Combine(_dir, "qcli-demo-config.json"))));
-        var text = (await ConfigCommands.RunAsync(host.Client, "config list")).Text;
+        var text = (await ConfigCommands.PlainAsync(host.Client, "config list")).Text;
         Assert.Equal("Default store: JSON file (qcli-demo-config.json), kept across restarts", text.Split('\n')[0]);
         Assert.DoesNotContain(_dir, text);
     }
@@ -362,7 +383,7 @@ public sealed class ConfigCommandStoreTests : IDisposable
     public async Task AStoreThatDoesNotDescribeItself_ACustomStoreNamedAfterItsClass()
     {
         await using var host = await ConfigTestHost.StartAsync(cli => cli.SetConfigStore(new VaultConfigStore()));
-        var text = (await ConfigCommands.RunAsync(host.Client, "config list")).Text;
+        var text = (await ConfigCommands.PlainAsync(host.Client, "config list")).Text;
         Assert.Equal("Default store: Custom store (VaultConfigStore), kept across restarts", text.Split('\n')[0]);
     }
 }

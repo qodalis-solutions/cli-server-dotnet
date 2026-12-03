@@ -22,7 +22,7 @@ namespace Qodalis.Cli.Plugin.Admin.Commands;
 /// status</c>) also <c>server:restart</c>, <c>console install|update|remove</c> also <c>console:install</c>.
 /// Server settings are the core <c>config</c> command. Reads the services the admin routes use.
 /// </summary>
-public sealed partial class CliAdminCommandProcessor : CliCommandProcessor
+public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <summary>The module of the <c>admin</c> command (<c>admin plugins disable</c> refuses it: that would disable this command).</summary>
     public const string ModuleName = "admin";
@@ -54,8 +54,8 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor
     public override IEnumerable<string>? RequiredPermissions { get; set; } = [CliRoutePolicy.AdminAccess];
 
     /// <summary><c>admin</c> alone: the status.</summary>
-    public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) =>
-        _status.HandleAsync(command, cancellationToken);
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+        _status.HandleOutputAsync(command, output, cancellationToken);
 
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -76,6 +76,11 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor
 
     private static string Number(double value) => value.ToString(CultureInfo.InvariantCulture);
 
+    private static KeyValuePair<string, object?> Entry(string key, object? value) => new(key, value);
+
+    /// <summary>Status tones of the command modules.</summary>
+    private static readonly Dictionary<string, string> ModuleTones = new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted };
+
     /// <summary>A whole number flag from 1 to <paramref name="max"/>: <paramref name="fallback"/> when absent, an error text when invalid.</summary>
     private static (int Value, string? Error) IntArg(CliProcessCommand command, string[] names, int fallback, int max, string label)
     {
@@ -89,7 +94,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor
         return (fallback, null);
     }
 
-    private sealed class StatusProcessor(IServiceProvider services) : CliCommandProcessor
+    private sealed class StatusProcessor(IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         public override string Command { get; set; } = "status";
         public override string Description { get; set; } =
@@ -119,10 +124,18 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor
             new("admin status --history --minutes 15", "Memory and CPU over the last 15 minutes"),
         ];
 
-        public override async Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Output v2: one typed key-value (uptime as a duration, start as a datetime, commands and jobs as numbers,
+        /// features as tags) and the actions History and Logs; <c>--history</c> a heading and a typed key-value.
+        /// </summary>
+        public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
-            if (Flag(command, "history")) return History(command);
-            if (Has(command, "minutes")) return "Error: --minutes goes with --history";
+            if (Flag(command, "history")) return History(command, output);
+            if (Has(command, "minutes"))
+            {
+                output.Error("Error: --minutes goes with --history");
+                return 1;
+            }
             var status = await services.GetRequiredService<ServerStatus>().SnapshotAsync(cancellationToken);
             var plugins = services.GetService<CliInstalledPlugins>()?.All ?? [];
             var server = plugins.FirstOrDefault(p => p.Id == "Qodalis.Cli") ?? plugins.FirstOrDefault();
@@ -138,27 +151,38 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor
                 {
                     if (!body.ContainsKey(key)) body[key] = null;
                 }
-                return body.ToJsonString(Json);
+                output.Text(body.ToJsonString(Json));
+                return 0;
             }
-            var rows = new (string Key, string Value)[]
-            {
-                ("Server", server == null ? "unknown" : $"{server.Id}{(server.Version != null ? $" {server.Version}" : "")}"),
-                ("Platform", $"{status.Platform} {status.PlatformVersion} ({status.Os})"),
-                ("Uptime", $"{AdminFormat.Duration(status.UptimeSeconds)} (since {AdminFormat.ShortTime(status.StartedAt)})"),
-                ("Memory", AdminFormat.MemoryLine(status)),
-                ("CPU", status.CpuUsagePercent is { } cpu ? $"{Number(cpu)}%" : "n/a"),
-                ("Connections", $"{status.ActiveWsConnections} WebSocket, {status.ActiveShellSessions} shell"),
-                ("Commands", status.RegisteredCommands.ToString(CultureInfo.InvariantCulture)),
-                ("Jobs", status.RegisteredJobs.ToString(CultureInfo.InvariantCulture)),
-                ("Features", status.EnabledFeatures.Count > 0 ? string.Join(", ", status.EnabledFeatures) : "none"),
-            };
-            return string.Join('\n', rows.Select(r => $"{r.Key,-12}{r.Value}"));
+            output.KeyValue(
+            [
+                Entry("Server", server == null ? "unknown" : $"{server.Id}{(server.Version != null ? $" {server.Version}" : "")}"),
+                Entry("Platform", $"{status.Platform} {status.PlatformVersion} ({status.Os})"),
+                Entry("Uptime", CliTyped.Duration(Math.Max(0, status.UptimeSeconds) * 1000d)),
+                Entry("Started", new CliTyped(status.StartedAt, CliColumnTypes.DateTime)),
+                Entry("Memory", AdminFormat.MemoryLine(status)),
+                Entry("CPU", status.CpuUsagePercent is { } cpu ? $"{Number(cpu)}%" : "n/a"),
+                Entry("Connections", $"{status.ActiveWsConnections} WebSocket, {status.ActiveShellSessions} shell"),
+                Entry("Commands", CliTyped.Number(status.RegisteredCommands)),
+                Entry("Jobs", CliTyped.Number(status.RegisteredJobs)),
+                Entry("Features", CliTyped.Tags(status.EnabledFeatures)),
+            ]);
+            output.Actions(
+            [
+                new CliAction { Label = "History", Command = "admin status --history" },
+                new CliAction { Label = "Logs", Command = "admin logs" },
+            ]);
+            return 0;
         }
 
-        private string History(CliProcessCommand command)
+        private int History(CliProcessCommand command, ICliOutput output)
         {
             var (minutes, error) = IntArg(command, ["minutes"], StatusHistory.DefaultHistoryMinutes, StatusHistory.MaxHistoryMinutes, "--minutes");
-            if (error != null) return error;
+            if (error != null)
+            {
+                output.Error(error);
+                return 1;
+            }
             var samples = services.GetService<StatusHistory>()?.GetSamples(minutes) ?? [];
             var summary = StatusHistorySummary.Of(samples);
             var interval = (int)StatusHistory.Interval.TotalSeconds;
@@ -167,20 +191,32 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor
                 var body = new JsonObject { ["minutes"] = minutes, ["intervalSeconds"] = interval };
                 foreach (var (key, value) in JsonSerializer.SerializeToNode(summary, Json)!.AsObject().ToList())
                     body[key] = value?.DeepClone();
-                return body.ToJsonString(Json);
+                output.Text(body.ToJsonString(Json));
+                return 0;
             }
-            if (summary.Count == 0) return $"No status samples in the last {minutes} min.";
+            if (summary.Count == 0)
+            {
+                output.Info($"No status samples in the last {minutes} min.");
+                return 0;
+            }
             static string Range(StatusRange r, string unit) =>
                 $"min {Number(r.Min)}{unit}  avg {Number(r.Avg)}{unit}  max {Number(r.Max)}{unit}";
-            return string.Join('\n',
-                $"Last {minutes} min: {summary.Count} sample(s) every {interval} s, {AdminFormat.ShortTime(summary.From!)} to {AdminFormat.ShortTime(summary.To!)}",
-                $"{"Memory",-12}{Range(summary.MemoryMb!, " MB")}",
-                $"{"CPU",-12}{(summary.CpuPercent is { } cpu ? Range(cpu, "%") : "n/a")}",
-                $"{"Peak",-12}{summary.MaxWsConnections} WebSocket, {summary.MaxShellSessions} shell");
+            output.Heading($"Last {minutes} min", level: 2, icon: CliIcons.Clock);
+            output.KeyValue(
+            [
+                Entry("Samples", CliTyped.Number(summary.Count)),
+                Entry("Interval", CliTyped.Duration(interval * 1000d)),
+                Entry("From", new CliTyped(summary.From, CliColumnTypes.DateTime)),
+                Entry("To", new CliTyped(summary.To, CliColumnTypes.DateTime)),
+                Entry("Memory", Range(summary.MemoryMb!, " MB")),
+                Entry("CPU", summary.CpuPercent is { } cpu ? Range(cpu, "%") : "n/a"),
+                Entry("Peak", $"{summary.MaxWsConnections} WebSocket, {summary.MaxShellSessions} shell"),
+            ]);
+            return 0;
         }
     }
 
-    private sealed class PluginsProcessor : CliCommandProcessor
+    private sealed class PluginsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
     {
         private readonly PluginsListProcessor _list;
 
@@ -206,11 +242,11 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
 
-        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) =>
-            _list.HandleAsync(command, cancellationToken);
+        public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+            _list.HandleOutputAsync(command, output, cancellationToken);
     }
 
-    private sealed class PluginsListProcessor(IServiceProvider services) : CliCommandProcessor
+    private sealed class PluginsListProcessor(IServiceProvider services) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         public override string Command { get; set; } = "list";
         public override IEnumerable<string>? Aliases { get; set; } = ["ls"];
@@ -218,16 +254,20 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor
         public override string? Module { get; set; } = ModuleName;
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParam];
 
-        public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
+        /// <summary>Output v2: a table ID, Name, Version, Status (enabled/disabled), Commands (number).</summary>
+        public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
             var modules = services.GetRequiredService<ModuleRegistry>().List();
-            if (Flag(command, "json")) return Task.FromResult(ToJson(modules));
-            if (modules.Count == 0) return Task.FromResult("No command modules registered.");
-            return Task.FromResult(AdminFormat.Table(["ID", "Name", "Version", "Status", "Commands"], modules.Select(m => new[]
+            if (Flag(command, "json")) output.Text(ToJson(modules));
+            else if (modules.Count == 0) output.Info("No command modules registered.");
+            else
             {
-                m.Id, m.Name, string.IsNullOrEmpty(m.Version) ? "-" : m.Version, m.Enabled ? "enabled" : "disabled",
-                m.ProcessorCount.ToString(CultureInfo.InvariantCulture),
-            }).ToList()));
+                output.Table(modules.Select(m => new object?[]
+                {
+                    m.Id, m.Name, string.IsNullOrEmpty(m.Version) ? "-" : m.Version, m.Enabled ? "enabled" : "disabled", m.ProcessorCount,
+                }), [Col.Text("ID"), Col.Text("Name"), Col.Text("Version"), Col.Status("Status", ModuleTones), Col.Number("Commands")]);
+            }
+            return Task.FromResult(0);
         }
     }
 

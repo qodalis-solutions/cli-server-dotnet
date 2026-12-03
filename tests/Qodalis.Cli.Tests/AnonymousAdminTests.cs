@@ -157,8 +157,8 @@ public sealed class AnonymousAdminTests : IAsyncDisposable
             o.Runtime = runtime;
         }));
         var registry = h.Service<ICliCommandRegistry>();
-        Assert.StartsWith("Error: restart needs sign-in", (await h.RunAnonymous("admin restart --yes")).Text);
-        Assert.StartsWith("Restarting the server", (await ConfigCommands.RunAsync(h.Client, registry, "admin restart --yes", h.Token)).Text);
+        Assert.Contains("Error: restart needs sign-in", (await h.RunAnonymous("admin restart --yes")).Text);
+        Assert.Contains("\nRestarting the server", (await ConfigCommands.PlainAsync(h.Client, registry, "admin restart --yes", h.Token)).Text);
         await h.Service<CliServerRestart>().Completion!;
     }
 }

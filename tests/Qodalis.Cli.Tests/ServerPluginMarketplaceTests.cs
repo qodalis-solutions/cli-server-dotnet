@@ -960,7 +960,7 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
     {
         PublishFixture();
         var (host, client, token) = await StartAsync(TempDir());
-        async Task<string> Run(string line) => (await ConfigCommands.RunAsync(client, host.Services.GetRequiredService<ICliCommandRegistry>(), line, token)).Text;
+        async Task<string> Run(string line) => (await ConfigCommands.PlainAsync(client, host.Services.GetRequiredService<ICliCommandRegistry>(), line, token)).Text;
 
         var search = await Run("admin plugins search fixture");
         Assert.Contains("Plugin", search);
@@ -974,8 +974,9 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
             await Run("admin plugins install fixture@1.0.0"));
         var installed = await Run("admin plugins installed");
         Assert.Contains("1 server plugin(s) from https://market.test (install: verified)", installed);
-        Assert.Contains("1.0.0 (update available)", installed);
-        Assert.Contains("pending restart", installed);
+        Assert.Contains("\nPlugin | Package | Version | Update | Status | Error | Installed | By\n", installed);
+        Assert.Contains(" | 1.0.0 | yes | pending |  | ", installed);
+        Assert.EndsWith("\nUpdate fixture: admin plugins update fixture", installed);
         Assert.Equal("Updated fixture from 1.0.0 to 1.1.0.\nRestart the server to apply it: admin restart (or the Console).",
             await Run("admin plugins update fixture"));
         Assert.Equal("fixture is already at 1.1.0.", await Run("admin plugins update fixture"));

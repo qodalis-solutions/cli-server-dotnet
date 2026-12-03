@@ -82,13 +82,13 @@ public sealed class DatabasesRunsCommandTests : IAsyncLifetime
         await Task.Delay(20);
         await databases.RunAsync("main", "up", new CliMigrationRunOptions { Trigger = "api" });
 
-        var (_, text, body) = await Run(h, "databases runs main");
-        Assert.Equal(0, body.GetProperty("exitCode").GetInt32());
+        var (exitCode, text) = await ConfigCommands.PlainAsync(h.Client, h.Service<ICliCommandRegistry>(), "databases runs main");
+        Assert.Equal(0, exitCode);
         var lines = text.Split('\n');
         Assert.Equal("main (sqlite): 2 of 2 run(s)", lines[0]);
-        Assert.Matches(@"^Started\s+Dir\s+Status\s+Count\s+Trigger$", lines[1]);
-        Assert.Matches(@"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d up\s+failed\s+0\s+api\s+.*already exists", lines[2]);
-        Assert.Matches(@"up\s+succeeded\s+2\s+terminal \(alice\)\s+to 2$", lines[3]);
+        Assert.Equal("Started | Direction | Status | Count | Trigger | Target | Error", lines[1]);
+        Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S* \| up \| failed \| 0 \| api \|  \| .*already exists", lines[2]);
+        Assert.Matches(@" \| up \| succeeded \| 2 \| terminal \(alice\) \| 2 \| $", lines[3]);
     }
 
     [Fact]
@@ -102,8 +102,9 @@ public sealed class DatabasesRunsCommandTests : IAsyncLifetime
         await Task.Delay(20);
         await databases.RunAsync("main", "down", new CliMigrationRunOptions { To = "base" });
 
-        Assert.Equal("main (sqlite): 1 of 3 run(s)", (await Run(h, "databases runs -n 1")).Text.Split('\n')[0]);
-        Assert.Equal(4, (await Run(h, "databases runs --limit 2")).Text.Split('\n').Length);
+        var registry = h.Service<ICliCommandRegistry>();
+        Assert.Equal("main (sqlite): 1 of 3 run(s)", (await ConfigCommands.PlainAsync(h.Client, registry, "databases runs -n 1")).Text.Split('\n')[0]);
+        Assert.Equal(4, (await ConfigCommands.PlainAsync(h.Client, registry, "databases runs --limit 2")).Text.Split('\n').Length);
         var json = JsonDocument.Parse((await Run(h, "databases runs main -n 2 --json")).Text).RootElement;
         Assert.Equal(3, json.GetProperty("total").GetInt32());
         Assert.Equal(2, json.GetProperty("items").GetArrayLength());
