@@ -1,7 +1,9 @@
+using System.Globalization;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Qodalis.Cli.Abstractions;
 using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Cli.Models;
 using Qodalis.Cli.Plugin.Aws.Services;
 using Qodalis.Cli.Services;
 
@@ -25,7 +27,7 @@ internal static class S3Helpers
     }
 
     /// <summary>
-    /// Formats a byte count into a human-readable string (e.g., "1.5 MB").
+    /// Formats a byte count into a human-readable string (e.g., "1.5 MB"), invariant culture.
     /// </summary>
     /// <param name="bytes">The number of bytes.</param>
     /// <returns>A formatted string with the appropriate unit.</returns>
@@ -34,17 +36,19 @@ internal static class S3Helpers
         if (bytes == 0) return "0 B";
         string[] units = ["B", "KB", "MB", "GB", "TB"];
         var i = (int)Math.Floor(Math.Log(bytes) / Math.Log(1024));
-        return $"{bytes / Math.Pow(1024, i):F1} {units[i]}";
+        return (bytes / Math.Pow(1024, i)).ToString("F1", CultureInfo.InvariantCulture) + " " + units[i];
     }
 }
 
 /// <summary>
 /// Handles the "s3 ls" command to list S3 buckets or objects within a bucket.
 /// </summary>
-internal class S3LsProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class S3LsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "ls";
+
+    /// <inheritdoc />
     public override bool? AcceptsRawInput { get; set; } = true;
 
     /// <inheritdoc />
@@ -52,22 +56,7 @@ internal class S3LsProcessor : CliCommandProcessor, ICliCommandProcessor
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-    [
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
-    ];
+        [AwsOutput.RegionParameter(), AwsOutput.ProfileParameter(), AwsOutput.OutputParameter()];
 
     private readonly AwsCredentialManager _credentialManager;
 
@@ -81,100 +70,98 @@ internal class S3LsProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>
+    /// Output v2: without a value a progress and a table Name, Created (datetime) of the buckets (a row lists the
+    /// bucket); with <c>s3://bucket[/prefix]</c> a table Last Modified (datetime), Size (bytes), Key of the objects
+    /// (a row pre-signs the object).
+    /// </summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonS3Client>(regionOverride, profileOverride);
-
         var value = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(value))
         {
             try
             {
-                var response = await client.ListBucketsAsync(ct);
+                var client = AwsOutput.Client<AmazonS3Client>(_credentialManager, command);
+                var response = await AwsOutput.WithProgress(output, command, "Listing buckets ...",
+                    () => client.ListBucketsAsync(cancellationToken));
                 var buckets = response.Buckets ?? [];
 
                 if (buckets.Count == 0)
                 {
-                    builder.WriteText("No buckets found.", "warning");
-                    return builder.Build();
+                    output.Info("No buckets found.");
+                    return 0;
                 }
 
-                var items = buckets.Select(b =>
-                {
-                    var date = b.CreationDate != default ? b.CreationDate.ToString("yyyy-MM-dd") : "(unknown)";
-                    return $"{date}  {b.BucketName}";
-                }).ToArray();
-
-                builder.WriteList(items);
+                return AwsOutput.WriteList(output, command, buckets,
+                    buckets.Select(b => new object?[] { b.BucketName, AwsOutput.Date(b.CreationDate) }).ToList(),
+                    [Col.Text("Name"), Col.DateTime("Created")],
+                    buckets.Select(b => string.IsNullOrEmpty(b.BucketName) ? null : $"aws s3 ls s3://{b.BucketName}").ToList(),
+                    textItems: buckets.Select(b => $"{AwsOutput.DateText(b.CreationDate, "yyyy-MM-dd")}  {b.BucketName}").ToList());
             }
             catch (Exception ex)
             {
-                builder.WriteText($"Failed to list buckets: {ex.Message}", "error");
-                builder.SetExitCode(1);
+                return AwsOutput.Error(output, $"Failed to list buckets: {ex.Message}");
             }
-
-            return builder.Build();
         }
 
         var parsed = S3Helpers.ParseS3Uri(value);
         if (parsed == null)
         {
-            builder.WriteText($"Invalid S3 URI: \"{value}\". Expected format: s3://bucket[/prefix]", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
+            return AwsOutput.Error(output, $"Invalid S3 URI: \"{value}\". Expected format: s3://bucket[/prefix]");
         }
 
+        var (bucket, prefix) = parsed.Value;
         try
         {
-            var request = new ListObjectsV2Request
+            var client = AwsOutput.Client<AmazonS3Client>(_credentialManager, command);
+            var objects = await AwsOutput.WithProgress(output, command, $"Listing objects in s3://{bucket}/{prefix} ...", async () =>
             {
-                BucketName = parsed.Value.Bucket,
-                Prefix = string.IsNullOrEmpty(parsed.Value.Key) ? null : parsed.Value.Key,
-            };
-
-            var objects = new List<S3Object>();
-            ListObjectsV2Response listResponse;
-            do
-            {
-                listResponse = await client.ListObjectsV2Async(request, ct);
-                objects.AddRange(listResponse.S3Objects ?? []);
-                request.ContinuationToken = listResponse.NextContinuationToken;
-            } while (listResponse.IsTruncated);
+                var request = new ListObjectsV2Request
+                {
+                    BucketName = bucket,
+                    Prefix = string.IsNullOrEmpty(prefix) ? null : prefix,
+                };
+                var all = new List<S3Object>();
+                ListObjectsV2Response page;
+                do
+                {
+                    page = await client.ListObjectsV2Async(request, cancellationToken);
+                    all.AddRange(page.S3Objects ?? []);
+                    request.ContinuationToken = page.NextContinuationToken;
+                } while (page.IsTruncated);
+                return all;
+            });
 
             if (objects.Count == 0)
             {
-                builder.WriteText($"No objects found in s3://{parsed.Value.Bucket}/{parsed.Value.Key}", "warning");
-                return builder.Build();
+                output.Info($"No objects found in s3://{bucket}/{prefix}");
+                return 0;
             }
 
-            var headers = new[] { "Last Modified", "Size", "Key" };
-            var rows = objects.Select(obj => new[]
-            {
-                obj.LastModified != default ? obj.LastModified.ToString("yyyy-MM-dd HH:mm:ss") : "(unknown)",
-                S3Helpers.FormatBytes(obj.Size),
-                obj.Key ?? "",
-            }).ToArray();
-
-            builder.WriteTable(headers, rows);
+            return AwsOutput.WriteList(output, command, objects,
+                objects.Select(o => new object?[] { AwsOutput.Date(o.LastModified), o.Size, o.Key }).ToList(),
+                [Col.DateTime("Last Modified"), Col.Bytes("Size"), Col.Text("Key")],
+                objects.Select(o => string.IsNullOrEmpty(o.Key) ? null : $"aws s3 presign s3://{bucket}/{o.Key}").ToList(),
+                textRows: objects.Select(o => new[]
+                {
+                    AwsOutput.DateText(o.LastModified, "yyyy-MM-dd HH:mm:ss"),
+                    S3Helpers.FormatBytes(o.Size),
+                    o.Key ?? "",
+                }).ToList());
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to list objects: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to list objects: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Handles the "s3 cp" command to copy objects between S3 locations (S3-to-S3 only).
 /// </summary>
-internal class S3CpProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class S3CpProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "cp";
@@ -199,20 +186,8 @@ internal class S3CpProcessor : CliCommandProcessor, ICliCommandProcessor
             Type = CommandParameterType.String,
             Required = true,
         },
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
+        AwsOutput.RegionParameter(),
+        AwsOutput.ProfileParameter(),
     ];
 
     private readonly AwsCredentialManager _credentialManager;
@@ -227,72 +202,50 @@ internal class S3CpProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a progress, then a success text. Not destructive: no confirm.</summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var source = CliValueHelpers.GetPositionalText(command);
-        var dest = command.Args.TryGetValue("dest", out var d) ? d.ToString() : null;
+        var dest = AwsOutput.Arg(command, "dest");
 
         if (string.IsNullOrEmpty(source))
-        {
-            builder.WriteText("Source S3 URI is required. Usage: s3 cp <s3://bucket/key> --dest <s3://bucket/key>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
+            return AwsOutput.Error(output, "Source S3 URI is required. Usage: s3 cp <s3://bucket/key> --dest <s3://bucket/key>");
 
         if (string.IsNullOrEmpty(dest))
-        {
-            builder.WriteText("Destination is required. Use --dest <s3://bucket/key>.", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
+            return AwsOutput.Error(output, "Destination is required. Use --dest <s3://bucket/key>.");
 
         var srcParsed = S3Helpers.ParseS3Uri(source);
         if (srcParsed == null || string.IsNullOrEmpty(srcParsed.Value.Key))
-        {
-            builder.WriteText($"Invalid source S3 URI: \"{source}\". Expected format: s3://bucket/key", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
+            return AwsOutput.Error(output, $"Invalid source S3 URI: \"{source}\". Expected format: s3://bucket/key");
 
         var dstParsed = S3Helpers.ParseS3Uri(dest);
         if (dstParsed == null || string.IsNullOrEmpty(dstParsed.Value.Key))
-        {
-            builder.WriteText($"Invalid destination S3 URI: \"{dest}\". Expected format: s3://bucket/key", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
-
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonS3Client>(regionOverride, profileOverride);
+            return AwsOutput.Error(output, $"Invalid destination S3 URI: \"{dest}\". Expected format: s3://bucket/key");
 
         try
         {
-            await client.CopyObjectAsync(new CopyObjectRequest
+            var client = AwsOutput.Client<AmazonS3Client>(_credentialManager, command);
+            await AwsOutput.WithProgress(output, command, $"Copying {source} to {dest} ...", () => client.CopyObjectAsync(new CopyObjectRequest
             {
                 SourceBucket = srcParsed.Value.Bucket,
                 SourceKey = srcParsed.Value.Key,
                 DestinationBucket = dstParsed.Value.Bucket,
                 DestinationKey = dstParsed.Value.Key,
-            }, ct);
-
-            builder.WriteText($"Copied {source} to {dest}", "success");
+            }, cancellationToken));
+            output.Success($"Copied {source} to {dest}");
+            return 0;
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to copy object: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to copy object: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Handles the "s3 rm" command to delete an S3 object, with optional dry-run support.
 /// </summary>
-internal class S3RmProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class S3RmProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "rm";
@@ -309,26 +262,10 @@ internal class S3RmProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
     [
-        new CliCommandParameterDescriptor
-        {
-            Name = "dry-run",
-            Description = "Preview without deleting",
-            Type = CommandParameterType.Boolean,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
+        AwsOutput.DryRunParameter("Preview without deleting"),
+        AwsOutput.RegionParameter(),
+        AwsOutput.ProfileParameter(),
+        AwsOutput.YesParameter("Delete without asking"),
     ];
 
     private readonly AwsCredentialManager _credentialManager;
@@ -343,60 +280,55 @@ internal class S3RmProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>
+    /// Output v2: <c>--dry-run</c> a warning; otherwise asks <c>Delete &lt;uri&gt;?</c> (flag <c>yes</c>, also
+    /// <c>-y</c>), a progress, a success text.
+    /// </summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var value = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(value))
-        {
-            builder.WriteText("S3 URI is required. Usage: s3 rm <s3://bucket/key>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
+            return AwsOutput.Error(output, "S3 URI is required. Usage: s3 rm <s3://bucket/key>");
 
         var parsed = S3Helpers.ParseS3Uri(value);
         if (parsed == null || string.IsNullOrEmpty(parsed.Value.Key))
+            return AwsOutput.Error(output, $"Invalid S3 URI: \"{value}\". Expected format: s3://bucket/key");
+
+        if (AwsOutput.IsDryRun(command))
         {
-            builder.WriteText($"Invalid S3 URI: \"{value}\". Expected format: s3://bucket/key", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
+            output.Warning($"[DRY RUN] Would delete {value}");
+            return 0;
         }
 
-        if (command.Args.ContainsKey("dry-run"))
+        if (!await AwsOutput.ConfirmDestructive(command, output, $"Delete {value}?"))
         {
-            builder.WriteText($"[DRY RUN] Would delete {value}", "warning");
-            return builder.Build();
+            output.Info("Not deleted.");
+            return 0;
         }
-
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonS3Client>(regionOverride, profileOverride);
 
         try
         {
-            await client.DeleteObjectAsync(new DeleteObjectRequest
+            var client = AwsOutput.Client<AmazonS3Client>(_credentialManager, command);
+            await AwsOutput.WithProgress(output, command, $"Deleting {value} ...", () => client.DeleteObjectAsync(new DeleteObjectRequest
             {
                 BucketName = parsed.Value.Bucket,
                 Key = parsed.Value.Key,
-            }, ct);
-
-            builder.WriteText($"Deleted {value}", "success");
+            }, cancellationToken));
+            output.Success($"Deleted {value}");
+            return 0;
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to delete object: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to delete object: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Handles the "s3 mb" command to create a new S3 bucket.
 /// </summary>
-internal class S3MbProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class S3MbProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "mb";
@@ -412,22 +344,7 @@ internal class S3MbProcessor : CliCommandProcessor, ICliCommandProcessor
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-    [
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
-    ];
+        [AwsOutput.RegionParameter(), AwsOutput.ProfileParameter()];
 
     private readonly AwsCredentialManager _credentialManager;
 
@@ -441,41 +358,34 @@ internal class S3MbProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a progress, a success text, then an action List -> <c>aws s3 ls s3://&lt;name&gt;</c>.</summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var bucketName = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(bucketName))
-        {
-            builder.WriteText("Bucket name is required. Usage: s3 mb <bucket-name>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
-
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonS3Client>(regionOverride, profileOverride);
+            return AwsOutput.Error(output, "Bucket name is required. Usage: s3 mb <bucket-name>");
 
         try
         {
-            await client.PutBucketAsync(new PutBucketRequest { BucketName = bucketName }, ct);
-            builder.WriteText($"Bucket \"{bucketName}\" created successfully.", "success");
+            var client = AwsOutput.Client<AmazonS3Client>(_credentialManager, command);
+            await AwsOutput.WithProgress(output, command, $"Creating bucket {bucketName} ...",
+                () => client.PutBucketAsync(new PutBucketRequest { BucketName = bucketName }, cancellationToken));
+            output.Success($"Bucket \"{bucketName}\" created successfully.");
+            output.Actions([new CliAction { Label = "List", Command = $"aws s3 ls s3://{bucketName}" }]);
+            return 0;
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to create bucket: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to create bucket: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Handles the "s3 rb" command to delete an S3 bucket, with optional dry-run support.
 /// </summary>
-internal class S3RbProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class S3RbProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "rb";
@@ -492,26 +402,10 @@ internal class S3RbProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
     [
-        new CliCommandParameterDescriptor
-        {
-            Name = "dry-run",
-            Description = "Preview without deleting",
-            Type = CommandParameterType.Boolean,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
+        AwsOutput.DryRunParameter("Preview without deleting"),
+        AwsOutput.RegionParameter(),
+        AwsOutput.ProfileParameter(),
+        AwsOutput.YesParameter("Delete the bucket without asking"),
     ];
 
     private readonly AwsCredentialManager _credentialManager;
@@ -526,47 +420,48 @@ internal class S3RbProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>
+    /// Output v2: <c>--dry-run</c> a warning; otherwise asks <c>Delete bucket &lt;name&gt;?</c> (flag <c>yes</c>,
+    /// also <c>-y</c>), a progress, a success text.
+    /// </summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var bucketName = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(bucketName))
+            return AwsOutput.Error(output, "Bucket name is required. Usage: s3 rb <bucket-name>");
+
+        if (AwsOutput.IsDryRun(command))
         {
-            builder.WriteText("Bucket name is required. Usage: s3 rb <bucket-name>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
+            output.Warning($"[DRY RUN] Would delete bucket \"{bucketName}\"");
+            return 0;
         }
 
-        if (command.Args.ContainsKey("dry-run"))
+        if (!await AwsOutput.ConfirmDestructive(command, output, $"Delete bucket {bucketName}?"))
         {
-            builder.WriteText($"[DRY RUN] Would delete bucket \"{bucketName}\"", "warning");
-            return builder.Build();
+            output.Info("Not deleted.");
+            return 0;
         }
-
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonS3Client>(regionOverride, profileOverride);
 
         try
         {
-            await client.DeleteBucketAsync(new DeleteBucketRequest { BucketName = bucketName }, ct);
-            builder.WriteText($"Bucket \"{bucketName}\" deleted successfully.", "success");
+            var client = AwsOutput.Client<AmazonS3Client>(_credentialManager, command);
+            await AwsOutput.WithProgress(output, command, $"Deleting bucket {bucketName} ...",
+                () => client.DeleteBucketAsync(new DeleteBucketRequest { BucketName = bucketName }, cancellationToken));
+            output.Success($"Bucket \"{bucketName}\" deleted successfully.");
+            return 0;
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to delete bucket: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to delete bucket: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Handles the "s3 presign" command to generate a time-limited pre-signed URL for an S3 object.
 /// </summary>
-internal class S3PresignProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class S3PresignProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "presign";
@@ -588,20 +483,8 @@ internal class S3PresignProcessor : CliCommandProcessor, ICliCommandProcessor
             Type = CommandParameterType.Number,
             DefaultValue = "3600",
         },
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
+        AwsOutput.RegionParameter(),
+        AwsOutput.ProfileParameter(),
     ];
 
     private readonly AwsCredentialManager _credentialManager;
@@ -616,45 +499,25 @@ internal class S3PresignProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: the pre-signed URL (a text), then an info text "Expires in &lt;n&gt; seconds." (signed locally, no progress).</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var value = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(value))
-        {
-            builder.WriteText("S3 URI is required. Usage: s3 presign <s3://bucket/key>", "error");
-            builder.SetExitCode(1);
-            return Task.FromResult<ICliStructuredResponse?>(builder.Build());
-        }
+            return Task.FromResult(AwsOutput.Error(output, "S3 URI is required. Usage: s3 presign <s3://bucket/key>"));
 
         var parsed = S3Helpers.ParseS3Uri(value);
         if (parsed == null || string.IsNullOrEmpty(parsed.Value.Key))
-        {
-            builder.WriteText($"Invalid S3 URI: \"{value}\". Expected format: s3://bucket/key", "error");
-            builder.SetExitCode(1);
-            return Task.FromResult<ICliStructuredResponse?>(builder.Build());
-        }
+            return Task.FromResult(AwsOutput.Error(output, $"Invalid S3 URI: \"{value}\". Expected format: s3://bucket/key"));
 
-        var expiresIn = 3600;
-        if (command.Args.TryGetValue("expires", out var e) && int.TryParse(e.ToString(), out var parsed2))
-        {
-            expiresIn = parsed2;
-        }
-
+        var expiresIn = AwsOutput.Int(command, "expires", 3600);
         if (expiresIn <= 0)
-        {
-            builder.WriteText("--expires must be a positive number of seconds.", "error");
-            builder.SetExitCode(1);
-            return Task.FromResult<ICliStructuredResponse?>(builder.Build());
-        }
-
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonS3Client>(regionOverride, profileOverride);
+            return Task.FromResult(AwsOutput.Error(output, "--expires must be a positive number of seconds."));
 
         try
         {
+            var client = AwsOutput.Client<AmazonS3Client>(_credentialManager, command);
             var url = client.GetPreSignedURL(new GetPreSignedUrlRequest
             {
                 BucketName = parsed.Value.Bucket,
@@ -662,23 +525,21 @@ internal class S3PresignProcessor : CliCommandProcessor, ICliCommandProcessor
                 Expires = DateTime.UtcNow.AddSeconds(expiresIn),
             });
 
-            builder.WriteText(url);
-            builder.WriteText($"Expires in {expiresIn} seconds.", "muted");
+            output.Text(url);
+            output.Info($"Expires in {expiresIn.ToString(CultureInfo.InvariantCulture)} seconds.");
+            return Task.FromResult(0);
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to generate pre-signed URL: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return Task.FromResult(AwsOutput.Error(output, $"Failed to generate pre-signed URL: {ex.Message}"));
         }
-
-        return Task.FromResult<ICliStructuredResponse?>(builder.Build());
     }
 }
 
 /// <summary>
 /// Parent processor for S3 commands, aggregating ls, cp, rm, mb, rb, and presign sub-commands.
 /// </summary>
-public class S3Processor : CliCommandProcessor, ICliCommandProcessor
+public class S3Processor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "s3";
@@ -709,4 +570,8 @@ public class S3Processor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
+
+    /// <summary>Output v2: the sub-commands (a heading and a table Command, Description).</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+        AwsOutput.WriteSubCommands(output, "aws s3", Description, Processors);
 }

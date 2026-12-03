@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using Amazon.Lambda;
 using Amazon.Lambda.Model;
 using Amazon.CloudWatchLogs;
@@ -10,9 +12,9 @@ using Qodalis.Cli.Services;
 namespace Qodalis.Cli.Plugin.Aws.Processors;
 
 /// <summary>
-/// Handles the "lambda list" command to list all Lambda functions in the account.
+/// Handles the "lambda list" command to list all Lambda functions.
 /// </summary>
-internal class LambdaListProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class LambdaListProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "list";
@@ -22,22 +24,7 @@ internal class LambdaListProcessor : CliCommandProcessor, ICliCommandProcessor
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-    [
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
-    ];
+        [AwsOutput.RegionParameter(), AwsOutput.ProfileParameter(), AwsOutput.OutputParameter()];
 
     private readonly AwsCredentialManager _credentialManager;
 
@@ -51,49 +38,54 @@ internal class LambdaListProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>
+    /// Output v2: a progress, then a table Name, Runtime, Memory (bytes), Last Modified (datetime); a row shows the
+    /// function's logs.
+    /// </summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonLambdaClient>(regionOverride, profileOverride);
-
         try
         {
-            var response = await client.ListFunctionsAsync(new ListFunctionsRequest(), ct);
+            var client = AwsOutput.Client<AmazonLambdaClient>(_credentialManager, command);
+            var response = await AwsOutput.WithProgress(output, command, "Listing Lambda functions ...",
+                () => client.ListFunctionsAsync(new ListFunctionsRequest(), cancellationToken));
             var functions = response.Functions ?? [];
 
             if (functions.Count == 0)
             {
-                builder.WriteText("No Lambda functions found.", "warning");
-                return builder.Build();
+                output.Info("No Lambda functions found.");
+                return 0;
             }
 
-            var headers = new[] { "Name", "Runtime", "Memory (MB)", "Last Modified" };
-            var rows = functions.Select(fn => new[]
-            {
-                fn.FunctionName ?? "(unknown)",
-                fn.Runtime?.Value ?? "(unknown)",
-                fn.MemorySize > 0 ? fn.MemorySize.ToString() : "(unknown)",
-                fn.LastModified ?? "(unknown)",
-            }).ToArray();
-
-            builder.WriteTable(headers, rows);
+            return AwsOutput.WriteList(output, command, functions,
+                functions.Select(fn => new object?[]
+                {
+                    fn.FunctionName,
+                    fn.Runtime?.Value,
+                    fn.MemorySize > 0 ? (long?)fn.MemorySize * 1048576L : null,
+                    AwsOutput.Date(fn.LastModified),
+                }).ToList(),
+                [Col.Text("Name"), Col.Text("Runtime"), Col.Bytes("Memory"), Col.DateTime("Last Modified")],
+                functions.Select(fn => string.IsNullOrEmpty(fn.FunctionName) ? null : $"aws lambda logs {fn.FunctionName}").ToList(),
+                textRows: functions.Select(fn => new[]
+                {
+                    fn.FunctionName ?? "(unknown)",
+                    fn.Runtime?.Value ?? "(unknown)",
+                    fn.MemorySize > 0 ? fn.MemorySize.ToString(CultureInfo.InvariantCulture) : "(unknown)",
+                    fn.LastModified ?? "(unknown)",
+                }).ToList());
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to list Lambda functions: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to list Lambda functions: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Handles the "lambda invoke" command to invoke a Lambda function with an optional JSON payload.
 /// </summary>
-internal class LambdaInvokeProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class LambdaInvokeProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "invoke";
@@ -110,27 +102,9 @@ internal class LambdaInvokeProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
     [
-        new CliCommandParameterDescriptor
-        {
-            Name = "payload",
-            Aliases = ["-p"],
-            Description = "JSON payload to send to the function",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
+        AwsOutput.Param("payload", "-p", "JSON payload to send to the function"),
+        AwsOutput.RegionParameter(),
+        AwsOutput.ProfileParameter(),
     ];
 
     private readonly AwsCredentialManager _credentialManager;
@@ -145,71 +119,74 @@ internal class LambdaInvokeProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>
+    /// Output v2: a progress, then a json block <c>{ StatusCode, ExecutedVersion, Result }</c> (Result: the payload
+    /// parsed as JSON, else the string; null without one). Not destructive: no confirm.
+    /// </summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var functionName = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(functionName))
-        {
-            builder.WriteText("Function name is required. Usage: lambda invoke <function-name>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
+            return AwsOutput.Error(output, "Function name is required. Usage: lambda invoke <function-name>");
 
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var pr) ? pr.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonLambdaClient>(regionOverride, profileOverride);
-
-        var payloadStr = command.Args.TryGetValue("payload", out var p) ? p.ToString() : null;
+        var payloadStr = AwsOutput.Arg(command, "payload");
 
         try
         {
-            var request = new Amazon.Lambda.Model.InvokeRequest
-            {
-                FunctionName = functionName,
-            };
+            var client = AwsOutput.Client<AmazonLambdaClient>(_credentialManager, command);
+            var request = new InvokeRequest { FunctionName = functionName };
+            if (!string.IsNullOrEmpty(payloadStr)) request.Payload = payloadStr;
 
-            if (!string.IsNullOrEmpty(payloadStr))
-            {
-                request.Payload = payloadStr;
-            }
+            var response = await AwsOutput.WithProgress(output, command, $"Invoking {functionName} ...",
+                () => client.InvokeAsync(request, cancellationToken));
 
-            var response = await client.InvokeAsync(request, ct);
-
+            var body = await ReadAsync(response.Payload, cancellationToken);
             if (!string.IsNullOrEmpty(response.FunctionError))
             {
-                using var errorReader = new StreamReader(response.Payload);
-                var errorBody = await errorReader.ReadToEndAsync(ct);
-                builder.WriteText($"Function error ({response.FunctionError}): {errorBody}", "error");
-                builder.SetExitCode(1);
-                return builder.Build();
+                return AwsOutput.Error(output,
+                    $"Function error ({response.FunctionError}): {(string.IsNullOrEmpty(body) ? "(no details)" : body)}");
             }
 
-            using var reader = new StreamReader(response.Payload);
-            var resultBody = await reader.ReadToEndAsync(ct);
+            object? result = null;
+            if (!string.IsNullOrEmpty(body))
+            {
+                try
+                {
+                    result = JsonDocument.Parse(body).RootElement.Clone();
+                }
+                catch (JsonException)
+                {
+                    result = body;
+                }
+            }
 
-            builder.WriteJson(new
+            output.Json(new
             {
                 StatusCode = response.StatusCode,
                 ExecutedVersion = response.ExecutedVersion ?? "(unknown)",
-                Result = resultBody,
+                Result = result,
             });
+            return 0;
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to invoke function: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to invoke function: {ex.Message}");
         }
+    }
 
-        return builder.Build();
+    private static async Task<string?> ReadAsync(Stream? payload, CancellationToken cancellationToken)
+    {
+        if (payload == null) return null;
+        using var reader = new StreamReader(payload);
+        return await reader.ReadToEndAsync(cancellationToken);
     }
 }
 
 /// <summary>
 /// Handles the "lambda logs" command to fetch recent CloudWatch log events for a Lambda function.
 /// </summary>
-internal class LambdaLogsProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class LambdaLogsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "logs";
@@ -223,28 +200,9 @@ internal class LambdaLogsProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
     [
-        new CliCommandParameterDescriptor
-        {
-            Name = "limit",
-            Aliases = ["-l"],
-            Description = "Maximum number of log events (default: 50)",
-            Type = CommandParameterType.Number,
-            DefaultValue = "50",
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
+        AwsOutput.Param("limit", "-l", "Maximum number of log events (default: 50)", CommandParameterType.Number, "50"),
+        AwsOutput.RegionParameter(),
+        AwsOutput.ProfileParameter(),
     ];
 
     private readonly AwsCredentialManager _credentialManager;
@@ -259,77 +217,52 @@ internal class LambdaLogsProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a progress, then a table Time (datetime), Message of the log group <c>/aws/lambda/&lt;name&gt;</c>.</summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var functionName = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(functionName))
-        {
-            builder.WriteText("Function name is required. Usage: lambda logs <function-name>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
+            return AwsOutput.Error(output, "Function name is required. Usage: lambda logs <function-name>");
 
-        var limit = 50;
-        if (command.Args.TryGetValue("limit", out var l) && int.TryParse(l.ToString(), out var parsedLimit))
-        {
-            limit = parsedLimit;
-        }
-
+        var limit = AwsOutput.Int(command, "limit", 50);
         if (limit <= 0)
-        {
-            builder.WriteText("--limit must be a positive number.", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
-
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonCloudWatchLogsClient>(regionOverride, profileOverride);
+            return AwsOutput.Error(output, "--limit must be a positive number.");
 
         var logGroupName = $"/aws/lambda/{functionName}";
 
         try
         {
-            var response = await client.FilterLogEventsAsync(new FilterLogEventsRequest
-            {
-                LogGroupName = logGroupName,
-                Limit = limit,
-            }, ct);
-
+            var client = AwsOutput.Client<AmazonCloudWatchLogsClient>(_credentialManager, command);
+            var response = await AwsOutput.WithProgress(output, command, $"Fetching logs from {logGroupName} ...",
+                () => client.FilterLogEventsAsync(new FilterLogEventsRequest { LogGroupName = logGroupName, Limit = limit }, cancellationToken));
             var events = response.Events ?? [];
 
             if (events.Count == 0)
             {
-                builder.WriteText($"No log events found for {logGroupName}.", "warning");
-                return builder.Build();
+                output.Info($"No log events found for {logGroupName}.");
+                return 0;
             }
 
-            var lines = events.Select(e =>
-            {
-                var timestamp = DateTimeOffset.FromUnixTimeMilliseconds(e.Timestamp)
-                    .ToString("yyyy-MM-dd HH:mm:ss");
-                var message = e.Message?.TrimEnd() ?? "";
-                return $"{timestamp}  {message}";
-            });
-
-            builder.WriteText(string.Join("\n", lines));
+            output.Table(events.Select(e => new object?[]
+                {
+                    DateTimeOffset.FromUnixTimeMilliseconds(e.Timestamp),
+                    e.Message?.TrimEnd() ?? "",
+                }).ToList(),
+                [Col.DateTime("Time"), Col.Text("Message")]);
+            return 0;
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to fetch logs: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to fetch logs: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Parent processor for Lambda commands, aggregating list, invoke, and logs sub-commands.
 /// </summary>
-public class LambdaProcessor : CliCommandProcessor, ICliCommandProcessor
+public class LambdaProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "lambda";
@@ -357,4 +290,8 @@ public class LambdaProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
+
+    /// <summary>Output v2: the sub-commands (a heading and a table Command, Description).</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+        AwsOutput.WriteSubCommands(output, "aws lambda", Description, Processors);
 }

@@ -47,9 +47,9 @@ Check connectivity: `aws status`
 |---------|-------------|
 | `aws s3 ls [bucket]` | List buckets or objects in a bucket |
 | `aws s3 cp <source> <dest>` | Copy objects between S3 locations |
-| `aws s3 rm <path>` | Delete an object (supports `--dry-run`) |
+| `aws s3 rm <path>` | Delete an object (asks first; `--yes` to skip, `--dry-run` to preview) |
 | `aws s3 mb <name>` | Create a bucket |
-| `aws s3 rb <name>` | Delete a bucket (supports `--dry-run`) |
+| `aws s3 rb <name>` | Delete a bucket (asks first; `--yes` to skip, `--dry-run` to preview) |
 | `aws s3 presign <path>` | Generate a pre-signed URL |
 
 ### EC2
@@ -58,8 +58,8 @@ Check connectivity: `aws status`
 |---------|-------------|
 | `aws ec2 list` | List EC2 instances |
 | `aws ec2 describe <id>` | Describe an instance |
-| `aws ec2 start <id>` | Start an instance (supports `--dry-run`) |
-| `aws ec2 stop <id>` | Stop an instance (supports `--dry-run`) |
+| `aws ec2 start <id>` | Start an instance |
+| `aws ec2 stop <id>` | Stop an instance (asks first; `--yes` to skip, `--dry-run` to preview) |
 | `aws ec2 reboot <id>` | Reboot an instance (supports `--dry-run`) |
 | `aws ec2 sg list` | List security groups |
 
@@ -93,8 +93,8 @@ Check connectivity: `aws status`
 |---------|-------------|
 | `aws sqs list` | List SQS queues |
 | `aws sqs send <url> --message <msg>` | Send a message to a queue |
-| `aws sqs receive <url>` | Receive messages (supports `--max`) |
-| `aws sqs purge <url>` | Purge a queue (supports `--dry-run`) |
+| `aws sqs receive <url>` | Receive messages (supports `--max`, `--output json`) |
+| `aws sqs purge <url>` | Purge a queue (asks first; `--yes` to skip, `--dry-run` to preview) |
 
 ### IAM
 
@@ -142,18 +142,39 @@ permission denied: aws:write
 | Parameter | Alias | Description |
 |-----------|-------|-------------|
 | `--region` | `-r` | Override the AWS region for this command |
-| `--output` | `-o` | Output format: `table` (default), `json`, or `text` |
+| `--profile` | `-p` | Use another profile from `~/.aws/credentials` for this command |
+| `--output` | `-o` | Output format of the list commands: `table` (default), `json`, or `text` |
 | `--dry-run` | | Preview destructive operations without executing |
+| `--yes` | `-y` | Run a destructive command without asking (`s3 rm`, `s3 rb`, `ec2 stop`, `sqs purge`) |
 
-## Output Formats
+## Output
 
-Commands return structured responses adapted to the data:
+The commands write [output v2](../../README.md#output-v2-the-output-method) (`ICliOutputCommandProcessor`; a v1
+client and MCP get the same output as plain blocks):
 
-- **Tables** for resource lists (instances, buckets, functions, etc.)
-- **Key-value** for single resource details (describe commands)
-- **JSON** for complex data (DynamoDB items, Lambda payloads)
-- **Text** for status messages and confirmations
-- **Lists** for simple enumerations (ARNs, profile names)
+- **Typed tables** for resource lists: sizes in bytes (S3 objects, Lambda memory), dates as ISO 8601 dates, counts
+  as numbers, states as coloured statuses (EC2 `running` green, `pending`/`stopping` amber, `stopped` grey,
+  `terminated` red; ECS, CloudWatch alarm and DynamoDB table statuses alike). A row opens its detail command where
+  there is one (`aws ec2 list` -> `aws ec2 describe <id>`, `aws dynamodb tables` -> `aws dynamodb describe <table>`,
+  ...).
+- **Key-value** for single resources (`aws ec2 describe`, `aws dynamodb describe`), with actions (Start, Stop,
+  Reboot, Scan).
+- **Progress** while an AWS call runs; errors as `Error: <message>` (exit code 1); an empty list as an info line.
+- **JSON** for DynamoDB items (`scan`, `query`) and the Lambda result (`invoke`).
+- `aws`, `aws s3`, `aws ec2`, ... run alone list their sub-commands (a row runs the ones that need no value).
+- `--output json` prints the SDK objects, `--output text` the tab-separated rows (or the plain list), without the
+  progress line.
+
+Destructive commands (`aws s3 rm`, `aws s3 rb`, `aws ec2 stop`, `aws sqs purge`) ask first:
+
+```text
+$ aws s3 rm s3://reports/2026-11.csv
+Delete s3://reports/2026-11.csv? (y/N) n
+Not deleted.
+```
+
+`--yes` (`-y`) answers yes. Without it, a request that cannot answer (`/execute`, MCP, scripts) fails with
+`This command needs an answer (Delete s3://reports/2026-11.csv?). Run it in an interactive terminal, or pass --yes`.
 
 ## Dependencies
 

@@ -8,9 +8,9 @@ using Qodalis.Cli.Services;
 namespace Qodalis.Cli.Plugin.Aws.Processors;
 
 /// <summary>
-/// Handles the "sqs list" command to list all SQS queues in the account.
+/// Handles the "sqs list" command to list all SQS queue URLs.
 /// </summary>
-internal class SqsListProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class SqsListProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "list";
@@ -20,22 +20,7 @@ internal class SqsListProcessor : CliCommandProcessor, ICliCommandProcessor
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-    [
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
-    ];
+        [AwsOutput.RegionParameter(), AwsOutput.ProfileParameter(), AwsOutput.OutputParameter()];
 
     private readonly AwsCredentialManager _credentialManager;
 
@@ -49,40 +34,38 @@ internal class SqsListProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a progress, then a table Name (the URL's last segment), URL (code).</summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonSQSClient>(regionOverride, profileOverride);
-
         try
         {
-            var response = await client.ListQueuesAsync(new ListQueuesRequest(), ct);
+            var client = AwsOutput.Client<AmazonSQSClient>(_credentialManager, command);
+            var response = await AwsOutput.WithProgress(output, command, "Listing SQS queues ...",
+                () => client.ListQueuesAsync(new ListQueuesRequest(), cancellationToken));
             var queueUrls = response.QueueUrls ?? [];
 
             if (queueUrls.Count == 0)
             {
-                builder.WriteText("No SQS queues found.", "warning");
-                return builder.Build();
+                output.Info("No SQS queues found.");
+                return 0;
             }
 
-            builder.WriteList(queueUrls.ToArray());
+            return AwsOutput.WriteList(output, command, queueUrls,
+                queueUrls.Select(url => new object?[] { url.Split('/').Last(), url }).ToList(),
+                [Col.Text("Name"), Col.Code("URL")],
+                textItems: queueUrls.ToList());
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to list SQS queues: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to list SQS queues: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Handles the "sqs send" command to send a message to an SQS queue.
 /// </summary>
-internal class SqsSendProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class SqsSendProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "send";
@@ -99,28 +82,9 @@ internal class SqsSendProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
     [
-        new CliCommandParameterDescriptor
-        {
-            Name = "message",
-            Aliases = ["-m"],
-            Description = "Message body to send",
-            Type = CommandParameterType.String,
-            Required = true,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
+        AwsOutput.Param("message", "-m", "Message body to send", required: true),
+        AwsOutput.RegionParameter(),
+        AwsOutput.ProfileParameter(),
     ];
 
     private readonly AwsCredentialManager _credentialManager;
@@ -135,54 +99,37 @@ internal class SqsSendProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a progress, then a success text with the MessageId. Not destructive: no confirm.</summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var queueUrl = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(queueUrl))
-        {
-            builder.WriteText("Queue URL is required. Usage: sqs send <queue-url> --message <body>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
+            return AwsOutput.Error(output, "Queue URL is required. Usage: sqs send <queue-url> --message <body>");
 
-        var messageBody = command.Args.TryGetValue("message", out var m) ? m.ToString() : null;
+        var messageBody = AwsOutput.Arg(command, "message");
         if (string.IsNullOrEmpty(messageBody))
-        {
-            builder.WriteText("--message is required. Usage: sqs send <queue-url> --message <body>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
-
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonSQSClient>(regionOverride, profileOverride);
+            return AwsOutput.Error(output, "--message is required. Usage: sqs send <queue-url> --message <body>");
 
         try
         {
-            var response = await client.SendMessageAsync(new SendMessageRequest
-            {
-                QueueUrl = queueUrl,
-                MessageBody = messageBody,
-            }, ct);
-
-            builder.WriteText($"Message sent successfully. MessageId: {response.MessageId}", "success");
+            var client = AwsOutput.Client<AmazonSQSClient>(_credentialManager, command);
+            var response = await AwsOutput.WithProgress(output, command, "Sending the message ...",
+                () => client.SendMessageAsync(new SendMessageRequest { QueueUrl = queueUrl, MessageBody = messageBody }, cancellationToken));
+            output.Success($"Message sent successfully. MessageId: {response.MessageId}");
+            return 0;
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to send message: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to send message: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Handles the "sqs receive" command to receive messages from an SQS queue.
 /// </summary>
-internal class SqsReceiveProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class SqsReceiveProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "receive";
@@ -196,28 +143,10 @@ internal class SqsReceiveProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
     [
-        new CliCommandParameterDescriptor
-        {
-            Name = "max",
-            Aliases = ["-n"],
-            Description = "Maximum number of messages to receive (default: 1)",
-            Type = CommandParameterType.Number,
-            DefaultValue = "1",
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
+        AwsOutput.Param("max", "-n", "Maximum number of messages to receive (default: 1)", CommandParameterType.Number, "1"),
+        AwsOutput.RegionParameter(),
+        AwsOutput.ProfileParameter(),
+        AwsOutput.OutputParameter("Output format (table|json)"),
     ];
 
     private readonly AwsCredentialManager _credentialManager;
@@ -232,65 +161,49 @@ internal class SqsReceiveProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>
+    /// Output v2: a progress, then a table Message ID (code), Body; <c>--output json</c> the messages (MessageId,
+    /// ReceiptHandle, Body) as before. Not destructive: no confirm.
+    /// </summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var queueUrl = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(queueUrl))
-        {
-            builder.WriteText("Queue URL is required. Usage: sqs receive <queue-url>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
+            return AwsOutput.Error(output, "Queue URL is required. Usage: sqs receive <queue-url>");
 
-        var max = 1;
-        if (command.Args.TryGetValue("max", out var n) && int.TryParse(n.ToString(), out var parsedMax))
-        {
-            max = parsedMax;
-        }
-
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonSQSClient>(regionOverride, profileOverride);
+        var max = AwsOutput.Int(command, "max", 1);
 
         try
         {
-            var response = await client.ReceiveMessageAsync(new ReceiveMessageRequest
-            {
-                QueueUrl = queueUrl,
-                MaxNumberOfMessages = max,
-            }, ct);
-
+            var client = AwsOutput.Client<AmazonSQSClient>(_credentialManager, command);
+            var response = await AwsOutput.WithProgress(output, command, "Receiving messages ...",
+                () => client.ReceiveMessageAsync(new ReceiveMessageRequest { QueueUrl = queueUrl, MaxNumberOfMessages = max }, cancellationToken));
             var messages = response.Messages ?? [];
 
             if (messages.Count == 0)
             {
-                builder.WriteText("No messages available in the queue.", "warning");
-                return builder.Build();
+                output.Info("No messages available in the queue.");
+                return 0;
             }
 
-            builder.WriteJson(messages.Select(msg => new
-            {
-                msg.MessageId,
-                msg.ReceiptHandle,
-                msg.Body,
-            }).ToArray());
+            return AwsOutput.WriteList(output, command,
+                messages.Select(msg => new { msg.MessageId, msg.ReceiptHandle, msg.Body }).ToArray(),
+                messages.Select(msg => new object?[] { msg.MessageId, msg.Body }).ToList(),
+                [Col.Code("Message ID"), Col.Text("Body")],
+                textRows: messages.Select(msg => new[] { msg.MessageId ?? "", msg.Body ?? "" }).ToList());
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to receive messages: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to receive messages: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
-/// Handles the "sqs purge" command to purge all messages from an SQS queue, with optional dry-run support.
+/// Handles the "sqs purge" command to delete all messages from an SQS queue, with optional dry-run support.
 /// </summary>
-internal class SqsPurgeProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class SqsPurgeProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "purge";
@@ -307,26 +220,10 @@ internal class SqsPurgeProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
     [
-        new CliCommandParameterDescriptor
-        {
-            Name = "dry-run",
-            Description = "Show what would be purged without actually purging",
-            Type = CommandParameterType.Boolean,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
+        AwsOutput.DryRunParameter("Show what would be purged without actually purging"),
+        AwsOutput.RegionParameter(),
+        AwsOutput.ProfileParameter(),
+        AwsOutput.YesParameter("Purge without asking"),
     ];
 
     private readonly AwsCredentialManager _credentialManager;
@@ -341,47 +238,48 @@ internal class SqsPurgeProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>
+    /// Output v2: <c>--dry-run</c> a warning; otherwise asks <c>Purge all messages from &lt;url&gt;?</c> (flag
+    /// <c>yes</c>, also <c>-y</c>), a progress, a success text.
+    /// </summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var queueUrl = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(queueUrl))
+            return AwsOutput.Error(output, "Queue URL is required. Usage: sqs purge <queue-url>");
+
+        if (AwsOutput.IsDryRun(command))
         {
-            builder.WriteText("Queue URL is required. Usage: sqs purge <queue-url>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
+            output.Warning($"[dry-run] Would purge all messages from queue: {queueUrl}");
+            return 0;
         }
 
-        if (command.Args.ContainsKey("dry-run"))
+        if (!await AwsOutput.ConfirmDestructive(command, output, $"Purge all messages from {queueUrl}?"))
         {
-            builder.WriteText($"[dry-run] Would purge all messages from queue: {queueUrl}", "warning");
-            return builder.Build();
+            output.Info("Not purged.");
+            return 0;
         }
-
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonSQSClient>(regionOverride, profileOverride);
 
         try
         {
-            await client.PurgeQueueAsync(new PurgeQueueRequest { QueueUrl = queueUrl }, ct);
-            builder.WriteText($"Queue purged successfully: {queueUrl}", "success");
+            var client = AwsOutput.Client<AmazonSQSClient>(_credentialManager, command);
+            await AwsOutput.WithProgress(output, command, $"Purging {queueUrl} ...",
+                () => client.PurgeQueueAsync(new PurgeQueueRequest { QueueUrl = queueUrl }, cancellationToken));
+            output.Success($"Queue purged successfully: {queueUrl}");
+            return 0;
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to purge queue: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to purge queue: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Parent processor for SQS commands, aggregating list, send, receive, and purge sub-commands.
 /// </summary>
-public class SqsProcessor : CliCommandProcessor, ICliCommandProcessor
+public class SqsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "sqs";
@@ -410,4 +308,8 @@ public class SqsProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
+
+    /// <summary>Output v2: the sub-commands (a heading and a table Command, Description).</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+        AwsOutput.WriteSubCommands(output, "aws sqs", Description, Processors);
 }

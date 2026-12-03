@@ -2,15 +2,16 @@ using Amazon.DynamoDBv2;
 using Amazon.DynamoDBv2.Model;
 using Qodalis.Cli.Abstractions;
 using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Cli.Models;
 using Qodalis.Cli.Plugin.Aws.Services;
 using Qodalis.Cli.Services;
 
 namespace Qodalis.Cli.Plugin.Aws.Processors;
 
 /// <summary>
-/// Handles the "dynamodb tables" command to list all DynamoDB tables in the account.
+/// Handles the "dynamodb tables" command to list all DynamoDB tables.
 /// </summary>
-internal class DynamoDbTablesProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class DynamoDbTablesProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "tables";
@@ -20,22 +21,7 @@ internal class DynamoDbTablesProcessor : CliCommandProcessor, ICliCommandProcess
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-    [
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
-    ];
+        [AwsOutput.RegionParameter(), AwsOutput.ProfileParameter(), AwsOutput.OutputParameter()];
 
     private readonly AwsCredentialManager _credentialManager;
 
@@ -49,40 +35,39 @@ internal class DynamoDbTablesProcessor : CliCommandProcessor, ICliCommandProcess
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a progress, then a table Table; a row describes the table.</summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonDynamoDBClient>(regionOverride, profileOverride);
-
         try
         {
-            var response = await client.ListTablesAsync(new ListTablesRequest(), ct);
+            var client = AwsOutput.Client<AmazonDynamoDBClient>(_credentialManager, command);
+            var response = await AwsOutput.WithProgress(output, command, "Listing DynamoDB tables ...",
+                () => client.ListTablesAsync(new ListTablesRequest(), cancellationToken));
             var tableNames = response.TableNames ?? [];
 
             if (tableNames.Count == 0)
             {
-                builder.WriteText("No DynamoDB tables found.", "warning");
-                return builder.Build();
+                output.Info("No DynamoDB tables found.");
+                return 0;
             }
 
-            builder.WriteList(tableNames.ToArray());
+            return AwsOutput.WriteList(output, command, tableNames,
+                tableNames.Select(t => new object?[] { t }).ToList(),
+                [Col.Text("Table")],
+                tableNames.Select(t => (string?)$"aws dynamodb describe {t}").ToList(),
+                textItems: tableNames.ToList());
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to list DynamoDB tables: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to list DynamoDB tables: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
-/// Handles the "dynamodb describe" command to show detailed information about a DynamoDB table.
+/// Handles the "dynamodb describe" command to show details about a specific DynamoDB table.
 /// </summary>
-internal class DynamoDbDescribeProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class DynamoDbDescribeProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "describe";
@@ -95,22 +80,7 @@ internal class DynamoDbDescribeProcessor : CliCommandProcessor, ICliCommandProce
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-    [
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
-    ];
+        [AwsOutput.RegionParameter(), AwsOutput.ProfileParameter()];
 
     private readonly AwsCredentialManager _credentialManager;
 
@@ -124,65 +94,55 @@ internal class DynamoDbDescribeProcessor : CliCommandProcessor, ICliCommandProce
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>
+    /// Output v2: a progress, a heading (the table name), a key-value TableName, TableStatus (status), ItemCount
+    /// (number), TableSizeBytes (bytes), KeySchema, CreationDateTime (datetime), then an action Scan.
+    /// </summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var tableName = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(tableName))
-        {
-            builder.WriteText("Table name is required. Usage: dynamodb describe <table-name>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
-
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonDynamoDBClient>(regionOverride, profileOverride);
+            return AwsOutput.Error(output, "Table name is required. Usage: dynamodb describe <table-name>");
 
         try
         {
-            var response = await client.DescribeTableAsync(new DescribeTableRequest
-            {
-                TableName = tableName,
-            }, ct);
-
+            var client = AwsOutput.Client<AmazonDynamoDBClient>(_credentialManager, command);
+            var response = await AwsOutput.WithProgress(output, command, $"Describing table {tableName} ...",
+                () => client.DescribeTableAsync(new DescribeTableRequest { TableName = tableName }, cancellationToken));
             var table = response.Table;
+
             if (table == null)
-            {
-                builder.WriteText($"Table \"{tableName}\" not found.", "error");
-                builder.SetExitCode(1);
-                return builder.Build();
-            }
+                return AwsOutput.Error(output, $"Table \"{tableName}\" not found.");
 
             var keySchema = table.KeySchema != null
-                ? string.Join(", ", table.KeySchema.Select(k => $"{k.AttributeName} ({k.KeyType})"))
+                ? string.Join(", ", table.KeySchema.Select(k => $"{k.AttributeName} ({k.KeyType?.Value})"))
                 : "(unknown)";
 
-            builder.WriteKeyValue(new Dictionary<string, string>
-            {
-                ["TableName"] = table.TableName ?? "(unknown)",
-                ["TableStatus"] = table.TableStatus?.Value ?? "(unknown)",
-                ["ItemCount"] = (table.ItemCount).ToString(),
-                ["TableSizeBytes"] = (table.TableSizeBytes).ToString(),
-                ["KeySchema"] = keySchema,
-                ["CreationDateTime"] = table.CreationDateTime != default ? table.CreationDateTime.ToString("o") : "(unknown)",
-            });
+            output.Heading(table.TableName ?? tableName, icon: CliIcons.Db);
+            output.KeyValue(
+            [
+                new KeyValuePair<string, object?>("TableName", table.TableName ?? "(unknown)"),
+                new KeyValuePair<string, object?>("TableStatus", CliTyped.Status(table.TableStatus?.Value, AwsOutput.DynamoDbTableTones)),
+                new KeyValuePair<string, object?>("ItemCount", CliTyped.Number(table.ItemCount)),
+                new KeyValuePair<string, object?>("TableSizeBytes", CliTyped.Bytes(table.TableSizeBytes)),
+                new KeyValuePair<string, object?>("KeySchema", keySchema),
+                new KeyValuePair<string, object?>("CreationDateTime", CliTyped.DateTime(AwsOutput.Date(table.CreationDateTime))),
+            ]);
+            output.Actions([new CliAction { Label = "Scan", Command = $"aws dynamodb scan {tableName}" }]);
+            return 0;
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to describe DynamoDB table: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to describe DynamoDB table: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
-/// Handles the "dynamodb scan" command to retrieve items from a DynamoDB table using a full table scan.
+/// Handles the "dynamodb scan" command to scan items from a DynamoDB table.
 /// </summary>
-internal class DynamoDbScanProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class DynamoDbScanProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "scan";
@@ -196,28 +156,9 @@ internal class DynamoDbScanProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
     [
-        new CliCommandParameterDescriptor
-        {
-            Name = "limit",
-            Aliases = ["-l"],
-            Description = "Maximum number of items to return (default: 25)",
-            Type = CommandParameterType.Number,
-            DefaultValue = "25",
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
+        AwsOutput.Param("limit", "-l", "Maximum number of items to return (default: 25)", CommandParameterType.Number, "25"),
+        AwsOutput.RegionParameter(),
+        AwsOutput.ProfileParameter(),
     ];
 
     private readonly AwsCredentialManager _credentialManager;
@@ -232,46 +173,28 @@ internal class DynamoDbScanProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a progress, then a json block of the items (unchanged).</summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var tableName = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(tableName))
-        {
-            builder.WriteText("Table name is required. Usage: dynamodb scan <table-name>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
+            return AwsOutput.Error(output, "Table name is required. Usage: dynamodb scan <table-name>");
 
-        var limit = 25;
-        if (command.Args.TryGetValue("limit", out var l) && int.TryParse(l.ToString(), out var parsedLimit))
-        {
-            limit = parsedLimit;
-        }
-
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonDynamoDBClient>(regionOverride, profileOverride);
+        var limit = AwsOutput.Int(command, "limit", 25);
 
         try
         {
-            var response = await client.ScanAsync(new ScanRequest
-            {
-                TableName = tableName,
-                Limit = limit,
-            }, ct);
-
-            var items = response.Items ?? [];
-            builder.WriteJson(items.Select(SerializeItem).ToArray());
+            var client = AwsOutput.Client<AmazonDynamoDBClient>(_credentialManager, command);
+            var response = await AwsOutput.WithProgress(output, command, $"Scanning {tableName} ...",
+                () => client.ScanAsync(new ScanRequest { TableName = tableName, Limit = limit }, cancellationToken));
+            output.Json((response.Items ?? []).Select(SerializeItem).ToArray());
+            return 0;
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to scan DynamoDB table: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to scan DynamoDB table: {ex.Message}");
         }
-
-        return builder.Build();
     }
 
     /// <summary>
@@ -301,7 +224,7 @@ internal class DynamoDbScanProcessor : CliCommandProcessor, ICliCommandProcessor
 /// <summary>
 /// Handles the "dynamodb query" command to query items from a DynamoDB table using a key condition expression.
 /// </summary>
-internal class DynamoDbQueryProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class DynamoDbQueryProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "query";
@@ -315,35 +238,10 @@ internal class DynamoDbQueryProcessor : CliCommandProcessor, ICliCommandProcesso
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
     [
-        new CliCommandParameterDescriptor
-        {
-            Name = "key",
-            Aliases = ["-k"],
-            Description = "KeyConditionExpression for the query",
-            Type = CommandParameterType.String,
-            Required = true,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "filter",
-            Aliases = ["-f"],
-            Description = "FilterExpression for the query",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
+        AwsOutput.Param("key", "-k", "KeyConditionExpression for the query", required: true),
+        AwsOutput.Param("filter", "-f", "FilterExpression for the query"),
+        AwsOutput.RegionParameter(),
+        AwsOutput.ProfileParameter(),
     ];
 
     private readonly AwsCredentialManager _credentialManager;
@@ -358,63 +256,42 @@ internal class DynamoDbQueryProcessor : CliCommandProcessor, ICliCommandProcesso
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a progress, then a json block of the items (unchanged).</summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
         var tableName = CliValueHelpers.GetPositionalText(command);
 
         if (string.IsNullOrEmpty(tableName))
-        {
-            builder.WriteText("Table name is required. Usage: dynamodb query <table-name> --key <expression>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
+            return AwsOutput.Error(output, "Table name is required. Usage: dynamodb query <table-name> --key <expression>");
 
-        var keyCondition = command.Args.TryGetValue("key", out var k) ? k.ToString() : null;
+        var keyCondition = AwsOutput.Arg(command, "key");
         if (string.IsNullOrEmpty(keyCondition))
-        {
-            builder.WriteText("--key (KeyConditionExpression) is required. Usage: dynamodb query <table-name> --key <expression>", "error");
-            builder.SetExitCode(1);
-            return builder.Build();
-        }
+            return AwsOutput.Error(output, "--key (KeyConditionExpression) is required. Usage: dynamodb query <table-name> --key <expression>");
 
-        var filterExpression = command.Args.TryGetValue("filter", out var f) ? f.ToString() : null;
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonDynamoDBClient>(regionOverride, profileOverride);
+        var filterExpression = AwsOutput.Arg(command, "filter");
 
         try
         {
-            var request = new QueryRequest
-            {
-                TableName = tableName,
-                KeyConditionExpression = keyCondition,
-            };
+            var client = AwsOutput.Client<AmazonDynamoDBClient>(_credentialManager, command);
+            var request = new QueryRequest { TableName = tableName, KeyConditionExpression = keyCondition };
+            if (!string.IsNullOrEmpty(filterExpression)) request.FilterExpression = filterExpression;
 
-            if (!string.IsNullOrEmpty(filterExpression))
-            {
-                request.FilterExpression = filterExpression;
-            }
-
-            var response = await client.QueryAsync(request, ct);
-            var items = response.Items ?? [];
-
-            builder.WriteJson(items.Select(DynamoDbScanProcessor.SerializeItem).ToArray());
+            var response = await AwsOutput.WithProgress(output, command, $"Querying {tableName} ...",
+                () => client.QueryAsync(request, cancellationToken));
+            output.Json((response.Items ?? []).Select(DynamoDbScanProcessor.SerializeItem).ToArray());
+            return 0;
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to query DynamoDB table: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to query DynamoDB table: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Parent processor for DynamoDB commands, aggregating tables, describe, scan, and query sub-commands.
 /// </summary>
-public class DynamoDbProcessor : CliCommandProcessor, ICliCommandProcessor
+public class DynamoDbProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "dynamodb";
@@ -443,4 +320,8 @@ public class DynamoDbProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
+
+    /// <summary>Output v2: the sub-commands (a heading and a table Command, Description).</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+        AwsOutput.WriteSubCommands(output, "aws dynamodb", Description, Processors);
 }

@@ -11,6 +11,14 @@ public class AwsCredentialManager
 {
     private readonly AwsConfigService _config;
     private readonly Dictionary<string, AmazonServiceClient> _clientCache = new();
+    private readonly List<AmazonServiceClient> _overrides = new();
+
+    /// <summary>Uses <paramref name="client"/> for every client of its type or a base type (tests: a fake client).</summary>
+    internal void UseClient(AmazonServiceClient client)
+    {
+        _overrides.RemoveAll(c => c.GetType() == client.GetType());
+        _overrides.Add(client);
+    }
 
     /// <summary>
     /// Initializes a new instance of <see cref="AwsCredentialManager"/>.
@@ -28,6 +36,8 @@ public class AwsCredentialManager
     /// <returns>A cached or newly created instance of the specified AWS service client.</returns>
     public T GetClient<T>(string? regionOverride = null, string? profileOverride = null) where T : AmazonServiceClient
     {
+        if (_overrides.OfType<T>().LastOrDefault() is { } fake) return fake;
+
         var profile = profileOverride ?? _config.Profile ?? "default";
 
         var regionName = regionOverride

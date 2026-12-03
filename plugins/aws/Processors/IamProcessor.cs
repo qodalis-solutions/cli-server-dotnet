@@ -1,3 +1,4 @@
+using System.Globalization;
 using Amazon.IdentityManagement;
 using Amazon.IdentityManagement.Model;
 using Qodalis.Cli.Abstractions;
@@ -7,9 +8,9 @@ using Qodalis.Cli.Services;
 namespace Qodalis.Cli.Plugin.Aws.Processors;
 
 /// <summary>
-/// Handles the "iam users" command to list all IAM users in the account.
+/// Handles the "iam users" command to list all IAM users.
 /// </summary>
-internal class IamUsersProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class IamUsersProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "users";
@@ -19,22 +20,7 @@ internal class IamUsersProcessor : CliCommandProcessor, ICliCommandProcessor
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-    [
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
-    ];
+        [AwsOutput.RegionParameter(), AwsOutput.ProfileParameter(), AwsOutput.OutputParameter()];
 
     private readonly AwsCredentialManager _credentialManager;
 
@@ -48,49 +34,44 @@ internal class IamUsersProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a progress, then a table User Name, User ID (code), ARN (code), Created (datetime).</summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonIdentityManagementServiceClient>(regionOverride, profileOverride);
-
         try
         {
-            var response = await client.ListUsersAsync(new ListUsersRequest(), ct);
+            var client = AwsOutput.Client<AmazonIdentityManagementServiceClient>(_credentialManager, command);
+            var response = await AwsOutput.WithProgress(output, command, "Listing IAM users ...",
+                () => client.ListUsersAsync(new ListUsersRequest(), cancellationToken));
             var users = response.Users ?? [];
 
             if (users.Count == 0)
             {
-                builder.WriteText("No IAM users found.", "warning");
-                return builder.Build();
+                output.Info("No IAM users found.");
+                return 0;
             }
 
-            var headers = new[] { "UserName", "UserId", "Arn", "CreateDate" };
-            var rows = users.Select(user => new[]
-            {
-                user.UserName ?? "(unknown)",
-                user.UserId ?? "(unknown)",
-                user.Arn ?? "(unknown)",
-                user.CreateDate != default ? user.CreateDate.ToString("yyyy-MM-dd") : "(unknown)",
-            }).ToArray();
-
-            builder.WriteTable(headers, rows);
+            return AwsOutput.WriteList(output, command, users,
+                users.Select(u => new object?[] { u.UserName, u.UserId, u.Arn, AwsOutput.Date(u.CreateDate) }).ToList(),
+                [Col.Text("User Name"), Col.Code("User ID"), Col.Code("ARN"), Col.DateTime("Created")],
+                textRows: users.Select(u => new[]
+                {
+                    u.UserName ?? "(unknown)",
+                    u.UserId ?? "(unknown)",
+                    u.Arn ?? "(unknown)",
+                    AwsOutput.DateText(u.CreateDate, "yyyy-MM-dd"),
+                }).ToList());
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to list IAM users: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to list IAM users: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
-/// Handles the "iam roles" command to list all IAM roles in the account.
+/// Handles the "iam roles" command to list all IAM roles.
 /// </summary>
-internal class IamRolesProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class IamRolesProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "roles";
@@ -100,22 +81,7 @@ internal class IamRolesProcessor : CliCommandProcessor, ICliCommandProcessor
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-    [
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
-    ];
+        [AwsOutput.RegionParameter(), AwsOutput.ProfileParameter(), AwsOutput.OutputParameter()];
 
     private readonly AwsCredentialManager _credentialManager;
 
@@ -129,49 +95,44 @@ internal class IamRolesProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a progress, then a table Role Name, Role ID (code), ARN (code), Created (datetime).</summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonIdentityManagementServiceClient>(regionOverride, profileOverride);
-
         try
         {
-            var response = await client.ListRolesAsync(new ListRolesRequest(), ct);
+            var client = AwsOutput.Client<AmazonIdentityManagementServiceClient>(_credentialManager, command);
+            var response = await AwsOutput.WithProgress(output, command, "Listing IAM roles ...",
+                () => client.ListRolesAsync(new ListRolesRequest(), cancellationToken));
             var roles = response.Roles ?? [];
 
             if (roles.Count == 0)
             {
-                builder.WriteText("No IAM roles found.", "warning");
-                return builder.Build();
+                output.Info("No IAM roles found.");
+                return 0;
             }
 
-            var headers = new[] { "RoleName", "RoleId", "Arn", "CreateDate" };
-            var rows = roles.Select(role => new[]
-            {
-                role.RoleName ?? "(unknown)",
-                role.RoleId ?? "(unknown)",
-                role.Arn ?? "(unknown)",
-                role.CreateDate != default ? role.CreateDate.ToString("yyyy-MM-dd") : "(unknown)",
-            }).ToArray();
-
-            builder.WriteTable(headers, rows);
+            return AwsOutput.WriteList(output, command, roles,
+                roles.Select(r => new object?[] { r.RoleName, r.RoleId, r.Arn, AwsOutput.Date(r.CreateDate) }).ToList(),
+                [Col.Text("Role Name"), Col.Code("Role ID"), Col.Code("ARN"), Col.DateTime("Created")],
+                textRows: roles.Select(r => new[]
+                {
+                    r.RoleName ?? "(unknown)",
+                    r.RoleId ?? "(unknown)",
+                    r.Arn ?? "(unknown)",
+                    AwsOutput.DateText(r.CreateDate, "yyyy-MM-dd"),
+                }).ToList());
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to list IAM roles: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to list IAM roles: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
-/// Handles the "iam policies" command to list customer-managed IAM policies.
+/// Handles the "iam policies" command to list customer-managed (local) IAM policies.
 /// </summary>
-internal class IamPoliciesProcessor : CliCommandProcessor, ICliCommandProcessor
+internal class IamPoliciesProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "policies";
@@ -181,22 +142,7 @@ internal class IamPoliciesProcessor : CliCommandProcessor, ICliCommandProcessor
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
-    [
-        new CliCommandParameterDescriptor
-        {
-            Name = "region",
-            Aliases = ["-r"],
-            Description = "AWS region override",
-            Type = CommandParameterType.String,
-        },
-        new CliCommandParameterDescriptor
-        {
-            Name = "profile",
-            Aliases = ["-p"],
-            Description = "AWS profile name from ~/.aws/credentials",
-            Type = CommandParameterType.String,
-        },
-    ];
+        [AwsOutput.RegionParameter(), AwsOutput.ProfileParameter(), AwsOutput.OutputParameter()];
 
     private readonly AwsCredentialManager _credentialManager;
 
@@ -210,52 +156,43 @@ internal class IamPoliciesProcessor : CliCommandProcessor, ICliCommandProcessor
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
 
-    async Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken ct = default)
+    /// <summary>Output v2: a progress, then a table Policy Name, ARN (code), Attachments (number).</summary>
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
-        var builder = new CliResponseBuilder();
-        var regionOverride = command.Args.TryGetValue("region", out var r) ? r.ToString() : null;
-        var profileOverride = command.Args.TryGetValue("profile", out var p) ? p.ToString() : null;
-        var client = _credentialManager.GetClient<AmazonIdentityManagementServiceClient>(regionOverride, profileOverride);
-
         try
         {
-            var response = await client.ListPoliciesAsync(new ListPoliciesRequest
-            {
-                Scope = PolicyScopeType.Local,
-            }, ct);
-
+            var client = AwsOutput.Client<AmazonIdentityManagementServiceClient>(_credentialManager, command);
+            var response = await AwsOutput.WithProgress(output, command, "Listing IAM policies ...",
+                () => client.ListPoliciesAsync(new ListPoliciesRequest { Scope = PolicyScopeType.Local }, cancellationToken));
             var policies = response.Policies ?? [];
 
             if (policies.Count == 0)
             {
-                builder.WriteText("No IAM policies found.", "warning");
-                return builder.Build();
+                output.Info("No IAM policies found.");
+                return 0;
             }
 
-            var headers = new[] { "PolicyName", "Arn", "AttachmentCount" };
-            var rows = policies.Select(policy => new[]
-            {
-                policy.PolicyName ?? "(unknown)",
-                policy.Arn ?? "(unknown)",
-                policy.AttachmentCount.ToString(),
-            }).ToArray();
-
-            builder.WriteTable(headers, rows);
+            return AwsOutput.WriteList(output, command, policies,
+                policies.Select(p => new object?[] { p.PolicyName, p.Arn, p.AttachmentCount }).ToList(),
+                [Col.Text("Policy Name"), Col.Code("ARN"), Col.Number("Attachments")],
+                textRows: policies.Select(p => new[]
+                {
+                    p.PolicyName ?? "(unknown)",
+                    p.Arn ?? "(unknown)",
+                    p.AttachmentCount.ToString(CultureInfo.InvariantCulture),
+                }).ToList());
         }
         catch (Exception ex)
         {
-            builder.WriteText($"Failed to list IAM policies: {ex.Message}", "error");
-            builder.SetExitCode(1);
+            return AwsOutput.Error(output, $"Failed to list IAM policies: {ex.Message}");
         }
-
-        return builder.Build();
     }
 }
 
 /// <summary>
 /// Parent processor for IAM commands, aggregating users, roles, and policies sub-commands.
 /// </summary>
-public class IamProcessor : CliCommandProcessor, ICliCommandProcessor
+public class IamProcessor : CliCommandProcessor, ICliOutputCommandProcessor
 {
     /// <inheritdoc />
     public override string Command { get; set; } = "iam";
@@ -283,4 +220,8 @@ public class IamProcessor : CliCommandProcessor, ICliCommandProcessor
     /// <inheritdoc />
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken ct = default)
         => Task.FromResult(string.Empty);
+
+    /// <summary>Output v2: the sub-commands (a heading and a table Command, Description).</summary>
+    public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
+        AwsOutput.WriteSubCommands(output, "aws iam", Description, Processors);
 }
