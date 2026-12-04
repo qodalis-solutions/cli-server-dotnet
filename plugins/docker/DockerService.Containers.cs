@@ -181,9 +181,11 @@ public sealed partial class DockerService
     }
 
     /// <summary>Whether a container's current spec has powers <c>allowPrivileged</c> gates, directly or through a <c>container:</c> target.</summary>
-    private async Task<bool> CurrentHasGatedPowersAsync(DockerHostContext h, ContainerSpec current)
+    private async Task<bool> CurrentHasGatedPowersAsync(DockerHostContext h, ContainerSpec current, JsonNode? inspect)
     {
-        if (DockerContainers.PrivilegedFields(current).Count > 0) return true;
+        if (DockerContainers.PrivilegedFields(current).Count > 0 || DockerContainers.HasGatedPowers(inspect)) return true;
+        // a bind mount `bindMounts` would not allow is a power too
+        if (DockerContainers.HasBindOutside(inspect, BindMounts())) return true;
         foreach (var (field, mode) in new[] { ("networkMode", current.NetworkMode), ("pidMode", current.PidMode), ("ipcMode", current.IpcMode) })
         {
             var reference = DockerContainers.ContainerModeRef(mode);
@@ -362,7 +364,7 @@ public sealed partial class DockerService
             await Refuse(() => throw new DockerEngineException(409, $"container {container.Name} removes itself when stopped (autoRemove); it cannot be recreated")).ConfigureAwait(false);
         if (inPlaceOnly && !inPlace) throw new DockerEngineException(400, "the change cannot be applied in place (the engine cannot remove a limit; edit the container to recreate it)");
         // a container with powers over the host (its own, or through a `container:` target) keeps them: any edit that recreates it needs the setting; in-place updates do not
-        if (!inPlace && !Settings.AllowPrivileged && await CurrentHasGatedPowersAsync(h, current).ConfigureAwait(false))
+        if (!inPlace && !Settings.AllowPrivileged && await CurrentHasGatedPowersAsync(h, current, inspect).ConfigureAwait(false))
         {
             var field = changed.FirstOrDefault(k => !DockerContainers.InPlaceFields.Contains(k)) ?? "image";
             await Refuse(() => throw new DockerEngineException(400, $"{field} needs the allowPrivileged setting")).ConfigureAwait(false);
