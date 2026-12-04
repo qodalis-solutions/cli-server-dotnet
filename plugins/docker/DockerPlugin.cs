@@ -29,7 +29,12 @@ public sealed class DockerPluginEntry : ICliPluginEntry
         {
             Title = "Docker", Description = "The Docker hosts the plugin manages", Settings = [.. Settings],
         });
-        context.Builder.AddDocker(o => o.Settings = () => DockerSettingsReader.Read(key => settings.GetValue("settings", key)));
+        context.Builder.AddDocker(o =>
+        {
+            o.Settings = () => DockerSettingsReader.Read(key => settings.GetValue("settings", key));
+            o.DataDir = context.DataDir;
+            o.ServerDataDir = context.ServerDataDir;
+        });
     }
 }
 
@@ -64,6 +69,12 @@ public sealed class DockerPluginOptions
 
     /// <summary>The server's environment variables as the compose CLI may be given them (default: the process's; tests give each server its own).</summary>
     public Func<string, string?>? Environment { get; set; }
+
+    /// <summary>The plugin's own data folder (<c>context.DataDir</c>, <c>&lt;dataDir&gt;/plugin-data/docker</c>): the private compose files live under <c>tmp/</c> there (default <c>&lt;temp&gt;/qcli-docker</c>).</summary>
+    public string? DataDir { get; set; }
+
+    /// <summary>The server's data folder (<c>context.ServerDataDir</c>): a <c>bindMounts</c> entry that covers it is ignored and logged.</summary>
+    public string? ServerDataDir { get; set; }
 
     /// <summary>Opens the connection to a host (default: <see cref="DockerEngine"/>; tests may fake it).</summary>
     public Func<string, DockerHostConfig, TimeSpan, IDockerEngine>? EngineFactory { get; set; }

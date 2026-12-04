@@ -269,9 +269,9 @@ public sealed partial class DockerService
     private static string Seconds(TimeSpan span) => (span.TotalMilliseconds / 1000).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>Runs <c>config --format json</c> (and the <paramref name="extra"/> flags) for a compose file and parses it; the refusals are the CLI's first line (400) or a missing CLI (409).</summary>
-    private async Task<(string Text, JsonNode? Config)> ComposeConfigAsync(DockerHostContext h, string name, string file, string folder, params string[] extra)
+    private async Task<(string Text, JsonNode? Config)> ComposeConfigAsync(DockerHostContext h, string name, string file, string folder, string[]? globals = null, string[]? flags = null)
     {
-        var (argv, env) = ComposeInvocation(h, [$"--project-name={name}", $"--file={file}", "config", "--format", "json", .. extra]);
+        var (argv, env) = ComposeInvocation(h, [$"--project-name={name}", $"--file={file}", .. globals ?? [], "config", "--format", "json", .. flags ?? []]);
         var res = await WithComposeSlotAsync(() => DockerCompose.RunAsync(new ComposeRunOptions
         {
             Argv = argv, Cwd = folder, Env = env, Timeout = TimeSpan.FromSeconds(ComposeConfigSeconds), Registry = _composeProcesses, Redact = TlsPaths(h),
@@ -307,11 +307,30 @@ public sealed partial class DockerService
         var status = await ComposeStatusAsync(h.Name).ConfigureAwait(false);
         if (DockerComposeRules.ComposeTooOld(status.Version))
             throw new DockerEngineException(409, $"compose {System.Text.RegularExpressions.Regex.Replace(status.Version!, "^v", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase)} is too old (2.24 or newer)");
-        var (checkedText, config) = await ComposeConfigAsync(h, name, file, folder).ConfigureAwait(false);
+        var ownFolder = StackOwnFolder(name, folder);
+        var raw = (await ComposeConfigAsync(h, name, file, folder, flags: ["--no-env-resolution"]).ConfigureAwait(false)).Config;
+        CheckRawPaths(raw, ownFolder, folder);
+        var privateDir = MakePrivateDir();
+        string checkedText;
+        JsonNode? config;
+        try
+        {
+            var inlined = InlineFiles(raw, folder);
+            var resolvable = Path.Combine(privateDir, "stack.json");
+            WritePrivateFile(resolvable, inlined.ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            (checkedText, config) = await ComposeConfigAsync(h, name, resolvable, folder, [$"--project-directory={folder}", "--env-file=/dev/null"]).ConfigureAwait(false);
+        }
+        finally
+        {
+            try { Directory.Delete(privateDir, true); }
+            catch (Exception)
+            {
+                // already gone
+            }
+        }
         var allowPrivileged = Settings.AllowPrivileged;
         var bindMounts = BindMounts();
         // the stack's own folder is a bind source only when the file's real folder is exactly <root>/<name> and the host is local
-        var ownFolder = StackOwnFolder(name, folder);
         var bindFolder = h.Name == LocalHost ? ownFolder : null;
         var localDisk = h.Name == LocalHost;
         var all = await AllRawContainersAsync(h).ConfigureAwait(false);
@@ -417,6 +436,49 @@ public sealed partial class DockerService
             var outer = binds.FirstOrDefault(o => !o.ReadOnly && RealOf(o.Source) != innerReal && DockerContainers.IsUnder(innerReal, RealOf(o.Source)));
             if (outer.Source != null) throw new DockerEngineException(400, $"service {inner.Service}: bind mount {inner.Source} lies inside the read-write bind {outer.Source}");
         }
+        // files read at up time (build contexts, secret and config files) must not lie inside a read-write bind of the stack either
+        string? InsideBind(string path)
+        {
+            var here = localDisk ? RealOrText(path) : path;
+            string Of(string source) => localDisk ? RealOrText(source) : source;
+            var outer = binds.FirstOrDefault(o => !o.ReadOnly && Of(o.Source) != here && DockerContainers.IsUnder(here, Of(o.Source)));
+            return outer.Source;
+        }
+        foreach (var (service, node) in Raw.Props(config?["services"]))
+        {
+            if (node?["build"] is not JsonObject build) continue;
+            var extra = build["additional_contexts"];
+            var extras = extra is JsonArray ea ? ea.Select(x => Raw.Str(x)).Select(x => { var i = x.IndexOf('='); return i < 0 ? "" : x[(i + 1)..]; }).ToList()
+                : extra is JsonObject eo ? eo.Select(kv => kv.Value).ToList().Select(v => v is JsonValue sv && sv.TryGetValue<string>(out var t) ? t : null).ToList() : [];
+            var contexts = new List<string?> { build["context"] is JsonValue cv && cv.TryGetValue<string>(out var ctx) ? ctx : null };
+            contexts.AddRange(extras);
+            foreach (var path in contexts)
+            {
+                if (path == null || !path.StartsWith('/')) continue;
+                var outer = InsideBind(path);
+                if (outer != null) throw new DockerEngineException(400, $"service {service}: build context {path} lies inside the read-write bind {outer}");
+            }
+        }
+        foreach (var (kind, entries) in new[] { ("secret", config?["secrets"]), ("config", config?["configs"]) })
+        {
+            foreach (var (entry, def) in Raw.Props(entries))
+            {
+                if (def?["file"] is not JsonValue fv || !fv.TryGetValue<string>(out var path)) continue;
+                var outer = InsideBind(path);
+                if (outer != null) throw new DockerEngineException(400, $"{kind} {entry}: file {path} lies inside the read-write bind {outer}");
+            }
+        }
+        // an external network of another driver than bridge or overlay (macvlan, ipvlan, plugins) reaches the physical network
+        if (!allowPrivileged)
+        {
+            foreach (var (key, def) in Raw.Props(networkNames))
+            {
+                if (!(def is JsonObject nd && nd["external"] is JsonValue ev && ev.TryGetValue<bool>(out var ext) && ext)) continue;
+                var external = nd["name"] != null ? Raw.Str(nd["name"]) : key;
+                var driver = await NetworkDriverAsync(h, external).ConfigureAwait(false);
+                if (driver != null) RefuseNetworkDriver(external, driver);
+            }
+        }
         DockerComposeRules.CheckVolumeEntries(config?["volumes"], allowPrivileged);
         DockerComposeRules.CheckNetworkEntries(config?["networks"], allowPrivileged);
         // secrets and configs with a file are bind mounts of the server's disk
@@ -429,14 +491,55 @@ public sealed partial class DockerService
                     throw new DockerEngineException(400, $"{kind} {entry}: file {secretFile} is outside the allowed folders");
             }
         }
-        // the files compose reads from the server: env_file, label_file and build.dockerfile (the first call has already inlined the env files)
-        var paths = (await ComposeConfigAsync(h, name, file, folder, "--no-env-resolution").ConfigureAwait(false)).Config;
-        foreach (var (service, node) in Raw.Props(paths?["services"]))
+        return checkedText;
+    }
+
+    private static void WritePrivateFile(string path, string content)
+    {
+        using var stream = new FileStream(path, new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
+            UnixCreateMode = OperatingSystem.IsWindows() ? null : UnixFileMode.UserRead | UnixFileMode.UserWrite,
+        });
+        stream.Write(new UTF8Encoding(false).GetBytes(content));
+        stream.Flush();
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+    }
+
+    private const int InlineCap = 1024 * 1024;
+
+    /// <summary>The Dockerfile a <c>build</c> reads: <c>dockerfile</c> joined to the context (default <c>Dockerfile</c>), null with <c>dockerfile_inline</c> or without a build.</summary>
+    private static string? DockerfilePathOf(JsonNode? build, string folder)
+    {
+        if (build is not JsonObject b || b.ContainsKey("dockerfile_inline")) return null;
+        var dockerfile = b["dockerfile"] is JsonValue dv && dv.TryGetValue<string>(out var d) && d.Length > 0 ? d : "Dockerfile";
+        if (dockerfile.StartsWith('/')) return dockerfile;
+        var context = b["context"] is JsonValue cv && cv.TryGetValue<string>(out var c) ? c : folder;
+        return Path.GetFullPath(Path.Join(context, dockerfile));
+    }
+
+    /// <summary>The text of a file by its real path (1 MB at most), for inlining; a missing optional file is null.</summary>
+    private static string? ReadCapped(string path, string key, string service, bool optional)
+    {
+        var real = DockerCompose.RealPath(path);
+        if (real == null)
+        {
+            if (optional) return null;
+            throw new DockerEngineException(400, $"service {service}: {key} {path} is outside the stack folder");
+        }
+        if (!File.Exists(real) || new FileInfo(real).Length > InlineCap) throw new DockerEngineException(400, $"service {service}: {key} {path} is not a file of 1 MB or less");
+        return File.ReadAllText(real);
+    }
+
+    /// <summary>The files <c>up</c> would read on the server (<c>env_file</c>, <c>label_file</c>, <c>build.dockerfile</c>): each must resolve under the stack's own folder.</summary>
+    private static void CheckRawPaths(JsonNode? raw, string? ownFolder, string folder)
+    {
+        foreach (var (service, node) in Raw.Props(raw?["services"]))
         {
             var def = node as JsonObject;
-            void CheckPath(string key, JsonNode? pathNode, bool optional = false)
+            void CheckPath(string key, string path, bool optional = false)
             {
-                if (pathNode is not JsonValue pv || !pv.TryGetValue<string>(out var path) || path.Length == 0) return;
+                if (path.Length == 0) return;
                 var real = DockerCompose.RealPath(path);
                 if (real == null && optional) return;
                 if (real == null || ownFolder == null || !DockerContainers.IsUnder(real, ownFolder)) throw new DockerEngineException(400, $"service {service}: {key} {path} is outside the stack folder");
@@ -446,17 +549,57 @@ public sealed partial class DockerService
                 var list = def?[key];
                 foreach (var entry in list is JsonArray la ? la.ToList() : list == null ? [] : new List<JsonNode?> { list })
                 {
-                    if (entry is JsonValue) CheckPath(key, entry);
-                    else if (entry is JsonObject eo) CheckPath(key, eo["path"], eo["required"] is JsonValue rv && rv.TryGetValue<bool>(out var required) && !required);
+                    if (entry is JsonValue ev && ev.TryGetValue<string>(out var text)) CheckPath(key, text);
+                    else if (entry is JsonObject eo && eo["path"] is JsonValue pv && pv.TryGetValue<string>(out var p))
+                        CheckPath(key, p, eo["required"] is JsonValue rv && rv.TryGetValue<bool>(out var required) && !required);
                 }
             }
-            if (def?["build"] is JsonObject build && build["dockerfile"] is JsonValue dv && dv.TryGetValue<string>(out var dockerfile) && dockerfile.Length > 0)
+            // the context first (a Dockerfile outside the stack is then reported as the context)
+            CheckComposeBuild($"service {service}: ", def?["build"], ownFolder);
+            var dockerfile = DockerfilePathOf(def?["build"], folder);
+            if (dockerfile != null) CheckPath("build.dockerfile", dockerfile);
+        }
+    }
+
+    /// <summary>What <c>up</c> would read again, put into the configuration that is resolved and run: each <c>label_file</c> merged into <c>labels</c> (the explicit labels win) and removed, the Dockerfile (real path, 1 MB at most) into <c>build.dockerfile_inline</c> with <c>dockerfile</c> removed.</summary>
+    private static JsonNode InlineFiles(JsonNode? raw, string folder)
+    {
+        var config = raw?.DeepClone() ?? new JsonObject();
+        foreach (var (service, node) in Raw.Props(config["services"]))
+        {
+            if (node is not JsonObject def) continue;
+            if (def.ContainsKey("label_file"))
             {
-                var context = build["context"] is JsonValue cv && cv.TryGetValue<string>(out var ctx) ? ctx : folder;
-                CheckPath("build.dockerfile", dockerfile.StartsWith('/') ? dockerfile : Path.GetFullPath(Path.Join(context, dockerfile)));
+                var list = def["label_file"];
+                var labels = new JsonObject();
+                foreach (var entry in list is JsonArray la ? la.ToList() : list == null ? [] : new List<JsonNode?> { list })
+                {
+                    var path = entry is JsonValue ev && ev.TryGetValue<string>(out var text) ? text : entry is JsonObject eo && eo["path"] is JsonValue pv && pv.TryGetValue<string>(out var p) ? p : null;
+                    if (path == null) continue;
+                    var optional = entry is JsonObject ro && ro["required"] is JsonValue rv && rv.TryGetValue<bool>(out var required) && !required;
+                    var content = ReadCapped(path, "label_file", service, optional);
+                    foreach (var line in content == null ? [] : System.Text.RegularExpressions.Regex.Split(content, "\r?\n"))
+                    {
+                        var m = System.Text.RegularExpressions.Regex.Match(line, @"^\s*([^#=\s][^=]*?)\s*=\s*(.*)$");
+                        if (m.Success) labels[m.Groups[1].Value] = m.Groups[2].Value;
+                    }
+                }
+                if (def["labels"] is JsonObject explicitLabels)
+                    foreach (var (k, v) in explicitLabels) labels[k] = v?.DeepClone();
+                def["labels"] = labels;
+                def.Remove("label_file");
+            }
+            if (def["build"] is JsonObject build)
+            {
+                if (!build.ContainsKey("dockerfile_inline"))
+                {
+                    var path = DockerfilePathOf(build, folder);
+                    if (path != null) build["dockerfile_inline"] = ReadCapped(path, "build.dockerfile", service, false) ?? "";
+                }
+                build.Remove("dockerfile");
             }
         }
-        return checkedText;
+        return config;
     }
 
     /// <summary>The real folder of the stack when it is exactly <c>&lt;root&gt;/&lt;name&gt;</c> (a root's real path), else null.</summary>
@@ -561,10 +704,10 @@ public sealed partial class DockerService
         var limit = Options.ComposeTimeout ?? TimeSpan.FromSeconds(Math.Min(3600, Math.Max(10, Settings.ComposeTimeoutSeconds > 0 ? Settings.ComposeTimeoutSeconds : 900)));
         // `up` runs exactly the configuration that was checked: from a private temporary file outside the stack folder, with the
         // stack folder as project directory and no .env (a container could rewrite the compose file, .env or included files meanwhile)
-        var privateDir = Directory.CreateTempSubdirectory("qcli-compose-");
+        var privateDir = MakePrivateDir();
         void CleanPrivate()
         {
-            try { privateDir.Delete(true); }
+            try { Directory.Delete(privateDir, true); }
             catch (Exception)
             {
                 // already gone
@@ -575,17 +718,8 @@ public sealed partial class DockerService
         (List<string> Argv, Dictionary<string, string> Env) invocation;
         try
         {
-            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(privateDir.FullName, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            var privateFile = Path.Combine(privateDir.FullName, "compose.json");
-            using (var stream = new FileStream(privateFile, new FileStreamOptions
-            {
-                Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
-                UnixCreateMode = OperatingSystem.IsWindows() ? null : UnixFileMode.UserRead | UnixFileMode.UserWrite,
-            }))
-            {
-                stream.Write(new UTF8Encoding(false).GetBytes(checkedConfig));
-            }
-            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(privateFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var privateFile = Path.Combine(privateDir, "compose.json");
+            WritePrivateFile(privateFile, checkedConfig);
             var args = new List<string>
             {
                 $"--project-name={name}", $"--file={privateFile}", $"--project-directory={Path.GetDirectoryName(runFile)}", "--env-file=/dev/null",

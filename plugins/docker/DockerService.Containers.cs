@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
 
 namespace Qodalis.Cli.Plugin.Docker;
 
@@ -17,8 +18,40 @@ public sealed partial class DockerService
     }
 
     /// <summary>The folders created and edited containers may bind-mount (absolute paths, normalized).</summary>
-    public List<string> BindMounts() =>
-        (Settings.BindMounts ?? []).Select(p => DockerContainers.NormalizeHostPath((p ?? "").Trim())).OfType<string>().ToList();
+    public List<string> BindMounts()
+    {
+        var all = (Settings.BindMounts ?? []).Select(p => DockerContainers.NormalizeHostPath((p ?? "").Trim())).OfType<string>().ToList();
+        // an entry that covers the server's data folder would let a container read and rewrite the server's own files: ignored
+        var dataDir = Options.ServerDataDir;
+        var data = dataDir != null ? DockerContainers.NormalizeHostPath(dataDir) : null;
+        var real = dataDir != null ? RealOrText(dataDir) : null;
+        return all.Where(root =>
+        {
+            var covers = (data != null && DockerContainers.IsUnder(data, root)) || (real != null && DockerContainers.IsUnder(real, root));
+            if (covers && _ignoredBindMounts.TryAdd(root, true))
+                Logger?.LogWarning("docker: the bindMounts entry {Root} covers the server's data folder and is ignored", root);
+            return !covers;
+        }).ToList();
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _ignoredBindMounts = new();
+
+    /// <summary>The real path of a path that exists, else the path normalized as text.</summary>
+    private static string RealOrText(string path) => DockerCompose.RealPath(path) ?? DockerContainers.NormalizeHostPath(path) ?? path;
+
+    /// <summary>A new private folder (0700) for the compose files of one check or <c>up</c>: <c>&lt;dataDir&gt;/tmp/c-&lt;random&gt;</c>, never the system temporary folder.</summary>
+    private string MakePrivateDir()
+    {
+        var root = Path.Combine(Options.DataDir ?? Path.Combine(Path.GetTempPath(), "qcli-docker"), "tmp");
+        Directory.CreateDirectory(root);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        string dir;
+        do dir = Path.Combine(root, "c-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant());
+        while (Directory.Exists(dir));
+        var info = Directory.CreateDirectory(dir);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return info.FullName;
+    }
 
     private static string ImagePath(string reference) =>
         $"/images/{string.Join('/', reference.Split('/').Select(Uri.EscapeDataString))}/json";
@@ -95,7 +128,7 @@ public sealed partial class DockerService
         var settings = Settings;
         await refuse(() =>
         {
-            DockerContainers.CheckBindMounts(spec, settings.BindMounts ?? [], current);
+            DockerContainers.CheckBindMounts(spec, BindMounts(), current);
             DockerContainers.CheckPrivileged(spec, settings.AllowPrivileged, current);
         }).ConfigureAwait(false);
         var labels = spec.Labels ?? [];
@@ -119,7 +152,8 @@ public sealed partial class DockerService
         {
             var known = new HashSet<string>();
             var hostIds = new HashSet<string>();
-            foreach (var n in Arr(await h.Client.JsonAsync("GET", "/networks").ConfigureAwait(false)))
+            var engineNetworks = Arr(await h.Client.JsonAsync("GET", "/networks").ConfigureAwait(false));
+            foreach (var n in engineNetworks)
             {
                 known.Add(Raw.Str(n["Name"]));
                 known.Add(Raw.Str(n["Id"]));
@@ -136,7 +170,33 @@ public sealed partial class DockerService
             var added = wanted.FirstOrDefault(n => hostIds.Contains(n) && !Had(n));
             if (added != null && !settings.AllowPrivileged)
                 await refuse(() => throw new DockerEngineException(400, "networkMode needs the allowPrivileged setting")).ConfigureAwait(false);
+            // a network of another driver than bridge or overlay (macvlan, ipvlan, plugins) reaches the physical network
+            if (!settings.AllowPrivileged)
+            {
+                foreach (var n in wanted)
+                {
+                    if (Had(n)) continue;
+                    var found = engineNetworks.FirstOrDefault(x => Raw.Str(x["Name"]) == n || Raw.Str(x["Id"]) == n);
+                    if (found != null) await refuse(() => RefuseNetworkDriver(n, Raw.Str(found["Driver"]))).ConfigureAwait(false);
+                }
+            }
         }
+    }
+
+    /// <summary>The driver of an engine network by name or id (null when there is none).</summary>
+    private async Task<string?> NetworkDriverAsync(DockerHostContext h, string reference)
+    {
+        var networks = Arr(await h.Client.JsonAsync("GET", "/networks").ConfigureAwait(false));
+        var found = networks.FirstOrDefault(n => Raw.Str(n["Name"]) == reference || Raw.Str(n["Id"]) == reference)
+            ?? networks.FirstOrDefault(n => Raw.Str(n["Id"]).StartsWith(reference, StringComparison.Ordinal) && reference.Length >= 12);
+        return found == null ? null : Raw.Str(found["Driver"]);
+    }
+
+    /// <summary>400 <c>network &lt;name&gt;: driver &lt;driver&gt; needs the allowPrivileged setting</c> unless the driver is <c>bridge</c> or <c>overlay</c> (the built-in <c>none</c> network is free).</summary>
+    private static void RefuseNetworkDriver(string name, string driver)
+    {
+        if (name == "none" || driver is "bridge" or "overlay") return;
+        throw new DockerEngineException(400, $"network {name}: driver {(driver.Length == 0 ? "unknown" : driver)} needs the allowPrivileged setting");
     }
 
     /// <summary><c>container:&lt;x&gt;</c>: resolved like a container reference (404 hidden or unknown, 409 protected); a target that (directly or down its <c>container:</c> chain) is privileged or on a host namespace needs <c>allowPrivileged</c>.</summary>

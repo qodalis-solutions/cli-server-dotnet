@@ -868,6 +868,9 @@ public static partial class DockerContainers
         var currentDevices = (current?.Devices ?? []).Select(DevKey).ToList();
         if (spec.Devices?.Any(d => !currentDevices.Contains(DevKey(d))) == true) throw Refuse("devices");
         if (spec.SecurityOpt?.Any(o => !(current?.SecurityOpt ?? []).Contains(o)) == true) throw Refuse("securityOpt");
+        // a log driver other than the built-in local ones sends the container's output to a plugin or a remote endpoint
+        if (!string.IsNullOrEmpty(spec.LogDriver) && !DockerComposeRules.LogDrivers.Contains(spec.LogDriver) && spec.LogDriver != current?.LogDriver)
+            throw Bad($"logDriver {spec.LogDriver} needs the allowPrivileged setting");
         if (HostNetworkNamed(spec) && !HostNetworkNamed(current)) throw Refuse("networkMode");
         if (spec.PidMode == "host" && current?.PidMode != "host") throw Refuse("pidMode");
         if (spec.IpcMode == "host" && current?.IpcMode != "host") throw Refuse("ipcMode");
