@@ -695,6 +695,8 @@ public sealed class DockerService
             if (options.TimeoutSeconds is JsonValue tv)
             {
                 if (tv.TryGetValue<double>(out var d)) timeout = d;
+                else if (tv.TryGetValue<long>(out var l)) timeout = l;
+                else if (tv.TryGetValue<int>(out var n)) timeout = n;
                 else if (tv.TryGetValue<string>(out var s) && double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out d)) timeout = d;
                 else if (tv.TryGetValue<bool>(out var b)) timeout = b ? 1 : 0;
             }
