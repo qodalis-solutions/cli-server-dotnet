@@ -330,47 +330,93 @@ internal sealed class ExecProcessor : DockerProcessor
     {
         TakesValue();
         RequiredPermissions = [DockerPermissions.Exec];
+        Documentation =
+            "docker exec [options] <container> [command...]. Options (-i, -t, -it, --interactive, --tty, --user/-u, --workdir/-w, --timeout, --host) go BEFORE the container; " +
+            "everything after the container is the command, flags included (docker exec web ls -la /, docker exec web sh -c \"echo a; exit 3\"). " +
+            "Without a command, or with -it, it opens an interactive session in a web terminal.";
         Examples =
         [
             new("docker exec web nginx -t", "Run a command"),
-            new("docker exec db \"ls -la /var/lib\"", "A command with flags goes in quotes"),
+            new("docker exec db ls -la /var/lib", "Everything after the container is the command, flags included"),
+            new("docker exec -u root web sh -c \"echo a; exit 3\"", "Options go before the container"),
             new("docker exec -it web", "An interactive shell in the container"),
         ];
     }
 
-    /// <summary>
-    /// <c>-it</c>, <c>-i</c>, <c>-t</c>, <c>--interactive</c>, <c>--tty</c>: whether one is given, and the words after the
-    /// container. A parser that takes the next word as the flag's value (<c>-it web</c>) leaves the words out of order:
-    /// then the command line is read again.
-    /// </summary>
-    private static (bool Interactive, List<string> Words) Arguments(CliProcessCommand command)
+    /// <summary>What <c>docker exec</c> was typed with: its options (only those before the container), the container and the command words.</summary>
+    private sealed class ExecInvocation
     {
-        var interactive = false;
-        var swallowed = false;
-        foreach (var key in InteractiveFlags)
+        public bool Interactive;
+        public string? Host, User, Workdir, Timeout, Reference;
+        public List<string> Words = [];
+    }
+
+    /// <summary>
+    /// <c>docker exec [options] &lt;container&gt; [command...]</c>, as in the docker CLI: the options (<c>-i</c>, <c>-t</c>,
+    /// <c>-it</c>, <c>--interactive</c>, <c>--tty</c>, <c>--user</c>/<c>-u</c>, <c>--workdir</c>/<c>-w</c>, <c>--timeout</c>,
+    /// <c>--host</c>, also as <c>--name=value</c>) are recognised only BEFORE the container; everything after the container
+    /// word is the command, taken verbatim from the raw command line and split like a shell line (quotes respected),
+    /// including words that start with <c>-</c>. The request's own args are not used when the raw line is there: its parser
+    /// takes <c>-a</c> or <c>-c</c> of the command for options of this command. Without a raw line (MCP, other clients) the
+    /// parsed positionals and args are used.
+    /// </summary>
+    private static ExecInvocation ParseExec(CliProcessCommand command)
+    {
+        var tokens = CliValueHelpers.SplitShellWords(command.RawCommand ?? "");
+        var start = tokens.IndexOf("exec");
+        if (start < 0) return FromParsedArgs(command);
+        var result = new ExecInvocation();
+        var i = start + 1;
+        for (; i < tokens.Count; i++)
         {
-            var v = Arg(command, key);
-            if (v is null or false or "false") continue;
-            interactive = true;
-            if (v is string s && s != "true") swallowed = true;
-        }
-        if (!swallowed) return (interactive, [.. Positionals(command)]);
-        var tokens = CliValueHelpers.SplitShellWords(command.RawCommand);
-        var start = tokens.FindIndex(t => t == "exec");
-        var words = new List<string>();
-        for (var i = start + 1; i < tokens.Count; i++)
-        {
-            var t = tokens[i];
-            var flag = System.Text.RegularExpressions.Regex.Match(t, @"^--?([A-Za-z][\w-]*)(=.*)?$");
-            if (!flag.Success)
+            var m = System.Text.RegularExpressions.Regex.Match(tokens[i], @"^--?([A-Za-z][\w-]*)(?:=(.*))?$", System.Text.RegularExpressions.RegexOptions.Singleline);
+            if (!m.Success) break; // the container
+            var name = m.Groups[1].Value;
+            var hasValue = m.Groups[2].Success;
+            if (InteractiveFlags.Contains(name) && !hasValue)
             {
-                words.Add(t);
-                continue;
+                result.Interactive = true;
             }
-            if (InteractiveFlags.Contains(flag.Groups[1].Value)) continue;
-            if (ValueFlags.Contains(flag.Groups[1].Value) && !flag.Groups[2].Success) i++;
+            else if (ValueFlags.Contains(name))
+            {
+                string? value;
+                if (hasValue) value = m.Groups[2].Value;
+                else value = ++i < tokens.Count ? tokens[i] : null;
+                if (value is null) break;
+                switch (name)
+                {
+                    case "user" or "u": result.User = value; break;
+                    case "workdir" or "w": result.Workdir = value; break;
+                    case "timeout": result.Timeout = value; break;
+                    default: result.Host = value; break;
+                }
+            }
+            else
+            {
+                break; // an unknown option is taken as the container, which then does not exist: the error says so
+            }
         }
-        return (interactive, words);
+        result.Reference = i < tokens.Count ? tokens[i] : null;
+        result.Words = i + 1 < tokens.Count ? tokens.GetRange(i + 1, tokens.Count - i - 1) : [];
+        return result;
+    }
+
+    private static ExecInvocation FromParsedArgs(CliProcessCommand command)
+    {
+        string? TextOf(params string[] keys) => keys.Select(k => Arg(command, k)).OfType<string>().FirstOrDefault(v => v != "");
+        var interactive = InteractiveFlags.Any(k => Arg(command, k) is not (null or false or "false"));
+        var positionals = Positionals(command);
+        var timeout = Arg(command, "timeout");
+        return new ExecInvocation
+        {
+            Interactive = interactive,
+            Host = HostOf(command),
+            User = TextOf("user", "u"),
+            Workdir = TextOf("workdir", "w"),
+            Timeout = timeout is null or true ? null : timeout.ToString(),
+            Reference = positionals.FirstOrDefault(),
+            Words = [.. positionals.Skip(1)],
+        };
     }
 
     /// <summary>
@@ -384,33 +430,37 @@ internal sealed class ExecProcessor : DockerProcessor
     /// </summary>
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CancellationToken ct)
     {
-        var (interactive, all) = Arguments(command);
-        var reference = all.FirstOrDefault();
-        var rest = all.Skip(1).ToList();
+        var inv = ParseExec(command);
+        var (interactive, reference, user) = (inv.Interactive, inv.Reference, inv.User);
         // one quoted word is a command line, as in the non-interactive form
-        var words = rest.Count == 1 && rest[0].Any(char.IsWhiteSpace) ? CliValueHelpers.SplitShellWords(rest[0]) : rest;
-        if (string.IsNullOrEmpty(reference)) return Fail(output, "usage: docker exec <container> [command...]");
-        var user = Text(command, "user") ?? Text(command, "u");
+        var words = inv.Words.Count == 1 && inv.Words[0].Any(char.IsWhiteSpace) ? CliValueHelpers.SplitShellWords(inv.Words[0]) : inv.Words;
+        if (string.IsNullOrEmpty(reference)) return Fail(output, "usage: docker exec [options] <container> [command...]");
         if (interactive || words.Count == 0)
         {
-            var checkedExec = await Service.CheckExecAsync(HostOf(command), reference, Caller, ct);
+            var checkedExec = await Service.CheckExecAsync(inv.Host, reference, Caller, ct);
             var parameters = new Dictionary<string, string> { ["host"] = checkedExec.Host, ["container"] = checkedExec.Container.Name };
             if (words.Count > 0) parameters["cmd"] = string.Join(' ', words.Select(QuoteWord));
             if (!string.IsNullOrEmpty(user)) parameters["user"] = user;
             output.Session(DockerCommands.ExecSocketPath, parameters, checkedExec.Container.Name);
             return 0;
         }
-        var argv = words.Count == 1 && words[0].Any(char.IsWhiteSpace) ? CliValueHelpers.SplitShellWords(words[0]) : words;
-        var timeout = Whole(command, "timeout", 1, 300);
-        if (timeout.Error != null) return Fail(output, timeout.Error);
+        int? timeout = null;
+        if (inv.Timeout is not null)
+        {
+            var text = inv.Timeout.Trim();
+            var number = text.Length == 0 ? 0 : double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : double.NaN;
+            if (double.IsNaN(number) || double.IsInfinity(number) || number != Math.Floor(number) || number < 1 || number > 300)
+                return Fail(output, "Error: --timeout must be a whole number from 1 to 300");
+            timeout = (int)number;
+        }
         var options = new DockerExecOptions
         {
-            Command = new JsonArray(argv.Select(w => (JsonNode)JsonValue.Create(w)!).ToArray()),
+            Command = new JsonArray(words.Select(w => (JsonNode)JsonValue.Create(w)!).ToArray()),
             User = string.IsNullOrEmpty(user) ? null : JsonValue.Create(user),
-            Workdir = Text(command, "workdir") is { } workdir ? JsonValue.Create(workdir) : null,
-            TimeoutSeconds = timeout.Value is { } t ? JsonValue.Create(t) : null,
+            Workdir = string.IsNullOrEmpty(inv.Workdir) ? null : JsonValue.Create(inv.Workdir),
+            TimeoutSeconds = timeout is { } t ? JsonValue.Create(t) : null,
         };
-        var result = await Service.ExecAsync(HostOf(command), reference, options, Caller, ct);
+        var result = await Service.ExecAsync(inv.Host, reference, options, Caller, ct);
         if (result.Stdout.Length > 0) output.Text(TrimNewline(result.Stdout));
         if (result.Stderr.Length > 0) output.Text(TrimNewline(result.Stderr), "warning");
         if (result.Truncated) output.Warning("The output was cut at 1 MB.");

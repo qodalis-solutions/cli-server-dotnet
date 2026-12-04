@@ -32,8 +32,8 @@ public static class DockerExecSocket
         Handle = HandleAsync,
     };
 
-    /// <summary>What the <c>ready</c> message says the shell is (kept in one place: it may become a short label).</summary>
-    public static string ReadyShell(IReadOnlyList<string> command) => string.Join(' ', command);
+    /// <summary>What the <c>ready</c> message says the shell is: a short label, <c>sh</c> for the default shell, else the first word of the command.</summary>
+    public static string ReadyShell(string? cmd, IReadOnlyList<string> command) => string.IsNullOrEmpty(cmd) ? "sh" : command[0];
 
     private static int Dimension(string? value, int fallback) =>
         int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n is >= 1 and <= 1000 ? n : fallback;
@@ -116,7 +116,7 @@ public static class DockerExecSocket
                 return;
             }
 
-            await connection.SendTextAsync(Message(new { type = "ready", shell = ReadyShell(prepared.Command), os = "linux" }));
+            await connection.SendTextAsync(Message(new { type = "ready", shell = ReadyShell(query["cmd"].FirstOrDefault(), prepared.Command), os = "linux" }));
             var code = await PumpAsync(connection, started, cts);
             if (cts.IsCancellationRequested) return;
             await connection.SendTextAsync(Message(new { type = "exit", code }));
