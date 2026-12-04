@@ -23,6 +23,9 @@ internal static class DockerComposeRules
         "sysctls", "tmpfs", "tty", "ulimits", "user", "volumes", "volumes_from", "working_dir", "profiles", "env_file", "label_file",
     ];
 
+    /// <summary>The log drivers that are free: their options are free too.</summary>
+    public static readonly HashSet<string> LogDrivers = ["json-file", "local", "journald", "none"];
+
     public static readonly HashSet<string> DeployKeys = ["resources", "replicas", "restart_policy", "labels", "mode", "update_config", "rollback_config", "placement"];
 
     public static readonly HashSet<string> BuildKeys =
@@ -109,6 +112,13 @@ internal static class DockerComposeRules
                 if ((resources["reservations"] as JsonObject)?["devices"] is JsonArray { Count: > 0 }) throw Needs(at, "deploy.resources.reservations.devices");
             }
         }
+        if (def["logging"] is JsonObject logging && StringOf(logging["driver"]) is { Length: > 0 } driver && !LogDrivers.Contains(driver))
+            throw new DockerEngineException(400, $"{at}logging driver {driver} needs the allowPrivileged setting");
+        var annotations = def["annotations"];
+        var annotationKeys = annotations is JsonArray aa ? aa.Select(a => (a is JsonValue av && av.TryGetValue<string>(out var at2) ? at2 : a?.ToString() ?? "").Split('=')[0]).ToList()
+            : annotations is JsonObject ao ? ao.Select(kv => kv.Key).ToList() : [];
+        var risky = annotationKeys.FirstOrDefault(k => k.StartsWith("run.oci.", StringComparison.Ordinal) || k.StartsWith("io.containerd.", StringComparison.Ordinal));
+        if (risky != null) throw new DockerEngineException(400, $"{at}annotation {risky} needs the allowPrivileged setting");
         foreach (var hook in new[] { "post_start", "pre_stop" })
         {
             if (def[hook] is JsonArray list && list.Any(h => h is JsonObject ho && ho["privileged"] is JsonValue pv && pv.TryGetValue<bool>(out var priv) && priv))
