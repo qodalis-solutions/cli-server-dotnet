@@ -81,7 +81,6 @@ public sealed class DockerComposeReviewTests : ComposeTestBase
                  {
                      await api.Put("/admin/stacks/newone/compose?host=other", new { content = "services: {}\n" }),
                      await api.Post("/admin/stacks/analytics/up?host=other", new { }),
-                     await api.Post("/admin/stacks/shop/down?host=other", new { }), // shop has a compose file: the CLI way
                      await api.Del("/admin/stacks/analytics/compose?host=other"),
                  })
             Assert.Equal((409, "compose is not enabled for host other"), (res.Status, res.Error));

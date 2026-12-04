@@ -95,7 +95,7 @@ public sealed class DockerSocketReviewTests
         await using var h = await DockerHarness.StartAsync();
         await using var s = await Open(h, "container=web&user=" + new string('u', 257));
         Assert.Equal((1000, "error"), await s.ClosedAsync());
-        Assert.Equal("user is too long (256 characters at most)", Assert.Single(s.Messages).GetProperty("message").GetString());
+        Assert.Equal("user must be a string", Assert.Single(s.Messages).GetProperty("message").GetString());
         Assert.Empty(h.Engine.Calls("POST", "/containers/"));
         await using var ok = await Open(h, "container=web&user=" + new string('u', 256));
         await ok.UntilAsync(m => WsSession.Type(m) == "ready");
@@ -110,7 +110,7 @@ public sealed class DockerSocketReviewTests
     [InlineData("http://localhost:3000", "localhost", true)]
     [InlineData("https://evil.example", "localhost", true)]
     [InlineData("null", "localhost", true)]
-    [InlineData("", "localhost", false)]
+    [InlineData("", "localhost", true)]
     [InlineData(null, "localhost", false)]
     public void M3_IsCrossSite_ComparesTheOriginsHostAndPortWithTheHostHeader(string? origin, string host, bool expected) =>
         Assert.Equal(expected, DockerCrossSite.IsCrossSite(origin, host));

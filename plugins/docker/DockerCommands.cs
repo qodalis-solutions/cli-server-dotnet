@@ -50,6 +50,8 @@ public sealed class DockerCommands : DockerProcessor
     /// Containers (<c>&lt;running&gt; running of &lt;total&gt;</c>), Images, Mode when it answers; then a table of the
     /// sub-commands (Command (code), Description; a row opens the sub-command that needs no value).
     /// </summary>
+    protected override bool NeedsHost => false;
+
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CancellationToken ct)
     {
         output.Heading("Docker", icon: "server");
@@ -110,10 +112,14 @@ public abstract class DockerProcessor : CliCommandProcessor, ICliOutputCommandPr
     /// <summary>The command's body; it runs after the sign-in rule.</summary>
     protected abstract Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CancellationToken ct);
 
+    /// <summary>Whether the command needs a configured host (the root page does not: it says that none is).</summary>
+    protected virtual bool NeedsHost => true;
+
     public virtual Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>
         GuardedAsync(output, () =>
         {
             Service.AssertCaller(Caller);
+            if (NeedsHost) Service.AssertConfigured();
             return RunAsync(command, output, cancellationToken);
         });
 

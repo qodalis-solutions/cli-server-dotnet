@@ -64,6 +64,7 @@ public sealed partial class DockerService : IDisposable
     private const int MaxRunningOperations = 5;
     private const int MaxStatsIds = 100;
     private const int StatsAtATime = 10;
+    private const int MaxExecUser = 256;
     private const int ExecOutputCap = 1024 * 1024;
 
     private readonly Func<DateTimeOffset> _now;
@@ -194,6 +195,17 @@ public sealed partial class DockerService : IDisposable
     {
         if (Settings.AllowUnprotected || caller?.SignedIn == true) return;
         throw new DockerEngineException(403, UnprotectedText);
+    }
+
+    public const string NeedsConfigurationText = "the Docker plugin needs configuration: set its endpoint";
+
+    /// <summary>
+    /// 409 while no host is configured at all (no <c>endpoint</c> and no valid entry of <c>hosts</c>): the routes and
+    /// commands stay registered and say what to set (unlike Node, where they are not served).
+    /// </summary>
+    public void AssertConfigured()
+    {
+        if (Hosts.Configs().Count == 0) throw new DockerEngineException(409, NeedsConfigurationText);
     }
 
     /// <summary>403 while read-only.</summary>
@@ -381,7 +393,7 @@ public sealed partial class DockerService : IDisposable
             Query = Q(("stdout", 1), ("stderr", 1), ("follow", 1), ("tail", tail ?? 100), ("since", sinceTime == null ? null : sinceTime.Value.ToUnixTimeMilliseconds() / 1000.0), ("timestamps", stamps ? 1 : 0)),
             Timeout = TimeSpan.FromSeconds(30),
         }, ct).ConfigureAwait(false);
-        var buffer = new List<byte>();
+        var assembler = new DockerLogAssembler(tty, stamps);
         var chunk = new byte[16 * 1024];
         try
         {
@@ -389,32 +401,11 @@ public sealed partial class DockerService : IDisposable
             {
                 var read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false);
                 if (read == 0) break;
-                buffer.AddRange(chunk.AsSpan(0, read).ToArray());
-                // only whole frames (multiplexed) or whole lines (tty) are parsed; the rest waits for more
-                int end;
-                if (tty)
-                {
-                    end = buffer.LastIndexOf(0x0a) + 1;
-                    if (end == 0 && buffer.Count >= DockerShapes.MaxLogLineLength) end = buffer.Count;
-                }
-                else
-                {
-                    var offset = 0;
-                    while (offset + 8 <= buffer.Count)
-                    {
-                        var size = (buffer[offset + 4] << 24) | (buffer[offset + 5] << 16) | (buffer[offset + 6] << 8) | buffer[offset + 7];
-                        if (offset + 8 + (long)(uint)size > buffer.Count) break;
-                        offset += 8 + size;
-                    }
-                    end = offset;
-                }
-                if (end > 0)
-                {
-                    var lines = DockerShapes.ParseLogs(buffer.GetRange(0, end).ToArray(), tty, stamps);
-                    buffer.RemoveRange(0, end);
-                    if (lines.Count > 0) onLines(lines);
-                }
+                var lines = assembler.Push(chunk.AsSpan(0, read));
+                if (lines.Count > 0) onLines(lines);
             }
+            var rest = assembler.Finish();
+            if (rest.Count > 0) onLines(rest);
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException or HttpRequestException)
         {
@@ -559,7 +550,7 @@ public sealed partial class DockerService : IDisposable
         var now = Clock.ToUnixTimeSeconds();
         await using var stream = await h.Client.StreamAsync("GET", "/events", new EngineRequestOptions { Query = Q(("since", now - since)), Timeout = TimeSpan.FromSeconds(30) }, ct).ConfigureAwait(false);
         var hidden = await HiddenIdsAsync(h, ct).ConfigureAwait(false);
-        var buffer = new StringBuilder();
+        var splitter = new DockerLineSplitter(DockerStreams.MaxLine);
         var decoder = Encoding.UTF8.GetDecoder();
         var chunk = new byte[16 * 1024];
         var chars = new char[16 * 1024];
@@ -569,12 +560,9 @@ public sealed partial class DockerService : IDisposable
             {
                 var read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false);
                 if (read == 0) break;
-                buffer.Append(chars, 0, decoder.GetChars(chunk, 0, read, chars, 0));
-                var text = buffer.ToString();
-                var cut = text.LastIndexOf('\n');
-                if (cut < 0) continue;
-                buffer.Clear().Append(text, cut + 1, text.Length - cut - 1);
-                var events = ParseEvents(text[..cut]).Where(e => !IsHiddenEvent(e, hidden)).ToList();
+                var complete = splitter.Push(new string(chars, 0, decoder.GetChars(chunk, 0, read, chars, 0)));
+                if (complete.Count == 0) continue;
+                var events = ParseEvents(string.Join('\n', complete)).Where(e => !IsHiddenEvent(e, hidden)).ToList();
                 if (events.Count > 0) onEvents(events);
             }
         }
@@ -738,7 +726,7 @@ public sealed partial class DockerService : IDisposable
             }, ct).ConfigureAwait(false);
             var execId = Raw.Str(created?["Id"]);
             await using var stream = await h.Client.UpgradeAsync($"/exec/{execId}/start", new { Detach = false, Tty = false }, null, ct).ConfigureAwait(false);
-            var (stdout, stderr, truncated) = await CollectExecAsync(stream, input.Timeout, ct).ConfigureAwait(false);
+            var (stdout, stderr, truncated) = await CollectExecAsync(stream, input.Timeout, h.Name, ct).ConfigureAwait(false);
             return new ExecResult(await ExecExitCodeAsync(h, execId, ct).ConfigureAwait(false), stdout, stderr, truncated);
         }, r => P(("exitCode", r.ExitCode))).ConfigureAwait(false);
     }
@@ -764,7 +752,7 @@ public sealed partial class DockerService : IDisposable
         }
     }
 
-    private static async Task<(string Stdout, string Stderr, bool Truncated)> CollectExecAsync(Stream stream, int timeoutSeconds, CancellationToken ct)
+    private static async Task<(string Stdout, string Stderr, bool Truncated)> CollectExecAsync(Stream stream, int timeoutSeconds, string host, CancellationToken ct)
     {
         var chunks = new Dictionary<DockerStreamKind, MemoryStream> { [DockerStreamKind.Stdout] = new(), [DockerStreamKind.Stderr] = new() };
         var truncated = false;
@@ -794,7 +782,7 @@ public sealed partial class DockerService : IDisposable
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or HttpRequestException)
         {
-            throw new DockerEngineException(502, $"cannot reach Docker: {ex.Message}");
+            throw new DockerEngineException(502, $"cannot reach Docker at {host}: {ex.Message}", true);
         }
         return (Encoding.UTF8.GetString(chunks[DockerStreamKind.Stdout].ToArray()), Encoding.UTF8.GetString(chunks[DockerStreamKind.Stderr].ToArray()), truncated);
     }
@@ -822,9 +810,13 @@ public sealed partial class DockerService : IDisposable
         caller ??= new DockerCaller();
         const string evt = "docker.exec.session";
         await RefusingAsync(caller, hostName, evt, new Target("container", reference ?? ""), $"interactive session in {reference}", P(("container", reference)), AssertWritable).ConfigureAwait(false);
+        // the same cap as the REST route
+        if (user is { Length: > MaxExecUser }) throw new DockerEngineException(400, "user must be a string");
         var h = Host(hostName);
         var container = Map(await ResolveAsync(h, reference, ct).ConfigureAwait(false));
         await RefusingAsync(caller, h.Name, evt, new Target("container", container.Name), $"interactive session in {container.Name}", P(("container", container.Name)), () => AssertNotProtected(container)).ConfigureAwait(false);
+        if (container.State == "paused") throw new DockerEngineException(409, $"container {container.Name} is paused, unpause it before exec");
+        if (container.State != "running") throw new DockerEngineException(409, $"container {container.Name} is not running");
         IReadOnlyList<string> cmd = command is { Count: > 0 } ? command : DefaultShell;
         var created = await h.Client.JsonAsync("POST", $"/containers/{container.Id}/exec", new EngineRequestOptions
         {
@@ -894,6 +886,7 @@ public sealed partial class DockerService : IDisposable
         await RefusingAsync(caller, hostName, evt, new Target("image", id ?? ""), $"remove image {id}", P(("image", id)), AssertWritable).ConfigureAwait(false);
         var h = Host(hostName);
         if (string.IsNullOrWhiteSpace(id)) throw new DockerEngineException(400, "an image is required");
+        AssertPathName("image", id);
         return await AuditedAsync(caller, h.Name, evt, new Target("image", id), $"remove image {id}", P(("image", id), ("force", force)), async () =>
         {
             var items = Arr(await h.Client.JsonAsync("DELETE", $"/images/{Uri.EscapeDataString(id)}", new EngineRequestOptions { Query = Q(("force", force ? 1 : 0)) }, ct).ConfigureAwait(false));
@@ -965,9 +958,22 @@ public sealed partial class DockerService : IDisposable
     {
         lock (_operationsLock)
         {
-            var last = _operations.Skip(Math.Max(0, _operations.Count - MaxOperations)).Select(r => ShownTo(Snapshot(r), caller)).ToList();
-            last.Reverse();
-            return new OperationsResponse(last);
+            // every running operation, then the most recent finished ones up to MaxOperations in all (newest first)
+            var snapshots = _operations.Select(r => (Record: r, Op: Snapshot(r))).ToList();
+            var room = Math.Max(0, MaxOperations - snapshots.Count(x => x.Op.State == "running"));
+            var kept = new HashSet<OperationRecord>();
+            for (var i = snapshots.Count - 1; i >= 0; i--)
+            {
+                if (snapshots[i].Op.State == "running") kept.Add(snapshots[i].Record);
+                else if (room > 0)
+                {
+                    kept.Add(snapshots[i].Record);
+                    room--;
+                }
+            }
+            var list = snapshots.Where(x => kept.Contains(x.Record)).Select(x => ShownTo(x.Op, caller)).ToList();
+            list.Reverse();
+            return new OperationsResponse(list);
         }
     }
 
@@ -1005,7 +1011,20 @@ public sealed partial class DockerService : IDisposable
                 User = string.IsNullOrEmpty(caller.Name) ? null : caller.Name, Host = host,
             }, key);
             _operations.Add(record);
-            if (_operations.Count > MaxOperations * 2) _operations.RemoveRange(0, _operations.Count - MaxOperations);
+            // only finished records go: a running one still holds its stack and counts toward the running cap
+            if (_operations.Count > MaxOperations * 2)
+            {
+                var excess = _operations.Count - MaxOperations;
+                for (var i = 0; i < _operations.Count && excess > 0;)
+                {
+                    if (Snapshot(_operations[i]).State == "running") i++;
+                    else
+                    {
+                        _operations.RemoveAt(i);
+                        excess--;
+                    }
+                }
+            }
         }
         void Emit(bool force)
         {
@@ -1022,48 +1041,61 @@ public sealed partial class DockerService : IDisposable
             _ = bus.PublishAsync(OperationEvent, copy, CliEventAudience.WithPermission(DockerPermissions.Read)).ContinueWith(_ => { }, TaskScheduler.Default);
         }
         // The run starts on this thread and goes on until its first real wait; what it does by then is part of the
-        // operation the caller gets back (as in Node). Updates from other threads wait until that snapshot is taken.
+        // operation the caller gets back (as in Node). Changes made from other threads before that snapshot is taken are
+        // queued (nobody waits) and applied, in order, right after it.
         var startThread = Environment.CurrentManagedThreadId;
-        using var snapshotTaken = new ManualResetEventSlim(false);
-        void WaitForSnapshot()
+        var gate = new object();
+        var snapshotTaken = false;
+        var queued = new List<(Action<DockerOperation> Patch, bool Force)>();
+        void Change(Action<DockerOperation> patch, bool force)
         {
-            if (!snapshotTaken.IsSet && Environment.CurrentManagedThreadId != startThread) snapshotTaken.Wait();
-        }
-        void Update(Action<DockerOperation> patch)
-        {
-            WaitForSnapshot();
+            lock (gate)
+            {
+                if (!snapshotTaken && Environment.CurrentManagedThreadId != startThread)
+                {
+                    queued.Add((patch, force));
+                    return;
+                }
+            }
             lock (record.Lock) patch(record.Op);
-            Emit(false);
+            Emit(force);
         }
+        void Update(Action<DockerOperation> patch) => Change(patch, false);
         Emit(true);
         async Task RunAsync()
         {
             try
             {
                 var final = await run(Update).ConfigureAwait(false);
-                WaitForSnapshot();
-                lock (record.Lock)
+                Change(op =>
                 {
-                    record.Op.State = "done";
-                    record.Op.FinishedAt = Iso();
-                    if (!string.IsNullOrEmpty(final)) record.Op.Message = final;
-                }
+                    op.State = "done";
+                    op.FinishedAt = Iso();
+                    if (!string.IsNullOrEmpty(final)) op.Message = final;
+                }, true);
             }
             catch (Exception ex)
             {
-                WaitForSnapshot();
-                lock (record.Lock)
+                Change(op =>
                 {
-                    record.Op.State = "failed";
-                    record.Op.FinishedAt = Iso();
-                    record.Op.Error = Message(ex);
-                }
+                    op.State = "failed";
+                    op.FinishedAt = Iso();
+                    op.Error = Message(ex);
+                }, true);
             }
-            Emit(true);
         }
         record.Done = RunAsync();
-        var initial = Snapshot(record);
-        snapshotTaken.Set();
+        DockerOperation initial;
+        bool flush;
+        lock (gate)
+        {
+            initial = Snapshot(record);
+            snapshotTaken = true;
+            flush = queued.Count > 0;
+            foreach (var (patch, _) in queued)
+                lock (record.Lock) patch(record.Op);
+        }
+        if (flush) Emit(queued.Any(q => q.Force));
         return initial;
     }
 
@@ -1106,17 +1138,21 @@ public sealed partial class DockerService : IDisposable
             else if (message != null) update(o => o.Message = message);
         }
         await using var stream = await h.Client.StreamAsync("POST", "/images/create", new EngineRequestOptions { Query = query, Timeout = TimeSpan.FromSeconds(60) }, cts.Token).ConfigureAwait(false);
-        using var reader = new StreamReader(stream, Encoding.UTF8, false, 16 * 1024, leaveOpen: true);
+        var splitter = new DockerLineSplitter(DockerStreams.MaxLine);
+        var decoder = Encoding.UTF8.GetDecoder();
+        var chunk = new byte[16 * 1024];
+        var chars = new char[16 * 1024];
         try
         {
             while (true)
             {
                 // An engine that goes silent fails the pull
                 cts.CancelAfter(silence);
-                var line = await reader.ReadLineAsync(cts.Token).ConfigureAwait(false);
-                if (line == null) break;
-                Line(line);
+                var read = await stream.ReadAsync(chunk, cts.Token).ConfigureAwait(false);
+                if (read == 0) break;
+                foreach (var line in splitter.Push(new string(chars, 0, decoder.GetChars(chunk, 0, read, chars, 0)))) Line(line);
             }
+            if (splitter.Finish() is { } rest) Line(rest);
         }
         catch (OperationCanceledException)
         {
@@ -1180,7 +1216,7 @@ public sealed partial class DockerService : IDisposable
         }).ToList();
         // a folder of a root with a compose file is a stack even without containers; a project whose containers are all hidden is not
         var projects = ProjectsOf(all);
-        foreach (var (name, file) in DockerCompose.Discover(ComposeRoots()))
+        foreach (var (name, file) in DockerCompose.Discover(ComposeRootsFor(h)))
             if (!projects.Contains(name)) stacks.Add(DownStack(name, file.Path));
         return new StacksResponse(h.Name, SortBy(stacks, s => s.Name));
     }
@@ -1201,7 +1237,7 @@ public sealed partial class DockerService : IDisposable
         var h = Host(hostName);
         var all = await AllRawContainersAsync(h, ct: ct).ConfigureAwait(false);
         var containers = Visible(all).Select(Map).Where(c => c.Stack == name).ToList();
-        var roots = ComposeRoots();
+        var roots = ComposeRootsFor(h);
         DockerStack stack;
         string? real;
         if (containers.Count > 0)
@@ -1285,7 +1321,7 @@ public sealed partial class DockerService : IDisposable
         if (volumes != null && !(volumes is JsonValue v && v.TryGetValue<bool>(out _))) throw new DockerEngineException(400, "volumes must be true or false");
         var h = Host(hostName);
         // a stack with a compose file goes down through the compose CLI (and `volumes` removes its volumes)
-        if (ComposeRoots().Count > 0)
+        if (ComposeRootsFor(h).Count > 0)
         {
             var visible = (await RawContainersAsync(h, ct: ct).ConfigureAwait(false)).Select(Map).Where(c => c.Stack == name).ToList();
             var file = ComposeFileOf(h, name, LabelFilesOf(visible.Select(c => c.Labels)));
@@ -1377,9 +1413,16 @@ public sealed partial class DockerService : IDisposable
         return new VolumesResponse(h.Name, SortBy(Arr(resTask.Result?["Volumes"]).Select(v => MapVolume(v, usedTask.Result)), v => v.Name));
     }
 
+    /// <summary>A name or id of <c>.</c> or <c>..</c> would be normalised away from the engine path (<c>/volumes/..</c> is <c>/</c>): never sent.</summary>
+    private static void AssertPathName(string kind, string? name)
+    {
+        if (name is "." or "..") throw new DockerEngineException(404, $"no such {kind}: {name}");
+    }
+
     public async Task<VolumeResponse> VolumeAsync(string? hostName, string name, CancellationToken ct = default)
     {
         var h = Host(hostName);
+        AssertPathName("volume", name);
         var rawTask = h.Client.JsonAsync("GET", $"/volumes/{Uri.EscapeDataString(name)}", null, ct);
         var usedTask = VolumesInUseAsync(h, ct);
         await Task.WhenAll(rawTask, usedTask).ConfigureAwait(false);
@@ -1429,6 +1472,7 @@ public sealed partial class DockerService : IDisposable
         var target = new Target("volume", name);
         await RefusingAsync(caller, hostName, evt, target, $"remove volume {name}", P(("volume", name)), AssertWritable).ConfigureAwait(false);
         var h = Host(hostName);
+        AssertPathName("volume", name);
         await AuditedAsync<object?>(caller, h.Name, evt, target, $"remove volume {name}", P(("volume", name), ("force", force)), async () =>
         {
             await h.Client.RequestAsync("DELETE", $"/volumes/{Uri.EscapeDataString(name)}", new EngineRequestOptions { Query = Q(("force", force ? 1 : 0)) }, ct).ConfigureAwait(false);
@@ -1491,6 +1535,7 @@ public sealed partial class DockerService : IDisposable
     public async Task<NetworkDetailResponse> NetworkAsync(string? hostName, string id, CancellationToken ct = default)
     {
         var h = Host(hostName);
+        AssertPathName("network", id);
         var rawTask = h.Client.JsonAsync("GET", $"/networks/{Uri.EscapeDataString(id)}", null, ct);
         var containersTask = RawContainersAsync(h, ct: ct);
         await Task.WhenAll(rawTask, containersTask).ConfigureAwait(false);
@@ -1535,6 +1580,7 @@ public sealed partial class DockerService : IDisposable
         const string evt = "docker.network.remove";
         await RefusingAsync(caller, hostName, evt, new Target("network", id), $"remove network {id}", P(("network", id)), AssertWritable).ConfigureAwait(false);
         var h = Host(hostName);
+        AssertPathName("network", id);
         var raw = await h.Client.JsonAsync("GET", $"/networks/{Uri.EscapeDataString(id)}", null, ct).ConfigureAwait(false) ?? new JsonObject();
         var name = Raw.Str(raw["Name"]);
         if (DockerShapes.BuiltinNetworks.Contains(name)) throw new DockerEngineException(409, $"{name} is a built-in network");

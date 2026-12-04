@@ -314,12 +314,19 @@ public sealed class DockerApiTests
     {
         using var folders = new Folders();
         var root = folders.New();
-        File.WriteAllText(Path.Combine(root, "ok.yml"), "services: {}\n");
-        File.WriteAllText(Path.Combine(root, "big.yaml"), new string('x', 256 * 1024 + 1));
-        Directory.CreateDirectory(Path.Combine(root, "dir.yml"));
-        J.Eq($$"""{"path":"{{Path.Combine(root, "ok.yml")}}","content":"services: {}\n"}""", await ComposeOf(Path.Combine(root, "ok.yml"), root));
-        Assert.Null(await ComposeOf(Path.Combine(root, "big.yaml"), root));
-        Assert.Null(await ComposeOf(Path.Combine(root, "dir.yml"), root));
+        var app = Path.Combine(root, "app");
+        Directory.CreateDirectory(app);
+        File.WriteAllText(Path.Combine(app, "ok.yml"), "services: {}\n");
+        File.WriteAllText(Path.Combine(app, "big.yaml"), new string('x', 256 * 1024 + 1));
+        Directory.CreateDirectory(Path.Combine(app, "dir.yml"));
+        File.WriteAllText(Path.Combine(root, "top.yml"), "services: {}\n"); // the folder of the file is the root itself
+        Directory.CreateDirectory(Path.Combine(app, "deeper"));
+        File.WriteAllText(Path.Combine(app, "deeper", "deep.yml"), "services: {}\n");
+        J.Eq($$"""{"path":"{{Path.Combine(app, "ok.yml")}}","content":"services: {}\n"}""", await ComposeOf(Path.Combine(app, "ok.yml"), root));
+        Assert.Null(await ComposeOf(Path.Combine(app, "big.yaml"), root));
+        Assert.Null(await ComposeOf(Path.Combine(app, "dir.yml"), root));
+        Assert.Null(await ComposeOf(Path.Combine(root, "top.yml"), root));
+        Assert.Null(await ComposeOf(Path.Combine(app, "deeper", "deep.yml"), root));
         // the sibling folder with the same prefix is not inside
         var sibling = $"{root}-x";
         Directory.CreateDirectory(sibling);

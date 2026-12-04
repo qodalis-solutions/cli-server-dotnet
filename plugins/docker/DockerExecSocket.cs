@@ -35,7 +35,6 @@ public static class DockerExecSocket
     /// <summary>What the <c>ready</c> message says the shell is: a short label, <c>sh</c> for the default shell, else the first word of the command.</summary>
     public static string ReadyShell(string? cmd, IReadOnlyList<string> command) => string.IsNullOrEmpty(cmd) ? "sh" : command[0];
 
-    private const int MaxUserLength = 256;
     private const int MaxClientMessageBytes = 1024 * 1024;
 
     private static int Dimension(string? value, int fallback) =>
@@ -77,6 +76,13 @@ public static class DockerExecSocket
         Task? receive = null;
         try
         {
+            // Without a signed-in caller (allowUnprotected) a page of another site may not open a session
+            if (connection.Principal == null && DockerCrossSite.IsCrossSite(connection.HttpContext.Request))
+            {
+                await connection.CloseAsync(4403, DockerCrossSite.Text);
+                return;
+            }
+
             try
             {
                 service.AssertCaller(caller);
@@ -84,13 +90,6 @@ public static class DockerExecSocket
             catch (DockerEngineException)
             {
                 await connection.CloseAsync(4401, "login required");
-                return;
-            }
-
-            // Without a signed-in caller (allowUnprotected) a page of another site may not open a session
-            if (connection.Principal == null && DockerCrossSite.IsCrossSite(connection.HttpContext.Request))
-            {
-                await connection.CloseAsync(4403, DockerCrossSite.Text);
                 return;
             }
 
@@ -103,14 +102,10 @@ public static class DockerExecSocket
                 return;
             }
             var user = query["user"].FirstOrDefault();
-            if (user is { Length: > MaxUserLength })
-            {
-                await RefuseAsync($"user is too long ({MaxUserLength} characters at most)");
-                return;
-            }
             DockerPreparedExec prepared;
             try
             {
+                service.AssertConfigured();
                 var cmd = query["cmd"].FirstOrDefault();
                 prepared = await service.PrepareExecSessionAsync(query["host"].FirstOrDefault(), container,
                     string.IsNullOrEmpty(cmd) ? null : CliValueHelpers.SplitShellWords(cmd), user, caller, cts.Token);
