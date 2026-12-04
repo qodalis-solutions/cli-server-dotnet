@@ -32,7 +32,7 @@ public sealed class DockerComposeTests : ComposeTestBase
     public void TheCompose_SettingsAreDeclared_WithTheirTypesAndDefaults_AndComposeHostsDefaultsToLocal()
     {
         var defs = DockerSettingsReader.Definitions.ToDictionary(d => d.Key);
-        Assert.Equal(16, defs.Count);
+        Assert.Equal(18, defs.Count);
         Assert.Equal(("string", "docker compose"), (defs["composeCommand"].Type, defs["composeCommand"].Default!.ToString()));
         Assert.Equal(("string[]", "[\"local\"]"), (defs["composeHosts"].Type, defs["composeHosts"].Default!.ToJsonString()));
         Assert.Equal(("string[]", "[]"), (defs["composeEnv"].Type, defs["composeEnv"].Default!.ToJsonString()));
@@ -52,7 +52,7 @@ public sealed class DockerComposeTests : ComposeTestBase
         var (h, api) = await Start();
         var res = await api.Get("/compose");
         Assert.Equal(200, res.Status);
-        J.Eq($$"""{"available":true,"version":"v5.7.1","roots":["{{h.ComposeRoot}}"]}""", res.Body);
+        J.Eq($$"""{"available":true,"version":"v5.7.1","roots":["{{h.ComposeRoot}}"],"bindMounts":[],"allowPrivileged":false}""", res.Body);
         Assert.Equal(200, (await api.Get("/compose")).Status);
         var versions = h.ComposeCalls().Where(c => c.Has("version")).ToList();
         Assert.Single(versions);
@@ -63,9 +63,9 @@ public sealed class DockerComposeTests : ComposeTestBase
     public async Task GetCompose_ACliThatCannotBeStarted_AndEmptyRoots_SaySo()
     {
         var (h, api) = await Start(With(s => s with { ComposeCommand = "/nonexistent/docker compose" }));
-        J.Eq($$"""{"available":false,"roots":["{{h.ComposeRoot}}"],"error":"the docker compose CLI was not found on this server"}""", (await api.Get("/compose")).Body);
+        J.Eq($$"""{"available":false,"roots":["{{h.ComposeRoot}}"],"error":"the docker compose CLI was not found on this server","bindMounts":[],"allowPrivileged":false}""", (await api.Get("/compose")).Body);
         h.Settings = h.Settings with { ComposeCommand = "/nonexistent/other", ComposeRoots = [] };
-        J.Eq("""{"available":false,"roots":[],"error":"no composeRoots are set"}""", (await api.Get("/compose")).Body);
+        J.Eq("""{"available":false,"roots":[],"error":"no composeRoots are set","bindMounts":[],"allowPrivileged":false}""", (await api.Get("/compose")).Body);
     }
 
     [Fact]

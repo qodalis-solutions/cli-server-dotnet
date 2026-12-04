@@ -76,7 +76,7 @@ public sealed class DockerComposeReviewTests : ComposeTestBase
     {
         var (h, api) = await Start();
         h.Settings = h.Settings with { Hosts = new Dictionary<string, DockerHostConfig?> { ["other"] = new DockerHostConfig { Endpoint = h.Engine.Endpoint } } };
-        J.Eq($$"""{"available":false,"roots":["{{h.ComposeRoot}}"],"error":"compose is not enabled for host other"}""", (await api.Get("/compose?host=other")).Body);
+        J.Eq($$"""{"available":false,"roots":["{{h.ComposeRoot}}"],"error":"compose is not enabled for host other","bindMounts":[],"allowPrivileged":false}""", (await api.Get("/compose?host=other")).Body);
         foreach (var res in new[]
                  {
                      await api.Put("/admin/stacks/newone/compose?host=other", new { content = "services: {}\n" }),
@@ -240,7 +240,7 @@ public sealed class DockerComposeReviewTests : ComposeTestBase
     public async Task M4_OnlyRelativeRoots_NoComposeRootsAreSet()
     {
         var (_, api) = await Start(With(s => s with { ComposeRoots = ["relative/dir"] }));
-        J.Eq("""{"available":false,"roots":[],"error":"no composeRoots are set"}""", (await api.Get("/compose")).Body);
+        J.Eq("""{"available":false,"roots":[],"error":"no composeRoots are set","bindMounts":[],"allowPrivileged":false}""", (await api.Get("/compose")).Body);
         var res = await api.Put("/admin/stacks/newone/compose", new { content = "services: {}\n" });
         Assert.Equal((409, "no composeRoots are set"), (res.Status, res.Error));
     }
