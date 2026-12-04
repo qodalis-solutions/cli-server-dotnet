@@ -748,18 +748,35 @@ public static partial class DockerContainers
     /// <summary>
     /// Compose bind sources and files, on the server's disk: the stack's own folder (when <paramref name="ownFolder"/> is given) and
     /// <c>bindMounts</c> are the allowed roots. An existing source is resolved with its real path (links followed) and must still lie
-    /// under one; a source that does not exist is allowed only under <c>bindMounts</c> (as text), never under the stack folder.
+    /// under one; a source that does not exist is allowed only under <c>bindMounts</c> (as text), never under the stack folder. The
+    /// stack folder itself is never a source (<c>folder</c>) unless a <c>bindMounts</c> root covers it.
     /// </summary>
-    public static bool ComposeSourceAllowed(string source, IEnumerable<string> bindMounts, string? ownFolder = null)
+    public static string ComposeSourceVerdict(string source, IEnumerable<string> bindMounts, string? ownFolder = null)
     {
         var text = NormalizeHostPath(source);
-        if (text == null) return false;
+        if (text == null) return "outside";
         var roots = bindMounts.Select(r => NormalizeHostPath(r.Trim())).OfType<string>().ToList();
         var real = DockerCompose.RealPath(source);
-        if (real == null) return roots.Any(r => IsUnder(text, r));
+        if (real == null) return roots.Any(r => IsUnder(text, r)) ? "ok" : "outside";
         var realRoots = roots.SelectMany(r => new[] { r, DockerCompose.RealPath(r) }).OfType<string>().ToList();
-        if (ownFolder != null && IsUnder(text, ownFolder) && IsUnder(real, ownFolder)) return true;
-        return realRoots.Any(r => IsUnder(real, r));
+        var byMounts = realRoots.Any(r => IsUnder(real, r));
+        if (ownFolder != null && IsUnder(text, ownFolder) && IsUnder(real, ownFolder)) return real == ownFolder && !byMounts ? "folder" : "ok";
+        return byMounts ? "ok" : "outside";
+    }
+
+    public static bool ComposeSourceAllowed(string source, IEnumerable<string> bindMounts, string? ownFolder = null) =>
+        ComposeSourceVerdict(source, bindMounts, ownFolder) == "ok";
+
+    /// <summary>The first bind of a list that lies strictly inside a read-write bind of the same list, as (inner, outer).</summary>
+    public static (string Inner, string Outer)? NestedBind(IReadOnlyList<(string Source, bool ReadOnly)> binds)
+    {
+        var paths = binds.Select(b => (b.Source, b.ReadOnly, Path: NormalizeHostPath(b.Source) ?? b.Source)).ToList();
+        foreach (var inner in paths)
+        {
+            var outer = paths.FirstOrDefault(o => !o.ReadOnly && o.Path != inner.Path && IsUnder(inner.Path, o.Path));
+            if (outer.Source != null) return (inner.Source, outer.Source);
+        }
+        return null;
     }
 
     private static string BindKey(MountSpec m) => $"{NormalizeHostPath(m.Source ?? "") ?? m.Source}\u0000{m.Destination}";
@@ -779,6 +796,9 @@ public static partial class DockerContainers
             if (!allowed.Any(a => a.Trim().Length > 0)) throw Bad("bind mounts are not allowed (see the bindMounts setting)");
             if (!BindAllowed(m.Source!, allowed)) throw Bad($"bind mount {m.Source} is outside the allowed folders");
         }
+        // no bind lies inside the source of a read-write bind of the same container (it could swap that folder)
+        var nested = NestedBind((spec.Mounts ?? []).Where(m => m.Type == "bind").Select(m => (m.Source!, m.ReadOnly == true)).ToList());
+        if (nested is { } n) throw Bad($"bind mount {n.Inner} lies inside the read-write bind {n.Outer}");
     }
 
     /// <summary>The fields of a spec that <c>allowPrivileged</c> gates, as set (an empty list when it sets none).</summary>
@@ -812,7 +832,20 @@ public static partial class DockerContainers
     public static bool HasGatedPowers(JsonNode? inspect)
     {
         var h = inspect?["HostConfig"];
-        return UsesHostPower(inspect) || h?["CapAdd"] is JsonArray { Count: > 0 } || h?["Devices"] is JsonArray { Count: > 0 } || h?["SecurityOpt"] is JsonArray { Count: > 0 };
+        static bool Filled(JsonNode? v) => v is JsonArray { Count: > 0 };
+        return UsesHostPower(inspect) || Filled(h?["CapAdd"]) || Filled(h?["Devices"]) || Filled(h?["SecurityOpt"])
+            // what a spec cannot express
+            || Filled(h?["DeviceCgroupRules"]) || Filled(h?["DeviceRequests"]) || Filled(h?["GroupAdd"])
+            || (h?["UTSMode"] is JsonValue u && u.TryGetValue<string>(out var uts) && uts == "host")
+            || (h?["Runtime"] is JsonValue r && r.TryGetValue<string>(out var runtime) && runtime != "" && runtime != "runc")
+            || (h?["CgroupParent"] is JsonValue c && c.TryGetValue<string>(out var parent) && parent != "");
+    }
+
+    /// <summary>Whether a container has a bind mount (its inspect answer) that <c>bindMounts</c> would not allow.</summary>
+    public static bool HasBindOutside(JsonNode? inspect, IEnumerable<string> allowed)
+    {
+        var list = allowed.ToList();
+        return Raw.Items(inspect?["Mounts"]).Any(m => m is JsonObject && Raw.Str(m["Type"]) == "bind" && !BindAllowed(m["Source"] == null ? "" : Raw.Str(m["Source"]), list));
     }
 
     /// <summary><c>container:&lt;x&gt;</c> to <c>&lt;x&gt;</c>; null for any other mode.</summary>

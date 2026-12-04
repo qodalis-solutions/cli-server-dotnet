@@ -268,14 +268,10 @@ public sealed partial class DockerService
 
     private static string Seconds(TimeSpan span) => (span.TotalMilliseconds / 1000).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>
-    /// Runs <c>config --format json</c> for a compose file and checks each service against the rules of the form: <c>allowPrivileged</c>,
-    /// <c>container:&lt;x&gt;</c> modes, bind sources (under <c>bindMounts</c> or the stack's own folder), volumes of hidden and protected
-    /// containers, <c>container_name</c> and labels against hide / protect, and <c>volumes_from</c>. Throws the refusal.
-    /// </summary>
-    private async Task CheckComposeRulesAsync(DockerHostContext h, string name, string file, string folder)
+    /// <summary>Runs <c>config --format json</c> (and the <paramref name="extra"/> flags) for a compose file and parses it; the refusals are the CLI's first line (400) or a missing CLI (409).</summary>
+    private async Task<(string Text, JsonNode? Config)> ComposeConfigAsync(DockerHostContext h, string name, string file, string folder, params string[] extra)
     {
-        var (argv, env) = ComposeInvocation(h, [$"--project-name={name}", $"--file={file}", "config", "--format", "json"]);
+        var (argv, env) = ComposeInvocation(h, [$"--project-name={name}", $"--file={file}", "config", "--format", "json", .. extra]);
         var res = await WithComposeSlotAsync(() => DockerCompose.RunAsync(new ComposeRunOptions
         {
             Argv = argv, Cwd = folder, Env = env, Timeout = TimeSpan.FromSeconds(ComposeConfigSeconds), Registry = _composeProcesses, Redact = TlsPaths(h),
@@ -287,24 +283,37 @@ public sealed partial class DockerService
         {
             var text = res.Text.Trim();
             if (text.Length == 0) text = $"compose exited with code {res.ExitCode}";
-            throw new DockerEngineException(400, text.Length > 2000 ? text[..2000] : text);
+            throw new DockerEngineException(400, DockerComposeRules.FirstLine(text));
         }
-        JsonNode? config;
         try
         {
-            config = JsonNode.Parse(res.Stdout);
+            return (res.Stdout, JsonNode.Parse(res.Stdout));
         }
         catch (System.Text.Json.JsonException)
         {
             throw new DockerEngineException(400, "compose config did not answer JSON");
         }
+    }
+
+    /// <summary>
+    /// Checks a compose file before it is written or deployed: runs <c>config --format json</c> and checks every key against the
+    /// allow-lists (<see cref="DockerComposeRules"/>), <c>allowPrivileged</c>, <c>container:</c> modes, bind sources (<c>bindMounts</c> or
+    /// the stack's own folder, real paths, no nesting), volumes of hidden and protected containers, <c>container_name</c> and labels
+    /// against hide / protect, <c>volumes_from</c>, <c>build</c>; then a second <c>config --no-env-resolution</c> for the files compose
+    /// reads from the server (<c>env_file</c>, <c>label_file</c>, <c>build.dockerfile</c>). Returns the JSON that passed: <c>up</c> runs exactly that.
+    /// </summary>
+    private async Task<string> CheckComposeRulesAsync(DockerHostContext h, string name, string file, string folder)
+    {
+        var status = await ComposeStatusAsync(h.Name).ConfigureAwait(false);
+        if (DockerComposeRules.ComposeTooOld(status.Version))
+            throw new DockerEngineException(409, $"compose {System.Text.RegularExpressions.Regex.Replace(status.Version!, "^v", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase)} is too old (2.24 or newer)");
+        var (checkedText, config) = await ComposeConfigAsync(h, name, file, folder).ConfigureAwait(false);
         var allowPrivileged = Settings.AllowPrivileged;
         var bindMounts = BindMounts();
         // the stack's own folder is a bind source only when the file's real folder is exactly <root>/<name> and the host is local
         var ownFolder = StackOwnFolder(name, folder);
         var bindFolder = h.Name == LocalHost ? ownFolder : null;
         var localDisk = h.Name == LocalHost;
-        bool SourceAllowed(string source) => localDisk ? DockerContainers.ComposeSourceAllowed(source, bindMounts, bindFolder) : DockerContainers.BindAllowed(source, bindMounts);
         var all = await AllRawContainersAsync(h).ConfigureAwait(false);
         var visible = Visible(all);
         var volumeNames = config?["volumes"] as JsonObject ?? new JsonObject();
@@ -322,25 +331,19 @@ public sealed partial class DockerService
             return hostIdsCache = ids;
         }
         var networkNames = config?["networks"] as JsonObject ?? new JsonObject();
+        DockerComposeRules.CheckTopLevelKeys(config, allowPrivileged);
+        var binds = new List<(string Service, string Source, bool ReadOnly)>();
         foreach (var (service, node) in Raw.Props(config?["services"]))
         {
             var def = node as JsonObject ?? new JsonObject();
             var at = $"service {service}: ";
             DockerEngineException Needs(string field) => new(400, $"{at}{field} needs the allowPrivileged setting");
-            bool Listed(string key) => def[key] is JsonArray { Count: > 0 };
+            DockerComposeRules.CheckServiceKeys(service, def, allowPrivileged);
+            DockerComposeRules.CheckBuildKeys(service, def["build"]);
             if (!allowPrivileged)
             {
-                if (Raw.IsTrue(def["privileged"])) throw Needs("privileged");
-                if (Listed("cap_add")) throw Needs("cap_add");
-                if (Listed("devices")) throw Needs("devices");
-                if (Listed("security_opt")) throw Needs("security_opt");
-                if (Listed("device_cgroup_rules")) throw Needs("device_cgroup_rules");
-                foreach (var field in new[] { "network_mode", "pid", "ipc", "userns_mode", "cgroup", "uts" })
+                foreach (var field in new[] { "network_mode", "pid", "ipc" })
                     if (def[field] is JsonValue hv && hv.TryGetValue<string>(out var hostMode) && hostMode == "host") throw Needs(field);
-                if (def["runtime"] is JsonValue rv && rv.TryGetValue<string>(out var runtime) && runtime.Length > 0) throw Needs("runtime");
-                if (def["cgroup_parent"] is JsonValue cp && cp.TryGetValue<string>(out var cgroupParent) && cgroupParent.Length > 0) throw Needs("cgroup_parent");
-                if (def["gpus"] is JsonArray ga ? ga.Count > 0 : Raw.Truthy(def["gpus"])) throw Needs("gpus");
-                if (def["deploy"]?["resources"]?["reservations"]?["devices"] is JsonArray { Count: > 0 }) throw Needs("deploy.resources.reservations.devices");
                 // a network named host (or the host network's id) is the host network
                 var used = def["networks"] is JsonArray na ? na.Select(x => Raw.Str(x)).ToList()
                     : def["networks"] is JsonObject no ? no.Select(kv => kv.Key).ToList() : [];
@@ -366,7 +369,10 @@ public sealed partial class DockerService
                 if (type == "bind")
                 {
                     var source = m!["source"] == null ? "" : Raw.Str(m["source"]);
-                    if (!SourceAllowed(source)) throw new DockerEngineException(400, $"{at}bind mount {source} is outside the allowed folders");
+                    var verdict = localDisk ? DockerContainers.ComposeSourceVerdict(source, bindMounts, bindFolder) : DockerContainers.BindAllowed(source, bindMounts) ? "ok" : "outside";
+                    if (verdict == "folder") throw new DockerEngineException(400, $"{at}bind mount {source} would expose the stack folder");
+                    if (verdict != "ok") throw new DockerEngineException(400, $"{at}bind mount {source} is outside the allowed folders");
+                    binds.Add((service, source, Raw.IsTrue(m["read_only"])));
                 }
                 else if (type == "volume" && Raw.Truthy(m!["source"]))
                 {
@@ -400,29 +406,57 @@ public sealed partial class DockerService
                 if (allowPrivileged) continue;
                 var inspect = await InspectAsync(h, target.Id, default).ConfigureAwait(false);
                 var allowedBinds = bindFolder != null ? bindMounts.Append(bindFolder).ToList() : bindMounts.ToList();
-                var outside = Raw.Items(inspect["Mounts"]).Any(x => Raw.Str(x?["Type"]) == "bind" && !DockerContainers.BindAllowed(Raw.Str(x?["Source"]), allowedBinds));
-                if (DockerContainers.HasGatedPowers(inspect) || outside) throw Needs($"volumes_from {shown}");
+                if (DockerContainers.HasGatedPowers(inspect) || DockerContainers.HasBindOutside(inspect, allowedBinds)) throw Needs($"volumes_from {shown}");
             }
         }
-        if (!allowPrivileged)
+        // no bind of the stack lies inside the source of another read-write bind of it (a container could swap that folder)
+        string RealOf(string source) => localDisk ? DockerCompose.RealPath(source) ?? DockerContainers.NormalizeHostPath(source) ?? source : source;
+        foreach (var inner in binds)
         {
-            foreach (var (volume, def) in Raw.Props(volumeNames))
-            {
-                var opts = def?["driver_opts"];
-                var driver = def?["driver"] is JsonValue dv && dv.TryGetValue<string>(out var driverName) ? driverName : null;
-                if (opts is JsonObject { Count: > 0 } || (!string.IsNullOrEmpty(driver) && driver != "local"))
-                    throw new DockerEngineException(400, $"volume {volume}: driver options need the allowPrivileged setting");
-            }
+            var innerReal = RealOf(inner.Source);
+            var outer = binds.FirstOrDefault(o => !o.ReadOnly && RealOf(o.Source) != innerReal && DockerContainers.IsUnder(innerReal, RealOf(o.Source)));
+            if (outer.Source != null) throw new DockerEngineException(400, $"service {inner.Service}: bind mount {inner.Source} lies inside the read-write bind {outer.Source}");
         }
+        DockerComposeRules.CheckVolumeEntries(config?["volumes"], allowPrivileged);
+        DockerComposeRules.CheckNetworkEntries(config?["networks"], allowPrivileged);
         // secrets and configs with a file are bind mounts of the server's disk
         foreach (var (kind, entries) in new[] { ("secret", config?["secrets"]), ("config", config?["configs"]) })
         {
             foreach (var (entry, def) in Raw.Props(entries))
             {
-                if (def?["file"] is JsonValue fv && fv.TryGetValue<string>(out var secretFile) && !SourceAllowed(secretFile))
+                if (def?["file"] is JsonValue fv && fv.TryGetValue<string>(out var secretFile)
+                    && !(localDisk ? DockerContainers.ComposeSourceAllowed(secretFile, bindMounts, bindFolder) : DockerContainers.BindAllowed(secretFile, bindMounts)))
                     throw new DockerEngineException(400, $"{kind} {entry}: file {secretFile} is outside the allowed folders");
             }
         }
+        // the files compose reads from the server: env_file, label_file and build.dockerfile (the first call has already inlined the env files)
+        var paths = (await ComposeConfigAsync(h, name, file, folder, "--no-env-resolution").ConfigureAwait(false)).Config;
+        foreach (var (service, node) in Raw.Props(paths?["services"]))
+        {
+            var def = node as JsonObject;
+            void CheckPath(string key, JsonNode? pathNode, bool optional = false)
+            {
+                if (pathNode is not JsonValue pv || !pv.TryGetValue<string>(out var path) || path.Length == 0) return;
+                var real = DockerCompose.RealPath(path);
+                if (real == null && optional) return;
+                if (real == null || ownFolder == null || !DockerContainers.IsUnder(real, ownFolder)) throw new DockerEngineException(400, $"service {service}: {key} {path} is outside the stack folder");
+            }
+            foreach (var key in new[] { "env_file", "label_file" })
+            {
+                var list = def?[key];
+                foreach (var entry in list is JsonArray la ? la.ToList() : list == null ? [] : new List<JsonNode?> { list })
+                {
+                    if (entry is JsonValue) CheckPath(key, entry);
+                    else if (entry is JsonObject eo) CheckPath(key, eo["path"], eo["required"] is JsonValue rv && rv.TryGetValue<bool>(out var required) && !required);
+                }
+            }
+            if (def?["build"] is JsonObject build && build["dockerfile"] is JsonValue dv && dv.TryGetValue<string>(out var dockerfile) && dockerfile.Length > 0)
+            {
+                var context = build["context"] is JsonValue cv && cv.TryGetValue<string>(out var ctx) ? ctx : folder;
+                CheckPath("build.dockerfile", dockerfile.StartsWith('/') ? dockerfile : Path.GetFullPath(Path.Join(context, dockerfile)));
+            }
+        }
+        return checkedText;
     }
 
     /// <summary>The real folder of the stack when it is exactly <c>&lt;root&gt;/&lt;name&gt;</c> (a root's real path), else null.</summary>
@@ -514,9 +548,10 @@ public sealed partial class DockerService
             file = given;
         }
         if (file == null || real == null) throw new DockerEngineException(400, $"stack {name} has no compose file under composeRoots");
+        var checkedConfig = "";
         try
         {
-            await CheckComposeRulesAsync(h, name, real, Path.GetDirectoryName(real)!).ConfigureAwait(false);
+            checkedConfig = await CheckComposeRulesAsync(h, name, real, Path.GetDirectoryName(real)!).ConfigureAwait(false);
         }
         catch (Exception err)
         {
@@ -524,32 +559,79 @@ public sealed partial class DockerService
             throw;
         }
         var limit = Options.ComposeTimeout ?? TimeSpan.FromSeconds(Math.Min(3600, Math.Max(10, Settings.ComposeTimeoutSeconds > 0 ? Settings.ComposeTimeoutSeconds : 900)));
-        var args = new List<string> { $"--project-name={name}", $"--file={real}", "up", "-d", "--remove-orphans" };
-        if (pull) args.AddRange(["--pull", "always"]);
-        var invocation = ComposeInvocation(h, args);
+        // `up` runs exactly the configuration that was checked: from a private temporary file outside the stack folder, with the
+        // stack folder as project directory and no .env (a container could rewrite the compose file, .env or included files meanwhile)
+        var privateDir = Directory.CreateTempSubdirectory("qcli-compose-");
+        void CleanPrivate()
+        {
+            try { privateDir.Delete(true); }
+            catch (Exception)
+            {
+                // already gone
+            }
+        }
         var runFile = real;
         var shownFile = file;
-        return StartOperation("stack-up", $"Deploy stack {name}", h.Name, caller, update =>
-            AuditedAsync(caller, h.Name, evt, target, details, P(("stack", name), ("file", shownFile), ("pull", pull)), async () =>
+        (List<string> Argv, Dictionary<string, string> Env) invocation;
+        try
+        {
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(privateDir.FullName, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var privateFile = Path.Combine(privateDir.FullName, "compose.json");
+            using (var stream = new FileStream(privateFile, new FileStreamOptions
             {
-                var res = await DockerCompose.RunAsync(new ComposeRunOptions
+                Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
+                UnixCreateMode = OperatingSystem.IsWindows() ? null : UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            }))
+            {
+                stream.Write(new UTF8Encoding(false).GetBytes(checkedConfig));
+            }
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(privateFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var args = new List<string>
+            {
+                $"--project-name={name}", $"--file={privateFile}", $"--project-directory={Path.GetDirectoryName(runFile)}", "--env-file=/dev/null",
+                "up", "-d", "--remove-orphans",
+            };
+            if (pull) args.AddRange(["--pull", "always"]);
+            invocation = ComposeInvocation(h, args);
+        }
+        catch
+        {
+            CleanPrivate();
+            throw;
+        }
+        try
+        {
+            return StartOperation("stack-up", $"Deploy stack {name}", h.Name, caller, update =>
+                AuditedAsync(caller, h.Name, evt, target, details, P(("stack", name), ("file", shownFile), ("pull", pull)), async () =>
                 {
-                    Argv = invocation.Argv,
-                    Cwd = Path.GetDirectoryName(runFile)!,
-                    Env = invocation.Env,
-                    Timeout = limit,
-                    Registry = _composeProcesses,
-                    Redact = TlsPaths(h),
-                    OnLines = lines => update(o =>
+                    var res = await DockerCompose.RunAsync(new ComposeRunOptions
                     {
-                        o.Log = lines;
-                        if (lines.Count > 0) o.Message = lines[^1];
-                    }),
-                }).ConfigureAwait(false);
-                update(o => o.Log = res.Lines);
-                ComposeOutcome(res, $"compose did not finish in {Seconds(limit)} s");
-                return res.Lines.LastOrDefault();
-            }), $"{h.Name}/{name}");
+                        Argv = invocation.Argv,
+                        Cwd = Path.GetDirectoryName(runFile)!,
+                        Env = invocation.Env,
+                        Timeout = limit,
+                        Registry = _composeProcesses,
+                        Redact = TlsPaths(h),
+                        OnLines = lines => update(o =>
+                        {
+                            o.Log = lines;
+                            if (lines.Count > 0) o.Message = lines[^1];
+                        }),
+                    }).ConfigureAwait(false);
+                    update(o => o.Log = res.Lines);
+                    ComposeOutcome(res, $"compose did not finish in {Seconds(limit)} s");
+                    return res.Lines.LastOrDefault();
+                }).ContinueWith(t =>
+                {
+                    CleanPrivate();
+                    return t.GetAwaiter().GetResult();
+                }, TaskScheduler.Default), $"{h.Name}/{name}");
+        }
+        catch
+        {
+            CleanPrivate();
+            throw;
+        }
     }
 
     // ---- write --------------------------------------------------------------------------------------------------------
@@ -654,7 +736,7 @@ public sealed partial class DockerService
                     var temps = new[] { tempFile, Path.Combine(folder, Path.GetFileName(tempFile)), Path.Combine(realFolder, Path.GetFileName(tempFile)) }.Distinct();
                     var message = temps.Aggregate(res.Text.Trim(), (t, x) => t.Replace(x, "compose.yaml"));
                     if (message.Length == 0) message = $"compose exited with code {res.ExitCode}";
-                    throw new DockerEngineException(400, message.Length > 2000 ? message[..2000] : message) { AuditText = $"compose exited with code {res.ExitCode}" };
+                    throw new DockerEngineException(400, DockerComposeRules.FirstLine(message)) { AuditText = $"compose exited with code {res.ExitCode}" };
                 }
                 await CheckComposeRulesAsync(h, name, tempFile, realFolder).ConfigureAwait(false);
                 File.Move(tempFile, Path.Combine(realFolder, Path.GetFileName(targetPath)), overwrite: true);
