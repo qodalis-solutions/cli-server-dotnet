@@ -256,7 +256,7 @@ public sealed class DockerContainersApiTests
     [Fact]
     public async Task Rules_AllowPrivileged_EveryFieldOfTheListIsRefusedWithItsOwnName_AllowedWithTheSetting()
     {
-        await using var a = await ContainersCtx.Start();
+        await using var a = await ContainersCtx.Start(With(s => s with { AllowPrivileged = false }));
         var refused = new (string Field, string Extra)[]
         {
             ("privileged", """{"privileged":true}"""), ("capAdd", """{"capAdd":["NET_ADMIN"]}"""), ("devices", """{"devices":[{"host":"/dev/fuse"}]}"""), ("securityOpt", """{"securityOpt":["seccomp=unconfined"]}"""),
@@ -339,7 +339,7 @@ public sealed class DockerContainersApiTests
         // two edits of one container: the second finds the first running (its pull is held)
         var edit = await c.Put("/admin/containers/toolbox", ContainersCtx.Body(spec, new { pull = "always" }));
         Assert.Equal(202, edit.Status);
-        J.Eq("""{"error":"container toolbox is already being updated"}""", (await c.Put("/admin/containers/toolbox", ContainersCtx.Body(spec))).Body);
+        J.Eq("""{"error":"container toolbox is being updated"}""", (await c.Put("/admin/containers/toolbox", ContainersCtx.Body(spec))).Body);
         // a create onto the name the edit renames to is refused too
         var renaming = (await c.Get("/admin/containers/toolbox/spec"))["spec"]!;
         Assert.Equal(409, (await c.Post("/admin/containers", new { spec = new { name = renaming["name"]!.ToString(), image = "nginx:1.27" } })).Status);

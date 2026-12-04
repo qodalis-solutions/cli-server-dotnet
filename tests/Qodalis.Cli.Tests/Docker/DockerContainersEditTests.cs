@@ -272,7 +272,7 @@ public sealed class DockerContainersEditTests
     [Fact]
     public async Task Checks_AnEditThatAddsABindMountOrAPrivilegedValueIsChecked_OneThatKeepsTheContainersOwnIsNot()
     {
-        await using var c = await ContainersCtx.Start();
+        await using var c = await ContainersCtx.Start(With(s => s with { AllowPrivileged = false }));
         var spec = await c.SpecOf("toolbox");
         JsonObject Changed(Action<JsonObject> change)
         {
@@ -280,8 +280,8 @@ public sealed class DockerContainersEditTests
             change(copy);
             return copy;
         }
-        // toolbox already has a bind mount, cap NET_ADMIN and no-new-privileges: sending them back is fine without the settings
-        var kept = await c.Edit("toolbox", s => s["env"] = new JsonArray(s["env"]!.AsArray().Select(e => (JsonNode?)JsonValue.Create(e!.ToString())).Append(JsonValue.Create("X=1")).ToArray()));
+        // toolbox already has a bind mount, cap NET_ADMIN and no-new-privileges: sending them back is fine without the settings (an in-place edit)
+        var kept = await c.Edit("toolbox", s => s["memoryBytes"] = 67108864);
         Assert.Equal("done", kept["state"]!.ToString());
         // widening the existing read-only bind to read-write is a new bind mount
         var res = await c.Put("/admin/containers/toolbox", ContainersCtx.Body(Changed(s =>
@@ -316,13 +316,18 @@ public sealed class DockerContainersEditTests
         c.Settings(s => s with { AllowPrivileged = false });
         var spec = await c.SpecOf("priv");
         CJ.AssertHas(spec, """{"privileged":true,"networkMode":"host","pidMode":"host"}""");
-        var op = await c.Edit("priv", s => s["env"] = JsonNode.Parse("""["A=1"]"""));
+        // in place, still allowed; a recreate is not (it has powers over the host)
+        var op = await c.Edit("priv", s => s["memoryBytes"] = 67108864);
         Assert.True(op["state"]!.ToString() == "done", op["error"]?.ToString());
-        CJ.AssertHas(c.Engine.Calls("POST", "/containers/create").Last().Body!["HostConfig"], """{"Privileged":true,"NetworkMode":"host","PidMode":"host"}""");
+        var recreate = (JsonObject)spec.DeepClone();
+        recreate["env"] = JsonNode.Parse("""["A=1"]""");
+        var res = await c.Put("/admin/containers/priv", ContainersCtx.Body(recreate));
+        Assert.Equal((400, "env needs the allowPrivileged setting"), (res.Status, res.Error));
+        Assert.Single(c.Engine.Calls("POST", "/containers/create"));
         // adding another one is refused
         var more = (JsonObject)spec.DeepClone();
         more["ipcMode"] = "host";
-        var res = await c.Put("/admin/containers/priv", ContainersCtx.Body(more));
+        res = await c.Put("/admin/containers/priv", ContainersCtx.Body(more));
         Assert.Equal("ipcMode needs the allowPrivileged setting", res.Error);
     }
 

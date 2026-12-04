@@ -138,7 +138,7 @@ public sealed class DockerContainersAccessTests
     [Fact]
     public async Task Audit_RefusalsAreRecordedWithTheError_ReadOnly_Protected_Stack_TheSettingsRules_HiddenOrProtectedNames()
     {
-        await using var a = await ContainersCtx.Start(With(s => s with { ReadOnly = true }));
+        await using var a = await ContainersCtx.Start(With(s => s with { ReadOnly = true, AllowPrivileged = false }));
         await a.Post("/admin/containers", new { spec = new { name = "x", image = "a" } });
         await a.Put("/admin/containers/toolbox", new { spec = new { image = "a" } });
         Assert.Equal(
@@ -147,7 +147,7 @@ public sealed class DockerContainersAccessTests
                 ("docker.container.update", "docker:local/container/toolbox", "the Docker plugin is read-only", null),
             ],
             CJ.Events(await a.Audit()));
-        await using var b = await ContainersCtx.Start(With(s => s with { Protect = ["postgres*"] }));
+        await using var b = await ContainersCtx.Start(With(s => s with { Protect = ["postgres*"], AllowPrivileged = false }));
         await b.Put("/admin/containers/postgres-prod", new { spec = new { image = "postgres:17" } });
         await b.Put("/admin/containers/web", new { spec = new { image = "nginx:1.27" } });
         await b.Post("/admin/containers", new { spec = new { name = "a", image = "nginx:1.27", privileged = true } });

@@ -20,7 +20,27 @@ internal sealed class ContainersCtx : IAsyncDisposable
         Api = new DockerApi(h);
     }
 
-    public static async Task<ContainersCtx> Start(DockerHarnessOptions? options = null) => new(await DockerHarness.StartAsync(options));
+    public static async Task<ContainersCtx> Start(DockerHarnessOptions? options = null) => new(await DockerHarness.StartAsync(AllowPrivilegedByDefault(options)));
+
+    /// <summary>
+    /// The options with <c>allowPrivileged</c> on unless the test's own settings say otherwise (Node's <c>start()</c>: the fixture
+    /// container <c>toolbox</c> has fields the setting gates, so its recreating edits need it).
+    /// </summary>
+    public static DockerHarnessOptions AllowPrivilegedByDefault(DockerHarnessOptions? options)
+    {
+        options ??= new DockerHarnessOptions();
+        var own = options.Settings;
+        return new DockerHarnessOptions
+        {
+            Settings = s =>
+            {
+                var withDefault = s with { AllowPrivileged = true };
+                return own == null ? withDefault : own(withDefault);
+            },
+            Engine = options.Engine, Unix = options.Unix, Protect = options.Protect, Mcp = options.Mcp, Users = options.Users,
+            RealEventSockets = options.RealEventSockets, PullSilence = options.PullSilence, ComposeTimeout = options.ComposeTimeout, ComposeDownTimeout = options.ComposeDownTimeout,
+        };
+    }
 
     public Task<DockerRes> Get(string path) => Api.Get(path);
     public Task<DockerRes> Post(string path, object? body = null) => Api.Post(path, body);

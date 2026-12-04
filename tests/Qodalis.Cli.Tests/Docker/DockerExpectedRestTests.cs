@@ -46,6 +46,18 @@ public sealed class DockerExpectedRestTests
     /// <summary>The body of a compose write: <c>{ content }</c> of a file whose config the fake answers with this object.</summary>
     private static string Write(string configJson) => JsonSerializer.Serialize(new { content = ComposeWith(configJson) }, Relaxed);
 
+    /// <summary>Files and folders in the folder of the stack <c>newapp</c> (it exists before the write, as a stack folder with no compose file); a trailing <c>/</c> makes a folder.</summary>
+    private static Func<DockerHarness, Task> OwnFolder(params string[] paths) => h =>
+    {
+        Directory.CreateDirectory(Path.Combine(h.ComposeRoot, "newapp"));
+        foreach (var path in paths)
+        {
+            if (path.EndsWith('/')) Directory.CreateDirectory(Path.Combine(h.ComposeRoot, "newapp", path));
+            else File.WriteAllText(Path.Combine(h.ComposeRoot, "newapp", path), "x");
+        }
+        return Task.CompletedTask;
+    };
+
     private const string NewStack = "services:\n  web:\n    image: nginx:1.27\n";
 
     private static readonly Func<DockerSettings, DockerSettings> Hide = s => s with { Hide = ["internal-*"] };
@@ -145,12 +157,13 @@ public sealed class DockerExpectedRestTests
         new("container-create-unprotected-refused", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27"}}""", Settings: s => s with { AllowUnprotected = false }),
         new("container-update-in-place", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => { s["restartPolicy"] = "always"; s.Remove("maxRetries"); s["memoryBytes"] = 536870912; s["cpus"] = 1; s["pidsLimit"] = 200; })), WaitOperation: true),
         new("container-update-unchanged", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(_ => { })), WaitOperation: true),
-        new("container-update-recreate", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => { s["workdir"] = "/srv"; AddEnv(s, "EXTRA=1"); s["ports"] = JsonNode.Parse("""[{"private":22,"public":2223,"ip":"127.0.0.1"}]"""); })), WaitOperation: true),
-        new("container-update-rename", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => s["name"] = "toolbox2")), WaitOperation: true),
-        new("container-update-limit-removed", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => { s.Remove("memoryBytes"); s.Remove("memorySwapBytes"); })), WaitOperation: true),
-        new("container-update-pull-always", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(_ => { }), Extra: """{"pull":"always"}"""), WaitOperation: true),
-        new("container-update-restore", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => s["workdir"] = "/srv")), WaitOperation: true, Engine: new FakeEngine.Options { FailCreatedStart = true }),
-        new("container-update-privileged-kept", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => AddEnv(s, "EXTRA=1"))), WaitOperation: true),
+        new("container-update-recreate", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => { s["workdir"] = "/srv"; AddEnv(s, "EXTRA=1"); s["ports"] = JsonNode.Parse("""[{"private":22,"public":2223,"ip":"127.0.0.1"}]"""); })), Settings: s => s with { AllowPrivileged = true }, WaitOperation: true),
+        new("container-update-rename", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => s["name"] = "toolbox2")), Settings: s => s with { AllowPrivileged = true }, WaitOperation: true),
+        new("container-update-limit-removed", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => { s.Remove("memoryBytes"); s.Remove("memorySwapBytes"); })), Settings: s => s with { AllowPrivileged = true }, WaitOperation: true),
+        new("container-update-pull-always", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(_ => { }), Extra: """{"pull":"always"}"""), Settings: s => s with { AllowPrivileged = true }, WaitOperation: true),
+        new("container-update-restore", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => s["workdir"] = "/srv")), Settings: s => s with { AllowPrivileged = true }, WaitOperation: true, Engine: new FakeEngine.Options { FailCreatedStart = true }),
+        new("container-update-privileged-kept", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => s["memoryBytes"] = 67108864)), WaitOperation: true),
+        new("container-update-privileged-recreate", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => AddEnv(s, "EXTRA=1")))),
         new("container-update-privileged-added", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => s["capAdd"] = Appended(s["capAdd"], "SYS_ADMIN")))),
         new("container-update-bind-added", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => s["mounts"] = Appended(s["mounts"], JsonNode.Parse("""{"type":"bind","source":"/etc","destination":"/host-etc"}""")!)))),
         new("container-update-masked-missing", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => AddEnv(s, "NOPE_TOKEN=••••••")))),
@@ -182,7 +195,8 @@ public sealed class DockerExpectedRestTests
         new("stack-compose-write-host-network", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"network_mode":"host"}}}""")),
         new("stack-compose-write-privileged-allowed", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"privileged":true,"network_mode":"host"}}}"""), s => s with { AllowPrivileged = true }),
         new("stack-compose-write-bind-outside", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"bind","source":"/etc","target":"/host"}]}}}""")),
-        new("stack-compose-write-bind-own-folder", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"bind","source":"@CWD@/data","target":"/d"}]}}}""")),
+        new("stack-compose-write-bind-own-folder", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"bind","source":"@CWD@/data","target":"/d"}]}}}"""), Setup: OwnFolder("data")),
+        new("stack-compose-write-bind-own-folder-missing", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"bind","source":"@CWD@/data","target":"/d"}]}}}""")),
         new("stack-compose-write-bind-allowed-folder", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"bind","source":"/data/shared/x","target":"/d"}]}}}"""), s => s with { BindMounts = ["/data/shared"] }),
         new("stack-compose-write-volume-protected", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"volume","source":"data","target":"/d"}]}},"volumes":{"data":{"name":"prod_pgdata","external":true}}}"""), Protect),
         new("stack-compose-write-volume-hidden", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"volume","source":"data","target":"/d","read_only":true}]}},"volumes":{"data":{"name":"agent_data","external":true}}}"""), Hide),
@@ -192,9 +206,31 @@ public sealed class DockerExpectedRestTests
         new("stack-compose-write-mode-hidden", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"network_mode":"container:internal-agent"}}}"""), Hide),
         new("stack-compose-write-mode-service", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{},"side":{"network_mode":"service:web"}}}""")),
         new("stack-compose-write-volumes-from-protected", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes_from":["container:postgres-prod:ro"]}}}"""), Protect),
+        new("container-create-network-host-named", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","networks":[{"name":"host"}]}}"""),
+        new("container-create-mode-chain", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","networkMode":"container:hop"}}""", Setup: async h =>
+        {
+            await Made("""{"name":"hostbox","image":"nginx:1.27","networkMode":"host"}""", true)(h);
+            await Made("""{"name":"hop","image":"nginx:1.27","networkMode":"container:hostbox"}""", true)(h);
+        }),
+        new("stack-compose-write-secret-outside", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{}},"secrets":{"token":{"file":"/etc/shadow"}}}""")),
+        new("stack-compose-write-secret-own-folder", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{}},"secrets":{"token":{"file":"@CWD@/token.txt"}}}"""), Setup: OwnFolder("token.txt")),
+        new("stack-compose-write-config-outside", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{}},"configs":{"app":{"file":"/etc/passwd"}}}""")),
+        new("stack-compose-write-volume-driver-opts", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{}},"volumes":{"data":{"driver_opts":{"type":"nfs","device":":/export"}}}}""")),
+        new("stack-compose-write-network-host-named", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"networks":["front"]}},"networks":{"front":{"name":"host","external":true}}}""")),
+        new("stack-compose-write-runtime", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"runtime":"nvidia"}}}""")),
+        new("stack-compose-write-gpus", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"gpus":[{"driver":"nvidia","count":1}]}}}""")),
+        new("stack-compose-write-build-outside", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"build":{"context":"/srv/other"}}}}""")),
+        new("stack-compose-write-build-ssh", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"build":{"context":"@CWD@","ssh":["default"]}}}}""")),
+        new("stack-compose-write-build-ok", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"build":{"context":"@CWD@","additional_contexts":{"base":"docker-image://alpine"}}}}}""")),
+        new("stack-compose-write-volumes-from-privileged", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes_from":["container:toolbox"]}}}""")),
+        new("stack-compose-write-replica-protected", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"scale":3}}}"""), s => s with { Protect = ["newapp-web-3"] }),
         new("stack-up-privileged", "POST", "/admin/stacks/priv-demo/up", "{}", Setup: WithStack("priv-demo", ComposeWith("""{"name":"priv-demo","services":{"web":{"privileged":true}}}"""))),
         new("stack-up-bind-outside", "POST", "/admin/stacks/bind-demo/up", "{}", Setup: WithStack("bind-demo", ComposeWith("""{"name":"bind-demo","services":{"web":{"volumes":[{"type":"bind","source":"/etc","target":"/host"}]}}}"""))),
-        new("stack-up-rules-ok", "POST", "/admin/stacks/ok-demo/up", "{}", Setup: WithStack("ok-demo", ComposeWith("""{"name":"ok-demo","services":{"web":{"volumes":[{"type":"bind","source":"@CWD@/html","target":"/h"}]}}}""")), WaitOperation: true),
+        new("stack-up-rules-ok", "POST", "/admin/stacks/ok-demo/up", "{}", Setup: async h =>
+        {
+            await WithStack("ok-demo", ComposeWith("""{"name":"ok-demo","services":{"web":{"volumes":[{"type":"bind","source":"@CWD@/html","target":"/h"}]}}}"""))(h);
+            Directory.CreateDirectory(Path.Combine(h.ComposeRoot, "ok-demo", "html"));
+        }, WaitOperation: true),
     ];
 
     private static readonly string ExpectedDir = Path.Combine(FakeEngine.FixturesDir, "expected", "rest");
