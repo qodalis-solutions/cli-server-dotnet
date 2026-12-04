@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Admin</RootNamespace>
-    <Version>1.0.0-beta.39</Version>
+    <Version>1.0.0-beta.40</Version>
     <Description>Admin plugin for Qodalis CLI Server: the Qodalis Console (the server's admin UI), its API and the marketplace</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
