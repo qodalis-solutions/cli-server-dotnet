@@ -45,6 +45,9 @@ public sealed class DockerPluginOptions
     /// <summary>The ids of operations (default: GUIDs; tests count).</summary>
     public Func<string>? NewId { get; set; }
 
+    /// <summary>The six hex digits of the temporary names of a recreate (<c>&lt;name&gt;-next-&lt;hex&gt;</c>, <c>&lt;name&gt;-old-&lt;hex&gt;</c>; default: three random bytes; tests fix them).</summary>
+    public Func<string>? Suffix { get; set; }
+
     /// <summary>The pause between the two stats samples (default 1 s; tests use zero).</summary>
     public TimeSpan? StatsGap { get; set; }
 

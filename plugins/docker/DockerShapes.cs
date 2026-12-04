@@ -146,10 +146,13 @@ public sealed class DockerNetwork
 
 public sealed record OperationProgress(double Current, double Total);
 
+/// <summary>The <c>result</c> of a container operation.</summary>
+public sealed record OperationResult(DockerContainer Container);
+
 public sealed class DockerOperation
 {
     public string Id { get; set; } = "";
-    /// <summary><c>pull</c>, <c>stack-pull</c> or <c>stack-up</c>.</summary>
+    /// <summary><c>pull</c>, <c>stack-pull</c>, <c>stack-up</c>, <c>container-create</c> or <c>container-update</c>.</summary>
     public string Kind { get; set; } = "pull";
     public string Title { get; set; } = "";
     /// <summary><c>running</c>, <c>done</c> or <c>failed</c>.</summary>
@@ -163,6 +166,8 @@ public sealed class DockerOperation
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Error { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? User { get; set; }
     public string Host { get; set; } = "";
+    /// <summary>The container a <c>container-create</c> / <c>container-update</c> ends with (also after a failed start or a restored edit).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public OperationResult? Result { get; set; }
 
     public DockerOperation Copy()
     {
@@ -211,7 +216,11 @@ public sealed record ImagesResponse(string Host, List<DockerImage> Images);
 public sealed record StacksResponse(string Host, List<DockerStack> Stacks);
 public sealed record ComposeFile(string Path, string Content);
 public sealed record ComposeInfo(bool Available, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Version, List<string> Roots,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error, List<string>? BindMounts = null, bool AllowPrivileged = false);
+
+/// <summary><c>GET /admin/containers/:id/spec</c>: the container's configuration as a spec (secret-like env values masked).</summary>
+public sealed record ContainerSpecResponse(string Host, JsonObject Spec, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Stack, bool Editable,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason);
 public sealed record StackWriteResponse(DockerStack Stack, ComposeFile ComposeFile);
 public sealed record StackDetailResponse(string Host, DockerStack Stack, List<DockerContainer> Containers,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] ComposeFile? ComposeFile);

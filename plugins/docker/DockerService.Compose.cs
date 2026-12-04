@@ -100,8 +100,8 @@ public sealed partial class DockerService
         }
     }
 
-    /// <summary>Whether the compose CLI answers (<c>version --short</c>, 5 s, cached for 60 s, one check at a time) and the roots it works under.</summary>
-    public async Task<ComposeInfo> ComposeAsync(string? hostName = null, CancellationToken ct = default)
+    /// <summary>Whether the compose CLI answers (<c>version --short</c>, 5 s, cached for 60 s, one check at a time) and the roots it works under (<see cref="ComposeAsync"/> adds the container policy).</summary>
+    private async Task<ComposeInfo> ComposeStatusAsync(string? hostName = null, CancellationToken ct = default)
     {
         var roots = ComposeRoots();
         if (roots.Count == 0) return new ComposeInfo(false, null, roots, ComposeNoRoots);
