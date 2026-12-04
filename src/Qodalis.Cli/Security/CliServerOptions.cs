@@ -46,6 +46,12 @@ public sealed class CliServerOptions
     public List<CliRoutePermission> RoutePermissions { get; } = [];
 
     /// <summary>
+    /// The WebSocket endpoints plugins serve (<c>CliBuilder.AddSocket</c>), by path: the versioned and the unversioned one
+    /// (case-insensitive), both pointing at the same endpoint.
+    /// </summary>
+    public Dictionary<string, Services.CliPluginSocket> PluginSockets { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// True when requests are authenticated by the host application rather than by the CLI's own
     /// sign-in (set by an authentication plugin, e.g. the users plugin with <c>UseExternalAuth</c>).
     /// The Qodalis Console then signs in through the host (<c>GET /api/v1/qcli/auth/mode</c>).

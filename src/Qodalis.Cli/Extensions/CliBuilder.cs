@@ -252,6 +252,34 @@ public partial class CliBuilder
         return this;
     }
 
+    private static readonly string[] OwnSocketNames = ["events", "shell", "logs"];
+
+    /// <summary>
+    /// Serves a plugin's WebSocket at its versioned path (<c>/ws/v1/qcli/&lt;plugin&gt;/&lt;name&gt;</c>) and without the
+    /// version (<c>/ws/qcli/...</c>), next to the server's own sockets (same origin check, same sign-in, the socket's
+    /// permission on a protected server; see <see cref="CliPluginSocket"/>). Needs <c>UseCli()</c>. A path already served
+    /// keeps its first handler.
+    /// </summary>
+    /// <exception cref="ArgumentException">The path is not <c>/ws/v1/qcli/...</c>, or it is one of the server's own sockets (events, shell, logs).</exception>
+    public CliBuilder AddSocket(CliPluginSocket socket)
+    {
+        ArgumentNullException.ThrowIfNull(socket);
+        const string versionedPrefix = "/ws/v1/qcli/";
+        var versioned = socket.Path ?? string.Empty;
+        if (!versioned.StartsWith(versionedPrefix, StringComparison.Ordinal) || versioned.Length == versionedPrefix.Length)
+            throw new ArgumentException($"invalid socket path: {versioned}", nameof(socket));
+        var unversioned = "/ws/qcli/" + versioned[versionedPrefix.Length..];
+        // The server's own sockets are not for a plugin to take
+        foreach (var path in new[] { versioned, unversioned })
+        {
+            if (OwnSocketNames.Any(name => path.Equals($"/ws/v1/qcli/{name}", StringComparison.OrdinalIgnoreCase) || path.Equals($"/ws/qcli/{name}", StringComparison.OrdinalIgnoreCase)))
+                throw new ArgumentException($"the socket path {path} belongs to the server", nameof(socket));
+        }
+        foreach (var path in new[] { versioned, unversioned })
+            ServerOptions.PluginSockets.TryAdd(path, socket);
+        return this;
+    }
+
     /// <summary>
     /// Registers a command processor by type.
     /// </summary>

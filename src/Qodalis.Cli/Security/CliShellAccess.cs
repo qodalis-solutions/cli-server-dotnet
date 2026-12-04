@@ -70,7 +70,7 @@ public static class CliShellAccess
     /// <summary>The longest WebSocket close reason, in UTF-8 bytes (RFC 6455).</summary>
     public const int MaxCloseReasonBytes = 123;
 
-    private static string CloseReason(string? message) =>
+    internal static string CloseReason(string? message) =>
         string.IsNullOrEmpty(message) || System.Text.Encoding.UTF8.GetByteCount(message) > MaxCloseReasonBytes
             ? Forbidden
             : message;
