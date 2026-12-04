@@ -132,8 +132,9 @@ public sealed class DockerEngineTests : IAsyncLifetime
             Assert.NotEmpty(new DockerFrameDecoder().Push(buffer.ToArray()));
         }
         var first = await _client.JsonAsync("GET", $"/exec/{id}/json");
-        Assert.True(first!["Running"]!.GetValue<bool>());
-        Assert.False((await _client.JsonAsync("GET", $"/exec/{id}/json"))!["Running"]!.GetValue<bool>());
+        // not running (the fake says Running only for the first ExecRunningPolls polls, none by default)
+        Assert.False(first!["Running"]!.GetValue<bool>());
+        Assert.Equal(0, first["ExitCode"]!.GetValue<int>());
 
         var tty = await _client.JsonAsync("POST", "/containers/toolbox/exec", new EngineRequestOptions { Body = new { Cmd = new[] { "sh" }, AttachStdin = true, AttachStdout = true, AttachStderr = true, Tty = true } });
         var ttyId = tty!["Id"]!.ToString();

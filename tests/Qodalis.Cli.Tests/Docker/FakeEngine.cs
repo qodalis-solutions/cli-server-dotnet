@@ -62,7 +62,42 @@ public sealed class FakeEngine : IAsyncDisposable
 
         /// <summary>An engine before API 1.42: <c>POST /volumes/prune</c> rejects the <c>all</c> filter with 400.</summary>
         public bool OldVolumePrune { get; init; }
+
+        /// <summary>Serve the <c>/srv/</c> paths of the compose files named by the labels as <c>&lt;ComposeRoot&gt;/</c>: a real folder the tests set up.</summary>
+        public string? ComposeRoot { get; init; }
+
+        /// <summary>Serve this as the compose files label of every container (a label is written by whoever made the container).</summary>
+        public string? ConfigFilesLabel { get; init; }
+
+        /// <summary>Fields to set on containers by name (<c>scheduler</c> to <c>State = exited</c>), in the container list.</summary>
+        public Dictionary<string, Dictionary<string, object?>>? ContainerOverrides { get; init; }
+
+        /// <summary>The first n <c>GET /exec/&lt;id&gt;/json</c> answers say <c>Running: true</c>.</summary>
+        public int ExecRunningPolls { get; init; }
+
+        /// <summary>The answer to <c>POST /exec/&lt;id&gt;/start</c> comes after this many ms.</summary>
+        public int ExecStartDelayMs { get; init; }
+
+        /// <summary>A pull whose connection drops after its first lines (no end of stream).</summary>
+        public bool PullDrops { get; init; }
+
+        /// <summary>A pull that sends its first lines and then nothing, ever.</summary>
+        public bool PullSilent { get; init; }
+
+        /// <summary>Extra log line of <c>web</c> of this many characters.</summary>
+        public int LongLogLine { get; init; }
+
+        /// <summary>n more running containers (<c>clone-1</c> ... copies of <c>toolbox</c>, with its stats).</summary>
+        public int CloneRunning { get; init; }
+
+        /// <summary>Each stats answer waits this many ms (<see cref="StatsPeak"/> counts how many wait at once).</summary>
+        public int StatsDelayMs { get; init; }
     }
+
+    private int _statsWaiting;
+
+    /// <summary>The most stats answers that waited at once (see <see cref="Options.StatsDelayMs"/>).</summary>
+    public int StatsPeak { get; set; }
 
     private sealed record ExecRecord(string Container, string[] Cmd, string? User, string? Workdir, bool Tty);
 
@@ -168,7 +203,23 @@ public sealed class FakeEngine : IAsyncDisposable
 
     // ---- state ----------------------------------------------------------------------------------------------------
 
-    private List<JsonNode> Containers() => Json("containers.json").AsArray().Select(n => n!).ToList();
+    private List<JsonNode> Containers()
+    {
+        var overrides = _options.ContainerOverrides ?? [];
+        var all = Json("containers.json").AsArray().Select(n => n!).ToList();
+        var toolbox = all.First(c => c["Names"]![0]!.ToString() == "/toolbox");
+        for (var i = 1; i <= _options.CloneRunning; i++)
+        {
+            var clone = toolbox.DeepClone();
+            clone["Id"] = Sha($"clone:{i}");
+            clone["Names"] = new JsonArray($"/clone-{i}");
+            all.Add(clone);
+        }
+        foreach (var c in all)
+            if (overrides.TryGetValue(NameOf(c), out var fields))
+                foreach (var (k, v) in fields) c[k] = v == null ? null : JsonValue.Create(v);
+        return all;
+    }
 
     private JsonNode? FindContainer(string reference)
     {
@@ -336,6 +387,13 @@ public sealed class FakeEngine : IAsyncDisposable
         }
 
         public void Close() => _closed.TrySetResult();
+
+        /// <summary>Drops the connection without the end of the chunked body.</summary>
+        public void Abort()
+        {
+            _closed.TrySetResult();
+            try { stream.Dispose(); } catch { /* gone */ }
+        }
     }
 
     private async Task AcceptLoopAsync()
@@ -415,7 +473,12 @@ public sealed class FakeEngine : IAsyncDisposable
             res.Whole(status, null);
             return;
         }
-        res.Whole(status, Encoding.UTF8.GetBytes(body is JsonNode node ? node.ToJsonString(JsonOut) : JsonSerializer.Serialize(body, JsonOut)));
+        var text = body is JsonNode node ? node.ToJsonString(JsonOut) : JsonSerializer.Serialize(body, JsonOut);
+        // only the compose files named by the labels move; every other /srv path stays as the fixtures have it
+        if (_options.ComposeRoot is { } root)
+            text = Regex.Replace(text, "(\"com\\.docker\\.compose\\.project\\.config_files\":\")([^\"]*)(\")",
+                m => m.Groups[1].Value + (_options.ConfigFilesLabel != null ? JsonEncodedText.Encode(_options.ConfigFilesLabel, JsonOut.Encoder).ToString() : m.Groups[2].Value.Replace("/srv/", root + "/")) + m.Groups[3].Value);
+        res.Whole(status, Encoding.UTF8.GetBytes(text));
     }
 
     private void Fail(Res res, int status, string message) => Send(res, status, new { message });
@@ -482,8 +545,14 @@ public sealed class FakeEngine : IAsyncDisposable
             var c = FindContainer(Decode(m.Groups[1].Value));
             if (c == null) { Fail(res, 404, $"No such container: {m.Groups[1].Value}"); return; }
             var name = NameOf(c);
-            var file = $"stats-{name}.json";
+            var file = $"stats-{(name.StartsWith("clone-") ? "toolbox" : name)}.json";
             if (!Exists(file)) { Fail(res, 409, $"container {S(c, "Id")} is not running"); return; }
+            if (_options.StatsDelayMs > 0)
+            {
+                lock (_lock) StatsPeak = Math.Max(StatsPeak, ++_statsWaiting);
+                await Task.Delay(_options.StatsDelayMs).ConfigureAwait(false);
+                lock (_lock) _statsWaiting--;
+            }
             var samples = Json(file).AsArray();
             int n;
             lock (_lock)
@@ -521,8 +590,8 @@ public sealed class FakeEngine : IAsyncDisposable
             }
             if (e == null) { Fail(res, 404, $"No such exec instance: {m.Groups[1].Value}"); return; }
             var fixture = ExecFixture(e);
-            // Running on the first poll (a hang never ends), as the engine reports an exec that has just finished
-            var running = poll == 1 || fixture["hang"]?.GetValue<bool>() == true;
+            // Running for the first ExecRunningPolls polls, as the engine reports an exec that has just finished
+            var running = poll <= _options.ExecRunningPolls;
             Send(res, 200, new { ID = m.Groups[1].Value, Running = running, ExitCode = running ? (int?)null : fixture["exitCode"]?.GetValue<int>() ?? 0, ContainerID = e.Container });
             return;
         }
@@ -617,7 +686,8 @@ public sealed class FakeEngine : IAsyncDisposable
             Send(res, 200, list);
             return;
         }
-        if (method == "POST" && path == "/networks/prune") { Send(res, 200, Json("networks-prune.json")); return; }
+        // the plugin removes the unused networks itself: the engine's prune would take those of hidden and protected containers
+        if (method == "POST" && path == "/networks/prune") { Fail(res, 500, "fake engine: the plugin must not call the engine's network prune"); return; }
         if (method == "POST" && path == "/networks/create")
         {
             var name = body?["Name"]?.ToString();
@@ -646,7 +716,9 @@ public sealed class FakeEngine : IAsyncDisposable
             if (method == "GET") { Send(res, 200, network); return; }
             if (S(network, "Name") is "bridge" or "host" or "none") { Fail(res, 403, $"{S(network, "Name")} is a pre-defined network and cannot be removed"); return; }
             bool active;
-            lock (_lock) active = network["Containers"] is JsonObject attached && attached.Any(p => !_removedContainers.Contains(p.Key));
+            // only running containers have an endpoint on a network
+            bool Live(string id) => Containers().FirstOrDefault(c => S(c, "Id") == id) is not { } c || S(c, "State") is "running" or "paused" or "restarting";
+            lock (_lock) active = network["Containers"] is JsonObject attached && attached.Any(p => !_removedContainers.Contains(p.Key) && Live(p.Key));
             if (active) { Fail(res, 403, $"error while removing network: network {S(network, "Name")} id {S(network, "Id")} has active endpoints"); return; }
             lock (_lock) _removedNetworks.Add(S(network, "Name"));
             Send(res, 204);
@@ -686,6 +758,7 @@ public sealed class FakeEngine : IAsyncDisposable
         var name = NameOf(c);
         var tty = Json($"container-{name}.json")["Config"]?["Tty"]?.GetValue<bool>() == true;
         var entries = Json($"logs-{name}.json").AsArray().Select(e => (Stream: S(e, "stream"), Time: S(e, "time"), Text: S(e, "text"))).ToList();
+        if (name == "web" && _options.LongLogLine > 0) entries.Add(("stdout", "2026-12-04T10:14:59.000000000Z", new string('x', _options.LongLogLine)));
         if (query.TryGetValue("since", out var since) && since.Length > 0)
         {
             var threshold = double.Parse(since, System.Globalization.CultureInfo.InvariantCulture);
@@ -756,8 +829,15 @@ public sealed class FakeEngine : IAsyncDisposable
         res.StartStream(200, "application/json");
         var lines = Json(file).AsArray().Select(l => l!.ToJsonString(JsonOut)).ToList();
         res.Write(Encoding.UTF8.GetBytes(string.Join("\r\n", lines.Take(4)) + "\r\n"));
+        if (_options.PullDrops)
+        {
+            await Task.Delay(30).ConfigureAwait(false); // the first lines are out
+            res.Abort();
+            return;
+        }
         try
         {
+            if (_options.PullSilent) await Task.Delay(Timeout.Infinite, _closed.Token).ConfigureAwait(false);
             await _pullGate.Task.WaitAsync(_closed.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -791,6 +871,7 @@ public sealed class FakeEngine : IAsyncDisposable
             await Task.Delay(Timeout.Infinite, _closed.Token).ConfigureAwait(false);
             return;
         }
+        if (_options.ExecStartDelayMs > 0) await Task.Delay(_options.ExecStartDelayMs).ConfigureAwait(false);
         await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")).ConfigureAwait(false);
         var fixture = ExecFixture(exec);
         if (!exec.Tty)

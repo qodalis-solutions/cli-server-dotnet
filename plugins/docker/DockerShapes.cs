@@ -340,8 +340,10 @@ public static class DockerShapes
 
     public static string ContainerName(JsonNode? raw)
     {
-        var name = raw?["Names"] is JsonArray names ? (names.Count > 0 ? names[0] : null) : raw?["Name"];
-        var s = Raw.Str(name);
+        // Among Names the entry with a single slash (legacy links add aliases such as /other/alias)
+        var list = raw?["Names"] is JsonArray names ? names.Select(n => Raw.Str(n)).ToList() : [];
+        var own = list.FirstOrDefault(n => Regex.IsMatch(n, @"^/[^/]+\z")) ?? list.FirstOrDefault();
+        var s = own ?? Raw.Str(raw?["Name"]);
         return s.StartsWith('/') ? s[1..] : s;
     }
 

@@ -19,11 +19,12 @@ public sealed class DockerHarnessTests
     }
 
     [Fact]
-    public async Task TheComposeHook_ReadsTheFixtureWhateverTheLabelSays()
+    public async Task TheComposeFile_IsReadFromTheFolderThatStandsForSrv()
     {
         await using var h = await DockerHarness.StartAsync();
-        Assert.Contains("services:", h.Service.Options.ReadTextFile!("/srv/shop/docker-compose.yml", 256 * 1024));
-        Assert.Null(h.Service.Options.ReadTextFile!("/etc/passwd", 256 * 1024));
+        var path = Path.Combine(h.ComposeRoot, "shop", "docker-compose.yml");
+        Assert.Contains("services:", DockerCompose.Read(path, h.Settings.ComposeRoots, 256 * 1024));
+        Assert.Null(DockerCompose.Read("/etc/passwd", h.Settings.ComposeRoots, 256 * 1024));
     }
 
     [Fact]

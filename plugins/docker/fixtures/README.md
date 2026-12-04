@@ -6,8 +6,10 @@ from run to run: ids, times and sizes are fixed (the tests' clock is `2026-12-04
 
 ```
 engine/      what the fake Docker Engine API answers (one JSON file per engine object)
-compose/     the compose file of the stack `shop` (read through a hook of the tests: its path in the labels,
-             /srv/shop/docker-compose.yml, does not exist on the machine)
+compose/     the compose file of the stack `shop`. The labels say `/srv/shop/docker-compose.yml`, which does not exist on the
+             machine: a test copies the file to `<tmp>/shop/docker-compose.yml`, serves the labels
+             `com.docker.compose.project.config_files` with `/srv/` replaced by `<tmp>/`, sets `composeRoots` to `[<tmp>]`
+             and writes `<tmp>/` as `/srv/` again in the output it compares (the `workingDir` labels stay `/srv/...`)
 expected/    what the plugin must answer for those engine answers
   *.jsonl        the `/execute` answers of the commands, output version 2 (`<name>.v2.jsonl`) and 1 (`<name>.v1.jsonl`)
   rest/*.json    the REST answers (compared as parsed JSON)
@@ -16,8 +18,12 @@ expected/    what the plugin must answer for those engine answers
 The fake engine for Node is `src/__tests__/docker/fake-engine.ts` (about 400 lines: read it for the exact rules). The
 expected files are written by `npm run generate:docker-expected` (`scripts/generate-docker-expected.ts`); the test
 `src/__tests__/docker-expected.test.ts` fails when a committed file differs from what the code produces. The address of
-the fake (a unix socket in a temporary folder) is replaced by `unix:///var/run/docker.sock` in the output before it is
-written or compared.
+the fake (a unix socket in a temporary folder) is replaced by `unix:///var/run/docker.sock`, and the temporary compose folder
+by `/srv/`, in the output before it is written or compared.
+
+The scenarios run as an anonymous caller on a server that is not protected, so they set `allowUnprotected: true` (the
+sign-in rule is off), except the ones that test the rule (`allowUnprotected: false`, answer 403 / `Error: the Docker plugin
+needs a protected server (sign-in); see its allowUnprotected setting`).
 
 ## The data (engine/)
 
@@ -45,11 +51,11 @@ Other files:
 | `images.json` | `GET /images/json`: nginx (two tags), postgres, redis, shop/jobs, alpine, qodalis/agent, `busybox:musl` (unused), one dangling image |
 | `volumes.json` | `GET /volumes` (and one volume): `shop_pgdata`, `shop_cache`, `prod_pgdata` in use, `old_data` and `jobs_state` unused |
 | `networks.json` | `GET /networks` and `GET /networks/{id}` (the same objects, with their `Containers`): `bridge`, `host`, `none`, `shop_default`, `jobs_default`, `backnet` (internal) |
-| `events.json` | `GET /events`, oldest first; the fake keeps those between `since` and `until` (one event is older than an hour, one is of the hidden container) |
+| `events.json` | `GET /events`, oldest first; the fake keeps those between `since` and `until` (one event is older than an hour, one is of the hidden container, one is a `network connect` whose `attributes.container` is the id of the hidden container) |
 | `logs-<name>.json` | the lines of a container's log `{ stream, time, text }`, oldest first; the fake frames them (8-byte header per line, stdout 1 / stderr 2; raw text for a TTY container) and applies `tail`, `since`, `timestamps` |
 | `stats-<name>.json` | the samples of `GET /containers/{id}/stats?stream=0`; the fake answers the n-th call with sample n mod length (two samples per container: the plugin takes two) |
 | `pull-<repo>.json` | the progress lines of `POST /images/create` (`/` in the repo becomes `_`); the first four lines are sent at once, the rest after the test releases the pull; `pull-broken_image.json` ends with an `error` line; any other repo is `404 pull access denied` |
-| `image-delete.json`, `images-prune.json`, `volumes-prune.json`, `networks-prune.json` | the answers of `DELETE /images/{id}` and of the three prunes |
+| `image-delete.json`, `images-prune.json`, `volumes-prune.json` | the answers of `DELETE /images/{id}` and of the image and volume prunes (there is no file for the network prune: the plugin never calls the engine's `POST /networks/prune`, it removes the unused custom networks itself with `DELETE /networks/{id}`, and a fake that is called for it answers 500) |
 | `exec.json` | `default` and per-command (`commands`, key: the words joined by spaces) results of a non-interactive exec: `frames` (stdout/stderr), `exitCode`, `hang` (never finishes), `bigOutput` (more than 1 MB); `interactive` is the script of a TTY session: a greeting, every input echoed with `echoPrefix`, the input `exitOn` ends it with `exitMessage` |
 
 ## Which engine request answers from which file
@@ -73,7 +79,7 @@ Other files:
 | volumes | `GET /volumes`, `GET /volumes/{name}` | `volumes.json` plus the volumes the test created; 404 `get <name>: no such volume` |
 | volume create / rm / prune | `POST /volumes/create`, `DELETE /volumes/{name}`, `POST /volumes/prune` | created volumes are kept in memory; 409 `remove <name>: volume is in use - [ids]` for a volume a container mounts; the prune answers `volumes-prune.json` (with `oldVolumePrune` it rejects the `all` filter with 400) |
 | networks | `GET /networks` (`filters={"label":["k=v"]}`), `GET /networks/{id or name}` | `networks.json` plus the networks the test created; 404 `network <ref> not found` |
-| network create / rm / prune | `POST /networks/create`, `DELETE /networks/{id}`, `POST /networks/prune` | created networks in memory; 403 for `bridge`, `host`, `none` and for a network with containers; the prune answers `networks-prune.json` |
+| network create / rm / prune | `POST /networks/create`, `DELETE /networks/{id}`; prune: `GET /networks`, `GET /containers/json?all=1`, then `DELETE /networks/{id}` for each unused custom network | created networks in memory; 403 for `bridge`, `host`, `none` and for a network with a running container (a stopped container has no endpoint) |
 
 The fake is stateless apart from created and removed volumes and networks, and which containers were stopped or removed (only so that `rm` after `stop` and a network removal after its containers' removal work), so after `stop` a container is still
 `running` in the next list: the answers of the plugin to an action show the state of the fixture.
