@@ -299,10 +299,29 @@ public sealed partial class DockerService
             throw new DockerEngineException(400, "compose config did not answer JSON");
         }
         var allowPrivileged = Settings.AllowPrivileged;
-        var allowedFolders = BindMounts().Append(folder).ToList();
+        var bindMounts = BindMounts();
+        // the stack's own folder is a bind source only when the file's real folder is exactly <root>/<name> and the host is local
+        var ownFolder = StackOwnFolder(name, folder);
+        var bindFolder = h.Name == LocalHost ? ownFolder : null;
+        var localDisk = h.Name == LocalHost;
+        bool SourceAllowed(string source) => localDisk ? DockerContainers.ComposeSourceAllowed(source, bindMounts, bindFolder) : DockerContainers.BindAllowed(source, bindMounts);
         var all = await AllRawContainersAsync(h).ConfigureAwait(false);
         var visible = Visible(all);
         var volumeNames = config?["volumes"] as JsonObject ?? new JsonObject();
+        HashSet<string>? hostIdsCache = null;
+        async Task<HashSet<string>> HostNetworkIdsAsync()
+        {
+            if (hostIdsCache != null) return hostIdsCache;
+            var ids = new HashSet<string>();
+            foreach (var n in Arr(await h.Client.JsonAsync("GET", "/networks").ConfigureAwait(false)))
+            {
+                if (Raw.Str(n["Driver"]) != "host" && Raw.Str(n["Name"]) != "host") continue;
+                ids.Add(Raw.Str(n["Name"]));
+                ids.Add(Raw.Str(n["Id"]));
+            }
+            return hostIdsCache = ids;
+        }
+        var networkNames = config?["networks"] as JsonObject ?? new JsonObject();
         foreach (var (service, node) in Raw.Props(config?["services"]))
         {
             var def = node as JsonObject ?? new JsonObject();
@@ -315,8 +334,26 @@ public sealed partial class DockerService
                 if (Listed("cap_add")) throw Needs("cap_add");
                 if (Listed("devices")) throw Needs("devices");
                 if (Listed("security_opt")) throw Needs("security_opt");
-                foreach (var field in new[] { "network_mode", "pid", "ipc", "userns_mode", "cgroup" })
+                if (Listed("device_cgroup_rules")) throw Needs("device_cgroup_rules");
+                foreach (var field in new[] { "network_mode", "pid", "ipc", "userns_mode", "cgroup", "uts" })
                     if (def[field] is JsonValue hv && hv.TryGetValue<string>(out var hostMode) && hostMode == "host") throw Needs(field);
+                if (def["runtime"] is JsonValue rv && rv.TryGetValue<string>(out var runtime) && runtime.Length > 0) throw Needs("runtime");
+                if (def["cgroup_parent"] is JsonValue cp && cp.TryGetValue<string>(out var cgroupParent) && cgroupParent.Length > 0) throw Needs("cgroup_parent");
+                if (def["gpus"] is JsonArray ga ? ga.Count > 0 : Raw.Truthy(def["gpus"])) throw Needs("gpus");
+                if (def["deploy"]?["resources"]?["reservations"]?["devices"] is JsonArray { Count: > 0 }) throw Needs("deploy.resources.reservations.devices");
+                // a network named host (or the host network's id) is the host network
+                var used = def["networks"] is JsonArray na ? na.Select(x => Raw.Str(x)).ToList()
+                    : def["networks"] is JsonObject no ? no.Select(kv => kv.Key).ToList() : [];
+                if (used.Count > 0)
+                {
+                    var hostIds = await HostNetworkIdsAsync().ConfigureAwait(false);
+                    foreach (var key in used)
+                    {
+                        var named = networkNames[key] is JsonObject nobj ? nobj["name"] : null;
+                        var actual = named != null ? Raw.Str(named) : key == "host" ? "host" : $"{name}_{key}";
+                        if (actual == "host" || hostIds.Contains(actual)) throw Needs("network_mode");
+                    }
+                }
             }
             foreach (var field in new[] { "network_mode", "pid", "ipc" })
             {
@@ -329,7 +366,7 @@ public sealed partial class DockerService
                 if (type == "bind")
                 {
                     var source = m!["source"] == null ? "" : Raw.Str(m["source"]);
-                    if (!DockerContainers.BindAllowed(source, allowedFolders)) throw new DockerEngineException(400, $"{at}bind mount {source} is outside the allowed folders");
+                    if (!SourceAllowed(source)) throw new DockerEngineException(400, $"{at}bind mount {source} is outside the allowed folders");
                 }
                 else if (type == "volume" && Raw.Truthy(m!["source"]))
                 {
@@ -339,16 +376,96 @@ public sealed partial class DockerService
                     CheckVolumeUse(all, actual, Raw.IsTrue(m["read_only"]));
                 }
             }
-            var containerNameOf = def["container_name"] is JsonValue cn && cn.TryGetValue<string>(out var given) && given.Length > 0 ? given : $"{name}-{service}-1";
+            CheckComposeBuild(at, def["build"], ownFolder);
+            var replicasRaw = def["scale"] ?? def["deploy"]?["replicas"];
+            var replicas = 1;
+            if (replicasRaw != null && Raw.Num(replicasRaw, double.NaN) is var rn && !double.IsNaN(rn) && Math.Floor(rn) is var rf && rf is not 0)
+                replicas = (int)Math.Min(100, Math.Max(1, rf));
             var labels = def["labels"] is JsonObject lo ? lo.ToDictionary(kv => kv.Key, kv => Raw.Str(kv.Value)) : [];
-            if (IsHidden(containerNameOf, labels) || IsProtected(containerNameOf, labels))
-                throw new DockerEngineException(409, $"{at}container {containerNameOf} would be hidden or protected");
+            var containerNames = def["container_name"] is JsonValue cn && cn.TryGetValue<string>(out var given) && given.Length > 0
+                ? [given]
+                : Enumerable.Range(1, replicas).Select(n => $"{name}-{service}-{n}").ToList();
+            foreach (var containerNameOf in containerNames)
+            {
+                if (IsHidden(containerNameOf, labels) || IsProtected(containerNameOf, labels))
+                    throw new DockerEngineException(409, $"{at}container {containerNameOf} would be hidden or protected");
+            }
             foreach (var entry in Raw.Items(def["volumes_from"]))
             {
                 var reference = DockerContainers.ContainerModeRef(entry is JsonValue ev && ev.TryGetValue<string>(out var text) ? text : null);
                 if (reference == null) continue;
-                AssertNotProtected(Map(ResolveIn(visible, reference.Split(':')[0])));
+                var shown = reference.Split(':')[0];
+                var target = Map(ResolveIn(visible, shown));
+                AssertNotProtected(target);
+                if (allowPrivileged) continue;
+                var inspect = await InspectAsync(h, target.Id, default).ConfigureAwait(false);
+                var allowedBinds = bindFolder != null ? bindMounts.Append(bindFolder).ToList() : bindMounts.ToList();
+                var outside = Raw.Items(inspect["Mounts"]).Any(x => Raw.Str(x?["Type"]) == "bind" && !DockerContainers.BindAllowed(Raw.Str(x?["Source"]), allowedBinds));
+                if (DockerContainers.HasGatedPowers(inspect) || outside) throw Needs($"volumes_from {shown}");
             }
+        }
+        if (!allowPrivileged)
+        {
+            foreach (var (volume, def) in Raw.Props(volumeNames))
+            {
+                var opts = def?["driver_opts"];
+                var driver = def?["driver"] is JsonValue dv && dv.TryGetValue<string>(out var driverName) ? driverName : null;
+                if (opts is JsonObject { Count: > 0 } || (!string.IsNullOrEmpty(driver) && driver != "local"))
+                    throw new DockerEngineException(400, $"volume {volume}: driver options need the allowPrivileged setting");
+            }
+        }
+        // secrets and configs with a file are bind mounts of the server's disk
+        foreach (var (kind, entries) in new[] { ("secret", config?["secrets"]), ("config", config?["configs"]) })
+        {
+            foreach (var (entry, def) in Raw.Props(entries))
+            {
+                if (def?["file"] is JsonValue fv && fv.TryGetValue<string>(out var secretFile) && !SourceAllowed(secretFile))
+                    throw new DockerEngineException(400, $"{kind} {entry}: file {secretFile} is outside the allowed folders");
+            }
+        }
+    }
+
+    /// <summary>The real folder of the stack when it is exactly <c>&lt;root&gt;/&lt;name&gt;</c> (a root's real path), else null.</summary>
+    private string? StackOwnFolder(string name, string folder)
+    {
+        var real = DockerCompose.RealPath(folder);
+        if (real == null) return null;
+        return ComposeRoots().Any(r => DockerCompose.RealPath(r) is { } rr && Path.Join(rr, name) == real) ? real : null;
+    }
+
+    /// <summary>Compose <c>build</c>: the context and <c>additional_contexts</c> under the stack's own folder; <c>ssh</c>, <c>secrets</c>, <c>entitlements</c>, <c>privileged</c> and <c>network: host</c> are refused.</summary>
+    private static void CheckComposeBuild(string at, JsonNode? build, string? ownFolder)
+    {
+        if (build == null) return;
+        var def = build is JsonObject o ? o : build is JsonValue bv && bv.TryGetValue<string>(out var contextText) ? new JsonObject { ["context"] = contextText } : new JsonObject();
+        static bool Present(JsonNode? v) => v switch
+        {
+            JsonArray a => a.Count > 0,
+            JsonObject obj => obj.Count > 0,
+            JsonValue val => Raw.Truthy(val),
+            _ => false,
+        };
+        foreach (var field in new[] { "ssh", "secrets", "entitlements" })
+            if (Present(def[field])) throw new DockerEngineException(400, $"{at}build.{field} is not allowed");
+        if (Raw.IsTrue(def["privileged"])) throw new DockerEngineException(400, $"{at}build.privileged is not allowed");
+        if (def["network"] is JsonValue nv && nv.TryGetValue<string>(out var network) && network == "host") throw new DockerEngineException(400, $"{at}build.network is not allowed");
+        bool Inside(string? path)
+        {
+            if (path == null || ownFolder == null) return false;
+            var real = DockerCompose.RealPath(path);
+            return real != null && DockerContainers.IsUnder(real, ownFolder);
+        }
+        // a context that is not a string cannot be a path
+        string? Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var t) ? t : null;
+        var paths = new List<(string? Path, string Shown)> { def["context"] == null ? (ownFolder, ownFolder ?? "undefined") : (Text(def["context"]), Raw.Str(def["context"])) };
+        var extra = def["additional_contexts"];
+        var extras = extra is JsonArray ea ? ea.Select(x => Raw.Str(x)).Select(x => { var i = x.IndexOf('='); return i < 0 ? "" : x[(i + 1)..]; }).ToList()
+            : extra is JsonObject eo ? eo.Select(kv => Raw.Str(kv.Value)).ToList() : [];
+        foreach (var x in extras.Where(x => !(x.StartsWith("service:", StringComparison.Ordinal) || x.StartsWith("docker-image://", StringComparison.Ordinal))))
+            paths.Add((x, x));
+        foreach (var (path, shown) in paths)
+        {
+            if (!Inside(path)) throw new DockerEngineException(400, $"{at}build context {shown} is outside the stack folder");
         }
     }
 
