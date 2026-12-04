@@ -315,7 +315,7 @@ public sealed partial class DockerService
         JsonNode? config;
         try
         {
-            var inlined = InlineFiles(raw, folder);
+            var inlined = InlineFiles(raw, ownFolder, folder, privateDir);
             var resolvable = Path.Combine(privateDir, "stack.json");
             WritePrivateFile(resolvable, inlined.ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             (checkedText, config) = await ComposeConfigAsync(h, name, resolvable, folder, [$"--project-directory={folder}", "--env-file=/dev/null"]).ConfigureAwait(false);
@@ -518,18 +518,84 @@ public sealed partial class DockerService
         return Path.GetFullPath(Path.Join(context, dockerfile));
     }
 
-    /// <summary>The text of a file by its real path (1 MB at most), for inlining; a missing optional file is null.</summary>
-    private static string? ReadCapped(string path, string key, string service, bool optional)
+    /// <summary>
+    /// The text of a file a stack names, read safely: a final symbolic link is refused (before opening, even when it points inside the
+    /// stack folder), the file is opened with sharing, checked on the open handle (regular, 1 MB at most), its real path checked again
+    /// under the stack folder and against the open handle (same device and inode, so a swap between the check and the read is caught),
+    /// then read from that handle. A missing optional file is null.
+    /// </summary>
+    /// <remarks>
+    /// The identity check uses libc <c>stat</c>/<c>fstat</c> (<see cref="DockerUnixStat"/>). Where those are unavailable (Windows, another
+    /// platform, an old libc) it falls back to the length and modification time of the open handle against the real path's, which
+    /// catches most swaps but not one that keeps both.
+    /// </remarks>
+    private static string? ReadSafe(string path, string key, string service, bool optional, string? ownFolder)
     {
-        var real = DockerCompose.RealPath(path);
-        if (real == null)
+        DockerEngineException Outside() => new(400, $"service {service}: {key} {path} is outside the stack folder");
+        DockerEngineException NotFile() => new(400, $"service {service}: {key} {path} is not a file of 1 MB or less");
+        try
         {
-            if (optional) return null;
-            throw new DockerEngineException(400, $"service {service}: {key} {path} is outside the stack folder");
+            // a final link is refused as the open without following it would be (a dangling one too)
+            if (new FileInfo(path).LinkTarget != null) throw Outside();
         }
-        if (!File.Exists(real) || new FileInfo(real).Length > InlineCap) throw new DockerEngineException(400, $"service {service}: {key} {path} is not a file of 1 MB or less");
-        return File.ReadAllText(real);
+        catch (DockerEngineException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            throw Outside();
+        }
+        if (Directory.Exists(path)) throw NotFile();
+        if (!File.Exists(path))
+        {
+            if (optional && !DirectoryOfPathIsFile(path)) return null;
+            throw Outside();
+        }
+        // a FIFO or device would block or never end: only regular files are opened
+        if (DockerUnixStat.Stat(path) is { IsRegular: false }) throw NotFile();
+        FileStream stream;
+        try
+        {
+            stream = new FileStream(path, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read, Share = FileShare.ReadWrite | FileShare.Delete });
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException && optional)
+        {
+            return null;
+        }
+        catch (Exception)
+        {
+            throw Outside();
+        }
+        using (stream)
+        {
+            var handle = DockerUnixStat.Fstat((int)stream.SafeFileHandle.DangerousGetHandle());
+            if (handle is { IsRegular: false } || stream.Length > InlineCap) throw NotFile();
+            var real = DockerCompose.RealPath(path);
+            if (real == null || ownFolder == null || !DockerContainers.IsUnder(real, ownFolder)) throw Outside();
+            bool same;
+            if (handle is { } h && DockerUnixStat.Stat(real) is { } onDisk) same = onDisk.Device == h.Device && onDisk.Inode == h.Inode;
+            else
+            {
+                var info = new FileInfo(real);
+                same = info.Exists && info.Length == stream.Length && File.GetLastWriteTimeUtc(stream.SafeFileHandle) == info.LastWriteTimeUtc;
+            }
+            if (!same) throw Outside();
+            using var reader = new StreamReader(stream, new UTF8Encoding(false), true, 4096, leaveOpen: true);
+            return reader.ReadToEnd();
+        }
     }
+
+    /// <summary>Whether some parent of the path is a file (the path then cannot exist: not a plain "missing").</summary>
+    private static bool DirectoryOfPathIsFile(string path)
+    {
+        for (var dir = Path.GetDirectoryName(path); !string.IsNullOrEmpty(dir); dir = Path.GetDirectoryName(dir))
+            if (File.Exists(dir)) return true;
+        return false;
+    }
+
+    /// <summary>Text that goes into the configuration that is resolved again: every <c>$</c> doubled, so compose does not interpolate it.</summary>
+    private static string Literal(string text) => text.Replace("$", "$$", StringComparison.Ordinal);
 
     /// <summary>The files <c>up</c> would read on the server (<c>env_file</c>, <c>label_file</c>, <c>build.dockerfile</c>): each must resolve under the stack's own folder.</summary>
     private static void CheckRawPaths(JsonNode? raw, string? ownFolder, string folder)
@@ -562,12 +628,37 @@ public sealed partial class DockerService
     }
 
     /// <summary>What <c>up</c> would read again, put into the configuration that is resolved and run: each <c>label_file</c> merged into <c>labels</c> (the explicit labels win) and removed, the Dockerfile (real path, 1 MB at most) into <c>build.dockerfile_inline</c> with <c>dockerfile</c> removed.</summary>
-    private static JsonNode InlineFiles(JsonNode? raw, string folder)
+    private static JsonNode InlineFiles(JsonNode? raw, string? ownFolder, string folder, string privateDir)
     {
         var config = raw?.DeepClone() ?? new JsonObject();
         foreach (var (service, node) in Raw.Props(config["services"]))
         {
             if (node is not JsonObject def) continue;
+            // env files are read the same safe way and copied into the private folder: the second config reads nothing from the stack folder
+            if (def.ContainsKey("env_file") && def["env_file"] is { } envFiles)
+            {
+                var copies = new JsonArray();
+                var n = 0;
+                foreach (var entry in envFiles is JsonArray ea ? ea.ToList() : [envFiles])
+                {
+                    var path = entry is JsonValue ev && ev.TryGetValue<string>(out var text) ? text : entry is JsonObject eo && eo["path"] is JsonValue pv && pv.TryGetValue<string>(out var p) ? p : null;
+                    if (path == null) continue;
+                    var required = entry is JsonObject ro && ro["required"] is JsonValue rv && rv.TryGetValue<bool>(out var r) && !r;
+                    var content = ReadSafe(path, "env_file", service, required, ownFolder);
+                    if (content == null) continue;
+                    var copy = Path.Combine(privateDir, $"env-{System.Text.RegularExpressions.Regex.Replace(service, "[^A-Za-z0-9_.-]", "_")}-{n++}");
+                    WritePrivateFile(copy, content);
+                    if (entry is JsonObject co)
+                    {
+                        var clone = (JsonObject)co.DeepClone();
+                        clone["path"] = copy;
+                        copies.Add(clone);
+                    }
+                    else copies.Add(new JsonObject { ["path"] = copy });
+                }
+                if (copies.Count > 0) def["env_file"] = copies;
+                else def.Remove("env_file");
+            }
             if (def.ContainsKey("label_file"))
             {
                 var list = def["label_file"];
@@ -577,11 +668,11 @@ public sealed partial class DockerService
                     var path = entry is JsonValue ev && ev.TryGetValue<string>(out var text) ? text : entry is JsonObject eo && eo["path"] is JsonValue pv && pv.TryGetValue<string>(out var p) ? p : null;
                     if (path == null) continue;
                     var optional = entry is JsonObject ro && ro["required"] is JsonValue rv && rv.TryGetValue<bool>(out var required) && !required;
-                    var content = ReadCapped(path, "label_file", service, optional);
+                    var content = ReadSafe(path, "label_file", service, optional, ownFolder);
                     foreach (var line in content == null ? [] : System.Text.RegularExpressions.Regex.Split(content, "\r?\n"))
                     {
                         var m = System.Text.RegularExpressions.Regex.Match(line, @"^\s*([^#=\s][^=]*?)\s*=\s*(.*)$");
-                        if (m.Success) labels[m.Groups[1].Value] = m.Groups[2].Value;
+                        if (m.Success) labels[m.Groups[1].Value] = Literal(m.Groups[2].Value);
                     }
                 }
                 if (def["labels"] is JsonObject explicitLabels)
@@ -594,7 +685,7 @@ public sealed partial class DockerService
                 if (!build.ContainsKey("dockerfile_inline"))
                 {
                     var path = DockerfilePathOf(build, folder);
-                    if (path != null) build["dockerfile_inline"] = ReadCapped(path, "build.dockerfile", service, false) ?? "";
+                    if (path != null) build["dockerfile_inline"] = Literal(ReadSafe(path, "build.dockerfile", service, false, ownFolder) ?? "");
                 }
                 build.Remove("dockerfile");
             }

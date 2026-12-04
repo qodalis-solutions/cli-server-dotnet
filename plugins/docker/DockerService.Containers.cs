@@ -42,9 +42,22 @@ public sealed partial class DockerService
     /// <summary>A new private folder (0700) for the compose files of one check or <c>up</c>: <c>&lt;dataDir&gt;/tmp/c-&lt;random&gt;</c>, never the system temporary folder.</summary>
     private string MakePrivateDir()
     {
-        var root = Path.Combine(Options.DataDir ?? Path.Combine(Path.GetTempPath(), "qcli-docker"), "tmp");
+        // without a data folder (library use) a fresh 0700 folder straight under the system temporary folder, which only this user can open
+        if (string.IsNullOrEmpty(Options.DataDir))
+        {
+            var fresh = Directory.CreateTempSubdirectory("qcli-docker-");
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(fresh.FullName, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            return fresh.FullName;
+        }
+        var root = Path.Combine(Options.DataDir, "tmp");
         Directory.CreateDirectory(root);
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            // the owner is read through libc stat (DockerUnixStat); where that is unavailable the check is skipped
+            if (DockerUnixStat.CurrentUid() is { } me && DockerUnixStat.Stat(root) is { IsDirectory: true } stat && stat.Uid != me)
+                throw new DockerEngineException(500, $"the private folder {root} is not owned by the server's user");
+        }
         string dir;
         do dir = Path.Combine(root, "c-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant());
         while (Directory.Exists(dir));
