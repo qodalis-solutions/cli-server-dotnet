@@ -239,16 +239,17 @@ public sealed class DockerReviewTests
     [Fact]
     public async Task StacksDown_WithHiddenContainersInTheStackTheyAndTheStacksNetworksAreLeftAlone()
     {
-        var (h, api) = await Start(With(s => s with { Hide = ["cache"] }));
+        // jobs has no compose file: the Engine API way
+        var (h, api) = await Start(With(s => s with { Hide = ["worker"] }));
         await using var _ = h;
-        var res = await api.Post("/admin/stacks/shop/down");
+        var res = await api.Post("/admin/stacks/jobs/down");
         Assert.Equal(200, res.Status);
-        J.Eq("""{"ok":true,"removedContainers":["db","web"],"removedNetworks":[],"errors":[]}""", res.Body);
+        J.Eq("""{"ok":true,"removedContainers":["scheduler"],"removedNetworks":[],"errors":[]}""", res.Body);
         Assert.Empty(h.Engine.Calls("DELETE", "/networks/"));
         // without hidden containers the networks go
         var (t, tApi) = await Start();
         await using var __ = t;
-        Assert.Equal(["shop_default"], J.Strings((await tApi.Post("/admin/stacks/shop/down"))["removedNetworks"]));
+        Assert.Equal(["jobs_default"], J.Strings((await tApi.Post("/admin/stacks/jobs/down"))["removedNetworks"]));
     }
 
     // ---- exit codes ----

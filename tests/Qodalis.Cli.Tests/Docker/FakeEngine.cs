@@ -92,6 +92,9 @@ public sealed class FakeEngine : IAsyncDisposable
 
         /// <summary>Each stats answer waits this many ms (<see cref="StatsPeak"/> counts how many wait at once).</summary>
         public int StatsDelayMs { get; init; }
+
+        /// <summary>A file the fake compose CLI writes a project name to on <c>down</c>: that project's containers and networks are no longer listed.</summary>
+        public string? ComposeDownMarker { get; init; }
     }
 
     private int _statsWaiting;
@@ -219,11 +222,17 @@ public sealed class FakeEngine : IAsyncDisposable
             clone["Names"] = new JsonArray($"/clone-{i}");
             all.Add(clone);
         }
+        var gone = GoneProject();
+        if (gone.Length > 0) all = all.Where(c => c["Labels"]?["com.docker.compose.project"]?.ToString() != gone).ToList();
         foreach (var c in all)
             if (overrides.TryGetValue(NameOf(c), out var fields))
                 foreach (var (k, v) in fields) c[k] = v == null ? null : JsonValue.Create(v);
         return all;
     }
+
+    /// <summary>The project the fake compose CLI took down (see <see cref="Options.ComposeDownMarker"/>).</summary>
+    private string GoneProject() =>
+        _options.ComposeDownMarker is { } marker && File.Exists(marker) ? File.ReadAllText(marker).Trim() : "";
 
     private JsonNode? FindContainer(string reference)
     {
@@ -236,7 +245,10 @@ public sealed class FakeEngine : IAsyncDisposable
 
     private List<JsonNode> Networks()
     {
-        lock (_lock) return Json("networks.json").AsArray().Select(n => n!).Concat(_createdNetworks).Where(n => !_removedNetworks.Contains(S(n, "Name"))).ToList();
+        var gone = GoneProject();
+        lock (_lock)
+            return Json("networks.json").AsArray().Select(n => n!).Concat(_createdNetworks)
+                .Where(n => !_removedNetworks.Contains(S(n, "Name")) && (gone.Length == 0 || n["Labels"]?["com.docker.compose.project"]?.ToString() != gone)).ToList();
     }
 
     private List<JsonNode> Volumes()
