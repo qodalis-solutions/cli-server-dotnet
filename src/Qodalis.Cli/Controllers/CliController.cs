@@ -230,7 +230,7 @@ public class CliController : ControllerBase
                 {
                     exitCode = await outputProcessor.HandleOutputAsync(command, output, cancellationToken);
                 }
-                catch (CliPromptUnavailableException ex)
+                catch (Exception ex) when (ex is CliPromptUnavailableException or CliSessionUnavailableException)
                 {
                     output.Error(ex.Message);
                     exitCode = 1;
@@ -296,7 +296,7 @@ public class CliController : ControllerBase
         CancellationToken cancellationToken) =>
         new(send, command.OutputVersion ?? 1, command.Interactive == true, command, _serverOptions.MaxTableRows,
             _prompts, HttpContext?.GetCliPrincipal()?.UserId,
-            TimeSpan.FromSeconds(Math.Max(0, _serverOptions.PromptTimeoutSeconds)), cancellationToken);
+            TimeSpan.FromSeconds(Math.Max(0, _serverOptions.PromptTimeoutSeconds)), cancellationToken, command.Sessions == true);
 
     /// <summary>Waits for the blocks already queued, so an <c>error</c> event never interleaves with them.</summary>
     private static async Task SettleAsync(CliStreamingOutput? output)

@@ -30,14 +30,29 @@ public class OutputV2EndpointTests
         }
     }
 
+    /// <summary>A command that opens an interactive session (titled with the first positional, if any).</summary>
+    private sealed class SessionProcessor : CliCommandProcessor, ICliOutputCommandProcessor
+    {
+        public override string Command { get; set; } = "sess";
+        public override string Description { get; set; } = "Opens a session";
+
+        public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+        {
+            var title = string.IsNullOrEmpty(command.Value) ? null : command.Value;
+            output.Text("connecting");
+            output.Session("/ws/v1/qcli/docker/exec", new Dictionary<string, string> { ["host"] = "local", ["container"] = "web" }, title);
+            return Task.FromResult(0);
+        }
+    }
+
     private static Task<McpPlainHost> StartAsync(int promptTimeoutSeconds = 300) =>
         McpPlainHost.StartAsync(cli =>
         {
             cli.ServerOptions.PromptTimeoutSeconds = promptTimeoutSeconds;
-            cli.AddProcessor(new DemoCommand()).AddProcessor(new AskProcessor());
+            cli.AddProcessor(new DemoCommand()).AddProcessor(new AskProcessor()).AddProcessor(new SessionProcessor());
         });
 
-    private static object Body(string command, string[]? chain = null, object? args = null, int? version = null, bool? interactive = null)
+    private static object Body(string command, string[]? chain = null, object? args = null, int? version = null, bool? interactive = null, bool? sessions = null, string? value = null)
     {
         var body = new Dictionary<string, object?>
         {
@@ -48,6 +63,8 @@ public class OutputV2EndpointTests
         };
         if (version != null) body["outputVersion"] = version;
         if (interactive != null) body["interactive"] = interactive;
+        if (sessions != null) body["sessions"] = sessions;
+        if (value != null) body["value"] = value;
         return body;
     }
 
@@ -127,6 +144,67 @@ public class OutputV2EndpointTests
         var caps = await h.Client.GetFromJsonAsync<JsonElement>("/api/v1/qcli/capabilities");
         Assert.Equal(2, caps.GetProperty("outputVersion").GetInt32());
         Assert.True(caps.GetProperty("prompts").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Capabilities_SaySessions()
+    {
+        await using var h = await StartAsync();
+        var caps = await h.Client.GetFromJsonAsync<JsonElement>("/api/v1/qcli/capabilities");
+        Assert.True(caps.GetProperty("sessions").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("web", "This command opens an interactive session (web). Run it in a web CLI terminal, version 2.12 or newer")]
+    [InlineData(null, "This command opens an interactive session. Run it in a web CLI terminal, version 2.12 or newer")]
+    public async Task Session_WithoutSessions_IsAnError_OnExecute_AndOnTheStream(string? title, string message)
+    {
+        await using var h = await StartAsync();
+
+        var result = await ExecuteAsync(h.Client, Body("sess", version: 2, value: title));
+        Assert.Equal(1, result.GetProperty("exitCode").GetInt32());
+        var outputs = result.GetProperty("outputs").EnumerateArray().ToList();
+        Assert.Equal(2, outputs.Count);
+        Assert.Equal("error", outputs[1].GetProperty("style").GetString());
+        Assert.Equal(message, Value(outputs[1]));
+
+        var events = await StreamAsync(h.Client, Body("sess", version: 2, value: title));
+        var error = events.Where(e => e.Event == "output").Select(e => e.Data).Last();
+        Assert.Equal(message, Value(error));
+        Assert.Equal(1, events.Single(e => e.Event == "done").Data.GetProperty("exitCode").GetInt32());
+    }
+
+    [Fact]
+    public async Task Session_WithSessions_IsTheLastBlock_OnExecute_AndOnTheStream()
+    {
+        await using var h = await StartAsync();
+        var expected = JsonNode.Parse("""{ "type": "session", "path": "/ws/v1/qcli/docker/exec", "params": { "host": "local", "container": "web" }, "title": "web" }""");
+
+        var result = await ExecuteAsync(h.Client, Body("sess", version: 2, sessions: true, value: "web"));
+        Assert.Equal(0, result.GetProperty("exitCode").GetInt32());
+        var blocks = result.GetProperty("outputs").EnumerateArray().ToList();
+        Assert.Equal(2, blocks.Count);
+        Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(blocks[1].GetRawText())), blocks[1].GetRawText());
+
+        var events = await StreamAsync(h.Client, Body("sess", version: 2, sessions: true, value: "web"));
+        var streamed = events.Where(e => e.Event == "output").Select(e => e.Data).ToList();
+        Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(streamed.Last().GetRawText())));
+        Assert.Equal(0, events.Single(e => e.Event == "done").Data.GetProperty("exitCode").GetInt32());
+
+        // Without a title, params and title are left out
+        var bare = await ExecuteAsync(h.Client, Body("sess", version: 2, sessions: true));
+        Assert.DoesNotContain("\"title\"", bare.GetProperty("outputs")[1].GetRawText());
+    }
+
+    [Fact]
+    public async Task Session_ForAV1Client_IsAText()
+    {
+        await using var h = await StartAsync();
+
+        var titled = await ExecuteAsync(h.Client, Body("sess", version: 1, sessions: true, value: "web"));
+        Assert.Equal("Interactive session: web", Value(titled.GetProperty("outputs")[1]));
+        var bare = await ExecuteAsync(h.Client, Body("sess", version: 1, sessions: true));
+        Assert.Equal("Interactive session", Value(bare.GetProperty("outputs")[1]));
     }
 
     [Fact]

@@ -27,9 +27,10 @@ public sealed class CliStreamingOutput : CliOutputBase, IDisposable
     /// <param name="ownerId">The signed-in caller who may answer.</param>
     /// <param name="promptTimeout">How long a prompt waits.</param>
     /// <param name="cancellationToken">The request's token.</param>
+    /// <param name="sessions">Whether the client can open interactive sessions.</param>
     public CliStreamingOutput(Func<string, object, Task> send, int version, bool interactive, CliProcessCommand? command,
-        int maxTableRows, CliPromptBroker? broker, string? ownerId, TimeSpan promptTimeout, CancellationToken cancellationToken)
-        : base(version, interactive && broker != null, command, maxTableRows, cancellationToken)
+        int maxTableRows, CliPromptBroker? broker, string? ownerId, TimeSpan promptTimeout, CancellationToken cancellationToken, bool sessions = false)
+        : base(version, interactive && broker != null, command, maxTableRows, cancellationToken, sessions)
     {
         _send = send;
         _broker = broker;
