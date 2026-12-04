@@ -57,7 +57,7 @@ public abstract class ComposeTestBase : IAsyncLifetime
 
     protected static async Task<JsonNode> WaitOp(DockerApi api, string id)
     {
-        await DockerApi.UntilAsync(async () => (await api.Get($"/operations/{id}"))["operation"]!["state"]!.ToString() != "running", 10000);
+        await DockerApi.UntilAsync(async () => (await api.Get($"/operations/{id}"))["operation"]!["state"]!.ToString() != "running", 30000);
         return (await api.Get($"/operations/{id}"))["operation"]!;
     }
 

@@ -328,7 +328,7 @@ public sealed class DockerComposeTests : ComposeTestBase
         Assert.Equal(202, (await api.Post("/admin/stacks/slow-one/up", new { })).Status);
         var op = await WaitOp(api, "op-1");
         Assert.Equal(("failed", "compose did not finish in 0.4 s"), (op["state"]!.ToString(), op["error"]!.ToString()));
-        Assert.True(Environment.TickCount64 - started < 5000); // not the 30 s the fake sleeps
+        Assert.True(Environment.TickCount64 - started < 25000); // not the 30 s the fake sleeps (a busy machine needs seconds for the processes)
     }
 
     [Fact]

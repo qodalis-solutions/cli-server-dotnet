@@ -358,7 +358,8 @@ public sealed class DockerReviewFixesTests : ComposeTestBase
     {
         var root = Folder();
         var marker = Path.Combine(root, "started");
-        var cli = Cli($"touch '{marker}'; sleep 30");
+        // runs until the test disposes the service (which kills it): a fixed 30 s ended while 120 pulls were still going on a slow machine
+        var cli = Cli($"touch '{marker}'; exec sleep 600");
         var (h, api) = await Start(With(s => s with { ComposeRoots = [root], ComposeCommand = cli }));
         StackFile(root, "slow");
         var up = await api.Post("/admin/stacks/slow/up", new { });

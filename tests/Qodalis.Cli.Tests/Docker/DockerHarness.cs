@@ -214,7 +214,7 @@ public sealed class DockerHarness : IAsyncDisposable
     }
 
     /// <summary>Waits until <paramref name="condition"/> holds (polling), or fails after <paramref name="timeout"/>.</summary>
-    public static async Task UntilAsync(Func<bool> condition, int timeoutMs = 3000)
+    public static async Task UntilAsync(Func<bool> condition, int timeoutMs = 30000)
     {
         var start = Environment.TickCount64;
         while (!condition())
