@@ -48,7 +48,10 @@ public sealed class DockerPluginOptions
     /// <summary>The pause between the two stats samples (default 1 s; tests use zero).</summary>
     public TimeSpan? StatsGap { get; set; }
 
-    /// <summary>Reads a compose file of the server's disk, at most the given bytes; null when there is none (default: the file system; tests read the fixtures).</summary>
+    /// <summary>A pull that receives nothing for this long fails (default 120 s).</summary>
+    public TimeSpan? PullSilence { get; set; }
+
+    /// <summary>Reads a compose file of the server's disk, at most the given bytes; null when there is none (default: <see cref="DockerCompose.Read"/> under <c>composeRoots</c>; tests read the fixtures).</summary>
     public Func<string, int, string?>? ReadTextFile { get; set; }
 
     /// <summary>Opens the connection to a host (default: <see cref="DockerEngine"/>; tests may fake it).</summary>
