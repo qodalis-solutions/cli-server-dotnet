@@ -109,6 +109,8 @@ public sealed partial class DockerService
             var clash = (await AllRawContainersAsync(h).ConfigureAwait(false)).FirstOrDefault(c => DockerShapes.ContainerName(c) == spec.Name && Raw.Str(c["Id"]) != otherThan);
             if (clash != null) throw new DockerEngineException(409, $"a container named {spec.Name} already exists");
         }
+        await CheckContainerModesAsync(h, spec, current, refuse).ConfigureAwait(false);
+        await CheckVolumesAsync(h, spec, current, otherThan, refuse).ConfigureAwait(false);
         var plan = DockerContainers.NetworkPlan(spec);
         var wanted = (spec.Networks ?? []).Select(n => n.Name).ToList();
         if (plan.Mode != null && (spec.Networks?.Count ?? 0) == 0 && plan.Mode is not ("bridge" or "default" or "host" or "none") && !plan.Mode.StartsWith("container:", StringComparison.Ordinal))
@@ -123,6 +125,65 @@ public sealed partial class DockerService
             }
             var missing = wanted.FirstOrDefault(n => !known.Contains(n) && n is not ("bridge" or "host" or "none"));
             if (missing != null) throw new DockerEngineException(404, $"no such network: {missing}");
+        }
+    }
+
+    /// <summary><c>container:&lt;x&gt;</c>: resolved like a container reference (404 hidden or unknown, 409 protected); a privileged target or one on a host namespace needs <c>allowPrivileged</c>.</summary>
+    private async Task CheckContainerModeAsync(DockerHostContext h, string field, string reference, string prefix = "")
+    {
+        var target = Map(ResolveIn(await RawContainersAsync(h).ConfigureAwait(false), reference));
+        AssertNotProtected(target);
+        if (Settings.AllowPrivileged) return;
+        if (DockerContainers.UsesHostPower(await InspectAsync(h, target.Id, default).ConfigureAwait(false)))
+            throw new DockerEngineException(400, $"{prefix}{field} needs the allowPrivileged setting");
+    }
+
+    private async Task CheckContainerModesAsync(DockerHostContext h, ContainerSpec spec, ContainerSpec? current, Func<Action, Task> refuse)
+    {
+        foreach (var (field, mode, had) in new[] { ("networkMode", spec.NetworkMode, current?.NetworkMode), ("pidMode", spec.PidMode, current?.PidMode), ("ipcMode", spec.IpcMode, current?.IpcMode) })
+        {
+            var reference = DockerContainers.ContainerModeRef(mode);
+            // a mode the container already has is kept
+            if (reference == null || had == mode) continue;
+            try
+            {
+                await CheckContainerModeAsync(h, field, reference).ConfigureAwait(false);
+            }
+            catch (DockerEngineException err) when (err.Status != 404)
+            {
+                await refuse(() => throw err).ConfigureAwait(false);
+                throw;
+            }
+        }
+    }
+
+    /// <summary>A volume used by a hidden container is 404 <c>no such volume</c>; one used by a protected container may only be mounted read-only.</summary>
+    private void CheckVolumeUse(List<JsonNode> all, string source, bool readOnly, string? exceptId = null)
+    {
+        var users = all.Where(c => Raw.Str(c["Id"]) != exceptId && Raw.Items(c["Mounts"]).Any(m => Raw.Str(m?["Type"]) == "volume" && Raw.Str(m?["Name"]) == source)).ToList();
+        if (users.Any(IsHiddenRaw)) throw new DockerEngineException(404, $"no such volume: {source}");
+        var guarded = users.FirstOrDefault(IsProtectedRaw);
+        if (guarded != null && !readOnly) throw new DockerEngineException(409, $"volume {source} belongs to protected container {DockerShapes.ContainerName(guarded)}");
+    }
+
+    private async Task CheckVolumesAsync(DockerHostContext h, ContainerSpec spec, ContainerSpec? current, string? ownId, Func<Action, Task> refuse)
+    {
+        var wanted = (spec.Mounts ?? []).Where(m => m.Type == "volume" && !string.IsNullOrEmpty(m.Source)).ToList();
+        if (wanted.Count == 0) return;
+        var all = await AllRawContainersAsync(h).ConfigureAwait(false);
+        foreach (var m in wanted)
+        {
+            // a mount the container already has (not widened to read-write) is kept
+            if ((current?.Mounts ?? []).Any(x => x.Type == "volume" && x.Source == m.Source && x.Destination == m.Destination && (m.ReadOnly == true || x.ReadOnly != true))) continue;
+            try
+            {
+                CheckVolumeUse(all, m.Source!, m.ReadOnly == true, ownId);
+            }
+            catch (DockerEngineException err) when (err.Status != 404)
+            {
+                await refuse(() => throw err).ConfigureAwait(false);
+                throw;
+            }
         }
     }
 
@@ -142,7 +203,7 @@ public sealed partial class DockerService
         var input = body ?? [];
         var shown = SpecName(input["spec"]);
         await RefusingAsync(caller, hostName, evt, new Target("container", shown), $"create container {shown}", P(), AssertWritable).ConfigureAwait(false);
-        var spec = DockerContainers.Validate(input["spec"]);
+        var spec = DockerContainers.ResolveMasked(DockerContainers.Validate(input["spec"]), []); // nothing to keep on a create: NAME=•••••• is 400
         if (input.ContainsKey("start") && !(input["start"] is JsonValue sv && sv.TryGetValue<bool>(out _))) throw new DockerEngineException(400, "start must be true or false");
         var start = !(input["start"] is JsonValue st && st.TryGetValue<bool>(out var startValue) && !startValue);
         var pull = PullPolicy(input["pull"]);
@@ -152,8 +213,12 @@ public sealed partial class DockerService
         await CheckSpecRulesAsync(h, spec, null, null, Refuse).ConfigureAwait(false);
         var target = new Target("container", label);
         var names = spec.Name != null ? new[] { $"{h.Name}/{spec.Name}" } : null;
-        return StartOperation("container-create", $"Create {label}", h.Name, caller, update =>
-            AuditedAsync(caller, h.Name, evt, target, $"create container {label}", P(("image", spec.Image), ("recreated", false)), async () =>
+        return StartOperation("container-create", $"Create {label}", h.Name, caller, async update =>
+        {
+            var nameLock = Lock(h.Name, string.IsNullOrEmpty(spec.Name) ? [] : [spec.Name]);
+            try
+            {
+                return await AuditedAsync(caller, h.Name, evt, target, $"create container {label}", P(("image", spec.Image), ("recreated", false)), async () =>
             {
                 var mapped = DockerContainers.MapSpec(spec);
                 await EnsureImageAsync(h, spec.Image, pull, update).ConfigureAwait(false);
@@ -163,6 +228,7 @@ public sealed partial class DockerService
                     Query = Q(("name", mapped.Name), ("platform", mapped.Platform)), Body = DockerContainers.CreateBody(mapped), Timeout = TimeSpan.FromSeconds(60),
                 }).ConfigureAwait(false);
                 var made = await RefreshedAsync(h, Raw.Str(created?["Id"]), default).ConfigureAwait(false);
+                nameLock.Add($"#{made.Id}", made.Name);
                 target.Name = made.Name;
                 try
                 {
@@ -189,7 +255,13 @@ public sealed partial class DockerService
                     update(o => o.Result = new OperationResult(started));
                 }
                 return (string?)$"created {made.Name}";
-            }), null, names);
+            }).ConfigureAwait(false);
+            }
+            finally
+            {
+                nameLock.Release();
+            }
+        }, null, names);
     }
 
     /// <summary>
@@ -221,12 +293,24 @@ public sealed partial class DockerService
         await CheckSpecRulesAsync(h, spec, current, container.Id, Refuse).ConfigureAwait(false);
         var changed = DockerContainers.ChangedFields(spec, current);
         var inPlace = changed.All(DockerContainers.InPlaceFields.Contains) && !DockerContainers.RemovesLimit(spec, current) && !(changed.Count == 0 && pull == "always");
+        if (!inPlace && inspect["HostConfig"]?["AutoRemove"] is JsonValue autoRemove && autoRemove.TryGetValue<bool>(out var removesItself) && removesItself)
+            await Refuse(() => throw new DockerEngineException(409, $"container {container.Name} removes itself when stopped (autoRemove); it cannot be recreated")).ConfigureAwait(false);
+        // a container with powers over the host keeps them: running another program with them needs the setting too
+        if (!Settings.AllowPrivileged && DockerContainers.PrivilegedFields(current).Count > 0)
+        {
+            var field = new[] { "image", "command", "entrypoint", "user" }.FirstOrDefault(changed.Contains);
+            if (field != null) await Refuse(() => throw new DockerEngineException(400, $"{field} needs the allowPrivileged setting")).ConfigureAwait(false);
+        }
         if (inPlaceOnly && !inPlace) throw new DockerEngineException(400, "the change cannot be applied in place (the engine cannot remove a limit; edit the container to recreate it)");
         var finalName = spec.Name!;
         var target = new Target("container", container.Name);
         var names = new[] { $"{h.Name}/{container.Name}", $"{h.Name}/{finalName}" }.Distinct().ToList();
-        return StartOperation("container-update", $"Update {container.Name}", h.Name, caller, update =>
-            AuditedAsync(caller, h.Name, evt, target, $"update container {container.Name}", P(("image", spec.Image), ("recreated", !inPlace)), async () =>
+        return StartOperation("container-update", $"Update {container.Name}", h.Name, caller, async update =>
+        {
+            var nameLock = Lock(h.Name, [container.Name, finalName, $"#{container.Id}"]);
+            try
+            {
+                return await AuditedAsync(caller, h.Name, evt, target, $"update container {container.Name}", P(("image", spec.Image), ("recreated", !inPlace)), async () =>
             {
                 if (inPlace)
                 {
@@ -237,18 +321,26 @@ public sealed partial class DockerService
                     update(o => o.Result = new OperationResult(refreshed));
                     return (string?)"updated in place";
                 }
-                return await RecreateAsync(h, container, inspect, spec, pull, update).ConfigureAwait(false);
-            }), null, names);
+                return await RecreateAsync(h, container, inspect, spec, pull, update, nameLock).ConfigureAwait(false);
+            }).ConfigureAwait(false);
+            }
+            finally
+            {
+                nameLock.Release();
+            }
+        }, null, names);
     }
 
     /// <summary>Recreates a container under its name (or a new one) from its own configuration with the spec's fields applied; the old one is put back on a failure.</summary>
-    private async Task<string?> RecreateAsync(DockerHostContext h, DockerContainer old, JsonNode inspect, ContainerSpec spec, string pull, Action<Action<DockerOperation>> update)
+    private async Task<string?> RecreateAsync(DockerHostContext h, DockerContainer old, JsonNode inspect, ContainerSpec spec, string pull, Action<Action<DockerOperation>> update, NameLock nameLock)
     {
         var finalName = spec.Name!;
         var hex = (Options.Suffix ?? (() => Convert.ToHexString(RandomNumberGenerator.GetBytes(3)).ToLowerInvariant()))();
         var nextName = $"{finalName}-next-{hex}";
         var oldName = $"{old.Name}-old-{hex}";
         var wasRunning = IsLive(old.State);
+        var wasPaused = old.State == "paused";
+        nameLock.Add(nextName, oldName);
         var mapped = DockerContainers.MapSpec(spec);
         await EnsureImageAsync(h, spec.Image, pull, update).ConfigureAwait(false);
         update(o => o.Message = $"creating {finalName}");
@@ -257,6 +349,7 @@ public sealed partial class DockerService
             Query = Q(("name", nextName)), Body = DockerContainers.RecreateBody(inspect, mapped), Timeout = TimeSpan.FromSeconds(60),
         }).ConfigureAwait(false);
         var newId = Raw.Str(created?["Id"]);
+        nameLock.Add($"#{newId}");
         var stopped = false;
         var renamedOld = false;
         Task Rename(string id, string name) => h.Client.RequestAsync("POST", $"/containers/{id}/rename", new EngineRequestOptions { Query = Q(("name", name)) });
@@ -277,7 +370,11 @@ public sealed partial class DockerService
             {
                 update(o => o.Message = $"starting {finalName}");
                 await RunActionAsync(h, newId, "start", default).ConfigureAwait(false);
+                if (wasPaused) await h.Client.RequestAsync("POST", $"/containers/{newId}/pause").ConfigureAwait(false);
             }
+            // reading the new container back is part of the swap: a failure here puts the old one back
+            var made = await RefreshedAsync(h, newId, default).ConfigureAwait(false);
+            update(o => o.Result = new OperationResult(made));
         }
         catch (Exception err)
         {
@@ -296,6 +393,7 @@ public sealed partial class DockerService
             await Attempt(() => h.Client.RequestAsync("DELETE", $"/containers/{newId}", new EngineRequestOptions { Query = Q(("force", 1), ("v", 0)) })).ConfigureAwait(false);
             if (renamedOld) await Attempt(() => Rename(old.Id, old.Name)).ConfigureAwait(false);
             if (stopped) await Attempt(() => RunActionAsync(h, old.Id, "start", default)).ConfigureAwait(false);
+            if (stopped && wasPaused) await Attempt(() => h.Client.RequestAsync("POST", $"/containers/{old.Id}/pause")).ConfigureAwait(false);
             await Attempt(async () =>
             {
                 var back = await RefreshedAsync(h, old.Id, default).ConfigureAwait(false);
@@ -304,8 +402,6 @@ public sealed partial class DockerService
             if (!stopped && !renamedOld) throw;
             throw new Exception(failures.Count > 0 ? $"{Message(err)}; restoring the old container failed: {string.Join("; ", failures)}" : $"{Message(err)}; the old container was restored");
         }
-        var made = await RefreshedAsync(h, newId, default).ConfigureAwait(false);
-        update(o => o.Result = new OperationResult(made));
         update(o => o.Message = "removing the old container");
         try
         {

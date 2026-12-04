@@ -30,7 +30,6 @@ public static class DockerRunOptions
     private static DockerEngineException Bad(string text) => new(400, text);
 
     private static readonly Regex SizePattern = new(@"^(\d+(?:\.\d+)?)([bkmg]?)b?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex DurationPattern = new(@"^(\d+(?:\.\d+)?)(ms|s|m|h)\z", RegexOptions.CultureInvariant);
     private static readonly Regex CountPattern = new(@"^-?\d+\z", RegexOptions.CultureInvariant);
 
     private static double ParseNumber(string text) => double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
@@ -45,13 +44,24 @@ public static class DockerRunOptions
         return Math.Floor(ParseNumber(m.Groups[1].Value) * factor + 0.5);
     }
 
-    /// <summary><c>500ms</c>, <c>30s</c>, <c>5m</c>, <c>1h</c> -&gt; seconds.</summary>
+    private static readonly Regex DurationPart = new(@"\G([0-9]+(?:[.][0-9]+)?)(ms|s|m|h)", RegexOptions.CultureInvariant);
+
+    /// <summary><c>500ms</c>, <c>30s</c>, <c>5m</c>, <c>1h</c> and Go's compound form (<c>1m30s</c>, <c>1h2m</c>) -&gt; seconds.</summary>
     public static double ParseDuration(string text)
     {
-        var m = DurationPattern.Match(text.Trim());
-        if (!m.Success) return text.Trim() == "0" ? 0 : throw Bad($"invalid duration {text} (use ms, s, m or h, for example 30s)");
-        var factor = m.Groups[2].Value switch { "ms" => 0.001, "s" => 1.0, "m" => 60.0, _ => 3600.0 };
-        return ParseNumber(m.Groups[1].Value) * factor;
+        var value = text.Trim();
+        if (value == "0") return 0;
+        var total = 0.0;
+        var at = 0;
+        while (at < value.Length)
+        {
+            var m = DurationPart.Match(value, at);
+            if (!m.Success) throw Bad($"invalid duration {text} (use ms, s, m or h, for example 30s or 1m30s)");
+            var factor = m.Groups[2].Value switch { "ms" => 0.001, "s" => 1.0, "m" => 60.0, _ => 3600.0 };
+            total += ParseNumber(m.Groups[1].Value) * factor;
+            at += m.Length;
+        }
+        return value.Length > 0 ? total : throw Bad($"invalid duration {text} (use ms, s, m or h, for example 30s or 1m30s)");
     }
 
     private static double Count(string text, string name) =>

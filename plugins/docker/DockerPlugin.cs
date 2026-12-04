@@ -48,6 +48,9 @@ public sealed class DockerPluginOptions
     /// <summary>The six hex digits of the temporary names of a recreate (<c>&lt;name&gt;-next-&lt;hex&gt;</c>, <c>&lt;name&gt;-old-&lt;hex&gt;</c>; default: three random bytes; tests fix them).</summary>
     public Func<string>? Suffix { get; set; }
 
+    /// <summary>How often a command following an operation re-reads its progress (default 150 ms; 0 = never, so transcripts do not depend on timing).</summary>
+    public int ProgressTickMs { get; set; } = 150;
+
     /// <summary>The pause between the two stats samples (default 1 s; tests use zero).</summary>
     public TimeSpan? StatsGap { get; set; }
 
