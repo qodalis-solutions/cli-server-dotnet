@@ -559,7 +559,7 @@ public static partial class DockerContainers
             case "stopSignal":
                 spec.StopSignal = IsString(v, out var signal) && StopSignalPattern.IsMatch(signal) ? signal : throw Bad("stopSignal must be a signal name such as SIGTERM or a number");
                 break;
-            case "stopTimeoutSeconds": spec.StopTimeoutSeconds = Whole(v, "stopTimeoutSeconds", 0, 3600); break;
+            case "stopTimeoutSeconds": spec.StopTimeoutSeconds = Whole(v, "stopTimeoutSeconds", 0, 2147483647); break;
             case "init": spec.Init = Flag(v, "init"); break;
             case "readOnlyRootfs": spec.ReadOnlyRootfs = Flag(v, "readOnlyRootfs"); break;
             case "autoRemove": spec.AutoRemove = Flag(v, "autoRemove"); break;
@@ -763,6 +763,34 @@ public static partial class DockerContainers
             if (!BindAllowed(m.Source!, allowed)) throw Bad($"bind mount {m.Source} is outside the allowed folders");
         }
     }
+
+    /// <summary>The fields of a spec that <c>allowPrivileged</c> gates, as set (an empty list when it sets none).</summary>
+    public static List<string> PrivilegedFields(ContainerSpec spec)
+    {
+        var fields = new List<string>();
+        if (spec.Privileged == true) fields.Add("privileged");
+        if (spec.CapAdd?.Count > 0) fields.Add("capAdd");
+        if (spec.Devices?.Count > 0) fields.Add("devices");
+        if (spec.SecurityOpt?.Count > 0) fields.Add("securityOpt");
+        if (spec.NetworkMode == "host") fields.Add("networkMode");
+        if (spec.PidMode == "host") fields.Add("pidMode");
+        if (spec.IpcMode == "host") fields.Add("ipcMode");
+        if (spec.UsernsMode == "host") fields.Add("usernsMode");
+        if (spec.CgroupnsMode == "host") fields.Add("cgroupnsMode");
+        return fields;
+    }
+
+    /// <summary>Whether a container (its inspect answer) is privileged or uses a host network, pid, ipc, userns or cgroupns mode.</summary>
+    public static bool UsesHostPower(JsonNode? inspect)
+    {
+        var h = inspect?["HostConfig"];
+        return (h?["Privileged"] is JsonValue p && p.TryGetValue<bool>(out var priv) && priv)
+            || new[] { "NetworkMode", "PidMode", "IpcMode", "UsernsMode", "CgroupnsMode" }.Any(k => h?[k] is JsonValue v && v.TryGetValue<string>(out var s) && s == "host");
+    }
+
+    /// <summary><c>container:&lt;x&gt;</c> to <c>&lt;x&gt;</c>; null for any other mode.</summary>
+    public static string? ContainerModeRef(string? mode) =>
+        mode != null && mode.StartsWith("container:", StringComparison.Ordinal) ? mode["container:".Length..] : null;
 
     private static string DevKey(DeviceSpec d) => $"{d.Host}\u0000{d.Container ?? d.Host}\u0000{d.Permissions ?? "rwm"}";
 
@@ -1091,8 +1119,11 @@ public static partial class DockerContainers
         if (Raw.Truthy(c["User"]) && Raw.Str(c["User"]) != Raw.Str(img["User"])) spec.User = Raw.Str(c["User"]);
         var id = Raw.Str(inspect?["Id"]);
         var shortId = id.Length > 12 ? id[..12] : id;
-        if (Raw.Truthy(c["Hostname"]) && Raw.Str(c["Hostname"]) != shortId) spec.Hostname = Raw.Str(c["Hostname"]);
-        if (Raw.Truthy(c["Domainname"])) spec.Domainname = Raw.Str(c["Domainname"]);
+        // the engine refuses a host name together with the host's or another container's network
+        var sharedMode = Raw.Str(h["NetworkMode"]);
+        var sharedNet = IsSpecialMode(sharedMode) && sharedMode != "none";
+        if (Raw.Truthy(c["Hostname"]) && Raw.Str(c["Hostname"]) != shortId && !sharedNet) spec.Hostname = Raw.Str(c["Hostname"]);
+        if (Raw.Truthy(c["Domainname"]) && !sharedNet) spec.Domainname = Raw.Str(c["Domainname"]);
         var imageEnv = StrArr(img["Env"]).ToHashSet();
         var env = StrArr(c["Env"]).Where(e => !imageEnv.Contains(e)).ToList();
         if (env.Count > 0) spec.Env = env;

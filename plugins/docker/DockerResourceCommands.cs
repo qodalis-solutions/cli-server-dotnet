@@ -15,7 +15,8 @@ internal static class DockerOperations
         var progress = output.Progress(running);
         var last = "";
         var waiting = service.WaitOperationAsync(start.Id);
-        while (await Task.WhenAny(waiting, Task.Delay(150, ct)) != waiting)
+        var tickMs = service.ProgressTickMs;
+        while (tickMs > 0 && await Task.WhenAny(waiting, Task.Delay(tickMs, ct)) != waiting)
         {
             try
             {

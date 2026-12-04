@@ -40,7 +40,8 @@ public sealed class ComposeRunOptions
 /// <param name="Lines">The last 200 lines of stdout and stderr merged, without ANSI codes, cut at 2000 characters.</param>
 /// <param name="Text">The same output as text, at most 64 KB.</param>
 /// <param name="Stopped">The process was killed because the server is stopping (its exit code says nothing about compose).</param>
-public sealed record ComposeRunResult(int? ExitCode, bool TimedOut, Exception? SpawnError, List<string> Lines, string Text, bool Stopped = false);
+/// <param name="Stdout">What the CLI wrote to its standard output, as it is (at most 2 MB; <c>config --format json</c>).</param>
+public sealed record ComposeRunResult(int? ExitCode, bool TimedOut, Exception? SpawnError, List<string> Lines, string Text, bool Stopped = false, string Stdout = "");
 
 /// <summary>The compose processes that are running: <see cref="KillAll"/> stops them (the server is stopping).</summary>
 public sealed class ComposeProcesses
@@ -92,6 +93,7 @@ public static partial class DockerCompose
     private const int MaxLogLines = 200;
     private const int MaxLine = 2000;
     private const int MaxOutput = 64 * 1024;
+    private const int MaxStdout = 2 * 1024 * 1024;
 
     [GeneratedRegex(@"\.ya?ml\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex YamlName();
@@ -430,6 +432,8 @@ public static partial class DockerCompose
         var dropping = new[] { false, false };
         var settled = false;
         var gate = new object();
+        var stdout = new StringBuilder();
+        var stdoutLock = new object();
         var redact = options.Redact.Where(x => !string.IsNullOrEmpty(x)).Distinct().OrderByDescending(x => x.Length).ToList();
 
         void Push(string line)
@@ -480,7 +484,9 @@ public static partial class DockerCompose
             {
                 if (!settled) Flush();
                 settled = true;
-                return new ComposeRunResult(exitCode, timedOut, spawnError, [.. lines], text.ToString(), stopped);
+                string stdoutText;
+                lock (stdoutLock) stdoutText = stdout.ToString();
+                return new ComposeRunResult(exitCode, timedOut, spawnError, [.. lines], text.ToString(), stopped, stdoutText);
             }
         }
 
@@ -529,7 +535,18 @@ public static partial class DockerCompose
                     while ((read = await stream.ReadAsync(buffer).ConfigureAwait(false)) > 0)
                     {
                         var n = decoder.GetChars(buffer, 0, read, chars, 0);
-                        if (n > 0) channel.Writer.TryWrite((kind, new string(chars, 0, n)));
+                        if (n > 0)
+                        {
+                            var chunk = new string(chars, 0, n);
+                            if (kind == 0)
+                            {
+                                lock (stdoutLock)
+                                {
+                                    if (stdout.Length < MaxStdout) stdout.Append(chunk);
+                                }
+                            }
+                            channel.Writer.TryWrite((kind, chunk));
+                        }
                     }
                 }
                 catch (Exception)

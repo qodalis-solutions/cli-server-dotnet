@@ -69,6 +69,9 @@ public sealed partial class DockerService : IDisposable
 
     private readonly Func<DateTimeOffset> _now;
     private readonly Func<string> _newId;
+
+    /// <summary>The interval of the progress tick of commands that follow an operation (0: no tick).</summary>
+    public int ProgressTickMs => Options.ProgressTickMs;
     private readonly List<OperationRecord> _operations = [];
     private readonly object _operationsLock = new();
 
@@ -217,6 +220,64 @@ public sealed partial class DockerService : IDisposable
     private static void AssertNotProtected(DockerContainer c)
     {
         if (c.Protected) throw new DockerEngineException(409, $"container {c.Name} is protected");
+    }
+
+    /// <summary><c>&lt;host&gt;/&lt;name&gt;</c> and <c>&lt;host&gt;/#&lt;id&gt;</c> of the containers a running create or update works on: no change touches them.</summary>
+    private readonly Dictionary<string, int> _locks = [];
+
+    /// <summary>Holds the names (<c>name</c>) and ids (<c>#id</c>) a create or update works on, until <see cref="NameLock.Release"/>.</summary>
+    private sealed class NameLock
+    {
+        private readonly DockerService _service;
+        private readonly string _host;
+        private readonly List<string> _held = [];
+
+        public NameLock(DockerService service, string host, IEnumerable<string> keys)
+        {
+            _service = service;
+            _host = host;
+            Add(keys.ToArray());
+        }
+
+        public void Add(params string[] more)
+        {
+            lock (_service._locks)
+            {
+                foreach (var k in more)
+                {
+                    var key = $"{_host}/{k}";
+                    _service._locks[key] = _service._locks.GetValueOrDefault(key) + 1;
+                    _held.Add(key);
+                }
+            }
+        }
+
+        public void Release()
+        {
+            lock (_service._locks)
+            {
+                foreach (var key in _held)
+                {
+                    var n = _service._locks.GetValueOrDefault(key, 1) - 1;
+                    if (n <= 0) _service._locks.Remove(key);
+                    else _service._locks[key] = n;
+                }
+                _held.Clear();
+            }
+        }
+    }
+
+    private NameLock Lock(string host, IEnumerable<string> keys) => new(this, host, keys);
+
+    private bool IsLocked(string host, string id, string name)
+    {
+        lock (_locks) return _locks.ContainsKey($"{host}/{name}") || _locks.ContainsKey($"{host}/#{id}");
+    }
+
+    /// <summary>409 while a create or update works on the container (its old, new and temporary names).</summary>
+    private void AssertNotLocked(string host, DockerContainer c)
+    {
+        if (IsLocked(host, c.Id, c.Name)) throw new DockerEngineException(409, $"container {c.Name} is being updated");
     }
 
     // ---------------------------------------------------------------------------------------------------------
@@ -604,7 +665,11 @@ public sealed partial class DockerService : IDisposable
         var container = Map(raw);
         var target = new Target("container", container.Name);
         var props = P(("container", container.Name), ("id", container.ShortId));
-        await RefusingAsync(caller, h.Name, evt, target, $"{action} container {container.Name}", props, () => AssertNotProtected(container)).ConfigureAwait(false);
+        await RefusingAsync(caller, h.Name, evt, target, $"{action} container {container.Name}", props, () =>
+        {
+            AssertNotProtected(container);
+            AssertNotLocked(h.Name, container);
+        }).ConfigureAwait(false);
         await AuditedAsync<object?>(caller, h.Name, evt, target, $"{action} container {container.Name}", props, async () =>
         {
             await RunActionAsync(h, container.Id, action, ct).ConfigureAwait(false);
@@ -621,7 +686,11 @@ public sealed partial class DockerService : IDisposable
         var h = Host(hostName);
         var container = Map(await ResolveAsync(h, reference, ct).ConfigureAwait(false));
         var target = new Target("container", container.Name);
-        await RefusingAsync(caller, h.Name, evt, target, $"remove container {container.Name}", P(("container", container.Name), ("id", container.ShortId)), () => AssertNotProtected(container)).ConfigureAwait(false);
+        await RefusingAsync(caller, h.Name, evt, target, $"remove container {container.Name}", P(("container", container.Name), ("id", container.ShortId)), () =>
+        {
+            AssertNotProtected(container);
+            AssertNotLocked(h.Name, container);
+        }).ConfigureAwait(false);
         await AuditedAsync<object?>(caller, h.Name, evt, target, $"remove container {container.Name}",
             P(("container", container.Name), ("id", container.ShortId), ("force", force), ("volumes", volumes)), async () =>
             {
@@ -639,7 +708,7 @@ public sealed partial class DockerService : IDisposable
         await RefusingAsync(caller, hostName, evt, target, "prune stopped containers", P(), AssertWritable).ConfigureAwait(false);
         var h = Host(hostName);
         var stopped = (await RawContainersAsync(h, true, true, ct).ConfigureAwait(false))
-            .Where(c => Raw.Str(c["State"]) is "exited" or "dead" or "created" && !Map(c).Protected).ToList();
+            .Where(c => Raw.Str(c["State"]) is "exited" or "dead" or "created" && !Map(c).Protected && !IsLocked(h.Name, Raw.Str(c["Id"]), DockerShapes.ContainerName(c))).ToList();
         return await AuditedAsync(caller, h.Name, evt, target, "prune stopped containers", P(), async () =>
         {
             var removed = new List<string>();
@@ -718,7 +787,11 @@ public sealed partial class DockerService : IDisposable
         var h = Host(hostName);
         var container = Map(await ResolveAsync(h, reference, ct).ConfigureAwait(false));
         var target = new Target("container", container.Name);
-        await RefusingAsync(caller, h.Name, evt, target, $"run in {container.Name}: {Brief(text)}", P(("container", container.Name), ("command", input.Command)), () => AssertNotProtected(container)).ConfigureAwait(false);
+        await RefusingAsync(caller, h.Name, evt, target, $"run in {container.Name}: {Brief(text)}", P(("container", container.Name), ("command", input.Command)), () =>
+        {
+            AssertNotProtected(container);
+            AssertNotLocked(h.Name, container);
+        }).ConfigureAwait(false);
         var props = P(("container", container.Name), ("command", input.Command));
         if (input.User != null) props["user"] = input.User;
         if (input.Workdir != null) props["workdir"] = input.Workdir;
@@ -799,7 +872,11 @@ public sealed partial class DockerService : IDisposable
         await RefusingAsync(caller, hostName, evt, new Target("container", reference ?? ""), $"interactive session in {reference}", P(("container", reference)), AssertWritable).ConfigureAwait(false);
         var h = Host(hostName);
         var container = Map(await ResolveAsync(h, reference, ct).ConfigureAwait(false));
-        await RefusingAsync(caller, h.Name, evt, new Target("container", container.Name), $"interactive session in {container.Name}", P(("container", container.Name)), () => AssertNotProtected(container)).ConfigureAwait(false);
+        await RefusingAsync(caller, h.Name, evt, new Target("container", container.Name), $"interactive session in {container.Name}", P(("container", container.Name)), () =>
+        {
+            AssertNotProtected(container);
+            AssertNotLocked(h.Name, container);
+        }).ConfigureAwait(false);
         if (container.State == "paused") throw new DockerEngineException(409, $"container {container.Name} is paused, unpause it before exec");
         if (container.State != "running") throw new DockerEngineException(409, $"container {container.Name} is not running");
         return (h.Name, container);
@@ -818,7 +895,11 @@ public sealed partial class DockerService : IDisposable
         if (user is { Length: > MaxExecUser }) throw new DockerEngineException(400, "user must be a string");
         var h = Host(hostName);
         var container = Map(await ResolveAsync(h, reference, ct).ConfigureAwait(false));
-        await RefusingAsync(caller, h.Name, evt, new Target("container", container.Name), $"interactive session in {container.Name}", P(("container", container.Name)), () => AssertNotProtected(container)).ConfigureAwait(false);
+        await RefusingAsync(caller, h.Name, evt, new Target("container", container.Name), $"interactive session in {container.Name}", P(("container", container.Name)), () =>
+        {
+            AssertNotProtected(container);
+            AssertNotLocked(h.Name, container);
+        }).ConfigureAwait(false);
         if (container.State == "paused") throw new DockerEngineException(409, $"container {container.Name} is paused, unpause it before exec");
         if (container.State != "running") throw new DockerEngineException(409, $"container {container.Name} is not running");
         IReadOnlyList<string> cmd = command is { Count: > 0 } ? command : DefaultShell;
@@ -1283,6 +1364,7 @@ public sealed partial class DockerService : IDisposable
             var results = await Task.WhenAll(containers.Select(async c =>
             {
                 if (c.Protected) return new StackActionResult { Container = c.Name, Ok = false, Error = $"container {c.Name} is protected" };
+                if (IsLocked(h.Name, c.Id, c.Name)) return new StackActionResult { Container = c.Name, Ok = false, Error = $"container {c.Name} is being updated" };
                 try
                 {
                     await RunActionAsync(h, c.Id, action, ct).ConfigureAwait(false);
@@ -1343,6 +1425,8 @@ public sealed partial class DockerService : IDisposable
         await RefusingAsync(caller, h.Name, evt, target, $"take down stack {name}", P(("stack", name)), () =>
         {
             if (blocked != null) throw new DockerEngineException(409, $"container {blocked.Name} is protected");
+            var busy = containers.FirstOrDefault(c => IsLocked(h.Name, c.Id, c.Name));
+            if (busy != null) throw new DockerEngineException(409, $"container {busy.Name} is being updated");
         }).ConfigureAwait(false);
         // Hidden containers are not removed and cannot be told about: with some, the stack's networks stay too
         var hasHidden = (await AllRawContainersAsync(h, ct: ct).ConfigureAwait(false))
