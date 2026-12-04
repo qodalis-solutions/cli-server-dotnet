@@ -42,7 +42,7 @@ public sealed class DockerCommandsDescriptorTests
         await using var h = await DockerHarness.StartAsync();
         var root = await DockerRoot(h);
         Assert.Equal(
-            "docker(hosts,ps,inspect,logs,stats,start,stop,restart,kill,pause,unpause,rm,exec,images(prune),pull,rmi," +
+            "docker(hosts,ps,inspect,logs,stats,start,stop,restart,kill,pause,unpause,rm,exec,run,create,update,images(prune),pull,rmi," +
             "stacks(show,up,start,stop,restart,pull,down,rm),volumes(inspect,create,rm,prune),networks(inspect,create,rm,prune)," +
             "system(info,df,events))",
             Tree(root));
@@ -64,6 +64,12 @@ public sealed class DockerCommandsDescriptorTests
                 " | docker exec db ls -la /var/lib => Everything after the container is the command, flags included" +
                 " | docker exec -u root web sh -c \"echo a; exit 3\" => Options go before the container" +
                 " | docker exec -it web => An interactive shell in the container",
+            ["docker run"] =
+                "docker run --name web -p 8080:80 nginx:1.27 => Start nginx on port 8080" +
+                " | docker run --name db -e POSTGRES_PASSWORD=secret -v pgdata:/var/lib/postgresql/data --restart unless-stopped postgres:17 => " +
+                " | docker run --rm alpine:3.20 echo hello => Everything after the image is the command",
+            ["docker create"] = "docker create --name web -p 8080:80 nginx:1.27 => ",
+            ["docker update"] = "docker update --memory 512m --cpus 1.5 web =>  | docker update --restart on-failure:3 worker => ",
             ["docker pull"] = "docker pull busybox:musl => ",
             ["docker stacks up"] = "docker stacks up shop --pull => ",
         };

@@ -397,7 +397,7 @@ public sealed class DockerReviewFixesTests : ComposeTestBase
         }));
         var res = await api.Get("/compose?host=secure");
         Assert.Equal(200, res.Status);
-        J.Eq($$"""{"available":false,"roots":["{{root}}"],"error":"compose on a TLS host needs \"docker compose\""}""", res.Body);
+        J.Eq($$"""{"available":false,"roots":["{{root}}"],"error":"compose on a TLS host needs \"docker compose\"","bindMounts":[],"allowPrivileged":false}""", res.Body);
         // the other host has its own answer: the TLS refusal is not cached for it
         var local = await api.Get("/compose");
         Assert.Equal(200, local.Status);
@@ -442,7 +442,7 @@ public sealed class DockerReviewFixesTests : ComposeTestBase
     public void TheSettings_AreInNodesOrder()
     {
         Assert.Equal(
-            ["endpoint", "tlsCa", "tlsCert", "tlsKey", "tlsVerify", "hosts", "readOnly", "hide", "protect", "composeRoots", "allowUnprotected", "composeCommand", "composeHosts", "composeEnv", "composeTimeoutSeconds", "timeoutSeconds"],
+            ["endpoint", "tlsCa", "tlsCert", "tlsKey", "tlsVerify", "hosts", "readOnly", "hide", "protect", "composeRoots", "allowUnprotected", "bindMounts", "allowPrivileged", "composeCommand", "composeHosts", "composeEnv", "composeTimeoutSeconds", "timeoutSeconds"],
             DockerSettingsReader.Definitions.Select(d => d.Key));
     }
 
