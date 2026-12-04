@@ -27,17 +27,17 @@ internal static class DockerCrossSite
 {
     public const string Text = "cross-site requests are refused";
 
-    /// <summary>Whether <paramref name="origin"/> names another site than <paramref name="host"/> (the Host header).</summary>
+    /// <summary>Whether <paramref name="origin"/> (null: no Origin header) names another site than <paramref name="host"/> (the Host header); an Origin that is not a URL (<c>null</c>, empty) is another site.</summary>
     public static bool IsCrossSite(string? origin, string? host)
     {
-        if (string.IsNullOrEmpty(origin)) return false;
+        if (origin == null) return false;
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var o) || o.Host.Length == 0) return true;
         if (string.IsNullOrEmpty(host) || !Uri.TryCreate($"{o.Scheme}://{host}", UriKind.Absolute, out var h)) return true;
         return !string.Equals(o.Authority, h.Authority, StringComparison.OrdinalIgnoreCase);
     }
 
     public static bool IsCrossSite(Microsoft.AspNetCore.Http.HttpRequest request) =>
-        IsCrossSite(request.Headers.Origin.ToString(), request.Host.Value);
+        IsCrossSite(request.Headers.TryGetValue("Origin", out var origin) ? origin.ToString() : null, request.Host.Value);
 }
 
 /// <summary>
@@ -51,11 +51,12 @@ internal sealed class DockerApiAttribute : ActionFilterAttribute, IExceptionFilt
         try
         {
             var service = context.HttpContext.RequestServices.GetService(typeof(DockerService)) as DockerService;
-            service?.AssertCaller(DockerCaller.Of(context.HttpContext.GetCliPrincipal()));
             var request = context.HttpContext.Request;
-            if (context.HttpContext.GetCliPrincipal() == null && !HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method)
+            if (context.HttpContext.GetCliPrincipal() == null && !HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method) && !HttpMethods.IsOptions(request.Method)
                 && DockerCrossSite.IsCrossSite(request))
                 throw new DockerEngineException(403, DockerCrossSite.Text);
+            service?.AssertCaller(DockerCaller.Of(context.HttpContext.GetCliPrincipal()));
+            service?.AssertConfigured();
         }
         catch (DockerEngineException ex)
         {

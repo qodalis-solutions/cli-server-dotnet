@@ -176,7 +176,7 @@ public sealed class DockerCommandTests
         await using var h = await DockerHarness.StartAsync(new DockerHarnessOptions { Settings = s => s with { Endpoint = "" } });
         var r = await ExecuteAsync(h, "docker");
         Assert.Equal(("text", "warning"), (r.Outputs[1]!["type"]!.GetValue<string>(), r.Outputs[1]!["style"]!.GetValue<string>()));
-        Assert.Equal("Error: unknown Docker host: local", await PlainAsync(h, "docker ps"));
+        Assert.Equal("Error: the Docker plugin needs configuration: set its endpoint", await PlainAsync(h, "docker ps"));
     }
 
     // ---- streaming (the processor is run as a streaming terminal does: interactive, with an abort) ----

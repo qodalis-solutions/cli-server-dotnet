@@ -106,7 +106,7 @@ public sealed class DockerPluginEntryTests : IAsyncLifetime
         var provider = host.Services.GetServices<ICliConfigProvider>().Single(p => p.Id == "docker");
         var sections = await provider.GetSectionsAsync(new CliConfigContext(null, _ => true));
         Assert.Equal(DockerPluginEntry.Settings.Select(s => s.Key).ToList(), sections[0].Entries.Select(e => e.Key).ToList());
-        // no host is served (unlike Node, the commands and routes stay registered: they answer that no host is configured)
+        // no host is served (unlike Node, the commands and routes stay registered: they answer 409 that the plugin needs configuration; the service itself knows no host)
         Assert.Equal("unknown Docker host: local", (await ErrorOf(host)));
     }
 

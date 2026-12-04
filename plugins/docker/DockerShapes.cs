@@ -440,24 +440,9 @@ public static class DockerShapes
     /// <summary>Splits a multiplexed stdout/stderr stream (or a TTY's raw one) into log lines.</summary>
     public static List<DockerLogLine> ParseLogs(byte[] body, bool tty, bool timestamps)
     {
-        var lines = new List<DockerLogLine>();
-        var pending = new Dictionary<string, string> { ["stdout"] = "", ["stderr"] = "" };
-        void Push(string stream, string text)
-        {
-            var parts = (pending[stream] + text).Split('\n');
-            pending[stream] = parts[^1];
-            for (var i = 0; i < parts.Length - 1; i++)
-                lines.Add(LogLine(stream, parts[i].EndsWith('\r') ? parts[i][..^1] : parts[i], timestamps));
-        }
-        if (tty) Push("stdout", Encoding.UTF8.GetString(body));
-        else
-        {
-            var decoder = new DockerFrameDecoder();
-            foreach (var frame in decoder.Push(body)) Push(frame.Kind == DockerStreamKind.Stderr ? "stderr" : "stdout", Encoding.UTF8.GetString(frame.Payload));
-            if (decoder.Flush() is { } rest) Push(rest.Kind == DockerStreamKind.Stderr ? "stderr" : "stdout", Encoding.UTF8.GetString(rest.Payload));
-        }
-        foreach (var stream in new[] { "stdout", "stderr" })
-            if (pending[stream].Length > 0) lines.Add(LogLine(stream, pending[stream], timestamps));
+        var assembler = new DockerLogAssembler(tty, timestamps);
+        var lines = assembler.Push(body);
+        lines.AddRange(assembler.Finish());
         return lines;
     }
 
@@ -523,5 +508,67 @@ public static class DockerShapes
         var colon = value.LastIndexOf(':');
         if (colon > slash) return (value[..colon], value[(colon + 1)..], value);
         return (value, "latest", $"{value}:latest");
+    }
+}
+
+/// <summary>
+/// Turns the chunks of a log stream (multiplexed frames, or a TTY's raw bytes) into lines as they come: a line that is
+/// not finished waits for the next chunk, and one that never ends is cut at 16 KB (plus room for its timestamp) and the
+/// rest of it dropped, so a hostile or odd stream cannot grow the buffer.
+/// </summary>
+public sealed class DockerLogAssembler(bool tty, bool timestamps)
+{
+    private const int MaxPartial = DockerShapes.MaxLogLineLength + 64;
+
+    private readonly DockerFrameDecoder _frames = new();
+    private readonly Dictionary<string, StringBuilder> _pending = new() { ["stdout"] = new(), ["stderr"] = new() };
+    private readonly Dictionary<string, bool> _dropping = new() { ["stdout"] = false, ["stderr"] = false };
+    private readonly Dictionary<string, Decoder> _decoders = new() { ["stdout"] = Encoding.UTF8.GetDecoder(), ["stderr"] = Encoding.UTF8.GetDecoder() };
+
+    public List<DockerLogLine> Push(ReadOnlySpan<byte> chunk)
+    {
+        var lines = new List<DockerLogLine>();
+        if (tty) Text(lines, "stdout", chunk);
+        else foreach (var frame in _frames.Push(chunk)) Text(lines, frame.Kind == DockerStreamKind.Stderr ? "stderr" : "stdout", frame.Payload);
+        return lines;
+    }
+
+    /// <summary>The lines still waiting for their end when the stream ended.</summary>
+    public List<DockerLogLine> Finish()
+    {
+        var lines = new List<DockerLogLine>();
+        if (!tty && _frames.Flush() is { } rest) Text(lines, rest.Kind == DockerStreamKind.Stderr ? "stderr" : "stdout", rest.Payload);
+        foreach (var stream in new[] { "stdout", "stderr" })
+        {
+            if (_pending[stream].Length > 0 && !_dropping[stream]) lines.Add(DockerShapes.LogLine(stream, _pending[stream].ToString(), timestamps));
+            _pending[stream].Clear();
+        }
+        return lines;
+    }
+
+    private void Text(List<DockerLogLine> lines, string stream, ReadOnlySpan<byte> bytes)
+    {
+        var chars = new char[Encoding.UTF8.GetMaxCharCount(bytes.Length)];
+        var text = new string(chars, 0, _decoders[stream].GetChars(bytes, chars, false));
+        var pending = _pending[stream];
+        var start = 0;
+        while (start < text.Length)
+        {
+            var nl = text.IndexOf('\n', start);
+            var end = nl < 0 ? text.Length : nl;
+            if (!_dropping[stream]) pending.Append(text, start, end - start);
+            if (pending.Length > MaxPartial)
+            {
+                // keep what shows, drop the rest of the line
+                pending.Length = MaxPartial;
+                _dropping[stream] = true;
+            }
+            if (nl < 0) break;
+            var line = pending.ToString();
+            lines.Add(DockerShapes.LogLine(stream, line.EndsWith('\r') ? line[..^1] : line, timestamps));
+            pending.Clear();
+            _dropping[stream] = false;
+            start = nl + 1;
+        }
     }
 }

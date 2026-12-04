@@ -88,8 +88,12 @@ public readonly record struct DockerFrame(DockerStreamKind Kind, byte[] Payload)
 /// </summary>
 public sealed class DockerFrameDecoder
 {
+    /// <summary>A frame's payload is cut at this size (a hostile engine can claim gigabytes); the rest of it is dropped.</summary>
+    public const int MaxFramePayload = 1024 * 1024;
+
     private byte[] _buffer = new byte[8192];
     private int _length;
+    private long _skip;
 
     public IEnumerable<DockerFrame> Push(ReadOnlySpan<byte> chunk)
     {
@@ -98,12 +102,23 @@ public sealed class DockerFrameDecoder
         _length += chunk.Length;
         var frames = new List<DockerFrame>();
         var offset = 0;
-        while (_length - offset >= 8)
+        while (true)
         {
+            if (_skip > 0)
+            {
+                var drop = (int)Math.Min(_skip, _length - offset);
+                offset += drop;
+                _skip -= drop;
+                if (_skip > 0) break;
+                continue;
+            }
+            if (_length - offset < 8) break;
             var size = (long)(uint)System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(_buffer.AsSpan(offset + 4));
-            if (_length - offset - 8 < size) break;
-            frames.Add(new DockerFrame((DockerStreamKind)_buffer[offset], _buffer.AsSpan(offset + 8, (int)size).ToArray()));
-            offset += 8 + (int)size;
+            var take = (int)Math.Min(size, MaxFramePayload);
+            if (_length - offset - 8 < take) break;
+            frames.Add(new DockerFrame((DockerStreamKind)_buffer[offset], _buffer.AsSpan(offset + 8, take).ToArray()));
+            offset += 8 + take;
+            _skip = size - take;
         }
         if (offset > 0)
         {
@@ -116,10 +131,59 @@ public sealed class DockerFrameDecoder
     /// <summary>The payload of a frame the stream ended in the middle of (the header and what came of the payload), if any.</summary>
     public DockerFrame? Flush()
     {
-        if (_length < 8) return null;
-        var frame = new DockerFrame((DockerStreamKind)_buffer[0], _buffer.AsSpan(8, _length - 8).ToArray());
+        if (_length < 8 || _skip > 0) return null;
+        var frame = new DockerFrame((DockerStreamKind)_buffer[0], _buffer.AsSpan(8, Math.Min(_length - 8, MaxFramePayload)).ToArray());
         _length = 0;
         return frame;
+    }
+}
+
+/// <summary>
+/// Splits text that arrives in pieces into lines (<c>\n</c>; a trailing <c>\r</c> goes). A line longer than
+/// <paramref name="maxLine"/> characters is dropped whole: the rest of it is discarded as it arrives instead of buffered.
+/// </summary>
+public sealed class DockerLineSplitter(int maxLine)
+{
+    private readonly StringBuilder _partial = new();
+    private bool _dropping;
+
+    public List<string> Push(string text)
+    {
+        var lines = new List<string>();
+        var start = 0;
+        while (start < text.Length)
+        {
+            var nl = text.IndexOf('\n', start);
+            var end = nl < 0 ? text.Length : nl;
+            if (!_dropping)
+            {
+                _partial.Append(text, start, end - start);
+                if (_partial.Length > maxLine)
+                {
+                    _partial.Clear();
+                    _dropping = true;
+                }
+            }
+            if (nl < 0) break;
+            if (_dropping) _dropping = false;
+            else
+            {
+                var line = _partial.ToString();
+                lines.Add(line.EndsWith('\r') ? line[..^1] : line);
+                _partial.Clear();
+            }
+            start = nl + 1;
+        }
+        return lines;
+    }
+
+    /// <summary>The last line, when the stream ended without a newline.</summary>
+    public string? Finish()
+    {
+        if (_dropping || _partial.Length == 0) return null;
+        var line = _partial.ToString();
+        _partial.Clear();
+        return line;
     }
 }
 
@@ -136,18 +200,31 @@ public static class DockerStreams
         if (decoder.Flush() is { } rest) yield return rest;
     }
 
-    /// <summary>The JSON values of a stream of lines (pull progress: <c>\r\n</c> between them, events: <c>\n</c>); blank lines are skipped, lines that are not JSON too.</summary>
+    /// <summary>The longest line of a stream of lines that is read (a longer one is dropped).</summary>
+    public const int MaxLine = 1024 * 1024;
+
+    /// <summary>The JSON values of a stream of lines (pull progress: <c>\r\n</c> between them, events: <c>\n</c>); blank lines are skipped, lines that are not JSON too, lines over 1 MB are dropped.</summary>
     public static async IAsyncEnumerable<JsonNode> ReadJsonLinesAsync(Stream stream, [EnumeratorCancellation] CancellationToken ct = default)
     {
-        using var reader = new StreamReader(stream, Encoding.UTF8, false, 16 * 1024, leaveOpen: true);
-        while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+        var decoder = Encoding.UTF8.GetDecoder();
+        var splitter = new DockerLineSplitter(MaxLine);
+        var buffer = new byte[16 * 1024];
+        var chars = new char[Encoding.UTF8.GetMaxCharCount(buffer.Length)];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
         {
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            JsonNode? node;
-            try { node = JsonNode.Parse(line); }
-            catch (JsonException) { continue; }
-            if (node != null) yield return node;
+            var n = decoder.GetChars(buffer, 0, read, chars, 0);
+            foreach (var line in splitter.Push(new string(chars, 0, n)))
+                if (Parse(line) is { } node) yield return node;
         }
+        if (splitter.Finish() is { } rest && Parse(rest) is { } last) yield return last;
+    }
+
+    private static JsonNode? Parse(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return null;
+        try { return JsonNode.Parse(line); }
+        catch (JsonException) { return null; }
     }
 }
 
@@ -205,6 +282,11 @@ public sealed class DockerEngine : IDockerEngine
         }, true)
         { Timeout = System.Threading.Timeout.InfiniteTimeSpan, BaseAddress = new Uri("http://docker/") });
     }
+
+    /// <summary>The most a buffered answer may be (a hostile engine could send gigabytes); over it the call fails like an unreachable engine.</summary>
+    internal long MaxBodyBytes { get; set; } = 64L * 1024 * 1024;
+
+    private const int MaxRefusalBytes = 64 * 1024;
 
     public string Name { get; }
     public string Display => _endpoint.Display;
@@ -398,7 +480,32 @@ public sealed class DockerEngine : IDockerEngine
     }
 
     private static async Task<DockerEngineException> RefusalAsync(HttpResponseMessage res, CancellationToken ct) =>
-        await RefusalAsync((int)res.StatusCode, res.ReasonPhrase, await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false)).ConfigureAwait(false);
+        await RefusalAsync((int)res.StatusCode, res.ReasonPhrase, Encoding.UTF8.GetString(await ReadBoundedAsync(res, MaxRefusalBytes, false, ct).ConfigureAwait(false))).ConfigureAwait(false);
+
+    private static string Size(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / (1024 * 1024)} MB" : $"{bytes} bytes";
+
+    /// <summary>The body of an answer, at most <see cref="MaxBodyBytes"/>: more is a 502-style engine error.</summary>
+    private async Task<byte[]> ReadBodyAsync(HttpResponseMessage res, CancellationToken ct) => await ReadBoundedAsync(res, MaxBodyBytes, true, ct, CannotReach).ConfigureAwait(false);
+
+    private static async Task<byte[]> ReadBoundedAsync(HttpResponseMessage res, long limit, bool fail, CancellationToken ct, Func<string, DockerEngineException>? tooBig = null)
+    {
+        if (fail && res.Content.Headers.ContentLength > limit) throw tooBig!($"the engine sent more than {Size(limit)}");
+        await using var body = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var memory = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        int read;
+        while ((read = await body.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        {
+            if (memory.Length + read > limit)
+            {
+                if (fail) throw tooBig!($"the engine sent more than {Size(limit)}");
+                memory.Write(buffer, 0, (int)(limit - memory.Length));
+                break;
+            }
+            memory.Write(buffer, 0, read);
+        }
+        return memory.ToArray();
+    }
 
     public async Task<EngineResponse> RequestAsync(string method, string path, EngineRequestOptions? options = null, CancellationToken ct = default)
     {
@@ -411,7 +518,7 @@ public sealed class DockerEngine : IDockerEngine
             using var res = await _http.Value.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
             var status = (int)res.StatusCode;
             if (status >= 400 || (status == 304 && !options.Allow304)) throw await RefusalAsync(res, cts.Token).ConfigureAwait(false);
-            return new EngineResponse(status, await res.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false));
+            return new EngineResponse(status, await ReadBodyAsync(res, cts.Token).ConfigureAwait(false));
         }
         catch (DockerEngineException) { throw; }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -494,13 +601,13 @@ public sealed class DockerEngine : IDockerEngine
             var length = Regex.Match(header, @"^content-length:\s*(\d+)", RegexOptions.IgnoreCase | RegexOptions.Multiline) is { Success: true } m ? int.Parse(m.Groups[1].Value) : -1;
             var bodyBytes = new MemoryStream();
             bodyBytes.Write(rest);
-            while (length < 0 || bodyBytes.Length < length)
+            while ((length < 0 || bodyBytes.Length < length) && bodyBytes.Length < MaxRefusalBytes)
             {
                 var read = await connection.ReadAsync(buffer, cts.Token).ConfigureAwait(false);
                 if (read == 0) break;
                 bodyBytes.Write(buffer, 0, read);
             }
-            throw await RefusalAsync(status, statusLine.Length > 2 ? statusLine[2] : null, Encoding.UTF8.GetString(bodyBytes.ToArray())).ConfigureAwait(false);
+            throw await RefusalAsync(status, statusLine.Length > 2 ? statusLine[2] : null, Encoding.UTF8.GetString(bodyBytes.GetBuffer(), 0, (int)Math.Min(bodyBytes.Length, MaxRefusalBytes))).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

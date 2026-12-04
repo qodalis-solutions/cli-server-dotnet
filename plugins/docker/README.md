@@ -10,7 +10,7 @@ dotnet add package Qodalis.Cli.Plugin.Docker
 ```
 
 The plugin is opt-in and has no default endpoint: the Docker socket is root-equivalent, so the server's owner says which
-engine to use. Without an `endpoint` the plugin is **needs configuration** (it registers nothing).
+engine to use. Without an `endpoint` (and without a valid entry of `hosts`) the plugin is **needs configuration**: the routes, the commands, the MCP tools and the exec socket stay registered and answer 409 `the Docker plugin needs configuration: set its endpoint` (commands: `Error: ` + that text; the `docker` root page shows a warning instead). This differs from the Node server, which does not serve them.
 
 ## Use
 
@@ -93,7 +93,7 @@ reference is a full id, an id prefix of at least 3 characters or a name.
 | `GET /stats?ids=` | read | CPU, memory, network, block I/O and pids (two samples per container) |
 | `GET /compose` | read | `{ available, version?, roots, error? }`: whether the compose CLI answers (`version --short`, 5 s, cached 60 s) |
 | `GET /images`, `/stacks`, `/stacks/:name`, `/volumes[/:name]`, `/networks[/:id]` | read | lists and details; a stack has `composeFile` (the path found by the rule) and the state `down` when only its folder exists |
-| `GET /operations`, `/operations/:id` | read | the last 50 operations (pulls, stack-ups), newest first |
+| `GET /operations`, `/operations/:id` | read | every running operation plus the newest finished ones, 50 in all (pulls, stack-ups), newest first; trimming only ever drops finished records |
 | `POST /containers/:id/start\|stop\|restart\|kill\|pause\|unpause` | manage | `{ ok, container }` |
 | `POST /images/pull` `{ image }` | manage | 202 `{ operation }`; the pull runs in the background |
 | `POST /stacks/:name/start\|stop\|restart` | manage | `{ ok, results }` per container (a protected one is reported, the rest run) |
@@ -173,8 +173,8 @@ text of `GET /compose`).
   (and sends them to the engine), so compose is on for the host `local` only unless `composeHosts` lists more hosts.
 - The file of stack `<name>` is the first of: the stack's `com.docker.compose.project.config_files` label (when the host is
   a unix socket and it passes the checks of the roots), `<root>/<name>/compose.yaml`, `compose.yml`, `docker-compose.yml`,
-  `docker-compose.yaml` (the folder `<root>/<name>` must be a real folder directly under the root, not a link). Every path is checked the same way: absolute, `.yml`/`.yaml`, real path under a root, regular file,
-  at most 256 KB. A folder directly under a root with one of those files and a valid name (`^[a-z0-9][a-z0-9_-]{0,62}$`)
+  `docker-compose.yaml` (the folder `<root>/<name>` must be a real folder directly under the root, not a link; a label file and `up`'s `file` follow the same rule: a file in the root itself, one level deeper or in a symlinked folder is `file must be a compose file under composeRoots`, or not used for the label). Root files and `down` stacks belong to the hosts of `composeHosts`: for another host no root file is used and no down stack listed, and `down` works the Engine API way. Every path is checked the same way: absolute, `.yml`/`.yaml`, real path under a root, regular file,
+  at most 256 KB; it is opened without following a link in its last part and without blocking on a pipe (a FIFO, socket or device is not a compose file). TLS file paths of a host are replaced by `<tls file>` in any compose text shown or logged. `write`, `up`, compose `down` and `delete` hold `<host>/<stack>` for the whole change (409 `stack <name> is already being updated`). A compose process killed because the server stops is recorded as `the server stopped`. A folder directly under a root with one of those files and a valid name (`^[a-z0-9][a-z0-9_-]{0,62}$`)
   is a stack even without containers: it is listed with the state `down` (at most 200 folders per root); a project that has
   containers, hidden ones too, is never `down`, and a project whose containers are all hidden does not exist (`GET /stacks/<name>` is 404).
   Relative `composeRoots` are ignored.

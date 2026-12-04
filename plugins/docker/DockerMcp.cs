@@ -37,6 +37,7 @@ public sealed class DockerMcpToolProvider(DockerService docker) : IMcpToolProvid
             {
                 var caller = DockerCaller.Of(context.Principal);
                 docker.AssertCaller(caller);
+                docker.AssertConfigured();
                 return await fn(args, caller, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -176,7 +177,7 @@ public sealed class DockerMcpToolProvider(DockerService docker) : IMcpToolProvid
                     var options = new DockerExecOptions
                     {
                         Command = args["command"]?.DeepClone(),
-                        User = Optional(args, "user") is { } user ? JsonValue.Create(user) : null,
+                        User = args["user"]?.DeepClone(),
                         Workdir = Optional(args, "workdir") is { } workdir ? JsonValue.Create(workdir) : null,
                         TimeoutSeconds = McpSchema.GetInt64(args, "timeoutSeconds") is { } t ? JsonValue.Create(t) : null,
                     };

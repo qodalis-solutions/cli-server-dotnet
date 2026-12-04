@@ -86,11 +86,6 @@ public static class DockerSettingsReader
         },
         new()
         {
-            Key = "timeoutSeconds", Label = "Timeout (seconds)", Type = CliConfigEntryTypes.Number, Default = 15,
-            Description = "Timeout of one Engine API call (not of streams, pulls or exec)", Validation = new CliConfigValidation { Min = 1, Max = 120 },
-        },
-        new()
-        {
             Key = "composeRoots", Label = "Compose folders", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
             Description = "Folders whose compose files may be shown on the stack pages (absolute paths); empty: no compose file is ever read",
         },
@@ -119,6 +114,11 @@ public static class DockerSettingsReader
         {
             Key = "composeTimeoutSeconds", Label = "Compose time limit (seconds)", Type = CliConfigEntryTypes.Number, Default = 900,
             Description = "Time limit of one compose up (down has 120 s)", Validation = new CliConfigValidation { Min = 10, Max = 3600 },
+        },
+        new()
+        {
+            Key = "timeoutSeconds", Label = "Timeout (seconds)", Type = CliConfigEntryTypes.Number, Default = 15,
+            Description = "Timeout of one Engine API call (not of streams, pulls or exec)", Validation = new CliConfigValidation { Min = 1, Max = 120 },
         },
     ];
 
@@ -236,25 +236,44 @@ public sealed partial class DockerHosts(Func<DockerSettings> settings, ILogger? 
 
     private static string? Empty(string? s) => string.IsNullOrEmpty(s) ? null : s;
 
-    /// <summary>The connection of a host; null (and logged once) when its endpoint is invalid.</summary>
+    private readonly object _clientsLock = new();
+
+    /// <summary>How long a replaced connection lives on for the calls that still use it (streams, pulls) before it is disposed.</summary>
+    public TimeSpan RetireDelay { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>The connection of a host; null (and logged once) when its endpoint is invalid. A changed configuration swaps it atomically; the old one is disposed after <see cref="RetireDelay"/>, not under a call that is using it.</summary>
     public IDockerEngine? Client(string name, DockerHostConfig config)
     {
         var timeout = TimeSpan.FromSeconds(Math.Min(120, Math.Max(1, settings().TimeoutSeconds is var t && t > 0 ? t : 15)));
         var key = JsonSerializer.Serialize(new object[] { config, timeout.TotalMilliseconds });
-        if (_clients.TryGetValue(name, out var cached) && cached.Key == key) return cached.Client;
-        try
+        lock (_clientsLock)
         {
-            var client = _factory(name, config, timeout);
-            if (_clients.TryGetValue(name, out var old)) old.Client.Dispose();
+            if (_clients.TryGetValue(name, out var cached) && cached.Key == key) return cached.Client;
+            IDockerEngine client;
+            try
+            {
+                client = _factory(name, config, timeout);
+            }
+            catch (Exception ex)
+            {
+                WarnOnce($"endpoint:{name}:{key}", $"docker: ignoring the host \"{name}\": {ex.Message}");
+                return null;
+            }
+            if (_clients.TryGetValue(name, out var old)) Retire(old.Client);
             _clients[name] = (key, client);
             return client;
         }
-        catch (Exception ex)
-        {
-            WarnOnce($"endpoint:{name}:{key}", $"docker: ignoring the host \"{name}\": {ex.Message}");
-            return null;
-        }
     }
+
+    private void Retire(IDockerEngine client) =>
+        _ = Task.Delay(RetireDelay).ContinueWith(_ =>
+        {
+            try { client.Dispose(); }
+            catch (Exception)
+            {
+                // already gone
+            }
+        }, TaskScheduler.Default);
 
     /// <summary>The host called <paramref name="name"/> (default <c>local</c>); 404 when unknown.</summary>
     public DockerHostContext Host(string? name)
