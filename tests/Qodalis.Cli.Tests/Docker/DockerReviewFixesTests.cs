@@ -111,7 +111,7 @@ public sealed class DockerReviewFixesTests : ComposeTestBase
     {
         var root = Folder();
         var marker = Path.Combine(root, "started");
-        var cli = Cli($"case \"$*\" in *json*) echo '{{\"services\":{{}}}}'; exit 0;; esac; touch '{marker}'; sleep 1");
+        var cli = Cli($"case \"$*\" in *--format*) echo '{{\"services\":{{}}}}'; exit 0;; esac; touch '{marker}'; sleep 1");
         var (h, api) = await Start(With(s => s with { ComposeRoots = [root], ComposeCommand = cli }));
         StackFile(root, "pp");
         var first = api.Put("/admin/stacks/pp/compose", new { content = "services: {}\n" });
@@ -169,7 +169,7 @@ public sealed class DockerReviewFixesTests : ComposeTestBase
     {
         var root = Folder();
         var dump = Path.Combine(root, "env.txt");
-        var cli = Cli($"case \"$*\" in *json*) echo '{{\"services\":{{}}}}'; exit 0;; esac; env > '{dump}'");
+        var cli = Cli($"case \"$*\" in *--format*) echo '{{\"services\":{{}}}}'; exit 0;; esac; env > '{dump}'");
         var (h, api) = await Start(With(s => s with { ComposeRoots = [root], ComposeCommand = cli, ComposeEnv = ["docker_host", "Compose_Project_Name", "Docker_Context", "KEEP_ME"] }));
         StackFile(root, "app");
         h.Env["docker_host"] = "x";
@@ -189,7 +189,7 @@ public sealed class DockerReviewFixesTests : ComposeTestBase
     {
         var root = Folder();
         var marker = Path.Combine(root, "started");
-        var cli = Cli($"case \"$*\" in *json*) echo '{{\"services\":{{}}}}'; exit 0;; esac; touch '{marker}'; sleep 30");
+        var cli = Cli($"case \"$*\" in *--format*) echo '{{\"services\":{{}}}}'; exit 0;; esac; touch '{marker}'; sleep 30");
         var (h, api) = await Start(With(s => s with { ComposeRoots = [root], ComposeCommand = cli }));
         StackFile(root, "app");
         var op = await api.Post("/admin/stacks/app/up", new { });
@@ -359,7 +359,7 @@ public sealed class DockerReviewFixesTests : ComposeTestBase
         var root = Folder();
         var marker = Path.Combine(root, "started");
         // runs until the test disposes the service (which kills it): a fixed 30 s ended while 120 pulls were still going on a slow machine
-        var cli = Cli($"case \"$*\" in *json*) echo '{{\"services\":{{}}}}'; exit 0;; esac; touch '{marker}'; exec sleep 600");
+        var cli = Cli($"case \"$*\" in *--format*) echo '{{\"services\":{{}}}}'; exit 0;; esac; touch '{marker}'; exec sleep 600");
         var (h, api) = await Start(With(s => s with { ComposeRoots = [root], ComposeCommand = cli }));
         StackFile(root, "slow");
         var up = await api.Post("/admin/stacks/slow/up", new { });

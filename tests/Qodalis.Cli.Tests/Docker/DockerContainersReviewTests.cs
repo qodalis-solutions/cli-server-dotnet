@@ -407,4 +407,57 @@ public sealed class DockerContainersReviewTests
         ParseRun("--health-interval 1m30s --health-cmd x img");
         CJ.AssertHas(ParseRun("--health-cmd x --health-interval 1m30s --health-start-period 2h img").Spec["healthcheck"], """{"intervalSeconds":90,"startPeriodSeconds":7200}""");
     }
+
+    // ---- the rules found in the third review ----
+
+    [Fact]
+    public async Task Third4_WithinOneContainerSpecNoBindLiesInsideAReadWriteBind()
+    {
+        await using var c = await ContainersCtx.Start(With(s => s with { BindMounts = ["/data"] }));
+        JsonObject Mounts(params JsonObject[] m) => new() { ["spec"] = new JsonObject { ["image"] = "nginx:1.27", ["mounts"] = new JsonArray(m.Select(x => (JsonNode)x).ToArray()) } };
+        JsonObject Bind(string source, string destination, bool readOnly = false)
+        {
+            var o = new JsonObject { ["type"] = "bind", ["source"] = source, ["destination"] = destination };
+            if (readOnly) o["readOnly"] = true;
+            return o;
+        }
+        var res = await c.Post("/admin/containers", Mounts(Bind("/data/a", "/a"), Bind("/data/a/b", "/b")));
+        Assert.Equal((400, "bind mount /data/a/b lies inside the read-write bind /data/a"), (res.Status, res.Error));
+        res = await c.Post("/admin/containers", Mounts(Bind("/data/a/b", "/b"), Bind("/data/a/../a", "/a")));
+        Assert.Equal(400, res.Status);
+        Assert.Equal(202, (await c.Post("/admin/containers", Mounts(Bind("/data/a", "/a", true), Bind("/data/a/b", "/b")))).Status);
+        Assert.Equal(202, (await c.Post("/admin/containers", Mounts(Bind("/data/a", "/a"), Bind("/data/c", "/c")))).Status);
+    }
+
+    [Fact]
+    public void Third5_TheEditRuleCountsWhatASpecCannotExpress_AndBindsOutsideBindMounts()
+    {
+        static JsonNode Host(string json) => JsonNode.Parse($$"""{"HostConfig":{{json}}}""")!;
+        Assert.False(DockerContainers.HasGatedPowers(Host("{}")));
+        foreach (var power in new[] { """{"DeviceCgroupRules":["c 1:3 mr"]}""", """{"DeviceRequests":[{"Driver":"nvidia"}]}""", """{"UTSMode":"host"}""", """{"Runtime":"nvidia"}""", """{"CgroupParent":"g"}""", """{"GroupAdd":["1"]}""", """{"CapAdd":["X"]}""", """{"Privileged":true}""" })
+            Assert.True(DockerContainers.HasGatedPowers(Host(power)), power);
+        foreach (var none in new[] { """{"Runtime":"runc"}""", """{"Runtime":""}""", """{"UTSMode":""}""", """{"GroupAdd":[]}""", """{"DeviceRequests":null}""" })
+            Assert.False(DockerContainers.HasGatedPowers(Host(none)), none);
+        var withBind = JsonNode.Parse("""{"Mounts":[{"Type":"bind","Source":"/etc"},{"Type":"volume","Name":"v"}]}""");
+        Assert.True(DockerContainers.HasBindOutside(withBind, ["/data"]));
+        Assert.False(DockerContainers.HasBindOutside(withBind, ["/etc"]));
+        Assert.False(DockerContainers.HasBindOutside(JsonNode.Parse("""{"Mounts":[{"Type":"volume","Name":"v"}]}"""), []));
+    }
+
+    [Fact]
+    public async Task Third5_AContainerWithABindOutsideBindMountsNeedsAllowPrivilegedForARecreate_InPlaceStaysFree()
+    {
+        await using var c = await ContainersCtx.Start(With(s => s with { BindMounts = ["/data"], AllowPrivileged = false }));
+        CJ.AssertHas(await c.Create(Spec("""{"name":"binder","image":"nginx:1.27","mounts":[{"type":"bind","source":"/data/x","destination":"/x"}]}""")), """{"state":"done"}""");
+        // while its bind is allowed a recreate is fine
+        CJ.AssertHas(await c.Edit("binder", s => s["workdir"] = "/srv"), """{"state":"done"}""");
+        c.Settings(s => s with { BindMounts = [] });
+        var spec = await c.SpecOf("binder");
+        spec["workdir"] = "/other";
+        var res = await c.Put("/admin/containers/binder", ContainersCtx.Body(spec));
+        Assert.Equal((400, "workdir needs the allowPrivileged setting"), (res.Status, res.Error));
+        CJ.AssertHas(await c.Edit("binder", s => s["memoryBytes"] = 67108864), """{"state":"done"}""");
+        c.Settings(s => s with { AllowPrivileged = true });
+        CJ.AssertHas(await c.Edit("binder", s => s["workdir"] = "/other"), """{"state":"done"}""");
+    }
 }

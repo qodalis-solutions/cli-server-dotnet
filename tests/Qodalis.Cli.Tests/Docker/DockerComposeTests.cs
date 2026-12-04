@@ -289,7 +289,7 @@ public sealed class DockerComposeTests : ComposeTestBase
         Assert.Equal(("done", " Container analytics-web  Started"), (op["state"]!.ToString(), op["message"]!.ToString()));
         Assert.Equal([" Container analytics-web  Creating", " Container analytics-web  Created", " Container analytics-web  Started"], J.Strings(op["log"]));
         var call = UpCalls(h)[0];
-        Assert.Equal(Up("analytics", Path.Combine(h.ComposeRoot, "analytics", "compose.yaml")), call.Own);
+        AssertUp(call.Own, "analytics", Path.Combine(h.ComposeRoot, "analytics", "compose.yaml"));
         Assert.Equal(DockerCompose.RealPath(Path.Combine(h.ComposeRoot, "analytics")), call.Cwd);
         Assert.Equal(("1", "1", "false"), (call.Env["NO_COLOR"], call.Env["COMPOSE_INTERACTIVE_NO_CLI"], call.Env["COMPOSE_MENU"]));
     }
@@ -303,7 +303,7 @@ public sealed class DockerComposeTests : ComposeTestBase
         StackFile(h.ComposeRoot, "many-one");
         Assert.Equal(202, (await api.Post("/admin/stacks/analytics/up", new { pull = true })).Status);
         await WaitOp(api, "op-1");
-        Assert.Equal([.. Up("analytics", Path.Combine(h.ComposeRoot, "analytics", "compose.yaml")), "--pull", "always"], UpCalls(h)[0].Own);
+        AssertUp(UpCalls(h)[0].Own, "analytics", Path.Combine(h.ComposeRoot, "analytics", "compose.yaml"), "--pull", "always");
         Assert.Equal(202, (await api.Post("/admin/stacks/fail-one/up", new { })).Status);
         var failed = await WaitOp(api, "op-2");
         Assert.Equal(("failed", "compose exited with code 1", "Error: boom"), (failed["state"]!.ToString(), failed["error"]!.ToString(), failed["message"]!.ToString()));
@@ -356,7 +356,7 @@ public sealed class DockerComposeTests : ComposeTestBase
         File.WriteAllText(custom, "services: {}\n");
         Assert.Equal(202, (await api.Post("/admin/stacks/nofile/up", new { file = custom })).Status);
         await WaitOp(api, "op-1");
-        Assert.Equal(Up("nofile", custom), UpCalls(h)[0].Own);
+        AssertUp(UpCalls(h)[0].Own, "nofile", custom);
         var outside = Folder();
         File.WriteAllText(Path.Combine(outside, "x.yaml"), "services: {}\n");
         foreach (var file in new[] { Path.Combine(outside, "x.yaml"), "relative.yaml", "/etc/passwd", Path.Combine(h.ComposeRoot, "..", "x.yaml"), $"{h.ComposeRoot}/custom/missing.yml" })
@@ -369,7 +369,7 @@ public sealed class DockerComposeTests : ComposeTestBase
         Assert.Equal("invalid stack name", (await api.Post("/admin/stacks/Bad/up", new { })).Error);
         Assert.Equal(202, (await api.Post("/admin/stacks/analytics/up", new { file = custom })).Status);
         await WaitOp(api, "op-2");
-        Assert.Equal($"--file={Path.Combine(h.ComposeRoot, "analytics", "compose.yaml")}", UpCalls(h)[^1].Own[1]);
+        Assert.Equal($"--project-directory={Path.Combine(h.ComposeRoot, "analytics")}", UpCalls(h)[^1].Own[2]);
     }
 
     [Fact]
@@ -522,7 +522,7 @@ public sealed class DockerComposeTests : ComposeTestBase
         Assert.Equal(202, (await api.Post("/admin/stacks/safe/up", new { file = Path.Combine(dir, "f $(touch pwned).yaml") })).Status);
         await WaitOp(api, "op-1");
         var up = UpCalls(h)[0];
-        Assert.Equal(Up("safe", Path.Combine(dir, "f $(touch pwned).yaml")), up.Own);
+        AssertUp(up.Own, "safe", Path.Combine(dir, "f $(touch pwned).yaml"));
         Assert.Equal(dir, up.Cwd);
         Assert.False(File.Exists(marker));
     }

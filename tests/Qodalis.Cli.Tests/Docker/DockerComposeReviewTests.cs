@@ -365,7 +365,7 @@ public sealed class DockerComposeReviewTests : ComposeTestBase
         Assert.Equal(202, (await api.Post("/admin/stacks/app/up", new { })).Status);
         await WaitOp(api, "op-1");
         var call = UpCalls(h)[0];
-        Assert.Equal($"--file={Path.Combine(real, "app", "compose.yaml")}", call.Own[1]);
+        Assert.Equal($"--project-directory={Path.Combine(real, "app")}", call.Own[2]);
         Assert.Equal(Path.Combine(real, "app"), call.Cwd);
     }
 
@@ -417,7 +417,8 @@ public sealed class DockerComposeReviewTests : ComposeTestBase
         var (_, api) = await Start(With(s => s with { ComposeRoots = [link], ComposeCommand = script }));
         var res = await api.Put("/admin/stacks/bad/compose", new { content = "x: 1\n" });
         Assert.Equal(400, res.Status);
-        Assert.Equal("failed to parse compose.yaml: yaml: line 4: bad\nagain compose.yaml", res.Error);
+        // the 400 carries only compose's first line
+        Assert.Equal("failed to parse compose.yaml: yaml: line 4: bad", res.Error);
         Assert.DoesNotContain(".qcli-", res.Error);
     }
 }

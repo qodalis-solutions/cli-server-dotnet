@@ -46,6 +46,10 @@ public sealed class DockerExpectedRestTests
     /// <summary>The body of a compose write: <c>{ content }</c> of a file whose config the fake answers with this object.</summary>
     private static string Write(string configJson) => JsonSerializer.Serialize(new { content = ComposeWith(configJson) }, Relaxed);
 
+    /// <summary>The same with the answer of <c>config --format json --no-env-resolution</c> (the files compose reads from the server stay paths).</summary>
+    private static string WritePaths(string configJson, string pathsJson) =>
+        JsonSerializer.Serialize(new { content = $"{ComposeWith(configJson)}# fake-paths: {{\"name\":\"newapp\",\"services\":{pathsJson}}}\n" }, Relaxed);
+
     /// <summary>Files and folders in the folder of the stack <c>newapp</c> (it exists before the write, as a stack folder with no compose file); a trailing <c>/</c> makes a folder.</summary>
     private static Func<DockerHarness, Task> OwnFolder(params string[] paths) => h =>
     {
@@ -224,6 +228,17 @@ public sealed class DockerExpectedRestTests
         new("stack-compose-write-build-ok", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"build":{"context":"@CWD@","additional_contexts":{"base":"docker-image://alpine"}}}}}""")),
         new("stack-compose-write-volumes-from-privileged", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes_from":["container:toolbox"]}}}""")),
         new("stack-compose-write-replica-protected", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"scale":3}}}"""), s => s with { Protect = ["newapp-web-3"] }),
+        new("stack-compose-write-top-level-key", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{}},"include":[{"path":"other.yml"}]}""")),
+        new("stack-compose-write-service-key", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"use_api_socket":true}}}""")),
+        new("stack-compose-write-hook-privileged", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"post_start":[{"command":"chown 1:1 /d","privileged":true}]}}}""")),
+        new("stack-compose-write-build-cache-local", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"build":{"context":"@CWD@","cache_to":["type=local,dest=/cache"]}}}}""")),
+        new("stack-compose-write-network-driver-opts", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{}},"networks":{"front":{"driver":"macvlan","driver_opts":{"parent":"eth0"}}}}""")),
+        new("stack-compose-write-env-file-outside", "PUT", "/admin/stacks/newapp/compose", WritePaths("""{"name":"newapp","services":{"web":{}}}""", """{"web":{"env_file":[{"path":"/etc/shadow"}]}}""")),
+        new("stack-compose-write-env-file-own-folder", "PUT", "/admin/stacks/newapp/compose", WritePaths("""{"name":"newapp","services":{"web":{}}}""", """{"web":{"env_file":[{"path":"@CWD@/app.env"}]}}"""), Setup: OwnFolder("app.env")),
+        new("stack-compose-write-dockerfile-outside", "PUT", "/admin/stacks/newapp/compose", WritePaths("""{"name":"newapp","services":{"web":{"build":{"context":"@CWD@"}}}}""", """{"web":{"build":{"context":"@CWD@","dockerfile":"/etc/passwd"}}}""")),
+        new("stack-compose-write-bind-stack-folder", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"bind","source":"@CWD@","target":"/d"}]}}}""")),
+        new("stack-compose-write-bind-nested", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"bind","source":"@CWD@/data","target":"/d"}]},"db":{"volumes":[{"type":"bind","source":"@CWD@/data/sub","target":"/s"}]}}}"""), Setup: OwnFolder("data/sub/")),
+        new("container-create-bind-nested", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","mounts":[{"type":"bind","source":"/data/shared/a","destination":"/a"},{"type":"bind","source":"/data/shared/a/b","destination":"/b"}]}}""", s => s with { BindMounts = ["/data/shared"] }),
         new("stack-up-privileged", "POST", "/admin/stacks/priv-demo/up", "{}", Setup: WithStack("priv-demo", ComposeWith("""{"name":"priv-demo","services":{"web":{"privileged":true}}}"""))),
         new("stack-up-bind-outside", "POST", "/admin/stacks/bind-demo/up", "{}", Setup: WithStack("bind-demo", ComposeWith("""{"name":"bind-demo","services":{"web":{"volumes":[{"type":"bind","source":"/etc","target":"/host"}]}}}"""))),
         new("stack-up-rules-ok", "POST", "/admin/stacks/ok-demo/up", "{}", Setup: async h =>
