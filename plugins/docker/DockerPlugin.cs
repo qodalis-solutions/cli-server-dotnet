@@ -100,6 +100,7 @@ public static class CliBuilderDockerExtensions
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(sp => new DockerService(options, sp, sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Docker")));
         builder.AddProcessor<DockerCommands>();
+        builder.AddSocket(DockerExecSocket.Endpoint);
         builder.Services.AddMcpToolProvider<DockerMcpToolProvider>();
         builder.AddApplicationPart(assembly);
         // The Console's Docker page, when the package carries its build (the module is not published yet)
