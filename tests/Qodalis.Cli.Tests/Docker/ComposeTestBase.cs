@@ -61,7 +61,15 @@ public abstract class ComposeTestBase : IAsyncLifetime
         return (await api.Get($"/operations/{id}"))["operation"]!;
     }
 
-    protected static List<string> Up(string project, string file) => [$"--project-name={project}", $"--file={file}", "up", "-d", "--remove-orphans"];
+    /// <summary><c>up</c> runs the checked configuration from a private temp file, with the stack's folder as project directory (the compose file's own folder) and no .env.</summary>
+    protected static void AssertUp(IReadOnlyList<string> own, string project, string file, params string[] tail)
+    {
+        Assert.Equal(7 + tail.Length, own.Count);
+        Assert.Equal($"--project-name={project}", own[0]);
+        Assert.Matches(@"qcli-compose-[^/]+/compose\.json$", own[1]);
+        Assert.StartsWith("--file=", own[1], StringComparison.Ordinal);
+        Assert.Equal([$"--project-directory={Path.GetDirectoryName(file)}", "--env-file=/dev/null", "up", "-d", "--remove-orphans", .. tail], own.Skip(2).ToList());
+    }
 
     protected static List<ComposeCall> UpCalls(DockerHarness h) => h.ComposeCalls().Where(c => c.Has("up")).ToList();
 
