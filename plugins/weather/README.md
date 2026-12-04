@@ -83,9 +83,9 @@ setting, default London).
 
 `query` is the place asked for (after the default was applied), `location` is `<area>, <country>` as the commands print
 it, `observedAt` is the moment the server received wttr.in's answer, in UTC (wttr.in's local observation time carries
-no zone).
+no zone); null when wttr.in sends no observation time that can be parsed.
 
-`GET /api/v1/qcli/weather/forecast?location=<place>&days=<1-3>`: `days` is optional (default 3; blank is the default).
+`GET /api/v1/qcli/weather/forecast?location=<place>&days=<1-3>`: `days` is optional (missing: 3; a blank or repeated `days` is 400).
 
 ```json
 { "query": "paris", "location": "Paris, France",
