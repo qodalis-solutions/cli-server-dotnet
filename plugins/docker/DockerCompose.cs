@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
+using Microsoft.Win32.SafeHandles;
 
 namespace Qodalis.Cli.Plugin.Docker;
 
@@ -26,6 +28,9 @@ public sealed class ComposeRunOptions
 
     /// <summary>Running processes are added here (killed when the plugin stops).</summary>
     public ComposeProcesses? Registry { get; init; }
+
+    /// <summary>Texts (the TLS file paths of the host) replaced by <c>&lt;tls file&gt;</c> in every line of the output.</summary>
+    public IReadOnlyList<string> Redact { get; init; } = [];
 }
 
 /// <summary>What <see cref="DockerCompose.RunAsync"/> returns; it never throws.</summary>
@@ -34,12 +39,16 @@ public sealed class ComposeRunOptions
 /// <param name="SpawnError">The CLI could not be started (not found, not executable).</param>
 /// <param name="Lines">The last 200 lines of stdout and stderr merged, without ANSI codes, cut at 2000 characters.</param>
 /// <param name="Text">The same output as text, at most 64 KB.</param>
-public sealed record ComposeRunResult(int? ExitCode, bool TimedOut, Exception? SpawnError, List<string> Lines, string Text);
+/// <param name="Stopped">The process was killed because the server is stopping (its exit code says nothing about compose).</param>
+public sealed record ComposeRunResult(int? ExitCode, bool TimedOut, Exception? SpawnError, List<string> Lines, string Text, bool Stopped = false);
 
 /// <summary>The compose processes that are running: <see cref="KillAll"/> stops them (the server is stopping).</summary>
 public sealed class ComposeProcesses
 {
     private readonly HashSet<Process> _running = [];
+
+    /// <summary>Set by <see cref="KillAll"/>: what ends from now on ended because the server stops.</summary>
+    public bool Stopping { get; private set; }
 
     internal void Add(Process process)
     {
@@ -56,6 +65,7 @@ public sealed class ComposeProcesses
         Process[] all;
         lock (_running)
         {
+            Stopping = true;
             all = [.. _running];
             _running.Clear();
         }
@@ -115,7 +125,7 @@ public static partial class DockerCompose
 
     /// <summary>
     /// A compose file that may be used: the real path of an absolute <c>.yml</c>/<c>.yaml</c> path whose real path lies
-    /// under a root, a regular file of at most <paramref name="maxBytes"/> bytes; else null (never an error).
+    /// under a root, a regular file (not a FIFO, socket or link) of at most <paramref name="maxBytes"/> bytes; else null (never an error).
     /// </summary>
     public static string? Check(string? path, IReadOnlyList<string> roots, int maxBytes = FileCap)
     {
@@ -123,13 +133,123 @@ public static partial class DockerCompose
         try
         {
             var real = RealPath(path);
-            if (real == null || !YamlName().IsMatch(real) || !IsUnderRoot(real, roots)) return null;
-            var info = new FileInfo(real);
-            return info.Exists && info.Length <= maxBytes ? real : null;
+            if (real == null || !YamlName().IsMatch(real) || !IsUnderRoot(real, roots) || Directory.Exists(real)) return null;
+            using var handle = OpenRegular(real, maxBytes);
+            return handle != null ? real : null;
         }
         catch (Exception)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// The rule of a label file and of <c>up</c>'s <c>file</c>: <see cref="Check"/>, and the file's folder is a real directory
+    /// (not a link) directly under a root, as <c>&lt;root&gt;/&lt;name&gt;</c> is. A file deeper than that, or in a symlinked folder, is not used.
+    /// </summary>
+    public static string? CheckStack(string? path, IReadOnlyList<string> roots, int maxBytes = FileCap)
+    {
+        var real = Check(path, roots, maxBytes);
+        if (real == null) return null;
+        try
+        {
+            var folder = Path.GetDirectoryName(path!);
+            if (string.IsNullOrEmpty(folder)) return null;
+            var info = new DirectoryInfo(folder);
+            if (!info.Exists || info.LinkTarget != null) return null;
+            var parent = Path.GetDirectoryName(folder);
+            var realParent = string.IsNullOrEmpty(parent) ? null : RealPath(parent);
+            return realParent != null && RealRoots(roots).Contains(realParent) ? real : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    // O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC: the flags differ per platform
+    private static int OpenFlags()
+    {
+        if (OperatingSystem.IsMacOS()) return 0x100 | 0x4 | 0x1000000;
+        if (OperatingSystem.IsLinux())
+        {
+            var arm = RuntimeInformation.ProcessArchitecture is Architecture.Arm or Architecture.Arm64;
+            return (arm ? 0x8000 : 0x20000) | 0x800 | 0x80000;
+        }
+        return -1;
+    }
+
+    private static class LinuxNative
+    {
+        [DllImport("libc.so.6", EntryPoint = "open", SetLastError = true)]
+        public static extern int Open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+        [DllImport("libc.so.6", EntryPoint = "lseek", SetLastError = true)]
+        public static extern long Lseek(int fd, long offset, int whence);
+    }
+
+    private static class MacNative
+    {
+        [DllImport("libSystem", EntryPoint = "open", SetLastError = true)]
+        public static extern int Open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+        [DllImport("libSystem", EntryPoint = "lseek", SetLastError = true)]
+        public static extern long Lseek(int fd, long offset, int whence);
+    }
+
+    private static bool _nativeBroken;
+
+    /// <summary>
+    /// Opens a regular file for reading without following a link in its last part and without blocking on a FIFO
+    /// (open(2) with O_NOFOLLOW and O_NONBLOCK, then lseek tells a regular file from a pipe); null for anything else or
+    /// more than <paramref name="maxBytes"/> bytes. Where libc cannot be called (Windows, an unusual libc) it checks that
+    /// the path is a regular non-link file immediately before opening it.
+    /// </summary>
+    internal static SafeFileHandle? OpenRegular(string real, int maxBytes)
+    {
+        var flags = OpenFlags();
+        if (flags >= 0 && !_nativeBroken && Environment.Is64BitProcess)
+        {
+            try
+            {
+                var fd = OperatingSystem.IsMacOS() ? MacNative.Open(real, flags) : LinuxNative.Open(real, flags);
+                if (fd < 0) return null;
+                var handle = new SafeFileHandle((IntPtr)fd, true);
+                var end = OperatingSystem.IsMacOS() ? MacNative.Lseek(fd, 0, 2) : LinuxNative.Lseek(fd, 0, 2);
+                if (end < 0 || end > maxBytes)
+                {
+                    handle.Dispose();
+                    return null;
+                }
+                // back to the start: a reader that does not pass offsets reads from the current position
+                if ((OperatingSystem.IsMacOS() ? MacNative.Lseek(fd, 0, 0) : LinuxNative.Lseek(fd, 0, 0)) != 0)
+                {
+                    handle.Dispose();
+                    return null;
+                }
+                return handle;
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                _nativeBroken = true;
+            }
+        }
+        var info = new FileInfo(real);
+        if (!info.Exists || info.LinkTarget != null || info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.Length > maxBytes) return null;
+        var opened = File.OpenHandle(real, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        try
+        {
+            if (RandomAccess.GetLength(opened) > maxBytes)
+            {
+                opened.Dispose();
+                return null;
+            }
+            return opened;
+        }
+        catch
+        {
+            opened.Dispose();
+            throw;
         }
     }
 
@@ -140,9 +260,8 @@ public static partial class DockerCompose
         if (real == null) return null;
         try
         {
-            using var handle = File.OpenHandle(real, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            var size = RandomAccess.GetLength(handle);
-            if (size > maxBytes) return null;
+            using var handle = OpenRegular(real, maxBytes);
+            if (handle == null) return null;
             var buffer = new byte[maxBytes];
             var length = 0;
             while (length < maxBytes)
@@ -311,10 +430,12 @@ public static partial class DockerCompose
         var dropping = new[] { false, false };
         var settled = false;
         var gate = new object();
+        var redact = options.Redact.Where(x => !string.IsNullOrEmpty(x)).Distinct().OrderByDescending(x => x.Length).ToList();
 
         void Push(string line)
         {
             var clean = StripAnsi(line).Replace("\r", "");
+            foreach (var secret in redact) clean = clean.Replace(secret, "<tls file>");
             if (string.IsNullOrWhiteSpace(clean)) return;
             var cut = clean.Length > MaxLine ? $"{clean[..MaxLine]}…" : clean;
             lines.Add(cut);
@@ -353,13 +474,13 @@ public static partial class DockerCompose
             }
         }
 
-        ComposeRunResult Result(int? exitCode, bool timedOut, Exception? spawnError = null)
+        ComposeRunResult Result(int? exitCode, bool timedOut, Exception? spawnError = null, bool stopped = false)
         {
             lock (gate)
             {
                 if (!settled) Flush();
                 settled = true;
-                return new ComposeRunResult(exitCode, timedOut, spawnError, [.. lines], text.ToString());
+                return new ComposeRunResult(exitCode, timedOut, spawnError, [.. lines], text.ToString(), stopped);
             }
         }
 
@@ -447,7 +568,8 @@ public static partial class DockerCompose
                 return timedOut;
             }
             await finished.ConfigureAwait(false);
-            return Result(process.ExitCode, false);
+            var stopped = options.Registry is { Stopping: true };
+            return Result(process.ExitCode, false, stopped: stopped);
         }
         finally
         {
