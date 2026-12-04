@@ -27,6 +27,9 @@ public sealed class DockerHarnessOptions
     public bool Mcp { get; init; }
 
     public Action<UsersModuleOptions>? Users { get; init; }
+
+    /// <summary>A pull that receives nothing for this long fails (default 120 s).</summary>
+    public TimeSpan? PullSilence { get; init; }
 }
 
 /// <summary>
@@ -42,13 +45,17 @@ public sealed class DockerHarness : IAsyncDisposable
     private readonly string? _dir;
     private readonly ConcurrentQueue<CliEvent> _events = new();
 
-    private DockerHarness(UsersTestHost users, FakeEngine engine, string? dir, DockerSettings settings)
+    private DockerHarness(UsersTestHost users, FakeEngine engine, string? dir, string composeRoot, DockerSettings settings)
     {
         Users = users;
         Engine = engine;
         _dir = dir;
+        ComposeRoot = composeRoot;
         Settings = settings;
     }
+
+    /// <summary>The folder that stands for the fixtures' <c>/srv</c> (the compose file of <c>shop</c> is under it; it is the default <c>composeRoots</c>).</summary>
+    public string ComposeRoot { get; }
 
     public UsersTestHost Users { get; }
     public FakeEngine Engine { get; }
@@ -62,22 +69,33 @@ public sealed class DockerHarness : IAsyncDisposable
     /// <summary>The events published on the server's bus.</summary>
     public IReadOnlyCollection<CliEvent> Events => _events;
 
-    /// <summary>The compose file of the fixtures for the stack <c>shop</c>, whatever the path in the labels.</summary>
-    public static string? ReadFixtureCompose(string path, int maxBytes) =>
-        path == "/srv/shop/docker-compose.yml" ? File.ReadAllText(Path.Combine(FakeEngine.FixturesDir, "compose", "shop.yml")) : null;
-
     public static async Task<DockerHarness> StartAsync(DockerHarnessOptions? options = null)
     {
         options ??= new DockerHarnessOptions();
         var dir = options.Unix ? Directory.CreateTempSubdirectory("qd-").FullName : null;
+        // The fixtures' /srv is a real folder here, so the compose file can be read (it must be under a composeRoot)
+        var composeRoot = Directory.CreateTempSubdirectory("qd-srv-").FullName;
+        Directory.CreateDirectory(Path.Combine(composeRoot, "shop"));
+        File.Copy(Path.Combine(FakeEngine.FixturesDir, "compose", "shop.yml"), Path.Combine(composeRoot, "shop", "docker-compose.yml"));
+        var e = options.Engine;
         var engine = await new FakeEngine(new FakeEngine.Options
         {
-            SocketPath = dir != null ? Path.Combine(dir, "e.sock") : options.Engine?.SocketPath,
-            Hang = options.Engine?.Hang,
-            OldVolumePrune = options.Engine?.OldVolumePrune ?? false,
+            SocketPath = dir != null ? Path.Combine(dir, "e.sock") : e?.SocketPath,
+            Hang = e?.Hang,
+            OldVolumePrune = e?.OldVolumePrune ?? false,
+            ComposeRoot = composeRoot,
+            ConfigFilesLabel = e?.ConfigFilesLabel,
+            ContainerOverrides = e?.ContainerOverrides,
+            ExecRunningPolls = e?.ExecRunningPolls ?? 0,
+            ExecStartDelayMs = e?.ExecStartDelayMs ?? 0,
+            PullDrops = e?.PullDrops ?? false,
+            PullSilent = e?.PullSilent ?? false,
+            LongLogLine = e?.LongLogLine ?? 0,
+            CloneRunning = e?.CloneRunning ?? 0,
+            StatsDelayMs = e?.StatsDelayMs ?? 0,
         }).ListenAsync();
-        // Node's harness runs on an unprotected server: the sign-in rule is switched off unless a test says otherwise
-        var settings = new DockerSettings { Endpoint = engine.Endpoint, AllowUnprotected = true };
+        // The tests run as an anonymous caller unless they say otherwise (allowUnprotected: false)
+        var settings = new DockerSettings { Endpoint = engine.Endpoint, AllowUnprotected = true, ComposeRoots = [composeRoot] };
         if (options.Settings != null) settings = options.Settings(settings);
         var counter = 0;
         DockerHarness? harness = null;
@@ -96,10 +114,10 @@ public sealed class DockerHarness : IAsyncDisposable
                     o.Now = () => FakeEngine.FixtureNow;
                     o.NewId = () => $"op-{Interlocked.Increment(ref counter)}";
                     o.StatsGap = TimeSpan.Zero;
-                    o.ReadTextFile = ReadFixtureCompose;
+                    if (options.PullSilence != null) o.PullSilence = options.PullSilence;
                 });
             });
-        harness = new DockerHarness(users, engine, dir, settings);
+        harness = new DockerHarness(users, engine, dir, composeRoot, settings);
         users.Host.Services.GetRequiredService<ICliEventBus>().Subscribe("*", (e, _) =>
         {
             harness._events.Enqueue(e);
@@ -134,12 +152,17 @@ public sealed class DockerHarness : IAsyncDisposable
     }
 
     /// <summary>The address of a unix-socket fake, as the expected files show it.</summary>
-    public static string NormalizeEndpoint(string text, string endpoint) => text.Replace(endpoint["unix://".Length..], "/var/run/docker.sock");
+    public static string NormalizeEndpoint(string text, string endpoint, string? composeRoot = null)
+    {
+        var normalized = text.Replace(endpoint["unix://".Length..], "/var/run/docker.sock");
+        return composeRoot == null ? normalized : normalized.Replace($"{composeRoot}/", "/srv/");
+    }
 
     public async ValueTask DisposeAsync()
     {
         await Users.DisposeAsync();
         await Engine.DisposeAsync();
         if (_dir != null && Directory.Exists(_dir)) Directory.Delete(_dir, true);
+        if (Directory.Exists(ComposeRoot)) Directory.Delete(ComposeRoot, true);
     }
 }
