@@ -748,4 +748,126 @@ public sealed class DockerComposeRulesTests : ComposeTestBase
         Assert.Equal(202, res.Status);
         J.Eq("""["/data"]""", (await api.Get("/compose"))["bindMounts"]);
     }
+
+    private async Task<JsonNode> UpRun(DockerHarness h, DockerApi api, string stack)
+    {
+        var res = await api.Post($"/admin/stacks/{stack}/up", new { });
+        Assert.Equal(202, res.Status);
+        await h.Service.WaitOperationAsync(res["operation"]!["id"]!.ToString());
+        var log = File.ReadAllText(Path.Combine(h.ComposeRoot, ".compose-calls.log"));
+        return JsonNode.Parse(System.Text.RegularExpressions.Regex.Match(log, "up-file-content=(.*)").Groups[1].Value)!;
+    }
+
+    [Fact]
+    public async Task Fifth1_TextPutIntoDockerfileInlineAndLabelsKeepsEveryDollarLiteral_EachIsDoubled()
+    {
+        var (h, api) = await Start();
+        var dir = Path.Combine(h.ComposeRoot, "lit");
+        Directory.CreateDirectory(Path.Combine(dir, "app"));
+        File.WriteAllText(Path.Combine(dir, "app", "Dockerfile"), "ARG V=3\nFROM alpine:${V}\nRUN echo $HOME\n");
+        File.WriteAllText(Path.Combine(dir, "labels.env"), "home=${HOME}\nprice=$5\n");
+        var raw = new JsonObject
+        {
+            ["name"] = "lit",
+            ["services"] = new JsonObject
+            {
+                ["web"] = new JsonObject
+                {
+                    ["image"] = "nginx", ["labels"] = new JsonObject { ["explicit"] = "$$kept" }, ["label_file"] = new JsonArray($"{dir}/labels.env"),
+                    ["build"] = new JsonObject { ["context"] = $"{dir}/app", ["dockerfile"] = "Dockerfile" },
+                },
+            },
+        };
+        File.WriteAllText(Path.Combine(dir, "compose.yaml"), $"services: {{}}\n# fake-config: {raw.ToJsonString(Relaxed)}\n");
+        var web = (await UpRun(h, api, "lit"))["services"]!["web"]!;
+        Assert.Equal("ARG V=3\nFROM alpine:$${V}\nRUN echo $$HOME\n", web["build"]!["dockerfile_inline"]!.ToString());
+        // the explicit label is what compose printed (already escaped); the file's values are doubled
+        J.Eq("""{"home":"$${HOME}","price":"$$5","explicit":"$$kept"}""", web["labels"]);
+    }
+
+    [Fact]
+    public async Task Fifth2_FilesAreReadSafely_AFinalSymlinkALinkOutOfTheStackFolderADirectoryAndAFileOver1MBAreRefused()
+    {
+        var (h, api) = await Start();
+        var own = Path.Combine(h.ComposeRoot, "newapp");
+        Directory.CreateDirectory(Path.Combine(own, "app"));
+        File.WriteAllText(Path.Combine(own, "real.env"), "A=1");
+        File.WriteAllText(Path.Combine(h.ComposeRoot, "secret.env"), "S=1");
+        File.CreateSymbolicLink(Path.Combine(own, "inside-link.env"), Path.Combine(own, "real.env"));
+        File.CreateSymbolicLink(Path.Combine(own, "out-link.env"), Path.Combine(h.ComposeRoot, "secret.env"));
+        Directory.CreateDirectory(Path.Combine(own, "dir.env"));
+        File.WriteAllText(Path.Combine(own, "big.env"), new string('x', 1024 * 1024 + 1));
+        string At(string def) => Cfg("{\"web\":" + def + "}");
+        string EnvFile(string file) => At("{\"env_file\":[{\"path\":" + JsonOf($"{own}/{file}") + "}]}");
+        foreach (var link in new[] { "inside-link.env", "out-link.env" })
+        {
+            var res = await api.Put("/admin/stacks/newapp/compose", Put(EnvFile(link)));
+            Assert.Equal((link, 400, $"service web: env_file {own}/{link} is outside the stack folder"), (link, res.Status, res.Error));
+        }
+        // a Dockerfile that is a link
+        File.WriteAllText(Path.Combine(own, "app", "Real"), "FROM x");
+        File.CreateSymbolicLink(Path.Combine(own, "app", "Dockerfile"), Path.Combine(own, "app", "Real"));
+        var r = await api.Put("/admin/stacks/newapp/compose", Put(At("{\"build\":{\"context\":" + JsonOf($"{own}/app") + "}}")));
+        Assert.Equal((400, $"service web: build.dockerfile {own}/app/Dockerfile is outside the stack folder"), (r.Status, r.Error));
+        r = await api.Put("/admin/stacks/newapp/compose", Put(EnvFile("dir.env")));
+        Assert.Equal($"service web: env_file {own}/dir.env is not a file of 1 MB or less", r.Error);
+        r = await api.Put("/admin/stacks/newapp/compose", Put(EnvFile("big.env")));
+        Assert.Equal($"service web: env_file {own}/big.env is not a file of 1 MB or less", r.Error);
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(EnvFile("real.env")))).Status);
+    }
+
+    [Fact]
+    public async Task Fifth3_EnvFilesAreCopiedIntoThePrivateFolderAndEnvFilePointsAtTheCopies_TheSecondConfigReadsNothingFromTheStackFolder()
+    {
+        var (h, api) = await Start();
+        var dir = Path.Combine(h.ComposeRoot, "envs");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "a.env"), "A=1\n");
+        File.WriteAllText(Path.Combine(dir, "b.env"), "B=2\n");
+        var raw = new JsonObject
+        {
+            ["name"] = "envs",
+            ["services"] = new JsonObject
+            {
+                ["web"] = new JsonObject
+                {
+                    ["image"] = "nginx",
+                    ["env_file"] = new JsonArray(new JsonObject { ["path"] = $"{dir}/a.env" }, new JsonObject { ["path"] = $"{dir}/b.env", ["required"] = true }, new JsonObject { ["path"] = $"{dir}/gone.env", ["required"] = false }),
+                },
+            },
+        };
+        File.WriteAllText(Path.Combine(dir, "compose.yaml"), $"services: {{}}\n# fake-config: {raw.ToJsonString(Relaxed)}\n");
+        var run = await UpRun(h, api, "envs");
+        // the fake renders the private copy as it is: the entries point into the private folder, the missing optional one is gone
+        var env = run["services"]!["web"]!["env_file"]!.AsArray();
+        Assert.Equal(2, env.Count);
+        foreach (var e in env)
+        {
+            var path = e!["path"]!.ToString();
+            Assert.StartsWith($"{PrivateTmp(h)}/c-", path, StringComparison.Ordinal);
+            Assert.DoesNotContain(dir, path);
+        }
+        Assert.True(env[1]!["required"]!.GetValue<bool>());
+        // the copies are gone afterwards
+        Assert.Empty(Directory.GetFileSystemEntries(PrivateTmp(h)));
+    }
+
+    [Fact]
+    public async Task Fifth4_WithoutADataFolderThePrivateFilesGoToAFresh0700FolderStraightUnderTheSystemTemporaryFolder()
+    {
+        var (h, api) = await Start();
+        // the plugin has no data folder (library use)
+        h.Service.Options.DataDir = null;
+        var dir = Path.Combine(h.ComposeRoot, "nodata");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "compose.yaml"), Cfg("""{"web":{}}"""));
+        var res = await api.Post("/admin/stacks/nodata/up", new { });
+        Assert.Equal(202, res.Status);
+        await h.Service.WaitOperationAsync(res["operation"]!["id"]!.ToString());
+        var file = h.ComposeCalls().First(c => c.Has("up")).Args.First(a => a.StartsWith("--file=", StringComparison.Ordinal))["--file=".Length..];
+        var folder = Path.GetDirectoryName(file)!;
+        Assert.Matches(@"/qcli-docker-[^/]+$", folder);
+        Assert.Equal(Path.GetFullPath(Path.GetTempPath()).TrimEnd('/'), Path.GetDirectoryName(folder)!.TrimEnd('/'));
+        Assert.False(Directory.Exists(folder));
+    }
 }
