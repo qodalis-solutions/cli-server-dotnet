@@ -31,6 +31,8 @@
   <ItemGroup>
     <!-- Fixture files (docs pages, a stand-in portal site) read from the output directory -->
     <None Include="fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Docker plugin's fixtures (a copy of cli-server-node/plugins/docker/fixtures) for the fake Engine API, in docker-fixtures/ -->
+    <None Include="..\..\plugins\docker\fixtures\**\*" Link="docker-fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

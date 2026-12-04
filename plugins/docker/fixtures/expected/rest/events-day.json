@@ -1,0 +1,46 @@
+{
+  "request": "GET /events?since=86400&limit=3",
+  "status": 200,
+  "body": {
+    "host": "local",
+    "events": [
+      {
+        "time": "2026-12-04T10:14:00Z",
+        "type": "container",
+        "action": "health_status: unhealthy",
+        "id": "9bde279ad12ac7df2fbd0c715b66b5a541ac5fbdf0b99fcd617903f276398931",
+        "name": "scheduler",
+        "attributes": {
+          "image": "shop/jobs:2.3",
+          "name": "scheduler",
+          "com.docker.compose.project": "jobs"
+        }
+      },
+      {
+        "time": "2026-12-04T10:12:00Z",
+        "type": "container",
+        "action": "die",
+        "id": "cf6d6effe9fdb6c88276b28c43cd3640e0ce699337079772e347490f414568fc",
+        "name": "worker",
+        "attributes": {
+          "exitCode": "1",
+          "image": "shop/jobs:2.3",
+          "name": "worker",
+          "com.docker.compose.project": "jobs"
+        }
+      },
+      {
+        "time": "2026-12-04T10:10:00Z",
+        "type": "container",
+        "action": "start",
+        "id": "cf6d6effe9fdb6c88276b28c43cd3640e0ce699337079772e347490f414568fc",
+        "name": "worker",
+        "attributes": {
+          "image": "shop/jobs:2.3",
+          "name": "worker",
+          "com.docker.compose.project": "jobs"
+        }
+      }
+    ]
+  }
+}

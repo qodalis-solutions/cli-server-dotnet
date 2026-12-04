@@ -1,0 +1,833 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Qodalis.Cli.Tests.Docker;
+
+/// <summary>
+/// A fake Docker Engine API for the Docker plugin's tests (the port of cli-server-node's <c>fake-engine.ts</c>): an HTTP
+/// server on a loopback port (or a unix socket) that answers the routes the plugin calls from the JSON files of the
+/// fixtures' <c>engine</c> folder (see the README there: which request maps to which file). Everything is deterministic:
+/// fixed ids, times and sizes. The only state it keeps is what a test creates (volumes, networks) and removes, and the
+/// requests it received. It is a small HTTP/1.1 server of its own on a raw socket (so the hijacked exec stream behaves as
+/// the engine's does).
+/// </summary>
+public sealed class FakeEngine : IAsyncDisposable
+{
+    /// <summary>The fixtures (a copy of <c>cli-server-node/plugins/docker/fixtures</c>, copied to the test output).</summary>
+    public static readonly string FixturesDir = Path.Combine(AppContext.BaseDirectory, "docker-fixtures");
+
+    public static readonly string EngineFixtures = Path.Combine(FixturesDir, "engine");
+
+    /// <summary>The clock of the tests (the fixtures' "now").</summary>
+    public static readonly DateTimeOffset FixtureNow = new(2026, 12, 4, 10, 15, 0, TimeSpan.Zero);
+
+    private static readonly JsonSerializerOptions JsonOut = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private static string Sha(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s))).ToLowerInvariant();
+
+    private static JsonNode Json(string name) => JsonNode.Parse(File.ReadAllText(Path.Combine(EngineFixtures, name)))!;
+
+    private static bool Exists(string name) => File.Exists(Path.Combine(EngineFixtures, name));
+
+    private static string S(JsonNode? node, string key) => node?[key]?.ToString() ?? "";
+
+    private static byte[] Frame(string stream, string text)
+    {
+        var payload = Encoding.UTF8.GetBytes(text);
+        var frame = new byte[8 + payload.Length];
+        frame[0] = (byte)(stream == "stderr" ? 2 : 1);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(frame.AsSpan(4), (uint)payload.Length);
+        payload.CopyTo(frame, 8);
+        return frame;
+    }
+
+    public sealed record RecordedRequest(string Method, string Path, IReadOnlyDictionary<string, string> Query, JsonNode? Body);
+
+    public sealed record ResizeRequest(string Exec, string? H, string? W);
+
+    public sealed class Options
+    {
+        /// <summary>Listen on this unix socket instead of a loopback TCP port.</summary>
+        public string? SocketPath { get; init; }
+
+        /// <summary>Requests whose path matches never get an answer (timeouts).</summary>
+        public Regex? Hang { get; init; }
+
+        /// <summary>An engine before API 1.42: <c>POST /volumes/prune</c> rejects the <c>all</c> filter with 400.</summary>
+        public bool OldVolumePrune { get; init; }
+    }
+
+    private sealed record ExecRecord(string Container, string[] Cmd, string? User, string? Workdir, bool Tty);
+
+    private readonly Options _options;
+    private readonly object _lock = new();
+    private readonly List<RecordedRequest> _requests = [];
+    private readonly List<ResizeRequest> _resizes = [];
+    private readonly List<string> _stdin = [];
+    private readonly ConcurrentDictionary<Stream, byte> _connections = new();
+    private readonly Dictionary<string, int> _statsCalls = [];
+    private readonly Dictionary<string, ExecRecord> _execs = [];
+    private readonly Dictionary<string, int> _execPolls = [];
+    private int _execCount;
+    private readonly List<JsonNode> _createdVolumes = [];
+    private readonly HashSet<string> _removedVolumes = [];
+    private readonly List<JsonNode> _createdNetworks = [];
+    private readonly HashSet<string> _removedNetworks = [];
+    private readonly HashSet<string> _removedContainers = [];
+    private readonly HashSet<string> _stoppedContainers = [];
+    private readonly List<(string Container, Res Response)> _followers = [];
+    private readonly List<Res> _eventFollowers = [];
+    private readonly CancellationTokenSource _closed = new();
+    private TaskCompletionSource _pullGate = Completed();
+    private Socket? _listener;
+    private Task? _accepting;
+
+    public FakeEngine(Options? options = null) => _options = options ?? new Options();
+
+    public int Port { get; private set; }
+
+    /// <summary><c>tcp://127.0.0.1:&lt;port&gt;</c>, or <c>unix://&lt;path&gt;</c>.</summary>
+    public string Endpoint => _options.SocketPath != null ? $"unix://{_options.SocketPath}" : $"tcp://127.0.0.1:{Port}";
+
+    /// <summary>The requests received, in order (a snapshot).</summary>
+    public IReadOnlyList<RecordedRequest> Requests { get { lock (_lock) return _requests.ToArray(); } }
+
+    public IReadOnlyList<ResizeRequest> Resizes { get { lock (_lock) return _resizes.ToArray(); } }
+
+    /// <summary>What the interactive exec sessions received as input (one entry per read).</summary>
+    public IReadOnlyList<string> Stdin { get { lock (_lock) return _stdin.ToArray(); } }
+
+    private static TaskCompletionSource Completed()
+    {
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        tcs.SetResult();
+        return tcs;
+    }
+
+    public async Task<FakeEngine> ListenAsync()
+    {
+        if (_options.SocketPath != null)
+        {
+            if (File.Exists(_options.SocketPath)) File.Delete(_options.SocketPath);
+            _listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            _listener.Bind(new UnixDomainSocketEndPoint(_options.SocketPath));
+        }
+        else
+        {
+            _listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            _listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            Port = ((IPEndPoint)_listener.LocalEndPoint!).Port;
+        }
+        _listener.Listen(64);
+        _accepting = AcceptLoopAsync();
+        await Task.CompletedTask;
+        return this;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        ReleasePulls();
+        _closed.Cancel();
+        foreach (var s in _connections.Keys) s.Dispose();
+        _listener?.Dispose();
+        if (_accepting != null) await _accepting.ConfigureAwait(false);
+        if (_options.SocketPath != null && File.Exists(_options.SocketPath)) File.Delete(_options.SocketPath);
+    }
+
+    /// <summary>Pulls wait (after their first lines) until <see cref="ReleasePulls"/>.</summary>
+    public void HoldPulls() => _pullGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public void ReleasePulls() => _pullGate.TrySetResult();
+
+    /// <summary>A log line for the followers of a container (<c>logs --follow</c>).</summary>
+    public void PushLog(string container, string stream, string text, string time = "2026-12-04T10:16:00.000000000Z")
+    {
+        List<Res> targets;
+        lock (_lock) targets = _followers.Where(f => f.Container == container).Select(f => f.Response).ToList();
+        foreach (var res in targets) res.Write(LogChunk([(stream, time, text)], true));
+    }
+
+    /// <summary>An event for the followers of <c>/events</c>.</summary>
+    public void PushEvent(object @event)
+    {
+        List<Res> targets;
+        lock (_lock) targets = [.. _eventFollowers];
+        var line = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(@event, JsonOut) + "\n");
+        foreach (var res in targets) res.Write(line);
+    }
+
+    /// <summary>The requests of <paramref name="method"/> whose path starts with <paramref name="prefix"/>.</summary>
+    public IReadOnlyList<RecordedRequest> Calls(string method, string prefix) => Requests.Where(r => r.Method == method && r.Path.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+
+    // ---- state ----------------------------------------------------------------------------------------------------
+
+    private List<JsonNode> Containers() => Json("containers.json").AsArray().Select(n => n!).ToList();
+
+    private JsonNode? FindContainer(string reference)
+    {
+        var list = Containers();
+        return list.FirstOrDefault(c => c["Names"]![0]!.ToString() == $"/{reference}" || S(c, "Id") == reference)
+            ?? (reference.Length >= 3 ? list.FirstOrDefault(c => S(c, "Id").StartsWith(reference, StringComparison.Ordinal)) : null);
+    }
+
+    private static string NameOf(JsonNode c) => c["Names"]![0]!.ToString()[1..];
+
+    private List<JsonNode> Networks()
+    {
+        lock (_lock) return Json("networks.json").AsArray().Select(n => n!).Concat(_createdNetworks).Where(n => !_removedNetworks.Contains(S(n, "Name"))).ToList();
+    }
+
+    private List<JsonNode> Volumes()
+    {
+        lock (_lock) return Json("volumes.json")["Volumes"]!.AsArray().Select(n => n!).Concat(_createdVolumes).Where(v => !_removedVolumes.Contains(S(v, "Name"))).ToList();
+    }
+
+    private static byte[] LogChunk(IEnumerable<(string Stream, string Time, string Text)> entries, bool timestamps, bool tty = false)
+    {
+        string Text((string Stream, string Time, string Text) e) => $"{(timestamps ? $"{e.Time} " : "")}{e.Text}\n";
+        var list = entries.ToList();
+        if (tty) return Encoding.UTF8.GetBytes(string.Concat(list.Select(Text)));
+        return list.SelectMany(e => Frame(e.Stream, Text(e))).ToArray();
+    }
+
+    // ---- a minimal HTTP/1.1 server --------------------------------------------------------------------------------
+
+    private sealed class Conn(Stream stream)
+    {
+        private byte[] _buf = new byte[16 * 1024];
+        private int _pos, _len;
+
+        public Stream Stream => stream;
+
+        public async Task<string?> ReadHeaderAsync(CancellationToken ct)
+        {
+            while (true)
+            {
+                var span = _buf.AsSpan(_pos, _len - _pos);
+                var end = span.IndexOf("\r\n\r\n"u8);
+                if (end >= 0)
+                {
+                    var text = Encoding.ASCII.GetString(span[..end]);
+                    _pos += end + 4;
+                    return text;
+                }
+                if (_pos > 0)
+                {
+                    Buffer.BlockCopy(_buf, _pos, _buf, 0, _len - _pos);
+                    _len -= _pos;
+                    _pos = 0;
+                }
+                if (_len == _buf.Length) Array.Resize(ref _buf, _buf.Length * 2);
+                var read = await stream.ReadAsync(_buf.AsMemory(_len), ct).ConfigureAwait(false);
+                if (read == 0) return null;
+                _len += read;
+            }
+        }
+
+        /// <summary>Reads up to <paramref name="buffer"/>'s length: what is buffered first.</summary>
+        public async Task<int> ReadAsync(byte[] buffer, CancellationToken ct)
+        {
+            if (_pos < _len)
+            {
+                var n = Math.Min(buffer.Length, _len - _pos);
+                Buffer.BlockCopy(_buf, _pos, buffer, 0, n);
+                _pos += n;
+                return n;
+            }
+            return await stream.ReadAsync(buffer, ct).ConfigureAwait(false);
+        }
+
+        public async Task<byte[]> ReadBodyAsync(int count, CancellationToken ct)
+        {
+            var body = new byte[count];
+            var got = 0;
+            var chunk = new byte[count];
+            while (got < count)
+            {
+                var n = await ReadAsync(chunk, ct).ConfigureAwait(false);
+                if (n == 0) throw new IOException("closed");
+                Buffer.BlockCopy(chunk, 0, body, got, Math.Min(n, count - got));
+                if (n > count - got) throw new IOException("unexpected data after the body");
+                got += n;
+            }
+            return body;
+        }
+    }
+
+    /// <summary>A response: whole (a length) or streamed (chunked, followed by the close of the connection).</summary>
+    private sealed class Res(Stream stream)
+    {
+        private readonly object _gate = new();
+        private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _chunked;
+
+        public bool Streaming => _chunked;
+        public Task Closed => _closed.Task;
+
+        private static string Reason(int status) => status switch
+        {
+            200 => "OK", 201 => "Created", 204 => "No Content", 304 => "Not Modified", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found",
+            409 => "Conflict", 500 => "Internal Server Error", _ => "Status",
+        };
+
+        private void Raw(byte[] data)
+        {
+            lock (_gate)
+            {
+                try
+                {
+                    stream.Write(data);
+                    stream.Flush();
+                }
+                catch
+                {
+                    _closed.TrySetResult();
+                }
+            }
+        }
+
+        public void Whole(int status, byte[]? body)
+        {
+            var head = new StringBuilder($"HTTP/1.1 {status} {Reason(status)}\r\n");
+            if (body != null) head.Append("Content-Type: application/json\r\n");
+            if (status is not (204 or 304)) head.Append($"Content-Length: {body?.Length ?? 0}\r\n");
+            head.Append("\r\n");
+            Raw([.. Encoding.ASCII.GetBytes(head.ToString()), .. body ?? []]);
+        }
+
+        public void StartStream(int status, string contentType)
+        {
+            _chunked = true;
+            Raw(Encoding.ASCII.GetBytes($"HTTP/1.1 {status} {Reason(status)}\r\nContent-Type: {contentType}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"));
+            // The request is complete: a read that ends tells the client left
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var one = new byte[1];
+                    while (await stream.ReadAsync(one).ConfigureAwait(false) > 0) { }
+                }
+                catch
+                {
+                    // gone
+                }
+                _closed.TrySetResult();
+            });
+        }
+
+        public void Write(byte[] data)
+        {
+            if (data.Length == 0) return;
+            Raw([.. Encoding.ASCII.GetBytes($"{data.Length:x}\r\n"), .. data, .. "\r\n"u8.ToArray()]);
+        }
+
+        public void End(byte[]? last = null)
+        {
+            if (last != null) Write(last);
+            Raw("0\r\n\r\n"u8.ToArray());
+            _closed.TrySetResult();
+        }
+
+        public void Close() => _closed.TrySetResult();
+    }
+
+    private async Task AcceptLoopAsync()
+    {
+        while (!_closed.IsCancellationRequested)
+        {
+            Socket socket;
+            try
+            {
+                socket = await _listener!.AcceptAsync(_closed.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                return;
+            }
+            if (socket.AddressFamily != AddressFamily.Unix) socket.NoDelay = true;
+            _ = ServeAsync(new NetworkStream(socket, true));
+        }
+    }
+
+    private async Task ServeAsync(Stream stream)
+    {
+        _connections[stream] = 0;
+        try
+        {
+            var conn = new Conn(stream);
+            while (!_closed.IsCancellationRequested)
+            {
+                var header = await conn.ReadHeaderAsync(_closed.Token).ConfigureAwait(false);
+                if (header == null) break;
+                var lines = header.Split("\r\n");
+                var request = lines[0].Split(' ');
+                var headers = lines.Skip(1).Select(l => l.Split(':', 2)).Where(p => p.Length == 2).ToDictionary(p => p[0].Trim().ToLowerInvariant(), p => p[1].Trim());
+                var length = headers.TryGetValue("content-length", out var cl) ? int.Parse(cl) : 0;
+                var body = length > 0 ? await conn.ReadBodyAsync(length, _closed.Token).ConfigureAwait(false) : [];
+                if (headers.TryGetValue("connection", out var connection) && connection.Contains("upgrade", StringComparison.OrdinalIgnoreCase))
+                {
+                    await HandleUpgradeAsync(conn, request[0], request[1]).ConfigureAwait(false);
+                    break;
+                }
+                var res = new Res(stream);
+                await HandleAsync(request[0], request[1], body, res).ConfigureAwait(false);
+                if (res.Streaming) break;
+            }
+        }
+        catch
+        {
+            // the client left, or the fake closed
+        }
+        finally
+        {
+            _connections.TryRemove(stream, out _);
+            stream.Dispose();
+        }
+    }
+
+    private static (string Path, Dictionary<string, string> Query) Split(string target)
+    {
+        var q = target.IndexOf('?');
+        var path = Regex.Replace(q < 0 ? target : target[..q], @"^/v\d+\.\d+", "");
+        var query = new Dictionary<string, string>();
+        if (q >= 0)
+            foreach (var pair in target[(q + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var eq = pair.IndexOf('=');
+                query[Uri.UnescapeDataString((eq < 0 ? pair : pair[..eq]).Replace('+', ' '))] = eq < 0 ? "" : Uri.UnescapeDataString(pair[(eq + 1)..].Replace('+', ' '));
+            }
+        return (path, query);
+    }
+
+    private static string Decode(string value) => Uri.UnescapeDataString(value);
+
+    private void Send(Res res, int status, object? body = null)
+    {
+        if (body == null)
+        {
+            res.Whole(status, null);
+            return;
+        }
+        res.Whole(status, Encoding.UTF8.GetBytes(body is JsonNode node ? node.ToJsonString(JsonOut) : JsonSerializer.Serialize(body, JsonOut)));
+    }
+
+    private void Fail(Res res, int status, string message) => Send(res, status, new { message });
+
+    private async Task HandleAsync(string method, string target, byte[] raw, Res res)
+    {
+        var (path, query) = Split(target);
+        JsonNode? body = null;
+        if ((method is "POST" or "DELETE") && raw.Length > 0)
+        {
+            try { body = JsonNode.Parse(raw); }
+            catch (JsonException) { body = null; }
+        }
+        lock (_lock) _requests.Add(new RecordedRequest(method, path, query, body));
+        if (_options.Hang?.IsMatch(path) == true)
+        {
+            await Task.Delay(Timeout.Infinite, _closed.Token).ConfigureAwait(false);
+            return;
+        }
+        try
+        {
+            await RouteAsync(method, path, query, body, res).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Fail(res, 500, $"fake engine: {ex.Message}");
+        }
+    }
+
+    private async Task RouteAsync(string method, string path, Dictionary<string, string> query, JsonNode? body, Res res)
+    {
+        Match m;
+        string Q(string key) => query.GetValueOrDefault(key, "");
+        if (method == "GET" && path == "/version") { Send(res, 200, Json("version.json")); return; }
+        if (method == "GET" && path == "/info") { Send(res, 200, Json("info.json")); return; }
+        if (method == "GET" && path == "/system/df") { Send(res, 200, Json("df.json")); return; }
+        if (method == "GET" && path == "/events") { await EventsAsync(query, res).ConfigureAwait(false); return; }
+        if (method == "GET" && path == "/containers/json")
+        {
+            var list = Containers();
+            if (Q("all") != "1" && Q("all") != "true") list = list.Where(c => S(c, "State") is "running" or "paused" or "restarting").ToList();
+            if (query.TryGetValue("filters", out var filtersText))
+            {
+                var ids = JsonNode.Parse(filtersText)?["id"]?.AsArray().Select(i => i!.ToString()).ToList();
+                if (ids != null) list = list.Where(c => ids.Any(id => S(c, "Id").StartsWith(id, StringComparison.Ordinal))).ToList();
+            }
+            Send(res, 200, list);
+            return;
+        }
+        if (method == "GET" && (m = Regex.Match(path, @"^/containers/([^/]+)/json$")).Success)
+        {
+            var c = FindContainer(Decode(m.Groups[1].Value));
+            if (c == null) { Fail(res, 404, $"No such container: {m.Groups[1].Value}"); return; }
+            Send(res, 200, Json($"container-{NameOf(c)}.json"));
+            return;
+        }
+        if (method == "GET" && (m = Regex.Match(path, @"^/containers/([^/]+)/logs$")).Success) { await LogsAsync(Decode(m.Groups[1].Value), query, res).ConfigureAwait(false); return; }
+        if (method == "GET" && (m = Regex.Match(path, @"^/containers/([^/]+)/stats$")).Success)
+        {
+            var c = FindContainer(Decode(m.Groups[1].Value));
+            if (c == null) { Fail(res, 404, $"No such container: {m.Groups[1].Value}"); return; }
+            var name = NameOf(c);
+            var file = $"stats-{name}.json";
+            if (!Exists(file)) { Fail(res, 409, $"container {S(c, "Id")} is not running"); return; }
+            var samples = Json(file).AsArray();
+            int n;
+            lock (_lock)
+            {
+                n = _statsCalls.GetValueOrDefault(name);
+                _statsCalls[name] = n + 1;
+            }
+            Send(res, 200, samples[n % samples.Count]);
+            return;
+        }
+        if (method == "POST" && (m = Regex.Match(path, @"^/containers/([^/]+)/(start|stop|restart|kill|pause|unpause)$")).Success) { Action(Decode(m.Groups[1].Value), m.Groups[2].Value, res); return; }
+        if (method == "POST" && (m = Regex.Match(path, @"^/containers/([^/]+)/exec$")).Success)
+        {
+            var c = FindContainer(Decode(m.Groups[1].Value));
+            if (c == null) { Fail(res, 404, $"No such container: {m.Groups[1].Value}"); return; }
+            if (S(c, "State") == "paused") { Fail(res, 409, $"Container {S(c, "Id")} is paused, unpause the container before exec"); return; }
+            if (S(c, "State") != "running") { Fail(res, 409, $"container {S(c, "Id")} is not running"); return; }
+            string id;
+            lock (_lock)
+            {
+                id = Sha($"exec:{++_execCount}");
+                _execs[id] = new ExecRecord(NameOf(c), body?["Cmd"]?.AsArray().Select(x => x!.ToString()).ToArray() ?? [], body?["User"]?.ToString(), body?["WorkingDir"]?.ToString(), body?["Tty"]?.GetValue<bool>() == true);
+            }
+            Send(res, 201, new { Id = id });
+            return;
+        }
+        if (method == "GET" && (m = Regex.Match(path, @"^/exec/([^/]+)/json$")).Success)
+        {
+            ExecRecord? e;
+            int poll;
+            lock (_lock)
+            {
+                _execs.TryGetValue(m.Groups[1].Value, out e);
+                poll = _execPolls[m.Groups[1].Value] = _execPolls.GetValueOrDefault(m.Groups[1].Value) + 1;
+            }
+            if (e == null) { Fail(res, 404, $"No such exec instance: {m.Groups[1].Value}"); return; }
+            var fixture = ExecFixture(e);
+            // Running on the first poll (a hang never ends), as the engine reports an exec that has just finished
+            var running = poll == 1 || fixture["hang"]?.GetValue<bool>() == true;
+            Send(res, 200, new { ID = m.Groups[1].Value, Running = running, ExitCode = running ? (int?)null : fixture["exitCode"]?.GetValue<int>() ?? 0, ContainerID = e.Container });
+            return;
+        }
+        if (method == "POST" && (m = Regex.Match(path, @"^/exec/([^/]+)/resize$")).Success)
+        {
+            lock (_lock) _resizes.Add(new ResizeRequest(m.Groups[1].Value, query.GetValueOrDefault("h"), query.GetValueOrDefault("w")));
+            Send(res, 200);
+            return;
+        }
+        if (method == "DELETE" && (m = Regex.Match(path, @"^/containers/([^/]+)$")).Success)
+        {
+            var c = FindContainer(Decode(m.Groups[1].Value));
+            if (c == null) { Fail(res, 404, $"No such container: {m.Groups[1].Value}"); return; }
+            bool stopped;
+            lock (_lock) stopped = _stoppedContainers.Contains(S(c, "Id"));
+            if (S(c, "State") != "exited" && !stopped && Q("force") != "1")
+            {
+                Fail(res, 409, $"You cannot remove a running container {S(c, "Id")}. Stop the container before attempting removal or force remove");
+                return;
+            }
+            lock (_lock) _removedContainers.Add(S(c, "Id"));
+            Send(res, 204);
+            return;
+        }
+        // images
+        if (method == "GET" && path == "/images/json") { Send(res, 200, Json("images.json")); return; }
+        if (method == "POST" && path == "/images/create") { await PullAsync(query, res).ConfigureAwait(false); return; }
+        if (method == "POST" && path == "/images/prune") { Send(res, 200, Json("images-prune.json")); return; }
+        if (method == "DELETE" && (m = Regex.Match(path, @"^/images/(.+)$")).Success)
+        {
+            var reference = Decode(m.Groups[1].Value);
+            var image = Json("images.json").AsArray().Select(i => i!).FirstOrDefault(i =>
+                S(i, "Id") == reference || S(i, "Id") == $"sha256:{reference}" || S(i, "Id").StartsWith($"sha256:{reference}", StringComparison.Ordinal)
+                || (i["RepoTags"]?.AsArray().Any(t => t!.ToString() == reference) ?? false));
+            if (image == null) { Fail(res, 404, $"No such image: {reference}"); return; }
+            var user = Containers().FirstOrDefault(c => S(c, "ImageID") == S(image, "Id"));
+            if (user != null && Q("force") != "1")
+            {
+                Fail(res, 409, $"conflict: unable to delete {S(image, "Id")[7..19]} (must be forced) - image is being used by {(S(user, "State") == "running" ? "running" : "stopped")} container {S(user, "Id")[..12]}");
+                return;
+            }
+            Send(res, 200, Json("image-delete.json"));
+            return;
+        }
+        // volumes
+        if (method == "GET" && path == "/volumes") { Send(res, 200, new { Volumes = Volumes(), Warnings = (object?)null }); return; }
+        if (method == "POST" && path == "/volumes/prune")
+        {
+            if (_options.OldVolumePrune && query.TryGetValue("filters", out var f) && JsonNode.Parse(f)?["all"] != null) { Fail(res, 400, "invalid filter 'all'"); return; }
+            Send(res, 200, Json("volumes-prune.json"));
+            return;
+        }
+        if (method == "POST" && path == "/volumes/create")
+        {
+            var name = body?["Name"]?.ToString();
+            var volume = new JsonObject
+            {
+                ["CreatedAt"] = "2026-12-04T10:15:00Z",
+                ["Driver"] = body?["Driver"]?.ToString() ?? "local",
+                ["Labels"] = body?["Labels"]?.DeepClone() ?? new JsonObject(),
+                ["Mountpoint"] = $"/var/lib/docker/volumes/{name}/_data",
+                ["Name"] = name,
+                ["Options"] = null,
+                ["Scope"] = "local",
+            };
+            if (!Volumes().Any(v => S(v, "Name") == name)) lock (_lock) _createdVolumes.Add(volume);
+            if (name != null) lock (_lock) _removedVolumes.Remove(name);
+            Send(res, 201, volume);
+            return;
+        }
+        if ((m = Regex.Match(path, @"^/volumes/(.+)$")).Success && method is "GET" or "DELETE" && m.Success)
+        {
+            var name = Decode(m.Groups[1].Value);
+            var volume = Volumes().FirstOrDefault(v => S(v, "Name") == name);
+            if (volume == null) { Fail(res, 404, $"get {name}: no such volume"); return; }
+            if (method == "GET") { Send(res, 200, volume); return; }
+            var users = Containers().Where(c => c["Mounts"]?.AsArray().Any(x => S(x, "Name") == name) ?? false).ToList();
+            if (users.Count > 0) { Fail(res, 409, $"remove {name}: volume is in use - [{string.Join(", ", users.Select(c => S(c, "Id")))}]"); return; }
+            lock (_lock) _removedVolumes.Add(name);
+            Send(res, 204);
+            return;
+        }
+        // networks
+        if (method == "GET" && path == "/networks")
+        {
+            var list = Networks();
+            if (query.TryGetValue("filters", out var f))
+            {
+                var labels = JsonNode.Parse(f)?["label"]?.AsArray().Select(l => l!.ToString()).ToList() ?? [];
+                list = list.Where(n => labels.All(l => n["Labels"]?[l.Split('=')[0]]?.ToString() == (l.Contains('=') ? l.Split('=', 2)[1] : null))).ToList();
+            }
+            Send(res, 200, list);
+            return;
+        }
+        if (method == "POST" && path == "/networks/prune") { Send(res, 200, Json("networks-prune.json")); return; }
+        if (method == "POST" && path == "/networks/create")
+        {
+            var name = body?["Name"]?.ToString();
+            if (Networks().Any(n => S(n, "Name") == name)) { Fail(res, 409, $"network with name {name} already exists"); return; }
+            var id = Sha($"network:{name}");
+            lock (_lock)
+            {
+                _createdNetworks.Add(new JsonObject
+                {
+                    ["Name"] = name, ["Id"] = id, ["Created"] = "2026-12-04T10:15:00.000000000Z", ["Scope"] = "local",
+                    ["Driver"] = body?["Driver"]?.ToString() ?? "bridge", ["EnableIPv6"] = false,
+                    ["IPAM"] = new JsonObject { ["Driver"] = "default", ["Options"] = null, ["Config"] = body?["IPAM"]?["Config"]?.DeepClone() ?? new JsonArray() },
+                    ["Internal"] = body?["Internal"]?.GetValue<bool>() == true, ["Attachable"] = false, ["Ingress"] = false,
+                    ["Containers"] = new JsonObject(), ["Options"] = new JsonObject(), ["Labels"] = new JsonObject(),
+                });
+                if (name != null) _removedNetworks.Remove(name);
+            }
+            Send(res, 201, new { Id = id, Warning = "" });
+            return;
+        }
+        if ((m = Regex.Match(path, @"^/networks/([^/]+)$")).Success && method is "GET" or "DELETE" && m.Success)
+        {
+            var reference = Decode(m.Groups[1].Value);
+            var network = Networks().FirstOrDefault(n => S(n, "Name") == reference || S(n, "Id") == reference || (reference.Length >= 3 && S(n, "Id").StartsWith(reference, StringComparison.Ordinal)));
+            if (network == null) { Fail(res, 404, $"network {reference} not found"); return; }
+            if (method == "GET") { Send(res, 200, network); return; }
+            if (S(network, "Name") is "bridge" or "host" or "none") { Fail(res, 403, $"{S(network, "Name")} is a pre-defined network and cannot be removed"); return; }
+            bool active;
+            lock (_lock) active = network["Containers"] is JsonObject attached && attached.Any(p => !_removedContainers.Contains(p.Key));
+            if (active) { Fail(res, 403, $"error while removing network: network {S(network, "Name")} id {S(network, "Id")} has active endpoints"); return; }
+            lock (_lock) _removedNetworks.Add(S(network, "Name"));
+            Send(res, 204);
+            return;
+        }
+        Fail(res, 404, "page not found");
+    }
+
+    private async Task EventsAsync(Dictionary<string, string> query, Res res)
+    {
+        var since = double.Parse(query.GetValueOrDefault("since", "0"), System.Globalization.CultureInfo.InvariantCulture);
+        double? until = query.TryGetValue("until", out var u) ? double.Parse(u, System.Globalization.CultureInfo.InvariantCulture) : null;
+        var items = Json("events.json").AsArray().Where(e => e!["time"]!.GetValue<double>() >= since && (until == null || e["time"]!.GetValue<double>() <= until)).ToList();
+        res.StartStream(200, "application/json");
+        if (items.Count > 0) res.Write(Encoding.UTF8.GetBytes(string.Join("\n", items.Select(e => e!.ToJsonString(JsonOut))) + "\n"));
+        if (until != null)
+        {
+            res.End();
+            return;
+        }
+        lock (_lock) _eventFollowers.Add(res);
+        res.Closed.ContinueWith(_ => { lock (_lock) _eventFollowers.Remove(res); });
+        await WaitClosedAsync(res).ConfigureAwait(false);
+    }
+
+    /// <summary>Holds a followed response (and its connection) until the client leaves or the fake closes.</summary>
+    private async Task WaitClosedAsync(Res res)
+    {
+        try { await res.Closed.WaitAsync(_closed.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task LogsAsync(string reference, Dictionary<string, string> query, Res res)
+    {
+        var c = FindContainer(reference);
+        if (c == null) { Fail(res, 404, $"No such container: {reference}"); return; }
+        var name = NameOf(c);
+        var tty = Json($"container-{name}.json")["Config"]?["Tty"]?.GetValue<bool>() == true;
+        var entries = Json($"logs-{name}.json").AsArray().Select(e => (Stream: S(e, "stream"), Time: S(e, "time"), Text: S(e, "text"))).ToList();
+        if (query.TryGetValue("since", out var since) && since.Length > 0)
+        {
+            var threshold = double.Parse(since, System.Globalization.CultureInfo.InvariantCulture);
+            entries = entries.Where(e => DateTimeOffset.Parse(Regex.Replace(e.Time, @"\.\d+Z$", "Z"), System.Globalization.CultureInfo.InvariantCulture).ToUnixTimeSeconds() >= threshold).ToList();
+        }
+        if (query.TryGetValue("tail", out var tail) && tail.Length > 0 && tail != "all")
+        {
+            var n = (int)double.Parse(tail, System.Globalization.CultureInfo.InvariantCulture);
+            // slice(-n): the last n (all when n is 0)
+            if (n > 0) entries = entries.Skip(Math.Max(0, entries.Count - n)).ToList();
+        }
+        var timestamps = Regex.IsMatch(query.GetValueOrDefault("timestamps", ""), "^(1|true)$");
+        var follow = Regex.IsMatch(query.GetValueOrDefault("follow", ""), "^(1|true)$");
+        res.StartStream(200, tty ? "application/vnd.docker.raw-stream" : "application/vnd.docker.multiplexed-stream");
+        res.Write(LogChunk(entries, timestamps, tty));
+        if (!follow)
+        {
+            res.End();
+            return;
+        }
+        lock (_lock) _followers.Add((name, res));
+        res.Closed.ContinueWith(_ => { lock (_lock) _followers.RemoveAll(f => f.Response == res); });
+        await WaitClosedAsync(res).ConfigureAwait(false);
+    }
+
+    private void Action(string reference, string action, Res res)
+    {
+        var c = FindContainer(reference);
+        if (c == null) { Fail(res, 404, $"No such container: {reference}"); return; }
+        var state = S(c, "State");
+        var id = S(c, "Id");
+        switch (action)
+        {
+            case "start":
+                lock (_lock) _stoppedContainers.Remove(id);
+                if (state == "running") Send(res, 304);
+                else if (state == "paused") Fail(res, 409, $"Container {id} is paused");
+                else Send(res, 204);
+                break;
+            case "stop":
+                lock (_lock) _stoppedContainers.Add(id);
+                Send(res, state == "exited" ? 304 : 204);
+                break;
+            case "restart":
+                Send(res, 204);
+                break;
+            case "kill":
+                if (state is "running" or "paused") Send(res, 204);
+                else Fail(res, 409, $"Cannot kill container: {NameOf(c)}: Container {id} is not running");
+                break;
+            case "pause":
+                if (state == "paused") Fail(res, 409, $"Container {id} is already paused");
+                else if (state == "running") Send(res, 204);
+                else Fail(res, 409, $"Container {id} is not running");
+                break;
+            case "unpause":
+                if (state == "paused") Send(res, 204);
+                else Fail(res, 409, $"Container {id} is not paused");
+                break;
+        }
+    }
+
+    private async Task PullAsync(Dictionary<string, string> query, Res res)
+    {
+        var repo = Regex.Replace(query.GetValueOrDefault("fromImage", ""), "@.*$", "");
+        var file = $"pull-{repo.Replace('/', '_')}.json";
+        if (!Exists(file)) { Fail(res, 404, $"pull access denied for {repo}, repository does not exist or may require 'docker login'"); return; }
+        res.StartStream(200, "application/json");
+        var lines = Json(file).AsArray().Select(l => l!.ToJsonString(JsonOut)).ToList();
+        res.Write(Encoding.UTF8.GetBytes(string.Join("\r\n", lines.Take(4)) + "\r\n"));
+        try
+        {
+            await _pullGate.Task.WaitAsync(_closed.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        res.End(Encoding.UTF8.GetBytes(string.Join("\r\n", lines.Skip(4)) + "\r\n"));
+    }
+
+    private static JsonNode ExecFixture(ExecRecord e)
+    {
+        var fixtures = Json("exec.json");
+        return fixtures["commands"]?[string.Join(' ', e.Cmd)] ?? fixtures["default"]!;
+    }
+
+    private async Task HandleUpgradeAsync(Conn conn, string method, string target)
+    {
+        var (path, _) = Split(target);
+        var m = Regex.Match(path, @"^/exec/([^/]+)/start$");
+        ExecRecord? exec = null;
+        if (m.Success) lock (_lock) _execs.TryGetValue(m.Groups[1].Value, out exec);
+        lock (_lock) _requests.Add(new RecordedRequest(method, path, new Dictionary<string, string>(), null));
+        var stream = conn.Stream;
+        if (!m.Success || exec == null)
+        {
+            await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 0\r\n\r\n")).ConfigureAwait(false);
+            return;
+        }
+        if (_options.Hang?.IsMatch(path) == true)
+        {
+            await Task.Delay(Timeout.Infinite, _closed.Token).ConfigureAwait(false);
+            return;
+        }
+        await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")).ConfigureAwait(false);
+        var fixture = ExecFixture(exec);
+        if (!exec.Tty)
+        {
+            if (fixture["hang"]?.GetValue<bool>() == true)
+            {
+                await Task.Delay(Timeout.Infinite, _closed.Token).ConfigureAwait(false);
+                return;
+            }
+            if (fixture["bigOutput"]?.GetValue<bool>() == true)
+            {
+                var chunk = string.Concat(Enumerable.Repeat("y\n", 512 * 1024));
+                await stream.WriteAsync(Frame("stdout", chunk)).ConfigureAwait(false);
+                await stream.WriteAsync(Frame("stdout", chunk)).ConfigureAwait(false);
+                await stream.WriteAsync(Frame("stderr", "z\n")).ConfigureAwait(false);
+            }
+            foreach (var f in fixture["frames"]?.AsArray() ?? [])
+                await stream.WriteAsync(Frame(S(f, "stream"), S(f, "text"))).ConfigureAwait(false);
+            return;
+        }
+        // interactive: a greeting, then every input echoed back, until the exit input (what the HTTP parser read
+        // after the start request's body is input too)
+        var script = Json("exec.json")["interactive"]!;
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(S(script, "greeting"))).ConfigureAwait(false);
+        var buffer = new byte[16 * 1024];
+        while (true)
+        {
+            var read = await conn.ReadAsync(buffer, _closed.Token).ConfigureAwait(false);
+            if (read == 0) return;
+            var text = Encoding.UTF8.GetString(buffer, 0, read);
+            lock (_lock) _stdin.Add(text);
+            if (text == S(script, "exitOn"))
+            {
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(S(script, "exitMessage"))).ConfigureAwait(false);
+                return;
+            }
+            await stream.WriteAsync(Encoding.UTF8.GetBytes($"{S(script, "echoPrefix")}{text}")).ConfigureAwait(false);
+        }
+    }
+}
