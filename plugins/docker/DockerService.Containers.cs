@@ -118,24 +118,88 @@ public sealed partial class DockerService
         if (wanted.Count > 0)
         {
             var known = new HashSet<string>();
+            var hostIds = new HashSet<string>();
             foreach (var n in Arr(await h.Client.JsonAsync("GET", "/networks").ConfigureAwait(false)))
             {
                 known.Add(Raw.Str(n["Name"]));
                 known.Add(Raw.Str(n["Id"]));
+                // the host network by its id is the host network
+                if (Raw.Str(n["Driver"]) == "host" || Raw.Str(n["Name"]) == "host")
+                {
+                    hostIds.Add(Raw.Str(n["Name"]));
+                    hostIds.Add(Raw.Str(n["Id"]));
+                }
             }
             var missing = wanted.FirstOrDefault(n => !known.Contains(n) && n is not ("bridge" or "host" or "none"));
             if (missing != null) throw new DockerEngineException(404, $"no such network: {missing}");
+            bool Had(string n) => (current?.Networks ?? []).Any(x => x.Name == n) || current?.NetworkMode == n;
+            var added = wanted.FirstOrDefault(n => hostIds.Contains(n) && !Had(n));
+            if (added != null && !settings.AllowPrivileged)
+                await refuse(() => throw new DockerEngineException(400, "networkMode needs the allowPrivileged setting")).ConfigureAwait(false);
         }
     }
 
-    /// <summary><c>container:&lt;x&gt;</c>: resolved like a container reference (404 hidden or unknown, 409 protected); a privileged target or one on a host namespace needs <c>allowPrivileged</c>.</summary>
+    /// <summary><c>container:&lt;x&gt;</c>: resolved like a container reference (404 hidden or unknown, 409 protected); a target that (directly or down its <c>container:</c> chain) is privileged or on a host namespace needs <c>allowPrivileged</c>.</summary>
     private async Task CheckContainerModeAsync(DockerHostContext h, string field, string reference, string prefix = "")
     {
         var target = Map(ResolveIn(await RawContainersAsync(h).ConfigureAwait(false), reference));
         AssertNotProtected(target);
         if (Settings.AllowPrivileged) return;
-        if (DockerContainers.UsesHostPower(await InspectAsync(h, target.Id, default).ConfigureAwait(false)))
+        if (await ChainHasPowerAsync(h, field, target.Id).ConfigureAwait(false))
             throw new DockerEngineException(400, $"{prefix}{field} needs the allowPrivileged setting");
+    }
+
+    /// <summary>
+    /// Follows <c>container:&lt;y&gt;</c> modes of the same kind from a container (at most 5 steps) and tells whether any container on the way
+    /// is privileged or uses a host namespace: the last target's powers count as the container's own. A longer chain counts as powerful.
+    /// </summary>
+    private async Task<bool> ChainHasPowerAsync(DockerHostContext h, string field, string firstId)
+    {
+        var key = field switch
+        {
+            "pidMode" or "pid" => "PidMode",
+            "ipcMode" or "ipc" => "IpcMode",
+            _ => "NetworkMode",
+        };
+        string? id = firstId;
+        for (var step = 0; step < 5 && id != null; step++)
+        {
+            var inspect = await InspectAsync(h, id, default).ConfigureAwait(false);
+            if (DockerContainers.UsesHostPower(inspect)) return true;
+            var next = DockerContainers.ContainerModeRef(inspect["HostConfig"]?[key] is JsonValue kv && kv.TryGetValue<string>(out var modeText) ? modeText : null);
+            if (next == null) return false;
+            try
+            {
+                id = Raw.Str(ResolveIn(await AllRawContainersAsync(h).ConfigureAwait(false), next)["Id"]);
+            }
+            catch (DockerEngineException)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Whether a container's current spec has powers <c>allowPrivileged</c> gates, directly or through a <c>container:</c> target.</summary>
+    private async Task<bool> CurrentHasGatedPowersAsync(DockerHostContext h, ContainerSpec current)
+    {
+        if (DockerContainers.PrivilegedFields(current).Count > 0) return true;
+        foreach (var (field, mode) in new[] { ("networkMode", current.NetworkMode), ("pidMode", current.PidMode), ("ipcMode", current.IpcMode) })
+        {
+            var reference = DockerContainers.ContainerModeRef(mode);
+            if (reference == null) continue;
+            string id;
+            try
+            {
+                id = Raw.Str(ResolveIn(await AllRawContainersAsync(h).ConfigureAwait(false), reference)["Id"]);
+            }
+            catch (DockerEngineException)
+            {
+                continue;
+            }
+            if (await ChainHasPowerAsync(h, field, id).ConfigureAwait(false)) return true;
+        }
+        return false;
     }
 
     private async Task CheckContainerModesAsync(DockerHostContext h, ContainerSpec spec, ContainerSpec? current, Func<Action, Task> refuse)
@@ -283,6 +347,7 @@ public sealed partial class DockerService
         {
             AssertNotProtected(container);
             if (container.Stack != null) throw new DockerEngineException(409, NotEditableReason(container)!);
+            AssertNotLocked(h.Name, container);
         }).ConfigureAwait(false);
         var inspect = await InspectAsync(h, container.Id, ct).ConfigureAwait(false);
         var current = await SpecOfAsync(h, inspect, ct).ConfigureAwait(false);
@@ -295,13 +360,13 @@ public sealed partial class DockerService
         var inPlace = changed.All(DockerContainers.InPlaceFields.Contains) && !DockerContainers.RemovesLimit(spec, current) && !(changed.Count == 0 && pull == "always");
         if (!inPlace && inspect["HostConfig"]?["AutoRemove"] is JsonValue autoRemove && autoRemove.TryGetValue<bool>(out var removesItself) && removesItself)
             await Refuse(() => throw new DockerEngineException(409, $"container {container.Name} removes itself when stopped (autoRemove); it cannot be recreated")).ConfigureAwait(false);
-        // a container with powers over the host keeps them: running another program with them needs the setting too
-        if (!Settings.AllowPrivileged && DockerContainers.PrivilegedFields(current).Count > 0)
-        {
-            var field = new[] { "image", "command", "entrypoint", "user" }.FirstOrDefault(changed.Contains);
-            if (field != null) await Refuse(() => throw new DockerEngineException(400, $"{field} needs the allowPrivileged setting")).ConfigureAwait(false);
-        }
         if (inPlaceOnly && !inPlace) throw new DockerEngineException(400, "the change cannot be applied in place (the engine cannot remove a limit; edit the container to recreate it)");
+        // a container with powers over the host (its own, or through a `container:` target) keeps them: any edit that recreates it needs the setting; in-place updates do not
+        if (!inPlace && !Settings.AllowPrivileged && await CurrentHasGatedPowersAsync(h, current).ConfigureAwait(false))
+        {
+            var field = changed.FirstOrDefault(k => !DockerContainers.InPlaceFields.Contains(k)) ?? "image";
+            await Refuse(() => throw new DockerEngineException(400, $"{field} needs the allowPrivileged setting")).ConfigureAwait(false);
+        }
         var finalName = spec.Name!;
         var target = new Target("container", container.Name);
         var names = new[] { $"{h.Name}/{container.Name}", $"{h.Name}/{finalName}" }.Distinct().ToList();

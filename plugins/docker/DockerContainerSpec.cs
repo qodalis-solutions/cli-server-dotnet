@@ -731,7 +731,7 @@ public static partial class DockerContainers
         return "/" + string.Join('/', parts);
     }
 
-    private static bool IsUnder(string path, string root) => root == "/" || path == root || path.StartsWith(root + "/", StringComparison.Ordinal);
+    public static bool IsUnder(string path, string root) => root == "/" || path == root || path.StartsWith(root + "/", StringComparison.Ordinal);
 
     /// <summary>Whether a bind source is one of the allowed folders or lies under one (compared as text after normalizing).</summary>
     public static bool BindAllowed(string source, IEnumerable<string> allowed)
@@ -743,6 +743,23 @@ public static partial class DockerContainers
             var r = NormalizeHostPath(root.Trim());
             return r != null && IsUnder(path, r);
         });
+    }
+
+    /// <summary>
+    /// Compose bind sources and files, on the server's disk: the stack's own folder (when <paramref name="ownFolder"/> is given) and
+    /// <c>bindMounts</c> are the allowed roots. An existing source is resolved with its real path (links followed) and must still lie
+    /// under one; a source that does not exist is allowed only under <c>bindMounts</c> (as text), never under the stack folder.
+    /// </summary>
+    public static bool ComposeSourceAllowed(string source, IEnumerable<string> bindMounts, string? ownFolder = null)
+    {
+        var text = NormalizeHostPath(source);
+        if (text == null) return false;
+        var roots = bindMounts.Select(r => NormalizeHostPath(r.Trim())).OfType<string>().ToList();
+        var real = DockerCompose.RealPath(source);
+        if (real == null) return roots.Any(r => IsUnder(text, r));
+        var realRoots = roots.SelectMany(r => new[] { r, DockerCompose.RealPath(r) }).OfType<string>().ToList();
+        if (ownFolder != null && IsUnder(text, ownFolder) && IsUnder(real, ownFolder)) return true;
+        return realRoots.Any(r => IsUnder(real, r));
     }
 
     private static string BindKey(MountSpec m) => $"{NormalizeHostPath(m.Source ?? "") ?? m.Source}\u0000{m.Destination}";
@@ -772,7 +789,7 @@ public static partial class DockerContainers
         if (spec.CapAdd?.Count > 0) fields.Add("capAdd");
         if (spec.Devices?.Count > 0) fields.Add("devices");
         if (spec.SecurityOpt?.Count > 0) fields.Add("securityOpt");
-        if (spec.NetworkMode == "host") fields.Add("networkMode");
+        if (HostNetworkNamed(spec)) fields.Add("networkMode");
         if (spec.PidMode == "host") fields.Add("pidMode");
         if (spec.IpcMode == "host") fields.Add("ipcMode");
         if (spec.UsernsMode == "host") fields.Add("usernsMode");
@@ -780,12 +797,22 @@ public static partial class DockerContainers
         return fields;
     }
 
+    /// <summary>Whether the spec puts the container on the host network: <c>networkMode</c> host, or a network named <c>host</c> (the engine makes that the mode).</summary>
+    public static bool HostNetworkNamed(ContainerSpec? spec) => spec?.NetworkMode == "host" || (spec?.Networks ?? []).Any(n => n.Name == "host");
+
     /// <summary>Whether a container (its inspect answer) is privileged or uses a host network, pid, ipc, userns or cgroupns mode.</summary>
     public static bool UsesHostPower(JsonNode? inspect)
     {
         var h = inspect?["HostConfig"];
         return (h?["Privileged"] is JsonValue p && p.TryGetValue<bool>(out var priv) && priv)
             || new[] { "NetworkMode", "PidMode", "IpcMode", "UsernsMode", "CgroupnsMode" }.Any(k => h?[k] is JsonValue v && v.TryGetValue<string>(out var s) && s == "host");
+    }
+
+    /// <summary>Whether a container (its inspect answer) has any power <c>allowPrivileged</c> gates: privileged, added capabilities, devices, security options or a host namespace.</summary>
+    public static bool HasGatedPowers(JsonNode? inspect)
+    {
+        var h = inspect?["HostConfig"];
+        return UsesHostPower(inspect) || h?["CapAdd"] is JsonArray { Count: > 0 } || h?["Devices"] is JsonArray { Count: > 0 } || h?["SecurityOpt"] is JsonArray { Count: > 0 };
     }
 
     /// <summary><c>container:&lt;x&gt;</c> to <c>&lt;x&gt;</c>; null for any other mode.</summary>
@@ -808,7 +835,7 @@ public static partial class DockerContainers
         var currentDevices = (current?.Devices ?? []).Select(DevKey).ToList();
         if (spec.Devices?.Any(d => !currentDevices.Contains(DevKey(d))) == true) throw Refuse("devices");
         if (spec.SecurityOpt?.Any(o => !(current?.SecurityOpt ?? []).Contains(o)) == true) throw Refuse("securityOpt");
-        if (spec.NetworkMode == "host" && current?.NetworkMode != "host") throw Refuse("networkMode");
+        if (HostNetworkNamed(spec) && !HostNetworkNamed(current)) throw Refuse("networkMode");
         if (spec.PidMode == "host" && current?.PidMode != "host") throw Refuse("pidMode");
         if (spec.IpcMode == "host" && current?.IpcMode != "host") throw Refuse("ipcMode");
         if (spec.UsernsMode == "host" && current?.UsernsMode != "host") throw Refuse("usernsMode");
