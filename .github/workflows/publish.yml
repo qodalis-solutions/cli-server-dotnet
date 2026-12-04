@@ -29,7 +29,7 @@ jobs:
           npm install --no-save --no-package-lock --ignore-scripts --prefix . \
             @qodalis/console-module-databases@1.0.0-beta.35 @qodalis/console-module-jobs@1.0.0-beta.35 @qodalis/console-module-audit@1.0.0-beta.35 \
             @qodalis/console-module-filesystem@1.0.0-beta.35 @qodalis/console-module-data-explorer@1.0.0-beta.35 @qodalis/console-module-tokens@1.0.0-beta.35 \
-            @qodalis/console-module-users@1.0.0-beta.34 @qodalis/console-module-weather@1.0.0-beta.34
+            @qodalis/console-module-users@1.0.0-beta.35 @qodalis/console-module-weather@1.0.0-beta.35
           for m in databases jobs audit filesystem data-explorer tokens users weather; do
             test -f node_modules/@qodalis/console-module-$m/dist/extension.js
           done
