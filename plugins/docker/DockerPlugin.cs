@@ -68,7 +68,7 @@ internal sealed class DockerStartup(DockerService docker, Qodalis.Cli.Services.I
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        sockets?.SetPersonalizer(DockerService.OperationEvent, (e, principal) => principal == null || principal.Can(DockerPermissions.Admin) ? e : docker.OperationEventForReaders(e));
+        sockets?.SetPersonalizer(DockerService.OperationEvent, docker.PersonalizeOperationEvent);
         return Task.CompletedTask;
     }
 

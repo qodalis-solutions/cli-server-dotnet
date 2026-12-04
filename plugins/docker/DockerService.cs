@@ -288,7 +288,13 @@ public sealed partial class DockerService : IDisposable
     /// <summary>Whether an event concerns a hidden container: a container event by its name and labels, any other by <c>attributes.container</c>.</summary>
     private bool IsHiddenEvent(DockerEvent e, HashSet<string> hidden)
     {
-        if (e.Type == "container") return IsHidden(e.Name, e.Attributes) || hidden.Contains(e.Id);
+        if (e.Type == "container")
+        {
+            if (!IsHidden(e.Name, e.Attributes)) return hidden.Contains(e.Id);
+            // a hidden container created while following: later events of other types name it by id only
+            if (!string.IsNullOrEmpty(e.Id)) hidden.Add(e.Id);
+            return true;
+        }
         return e.Attributes.TryGetValue("container", out var container) && hidden.Contains(container);
     }
 
@@ -929,15 +935,24 @@ public sealed partial class DockerService : IDisposable
     }
 
     /// <summary>Compose output can quote values (<c>.env</c>, interpolation): only <c>docker:admin</c> sees the log and message of a <c>stack-up</c>.</summary>
-    private static DockerOperation ShownTo(DockerOperation op, DockerCaller? caller)
+    private DockerOperation ShownTo(DockerOperation op, DockerCaller? caller)
     {
-        if (op.Kind != "stack-up" || caller?.Admin == true) return op;
+        // a caller who is not signed in is an admin only when the plugin is allowed to serve unprotected
+        var admin = caller is { Admin: true } && (caller.SignedIn || Settings.AllowUnprotected);
+        if (op.Kind != "stack-up" || admin) return op;
         op.Message = null;
         op.Log = [];
         return op;
     }
 
     /// <summary>The operation event as sockets without <c>docker:admin</c> may see it (the plugin's event personalizer uses it).</summary>
+    public CliEvent PersonalizeOperationEvent(CliEvent e, CliPrincipal? principal)
+    {
+        // no principal (a server that is not protected): the full log only when allowUnprotected is on
+        var admin = principal == null ? Settings.AllowUnprotected : principal.Can(DockerPermissions.Admin);
+        return admin ? e : OperationEventForReaders(e);
+    }
+
     public CliEvent OperationEventForReaders(CliEvent e)
     {
         if (!e.Data.TryGetValue("kind", out var kind) || kind as string != "stack-up") return e;
