@@ -108,8 +108,16 @@ public sealed class DemoProcessorsOutputTests : IAsyncLifetime
     [Fact]
     public async Task Time_UtcOrLocal_InTheFormat()
     {
-        Assert.Matches(new Regex(@"^UTC: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$"), await Text("time --utc"));
-        Assert.Matches(new Regex(@"^Local: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$"), await Text("time"));
+        // Not through Text(): it runs the command twice and compares, which differs when the second changes in between
+        Assert.Matches(new Regex(@"^UTC: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$"), await TimeText("time --utc"));
+        Assert.Matches(new Regex(@"^Local: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$"), await TimeText("time"));
+
+        async Task<string> TimeText(string line)
+        {
+            var result = await Stream(line);
+            Assert.Equal(0, result.ExitCode);
+            return Assert.IsType<TextOutput>(Assert.Single(result.Blocks)).Value!;
+        }
     }
 
     [Fact]
