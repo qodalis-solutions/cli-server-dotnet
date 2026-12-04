@@ -16,6 +16,9 @@ public interface ICliOutput
     /// <summary>Whether the client can answer prompts on this request.</summary>
     bool Interactive { get; }
 
+    /// <summary>Whether the client can open interactive sessions on this request (<see cref="Session"/>).</summary>
+    bool Sessions { get; }
+
     // Text
 
     /// <summary>A text block with an optional style (<c>success</c>, <c>error</c>, <c>info</c>, <c>warning</c>, ...).</summary>
@@ -89,6 +92,14 @@ public interface ICliOutput
 
     /// <summary>Follow-up commands.</summary>
     void Actions(IEnumerable<CliAction> items);
+
+    /// <summary>
+    /// Asks the client to open an interactive session on one of this server's WebSockets (<paramref name="path"/>
+    /// starts with <c>/ws/</c>; <paramref name="parameters"/> are added to its query) once the blocks before it are
+    /// shown. Write it last and return 0. Throws <see cref="CliSessionUnavailableException"/> when
+    /// <see cref="Sessions"/> is false.
+    /// </summary>
+    void Session(string path, IReadOnlyDictionary<string, string>? parameters = null, string? title = null);
 
     // Live
 
@@ -180,6 +191,25 @@ public sealed class CliTableOptions
 public sealed record CliPromptOption(
     [property: System.Text.Json.Serialization.JsonPropertyName("label")] string Label,
     [property: System.Text.Json.Serialization.JsonPropertyName("value")] string Value);
+
+/// <summary>
+/// Thrown by <see cref="ICliOutput.Session"/> when the request cannot open an interactive session (an older client,
+/// <c>/execute</c> from a script, MCP, a job). Uncaught, the command ends with exit code 1 and this message as an
+/// error text.
+/// </summary>
+public sealed class CliSessionUnavailableException : Exception
+{
+    /// <summary>Creates the exception for the session's title.</summary>
+    public CliSessionUnavailableException(string? title = null)
+        : base("This command opens an interactive session" + (string.IsNullOrEmpty(title) ? string.Empty : $" ({title})")
+               + ". Run it in a web CLI terminal, version 2.12 or newer")
+    {
+        Title = title;
+    }
+
+    /// <summary>The session's title, if any.</summary>
+    public string? Title { get; }
+}
 
 /// <summary>
 /// Thrown by a prompt when the client cannot answer it and it has no default. Uncaught, the command ends with exit

@@ -134,6 +134,10 @@ public sealed class CliServerCapabilities
     [JsonPropertyName("prompts")]
     public bool Prompts { get; init; } = true;
 
+    /// <summary>Commands can ask the client to open an interactive session (output v2 <c>session</c> block) when the request says <c>sessions: true</c>.</summary>
+    [JsonPropertyName("sessions")]
+    public bool Sessions { get; init; } = true;
+
     /// <summary>
     /// Shell access mode when the shell is enabled: <c>users</c>, <c>token</c>, <c>custom</c>,
     /// <c>anonymous</c> or <c>locked</c> (see <see cref="CliShellAuthModes"/>).

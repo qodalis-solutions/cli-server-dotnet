@@ -139,6 +139,9 @@ public static class CliOutputDowngrade
             case LinkOutput link:
                 return [new TextOutput { Value = link.Text != null ? $"{link.Text}: {link.Url}" : link.Url }];
 
+            case SessionOutput session:
+                return [new TextOutput { Value = !string.IsNullOrEmpty(session.Title) ? $"Interactive session: {session.Title}" : "Interactive session" }];
+
             case ActionsOutput actions:
                 return [new ListOutput { Items = [.. actions.Items.Select(a => $"{a.Label}: {a.Command}")] }];
 

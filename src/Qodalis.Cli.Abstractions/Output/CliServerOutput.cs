@@ -27,6 +27,7 @@ namespace Qodalis.Cli.Models;
 [JsonDerivedType(typeof(CalloutOutput), "callout")]
 [JsonDerivedType(typeof(LinkOutput), "link")]
 [JsonDerivedType(typeof(ActionsOutput), "actions")]
+[JsonDerivedType(typeof(SessionOutput), "session")]
 public abstract class CliServerOutput
 {
     /// <summary>
@@ -392,6 +393,26 @@ public class ActionsOutput : CliServerOutput
 {
     /// <summary>The actions.</summary>
     public required List<CliAction> Items { get; set; }
+}
+
+/// <summary>
+/// Asks the client to open an interactive session on one of this server's WebSockets (a socket that speaks the shell
+/// protocol: <c>stdin</c>, <c>resize</c>, <c>ready</c>, <c>stdout</c>, <c>exit</c>, <c>error</c>), output v2. A command
+/// writes at most one, as its last block.
+/// </summary>
+public class SessionOutput : CliServerOutput
+{
+    /// <summary>The socket's path; starts with <c>/ws/</c>.</summary>
+    public required string Path { get; set; }
+
+    /// <summary>String values added to the socket's query.</summary>
+    [JsonPropertyName("params")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? Parameters { get; set; }
+
+    /// <summary>Shown by the client when the session starts and ends.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Title { get; set; }
 }
 
 /// <summary>An action of an <see cref="ActionsOutput"/>.</summary>

@@ -111,7 +111,7 @@ public class CliCommandExecutorService : ICliCommandExecutorService
         }
 
         // Every block goes through one output: the table row limit, and for a v1 client the downgrade and id rules
-        var output = new Abstractions.Output.CliCollectingOutput(command.OutputVersion ?? 1, command, _maxTableRows);
+        var output = new Abstractions.Output.CliCollectingOutput(command.OutputVersion ?? 1, command, _maxTableRows, command.Sessions == true);
         var exitCode = 0;
 
         try
@@ -134,7 +134,7 @@ public class CliCommandExecutorService : ICliCommandExecutorService
                 _logger.LogInformation("Command completed: {Command}", fullCommand);
             }
         }
-        catch (CliPromptUnavailableException ex)
+        catch (Exception ex) when (ex is CliPromptUnavailableException or CliSessionUnavailableException)
         {
             _logger.LogInformation("Command needs an answer: {Command}", fullCommand);
             output.Error(ex.Message);

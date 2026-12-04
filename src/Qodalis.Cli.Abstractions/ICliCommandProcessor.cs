@@ -161,4 +161,12 @@ public class CliProcessCommand
     [System.Text.Json.Serialization.JsonPropertyName("interactive")]
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? Interactive { get; set; }
+
+    /// <summary>
+    /// Whether the client can open interactive sessions (output v2 <c>session</c> blocks; web CLI 2.12 and newer);
+    /// missing means false.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonPropertyName("sessions")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Sessions { get; set; }
 }

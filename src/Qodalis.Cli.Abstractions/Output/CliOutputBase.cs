@@ -55,9 +55,11 @@ public abstract class CliOutputBase : ICliOutput
     /// <param name="command">The command line (for prompt flags such as <c>--yes</c>).</param>
     /// <param name="maxTableRows">Rows an unpaged table is cut to (0: no limit).</param>
     /// <param name="cancellationToken">The request's token; cancels a waiting prompt.</param>
+    /// <param name="sessions">Whether the client can open interactive sessions.</param>
     protected CliOutputBase(int version, bool interactive, CliProcessCommand? command, int maxTableRows,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool sessions = false)
     {
+        Sessions = sessions;
         Version = version >= 2 ? 2 : 1;
         Interactive = interactive;
         _command = command;
@@ -70,6 +72,9 @@ public abstract class CliOutputBase : ICliOutput
 
     /// <inheritdoc />
     public bool Interactive { get; }
+
+    /// <inheritdoc />
+    public bool Sessions { get; }
 
     /// <summary>The request's token.</summary>
     protected CancellationToken CancellationToken { get; }
@@ -233,6 +238,18 @@ public abstract class CliOutputBase : ICliOutput
 
     /// <inheritdoc />
     public void Link(string url, string? text = null) => Emit(new LinkOutput { Url = url, Text = text });
+
+    /// <inheritdoc />
+    public void Session(string path, IReadOnlyDictionary<string, string>? parameters = null, string? title = null)
+    {
+        if (!Sessions) throw new CliSessionUnavailableException(title);
+        Emit(new SessionOutput
+        {
+            Path = path,
+            Parameters = parameters == null ? null : new Dictionary<string, string>(parameters),
+            Title = title,
+        });
+    }
 
     /// <inheritdoc />
     public void Actions(IEnumerable<CliAction> items) => Emit(new ActionsOutput { Items = [.. items] });
@@ -422,8 +439,9 @@ public sealed class CliCollectingOutput : CliOutputBase
     /// <param name="version">The output version the client renders (1 or 2).</param>
     /// <param name="command">The command line (prompt flags such as <c>--yes</c>).</param>
     /// <param name="maxTableRows">Rows an unpaged table is cut to (0: no limit).</param>
-    public CliCollectingOutput(int version = 2, CliProcessCommand? command = null, int maxTableRows = 0)
-        : base(version, false, command, maxTableRows, default)
+    /// <param name="sessions">Whether the client can open interactive sessions.</param>
+    public CliCollectingOutput(int version = 2, CliProcessCommand? command = null, int maxTableRows = 0, bool sessions = false)
+        : base(version, false, command, maxTableRows, default, sessions)
     {
     }
 
