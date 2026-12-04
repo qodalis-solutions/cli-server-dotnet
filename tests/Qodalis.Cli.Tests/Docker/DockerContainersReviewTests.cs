@@ -146,7 +146,7 @@ public sealed class DockerContainersReviewTests
     [Fact]
     public async Task Rule4_AContainerThatAlreadyHasPrivilegedFields_ChangingImageCommandEntrypointOrUserNeedsTheSetting_OtherChangesDoNot()
     {
-        await using var c = await ContainersCtx.Start();
+        await using var c = await ContainersCtx.Start(With(s => s with { AllowPrivileged = false }));
         var spec = await c.SpecOf("toolbox");
         var tries = new (string Field, Action<JsonObject> Change)[]
         {
@@ -159,11 +159,10 @@ public sealed class DockerContainersReviewTests
             Assert.Equal((field, 400, $"{field} needs the allowPrivileged setting"), (field, res.Status, res.Error));
         }
         Assert.Equal(4, (await c.Audit()).Count(a => CJ.Prop(a, "error")?.Contains("needs the allowPrivileged") == true));
-        var kept = await c.Edit("toolbox", s =>
-        {
-            s["workdir"] = "/srv";
-            s["env"]!.AsArray().Add("X=1");
-        });
+        // every edit that recreates it needs the setting (rule 9); an in-place one does not
+        var other = await c.Put("/admin/containers/toolbox", ContainersCtx.Body(Changed(spec, s => s["env"]!.AsArray().Add("X=1"))));
+        Assert.Equal((400, "env needs the allowPrivileged setting"), (other.Status, other.Error));
+        var kept = await c.Edit("toolbox", s => s["memoryBytes"] = 67108864);
         Assert.Equal("done", kept["state"]!.ToString());
         c.Settings(s => s with { AllowPrivileged = true });
         var allowed = await c.Edit("toolbox", s =>
@@ -172,6 +171,83 @@ public sealed class DockerContainersReviewTests
             s["command"] = JsonNode.Parse("""["sh"]""");
         });
         Assert.Equal("done", allowed["state"]!.ToString());
+    }
+
+    [Fact]
+    public async Task Rule9_AContainerThatHasPowersOnlyThroughAContainerTarget_AlsoAChainOfThem_CountsTheSame()
+    {
+        await using var c = await ContainersCtx.Start(With(s => s with { AllowPrivileged = true }));
+        await c.Create(Spec("""{"name":"hostbox","image":"nginx:1.27","pidMode":"host"}"""));
+        await c.Create(Spec("""{"name":"hop1","image":"nginx:1.27","pidMode":"container:hostbox"}"""));
+        await c.Create(Spec("""{"name":"hop2","image":"nginx:1.27","pidMode":"container:hop1"}"""));
+        c.Settings(s => s with { AllowPrivileged = false });
+        foreach (var name in new[] { "hop1", "hop2" })
+        {
+            var spec = await c.SpecOf(name);
+            var res = await c.Put($"/admin/containers/{name}", ContainersCtx.Body(Changed(spec, s => s["workdir"] = "/srv")));
+            Assert.Equal((name, 400, "workdir needs the allowPrivileged setting"), (name, res.Status, res.Error));
+            var inPlace = await c.Put($"/admin/containers/{name}", ContainersCtx.Body(Changed(spec, s => s["memoryBytes"] = 67108864)));
+            Assert.Equal((name, 202), (name, inPlace.Status));
+            await c.Wait(inPlace["operation"]!["id"]!.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task Rule8_ContainerChainsAreFollowed_FiveStepsAtMost_TheLastTargetsPowersCount()
+    {
+        await using var c = await ContainersCtx.Start(With(s => s with { AllowPrivileged = true }));
+        await c.Create(Spec("""{"name":"c0","image":"nginx:1.27","networkMode":"host"}"""));
+        for (var i = 1; i <= 6; i++) await c.Create(new JsonObject { ["name"] = $"c{i}", ["image"] = "nginx:1.27", ["networkMode"] = $"container:c{i - 1}" });
+        c.Settings(s => s with { AllowPrivileged = false });
+        Task<DockerRes> Make(string target) => c.Post("/admin/containers", new JsonObject { ["spec"] = new JsonObject { ["image"] = "nginx:1.27", ["networkMode"] = $"container:{target}" } });
+        foreach (var target in new[] { "c0", "c1", "c3", "c4" })
+            Assert.Equal((target, "networkMode needs the allowPrivileged setting"), (target, (await Make(target)).Error));
+        // a chain longer than 5 steps counts as powerful as well
+        Assert.Equal("networkMode needs the allowPrivileged setting", (await Make("c6")).Error);
+        c.Settings(s => s with { AllowPrivileged = true });
+        Assert.Equal(202, (await Make("c3")).Status);
+    }
+
+    [Fact]
+    public async Task Rule3_ANetworkNamedHost_OrTheHostNetworksId_IsTheHostNetwork()
+    {
+        await using var c = await ContainersCtx.Start(With(s => s with { AllowPrivileged = false }));
+        const string Needs = "networkMode needs the allowPrivileged setting";
+        var res = await c.Post("/admin/containers", Spec("""{"spec":{"image":"nginx:1.27","networks":[{"name":"host"}]}}"""));
+        Assert.Equal((400, Needs), (res.Status, res.Error));
+        res = await c.Post("/admin/containers", Spec("""{"spec":{"image":"nginx:1.27","networkMode":"host"}}"""));
+        Assert.Equal(400, res.Status);
+        var spec = await c.SpecOf("toolbox");
+        res = await c.Put("/admin/containers/toolbox", ContainersCtx.Body(Changed(spec, s =>
+        {
+            s.Remove("networkMode");
+            s["networks"] = JsonNode.Parse("""[{"name":"host"}]""");
+        })));
+        Assert.Equal((400, Needs), (res.Status, res.Error));
+        res = await c.Post("/admin/containers", Spec("""{"spec":{"image":"nginx:1.27","networks":[{"name":"084047555d8af3660ca7a5c51374ba3d467cbeeb4c9745a8aa6a413ddeb20424"}]}}"""));
+        Assert.Equal((400, Needs), (res.Status, res.Error));
+        c.Settings(s => s with { AllowPrivileged = true });
+        Assert.Equal(202, (await c.Post("/admin/containers", Spec("""{"spec":{"image":"nginx:1.27","networks":[{"name":"host"}]}}"""))).Status);
+    }
+
+    [Fact]
+    public async Task Rule7_AnEditOfTheOldNewNextOrOldContainerWhileARecreateRuns_Is409_ContainerNameIsBeingUpdated()
+    {
+        await using var c = await ContainersCtx.Start(Engine(new FakeEngine.Options { Hang = StopOfAnId }));
+        var spec = await c.SpecOf("toolbox");
+        var first = await c.Put("/admin/containers/toolbox", ContainersCtx.Body(Changed(spec, s => s["workdir"] = "/srv")));
+        Assert.Equal(202, first.Status);
+        await DockerHarness.UntilAsync(() => c.Engine.Calls("POST", "/containers/").Any(r => r.Path.EndsWith("/stop", StringComparison.Ordinal)));
+        foreach (var reference in new[] { "toolbox", Old })
+        {
+            var res = await c.Put($"/admin/containers/{reference}", ContainersCtx.Body(Changed(spec, s => s["workdir"] = "/other")));
+            Assert.Equal((reference, 409, "container toolbox is being updated"), (reference, res.Status, res.Error));
+        }
+        var next = await c.Put("/admin/containers/toolbox-next-000001", Spec("""{"spec":{"image":"nginx:1.27"}}"""));
+        Assert.Equal((409, "container toolbox-next-000001 is being updated"), (next.Status, next.Error));
+        var last = (await c.Audit()).Last();
+        Assert.Equal("docker.container.update", last.Event);
+        Assert.Equal("container toolbox-next-000001 is being updated", CJ.Prop(last, "error"));
     }
 
     [Fact]

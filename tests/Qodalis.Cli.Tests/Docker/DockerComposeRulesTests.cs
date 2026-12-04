@@ -23,12 +23,15 @@ public sealed class DockerComposeRulesTests : ComposeTestBase
         return DockerCommandTranscriptTests.ComposeWith(config.ToJsonString(Relaxed));
     }
 
+    /// <summary>As Node's <c>start()</c>: <c>allowPrivileged</c> is on unless a test says otherwise.</summary>
+    private new Task<(DockerHarness H, DockerApi Api)> Start(DockerHarnessOptions? options = null) => base.Start(ContainersCtx.AllowPrivilegedByDefault(options));
+
     private static object Put(string content) => new { content };
 
     [Fact]
     public async Task PrivilegedFields_AreRefusedWithTheServiceAndTheField_TheWriteChangesNothing()
     {
-        var (h, api) = await Start();
+        var (h, api) = await Start(With(s => s with { AllowPrivileged = false }));
         var cases = new (string Field, string Def)[]
         {
             ("privileged", """{"privileged":true}"""), ("cap_add", """{"cap_add":["NET_ADMIN"]}"""), ("devices", """{"devices":["/dev/fuse:/dev/fuse:rwm"]}"""),
@@ -63,7 +66,7 @@ public sealed class DockerComposeRulesTests : ComposeTestBase
     [Fact]
     public async Task ARefusedWrite_LeavesAnExistingFileAsItWas_AndNoTempFile()
     {
-        var (h, api) = await Start();
+        var (h, api) = await Start(With(s => s with { AllowPrivileged = false }));
         var file = Path.Combine(h.ComposeRoot, "analytics", "compose.yaml");
         var before = File.ReadAllText(file);
         var res = await api.Put("/admin/stacks/analytics/compose", Put(Cfg("""{"web":{"privileged":true}}""")));
@@ -76,20 +79,171 @@ public sealed class DockerComposeRulesTests : ComposeTestBase
     }
 
     [Fact]
-    public async Task BindSources_MustBeUnderBindMountsOrTheStacksOwnFolder()
+    public async Task BindSources_MustBeUnderBindMountsOrTheStacksOwnFolder_WhichMustExist_LinksAreResolved()
     {
         var (h, api) = await Start(With(s => s with { BindMounts = ["/data/shared"] }));
         string Bind(string source) => Cfg($$$$"""{"web":{"volumes":[{"type":"bind","source":{{{{JsonValue.Create(source)!.ToJsonString(Relaxed)}}}},"target":"/d"}]}}""");
         var own = Path.Combine(h.ComposeRoot, "newapp");
+        Directory.CreateDirectory(Path.Combine(own, "data"));
+        Directory.CreateDirectory(Path.Combine(h.ComposeRoot, "other"));
+        Directory.CreateSymbolicLink(Path.Combine(own, "escape"), Path.Combine(h.ComposeRoot, "other"));
         foreach (var ok in new[] { $"{own}/data", own, "/data/shared", "/data/shared/x/../y" })
             Assert.Equal((ok, 200), (ok, (await api.Put("/admin/stacks/newapp/compose", Put(Bind(ok)))).Status));
-        foreach (var no in new[] { "/etc", $"{h.ComposeRoot}/other/data", $"{own}/../other", "/data/sharedx", "/" })
+        // outside the folders, a path under the stack folder that does not exist, and a link that leaves the folder
+        foreach (var no in new[] { "/etc", $"{h.ComposeRoot}/other/data", $"{own}/../other", "/data/sharedx", "/", $"{own}/missing", $"{own}/escape", $"{own}/escape/x" })
         {
             var res = await api.Put("/admin/stacks/newapp/compose", Put(Bind(no)));
             Assert.Equal((no, 400, $"service web: bind mount {no} is outside the allowed folders"), (no, res.Status, res.Error));
         }
         // a relative source is resolved by compose against the folder: the fake answers it absolute
+        Directory.CreateDirectory(Path.Combine(own, "rel"));
         Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Bind("@CWD@/rel")))).Status);
+        // the folder of a stack that is not <root>/<name> is not a bind root (a file served by a label from elsewhere): another name
+        var plain = Path.Combine(h.ComposeRoot, "plain");
+        Directory.CreateDirectory(plain);
+        Assert.Equal(400, (await api.Put("/admin/stacks/other/compose", Put(Bind(plain)))).Status);
+    }
+
+    [Fact]
+    public async Task Rule1_SecretsAndConfigsWithAFileFollowTheBindRule_EnvironmentAndContentEntriesAreFine()
+    {
+        var (h, api) = await Start(With(s => s with { BindMounts = ["/data/shared"] }));
+        var own = Path.Combine(h.ComposeRoot, "newapp");
+        Directory.CreateDirectory(own);
+        File.WriteAllText(Path.Combine(own, "token.txt"), "x");
+        string Text(string secrets, string configs = "{}") => Cfg("""{"web":{}}""", $$$$"""{"secrets":{{{{secrets}}}},"configs":{{{{configs}}}}}""");
+        string Json(string value) => JsonValue.Create(value)!.ToJsonString(Relaxed);
+        var token = Json($"{own}/token.txt");
+        foreach (var secrets in new[] { $$$$"""{"t":{"file":{{{{token}}}}}}""", """{"t":{"environment":"TOKEN"}}""" })
+            Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Text(secrets)))).Status);
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Text("{}", """{"c":{"content":"hello"}}""")))).Status);
+        var res = await api.Put("/admin/stacks/newapp/compose", Put(Text("""{"t":{"file":"/etc/shadow"}}""")));
+        Assert.Equal((400, "secret t: file /etc/shadow is outside the allowed folders"), (res.Status, res.Error));
+        res = await api.Put("/admin/stacks/newapp/compose", Put(Text("{}", """{"c":{"file":"/etc/passwd"}}""")));
+        Assert.Equal((400, "config c: file /etc/passwd is outside the allowed folders"), (res.Status, res.Error));
+        var missing = Json($"{own}/missing");
+        Assert.Equal(400, (await api.Put("/admin/stacks/newapp/compose", Put(Text($$$$"""{"t":{"file":{{{{missing}}}}}}""")))).Status);
+    }
+
+    [Fact]
+    public async Task Rule2_ATopLevelVolumeWithDriverOptsOrADriverOtherThanLocal_NeedsAllowPrivileged()
+    {
+        var (h, api) = await Start(With(s => s with { AllowPrivileged = false }));
+        string Vol(string def) => Cfg("""{"web":{}}""", $$$$"""{"volumes":{"data":{{{{def}}}}}}""");
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Vol("""{"driver":"local"}""")))).Status);
+        foreach (var def in new[] { """{"driver_opts":{"type":"nfs","device":":/x"}}""", """{"driver":"local","driver_opts":{"o":"bind","device":"/etc","type":"none"}}""", """{"driver":"rexray"}""" })
+        {
+            var res = await api.Put("/admin/stacks/newapp/compose", Put(Vol(def)));
+            Assert.Equal((def, 400, "volume data: driver options need the allowPrivileged setting"), (def, res.Status, res.Error));
+        }
+        h.Settings = h.Settings with { AllowPrivileged = true };
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Vol("""{"driver_opts":{"o":"bind"}}""")))).Status);
+    }
+
+    [Fact]
+    public async Task Rule3_AComposeNetworkNamedHost_OrTheHostNetworksId_IsNetworkModeHost()
+    {
+        var (h, api) = await Start(With(s => s with { AllowPrivileged = false }));
+        var cases = new (string Services, string Networks)[]
+        {
+            ("""{"web":{"networks":{"host":null}}}""", """{"host":{"name":"host","external":true}}"""),
+            ("""{"web":{"networks":["front"]}}""", """{"front":{"name":"host","external":true}}"""),
+            ("""{"web":{"networks":["front"]}}""", """{"front":{"name":"084047555d8af3660ca7a5c51374ba3d467cbeeb4c9745a8aa6a413ddeb20424","external":true}}"""),
+        };
+        string Nets(string services, string networks) => Cfg(services, $$$$"""{"networks":{{{{networks}}}}}""");
+        foreach (var (services, networks) in cases)
+        {
+            var res = await api.Put("/admin/stacks/newapp/compose", Put(Nets(services, networks)));
+            Assert.Equal((networks, 400, "service web: network_mode needs the allowPrivileged setting"), (networks, res.Status, res.Error));
+        }
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Nets("""{"web":{"networks":["front"]}}""", """{"front":{"name":"shop_default","external":true}}""")))).Status);
+        h.Settings = h.Settings with { AllowPrivileged = true };
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Nets("""{"web":{"networks":["front"]}}""", """{"front":{"name":"host","external":true}}""")))).Status);
+    }
+
+    [Fact]
+    public async Task Rule4_MorePrivilegedComposeFields_DeviceCgroupRulesUtsHostRuntimeCgroupParentGpusReservedDevices()
+    {
+        var (h, api) = await Start(With(s => s with { AllowPrivileged = false }));
+        var cases = new (string Field, string Def)[]
+        {
+            ("device_cgroup_rules", """{"device_cgroup_rules":["c 1:3 mr"]}"""), ("uts", """{"uts":"host"}"""), ("runtime", """{"runtime":"nvidia"}"""), ("cgroup_parent", """{"cgroup_parent":"m-group"}"""),
+            ("gpus", """{"gpus":[{"driver":"nvidia","count":1}]}"""), ("deploy.resources.reservations.devices", """{"deploy":{"resources":{"reservations":{"devices":[{"capabilities":["gpu"]}]}}}}"""),
+        };
+        foreach (var (field, def) in cases)
+        {
+            var res = await api.Put("/admin/stacks/newapp/compose", Put(Cfg($$$$"""{"web":{{{{def}}}}}""")));
+            Assert.Equal((field, 400, $"service web: {field} needs the allowPrivileged setting"), (field, res.Status, res.Error));
+        }
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Cfg("""{"web":{"uts":"private","deploy":{"resources":{"limits":{"memory":"1g"}}}}}""")))).Status);
+        h.Settings = h.Settings with { AllowPrivileged = true };
+        foreach (var (_, def) in cases) Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Cfg($$$$"""{"web":{{{{def}}}}}""")))).Status);
+    }
+
+    [Fact]
+    public async Task Rule6_Build_TheContextAndAdditionalContextsUnderTheStackFolder_SshSecretsEntitlementsPrivilegedAndNetworkHostAreRefused()
+    {
+        var (h, api) = await Start();
+        var own = Path.Combine(h.ComposeRoot, "newapp");
+        Directory.CreateDirectory(Path.Combine(own, "app"));
+        string Json(string value) => JsonValue.Create(value)!.ToJsonString(Relaxed);
+        string Build(string def) => Cfg($$$$"""{"web":{"build":{{{{def}}}}}}""");
+        foreach (var ok in new[]
+        {
+            $$$$"""{"context":{{{{Json(own)}}}}}""", $$$$"""{"context":{{{{Json($"{own}/app")}}}}}""",
+            $$$$"""{"context":{{{{Json(own)}}}},"additional_contexts":{"base":{{{{Json($"{own}/app")}}}},"img":"docker-image://alpine","other":"service:db"}}""",
+            $$$$"""{"context":{{{{Json(own)}}}},"network":"default","privileged":false,"ssh":[]}""",
+        })
+        {
+            var res = await api.Put("/admin/stacks/newapp/compose", Put(Build(ok)));
+            Assert.Equal((ok, 200, ""), (ok, res.Status, res.Body?["error"]?.ToString() ?? ""));
+        }
+        foreach (var bad in new[] { "/etc", $"{own}/missing", "https://example.com/repo.git", h.ComposeRoot })
+        {
+            var res = await api.Put("/admin/stacks/newapp/compose", Put(Build($$$$"""{"context":{{{{Json(bad)}}}}}""")));
+            Assert.Equal((bad, 400, $"service web: build context {bad} is outside the stack folder"), (bad, res.Status, res.Error));
+        }
+        var extra = await api.Put("/admin/stacks/newapp/compose", Put(Build($$$$"""{"context":{{{{Json(own)}}}},"additional_contexts":{"x":"/etc"}}""")));
+        Assert.Equal("service web: build context /etc is outside the stack folder", extra.Error);
+        foreach (var (field, def) in new[] { ("ssh", "\"ssh\":[\"default\"]"), ("secrets", "\"secrets\":[\"s\"]"), ("entitlements", "\"entitlements\":[\"network.host\"]"), ("privileged", "\"privileged\":true"), ("network", "\"network\":\"host\"") })
+        {
+            var r = await api.Put("/admin/stacks/newapp/compose", Put(Build($$$$"""{"context":{{{{Json(own)}}}},{{{{def}}}}}""")));
+            Assert.Equal((field, 400, $"service web: build.{field} is not allowed"), (field, r.Status, r.Error));
+        }
+        // allowPrivileged does not lift these
+        h.Settings = h.Settings with { AllowPrivileged = true };
+        Assert.Equal(400, (await api.Put("/admin/stacks/newapp/compose", Put(Build($$$$"""{"context":{{{{Json(own)}}}},"ssh":["default"]}""")))).Status);
+    }
+
+    [Fact]
+    public async Task Rule10_VolumesFromContainerX_IsRefusedWhenXHasBindsOutsideTheAllowedFoldersOrPowersAllowPrivilegedGates()
+    {
+        var (h, api) = await Start(With(s => s with { AllowPrivileged = false, BindMounts = ["/srv/data"] }));
+        string From(string x) => Cfg($$$$"""{"web":{"volumes_from":["container:{{{{x}}}}"]}}""");
+        // toolbox has a bind mount and capabilities
+        var res = await api.Put("/admin/stacks/newapp/compose", Put(From("toolbox")));
+        Assert.Equal((400, "service web: volumes_from toolbox needs the allowPrivileged setting"), (res.Status, res.Error));
+        // web (no powers; its bind is /srv/shop/...: outside)
+        Assert.Equal(400, (await api.Put("/admin/stacks/newapp/compose", Put(From("web")))).Status);
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(From("db")))).Status);
+        h.Settings = h.Settings with { AllowPrivileged = true };
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(From("toolbox")))).Status);
+    }
+
+    [Fact]
+    public async Task Rule11_Replicas_EveryProjectServiceNUpToScaleOrDeployReplicas_100AtMost_IsCheckedAgainstHideAndProtect()
+    {
+        var (_, api) = await Start(With(s => s with { Protect = ["newapp-web-3", "newapp-api-100"] }));
+        var res = await api.Put("/admin/stacks/newapp/compose", Put(Cfg("""{"web":{"scale":3}}""")));
+        Assert.Equal((409, "service web: container newapp-web-3 would be hidden or protected"), (res.Status, res.Error));
+        res = await api.Put("/admin/stacks/newapp/compose", Put(Cfg("""{"web":{"deploy":{"replicas":5}}}""")));
+        Assert.Equal(409, res.Status);
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Cfg("""{"web":{"scale":2}}""")))).Status);
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Cfg("""{"web":{}}""")))).Status);
+        res = await api.Put("/admin/stacks/newapp/compose", Put(Cfg("""{"api":{"scale":5000}}""")));
+        Assert.Equal((409, "service api: container newapp-api-100 would be hidden or protected"), (res.Status, res.Error));
+        // a container_name wins over the replica names
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Cfg("""{"web":{"scale":3,"container_name":"single"}}""")))).Status);
     }
 
     [Fact]
@@ -149,7 +303,7 @@ public sealed class DockerComposeRulesTests : ComposeTestBase
     [Fact]
     public async Task Up_ChecksTheFileBeforeItStarts_ARefusalIsTheAnswer_NoOperationNoComposeUp_Audited()
     {
-        var (h, api) = await Start();
+        var (h, api) = await Start(With(s => s with { AllowPrivileged = false }));
         StackFile(h.ComposeRoot, "priv", "compose.yaml", Cfg("""{"web":{"privileged":true}}"""));
         var res = await api.Post("/admin/stacks/priv/up", new { });
         Assert.Equal(400, res.Status);
@@ -170,7 +324,7 @@ public sealed class DockerComposeRulesTests : ComposeTestBase
     [Fact]
     public async Task AnExistingStackWhoseFileBreaksARule_CanStillBeStoppedStartedAndTakenDown_ItCannotBeDeployed()
     {
-        var (h, api) = await Start();
+        var (h, api) = await Start(With(s => s with { AllowPrivileged = false }));
         var file = Path.Combine(h.ComposeRoot, "shop", "docker-compose.yml");
         File.WriteAllText(file, $"{File.ReadAllText(file)}# fake-config: {{\"name\":\"shop\",\"services\":{{\"web\":{{\"privileged\":true}}}}}}\n");
         Assert.Equal(200, (await api.Post("/stacks/shop/stop")).Status);
