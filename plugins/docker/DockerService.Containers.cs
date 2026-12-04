@@ -1,0 +1,320 @@
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+
+namespace Qodalis.Cli.Plugin.Docker;
+
+// Creating and editing containers (contract section 13), as cli-server-node's service.ts.
+
+public sealed partial class DockerService
+{
+    public static readonly string[] PullPolicies = ["missing", "always", "never"];
+
+    /// <summary>Whether the compose CLI answers and the roots it works under, with the policy the container form needs (<c>bindMounts</c>, <c>allowPrivileged</c>).</summary>
+    public async Task<ComposeInfo> ComposeAsync(string? hostName = null, CancellationToken ct = default)
+    {
+        var status = await ComposeStatusAsync(hostName, ct).ConfigureAwait(false);
+        return status with { BindMounts = BindMounts(), AllowPrivileged = Settings.AllowPrivileged };
+    }
+
+    /// <summary>The folders created and edited containers may bind-mount (absolute paths, normalized).</summary>
+    public List<string> BindMounts() =>
+        (Settings.BindMounts ?? []).Select(p => DockerContainers.NormalizeHostPath((p ?? "").Trim())).OfType<string>().ToList();
+
+    private static string ImagePath(string reference) =>
+        $"/images/{string.Join('/', reference.Split('/').Select(Uri.EscapeDataString))}/json";
+
+    /// <summary>The image's <c>Config</c> (its defaults), or null when the host has no such image.</summary>
+    private static async Task<JsonNode?> ImageConfigAsync(DockerHostContext h, string reference, CancellationToken ct = default)
+    {
+        try
+        {
+            var image = await h.Client.JsonAsync("GET", ImagePath(reference), null, ct).ConfigureAwait(false);
+            return image?["Config"] ?? new JsonObject();
+        }
+        catch (DockerEngineException ex) when (ex.Status == 404)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The spec of a container from its inspect answer (image defaults left out).</summary>
+    private static async Task<ContainerSpec> SpecOfAsync(DockerHostContext h, JsonNode inspect, CancellationToken ct = default) =>
+        DockerContainers.SpecFromInspect(inspect, Raw.Truthy(inspect["Image"]) ? await ImageConfigAsync(h, Raw.Str(inspect["Image"]), ct).ConfigureAwait(false) : null);
+
+    /// <summary><c>GET /admin/containers/:id/spec</c>: the container's configuration as a spec, secret-like env values masked.</summary>
+    public async Task<ContainerSpecResponse> ContainerSpecAsync(string? hostName, string? reference, CancellationToken ct = default)
+    {
+        var h = Host(hostName);
+        var container = Map(await ResolveAsync(h, reference, ct).ConfigureAwait(false));
+        var inspect = await InspectAsync(h, container.Id, ct).ConfigureAwait(false);
+        var spec = DockerContainers.MaskSpec(await SpecOfAsync(h, inspect, ct).ConfigureAwait(false));
+        var reason = NotEditableReason(container);
+        return new ContainerSpecResponse(h.Name, spec.ToJson(), container.Stack, reason == null, reason);
+    }
+
+    private static string? NotEditableReason(DockerContainer container) =>
+        container.Protected ? $"container {container.Name} is protected"
+        : container.Stack != null ? $"container {container.Name} belongs to stack {container.Stack}; change the stack's compose file"
+        : null;
+
+    /// <summary>Pulls as asked (<c>missing</c>: only when the host does not have it; <c>never</c> fails without it).</summary>
+    private async Task EnsureImageAsync(DockerHostContext h, string image, string pull, Action<Action<DockerOperation>> update)
+    {
+        var reference = DockerShapes.NormalizeImageRef(image).Ref;
+        if (pull != "always")
+        {
+            if (await ImageConfigAsync(h, reference).ConfigureAwait(false) != null) return;
+            if (pull == "never") throw new Exception($"image {reference} is not on host {h.Name}");
+        }
+        update(o => o.Message = $"pulling {reference}");
+        await PullIntoAsync(h, reference, patch =>
+        {
+            var probe = new DockerOperation();
+            patch(probe);
+            if (probe.Progress != null) update(o => o.Progress = probe.Progress);
+        }).ConfigureAwait(false);
+        update(o => o.Progress = null);
+    }
+
+    private static async Task ConnectNetworksAsync(DockerHostContext h, string id, IEnumerable<NetworkSpec>? networks)
+    {
+        foreach (var n in networks ?? [])
+            await h.Client.RequestAsync("POST", $"/networks/{Uri.EscapeDataString(n.Name)}/connect", new EngineRequestOptions { Body = DockerContainers.ConnectBody(id, n) }).ConfigureAwait(false);
+    }
+
+    private static string PullPolicy(JsonNode? value)
+    {
+        if (value == null) return "missing";
+        if (value is JsonValue v && v.TryGetValue<string>(out var s) && PullPolicies.Contains(s)) return s;
+        throw new DockerEngineException(400, "pull must be missing, always or never");
+    }
+
+    /// <summary>The rules of section 13 that need the host: settings, hidden or protected names, name conflicts, unknown networks.</summary>
+    private async Task CheckSpecRulesAsync(DockerHostContext h, ContainerSpec spec, ContainerSpec? current, string? otherThan, Func<Action, Task> refuse)
+    {
+        var settings = Settings;
+        await refuse(() =>
+        {
+            DockerContainers.CheckBindMounts(spec, settings.BindMounts ?? [], current);
+            DockerContainers.CheckPrivileged(spec, settings.AllowPrivileged, current);
+        }).ConfigureAwait(false);
+        var labels = spec.Labels ?? [];
+        await refuse(() =>
+        {
+            if (IsHidden(spec.Name ?? "", labels) || IsProtected(spec.Name ?? "", labels))
+                throw new DockerEngineException(409, $"container {spec.Name ?? spec.Image} would be hidden or protected");
+        }).ConfigureAwait(false);
+        if (!string.IsNullOrEmpty(spec.Name))
+        {
+            var clash = (await AllRawContainersAsync(h).ConfigureAwait(false)).FirstOrDefault(c => DockerShapes.ContainerName(c) == spec.Name && Raw.Str(c["Id"]) != otherThan);
+            if (clash != null) throw new DockerEngineException(409, $"a container named {spec.Name} already exists");
+        }
+        var plan = DockerContainers.NetworkPlan(spec);
+        var wanted = (spec.Networks ?? []).Select(n => n.Name).ToList();
+        if (plan.Mode != null && (spec.Networks?.Count ?? 0) == 0 && plan.Mode is not ("bridge" or "default" or "host" or "none") && !plan.Mode.StartsWith("container:", StringComparison.Ordinal))
+            wanted.Add(plan.Mode);
+        if (wanted.Count > 0)
+        {
+            var known = new HashSet<string>();
+            foreach (var n in Arr(await h.Client.JsonAsync("GET", "/networks").ConfigureAwait(false)))
+            {
+                known.Add(Raw.Str(n["Name"]));
+                known.Add(Raw.Str(n["Id"]));
+            }
+            var missing = wanted.FirstOrDefault(n => !known.Contains(n) && n is not ("bridge" or "host" or "none"));
+            if (missing != null) throw new DockerEngineException(404, $"no such network: {missing}");
+        }
+    }
+
+    private static string SpecName(JsonNode? raw)
+    {
+        var spec = raw as JsonObject;
+        if (spec?["name"] is JsonValue n && n.TryGetValue<string>(out var name) && name.Length > 0) return name;
+        if (spec?["image"] is JsonValue i && i.TryGetValue<string>(out var image)) return image;
+        return "(unnamed)";
+    }
+
+    /// <summary><c>POST /admin/containers</c>: creates (and starts) a container in the background; the operation (202).</summary>
+    public async Task<DockerOperation> CreateContainerAsync(string? hostName, JsonObject? body, DockerCaller? caller = null, CancellationToken ct = default)
+    {
+        caller ??= new DockerCaller();
+        const string evt = "docker.container.create";
+        var input = body ?? [];
+        var shown = SpecName(input["spec"]);
+        await RefusingAsync(caller, hostName, evt, new Target("container", shown), $"create container {shown}", P(), AssertWritable).ConfigureAwait(false);
+        var spec = DockerContainers.Validate(input["spec"]);
+        if (input.ContainsKey("start") && !(input["start"] is JsonValue sv && sv.TryGetValue<bool>(out _))) throw new DockerEngineException(400, "start must be true or false");
+        var start = !(input["start"] is JsonValue st && st.TryGetValue<bool>(out var startValue) && !startValue);
+        var pull = PullPolicy(input["pull"]);
+        var h = Host(hostName);
+        var label = spec.Name ?? spec.Image;
+        Task Refuse(Action check) => RefusingAsync(caller, h.Name, evt, new Target("container", label), $"create container {label}", P(("image", spec.Image), ("recreated", false)), check);
+        await CheckSpecRulesAsync(h, spec, null, null, Refuse).ConfigureAwait(false);
+        var target = new Target("container", label);
+        var names = spec.Name != null ? new[] { $"{h.Name}/{spec.Name}" } : null;
+        return StartOperation("container-create", $"Create {label}", h.Name, caller, update =>
+            AuditedAsync(caller, h.Name, evt, target, $"create container {label}", P(("image", spec.Image), ("recreated", false)), async () =>
+            {
+                var mapped = DockerContainers.MapSpec(spec);
+                await EnsureImageAsync(h, spec.Image, pull, update).ConfigureAwait(false);
+                update(o => o.Message = spec.Name != null ? $"creating {spec.Name}" : "creating the container");
+                var created = await h.Client.JsonAsync("POST", "/containers/create", new EngineRequestOptions
+                {
+                    Query = Q(("name", mapped.Name), ("platform", mapped.Platform)), Body = DockerContainers.CreateBody(mapped), Timeout = TimeSpan.FromSeconds(60),
+                }).ConfigureAwait(false);
+                var made = await RefreshedAsync(h, Raw.Str(created?["Id"]), default).ConfigureAwait(false);
+                target.Name = made.Name;
+                try
+                {
+                    await ConnectNetworksAsync(h, made.Id, mapped.ExtraNetworks).ConfigureAwait(false);
+                }
+                catch
+                {
+                    try
+                    {
+                        await h.Client.RequestAsync("DELETE", $"/containers/{made.Id}", new EngineRequestOptions { Query = Q(("force", 1), ("v", 0)) }).ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                        // the connect error is the one to report
+                    }
+                    throw;
+                }
+                update(o => o.Result = new OperationResult(made));
+                if (start)
+                {
+                    update(o => o.Message = $"starting {made.Name}");
+                    await RunActionAsync(h, made.Id, "start", default).ConfigureAwait(false);
+                    var started = await RefreshedAsync(h, made.Id, default).ConfigureAwait(false);
+                    update(o => o.Result = new OperationResult(started));
+                }
+                return (string?)$"created {made.Name}";
+            }), null, names);
+    }
+
+    /// <summary>
+    /// <c>PUT /admin/containers/:id</c>: an in-place update of the few settings the engine can change, else a recreate; the
+    /// operation (202). <paramref name="inPlaceOnly"/> (the <c>docker update</c> command) refuses a change that needs a recreate.
+    /// </summary>
+    public async Task<DockerOperation> UpdateContainerAsync(string? hostName, string? reference, JsonObject? body, DockerCaller? caller = null, bool inPlaceOnly = false, CancellationToken ct = default)
+    {
+        caller ??= new DockerCaller();
+        const string evt = "docker.container.update";
+        var input = body ?? [];
+        var asked = reference ?? "";
+        await RefusingAsync(caller, hostName, evt, new Target("container", asked), $"update container {asked}", P(), AssertWritable).ConfigureAwait(false);
+        var submitted = DockerContainers.Validate(input["spec"]);
+        var pull = PullPolicy(input["pull"]);
+        var h = Host(hostName);
+        var container = Map(await ResolveAsync(h, reference, ct).ConfigureAwait(false));
+        await RefusingAsync(caller, h.Name, evt, new Target("container", container.Name), $"update container {container.Name}", P(("image", submitted.Image), ("recreated", false)), () =>
+        {
+            AssertNotProtected(container);
+            if (container.Stack != null) throw new DockerEngineException(409, NotEditableReason(container)!);
+        }).ConfigureAwait(false);
+        var inspect = await InspectAsync(h, container.Id, ct).ConfigureAwait(false);
+        var current = await SpecOfAsync(h, inspect, ct).ConfigureAwait(false);
+        var named = submitted.Clone();
+        named.Name ??= container.Name;
+        var spec = DockerContainers.ResolveMasked(named, Raw.Items(inspect["Config"]?["Env"]).Select(e => Raw.Str(e)).ToList());
+        Task Refuse(Action check) => RefusingAsync(caller, h.Name, evt, new Target("container", container.Name), $"update container {container.Name}", P(("image", submitted.Image), ("recreated", false)), check);
+        await CheckSpecRulesAsync(h, spec, current, container.Id, Refuse).ConfigureAwait(false);
+        var changed = DockerContainers.ChangedFields(spec, current);
+        var inPlace = changed.All(DockerContainers.InPlaceFields.Contains) && !DockerContainers.RemovesLimit(spec, current) && !(changed.Count == 0 && pull == "always");
+        if (inPlaceOnly && !inPlace) throw new DockerEngineException(400, "the change cannot be applied in place (the engine cannot remove a limit; edit the container to recreate it)");
+        var finalName = spec.Name!;
+        var target = new Target("container", container.Name);
+        var names = new[] { $"{h.Name}/{container.Name}", $"{h.Name}/{finalName}" }.Distinct().ToList();
+        return StartOperation("container-update", $"Update {container.Name}", h.Name, caller, update =>
+            AuditedAsync(caller, h.Name, evt, target, $"update container {container.Name}", P(("image", spec.Image), ("recreated", !inPlace)), async () =>
+            {
+                if (inPlace)
+                {
+                    var patch = DockerContainers.UpdateBody(spec, current);
+                    if (patch.Count > 0)
+                        await h.Client.RequestAsync("POST", $"/containers/{container.Id}/update", new EngineRequestOptions { Body = patch, Timeout = TimeSpan.FromSeconds(60) }).ConfigureAwait(false);
+                    var refreshed = await RefreshedAsync(h, container.Id, default).ConfigureAwait(false);
+                    update(o => o.Result = new OperationResult(refreshed));
+                    return (string?)"updated in place";
+                }
+                return await RecreateAsync(h, container, inspect, spec, pull, update).ConfigureAwait(false);
+            }), null, names);
+    }
+
+    /// <summary>Recreates a container under its name (or a new one) from its own configuration with the spec's fields applied; the old one is put back on a failure.</summary>
+    private async Task<string?> RecreateAsync(DockerHostContext h, DockerContainer old, JsonNode inspect, ContainerSpec spec, string pull, Action<Action<DockerOperation>> update)
+    {
+        var finalName = spec.Name!;
+        var hex = (Options.Suffix ?? (() => Convert.ToHexString(RandomNumberGenerator.GetBytes(3)).ToLowerInvariant()))();
+        var nextName = $"{finalName}-next-{hex}";
+        var oldName = $"{old.Name}-old-{hex}";
+        var wasRunning = IsLive(old.State);
+        var mapped = DockerContainers.MapSpec(spec);
+        await EnsureImageAsync(h, spec.Image, pull, update).ConfigureAwait(false);
+        update(o => o.Message = $"creating {finalName}");
+        var created = await h.Client.JsonAsync("POST", "/containers/create", new EngineRequestOptions
+        {
+            Query = Q(("name", nextName)), Body = DockerContainers.RecreateBody(inspect, mapped), Timeout = TimeSpan.FromSeconds(60),
+        }).ConfigureAwait(false);
+        var newId = Raw.Str(created?["Id"]);
+        var stopped = false;
+        var renamedOld = false;
+        Task Rename(string id, string name) => h.Client.RequestAsync("POST", $"/containers/{id}/rename", new EngineRequestOptions { Query = Q(("name", name)) });
+        try
+        {
+            await ConnectNetworksAsync(h, newId, mapped.ExtraNetworks).ConfigureAwait(false);
+            if (wasRunning)
+            {
+                update(o => o.Message = $"stopping {old.Name}");
+                if (old.State == "paused") await RunActionAsync(h, old.Id, "unpause", default).ConfigureAwait(false);
+                await RunActionAsync(h, old.Id, "stop", default).ConfigureAwait(false);
+                stopped = true;
+            }
+            await Rename(old.Id, oldName).ConfigureAwait(false);
+            renamedOld = true;
+            await Rename(newId, finalName).ConfigureAwait(false);
+            if (wasRunning)
+            {
+                update(o => o.Message = $"starting {finalName}");
+                await RunActionAsync(h, newId, "start", default).ConfigureAwait(false);
+            }
+        }
+        catch (Exception err)
+        {
+            var failures = new List<string>();
+            async Task Attempt(Func<Task> step)
+            {
+                try
+                {
+                    await step().ConfigureAwait(false);
+                }
+                catch (Exception e)
+                {
+                    failures.Add(Message(e));
+                }
+            }
+            await Attempt(() => h.Client.RequestAsync("DELETE", $"/containers/{newId}", new EngineRequestOptions { Query = Q(("force", 1), ("v", 0)) })).ConfigureAwait(false);
+            if (renamedOld) await Attempt(() => Rename(old.Id, old.Name)).ConfigureAwait(false);
+            if (stopped) await Attempt(() => RunActionAsync(h, old.Id, "start", default)).ConfigureAwait(false);
+            await Attempt(async () =>
+            {
+                var back = await RefreshedAsync(h, old.Id, default).ConfigureAwait(false);
+                update(o => o.Result = new OperationResult(back));
+            }).ConfigureAwait(false);
+            if (!stopped && !renamedOld) throw;
+            throw new Exception(failures.Count > 0 ? $"{Message(err)}; restoring the old container failed: {string.Join("; ", failures)}" : $"{Message(err)}; the old container was restored");
+        }
+        var made = await RefreshedAsync(h, newId, default).ConfigureAwait(false);
+        update(o => o.Result = new OperationResult(made));
+        update(o => o.Message = "removing the old container");
+        try
+        {
+            await h.Client.RequestAsync("DELETE", $"/containers/{old.Id}", new EngineRequestOptions { Query = Q(("force", 0), ("v", 0)) }).ConfigureAwait(false);
+        }
+        catch (Exception err)
+        {
+            throw new Exception($"{Message(err)}; the old container remains as {oldName}");
+        }
+        return $"recreated {finalName}";
+    }
+}

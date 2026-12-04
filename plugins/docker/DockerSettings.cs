@@ -40,6 +40,12 @@ public sealed record DockerSettings
     /// <summary>Serve callers that are not signed in (a server that is not protected).</summary>
     public bool AllowUnprotected { get; init; }
 
+    /// <summary>Host folders a created or edited container may bind-mount (absolute paths; empty: no bind mounts).</summary>
+    public IReadOnlyList<string> BindMounts { get; init; } = [];
+
+    /// <summary>Allow the settings that give a container power over the host (privileged, capAdd, devices, host namespaces, ...).</summary>
+    public bool AllowPrivileged { get; init; }
+
     /// <summary>The compose CLI, words split like a shell line and run without a shell (default <c>docker compose</c>).</summary>
     public string ComposeCommand { get; init; } = "docker compose";
 
@@ -93,6 +99,16 @@ public static class DockerSettingsReader
         {
             Key = "allowUnprotected", Label = "Serve unprotected callers", Type = CliConfigEntryTypes.Boolean, Default = false,
             Description = "Serve callers that are not signed in (a server without the users plugin's protection). The Docker socket is root-equivalent: leave it off unless the server is otherwise protected",
+        },
+        new()
+        {
+            Key = "bindMounts", Label = "Bind-mountable folders", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
+            Description = "Host folders a created or edited container may bind-mount (absolute paths); a bind source must be one of them or lie under one. The folders are on the engine's machine, so list only folders whose content the admins control. Empty: bind mounts are refused",
+        },
+        new()
+        {
+            Key = "allowPrivileged", Label = "Allow privileged containers", Type = CliConfigEntryTypes.Boolean, Default = false,
+            Description = "Allow a created or edited container to ask for power over the host: privileged, capAdd, devices, securityOpt and the host network, pid, ipc, userns and cgroupns modes. An edit keeps what the container already has",
         },
         new()
         {
@@ -176,6 +192,8 @@ public static class DockerSettingsReader
             ComposeCommand = Text(value("composeCommand")) is { Length: > 0 } command ? command : "docker compose",
             ComposeHosts = value("composeHosts") == null ? ["local"] : List(value("composeHosts")),
             ComposeEnv = List(value("composeEnv")),
+            BindMounts = List(value("bindMounts")),
+            AllowPrivileged = Bool(value("allowPrivileged")) == true,
             ComposeTimeoutSeconds = double.IsFinite(composeTimeout) && composeTimeout >= 10 ? Math.Min(3600, composeTimeout) : 900,
         };
     }

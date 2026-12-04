@@ -20,7 +20,7 @@ internal static class DockerOperations
             try
             {
                 var op = service.Operation(start.Id, DockerCommandSupport.CallerOf(service)).Operation;
-                var label = op.Progress != null && op.Kind == "pull"
+                var label = op.Progress != null && (op.Kind == "pull" || op.Kind.StartsWith("container-", StringComparison.Ordinal))
                     ? $"{running}: {FormatBytes(op.Progress.Current)} / {FormatBytes(op.Progress.Total)}"
                     : !string.IsNullOrEmpty(op.Message) ? $"{running}: {op.Message}" : running;
                 if (label != last)

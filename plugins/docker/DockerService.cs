@@ -223,7 +223,11 @@ public sealed partial class DockerService : IDisposable
     // Audit
     // ---------------------------------------------------------------------------------------------------------
 
-    private sealed record Target(string Kind, string Name);
+    private sealed record Target(string Kind, string Name)
+    {
+        /// <summary>Settable: a create names its target once the container exists.</summary>
+        public string Name { get; set; } = Name;
+    }
 
     private async Task RecordAsync(DockerCaller caller, string host, string evt, Target target, string details, Dictionary<string, object?> properties)
     {
@@ -916,12 +920,15 @@ public sealed partial class DockerService : IDisposable
     // Operations (pulls)
     // ---------------------------------------------------------------------------------------------------------
 
-    private sealed class OperationRecord(DockerOperation op, string? key)
+    private sealed class OperationRecord(DockerOperation op, string? key, IReadOnlyList<string>? names = null)
     {
         public DockerOperation Op { get; } = op;
 
         /// <summary><c>&lt;host&gt;/&lt;stack&gt;</c> of a running <c>stack-up</c>: one per stack.</summary>
         public string? Key { get; } = key;
+
+        /// <summary><c>&lt;host&gt;/&lt;container&gt;</c> names a running create or update holds: one operation per container name.</summary>
+        public IReadOnlyList<string> Names { get; } = names ?? [];
         public object Lock { get; } = new();
         public Task Done { get; set; } = Task.CompletedTask;
         public long LastProgressEvent { get; set; }
@@ -997,7 +1004,7 @@ public sealed partial class DockerService : IDisposable
         return Snapshot(record);
     }
 
-    private DockerOperation StartOperation(string kind, string title, string host, DockerCaller caller, Func<Action<Action<DockerOperation>>, Task<string?>> run, string? key = null)
+    private DockerOperation StartOperation(string kind, string title, string host, DockerCaller caller, Func<Action<Action<DockerOperation>>, Task<string?>> run, string? key = null, IReadOnlyList<string>? names = null)
     {
         OperationRecord record;
         lock (_operationsLock)
@@ -1005,11 +1012,13 @@ public sealed partial class DockerService : IDisposable
             if (_operations.Count(r => Snapshot(r).State == "running") >= MaxRunningOperations)
                 throw new DockerEngineException(409, $"too many operations are running ({MaxRunningOperations} at most)");
             if (key != null && IsUpdatingLocked(key)) throw new DockerEngineException(409, $"stack {key[(key.IndexOf('/') + 1)..]} is already being updated");
+            var busy = names?.FirstOrDefault(n => _operations.Any(r => r.Names.Contains(n) && Snapshot(r).State == "running"));
+            if (busy != null) throw new DockerEngineException(409, $"container {busy[(busy.IndexOf('/') + 1)..]} is already being updated");
             record = new OperationRecord(new DockerOperation
             {
                 Id = _newId(), Kind = kind, Title = title, State = "running", StartedAt = Iso(), Progress = null,
                 User = string.IsNullOrEmpty(caller.Name) ? null : caller.Name, Host = host,
-            }, key);
+            }, key, names);
             _operations.Add(record);
             // only finished records go: a running one still holds its stack and counts toward the running cap
             if (_operations.Count > MaxOperations * 2)

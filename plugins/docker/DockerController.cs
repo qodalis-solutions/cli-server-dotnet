@@ -245,6 +245,15 @@ public sealed class DockerController(DockerService docker) : ControllerBase
 
     // ---- admin (docker:admin) ----
 
+    [HttpPost("admin/containers")]
+    public async Task<IActionResult> CreateContainer() => Json(new OperationResponse(await docker.CreateContainerAsync(HostName, await BodyAsync(), Caller, Ct)), 202);
+
+    [HttpGet("admin/containers/{id}/spec")]
+    public async Task<IActionResult> ContainerSpec(string id) => Json(await docker.ContainerSpecAsync(HostName, id, Ct));
+
+    [HttpPut("admin/containers/{id}")]
+    public async Task<IActionResult> UpdateContainer(string id) => Json(new OperationResponse(await docker.UpdateContainerAsync(HostName, id, await BodyAsync(), Caller, false, Ct)), 202);
+
     [HttpPost("admin/containers/prune")]
     public async Task<IActionResult> PruneContainers() => Json(await docker.PruneContainersAsync(HostName, Caller, Ct));
 
