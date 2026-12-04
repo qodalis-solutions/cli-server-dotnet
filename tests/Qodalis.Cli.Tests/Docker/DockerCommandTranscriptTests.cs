@@ -1,0 +1,237 @@
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Qodalis.Cli.Abstractions;
+using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Cli.Plugin.Docker;
+using Qodalis.Cli.Services;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Qodalis.Cli.Tests.Docker;
+
+/// <summary>
+/// The <c>/execute</c> answers of every command scenario of Node's <c>transcripts.ts</c> (output version 2 and 1) equal the
+/// committed <c>expected/commands.v2.jsonl</c> and <c>commands.v1.jsonl</c> byte for byte, after the same normalisation as
+/// Node's generator (the fake's socket written as <c>unix:///var/run/docker.sock</c>, the temporary compose folder as <c>/srv/</c>).
+/// Each scenario runs on a fresh server on a unix socket, as an anonymous caller with <c>allowUnprotected</c> on (the refusal
+/// scenarios turn it off).
+/// </summary>
+public sealed class DockerCommandTranscriptTests
+{
+    /// <param name="Line">The command line.</param>
+    /// <param name="Settings">Changes to the settings.</param>
+    /// <param name="SettingsJson">How the settings are written in the transcript's command text.</param>
+    /// <param name="DeadHost">An extra host <c>remote</c> at a closed port.</param>
+    /// <param name="Sessions">The terminal can run interactive sessions.</param>
+    public sealed record Scenario(string Line, Func<DockerSettings, DockerSettings>? Settings, string? SettingsJson, bool DeadHost, bool Sessions)
+    {
+        public string Text => Line + (SettingsJson != null ? $" {SettingsJson}" : "") + (DeadHost ? " [+ host remote: tcp://127.0.0.1:1]" : "") + (Sessions ? " [sessions]" : "");
+    }
+
+    private static readonly Func<DockerSettings, DockerSettings> Hide = s => s with { Hide = ["internal-*"] };
+    private static readonly Func<DockerSettings, DockerSettings> Protect = s => s with { Protect = ["postgres*"] };
+
+    /// <summary>The commands, in the order of the files.</summary>
+    public static readonly Scenario[] Scenarios =
+    [
+        new("docker", null, null, false, false),
+        new("docker hosts", null, null, false, false),
+        new("docker hosts --json", null, null, false, false),
+        new("docker hosts", null, null, true, false),
+        new("docker ps", null, null, false, false),
+        new("docker ps --all", null, null, false, false),
+        new("docker ps --all --stack shop", null, null, false, false),
+        new("docker ps --all --stack nothing", null, null, false, false),
+        new("docker ps --all --json", null, null, false, false),
+        new("docker ps --all", s => Protect(Hide(s)), "{\"hide\":[\"internal-*\"],\"protect\":[\"postgres*\"]}", false, false),
+        new("docker ps", s => s with { AllowUnprotected = false }, "{\"allowUnprotected\":false}", false, false),
+        new("docker stop web", s => s with { AllowUnprotected = false }, "{\"allowUnprotected\":false}", false, false),
+        new("docker ps --host nope", null, null, false, false),
+        new("docker inspect web", null, null, false, false),
+        new("docker inspect worker", null, null, false, false),
+        new("docker inspect scheduler --json", null, null, false, false),
+        new("docker inspect aa11bb", null, null, false, false),
+        new("docker inspect nope", null, null, false, false),
+        new("docker inspect", null, null, false, false),
+        new("docker inspect internal-agent", Hide, "{\"hide\":[\"internal-*\"]}", false, false),
+        new("docker logs web", null, null, false, false),
+        new("docker logs web --tail 2 --timestamps", null, null, false, false),
+        new("docker logs web --since 10m --timestamps", null, null, false, false),
+        new("docker logs toolbox --json", null, null, false, false),
+        new("docker logs web --tail 0", null, null, false, false),
+        new("docker logs web --since yesterday", null, null, false, false),
+        new("docker logs web --follow", null, null, false, false),
+        new("docker stats", null, null, false, false),
+        new("docker stats web --json", null, null, false, false),
+        new("docker stats cache", null, null, false, false),
+        new("docker start worker", null, null, false, false),
+        new("docker stop web db", null, null, false, false),
+        new("docker restart db", null, null, false, false),
+        new("docker kill web", null, null, false, false),
+        new("docker pause web", null, null, false, false),
+        new("docker unpause cache", null, null, false, false),
+        new("docker start cache", null, null, false, false),
+        new("docker stop nope worker", null, null, false, false),
+        new("docker stop postgres-prod web", Protect, "{\"protect\":[\"postgres*\"]}", false, false),
+        new("docker stop web", s => s with { ReadOnly = true }, "{\"readOnly\":true}", false, false),
+        new("docker rm worker", null, null, false, false),
+        new("docker rm worker --yes", null, null, false, false),
+        new("docker rm web worker --yes", null, null, false, false),
+        new("docker rm web --yes --force --volumes", null, null, false, false),
+        new("docker rm postgres-prod --yes", Protect, "{\"protect\":[\"postgres*\"]}", false, false),
+        new("docker exec web echo hi", null, null, false, false),
+        new("docker exec web \"id -un\"", null, null, false, false),
+        new("docker exec web \"sh -c 'exit 3'\"", null, null, false, false),
+        new("docker exec worker ls", null, null, false, false),
+        new("docker exec postgres-prod ls", Protect, "{\"protect\":[\"postgres*\"]}", false, false),
+        new("docker exec web ls", s => s with { ReadOnly = true }, "{\"readOnly\":true}", false, false),
+        new("docker exec web \"sleep 60\" --timeout 1", null, null, false, false),
+        new("docker exec web", null, null, false, false),
+        new("docker exec web", null, null, false, true),
+        new("docker exec -it web sh", null, null, false, true),
+        new("docker exec -it web \"bash -l\" --user root", null, null, false, true),
+        new("docker exec -it web sh", null, null, false, false),
+        new("docker exec worker", null, null, false, true),
+        new("docker exec web", s => s with { ReadOnly = true }, "{\"readOnly\":true}", false, true),
+        new("docker images", null, null, false, false),
+        new("docker images --json", null, null, false, false),
+        new("docker pull busybox:musl", null, null, false, false),
+        new("docker pull broken/image", null, null, false, false),
+        new("docker pull nothing/here:1", null, null, false, false),
+        new("docker pull", null, null, false, false),
+        new("docker rmi busybox:musl", null, null, false, false),
+        new("docker rmi busybox:musl --yes", null, null, false, false),
+        new("docker rmi nginx:1.27 nothing:1 --yes", null, null, false, false),
+        new("docker images prune --yes", null, null, false, false),
+        new("docker images prune --all --yes", null, null, false, false),
+        new("docker images prune", null, null, false, false),
+        new("docker stacks", null, null, false, false),
+        new("docker stacks --json", null, null, false, false),
+        new("docker stacks show shop", null, null, false, false),
+        new("docker stacks show jobs", null, null, false, false),
+        new("docker stacks show nope", null, null, false, false),
+        new("docker stacks start jobs", null, null, false, false),
+        new("docker stacks up jobs", null, null, false, false),
+        new("docker stacks stop shop", s => s with { Protect = ["db"] }, "{\"protect\":[\"db\"]}", false, false),
+        new("docker stacks restart shop", null, null, false, false),
+        new("docker stacks pull jobs", null, null, false, false),
+        new("docker stacks down jobs --yes", null, null, false, false),
+        new("docker stacks down jobs", null, null, false, false),
+        new("docker stacks down shop --yes", s => s with { Protect = ["db"] }, "{\"protect\":[\"db\"]}", false, false),
+        new("docker stacks down jobs --yes", s => s with { Protect = ["worker"] }, "{\"protect\":[\"worker\"]}", false, false),
+        new("docker stacks down shop --yes", s => s with { Hide = ["cache"] }, "{\"hide\":[\"cache\"]}", false, false),
+        new("docker volumes", null, null, false, false),
+        new("docker volumes inspect shop_pgdata", null, null, false, false),
+        new("docker volumes inspect nope", null, null, false, false),
+        new("docker volumes create qd-vol --driver local", null, null, false, false),
+        new("docker volumes rm old_data --yes", null, null, false, false),
+        new("docker volumes rm shop_pgdata old_data --yes", null, null, false, false),
+        new("docker volumes prune --yes", null, null, false, false),
+        new("docker networks", null, null, false, false),
+        new("docker networks inspect shop_default", null, null, false, false),
+        new("docker networks create qd-net --internal --subnet 10.60.0.0/24", null, null, false, false),
+        new("docker networks rm backnet --yes", null, null, false, false),
+        new("docker networks rm bridge shop_default --yes", null, null, false, false),
+        new("docker networks prune --yes", null, null, false, false),
+        new("docker system", null, null, false, false),
+        new("docker system info", null, null, false, false),
+        new("docker system info --json", null, null, false, false),
+        new("docker system df", null, null, false, false),
+        new("docker system events", null, null, false, false),
+        new("docker system events --since 1d", Hide, "{\"hide\":[\"internal-*\"]}", false, false),
+        new("docker system events --since 5m", null, null, false, false),
+        new("docker system events --since 5m", Hide, "{\"hide\":[\"internal-*\"]}", false, false),
+        new("docker system events --since soon", null, null, false, false),
+        new("docker system events --follow", null, null, false, false),
+    ];
+
+    private static readonly string[] BooleanFlags = ["--json", "--all", "--yes", "--force", "--volumes", "--internal", "--timestamps", "--follow"];
+
+    /// <summary>The body of <c>/execute</c> as the web terminal sends it: the sub-commands the registry knows become <c>chainCommands</c>.</summary>
+    public static Dictionary<string, object?> Body(ICliCommandRegistry registry, string line, int? outputVersion, bool sessions = false)
+    {
+        var words = CliValueHelpers.SplitShellWords(line);
+        var command = words[0];
+        var chain = new List<string>();
+        var positionals = new List<string>();
+        var args = new Dictionary<string, object>();
+        var processor = registry.FindProcessor(command);
+        for (var i = 1; i < words.Count; i++)
+        {
+            var w = words[i];
+            var flag = Regex.Match(w, @"^--?([A-Za-z][\w-]*)$");
+            if (flag.Success)
+            {
+                var next = i + 1 < words.Count ? words[i + 1] : null;
+                if (next != null && !Regex.IsMatch(next, "^--?[A-Za-z]") && !BooleanFlags.Contains(w)) args[flag.Groups[1].Value] = words[++i];
+                else args[flag.Groups[1].Value] = true;
+                continue;
+            }
+            var sub = positionals.Count == 0 ? CliCommandNames.Find(processor?.Processors, w) : null;
+            if (sub != null)
+            {
+                chain.Add(w);
+                processor = sub;
+            }
+            else positionals.Add(w);
+        }
+        var body = new Dictionary<string, object?>
+        {
+            ["command"] = command, ["chainCommands"] = chain, ["rawCommand"] = line,
+            ["value"] = positionals.Count > 0 ? string.Join(' ', positionals) : null,
+            ["positionals"] = positionals, ["args"] = args,
+        };
+        if (outputVersion != null) body["outputVersion"] = outputVersion;
+        if (sessions) body["sessions"] = true;
+        return body;
+    }
+
+    /// <summary>One transcript line: <c>{ command, exitCode, outputs }</c>, the answer as the server wrote it.</summary>
+    public static async Task<string> RunAsync(Scenario scenario, int version)
+    {
+        await using var h = await DockerHarness.StartAsync(new DockerHarnessOptions { Unix = true, Settings = scenario.Settings });
+        if (scenario.DeadHost) h.Settings = h.Settings with { Hosts = new Dictionary<string, DockerHostConfig?> { ["remote"] = new DockerHostConfig { Endpoint = "tcp://127.0.0.1:1" } } };
+        var res = await h.Client.PostAsJsonAsync("/api/v1/qcli/execute", Body(h.Services.GetRequiredService<ICliCommandRegistry>(), scenario.Line, version, scenario.Sessions));
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        var exitCode = doc.RootElement.TryGetProperty("exitCode", out var e) ? e.GetInt32() : 0;
+        var outputs = doc.RootElement.GetProperty("outputs").GetRawText();
+        var text = $"{{\"command\":{JsonSerializer.Serialize(scenario.Text, DockerJson.Options)},\"exitCode\":{exitCode},\"outputs\":{outputs}}}";
+        return DockerHarness.NormalizeEndpoint(text, h.Engine.Endpoint, h.ComposeRoot);
+    }
+
+    private static readonly Lazy<string[]> V2 = new(() => File.ReadAllLines(Path.Combine(FakeEngine.FixturesDir, "expected", "commands.v2.jsonl")));
+    private static readonly Lazy<string[]> V1 = new(() => File.ReadAllLines(Path.Combine(FakeEngine.FixturesDir, "expected", "commands.v1.jsonl")));
+
+    public static IEnumerable<object[]> Cases() =>
+        Scenarios.SelectMany((s, i) => new[] { 2, 1 }.Select(v => new object[] { i, v }));
+
+    [Fact]
+    public void EveryScenarioHasALineInBothFiles()
+    {
+        Assert.Equal(Scenarios.Length, V2.Value.Length);
+        Assert.Equal(Scenarios.Length, V1.Value.Length);
+        for (var i = 0; i < Scenarios.Length; i++)
+            foreach (var file in new[] { V2.Value, V1.Value })
+                Assert.Equal(Scenarios[i].Text, JsonDocument.Parse(file[i]).RootElement.GetProperty("command").GetString());
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public async Task TheAnswer_EqualsTheCommittedLine_ByteForByte(int index, int version)
+    {
+        var scenario = Scenarios[index];
+        var expected = (version == 2 ? V2 : V1).Value[index];
+        var actual = await RunAsync(scenario, version);
+        Assert.True(expected == actual, $"{scenario.Text} (v{version})\nexpected {expected}\nactual   {actual}");
+    }
+
+    [Fact]
+    public void TheTranscripts_ContainNoSecretAndNoTemporaryPath()
+    {
+        var all = string.Join('\n', V2.Value) + string.Concat(Directory.GetFiles(Path.Combine(FakeEngine.FixturesDir, "expected", "rest")).Select(File.ReadAllText));
+        foreach (var secret in new[] { "hunter2", "tok_live_12345", "s3cret", "prodpass", "very-secret" }) Assert.DoesNotContain(secret, all);
+        Assert.DoesNotMatch(@"/tmp/|/var/folders/", all);
+        Assert.DoesNotMatch(@"127\.0\.0\.1:\d{4,5}", all);
+    }
+}
