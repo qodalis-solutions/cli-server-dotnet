@@ -19,8 +19,9 @@ namespace Qodalis.Cli.Plugin.Weather;
 /// <param name="VisibilityKm">Visibility in km.</param>
 /// <param name="PressureHpa">Pressure in hPa.</param>
 /// <param name="ObservedAt">
-/// When the answer was received, ISO 8601 UTC in whole seconds (<c>2026-12-03T10:15:00Z</c>; wttr.in's local
-/// observation time has no zone).
+/// When the answer was received, ISO 8601 UTC in whole seconds (<c>2026-12-03T10:15:00Z</c>); null when wttr.in
+/// sent no observation time that can be parsed (<c>localObsDateTime</c>, <c>2026-12-03 11:15 AM</c>, has no zone:
+/// only its presence counts).
 /// </param>
 public sealed record WeatherCurrent(
     string Query,
@@ -33,7 +34,7 @@ public sealed record WeatherCurrent(
     string? WindDirection,
     double? VisibilityKm,
     double? PressureHpa,
-    string ObservedAt);
+    string? ObservedAt);
 
 /// <summary>One day of a forecast: the condition and chance of rain at noon, the day's min and max.</summary>
 /// <param name="Date"><c>YYYY-MM-DD</c>.</param>
@@ -100,7 +101,20 @@ public static class WeatherData
             Text(current, "winddir16Point"),
             Num(current, "visibility"),
             Num(current, "pressure"),
-            observedAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture));
+            IsObservationTime(Text(current, "localObsDateTime"))
+                ? observedAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)
+                : null);
+    }
+
+    /// <summary>True for wttr.in's <c>localObsDateTime</c> (<c>2026-12-03 11:15 AM</c>) when it names a real date and time.</summary>
+    internal static bool IsObservationTime(string? value)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(value?.Trim() ?? string.Empty, @"^(\d{4})-(\d{2})-(\d{2}) (\d{1,2}):(\d{2}) (AM|PM)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        if (!m.Success) return false;
+        int N(int group) => int.Parse(m.Groups[group].Value, CultureInfo.InvariantCulture);
+        int year = N(1), month = N(2), day = N(3), hour = N(4), minute = N(5);
+        return year >= 1 && month is >= 1 and <= 12 && day >= 1 && day <= DateTime.DaysInMonth(year, month) && hour is >= 1 and <= 12 && minute <= 59;
     }
 
     /// <summary>

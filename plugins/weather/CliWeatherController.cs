@@ -30,8 +30,9 @@ public sealed class CliWeatherController(WeatherService weather) : ControllerBas
     {
         if (InvalidLocation(location) is { } error) return Task.FromResult(error);
         var count = 3;
-        // Blank is the default; else digits only, 1 to 3
-        if (!string.IsNullOrWhiteSpace(days) && (!int.TryParse(days.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out count) || count is < 1 or > 3))
+        // Missing: 3; anything else must be 1 to 3 in digits (blank, 1.5 or a repeated days is 400)
+        var raw = Request.Query["days"];
+        if (raw.Count > 0 && (raw.Count > 1 || !int.TryParse((raw[0] ?? string.Empty).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out count) || count is < 1 or > 3))
             return Task.FromResult<IActionResult>(Error(StatusCodes.Status400BadRequest, "days must be a number from 1 to 3"));
         return FetchAsync(() => weather.ForecastAsync(weather.Resolve(location), count, cancellationToken), cancellationToken);
     }

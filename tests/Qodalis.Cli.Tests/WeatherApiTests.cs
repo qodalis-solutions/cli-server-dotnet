@@ -94,7 +94,7 @@ public sealed class WeatherApiTests : IDisposable
             { "current_condition": [{}], "nearest_area": [{ "areaName": [{ "value": "Atlantis" }] }], "weather": [{ "hourly": [] }] }
             """);
         WeatherData.Check(bare.RootElement);
-        Assert.Equal(new WeatherCurrent("x", "Atlantis", null, null, null, null, null, null, null, null, "2026-12-03T10:15:00Z"),
+        Assert.Equal(new WeatherCurrent("x", "Atlantis", null, null, null, null, null, null, null, null, null),
             WeatherData.Current(bare.RootElement, "x", new DateTimeOffset(2026, 12, 3, 10, 15, 0, 450, TimeSpan.Zero)));
         Assert.Equal(new WeatherForecastDay("", null, null, null, null), Assert.Single(WeatherData.Forecast(bare.RootElement, "x").Days));
     }
@@ -128,9 +128,12 @@ public sealed class WeatherApiTests : IDisposable
 
         using var one = JsonDocument.Parse((await GetAsync(h, $"{Api}/forecast?location=Paris&days=%201%20")).Body);
         Assert.Equal(1, one.RootElement.GetProperty("days").GetArrayLength());
-        // Blank is the default
-        using var blank = JsonDocument.Parse((await GetAsync(h, $"{Api}/forecast?location=Paris&days=")).Body);
-        Assert.Equal(3, blank.RootElement.GetProperty("days").GetArrayLength());
+        // Missing is the default; blank and repeated are refused
+        using var missing = JsonDocument.Parse((await GetAsync(h, $"{Api}/forecast?location=Paris")).Body);
+        Assert.Equal(3, missing.RootElement.GetProperty("days").GetArrayLength());
+        Assert.Equal(HttpStatusCode.BadRequest, (await GetAsync(h, $"{Api}/forecast?location=Paris&days=")).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await GetAsync(h, $"{Api}/forecast?location=Paris&days=%20")).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await GetAsync(h, $"{Api}/forecast?location=Paris&days=1&days=2")).Status);
     }
 
     [Fact]
@@ -301,5 +304,20 @@ public sealed class WeatherApiTests : IDisposable
         Assert.Equal("Rome", h.Service<WeatherService>().Resolve(" Rome "));
         // The route is mapped: a bad request is answered before any fetch
         Assert.Equal(HttpStatusCode.BadRequest, (await h.Client.GetAsync($"{Api}/forecast?days=9")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("2026-12-03 10:15 AM", true)]
+    [InlineData("2026-12-03 9:05 pm", true)]
+    [InlineData("2026-02-30 10:15 AM", false)]
+    [InlineData("2026-12-03 13:15 PM", false)]
+    [InlineData("2026-12-03 10:75 AM", false)]
+    [InlineData("2026-12-03T10:15:00Z", false)]
+    [InlineData("", false)]
+    public void ObservedAt_IsNullWithoutAParseableObservationTime(string localObsDateTime, bool observed)
+    {
+        using var doc = JsonDocument.Parse(Answer.Replace("2026-12-03 10:15 AM", localObsDateTime));
+        var current = Qodalis.Cli.Plugin.Weather.WeatherData.Current(doc.RootElement, "Paris", new DateTimeOffset(2026, 12, 3, 10, 15, 0, TimeSpan.Zero));
+        Assert.Equal(observed ? "2026-12-03T10:15:00Z" : null, current.ObservedAt);
     }
 }
