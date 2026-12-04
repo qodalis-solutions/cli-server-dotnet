@@ -95,6 +95,42 @@ public sealed class FakeEngine : IAsyncDisposable
 
         /// <summary>A file the fake compose CLI writes a project name to on <c>down</c>: that project's containers and networks are no longer listed.</summary>
         public string? ComposeDownMarker { get; init; }
+
+        /// <summary>Containers made by <c>POST /containers/create</c> fail to start (500, a port that is already allocated).</summary>
+        public bool FailCreatedStart { get; init; }
+
+        /// <summary>Requests that fail with a status (default 500) and message instead of being served.</summary>
+        public IReadOnlyList<FailRequest>? FailRequests { get; init; }
+    }
+
+    /// <summary>A request the fake fails: matched by method, path and (optionally) query parameters.</summary>
+    public sealed class FailRequest
+    {
+        public required string Method { get; init; }
+
+        public required Regex Path { get; init; }
+
+        /// <summary>Also match these query parameters.</summary>
+        public Dictionary<string, Regex>? Query { get; init; }
+
+        public int Status { get; init; } = 500;
+
+        public required string Message { get; init; }
+    }
+
+    /// <summary>A container made by <c>POST /containers/create</c> (kept in memory for the run).</summary>
+    private sealed class CreatedContainer
+    {
+        public string Id = "";
+        public string Name = "";
+        public string Image = "";
+        public string ImageId = "";
+        public string State = "created";
+        public JsonObject Config = new();
+        public JsonObject HostConfig = new();
+        public JsonObject Networks = new();
+        public JsonArray Mounts = new();
+        public int Number;
     }
 
     private int _statsWaiting;
@@ -120,6 +156,10 @@ public sealed class FakeEngine : IAsyncDisposable
     private readonly List<JsonNode> _createdNetworks = [];
     private readonly HashSet<string> _removedNetworks = [];
     private readonly HashSet<string> _removedContainers = [];
+    private readonly List<CreatedContainer> _created = [];
+    private readonly Dictionary<string, string> _renames = [];
+    private readonly HashSet<string> _pulled = [];
+    private int _createCount;
     private readonly HashSet<string> _stoppedContainers = [];
     private readonly List<(string Container, Res Response)> _followers = [];
     private readonly List<Res> _eventFollowers = [];
@@ -224,10 +264,250 @@ public sealed class FakeEngine : IAsyncDisposable
         }
         var gone = GoneProject();
         if (gone.Length > 0) all = all.Where(c => c["Labels"]?["com.docker.compose.project"]?.ToString() != gone).ToList();
-        foreach (var c in all)
-            if (overrides.TryGetValue(NameOf(c), out var fields))
-                foreach (var (k, v) in fields) c[k] = v == null ? null : JsonValue.Create(v);
+        lock (_lock)
+        {
+            // a removed container stays listed (the fake is stateless), unless it was renamed: a recreate removes its old one
+            all = all.Where(c => !(_removedContainers.Contains(S(c, "Id")) && _renames.ContainsKey(S(c, "Id")))).ToList();
+            foreach (var c in all)
+            {
+                if (overrides.TryGetValue(NameOf(c), out var fields))
+                    foreach (var (k, v) in fields) c[k] = v == null ? null : JsonValue.Create(v);
+                if (_renames.TryGetValue(S(c, "Id"), out var renamed)) c["Names"] = new JsonArray($"/{renamed}");
+            }
+            all.AddRange(_created.Select(CreatedItem));
+        }
         return all;
+    }
+
+    /// <summary>The file name of a fixture container: its name in <c>containers.json</c>, whatever it was renamed to.</summary>
+    private static string BaseName(JsonNode c) =>
+        (Json("containers.json").AsArray().FirstOrDefault(b => S(b, "Id") == S(c, "Id"))?["Names"]?[0]?.ToString() ?? c["Names"]![0]!.ToString())[1..];
+
+    private static List<string> Strs(JsonNode? node) => node is JsonArray a ? a.Select(x => x?.ToString() ?? "").ToList() : [];
+
+    private static bool Truthy(JsonNode? n) => n switch
+    {
+        null => false,
+        JsonValue v when v.TryGetValue<string>(out var str) => str.Length > 0,
+        JsonValue v when v.TryGetValue<bool>(out var b) => b,
+        JsonValue v when v.TryGetValue<double>(out var d) => d != 0,
+        _ => true,
+    };
+
+    private static JsonNode? Clone(JsonNode? n) => n?.DeepClone();
+
+    private static JsonNode CreatedItem(CreatedContainer c)
+    {
+        var running = c.State is "running" or "paused";
+        var ports = new JsonArray();
+        if (running && c.HostConfig["PortBindings"] is JsonObject bindings)
+        {
+            var k = 0;
+            foreach (var (key, list) in bindings)
+            {
+                var i = 0;
+                foreach (var b in list?.AsArray() ?? [])
+                {
+                    var parts = key.Split('/');
+                    var hostIp = S(b, "HostIp");
+                    double.TryParse(S(b, "HostPort"), System.Globalization.CultureInfo.InvariantCulture, out var hostPort);
+                    ports.Add(new JsonObject
+                    {
+                        ["IP"] = hostIp.Length > 0 ? hostIp : "0.0.0.0",
+                        ["PrivatePort"] = double.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture),
+                        ["PublicPort"] = hostPort != 0 ? (int)hostPort : 32768 + k * 10 + i,
+                        ["Type"] = parts.Length > 1 ? parts[1] : "tcp",
+                    });
+                    i++;
+                }
+                k++;
+            }
+        }
+        var status = c.State switch
+        {
+            "created" => "Created", "running" => "Up Less than a second", "paused" => "Up Less than a second (Paused)", _ => "Exited (0) Less than a second ago",
+        };
+        var command = string.Join(' ', Strs(c.Config["Entrypoint"]).Concat(Strs(c.Config["Cmd"])));
+        return new JsonObject
+        {
+            ["Id"] = c.Id, ["Names"] = new JsonArray($"/{c.Name}"), ["Image"] = c.Image, ["ImageID"] = c.ImageId, ["Command"] = command, ["Created"] = 1796379300,
+            ["Ports"] = ports, ["Labels"] = Clone(c.Config["Labels"]) ?? new JsonObject(), ["State"] = c.State, ["Status"] = status,
+            ["HostConfig"] = new JsonObject { ["NetworkMode"] = S(c.HostConfig, "NetworkMode") is { Length: > 0 } nm ? nm : "default" },
+            ["NetworkSettings"] = new JsonObject { ["Networks"] = c.Networks.DeepClone() }, ["Mounts"] = c.Mounts.DeepClone(),
+        };
+    }
+
+    private static JsonNode CreatedInspect(CreatedContainer c)
+    {
+        var running = c.State is "running" or "paused";
+        var entrypoint = Strs(c.Config["Entrypoint"]);
+        var cmd = Strs(c.Config["Cmd"]);
+        var path = c.Config["Entrypoint"] is JsonArray ? (entrypoint.Count > 0 ? entrypoint[0] : "") : (cmd.Count > 0 || c.Config["Cmd"] is JsonArray ? (cmd.Count > 0 ? cmd[0] : "") : "");
+        var args = entrypoint.Count > 0 ? cmd : cmd.Skip(1).ToList();
+        return new JsonObject
+        {
+            ["Id"] = c.Id, ["Created"] = "2026-12-04T10:15:00.000000000Z", ["Path"] = path, ["Args"] = new JsonArray(args.Select(a => (JsonNode?)JsonValue.Create(a)).ToArray()),
+            ["State"] = new JsonObject
+            {
+                ["Status"] = c.State, ["Running"] = running, ["Paused"] = c.State == "paused", ["Restarting"] = false, ["OOMKilled"] = false, ["Dead"] = false,
+                ["Pid"] = running ? 5000 + c.Number : 0, ["ExitCode"] = 0, ["Error"] = "",
+                ["StartedAt"] = running ? "2026-12-04T10:15:00.000000000Z" : "0001-01-01T00:00:00Z", ["FinishedAt"] = "0001-01-01T00:00:00Z",
+            },
+            ["Image"] = c.ImageId, ["Name"] = $"/{c.Name}", ["RestartCount"] = 0, ["Driver"] = "overlayfs", ["Platform"] = "linux",
+            ["HostConfig"] = c.HostConfig.DeepClone(), ["Mounts"] = c.Mounts.DeepClone(), ["Config"] = c.Config.DeepClone(),
+            ["NetworkSettings"] = new JsonObject { ["Networks"] = c.Networks.DeepClone() },
+        };
+    }
+
+    // ---- images the plugin inspects (defaults of a container's image) ----
+
+    private JsonNode? FindImage(string reference)
+    {
+        var normalized = Regex.IsMatch(reference, "(:[^:/]*)$") || reference.Contains('@') ? reference : $"{reference}:latest";
+        var found = Json("images.json").AsArray().Select(i => i!).FirstOrDefault(i =>
+            S(i, "Id") == reference || S(i, "Id") == $"sha256:{reference}" || (reference.Length >= 6 && S(i, "Id").StartsWith($"sha256:{reference}", StringComparison.Ordinal))
+            || (i["RepoTags"]?.AsArray().Any(t => t!.ToString() == normalized) ?? false));
+        if (found != null) return found;
+        bool pulled;
+        lock (_lock) pulled = _pulled.Contains(normalized);
+        return pulled ? new JsonObject { ["Id"] = $"sha256:{Sha($"image:{normalized}")}", ["RepoTags"] = new JsonArray(normalized) } : null;
+    }
+
+    private static JsonObject ImageConfig(JsonNode image, string reference)
+    {
+        var repo = Regex.Replace(image["RepoTags"]?[0]?.ToString() ?? reference, "(:[^:/]*)$", "");
+        return (Json("image-config.json")[repo] as JsonObject)?.DeepClone().AsObject() ?? new JsonObject();
+    }
+
+    /// <summary>An endpoint of a network as the engine reports it (addresses are counted per created container).</summary>
+    private static JsonObject NetworkEndpoint(JsonNode network, int number, JsonNode? config)
+    {
+        var endpoint = new JsonObject
+        {
+            ["NetworkID"] = S(network, "Id"), ["EndpointID"] = Sha($"endpoint:{S(network, "Name")}:{number}"), ["Gateway"] = "172.30.0.1",
+            ["IPAddress"] = config?["IPAMConfig"]?["IPv4Address"]?.ToString() ?? $"172.30.0.{number + 1}", ["MacAddress"] = $"02:42:ac:1e:00:0{number}",
+        };
+        if (Truthy(config?["Aliases"])) endpoint["Aliases"] = Clone(config!["Aliases"]);
+        if (Truthy(config?["IPAMConfig"])) endpoint["IPAMConfig"] = Clone(config!["IPAMConfig"]);
+        return endpoint;
+    }
+
+    /// <summary><c>POST /containers/create</c>: keeps the container in memory with the image's defaults merged into its configuration (as the engine does).</summary>
+    private void Create(Dictionary<string, string> query, JsonNode? body, Res res)
+    {
+        var b = body as JsonObject ?? new JsonObject();
+        var reference = b["Image"]?.ToString() ?? "";
+        var image = FindImage(reference);
+        if (image == null) { Fail(res, 404, $"No such image: {reference}"); return; }
+        int number;
+        lock (_lock) number = ++_createCount;
+        var id = Sha($"created:{number}");
+        var name = query.TryGetValue("name", out var qn) ? qn : $"fake_{number}";
+        var clash = Containers().FirstOrDefault(c => c["Names"]![0]!.ToString() == $"/{name}");
+        if (clash != null) { Fail(res, 409, $"Conflict. The container name \"/{name}\" is already in use by container \"{S(clash, "Id")}\". You have to remove (or rename) that container to be able to reuse that name."); return; }
+        var defaults = ImageConfig(image, reference);
+        var config = new JsonObject();
+        foreach (var (k, v) in b)
+            if (k is not ("HostConfig" or "NetworkingConfig")) config[k] = Clone(v);
+        var envKeys = new List<string>();
+        var env = new Dictionary<string, string>();
+        foreach (var e in Strs(defaults["Env"]).Concat(Strs(b["Env"])))
+        {
+            var eq = e.IndexOf('=');
+            var key = eq >= 0 ? e[..eq] : e[..Math.Max(0, e.Length - 1)];
+            if (!env.ContainsKey(key)) envKeys.Add(key);
+            env[key] = e;
+        }
+        var ownEntrypoint = b.ContainsKey("Entrypoint");
+        var entrypoint = ownEntrypoint ? Strs(b["Entrypoint"]).Where(x => x != "").ToList() : Strs(defaults["Entrypoint"]);
+        config["Hostname"] = b["Hostname"]?.DeepClone() ?? id[..12];
+        config["Env"] = new JsonArray(envKeys.Select(k => (JsonNode?)JsonValue.Create(env[k])).ToArray());
+        config["Cmd"] = Clone(b["Cmd"]) ?? (ownEntrypoint ? null : Clone(defaults["Cmd"]));
+        config["Entrypoint"] = entrypoint.Count > 0 ? new JsonArray(entrypoint.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray()) : null;
+        config["WorkingDir"] = Clone(b["WorkingDir"]) ?? Clone(defaults["WorkingDir"]) ?? "";
+        config["User"] = Clone(b["User"]) ?? Clone(defaults["User"]) ?? "";
+        var labels = new JsonObject();
+        foreach (var (k, v) in defaults["Labels"] as JsonObject ?? new JsonObject()) labels[k] = Clone(v);
+        foreach (var (k, v) in b["Labels"] as JsonObject ?? new JsonObject()) labels[k] = Clone(v);
+        config["Labels"] = labels;
+        var healthcheck = b["Healthcheck"] ?? defaults["Healthcheck"];
+        if (Truthy(healthcheck)) config["Healthcheck"] = Clone(healthcheck);
+        var stopSignal = b["StopSignal"] ?? defaults["StopSignal"];
+        if (Truthy(stopSignal)) config["StopSignal"] = Clone(stopSignal);
+        var hostConfig = new JsonObject
+        {
+            ["NetworkMode"] = "default",
+            ["RestartPolicy"] = new JsonObject { ["Name"] = "no", ["MaximumRetryCount"] = 0 },
+        };
+        foreach (var (k, v) in b["HostConfig"] as JsonObject ?? new JsonObject()) hostConfig[k] = Clone(v);
+        var mounts = new JsonArray();
+        foreach (var m in hostConfig["Mounts"] as JsonArray ?? [])
+        {
+            var named = S(m, "Type") == "volume" ? (Truthy(m!["Source"]) ? S(m, "Source") : Sha($"volume:anonymous:{id}:{S(m, "Target")}")) : null;
+            var mount = new JsonObject { ["Type"] = Clone(m!["Type"]) };
+            if (named != null) mount["Name"] = named;
+            mount["Source"] = named != null ? $"/var/lib/docker/volumes/{named}/_data" : (m["Source"]?.ToString() ?? "");
+            mount["Destination"] = Clone(m["Target"]);
+            mount["Mode"] = "";
+            mount["RW"] = m["ReadOnly"] is not JsonValue ro || !(ro.TryGetValue<bool>(out var roValue) && roValue);
+            mount["Propagation"] = "";
+            mounts.Add(mount);
+        }
+        var networks = new JsonObject();
+        var mode = hostConfig["NetworkMode"]?.ToString() ?? "";
+        var endpoints = b["NetworkingConfig"]?["EndpointsConfig"] as JsonObject;
+        var attach = endpoints?.Select(p => p.Key).ToList() ?? [];
+        var names = attach.Count > 0 ? attach : mode is "host" or "none" || mode.StartsWith("container:", StringComparison.Ordinal) ? new List<string>() : new List<string> { mode == "default" ? "bridge" : mode };
+        foreach (var n in names)
+        {
+            var network = Networks().FirstOrDefault(x => S(x, "Name") == n);
+            if (network == null) { Fail(res, 404, $"network {n} not found"); return; }
+            networks[n] = NetworkEndpoint(network, number, endpoints?[n]);
+        }
+        lock (_lock) _created.Add(new CreatedContainer { Id = id, Name = name, Image = reference, ImageId = S(image, "Id"), State = "created", Config = config, HostConfig = hostConfig, Networks = networks, Mounts = mounts, Number = number });
+        Send(res, 201, new JsonObject { ["Id"] = id, ["Warnings"] = new JsonArray() });
+    }
+
+    private void ActionCreated(CreatedContainer made, string action, Res res)
+    {
+        string state;
+        lock (_lock) state = made.State;
+        switch (action)
+        {
+            case "start":
+                if (_options.FailCreatedStart) { Fail(res, 500, $"driver failed programming external connectivity on endpoint {made.Name}: Bind for 0.0.0.0:8080 failed: port is already allocated"); return; }
+                lock (_lock) made.State = "running";
+                Send(res, state == "running" ? 304 : 204);
+                break;
+            case "stop":
+                lock (_lock) made.State = "exited";
+                Send(res, state is "exited" or "created" ? 304 : 204);
+                break;
+            case "restart":
+                lock (_lock) made.State = "running";
+                Send(res, 204);
+                break;
+            case "kill":
+                if (state is not ("running" or "paused")) { Fail(res, 409, $"Cannot kill container: {made.Name}: Container {made.Id} is not running"); return; }
+                lock (_lock) made.State = "exited";
+                Send(res, 204);
+                break;
+            case "pause":
+                if (state != "running") { Fail(res, 409, $"Container {made.Id} is not running"); return; }
+                lock (_lock) made.State = "paused";
+                Send(res, 204);
+                break;
+            case "unpause":
+                if (state != "paused") { Fail(res, 409, $"Container {made.Id} is not paused"); return; }
+                lock (_lock) made.State = "running";
+                Send(res, 204);
+                break;
+        }
+    }
+
+    private CreatedContainer? MadeBy(JsonNode c)
+    {
+        lock (_lock) return _created.FirstOrDefault(x => x.Id == S(c, "Id"));
     }
 
     /// <summary>The project the fake compose CLI took down (see <see cref="Options.ComposeDownMarker"/>).</summary>
@@ -514,6 +794,9 @@ public sealed class FakeEngine : IAsyncDisposable
             await Task.Delay(Timeout.Infinite, _closed.Token).ConfigureAwait(false);
             return;
         }
+        var failing = _options.FailRequests?.FirstOrDefault(f => f.Method == method && f.Path.IsMatch(path)
+            && (f.Query ?? []).All(p => p.Value.IsMatch(query.GetValueOrDefault(p.Key, ""))));
+        if (failing != null) { Fail(res, failing.Status, failing.Message); return; }
         try
         {
             await RouteAsync(method, path, query, body, res).ConfigureAwait(false);
@@ -552,7 +835,11 @@ public sealed class FakeEngine : IAsyncDisposable
         {
             var c = FindContainer(Decode(m.Groups[1].Value));
             if (c == null) { Fail(res, 404, $"No such container: {m.Groups[1].Value}"); return; }
-            Send(res, 200, Json($"container-{NameOf(c)}.json"));
+            var made = MadeBy(c);
+            if (made != null) { Send(res, 200, CreatedInspect(made)); return; }
+            var inspect = Json($"container-{BaseName(c)}.json");
+            lock (_lock) if (_renames.TryGetValue(S(c, "Id"), out var renamed)) inspect["Name"] = $"/{renamed}";
+            Send(res, 200, inspect);
             return;
         }
         if (method == "GET" && (m = Regex.Match(path, @"^/containers/([^/]+)/logs$")).Success) { await LogsAsync(Decode(m.Groups[1].Value), query, res).ConfigureAwait(false); return; }
@@ -560,7 +847,7 @@ public sealed class FakeEngine : IAsyncDisposable
         {
             var c = FindContainer(Decode(m.Groups[1].Value));
             if (c == null) { Fail(res, 404, $"No such container: {m.Groups[1].Value}"); return; }
-            var name = NameOf(c);
+            var name = BaseName(c);
             var file = $"stats-{(name.StartsWith("clone-") ? "toolbox" : name)}.json";
             if (!Exists(file)) { Fail(res, 409, $"container {S(c, "Id")} is not running"); return; }
             if (_options.StatsDelayMs > 0)
@@ -617,10 +904,70 @@ public sealed class FakeEngine : IAsyncDisposable
             Send(res, 200);
             return;
         }
+        if (method == "POST" && path == "/containers/create") { Create(query, body, res); return; }
+        if (method == "POST" && (m = Regex.Match(path, @"^/containers/([^/]+)/rename$")).Success)
+        {
+            var c = FindContainer(Decode(m.Groups[1].Value));
+            if (c == null) { Fail(res, 404, $"No such container: {m.Groups[1].Value}"); return; }
+            var clash = Containers().FirstOrDefault(x => x["Names"]![0]!.ToString() == $"/{Q("name")}" && S(x, "Id") != S(c, "Id"));
+            if (clash != null) { Fail(res, 409, $"Conflict. The container name \"/{Q("name")}\" is already in use by container \"{S(clash, "Id")}\". You have to remove (or rename) that container to be able to reuse that name."); return; }
+            var made = MadeBy(c);
+            lock (_lock)
+            {
+                if (made != null) made.Name = Q("name");
+                else _renames[S(c, "Id")] = Q("name");
+            }
+            Send(res, 204);
+            return;
+        }
+        if (method == "POST" && (m = Regex.Match(path, @"^/containers/([^/]+)/update$")).Success)
+        {
+            var c = FindContainer(Decode(m.Groups[1].Value));
+            if (c == null) { Fail(res, 404, $"No such container: {m.Groups[1].Value}"); return; }
+            var made = MadeBy(c);
+            if (made != null && body is JsonObject update) lock (_lock) foreach (var (k, v) in update) made.HostConfig[k] = Clone(v);
+            Send(res, 200, new JsonObject { ["Warnings"] = new JsonArray() });
+            return;
+        }
+        if (method == "POST" && (m = Regex.Match(path, @"^/networks/([^/]+)/connect$")).Success)
+        {
+            var reference = Decode(m.Groups[1].Value);
+            var network = Networks().FirstOrDefault(n => S(n, "Name") == reference || S(n, "Id") == reference);
+            if (network == null) { Fail(res, 404, $"network {reference} not found"); return; }
+            var c = FindContainer(body?["Container"]?.ToString() ?? "");
+            if (c == null) { Fail(res, 404, $"No such container: {body?["Container"]}"); return; }
+            var made = MadeBy(c);
+            if (made != null) lock (_lock) made.Networks[S(network, "Name")] = NetworkEndpoint(network, made.Number, body?["EndpointConfig"]);
+            Send(res, 200);
+            return;
+        }
+        if (method == "GET" && (m = Regex.Match(path, @"^/images/(.+)/json$")).Success)
+        {
+            var reference = Decode(m.Groups[1].Value);
+            var image = FindImage(reference);
+            if (image == null) { Fail(res, 404, $"No such image: {reference}"); return; }
+            var answer = new JsonObject { ["Id"] = S(image, "Id") };
+            if (image["RepoTags"] != null) answer["RepoTags"] = Clone(image["RepoTags"]);
+            answer["Config"] = ImageConfig(image, reference);
+            Send(res, 200, answer);
+            return;
+        }
         if (method == "DELETE" && (m = Regex.Match(path, @"^/containers/([^/]+)$")).Success)
         {
             var c = FindContainer(Decode(m.Groups[1].Value));
             if (c == null) { Fail(res, 404, $"No such container: {m.Groups[1].Value}"); return; }
+            var madeContainer = MadeBy(c);
+            if (madeContainer != null)
+            {
+                if (madeContainer.State is "running" or "paused" && Q("force") != "1")
+                {
+                    Fail(res, 409, $"You cannot remove a running container {S(c, "Id")}. Stop the container before attempting removal or force remove");
+                    return;
+                }
+                lock (_lock) _created.Remove(madeContainer);
+                Send(res, 204);
+                return;
+            }
             bool stopped;
             lock (_lock) stopped = _stoppedContainers.Contains(S(c, "Id"));
             if (S(c, "State") != "exited" && !stopped && Q("force") != "1")
@@ -771,7 +1118,7 @@ public sealed class FakeEngine : IAsyncDisposable
     {
         var c = FindContainer(reference);
         if (c == null) { Fail(res, 404, $"No such container: {reference}"); return; }
-        var name = NameOf(c);
+        var name = BaseName(c);
         var tty = Json($"container-{name}.json")["Config"]?["Tty"]?.GetValue<bool>() == true;
         var entries = Json($"logs-{name}.json").AsArray().Select(e => (Stream: S(e, "stream"), Time: S(e, "time"), Text: S(e, "text"))).ToList();
         if (name == "web" && _options.LongLogLine > 0) entries.Add(("stdout", "2026-12-04T10:14:59.000000000Z", new string('x', _options.LongLogLine)));
@@ -804,6 +1151,8 @@ public sealed class FakeEngine : IAsyncDisposable
     {
         var c = FindContainer(reference);
         if (c == null) { Fail(res, 404, $"No such container: {reference}"); return; }
+        var made = MadeBy(c);
+        if (made != null) { ActionCreated(made, action, res); return; }
         var state = S(c, "State");
         var id = S(c, "Id");
         switch (action)
@@ -842,6 +1191,8 @@ public sealed class FakeEngine : IAsyncDisposable
         var repo = Regex.Replace(query.GetValueOrDefault("fromImage", ""), "@.*$", "");
         var file = $"pull-{repo.Replace('/', '_')}.json";
         if (!Exists(file)) { Fail(res, 404, $"pull access denied for {repo}, repository does not exist or may require 'docker login'"); return; }
+        var fromImage = query.GetValueOrDefault("fromImage", "");
+        lock (_lock) _pulled.Add(query.TryGetValue("tag", out var tag) && tag.Length > 0 ? $"{fromImage}:{tag}" : fromImage.Contains('@') ? fromImage : $"{fromImage}:latest");
         res.StartStream(200, "application/json");
         var lines = Json(file).AsArray().Select(l => l!.ToJsonString(JsonOut)).ToList();
         res.Write(Encoding.UTF8.GetBytes(string.Join("\r\n", lines.Take(4)) + "\r\n"));

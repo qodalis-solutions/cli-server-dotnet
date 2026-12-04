@@ -156,6 +156,8 @@ public sealed class DockerHarness : IAsyncDisposable
             CloneRunning = e?.CloneRunning ?? 0,
             StatsDelayMs = e?.StatsDelayMs ?? 0,
             ComposeDownMarker = composeMarker,
+            FailCreatedStart = e?.FailCreatedStart ?? false,
+            FailRequests = e?.FailRequests,
         }).ListenAsync();
         // The tests run as an anonymous caller unless they say otherwise (allowUnprotected: false)
         var settings = new DockerSettings
@@ -165,6 +167,7 @@ public sealed class DockerHarness : IAsyncDisposable
         };
         if (options.Settings != null) settings = options.Settings(settings);
         var counter = 0;
+        var suffixes = 0;
         DockerHarness? harness = null;
         var users = await UsersTestHost.StartAsync(
             o =>
@@ -181,6 +184,7 @@ public sealed class DockerHarness : IAsyncDisposable
                     o.Settings = () => harness!.Settings;
                     o.Now = () => FakeEngine.FixtureNow;
                     o.NewId = () => $"op-{Interlocked.Increment(ref counter)}";
+                    o.Suffix = () => Interlocked.Increment(ref suffixes).ToString("x").PadLeft(6, '0');
                     o.StatsGap = TimeSpan.Zero;
                     if (options.PullSilence != null) o.PullSilence = options.PullSilence;
                     o.ComposeTimeout = options.ComposeTimeout;

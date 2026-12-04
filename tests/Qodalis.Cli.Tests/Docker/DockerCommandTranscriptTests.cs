@@ -25,9 +25,11 @@ public sealed class DockerCommandTranscriptTests
     /// <param name="DeadHost">An extra host <c>remote</c> at a closed port.</param>
     /// <param name="Sessions">The terminal can run interactive sessions.</param>
     /// <param name="Setup">Prepares the harness before the command runs (compose folders).</param>
-    public sealed record Scenario(string Line, Func<DockerSettings, DockerSettings>? Settings, string? SettingsJson, bool DeadHost, bool Sessions, Action<DockerHarness>? Setup = null)
+    /// <param name="Engine">Options of the fake engine (a created container that fails to start).</param>
+    /// <param name="EngineJson">How the engine options are written in the transcript's command text.</param>
+    public sealed record Scenario(string Line, Func<DockerSettings, DockerSettings>? Settings, string? SettingsJson, bool DeadHost, bool Sessions, Action<DockerHarness>? Setup = null, FakeEngine.Options? Engine = null, string? EngineJson = null)
     {
-        public string Text => Line + (SettingsJson != null ? $" {SettingsJson}" : "") + (DeadHost ? " [+ host remote: tcp://127.0.0.1:1]" : "") + (Sessions ? " [sessions]" : "");
+        public string Text => Line + (SettingsJson != null ? $" {SettingsJson}" : "") + (DeadHost ? " [+ host remote: tcp://127.0.0.1:1]" : "") + (Sessions ? " [sessions]" : "") + (EngineJson != null ? $" [engine {EngineJson}]" : "");
     }
 
     /// <summary>A stack folder with a compose file under the harness's <c>/srv</c> (the fake compose CLI fails <c>up</c> of a <c>fail-*</c> project).</summary>
@@ -178,9 +180,55 @@ public sealed class DockerCommandTranscriptTests
         new("docker system events --since 5m", Hide, "{\"hide\":[\"internal-*\"]}", false, false),
         new("docker system events --since soon", null, null, false, false),
         new("docker system events --follow", null, null, false, false),
+        new("docker run --name demo -p 8081:80 -e MODE=test --restart unless-stopped nginx:1.27", null, null, false, false),
+        new("docker run --name demo2 nginx:1.27 nginx -g \"daemon off;\"", null, null, false, false),
+        new("docker run -d --rm --name tmp alpine:3.20 echo hi", null, null, false, false),
+        new("docker run --name nets --network shop_default --network-alias app --network backnet nginx:1.27", null, null, false, false),
+        new("docker run --name vols -v data:/data -v /srv/data:/host:ro --tmpfs /scratch:size=64m nginx:1.27", s => s with { BindMounts = ["/srv"] }, "{\"bindMounts\":[\"/srv\"]}", false, false),
+        new("docker run --name big -m 512m --memory-swap 1g --cpus 1.5 --cpu-shares 512 --pids-limit 200 --ulimit nofile=1024:2048 --shm-size 128m nginx:1.27", null, null, false, false),
+        new("docker run --name checked --health-cmd \"curl -f http://localhost/\" --health-interval 30s --health-retries 3 --stop-signal SIGQUIT --stop-timeout 20 nginx:1.27", null, null, false, false),
+        new("docker run --name quoted -e \"GREETING=hello world\" -l team=web --entrypoint sh alpine:3.20 -c \"echo $GREETING\"", null, null, false, false),
+        new("docker run --pull never nginx:1.26", null, null, false, false),
+        new("docker run --pull always --name fresh alpine:3.20", null, null, false, false),
+        new("docker run --privileged nginx:1.27", null, null, false, false),
+        new("docker run --name priv --privileged --cap-add NET_ADMIN --network host nginx:1.27", s => s with { AllowPrivileged = true }, "{\"allowPrivileged\":true}", false, false),
+        new("docker run -v /etc:/host nginx:1.27", null, null, false, false),
+        new("docker run -v /etc:/host nginx:1.27", s => s with { BindMounts = ["/srv"] }, "{\"bindMounts\":[\"/srv\"]}", false, false),
+        new("docker run --name web nginx:1.27", null, null, false, false),
+        new("docker run --name internal-x nginx:1.27", Hide, "{\"hide\":[\"internal-*\"]}", false, false),
+        new("docker run --name boom nginx:1.27", null, null, false, false, Engine: new FakeEngine.Options { FailCreatedStart = true }, EngineJson: "{\"failCreatedStart\":true}"),
+        new("docker create --name later -p 8082:80 nginx:1.27", null, null, false, false),
+        new("docker create --name later --restart on-failure:3 -m 256m nginx:1.27", s => s with { ReadOnly = true }, "{\"readOnly\":true}", false, false),
+        new("docker run nothing/here:1", null, null, false, false),
+        new("docker run", null, null, false, false),
+        new("docker run --bogus nginx:1.27", null, null, false, false),
+        new("docker run -z nginx:1.27", null, null, false, false),
+        new("docker run --env-file app.env nginx:1.27", null, null, false, false),
+        new("docker run -m 1000 nginx:1.27", null, null, false, false),
+        new("docker run -m lots nginx:1.27", null, null, false, false),
+        new("docker run -p 99999:80 nginx:1.27", null, null, false, false),
+        new("docker run --restart sometimes nginx:1.27", null, null, false, false),
+        new("docker run --network-alias app nginx:1.27", null, null, false, false),
+        new("docker run --network host --network backnet nginx:1.27", s => s with { AllowPrivileged = true }, "{\"allowPrivileged\":true}", false, false),
+        new("docker run --name Bad_Name! nginx:1.27", null, null, false, false),
+        new("docker run nginx:1.27", s => s with { AllowUnprotected = false }, "{\"allowUnprotected\":false}", false, false),
+        new("docker --host nope run nginx:1.27", null, null, false, false),
+        new("docker update --memory 512m --restart always toolbox", null, null, false, false),
+        new("docker update toolbox --cpus 2 --pids-limit 50 --restart on-failure:5", null, null, false, false),
+        new("docker update toolbox", null, null, false, false),
+        new("docker update --memory 0 toolbox", null, null, false, false),
+        new("docker update --name other toolbox", null, null, false, false),
+        new("docker update --memory 512m postgres-prod", Protect, "{\"protect\":[\"postgres*\"]}", false, false),
+        new("docker update --memory 512m web", null, null, false, false),
+        new("docker update --memory 512m nope", null, null, false, false),
+        new("docker update --memory 512m internal-agent", Hide, "{\"hide\":[\"internal-*\"]}", false, false),
+        new("docker update --memory 1000 toolbox", null, null, false, false),
+        new("docker update --memory 512m toolbox", s => s with { ReadOnly = true }, "{\"readOnly\":true}", false, false),
+        new("docker update --memory 512m", null, null, false, false),
+        new("docker update --memory 512m toolbox web", null, null, false, false),
     ];
 
-    private static readonly string[] BooleanFlags = ["--json", "--all", "--yes", "--force", "--volumes", "--internal", "--timestamps", "--follow"];
+    private static readonly string[] BooleanFlags = ["--json", "--all", "--yes", "--force", "--volumes", "--internal", "--timestamps", "--follow", "--rm", "--privileged", "--init", "--no-healthcheck", "-d", "-P", "-t", "-i", "-it", "--read-only"];
 
     /// <summary>The body of <c>/execute</c> as the web terminal sends it: the sub-commands the registry knows become <c>chainCommands</c>.</summary>
     public static Dictionary<string, object?> Body(ICliCommandRegistry registry, string line, int? outputVersion, bool sessions = false)
@@ -224,7 +272,7 @@ public sealed class DockerCommandTranscriptTests
     /// <summary>One transcript line: <c>{ command, exitCode, outputs }</c>, the answer as the server wrote it.</summary>
     public static async Task<string> RunAsync(Scenario scenario, int version)
     {
-        await using var h = await DockerHarness.StartAsync(new DockerHarnessOptions { Unix = true, Settings = scenario.Settings });
+        await using var h = await DockerHarness.StartAsync(new DockerHarnessOptions { Unix = true, Settings = scenario.Settings, Engine = scenario.Engine });
         scenario.Setup?.Invoke(h);
         if (scenario.DeadHost) h.Settings = h.Settings with { Hosts = new Dictionary<string, DockerHostConfig?> { ["remote"] = new DockerHostConfig { Endpoint = "tcp://127.0.0.1:1" } } };
         var res = await h.Client.PostAsJsonAsync("/api/v1/qcli/execute", Body(h.Services.GetRequiredService<ICliCommandRegistry>(), scenario.Line, version, scenario.Sessions));

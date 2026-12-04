@@ -11,7 +11,30 @@ namespace Qodalis.Cli.Tests.Docker;
 /// </summary>
 public sealed class DockerExpectedRestTests
 {
-    private sealed record Scenario(string Name, string Method, string Path, string? Body = null, Func<DockerSettings, DockerSettings>? Settings = null, bool WaitOperation = false, Action<DockerHarness>? Setup = null);
+    /// <summary>The body is <c>{ spec: Change(the spec of Container), ...Extra }</c>, the spec read from <c>GET /admin/containers/&lt;Container&gt;/spec</c> first.</summary>
+    private sealed record Edit(string Container, Func<JsonObject, JsonObject> Change, string? Extra = null);
+
+    private sealed record Scenario(string Name, string Method, string Path, string? Body = null, Func<DockerSettings, DockerSettings>? Settings = null, bool WaitOperation = false, Action<DockerHarness>? Setup = null, FakeEngine.Options? Engine = null, Edit? Edit = null);
+
+    /// <summary>A change of the spec in place (the copy is edited, as the spread of Node's change functions).</summary>
+    private static Func<JsonObject, JsonObject> S(Action<JsonObject> change) => spec =>
+    {
+        var copy = (JsonObject)spec.DeepClone();
+        change(copy);
+        return copy;
+    };
+
+    private static void AddEnv(JsonObject spec, string entry) => spec["env"] = Appended(spec["env"], JsonValue.Create(entry)!);
+
+    /// <summary>The array with one more item at its end (the item is added in place when the key does not exist yet: a new array).</summary>
+    private static JsonArray Appended(JsonNode? array, JsonNode item)
+    {
+        var copy = array is JsonArray a ? (JsonArray)a.DeepClone() : [];
+        copy.Add(item);
+        return copy;
+    }
+
+    private static readonly JsonSerializerOptions Relaxed = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>A stack folder with a compose file under the harness's <c>/srv</c> (the fake compose CLI fails <c>up</c> of a <c>fail-*</c> project).</summary>
     private static Action<DockerHarness> WithStack(string name) => h =>
@@ -86,6 +109,55 @@ public sealed class DockerExpectedRestTests
         new("stats-duplicates", "GET", "/stats?ids=web,aa11bb2,web"),
         new("stack-down-protected", "POST", "/admin/stacks/shop/down", Settings: s => s with { Protect = ["db"] }),
         new("unknown-host", "GET", "/containers?host=nope"),
+        // ---- creating and editing containers (section 13) ----
+        new("container-spec-toolbox", "GET", "/admin/containers/toolbox/spec", null),
+        new("container-spec-stack", "GET", "/admin/containers/web/spec", null),
+        new("container-spec-protected", "GET", "/admin/containers/postgres-prod/spec", null, Settings: Protect),
+        new("container-spec-hidden", "GET", "/admin/containers/internal-agent/spec", null, Settings: Hide),
+        new("container-create", "POST", "/admin/containers", """{"spec":{"name":"demo","image":"nginx:1.27","ports":[{"private":80,"public":8081}],"env":["MODE=test"],"restartPolicy":"unless-stopped"}}""", WaitOperation: true),
+        new("container-create-unnamed", "POST", "/admin/containers", """{"spec":{"image":"alpine:3.20","command":["sleep","30"]}}""", WaitOperation: true),
+        new("container-create-no-start", "POST", "/admin/containers", """{"spec":{"name":"later","image":"nginx:1.27"},"start":false}""", WaitOperation: true),
+        new("container-create-pull", "POST", "/admin/containers", """{"spec":{"name":"older","image":"nginx:1.26"}}""", WaitOperation: true),
+        new("container-create-pull-never", "POST", "/admin/containers", """{"spec":{"name":"older","image":"nginx:1.26"},"pull":"never"}""", WaitOperation: true),
+        new("container-create-pull-denied", "POST", "/admin/containers", """{"spec":{"image":"nothing/here:1"}}""", WaitOperation: true),
+        new("container-create-start-failed", "POST", "/admin/containers", """{"spec":{"name":"boom","image":"nginx:1.27","ports":[{"private":80,"public":8080}]}}""", WaitOperation: true, Engine: new FakeEngine.Options { FailCreatedStart = true }),
+        new("container-create-networks", "POST", "/admin/containers", """{"spec":{"name":"nets","image":"nginx:1.27","networks":[{"name":"shop_default","aliases":["app"]},{"name":"backnet"}]}}""", WaitOperation: true),
+        new("container-create-bind", "POST", "/admin/containers", """{"spec":{"name":"bound","image":"nginx:1.27","mounts":[{"type":"bind","source":"/srv/data/../data","destination":"/data","readOnly":true},{"type":"volume","source":"bound_data","destination":"/var/lib/data"},{"type":"tmpfs","destination":"/scratch","tmpfsSizeBytes":1048576}]}}""", Settings: s => s with { BindMounts = ["/srv/"] }, WaitOperation: true),
+        new("container-create-bind-refused", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","mounts":[{"type":"bind","source":"/srv/data","destination":"/data"}]}}"""),
+        new("container-create-bind-outside", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","mounts":[{"type":"bind","source":"/srv/../etc","destination":"/data"}]}}""", Settings: s => s with { BindMounts = ["/srv"] }),
+        new("container-create-privileged-refused", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","privileged":true}}"""),
+        new("container-create-host-network-refused", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","networkMode":"host"}}"""),
+        new("container-create-privileged", "POST", "/admin/containers", """{"spec":{"name":"priv","image":"nginx:1.27","privileged":true,"capAdd":["NET_ADMIN"],"networkMode":"host"}}""", Settings: s => s with { AllowPrivileged = true }, WaitOperation: true),
+        new("container-create-unknown-field", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","colour":"red"}}"""),
+        new("container-create-no-image", "POST", "/admin/containers", """{"spec":{"name":"x"}}"""),
+        new("container-create-memory", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","memoryBytes":1000}}"""),
+        new("container-create-labels-reserved", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","labels":{"com.docker.compose.project":"x"}}}"""),
+        new("container-create-networks-host", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","networkMode":"host","networks":[{"name":"backnet"}]}}""", Settings: s => s with { AllowPrivileged = true }),
+        new("container-create-unknown-network", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","networks":[{"name":"nope"}]}}"""),
+        new("container-create-name-conflict", "POST", "/admin/containers", """{"spec":{"name":"web","image":"nginx:1.27"}}"""),
+        new("container-create-hidden-name", "POST", "/admin/containers", """{"spec":{"name":"internal-x","image":"nginx:1.27"}}""", Settings: Hide),
+        new("container-create-protected-name", "POST", "/admin/containers", """{"spec":{"name":"postgres-test","image":"postgres:17"}}""", Settings: Protect),
+        new("container-create-hidden-label", "POST", "/admin/containers", """{"spec":{"name":"sneaky","image":"nginx:1.27","labels":{"qodalis.hidden":"true"}}}""", Settings: s => s with { Hide = ["label:qodalis.hidden=true"] }),
+        new("container-create-read-only", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27"}}""", Settings: s => s with { ReadOnly = true }),
+        new("container-create-unprotected-refused", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27"}}""", Settings: s => s with { AllowUnprotected = false }),
+        new("container-update-in-place", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => { s["restartPolicy"] = "always"; s.Remove("maxRetries"); s["memoryBytes"] = 536870912; s["cpus"] = 1; s["pidsLimit"] = 200; })), WaitOperation: true),
+        new("container-update-unchanged", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(_ => { })), WaitOperation: true),
+        new("container-update-recreate", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => { s["workdir"] = "/srv"; AddEnv(s, "EXTRA=1"); s["ports"] = JsonNode.Parse("""[{"private":22,"public":2223,"ip":"127.0.0.1"}]"""); })), WaitOperation: true),
+        new("container-update-rename", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => s["name"] = "toolbox2")), WaitOperation: true),
+        new("container-update-limit-removed", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => { s.Remove("memoryBytes"); s.Remove("memorySwapBytes"); })), WaitOperation: true),
+        new("container-update-pull-always", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(_ => { }), Extra: """{"pull":"always"}"""), WaitOperation: true),
+        new("container-update-restore", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => s["workdir"] = "/srv")), WaitOperation: true, Engine: new FakeEngine.Options { FailCreatedStart = true }),
+        new("container-update-privileged-kept", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => AddEnv(s, "EXTRA=1"))), WaitOperation: true),
+        new("container-update-privileged-added", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => s["capAdd"] = Appended(s["capAdd"], "SYS_ADMIN")))),
+        new("container-update-bind-added", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => s["mounts"] = Appended(s["mounts"], JsonNode.Parse("""{"type":"bind","source":"/etc","destination":"/host-etc"}""")!)))),
+        new("container-update-masked-missing", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => AddEnv(s, "NOPE_TOKEN=••••••")))),
+        new("container-update-name-conflict", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => s["name"] = "web"))),
+        new("container-update-protected", "PUT", "/admin/containers/postgres-prod", """{"spec":{"image":"postgres:17"}}""", Settings: Protect),
+        new("container-update-stack", "PUT", "/admin/containers/web", """{"spec":{"image":"nginx:1.27"}}"""),
+        new("container-update-hidden", "PUT", "/admin/containers/internal-agent", """{"spec":{"image":"qodalis/agent:1"}}""", Settings: Hide),
+        new("container-update-unknown", "PUT", "/admin/containers/nope", """{"spec":{"image":"nginx:1.27"}}"""),
+        new("container-update-invalid", "PUT", "/admin/containers/toolbox", """{"spec":{"image":"alpine:3.20","cpus":5000}}"""),
+        new("container-update-read-only", "PUT", "/admin/containers/toolbox", """{"spec":{"image":"alpine:3.20"}}""", Settings: s => s with { ReadOnly = true }),
     ];
 
     private static readonly string ExpectedDir = Path.Combine(FakeEngine.FixturesDir, "expected", "rest");
@@ -101,17 +173,26 @@ public sealed class DockerExpectedRestTests
     public async Task TheRestAnswer_EqualsTheCommittedFile(string name)
     {
         var s = Scenarios.Single(x => x.Name == name);
-        await using var h = await DockerHarness.StartAsync(new DockerHarnessOptions { Unix = true, Settings = s.Settings });
+        await using var h = await DockerHarness.StartAsync(new DockerHarnessOptions { Unix = true, Settings = s.Settings, Engine = s.Engine });
         s.Setup?.Invoke(h);
         var api = new DockerApi(h);
+        var body = s.Body;
+        if (s.Edit != null)
+        {
+            var read = await api.Get($"/admin/containers/{s.Edit.Container}/spec");
+            var edited = new JsonObject { ["spec"] = s.Edit.Change((JsonObject)read["spec"]!.DeepClone()) };
+            if (s.Edit.Extra != null)
+                foreach (var (k, v) in JsonNode.Parse(s.Edit.Extra)!.AsObject()) edited[k] = v?.DeepClone();
+            body = edited.ToJsonString(Relaxed);
+        }
         var res = s.Method switch
         {
             "GET" => await api.Get(s.Path),
             "DELETE" => await api.Del(s.Path),
-            "PUT" => await api.Put(s.Path, s.Body == null ? null : JsonNode.Parse(s.Body)),
-            _ => await api.Post(s.Path, s.Body == null ? null : JsonNode.Parse(s.Body)),
+            "PUT" => await api.Put(s.Path, body == null ? null : JsonNode.Parse(body)),
+            _ => await api.Post(s.Path, body == null ? null : JsonNode.Parse(body)),
         };
-        var entry = new JsonObject { ["request"] = $"{s.Method} {s.Path}{(s.Body != null ? $" {s.Body}" : "")}", ["status"] = res.Status, ["body"] = res.Body?.DeepClone() };
+        var entry = new JsonObject { ["request"] = $"{s.Method} {s.Path}{(body != null ? $" {body}" : "")}", ["status"] = res.Status, ["body"] = res.Body?.DeepClone() };
         if (s.WaitOperation)
         {
             await DockerApi.UntilAsync(async () => (await api.Get("/operations/op-1"))["operation"]!["state"]!.ToString() != "running");
