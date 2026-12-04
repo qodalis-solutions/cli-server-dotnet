@@ -71,8 +71,9 @@ public sealed class DockerHarness : IAsyncDisposable
 
     private readonly string _composeLog;
 
-    private DockerHarness(UsersTestHost users, FakeEngine engine, string? dir, string composeRoot, DockerSettings settings, string composeLog)
+    private DockerHarness(UsersTestHost users, FakeEngine engine, string? dir, string composeRoot, DockerSettings settings, string composeLog, string dataDir)
     {
+        DataDir = dataDir;
         _composeLog = composeLog;
         Users = users;
         Engine = engine;
@@ -83,6 +84,9 @@ public sealed class DockerHarness : IAsyncDisposable
 
     /// <summary>The folder that stands for the fixtures' <c>/srv</c> (the compose file of <c>shop</c> is under it; it is the default <c>composeRoots</c>).</summary>
     public string ComposeRoot { get; }
+
+    /// <summary>The server's data folder (the plugin's own is <c>&lt;DataDir&gt;/plugin-data/docker</c>, the private compose files are under its <c>tmp/</c>); outside the compose root.</summary>
+    public string DataDir { get; }
 
     public UsersTestHost Users { get; }
     public FakeEngine Engine { get; }
@@ -136,6 +140,9 @@ public sealed class DockerHarness : IAsyncDisposable
         // a folder with a compose file and no containers: the stack `analytics`, listed as down
         Directory.CreateDirectory(Path.Combine(composeRoot, "analytics"));
         File.Copy(Path.Combine(FakeEngine.FixturesDir, "compose", "analytics.yml"), Path.Combine(composeRoot, "analytics", "compose.yaml"));
+        var dataDir = DockerCompose.RealPath(Directory.CreateTempSubdirectory("qd-data-").FullName)!;
+        var pluginDataDir = Path.Combine(dataDir, "plugin-data", "docker");
+        Directory.CreateDirectory(pluginDataDir);
         var composeLog = Path.Combine(composeRoot, ".compose-calls.log");
         var composeMarker = Path.Combine(composeRoot, ".compose-down");
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(FakeCompose, File.GetUnixFileMode(FakeCompose) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
@@ -182,6 +189,8 @@ public sealed class DockerHarness : IAsyncDisposable
                 cli.AddDocker(o =>
                 {
                     o.Settings = () => harness!.Settings;
+                    o.DataDir = pluginDataDir;
+                    o.ServerDataDir = dataDir;
                     o.Now = () => FakeEngine.FixtureNow;
                     o.NewId = () => $"op-{Interlocked.Increment(ref counter)}";
                     o.ProgressTickMs = 0;
@@ -193,7 +202,7 @@ public sealed class DockerHarness : IAsyncDisposable
                     o.Environment = name => harness!.Env.TryGetValue(name, out var value) ? value : Environment.GetEnvironmentVariable(name);
                 });
             });
-        harness = new DockerHarness(users, engine, dir, composeRoot, settings, composeLog);
+        harness = new DockerHarness(users, engine, dir, composeRoot, settings, composeLog, dataDir);
         harness.Env["FAKE_COMPOSE_LOG"] = composeLog;
         harness.Env["FAKE_COMPOSE_DOWN_MARKER"] = composeMarker;
         users.Host.Services.GetRequiredService<ICliEventBus>().Subscribe("*", (e, _) =>
@@ -243,5 +252,6 @@ public sealed class DockerHarness : IAsyncDisposable
         await Engine.DisposeAsync();
         if (_dir != null && Directory.Exists(_dir)) Directory.Delete(_dir, true);
         if (Directory.Exists(ComposeRoot)) Directory.Delete(ComposeRoot, true);
+        if (Directory.Exists(DataDir)) Directory.Delete(DataDir, true);
     }
 }
