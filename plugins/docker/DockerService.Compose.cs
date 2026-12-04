@@ -1,0 +1,478 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Helpers;
+
+namespace Qodalis.Cli.Plugin.Docker;
+
+// Compose (contract section 12, cli-server-node's compose part of service.ts): the compose CLI of the server's machine
+// starts, stops and writes the stacks whose compose files lie under composeRoots.
+public sealed partial class DockerService
+{
+    public const string ComposeNotFound = "the docker compose CLI was not found on this server";
+    public const string ComposeNoRoots = "no composeRoots are set";
+
+    private const int ComposeDownSeconds = 120;
+    private const int ComposeConfigSeconds = 60;
+    private const long ComposeCheckCacheMs = 60_000;
+    private const int MaxComposeProcesses = 5;
+
+    /// <summary>The only names of the server's environment the compose CLI gets besides the ones <c>composeEnv</c> lists.</summary>
+    private static readonly string[] ComposeBaseEnv = ["PATH", "HOME", "USER", "LANG", "TMPDIR"];
+
+    private readonly ComposeProcesses _composeProcesses = new();
+    private readonly SemaphoreSlim _composeSlots = new(MaxComposeProcesses);
+    private readonly Dictionary<string, (long At, string? Version, string? Error)> _composeCheck = [];
+    private readonly Dictionary<string, Task> _composeChecking = [];
+    private readonly object _composeLock = new();
+
+    /// <summary>Kills the compose processes that are running (the server is stopping).</summary>
+    public void Dispose() => _composeProcesses.KillAll();
+
+    // ---- where the files are ------------------------------------------------------------------------------------
+
+    /// <summary>The roots that are absolute paths (the others are ignored).</summary>
+    private List<string> ComposeRoots() =>
+        (Settings.ComposeRoots ?? []).Select(r => (r ?? "").Trim()).Where(r => r.Length > 0 && Path.IsPathRooted(r)).ToList();
+
+    /// <summary>
+    /// The compose file of a stack: the first of the stack's <c>config_files</c> label (only on a unix socket host, and it
+    /// must pass the checks of the roots) and <c>&lt;root&gt;/&lt;name&gt;/compose.yaml|compose.yml|docker-compose.yml|docker-compose.yaml</c>
+    /// (the stack folder a real folder directly under the root). <c>Real</c> is the checked path the CLI is given.
+    /// </summary>
+    private FoundComposeFile? ComposeFileOf(DockerHostContext h, string name, IReadOnlyList<string> configFiles)
+    {
+        var roots = ComposeRoots();
+        if (roots.Count == 0) return null;
+        var label = configFiles.FirstOrDefault();
+        if (!string.IsNullOrEmpty(label) && h.Client.IsUnixSocket)
+        {
+            var real = DockerCompose.Check(label, roots);
+            if (real != null) return new FoundComposeFile(label, real);
+        }
+        return DockerCompose.FindRootFile(name, roots);
+    }
+
+    private static List<string> SplitFiles(string? label) =>
+        (label ?? "").Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+
+    /// <summary>The config files label of the first container that has one.</summary>
+    private static List<string> LabelFilesOf(IEnumerable<IReadOnlyDictionary<string, string>> labels) =>
+        SplitFiles(labels.Select(l => l.GetValueOrDefault(DockerShapes.ComposeConfigFiles)).FirstOrDefault(v => !string.IsNullOrEmpty(v)));
+
+    private static List<string> LabelFilesOfRaw(IEnumerable<JsonNode> raw) =>
+        LabelFilesOf(raw.Select(c => (IReadOnlyDictionary<string, string>)DockerShapes.LabelsOf(c)));
+
+    // ---- the CLI -------------------------------------------------------------------------------------------------
+
+    private List<string> ComposeWords()
+    {
+        var words = CliValueHelpers.SplitShellWords(string.IsNullOrWhiteSpace(Settings.ComposeCommand) ? "docker compose" : Settings.ComposeCommand.Trim()).ToList();
+        return words.Count > 0 ? words : ["docker", "compose"];
+    }
+
+    private List<string> ComposeHostNames() => Settings.ComposeHosts is { } hosts ? [.. hosts] : [LocalHost];
+
+    /// <summary>409 for a host compose may not change (<c>composeHosts</c>, default only <c>local</c>).</summary>
+    private void AssertComposeHost(string name)
+    {
+        if (!ComposeHostNames().Contains(name)) throw new DockerEngineException(409, $"compose is not enabled for host {name}");
+    }
+
+    private string? EnvironmentVariable(string name) =>
+        Options.Environment != null ? Options.Environment(name) : System.Environment.GetEnvironmentVariable(name);
+
+    /// <summary>At most 5 compose processes run at once besides the operations; more wait.</summary>
+    private async Task<T> WithComposeSlotAsync<T>(Func<Task<T>> run)
+    {
+        await _composeSlots.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await run().ConfigureAwait(false);
+        }
+        finally
+        {
+            _composeSlots.Release();
+        }
+    }
+
+    /// <summary>Whether the compose CLI answers (<c>version --short</c>, 5 s, cached for 60 s, one check at a time) and the roots it works under.</summary>
+    public async Task<ComposeInfo> ComposeAsync(string? hostName = null, CancellationToken ct = default)
+    {
+        var roots = ComposeRoots();
+        if (roots.Count == 0) return new ComposeInfo(false, null, roots, ComposeNoRoots);
+        var h = Host(hostName);
+        if (!ComposeHostNames().Contains(h.Name)) return new ComposeInfo(false, null, roots, $"compose is not enabled for host {h.Name}");
+        var key = JsonSerializer.Serialize(new object[] { ComposeWords(), h.Name });
+        Task? pending = null;
+        lock (_composeLock)
+        {
+            if (!_composeCheck.TryGetValue(key, out var cached) || Environment.TickCount64 - cached.At > ComposeCheckCacheMs)
+            {
+                if (!_composeChecking.TryGetValue(key, out pending))
+                {
+                    pending = Task.Run(() => CheckComposeAsync(h, key));
+                    _composeChecking[key] = pending;
+                }
+            }
+        }
+        if (pending != null) await pending.ConfigureAwait(false);
+        (long At, string? Version, string? Error) entry;
+        lock (_composeLock) entry = _composeCheck[key];
+        return entry.Error != null ? new ComposeInfo(false, null, roots, entry.Error) : new ComposeInfo(true, entry.Version, roots, null);
+    }
+
+    private async Task CheckComposeAsync(DockerHostContext h, string key)
+    {
+        try
+        {
+            var (argv, env) = ComposeInvocation(h, ["version", "--short"]);
+            var res = await WithComposeSlotAsync(() => DockerCompose.RunAsync(new ComposeRunOptions
+            {
+                Argv = argv, Cwd = Directory.GetCurrentDirectory(), Env = env, Timeout = TimeSpan.FromSeconds(5), Registry = _composeProcesses,
+            })).ConfigureAwait(false);
+            string? version = null, error = null;
+            if (res.SpawnError != null || res.TimedOut || res.ExitCode != 0)
+                error = res.SpawnError != null || res.TimedOut ? ComposeNotFound : res.Lines.LastOrDefault() ?? ComposeNotFound;
+            else version = res.Lines.LastOrDefault() ?? "";
+            lock (_composeLock) _composeCheck[key] = (Environment.TickCount64, version, error);
+        }
+        finally
+        {
+            lock (_composeLock) _composeChecking.Remove(key);
+        }
+    }
+
+    private async Task AssertComposeAsync(string? hostName)
+    {
+        var info = await ComposeAsync(hostName).ConfigureAwait(false);
+        if (!info.Available) throw new DockerEngineException(409, info.Error ?? ComposeNotFound);
+    }
+
+    /// <summary>The CLI's environment: a few names of the server's, the ones <c>composeEnv</c> lists (never <c>DOCKER_*</c> or <c>COMPOSE_*</c>) and the fixed ones.</summary>
+    private Dictionary<string, string> ComposeEnvironment(IReadOnlyDictionary<string, string>? extra = null)
+    {
+        var env = new Dictionary<string, string>();
+        var listed = (Settings.ComposeEnv ?? []).Where(n => n != null && System.Text.RegularExpressions.Regex.IsMatch(n, "^[A-Za-z_][A-Za-z0-9_]*$")
+            && !System.Text.RegularExpressions.Regex.IsMatch(n, "^(DOCKER_|COMPOSE_)", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+        foreach (var name in ComposeBaseEnv.Concat(listed))
+            if (EnvironmentVariable(name) is { } value) env[name] = value;
+        env["COMPOSE_INTERACTIVE_NO_CLI"] = "1";
+        env["COMPOSE_MENU"] = "false";
+        env["NO_COLOR"] = "1";
+        if (extra != null) foreach (var (k, v) in extra) env[k] = v;
+        return env;
+    }
+
+    /// <summary>
+    /// The CLI's words and the host's connection as docker's global flags: always, the default socket included, so a docker
+    /// context or <c>DOCKER_HOST</c> of the server can never pick another engine (<c>docker-compose</c> gets <c>DOCKER_HOST</c>).
+    /// </summary>
+    private (List<string> Argv, Dictionary<string, string> Env) ComposeInvocation(DockerHostContext h, IEnumerable<string> args)
+    {
+        var words = ComposeWords();
+        var c = h.Client.Connection;
+        var target = c.Tcp ?? $"unix://{c.UnixPath}";
+        if (DockerCompose.IsLegacy(words))
+        {
+            // docker-compose has no global connection flags: DOCKER_HOST cannot carry separate TLS files
+            if (c.Tls) throw new DockerEngineException(400, "compose on a TLS host needs \"docker compose\"");
+            return ([.. words, .. args], ComposeEnvironment(new Dictionary<string, string> { ["DOCKER_HOST"] = target }));
+        }
+        var flags = new List<string> { "--host", target };
+        if (c.Tls)
+        {
+            flags.Add(c.TlsVerify ? "--tlsverify" : "--tls");
+            if (!string.IsNullOrEmpty(c.TlsCa)) flags.AddRange(["--tlscacert", c.TlsCa]);
+            if (!string.IsNullOrEmpty(c.TlsCert)) flags.AddRange(["--tlscert", c.TlsCert]);
+            if (!string.IsNullOrEmpty(c.TlsKey)) flags.AddRange(["--tlskey", c.TlsKey]);
+        }
+        // the global flags come right after the program (`docker --host x compose ...`)
+        return ([words[0], .. flags, .. words.Skip(1), .. args], ComposeEnvironment());
+    }
+
+    private static void AssertStackName(string? name)
+    {
+        if (name == null || !DockerCompose.StackName().IsMatch(name)) throw new DockerEngineException(400, "invalid stack name");
+    }
+
+    private bool IsUpdatingLocked(string key) => _operations.Any(r => r.Key == key && Snapshot(r).State == "running");
+
+    /// <summary>409 while an <c>up</c> of the stack runs: down, a write and a delete wait for it.</summary>
+    private void AssertNotUpdating(DockerHostContext h, string name)
+    {
+        lock (_operationsLock)
+            if (IsUpdatingLocked($"{h.Name}/{name}")) throw new DockerEngineException(409, $"stack {name} is already being updated");
+    }
+
+    /// <summary>The containers of a stack as the engine lists them, hidden ones included (they decide what may be changed).</summary>
+    private async Task<List<JsonNode>> StackContainersUnfilteredAsync(DockerHostContext h, string name, CancellationToken ct = default) =>
+        (await AllRawContainersAsync(h, ct: ct).ConfigureAwait(false))
+            .Where(c => DockerShapes.LabelsOf(c).GetValueOrDefault(DockerShapes.ComposeProject) == name).ToList();
+
+    /// <summary>409 when a container of the stack is protected or hidden: compose would change it.</summary>
+    private void AssertStackChangeable(string name, List<JsonNode> raw)
+    {
+        var protectedOne = raw.Select(Map).FirstOrDefault(c => c.Protected);
+        if (protectedOne != null) throw new DockerEngineException(409, $"container {protectedOne.Name} is protected");
+        if (raw.Any(IsHiddenRaw)) throw new DockerEngineException(409, $"stack {name} has containers this plugin may not change");
+    }
+
+    private static string Seconds(TimeSpan span) => (span.TotalMilliseconds / 1000).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Throws when a compose run failed: not started, over its time, or an exit code other than 0.</summary>
+    private static void ComposeOutcome(ComposeRunResult res, string timeoutText)
+    {
+        if (res.SpawnError != null) throw new Exception(ComposeNotFound);
+        if (res.TimedOut) throw new Exception(timeoutText);
+        if (res.ExitCode != 0) throw new Exception($"compose exited with code {res.ExitCode}");
+    }
+
+    // ---- up ---------------------------------------------------------------------------------------------------------
+
+    /// <summary>Runs compose <c>up</c> of a stack in the background (kind <c>stack-up</c>); the operation (202).</summary>
+    public async Task<DockerOperation> UpStackAsync(string? hostName, string name, JsonObject? body = null, DockerCaller? caller = null, CancellationToken ct = default)
+    {
+        caller ??= new DockerCaller();
+        body ??= [];
+        const string evt = "docker.stack.up";
+        var target = new Target("stack", name);
+        var details = $"deploy stack {name}";
+        await RefusingAsync(caller, hostName, evt, target, details, P(("stack", name)), AssertWritable).ConfigureAwait(false);
+        AssertStackName(name);
+        var pullNode = body["pull"];
+        if (body.ContainsKey("pull") && !(pullNode is JsonValue pv && pv.TryGetValue<bool>(out _))) throw new DockerEngineException(400, "pull must be true or false");
+        var fileNode = body["file"];
+        if (body.ContainsKey("file") && !(fileNode is JsonValue fv && fv.TryGetValue<string>(out _))) throw new DockerEngineException(400, "file must be a path");
+        var pull = Raw.IsTrue(pullNode);
+        var h = Host(hostName);
+        AssertComposeHost(h.Name);
+        await AssertComposeAsync(h.Name).ConfigureAwait(false);
+        ComposeInvocation(h, []); // a host the CLI cannot reach (docker-compose on a TLS host) is 400 before anything runs
+        var raw = await StackContainersUnfilteredAsync(h, name, ct).ConfigureAwait(false);
+        await RefusingAsync(caller, h.Name, evt, target, details, P(("stack", name)), () => AssertStackChangeable(name, raw)).ConfigureAwait(false);
+        var found = ComposeFileOf(h, name, LabelFilesOfRaw(raw));
+        var file = found?.Path;
+        var real = found?.Real;
+        if (file == null && body.ContainsKey("file"))
+        {
+            // `file` is only for a stack that has no file by the rule, and it must pass the same checks
+            var given = fileNode!.GetValue<string>();
+            real = DockerCompose.Check(given, ComposeRoots());
+            if (real == null) throw new DockerEngineException(400, "file must be a compose file under composeRoots");
+            file = given;
+        }
+        if (file == null || real == null) throw new DockerEngineException(400, $"stack {name} has no compose file under composeRoots");
+        AssertNotUpdating(h, name);
+        var limit = Options.ComposeTimeout ?? TimeSpan.FromSeconds(Math.Min(3600, Math.Max(10, Settings.ComposeTimeoutSeconds > 0 ? Settings.ComposeTimeoutSeconds : 900)));
+        var args = new List<string> { $"--project-name={name}", $"--file={real}", "up", "-d", "--remove-orphans" };
+        if (pull) args.AddRange(["--pull", "always"]);
+        var invocation = ComposeInvocation(h, args);
+        var runFile = real;
+        var shownFile = file;
+        return StartOperation("stack-up", $"Deploy stack {name}", h.Name, caller, update =>
+            AuditedAsync(caller, h.Name, evt, target, details, P(("stack", name), ("file", shownFile), ("pull", pull)), async () =>
+            {
+                var res = await DockerCompose.RunAsync(new ComposeRunOptions
+                {
+                    Argv = invocation.Argv,
+                    Cwd = Path.GetDirectoryName(runFile)!,
+                    Env = invocation.Env,
+                    Timeout = limit,
+                    Registry = _composeProcesses,
+                    OnLines = lines => update(o =>
+                    {
+                        o.Log = lines;
+                        if (lines.Count > 0) o.Message = lines[^1];
+                    }),
+                }).ConfigureAwait(false);
+                update(o => o.Log = res.Lines);
+                ComposeOutcome(res, $"compose did not finish in {Seconds(limit)} s");
+                return res.Lines.LastOrDefault();
+            }), $"{h.Name}/{name}");
+    }
+
+    // ---- write --------------------------------------------------------------------------------------------------------
+
+    private static int ModeOf(string path) => (int)File.GetUnixFileMode(path) & 0x1FF;
+
+    /// <summary>Writes the compose file of a stack (the existing one, or <c>&lt;first usable root&gt;/&lt;name&gt;/compose.yaml</c>) after <c>config --quiet</c> accepted it.</summary>
+    public async Task<StackWriteResponse> WriteStackComposeAsync(string? hostName, string name, JsonObject? body = null, DockerCaller? caller = null, CancellationToken ct = default)
+    {
+        caller ??= new DockerCaller();
+        body ??= [];
+        const string evt = "docker.stack.compose.write";
+        var target = new Target("stack", name);
+        var details = $"write the compose file of stack {name}";
+        await RefusingAsync(caller, hostName, evt, target, details, P(("stack", name)), AssertWritable).ConfigureAwait(false);
+        AssertStackName(name);
+        if (body["content"] is not JsonValue cv || !cv.TryGetValue<string>(out var content) || content.Trim().Length == 0)
+            throw new DockerEngineException(400, "content must be the compose file as text");
+        if (Encoding.UTF8.GetByteCount(content) > DockerCompose.FileCap) throw new DockerEngineException(400, "the compose file is too large (256 KB at most)");
+        var h = Host(hostName);
+        AssertComposeHost(h.Name);
+        await AssertComposeAsync(h.Name).ConfigureAwait(false);
+        AssertNotUpdating(h, name);
+        var roots = ComposeRoots();
+        var visible = (await RawContainersAsync(h, ct: ct).ConfigureAwait(false)).Select(Map).Where(c => c.Stack == name).ToList();
+        var existing = ComposeFileOf(h, name, LabelFilesOf(visible.Select(c => (IReadOnlyDictionary<string, string>)c.Labels)));
+        // a new stack goes under the first root that exists
+        var root = existing != null ? null : roots.FirstOrDefault(Directory.Exists);
+        if (existing == null && root == null) throw new DockerEngineException(409, ComposeNoRoots);
+        var targetPath = existing != null ? existing.Path : Path.Combine(root!, name, "compose.yaml");
+        var shown = targetPath;
+        var folder = Path.GetDirectoryName(targetPath)!;
+        await AuditedAsync(caller, h.Name, evt, target, details, P(("stack", name), ("file", shown)), async () =>
+        {
+            var created = false;
+            string? temp = null;
+            void Cleanup()
+            {
+                if (temp != null)
+                {
+                    try { File.Delete(temp); }
+                    catch (Exception)
+                    {
+                        // already gone
+                    }
+                }
+                // a folder this call made goes again when anything after it failed
+                if (created)
+                {
+                    try { Directory.Delete(folder); }
+                    catch (Exception)
+                    {
+                        // not empty
+                    }
+                }
+            }
+            try
+            {
+                if (existing == null && !Directory.Exists(folder) && !File.Exists(folder) && new DirectoryInfo(folder).LinkTarget == null)
+                {
+                    try
+                    {
+                        Directory.CreateDirectory(folder);
+                        created = true;
+                    }
+                    catch (Exception)
+                    {
+                        throw new DockerEngineException(500, $"cannot create the folder of stack {name}");
+                    }
+                }
+                // the folder and the target are never links, and the folder's real path is under a root
+                if (!DockerCompose.IsPlainFolderUnderRoot(folder, roots)) throw new DockerEngineException(400, "the folder of the compose file is not a plain folder under composeRoots");
+                var mode = Convert.ToInt32("644", 8);
+                var info = new FileInfo(targetPath);
+                if (info.LinkTarget != null) throw new DockerEngineException(400, "the compose file is a symbolic link");
+                if (info.Exists && !OperatingSystem.IsWindows()) mode = ModeOf(targetPath); // a replaced file keeps its permissions
+                // the CLI is given the real path of the folder it works in
+                var realFolder = DockerCompose.RealPath(folder)!;
+                var id = new string(_newId().Where(char.IsAsciiLetterOrDigit).ToArray());
+                temp = Path.Combine(realFolder, $".qcli-{name}-{id[..Math.Min(12, id.Length)]}.yaml");
+                using (var stream = new FileStream(temp, new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
+                    UnixCreateMode = OperatingSystem.IsWindows() ? null : (UnixFileMode)mode,
+                }))
+                {
+                    stream.Write(new UTF8Encoding(false).GetBytes(content));
+                }
+                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, (UnixFileMode)mode);
+                var (argv, env) = ComposeInvocation(h, [$"--project-name={name}", $"--file={temp}", "config", "--quiet"]);
+                var tempFile = temp;
+                var res = await WithComposeSlotAsync(() => DockerCompose.RunAsync(new ComposeRunOptions
+                {
+                    Argv = argv, Cwd = realFolder, Env = env, Timeout = TimeSpan.FromSeconds(ComposeConfigSeconds), Registry = _composeProcesses,
+                })).ConfigureAwait(false);
+                if (res.SpawnError != null) throw new DockerEngineException(409, ComposeNotFound);
+                if (res.TimedOut) throw new DockerEngineException(504, $"compose config did not finish in {ComposeConfigSeconds} s");
+                if (res.ExitCode != 0)
+                {
+                    // the caller sees compose's message; the audit log only the exit code (the message can quote values)
+                    var temps = new[] { tempFile, Path.Combine(folder, Path.GetFileName(tempFile)), Path.Combine(realFolder, Path.GetFileName(tempFile)) }.Distinct();
+                    var message = temps.Aggregate(res.Text.Trim(), (t, x) => t.Replace(x, "compose.yaml"));
+                    if (message.Length == 0) message = $"compose exited with code {res.ExitCode}";
+                    throw new DockerEngineException(400, message.Length > 2000 ? message[..2000] : message) { AuditText = $"compose exited with code {res.ExitCode}" };
+                }
+                File.Move(tempFile, Path.Combine(realFolder, Path.GetFileName(targetPath)), overwrite: true);
+                temp = null;
+                return true;
+            }
+            catch
+            {
+                Cleanup();
+                throw;
+            }
+        }).ConfigureAwait(false);
+        var result = await StackAsync(hostName, name, ct).ConfigureAwait(false);
+        return new StackWriteResponse(result.Stack, result.ComposeFile ?? new ComposeFile(shown, content));
+    }
+
+    // ---- delete -------------------------------------------------------------------------------------------------------
+
+    /// <summary>Removes the compose file (not the folder) of a stack that has no containers.</summary>
+    public async Task<OkResponse> DeleteStackComposeAsync(string? hostName, string name, DockerCaller? caller = null, CancellationToken ct = default)
+    {
+        caller ??= new DockerCaller();
+        const string evt = "docker.stack.compose.remove";
+        var target = new Target("stack", name);
+        var details = $"remove the compose file of stack {name}";
+        await RefusingAsync(caller, hostName, evt, target, details, P(("stack", name)), AssertWritable).ConfigureAwait(false);
+        AssertStackName(name);
+        var h = Host(hostName);
+        AssertComposeHost(h.Name);
+        await AssertComposeAsync(h.Name).ConfigureAwait(false);
+        AssertNotUpdating(h, name);
+        if ((await StackContainersUnfilteredAsync(h, name, ct).ConfigureAwait(false)).Count > 0) throw new DockerEngineException(409, $"stack {name} still has containers");
+        var file = DockerCompose.FindRootFile(name, ComposeRoots()) ?? throw new DockerEngineException(404, $"stack {name} has no compose file under composeRoots");
+        await AuditedAsync(caller, h.Name, evt, target, details, P(("stack", name), ("file", file.Path)), () =>
+        {
+            File.Delete(file.Path);
+            return Task.FromResult(true);
+        }).ConfigureAwait(false);
+        return new OkResponse();
+    }
+
+    // ---- down ---------------------------------------------------------------------------------------------------------
+
+    /// <summary><c>compose down</c> of a stack with a file; the answer lists what the engine no longer has (containers and networks of the project, before and after).</summary>
+    private async Task<StackDownResponse> ComposeDownAsync(DockerHostContext h, string name, FoundComposeFile file, bool volumes, DockerCaller caller, CancellationToken ct)
+    {
+        const string evt = "docker.stack.down";
+        var target = new Target("stack", name);
+        var details = $"take down stack {name}";
+        AssertStackName(name);
+        AssertComposeHost(h.Name);
+        await AssertComposeAsync(h.Name).ConfigureAwait(false);
+        AssertNotUpdating(h, name);
+        var raw = await StackContainersUnfilteredAsync(h, name, ct).ConfigureAwait(false);
+        await RefusingAsync(caller, h.Name, evt, target, details, P(("stack", name)), () => AssertStackChangeable(name, raw)).ConfigureAwait(false);
+        var args = new List<string> { $"--project-name={name}", $"--file={file.Real}", "down" };
+        if (volumes) args.Add("--volumes");
+        var (argv, env) = ComposeInvocation(h, args);
+        async Task<(List<string> Containers, List<string> Networks)> Lists()
+        {
+            var containers = (await StackContainersUnfilteredAsync(h, name, ct).ConfigureAwait(false)).Select(DockerShapes.ContainerName).ToList();
+            var networks = Arr(await h.Client.JsonAsync("GET", "/networks", new EngineRequestOptions { Query = Q(("filters", Filters("label", $"{DockerShapes.ComposeProject}={name}"))) }, ct).ConfigureAwait(false))
+                .Select(n => Raw.Str(n["Name"])).Where(n => !DockerShapes.BuiltinNetworks.Contains(n)).ToList();
+            return (containers, networks);
+        }
+        return await AuditedAsync(caller, h.Name, evt, target, details, P(("stack", name), ("containers", raw.Count), ("compose", true), ("volumes", volumes)), async () =>
+        {
+            var before = await Lists().ConfigureAwait(false);
+            var limit = Options.ComposeDownTimeout ?? TimeSpan.FromSeconds(ComposeDownSeconds);
+            var res = await WithComposeSlotAsync(() => DockerCompose.RunAsync(new ComposeRunOptions
+            {
+                Argv = argv, Cwd = Path.GetDirectoryName(file.Real)!, Env = env, Timeout = limit, Registry = _composeProcesses,
+            })).ConfigureAwait(false);
+            if (res.SpawnError != null) throw new DockerEngineException(409, ComposeNotFound);
+            if (res.TimedOut) throw new DockerEngineException(504, $"compose down did not finish in {Seconds(limit)} s");
+            var after = await Lists().ConfigureAwait(false);
+            var errors = res.ExitCode == 0 ? [] : new List<string> { $"compose exited with code {res.ExitCode}" };
+            return new StackDownResponse(errors.Count == 0,
+                SortBy(before.Containers.Where(c => !after.Containers.Contains(c)), c => c),
+                SortBy(before.Networks.Where(n => !after.Networks.Contains(n)), n => n), errors);
+        }, r => P(("removedContainers", r.RemovedContainers.Count), ("removedNetworks", r.RemovedNetworks.Count), ("errors", r.Errors.Count))).ConfigureAwait(false);
+    }
+}

@@ -34,7 +34,13 @@ builder.Services
         // (unix:///var/run/docker.sock, tcp://host:2375): the socket is root-equivalent. Without sign-in (the demo has
         // none) callers are refused unless QCLI_DOCKER_ALLOW_UNPROTECTED=true (allowUnprotected); a real host protects the server.
         if (Environment.GetEnvironmentVariable("QCLI_DOCKER_ENDPOINT") is { Length: > 0 } dockerEndpoint)
-            cli.AddDocker(o => o.Settings = () => new DockerSettings { Endpoint = dockerEndpoint, AllowUnprotected = string.Equals(Environment.GetEnvironmentVariable("QCLI_DOCKER_ALLOW_UNPROTECTED"), "true", StringComparison.OrdinalIgnoreCase) });
+            cli.AddDocker(o => o.Settings = () => new DockerSettings
+            {
+                Endpoint = dockerEndpoint,
+                AllowUnprotected = string.Equals(Environment.GetEnvironmentVariable("QCLI_DOCKER_ALLOW_UNPROTECTED"), "true", StringComparison.OrdinalIgnoreCase),
+                // compose files of stacks live under these folders (comma separated); none: no compose feature
+                ComposeRoots = (Environment.GetEnvironmentVariable("QCLI_DOCKER_COMPOSE_ROOTS") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            });
         cli.AddFileSystem(o => o.AllowedPaths.Add("/tmp"));
         cli.AddJob(new SampleHealthCheckJob(), o =>
         {

@@ -13,10 +13,11 @@ namespace Qodalis.Cli.Plugin.Docker;
 /// <summary>Who asks (the audit log and the operations say who did it).</summary>
 /// <param name="Name">The user's name, when signed in.</param>
 /// <param name="SignedIn">Whether the call comes from a signed-in user (a protected server); see <see cref="DockerService.AssertCaller"/>.</param>
-public sealed record DockerCaller(string? Name = null, bool SignedIn = false)
+/// <param name="Admin">Holds <c>docker:admin</c> (or the server is not protected): sees the log and message of compose operations.</param>
+public sealed record DockerCaller(string? Name = null, bool SignedIn = false, bool Admin = false)
 {
-    /// <summary>The caller of a request or socket: the server's principal (null on a server that is not protected).</summary>
-    public static DockerCaller Of(CliPrincipal? principal) => new(principal?.UserName, principal != null);
+    /// <summary>The caller of a request or socket: the server's principal (null on a server that is not protected: without an identity the caller can do everything).</summary>
+    public static DockerCaller Of(CliPrincipal? principal) => new(principal?.UserName, principal != null, principal == null || principal.Can(DockerPermissions.Admin));
 }
 
 /// <summary>The options of a one-off exec (raw JSON values, validated by the service as Node's does).</summary>
@@ -51,7 +52,7 @@ public sealed class DockerExecSession(Stream stream, Func<int, int, Task> resize
 /// container references and the shapes of the contract. The REST routes, the terminal commands, the exec socket and
 /// the MCP tools all call it, so the rules hold for each of them.
 /// </summary>
-public sealed class DockerService
+public sealed partial class DockerService : IDisposable
 {
     public const string LocalHost = "local";
     public const string OperationEvent = "docker:operation";
@@ -64,7 +65,6 @@ public sealed class DockerService
     private const int MaxStatsIds = 100;
     private const int StatsAtATime = 10;
     private const int ExecOutputCap = 1024 * 1024;
-    private const int ComposeFileCap = 256 * 1024;
 
     private readonly Func<DateTimeOffset> _now;
     private readonly Func<string> _newId;
@@ -245,8 +245,9 @@ public sealed class DockerService
         }
         catch (Exception ex)
         {
-            var failed = new Dictionary<string, object?>(properties) { ["error"] = Message(ex) };
-            await RecordAsync(caller, host, evt, target, $"{details} (failed: {Message(ex)})", failed).ConfigureAwait(false);
+            var shown = ex is DockerEngineException { AuditText: { } auditText } ? auditText : Message(ex);
+            var failed = new Dictionary<string, object?>(properties) { ["error"] = shown };
+            await RecordAsync(caller, host, evt, target, $"{details} (failed: {shown})", failed).ConfigureAwait(false);
             throw;
         }
         var props = new Dictionary<string, object?>(properties);
@@ -916,19 +917,40 @@ public sealed class DockerService
     // Operations (pulls)
     // ---------------------------------------------------------------------------------------------------------
 
-    private sealed class OperationRecord(DockerOperation op)
+    private sealed class OperationRecord(DockerOperation op, string? key)
     {
         public DockerOperation Op { get; } = op;
+
+        /// <summary><c>&lt;host&gt;/&lt;stack&gt;</c> of a running <c>stack-up</c>: one per stack.</summary>
+        public string? Key { get; } = key;
         public object Lock { get; } = new();
         public Task Done { get; set; } = Task.CompletedTask;
         public long LastProgressEvent { get; set; }
     }
 
-    public OperationsResponse Operations()
+    /// <summary>Compose output can quote values (<c>.env</c>, interpolation): only <c>docker:admin</c> sees the log and message of a <c>stack-up</c>.</summary>
+    private static DockerOperation ShownTo(DockerOperation op, DockerCaller? caller)
+    {
+        if (op.Kind != "stack-up" || caller?.Admin == true) return op;
+        op.Message = null;
+        op.Log = [];
+        return op;
+    }
+
+    /// <summary>The operation event as sockets without <c>docker:admin</c> may see it (the plugin's event personalizer uses it).</summary>
+    public CliEvent OperationEventForReaders(CliEvent e)
+    {
+        if (!e.Data.TryGetValue("kind", out var kind) || kind as string != "stack-up") return e;
+        var data = new Dictionary<string, object?>(e.Data) { ["log"] = Array.Empty<string>() };
+        data.Remove("message");
+        return new CliEvent { Type = e.Type, Timestamp = e.Timestamp, Data = data, Audience = e.Audience };
+    }
+
+    public OperationsResponse Operations(DockerCaller? caller = null)
     {
         lock (_operationsLock)
         {
-            var last = _operations.Skip(Math.Max(0, _operations.Count - MaxOperations)).Select(Snapshot).ToList();
+            var last = _operations.Skip(Math.Max(0, _operations.Count - MaxOperations)).Select(r => ShownTo(Snapshot(r), caller)).ToList();
             last.Reverse();
             return new OperationsResponse(last);
         }
@@ -944,7 +966,7 @@ public sealed class DockerService
         lock (_operationsLock) return _operations.FirstOrDefault(r => r.Op.Id == id) ?? throw new DockerEngineException(404, $"no such operation: {id}");
     }
 
-    public OperationResponse Operation(string id) => new(Snapshot(Find(id)));
+    public OperationResponse Operation(string id, DockerCaller? caller = null) => new(ShownTo(Snapshot(Find(id)), caller));
 
     /// <summary>Resolves when the operation ended (done or failed).</summary>
     public async Task<DockerOperation> WaitOperationAsync(string id)
@@ -954,18 +976,19 @@ public sealed class DockerService
         return Snapshot(record);
     }
 
-    private DockerOperation StartOperation(string kind, string title, string host, DockerCaller caller, Func<Action<Action<DockerOperation>>, Task<string?>> run)
+    private DockerOperation StartOperation(string kind, string title, string host, DockerCaller caller, Func<Action<Action<DockerOperation>>, Task<string?>> run, string? key = null)
     {
         OperationRecord record;
         lock (_operationsLock)
         {
             if (_operations.Count(r => Snapshot(r).State == "running") >= MaxRunningOperations)
                 throw new DockerEngineException(409, $"too many operations are running ({MaxRunningOperations} at most)");
+            if (key != null && IsUpdatingLocked(key)) throw new DockerEngineException(409, $"stack {key[(key.IndexOf('/') + 1)..]} is already being updated");
             record = new OperationRecord(new DockerOperation
             {
                 Id = _newId(), Kind = kind, Title = title, State = "running", StartedAt = Iso(), Progress = null,
                 User = string.IsNullOrEmpty(caller.Name) ? null : caller.Name, Host = host,
-            });
+            }, key);
             _operations.Add(record);
             if (_operations.Count > MaxOperations * 2) _operations.RemoveRange(0, _operations.Count - MaxOperations);
         }
@@ -1112,7 +1135,7 @@ public sealed class DockerService
     // Stacks
     // ---------------------------------------------------------------------------------------------------------
 
-    private static DockerStack StackOf(string name, List<DockerContainer> containers)
+    private static DockerStack StackOf(string name, List<DockerContainer> containers, string? composeFile)
     {
         var running = containers.Count(c => c.State == "running");
         var first = containers.FirstOrDefault(c => c.Labels.GetValueOrDefault(DockerShapes.ComposeWorkingDir, "").Length > 0 || c.Labels.GetValueOrDefault(DockerShapes.ComposeConfigFiles, "").Length > 0);
@@ -1122,16 +1145,34 @@ public sealed class DockerService
             containers.Count, running,
             containers.Select(c => c.Service).Where(s => !string.IsNullOrEmpty(s)).Select(s => s!).Distinct().OrderBy(s => s, StringComparer.Ordinal).ToList(),
             first?.Labels.GetValueOrDefault(DockerShapes.ComposeWorkingDir) ?? "",
-            (first?.Labels.GetValueOrDefault(DockerShapes.ComposeConfigFiles) ?? "").Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList());
+            (first?.Labels.GetValueOrDefault(DockerShapes.ComposeConfigFiles) ?? "").Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList(),
+            composeFile);
     }
+
+    private static DockerStack DownStack(string name, string file) =>
+        new(name, "down", 0, 0, [], Path.GetDirectoryName(file) ?? "", [file], file);
 
     public async Task<StacksResponse> StacksAsync(string? hostName = null, CancellationToken ct = default)
     {
         var h = Host(hostName);
-        var containers = (await RawContainersAsync(h, ct: ct).ConfigureAwait(false)).Select(Map).ToList();
+        var all = await AllRawContainersAsync(h, ct: ct).ConfigureAwait(false);
+        var containers = Visible(all).Select(Map).ToList();
         var groups = containers.Where(c => !string.IsNullOrEmpty(c.Stack)).GroupBy(c => c.Stack!).ToList();
-        return new StacksResponse(h.Name, SortBy(groups.Select(g => StackOf(g.Key, g.ToList())), s => s.Name));
+        var stacks = groups.Select(g =>
+        {
+            var list = g.ToList();
+            return StackOf(g.Key, list, ComposeFileOf(h, g.Key, StackOf(g.Key, list, null).ConfigFiles)?.Path);
+        }).ToList();
+        // a folder of a root with a compose file is a stack even without containers; a project whose containers are all hidden is not
+        var projects = ProjectsOf(all);
+        foreach (var (name, file) in DockerCompose.Discover(ComposeRoots()))
+            if (!projects.Contains(name)) stacks.Add(DownStack(name, file.Path));
+        return new StacksResponse(h.Name, SortBy(stacks, s => s.Name));
     }
+
+    /// <summary>The compose projects that have containers at all, hidden ones included.</summary>
+    private static HashSet<string> ProjectsOf(List<JsonNode> all) =>
+        all.Select(c => DockerShapes.LabelsOf(c).GetValueOrDefault(DockerShapes.ComposeProject)).Where(p => !string.IsNullOrEmpty(p)).Select(p => p!).ToHashSet();
 
     private async Task<List<DockerContainer>> StackContainersAsync(DockerHostContext h, string name, CancellationToken ct)
     {
@@ -1143,18 +1184,29 @@ public sealed class DockerService
     public async Task<StackDetailResponse> StackAsync(string? hostName, string name, CancellationToken ct = default)
     {
         var h = Host(hostName);
-        var containers = await StackContainersAsync(h, name, ct).ConfigureAwait(false);
-        var stack = StackOf(name, containers);
-        ComposeFile? composeFile = null;
-        var path = stack.ConfigFiles.FirstOrDefault();
-        var roots = Settings.ComposeRoots ?? [];
-        if (path != null && h.Client.IsUnixSocket && roots.Count > 0)
+        var all = await AllRawContainersAsync(h, ct: ct).ConfigureAwait(false);
+        var containers = Visible(all).Select(Map).Where(c => c.Stack == name).ToList();
+        var roots = ComposeRoots();
+        DockerStack stack;
+        string? real;
+        if (containers.Count > 0)
         {
-            var read = Options.ReadTextFile ?? ((p, max) => DockerCompose.Read(p, roots, max));
-            var content = read(path, ComposeFileCap);
-            if (content != null) composeFile = new ComposeFile(path, content);
+            containers = SortBy(containers, c => c.Name);
+            var found = ComposeFileOf(h, name, StackOf(name, containers, null).ConfigFiles);
+            stack = StackOf(name, containers, found?.Path);
+            real = found?.Real;
         }
-        return new StackDetailResponse(h.Name, stack, containers, composeFile);
+        else
+        {
+            // no containers at all: a down stack (a project whose containers are all hidden does not exist)
+            var found = ProjectsOf(all).Contains(name) ? null : DockerCompose.FindRootFile(name, roots);
+            if (found == null) throw new DockerEngineException(404, $"no such stack: {name}");
+            stack = DownStack(name, found.Path);
+            real = found.Real;
+        }
+        var content = real != null ? DockerCompose.Read(real, roots, DockerCompose.FileCap) : null;
+        return new StackDetailResponse(h.Name, stack, containers,
+            stack.ComposeFile != null && content != null ? new ComposeFile(stack.ComposeFile, content) : null);
     }
 
     public async Task<StackActionResponse> StackActionAsync(string? hostName, string name, string action, DockerCaller? caller = null, CancellationToken ct = default)
@@ -1209,13 +1261,23 @@ public sealed class DockerService
             }));
     }
 
-    public async Task<StackDownResponse> StackDownAsync(string? hostName, string name, DockerCaller? caller = null, CancellationToken ct = default)
+    public async Task<StackDownResponse> StackDownAsync(string? hostName, string name, DockerCaller? caller = null, CancellationToken ct = default, JsonNode? volumes = null)
     {
         caller ??= new DockerCaller();
         const string evt = "docker.stack.down";
         var target = new Target("stack", name);
         await RefusingAsync(caller, hostName, evt, target, $"take down stack {name}", P(("stack", name)), AssertWritable).ConfigureAwait(false);
+        if (volumes != null && !(volumes is JsonValue v && v.TryGetValue<bool>(out _))) throw new DockerEngineException(400, "volumes must be true or false");
         var h = Host(hostName);
+        // a stack with a compose file goes down through the compose CLI (and `volumes` removes its volumes)
+        if (ComposeRoots().Count > 0)
+        {
+            var visible = (await RawContainersAsync(h, ct: ct).ConfigureAwait(false)).Select(Map).Where(c => c.Stack == name).ToList();
+            var file = ComposeFileOf(h, name, LabelFilesOf(visible.Select(c => c.Labels)));
+            if (file != null) return await ComposeDownAsync(h, name, file, Raw.IsTrue(volumes), caller, ct).ConfigureAwait(false);
+        }
+        // the Engine API way has no volumes to remove
+        if (Raw.IsTrue(volumes)) throw new DockerEngineException(400, "volumes needs a compose file");
         var containers = await StackContainersAsync(h, name, ct).ConfigureAwait(false);
         var blocked = containers.FirstOrDefault(c => c.Protected);
         await RefusingAsync(caller, h.Name, evt, target, $"take down stack {name}", P(("stack", name)), () =>

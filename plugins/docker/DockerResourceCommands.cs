@@ -19,7 +19,7 @@ internal static class DockerOperations
         {
             try
             {
-                var op = service.Operation(start.Id).Operation;
+                var op = service.Operation(start.Id, DockerCommandSupport.CallerOf(service)).Operation;
                 var label = op.Progress != null && op.Kind == "pull"
                     ? $"{running}: {FormatBytes(op.Progress.Current)} / {FormatBytes(op.Progress.Total)}"
                     : !string.IsNullOrEmpty(op.Message) ? $"{running}: {op.Message}" : running;
@@ -207,24 +207,27 @@ internal sealed class StackPullProcessor : DockerProcessor
 
 internal sealed class StackDownProcessor : DockerProcessor
 {
-    public StackDownProcessor(DockerService service) : base(service, "down", "Stops and removes the containers and networks of a stack (volumes stay)", [HostParam(), YesParam()])
+    public StackDownProcessor(DockerService service) : base(service, "down", "Stops and removes the containers and networks of a stack (volumes stay unless --volumes)",
+        [HostParam(), Param("volumes", "Remove the stack's volumes too (a stack with a compose file)", CommandParameterType.Boolean, ["v"]), YesParam()])
     {
         TakesValue();
         RequiredPermissions = [DockerPermissions.Admin];
     }
 
-    /// <summary>Output v2: a confirm <c>Remove the containers and networks of stack &lt;name&gt;?</c>; declined: info <c>Not removed.</c>; success lines <c>Removed containers: &lt;a, b&gt;</c> and <c>Removed networks: &lt;a&gt;</c>; an error line per failure, exit 1.</summary>
+    /// <summary>Output v2: a confirm <c>Remove the containers and networks of stack &lt;name&gt;?</c> (with <c>--volumes</c>: <c>Remove the containers, networks and volumes of stack &lt;name&gt;?</c>); declined: info <c>Not removed.</c>; success lines <c>Removed containers: &lt;a, b&gt;</c> and <c>Removed networks: &lt;a&gt;</c>; an error line per failure, exit 1.</summary>
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CancellationToken ct)
     {
         if (First(command) is not { } name) return Fail(output, "name a stack: docker stacks down <name>");
         Service.AssertWritable();
-        await Service.StackAsync(HostOf(command), name, ct);
-        if (!await ConfirmedAsync(command, output, $"Remove the containers and networks of stack {name}?"))
+        var shown = await Service.StackAsync(HostOf(command), name, ct);
+        var volumes = Flag(command, "volumes", "v");
+        if (volumes && shown.Stack.ComposeFile == null) return Fail(output, "volumes needs a compose file");
+        if (!await ConfirmedAsync(command, output, volumes ? $"Remove the containers, networks and volumes of stack {name}?" : $"Remove the containers and networks of stack {name}?"))
         {
             output.Info("Not removed.");
             return 0;
         }
-        var r = await Service.StackDownAsync(HostOf(command), name, Caller, ct);
+        var r = await Service.StackDownAsync(HostOf(command), name, Caller, ct, volumes ? JsonValue.Create(true) : null);
         if (r.RemovedContainers.Count > 0) output.Success($"Removed containers: {Names(r.RemovedContainers)}");
         if (r.RemovedNetworks.Count > 0) output.Success($"Removed networks: {Names(r.RemovedNetworks)}");
         foreach (var e in r.Errors) output.Error($"Error: {e}");
@@ -232,19 +235,70 @@ internal sealed class StackDownProcessor : DockerProcessor
     }
 }
 
+internal sealed class StackUpProcessor : DockerProcessor
+{
+    public StackUpProcessor(DockerService service) : base(service, "up", "Deploys a stack from its compose file (docker compose up -d)",
+        [HostParam(), Param("file", "A compose file under composeRoots, for a stack that has none by the rule", CommandParameterType.String), Param("pull", "Pull the images first (--pull always)", CommandParameterType.Boolean)])
+    {
+        TakesValue();
+        RequiredPermissions = [DockerPermissions.Admin];
+        Examples = [new("docker stacks up shop --pull")];
+    }
+
+    /// <summary>Output v2: a progress <c>Deploying stack &lt;name&gt;</c> whose label is the last line of compose's output; final <c>Deployed stack &lt;name&gt;</c>, or on failure <c>Could not deploy stack &lt;name&gt;</c>, <c>Error: &lt;error&gt;</c> and the log as a code block (title <c>Compose output</c>).</summary>
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CancellationToken ct)
+    {
+        if (First(command) is not { } name) return Fail(output, "name a stack: docker stacks up <name>");
+        var body = new JsonObject();
+        if (Text(command, "file") is { Length: > 0 } file) body["file"] = file;
+        if (Flag(command, "pull")) body["pull"] = true;
+        var op = await Service.UpStackAsync(HostOf(command), name, body, Caller, ct);
+        var code = await DockerOperations.FollowAsync(Service, op, output, $"Deploying stack {name}", $"Deployed stack {name}", $"Could not deploy stack {name}", ct);
+        var log = Service.Operation(op.Id, Caller).Operation.Log;
+        if (code != 0 && log.Count > 0) output.Code(string.Join('\n', log), title: "Compose output");
+        return code;
+    }
+}
+
+internal sealed class StackRmProcessor : DockerProcessor
+{
+    public StackRmProcessor(DockerService service) : base(service, "rm", "Deletes the compose file of a stack that is down", [HostParam(), YesParam()])
+    {
+        TakesValue();
+        RequiredPermissions = [DockerPermissions.Admin];
+    }
+
+    /// <summary>Output v2: a confirm <c>Delete the compose file of stack &lt;name&gt;?</c>; declined: info <c>Not removed.</c>; success <c>Deleted the compose file of stack &lt;name&gt;</c>.</summary>
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CancellationToken ct)
+    {
+        if (First(command) is not { } name) return Fail(output, "name a stack: docker stacks rm <name>");
+        Service.AssertWritable();
+        if (!await ConfirmedAsync(command, output, $"Delete the compose file of stack {name}?"))
+        {
+            output.Info("Not removed.");
+            return 0;
+        }
+        await Service.DeleteStackComposeAsync(HostOf(command), name, Caller, ct);
+        output.Success($"Deleted the compose file of stack {name}");
+        return 0;
+    }
+}
+
 internal sealed class StacksProcessor : DockerProcessor
 {
     public StacksProcessor(DockerService service) : base(service, "stacks", "Lists the compose stacks (the containers with a compose project label)", [HostParam(), JsonParam()])
     {
-        Aliases = ["stack"];
+        Aliases = ["stack", "compose"];
         Processors =
         [
             new StacksShowProcessor(service),
-            new StackActionProcessor(service, "start", ["up"]),
+            new StackUpProcessor(service),
+            new StackActionProcessor(service, "start"),
             new StackActionProcessor(service, "stop"),
             new StackActionProcessor(service, "restart"),
             new StackPullProcessor(service),
             new StackDownProcessor(service),
+            new StackRmProcessor(service),
         ];
     }
 

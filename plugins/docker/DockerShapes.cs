@@ -113,7 +113,10 @@ public sealed class DockerImage
     public bool Dangling { get; init; }
 }
 
-public sealed record DockerStack(string Name, string State, int Containers, int Running, List<string> Services, string WorkingDir, List<string> ConfigFiles);
+/// <param name="State"><c>running</c>, <c>partial</c>, <c>stopped</c>, or <c>down</c> (a compose file without containers).</param>
+/// <param name="ComposeFile">The compose file found by the rule (a label under the composeRoots, else a file of a root's sub-folder), or null.</param>
+public sealed record DockerStack(string Name, string State, int Containers, int Running, List<string> Services, string WorkingDir, List<string> ConfigFiles,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? ComposeFile = null);
 
 public sealed class DockerVolume
 {
@@ -146,7 +149,7 @@ public sealed record OperationProgress(double Current, double Total);
 public sealed class DockerOperation
 {
     public string Id { get; set; } = "";
-    /// <summary><c>pull</c> or <c>stack-pull</c>.</summary>
+    /// <summary><c>pull</c>, <c>stack-pull</c> or <c>stack-up</c>.</summary>
     public string Kind { get; set; } = "pull";
     public string Title { get; set; } = "";
     /// <summary><c>running</c>, <c>done</c> or <c>failed</c>.</summary>
@@ -154,12 +157,19 @@ public sealed class DockerOperation
     public string StartedAt { get; set; } = "";
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? FinishedAt { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)] public OperationProgress? Progress { get; set; }
+    /// <summary>The last 200 lines of the CLI's output of a <c>stack-up</c> (empty for the other kinds).</summary>
+    public List<string> Log { get; set; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Message { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Error { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? User { get; set; }
     public string Host { get; set; } = "";
 
-    public DockerOperation Copy() => (DockerOperation)MemberwiseClone();
+    public DockerOperation Copy()
+    {
+        var copy = (DockerOperation)MemberwiseClone();
+        copy.Log = [.. Log];
+        return copy;
+    }
 }
 
 public sealed class DockerEvent
@@ -200,6 +210,9 @@ public sealed record StatsResponse(string Host, string At, List<DockerStats> Sta
 public sealed record ImagesResponse(string Host, List<DockerImage> Images);
 public sealed record StacksResponse(string Host, List<DockerStack> Stacks);
 public sealed record ComposeFile(string Path, string Content);
+public sealed record ComposeInfo(bool Available, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Version, List<string> Roots,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error);
+public sealed record StackWriteResponse(DockerStack Stack, ComposeFile ComposeFile);
 public sealed record StackDetailResponse(string Host, DockerStack Stack, List<DockerContainer> Containers,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] ComposeFile? ComposeFile);
 public sealed record VolumesResponse(string Host, List<DockerVolume> Volumes);

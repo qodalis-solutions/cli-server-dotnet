@@ -39,6 +39,18 @@ public sealed record DockerSettings
 
     /// <summary>Serve callers that are not signed in (a server that is not protected).</summary>
     public bool AllowUnprotected { get; init; }
+
+    /// <summary>The compose CLI, words split like a shell line and run without a shell (default <c>docker compose</c>).</summary>
+    public string ComposeCommand { get; init; } = "docker compose";
+
+    /// <summary>Time limit of one compose <c>up</c> in seconds (10-3600, default 900).</summary>
+    public double ComposeTimeoutSeconds { get; init; } = 900;
+
+    /// <summary>The hosts compose may change (default only <c>local</c>).</summary>
+    public IReadOnlyList<string> ComposeHosts { get; init; } = ["local"];
+
+    /// <summary>Names of the server's environment variables the compose CLI may see.</summary>
+    public IReadOnlyList<string> ComposeEnv { get; init; } = [];
 }
 
 /// <summary>The settings definitions of the plugin (config provider <c>docker</c>, section <c>settings</c>) and their reader.</summary>
@@ -87,6 +99,27 @@ public static class DockerSettingsReader
             Key = "allowUnprotected", Label = "Serve unprotected callers", Type = CliConfigEntryTypes.Boolean, Default = false,
             Description = "Serve callers that are not signed in (a server without the users plugin's protection). The Docker socket is root-equivalent: leave it off unless the server is otherwise protected",
         },
+        new()
+        {
+            Key = "composeCommand", Label = "Compose command", Type = CliConfigEntryTypes.String, Default = "docker compose",
+            Description = "The compose CLI, words split like a shell line and run without a shell: docker compose (default) or docker-compose. It must be installed on the machine the server runs on",
+            Validation = new CliConfigValidation { Max = 500 },
+        },
+        new()
+        {
+            Key = "composeHosts", Label = "Compose hosts", Type = CliConfigEntryTypes.StringList, Default = new JsonArray("local"),
+            Description = "The hosts compose may change (default: local only). Compose reads env_file, build contexts, file secrets and includes from the server's disk and sends them to the engine, so other hosts are off unless listed",
+        },
+        new()
+        {
+            Key = "composeEnv", Label = "Compose environment", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
+            Description = "Names of the server's environment variables the compose CLI may see (for ${VAR} in compose files); nothing else of the server's environment is passed, and names starting with DOCKER_ or COMPOSE_ are ignored",
+        },
+        new()
+        {
+            Key = "composeTimeoutSeconds", Label = "Compose time limit (seconds)", Type = CliConfigEntryTypes.Number, Default = 900,
+            Description = "Time limit of one compose up (down has 120 s)", Validation = new CliConfigValidation { Min = 10, Max = 3600 },
+        },
     ];
 
     private static string Text(JsonNode? value) => value is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : "";
@@ -125,6 +158,7 @@ public static class DockerSettingsReader
             }
         }
         var timeout = value("timeoutSeconds") is { } t && double.TryParse(t.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0;
+        var composeTimeout = value("composeTimeoutSeconds") is { } ct && double.TryParse(ct.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var cn) ? cn : 0;
         return new DockerSettings
         {
             Endpoint = Text(value("endpoint")),
@@ -139,6 +173,10 @@ public static class DockerSettingsReader
             TimeoutSeconds = double.IsFinite(timeout) && timeout >= 1 ? Math.Min(120, timeout) : 15,
             ComposeRoots = List(value("composeRoots")),
             AllowUnprotected = Bool(value("allowUnprotected")) == true,
+            ComposeCommand = Text(value("composeCommand")) is { Length: > 0 } command ? command : "docker compose",
+            ComposeHosts = value("composeHosts") == null ? ["local"] : List(value("composeHosts")),
+            ComposeEnv = List(value("composeEnv")),
+            ComposeTimeoutSeconds = double.IsFinite(composeTimeout) && composeTimeout >= 10 ? Math.Min(3600, composeTimeout) : 900,
         };
     }
 

@@ -61,7 +61,7 @@ public sealed class DockerController(DockerService docker) : ControllerBase
     /// <summary>Where the API is served.</summary>
     public const string Prefix = "/api/v1/qcli/docker";
 
-    private const int MaxBodyBytes = 256 * 1024;
+    private const int MaxBodyBytes = 512 * 1024;
 
     /// <summary>The service the routes call.</summary>
     internal DockerService Docker => docker;
@@ -155,6 +155,9 @@ public sealed class DockerController(DockerService docker) : ControllerBase
         return Json(await docker.StatsAsync(HostName, ids, Ct));
     }
 
+    [HttpGet("compose")]
+    public async Task<IActionResult> Compose() => Json(await docker.ComposeAsync(HostName, Ct));
+
     [HttpGet("images")]
     public async Task<IActionResult> Images() => Json(await docker.ImagesAsync(HostName, Ct));
 
@@ -177,10 +180,10 @@ public sealed class DockerController(DockerService docker) : ControllerBase
     public async Task<IActionResult> Network(string id) => Json(await docker.NetworkAsync(HostName, id, Ct));
 
     [HttpGet("operations")]
-    public IActionResult Operations() => Json(docker.Operations());
+    public IActionResult Operations() => Json(docker.Operations(Caller));
 
     [HttpGet("operations/{id}")]
-    public IActionResult Operation(string id) => Json(docker.Operation(id));
+    public IActionResult Operation(string id) => Json(docker.Operation(id, Caller));
 
     // ---- manage (docker:manage) ----
 
@@ -251,5 +254,14 @@ public sealed class DockerController(DockerService docker) : ControllerBase
     public async Task<IActionResult> RemoveNetwork(string id) => Json(await docker.RemoveNetworkAsync(HostName, id, Caller, Ct));
 
     [HttpPost("admin/stacks/{name}/down")]
-    public async Task<IActionResult> StackDown(string name) => Json(await docker.StackDownAsync(HostName, name, Caller, Ct));
+    public async Task<IActionResult> StackDown(string name) => Json(await docker.StackDownAsync(HostName, name, Caller, Ct, (await BodyAsync())["volumes"]));
+
+    [HttpPost("admin/stacks/{name}/up")]
+    public async Task<IActionResult> StackUp(string name) => Json(new OperationResponse(await docker.UpStackAsync(HostName, name, await BodyAsync(), Caller, Ct)), 202);
+
+    [HttpPut("admin/stacks/{name}/compose")]
+    public async Task<IActionResult> WriteStackCompose(string name) => Json(await docker.WriteStackComposeAsync(HostName, name, await BodyAsync(), Caller, Ct));
+
+    [HttpDelete("admin/stacks/{name}/compose")]
+    public async Task<IActionResult> DeleteStackCompose(string name) => Json(await docker.DeleteStackComposeAsync(HostName, name, Caller, Ct));
 }
