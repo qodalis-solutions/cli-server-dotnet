@@ -27,17 +27,31 @@ public sealed class DockerCommandTranscriptTests
     /// <param name="Setup">Prepares the harness before the command runs (compose folders).</param>
     /// <param name="Engine">Options of the fake engine (a created container that fails to start).</param>
     /// <param name="EngineJson">How the engine options are written in the transcript's command text.</param>
-    public sealed record Scenario(string Line, Func<DockerSettings, DockerSettings>? Settings, string? SettingsJson, bool DeadHost, bool Sessions, Action<DockerHarness>? Setup = null, FakeEngine.Options? Engine = null, string? EngineJson = null)
+    public sealed record Scenario(string Line, Func<DockerSettings, DockerSettings>? Settings, string? SettingsJson, bool DeadHost, bool Sessions, Func<DockerHarness, Task>? Setup = null, FakeEngine.Options? Engine = null, string? EngineJson = null)
     {
         public string Text => Line + (SettingsJson != null ? $" {SettingsJson}" : "") + (DeadHost ? " [+ host remote: tcp://127.0.0.1:1]" : "") + (Sessions ? " [sessions]" : "") + (EngineJson != null ? $" [engine {EngineJson}]" : "");
     }
 
     /// <summary>A stack folder with a compose file under the harness's <c>/srv</c> (the fake compose CLI fails <c>up</c> of a <c>fail-*</c> project).</summary>
-    private static Action<DockerHarness> WithStack(string name) => h =>
+    public static Func<DockerHarness, Task> WithStack(string name, string content = "services:\n  web:\n    image: busybox:musl\n") => h =>
     {
         Directory.CreateDirectory(Path.Combine(h.ComposeRoot, name));
-        File.WriteAllText(Path.Combine(h.ComposeRoot, name, "compose.yaml"), "services:\n  web:\n    image: busybox:musl\n");
+        File.WriteAllText(Path.Combine(h.ComposeRoot, name, "compose.yaml"), content);
+        return Task.CompletedTask;
     };
+
+    /// <summary>Creates a container through the plugin before the scenario (one operation: <c>priorOps = 1</c>); <c>privileged</c> lets it have powers.</summary>
+    public static Func<DockerHarness, Task> Made(string specJson, bool privileged = false) => async h =>
+    {
+        var before = h.Settings;
+        if (privileged) h.Settings = h.Settings with { AllowPrivileged = true };
+        var op = await h.Service.CreateContainerAsync(null, new System.Text.Json.Nodes.JsonObject { ["spec"] = System.Text.Json.Nodes.JsonNode.Parse(specJson) });
+        await h.Service.WaitOperationAsync(op.Id);
+        h.Settings = before;
+    };
+
+    /// <summary>A compose file whose <c>config --format json</c> the fake CLI answers with this object (<c>@CWD@</c> is the stack's folder).</summary>
+    public static string ComposeWith(string configJson) => $"services: {{}}\n# fake-config: {configJson}\n";
 
     private static readonly Func<DockerSettings, DockerSettings> Hide = s => s with { Hide = ["internal-*"] };
     private static readonly Func<DockerSettings, DockerSettings> Protect = s => s with { Protect = ["postgres*"] };
@@ -226,6 +240,13 @@ public sealed class DockerCommandTranscriptTests
         new("docker update --memory 512m toolbox", s => s with { ReadOnly = true }, "{\"readOnly\":true}", false, false),
         new("docker update --memory 512m", null, null, false, false),
         new("docker update --memory 512m toolbox web", null, null, false, false),
+        new("docker run -e \"API_KEY=••••••\" nginx:1.27", null, null, false, false),
+        new("docker run --network container:internal-agent nginx:1.27", Hide, "{\"hide\":[\"internal-*\"]}", false, false),
+        new("docker run -v prod_pgdata:/d nginx:1.27", Protect, "{\"protect\":[\"postgres*\"]}", false, false),
+        new("docker run --name reader -v prod_pgdata:/d:ro nginx:1.27", Protect, "{\"protect\":[\"postgres*\"]}", false, false),
+        new("docker update --memory 64m tmp", null, null, false, false, Made("""{"name":"tmp","image":"alpine:3.20","command":["sleep","60"],"autoRemove":true}""")),
+        new("docker stacks up priv-demo", null, null, false, false, WithStack("priv-demo", ComposeWith("""{"name":"priv-demo","services":{"web":{"privileged":true}}}"""))),
+        new("docker stacks up ok-demo", null, null, false, false, WithStack("ok-demo", ComposeWith("""{"name":"ok-demo","services":{"web":{}}}"""))),
     ];
 
     private static readonly string[] BooleanFlags = ["--json", "--all", "--yes", "--force", "--volumes", "--internal", "--timestamps", "--follow", "--rm", "--privileged", "--init", "--no-healthcheck", "-d", "-P", "-t", "-i", "-it", "--read-only"];
@@ -273,7 +294,7 @@ public sealed class DockerCommandTranscriptTests
     public static async Task<string> RunAsync(Scenario scenario, int version)
     {
         await using var h = await DockerHarness.StartAsync(new DockerHarnessOptions { Unix = true, Settings = scenario.Settings, Engine = scenario.Engine });
-        scenario.Setup?.Invoke(h);
+        if (scenario.Setup != null) await scenario.Setup(h);
         if (scenario.DeadHost) h.Settings = h.Settings with { Hosts = new Dictionary<string, DockerHostConfig?> { ["remote"] = new DockerHostConfig { Endpoint = "tcp://127.0.0.1:1" } } };
         var res = await h.Client.PostAsJsonAsync("/api/v1/qcli/execute", Body(h.Services.GetRequiredService<ICliCommandRegistry>(), scenario.Line, version, scenario.Sessions));
         using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());

@@ -337,7 +337,7 @@ public sealed class DockerComposeReviewTests : ComposeTestBase
         var root = Folder();
         var log = Path.Combine(root, "concurrency.log");
         var script = Path.Combine(root, "cli");
-        File.WriteAllText(script, $"#!/bin/sh\ncase \"$*\" in *version*) echo v5.7.1; exit 0;; esac\necho s >> {log}\nsleep 0.5\necho e >> {log}\nexit 0\n");
+        File.WriteAllText(script, $"#!/bin/sh\ncase \"$*\" in *version*) echo v5.7.1; exit 0;; esac\ncase \"$*\" in *json*) echo '{{\"services\":{{}}}}'; exit 0;; esac\necho s >> {log}\nsleep 0.5\necho e >> {log}\nexit 0\n");
         MakeExecutable(script);
         var (_, api) = await Start(With(s => s with { ComposeRoots = [root], ComposeCommand = script }));
         var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => api.Put($"/admin/stacks/n{i}/compose", new { content = "services: {}\n" })));

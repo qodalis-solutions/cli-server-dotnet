@@ -201,8 +201,8 @@ public sealed class DockerContainersSpecTests
         Bad("""{"image":"a","healthcheck":{"test":["NONE"],"bogus":1}}""", "unknown field healthcheck.bogus");
         Assert.Equal(2, V("""{"image":"a","healthcheck":{"test":["CMD-SHELL","curl -f x"],"intervalSeconds":0.5,"timeoutSeconds":3,"startPeriodSeconds":10,"retries":2}}""").Healthcheck!.Retries);
         Bad("""{"image":"a","stopSignal":"term"}""", "stopSignal must be a signal name");
-        Bad("""{"image":"a","stopTimeoutSeconds":3601}""", "stopTimeoutSeconds must be a whole number from 0 to 3600");
-        Assert.Equal(3600, V("""{"image":"a","stopTimeoutSeconds":3600}""").StopTimeoutSeconds);
+        Bad("""{"image":"a","stopTimeoutSeconds":2147483648}""", "stopTimeoutSeconds must be a whole number from 0 to 2147483647");
+        Assert.Equal(2147483647, V("""{"image":"a","stopTimeoutSeconds":2147483647}""").StopTimeoutSeconds);
         var spec = V("""{"image":"a","stopSignal":"SIGQUIT","stopTimeoutSeconds":0}""");
         Assert.Equal(("SIGQUIT", 0L), (spec.StopSignal, spec.StopTimeoutSeconds));
     }

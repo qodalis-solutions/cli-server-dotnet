@@ -14,7 +14,7 @@ public sealed class DockerExpectedRestTests
     /// <summary>The body is <c>{ spec: Change(the spec of Container), ...Extra }</c>, the spec read from <c>GET /admin/containers/&lt;Container&gt;/spec</c> first.</summary>
     private sealed record Edit(string Container, Func<JsonObject, JsonObject> Change, string? Extra = null);
 
-    private sealed record Scenario(string Name, string Method, string Path, string? Body = null, Func<DockerSettings, DockerSettings>? Settings = null, bool WaitOperation = false, Action<DockerHarness>? Setup = null, FakeEngine.Options? Engine = null, Edit? Edit = null);
+    private sealed record Scenario(string Name, string Method, string Path, string? Body = null, Func<DockerSettings, DockerSettings>? Settings = null, bool WaitOperation = false, Func<DockerHarness, Task>? Setup = null, FakeEngine.Options? Engine = null, Edit? Edit = null, int PriorOps = 0);
 
     /// <summary>A change of the spec in place (the copy is edited, as the spread of Node's change functions).</summary>
     private static Func<JsonObject, JsonObject> S(Action<JsonObject> change) => spec =>
@@ -36,12 +36,15 @@ public sealed class DockerExpectedRestTests
 
     private static readonly JsonSerializerOptions Relaxed = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    /// <summary>A stack folder with a compose file under the harness's <c>/srv</c> (the fake compose CLI fails <c>up</c> of a <c>fail-*</c> project).</summary>
-    private static Action<DockerHarness> WithStack(string name) => h =>
-    {
-        Directory.CreateDirectory(Path.Combine(h.ComposeRoot, name));
-        File.WriteAllText(Path.Combine(h.ComposeRoot, name, "compose.yaml"), "services:\n  web:\n    image: busybox:musl\n");
-    };
+    private static Func<DockerHarness, Task> WithStack(string name, string? content = null) =>
+        content == null ? DockerCommandTranscriptTests.WithStack(name) : DockerCommandTranscriptTests.WithStack(name, content);
+
+    private static Func<DockerHarness, Task> Made(string specJson, bool privileged = false) => DockerCommandTranscriptTests.Made(specJson, privileged);
+
+    private static string ComposeWith(string configJson) => DockerCommandTranscriptTests.ComposeWith(configJson);
+
+    /// <summary>The body of a compose write: <c>{ content }</c> of a file whose config the fake answers with this object.</summary>
+    private static string Write(string configJson) => JsonSerializer.Serialize(new { content = ComposeWith(configJson) }, Relaxed);
 
     private const string NewStack = "services:\n  web:\n    image: nginx:1.27\n";
 
@@ -158,6 +161,40 @@ public sealed class DockerExpectedRestTests
         new("container-update-unknown", "PUT", "/admin/containers/nope", """{"spec":{"image":"nginx:1.27"}}"""),
         new("container-update-invalid", "PUT", "/admin/containers/toolbox", """{"spec":{"image":"alpine:3.20","cpus":5000}}"""),
         new("container-update-read-only", "PUT", "/admin/containers/toolbox", """{"spec":{"image":"alpine:3.20"}}""", Settings: s => s with { ReadOnly = true }),
+        // ---- rules found in review ----
+        new("container-create-masked", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","env":["API_KEY=••••••"]}}"""),
+        new("container-create-container-mode", "POST", "/admin/containers", """{"spec":{"name":"sidecar","image":"nginx:1.27","networkMode":"container:web","pidMode":"container:web"}}""", WaitOperation: true),
+        new("container-create-container-mode-hidden", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","networkMode":"container:internal-agent"}}""", Settings: Hide),
+        new("container-create-container-mode-unknown", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","ipcMode":"container:nope"}}"""),
+        new("container-create-container-mode-protected", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","networkMode":"container:postgres-prod"}}""", Settings: Protect),
+        new("container-create-container-mode-privileged", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","pidMode":"container:priv"}}""", Setup: Made("""{"name":"priv","image":"nginx:1.27","privileged":true}""", true)),
+        new("container-create-container-mode-host-network", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","networkMode":"container:hostnet"}}""", Setup: Made("""{"name":"hostnet","image":"nginx:1.27","networkMode":"host"}""", true)),
+        new("container-create-volume-hidden", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","mounts":[{"type":"volume","source":"agent_data","destination":"/d"}]}}""", Settings: Hide),
+        new("container-create-volume-protected", "POST", "/admin/containers", """{"spec":{"image":"nginx:1.27","mounts":[{"type":"volume","source":"prod_pgdata","destination":"/d"}]}}""", Settings: Protect),
+        new("container-create-volume-protected-read-only", "POST", "/admin/containers", """{"spec":{"name":"reader","image":"nginx:1.27","mounts":[{"type":"volume","source":"prod_pgdata","destination":"/d","readOnly":true}]}}""", Settings: Protect, WaitOperation: true),
+        new("container-update-auto-remove", "PUT", "/admin/containers/tmp", null, Edit: new Edit("tmp", S(s => s["workdir"] = "/srv")), Setup: Made("""{"name":"tmp","image":"alpine:3.20","command":["sleep","60"],"autoRemove":true}""")),
+        new("container-update-auto-remove-in-place", "PUT", "/admin/containers/tmp", null, Edit: new Edit("tmp", S(s => s["memoryBytes"] = 67108864)), Setup: Made("""{"name":"tmp","image":"alpine:3.20","command":["sleep","60"],"autoRemove":true}"""), WaitOperation: true, PriorOps: 1),
+        new("container-update-privileged-image", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => s["image"] = "alpine:3.19"))),
+        new("container-update-privileged-user", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => s["user"] = "root"))),
+        new("container-update-privileged-image-allowed", "PUT", "/admin/containers/toolbox", null, Edit: new Edit("toolbox", S(s => { s["image"] = "alpine:3.20"; s["command"] = JsonNode.Parse("""["infinity","1"]"""); })), Settings: s => s with { AllowPrivileged = true }, WaitOperation: true),
+        new("stack-compose-write-privileged", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"privileged":true}}}""")),
+        new("stack-compose-write-cap-add", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{},"db":{"cap_add":["NET_ADMIN"]}}}""")),
+        new("stack-compose-write-host-network", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"network_mode":"host"}}}""")),
+        new("stack-compose-write-privileged-allowed", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"privileged":true,"network_mode":"host"}}}"""), s => s with { AllowPrivileged = true }),
+        new("stack-compose-write-bind-outside", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"bind","source":"/etc","target":"/host"}]}}}""")),
+        new("stack-compose-write-bind-own-folder", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"bind","source":"@CWD@/data","target":"/d"}]}}}""")),
+        new("stack-compose-write-bind-allowed-folder", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"bind","source":"/data/shared/x","target":"/d"}]}}}"""), s => s with { BindMounts = ["/data/shared"] }),
+        new("stack-compose-write-volume-protected", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"volume","source":"data","target":"/d"}]}},"volumes":{"data":{"name":"prod_pgdata","external":true}}}"""), Protect),
+        new("stack-compose-write-volume-hidden", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"volume","source":"data","target":"/d","read_only":true}]}},"volumes":{"data":{"name":"agent_data","external":true}}}"""), Hide),
+        new("stack-compose-write-volume-protected-read-only", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes":[{"type":"volume","source":"data","target":"/d","read_only":true}]}},"volumes":{"data":{"name":"prod_pgdata","external":true}}}"""), Protect),
+        new("stack-compose-write-name-protected", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"container_name":"postgres-new"}}}"""), Protect),
+        new("stack-compose-write-label-hidden", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"labels":{"qodalis.hidden":"true"}}}}"""), s => s with { Hide = ["label:qodalis.hidden"] }),
+        new("stack-compose-write-mode-hidden", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"network_mode":"container:internal-agent"}}}"""), Hide),
+        new("stack-compose-write-mode-service", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{},"side":{"network_mode":"service:web"}}}""")),
+        new("stack-compose-write-volumes-from-protected", "PUT", "/admin/stacks/newapp/compose", Write("""{"name":"newapp","services":{"web":{"volumes_from":["container:postgres-prod:ro"]}}}"""), Protect),
+        new("stack-up-privileged", "POST", "/admin/stacks/priv-demo/up", "{}", Setup: WithStack("priv-demo", ComposeWith("""{"name":"priv-demo","services":{"web":{"privileged":true}}}"""))),
+        new("stack-up-bind-outside", "POST", "/admin/stacks/bind-demo/up", "{}", Setup: WithStack("bind-demo", ComposeWith("""{"name":"bind-demo","services":{"web":{"volumes":[{"type":"bind","source":"/etc","target":"/host"}]}}}"""))),
+        new("stack-up-rules-ok", "POST", "/admin/stacks/ok-demo/up", "{}", Setup: WithStack("ok-demo", ComposeWith("""{"name":"ok-demo","services":{"web":{"volumes":[{"type":"bind","source":"@CWD@/html","target":"/h"}]}}}""")), WaitOperation: true),
     ];
 
     private static readonly string ExpectedDir = Path.Combine(FakeEngine.FixturesDir, "expected", "rest");
@@ -174,7 +211,7 @@ public sealed class DockerExpectedRestTests
     {
         var s = Scenarios.Single(x => x.Name == name);
         await using var h = await DockerHarness.StartAsync(new DockerHarnessOptions { Unix = true, Settings = s.Settings, Engine = s.Engine });
-        s.Setup?.Invoke(h);
+        if (s.Setup != null) await s.Setup(h);
         var api = new DockerApi(h);
         var body = s.Body;
         if (s.Edit != null)
@@ -195,8 +232,9 @@ public sealed class DockerExpectedRestTests
         var entry = new JsonObject { ["request"] = $"{s.Method} {s.Path}{(body != null ? $" {body}" : "")}", ["status"] = res.Status, ["body"] = res.Body?.DeepClone() };
         if (s.WaitOperation)
         {
-            await DockerApi.UntilAsync(async () => (await api.Get("/operations/op-1"))["operation"]!["state"]!.ToString() != "running");
-            entry["operation"] = (await api.Get("/operations/op-1"))["operation"]!.DeepClone();
+            var opId = $"op-{s.PriorOps + 1}";
+            await DockerApi.UntilAsync(async () => (await api.Get($"/operations/{opId}"))["operation"]!["state"]!.ToString() != "running");
+            entry["operation"] = (await api.Get($"/operations/{opId}"))["operation"]!.DeepClone();
         }
         var text = DockerHarness.NormalizeEndpoint(entry.ToJsonString(), h.Engine.Endpoint, h.ComposeRoot);
         var expected = JsonNode.Parse(File.ReadAllText(Path.Combine(ExpectedDir, $"{name}.json")));
