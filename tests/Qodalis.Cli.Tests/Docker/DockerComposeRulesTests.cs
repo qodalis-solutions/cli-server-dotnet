@@ -57,10 +57,16 @@ public sealed class DockerComposeRulesTests : ComposeTestBase
         var calls = h.ComposeCalls().Where(c => c.Args.Contains("config")).ToList();
         Assert.Equal(3, calls.Count);
         Assert.Equal(["config", "--quiet"], calls[0].Args.TakeLast(2).ToList());
-        Assert.Equal(["--format", "json"], calls[1].Args.TakeLast(2).ToList());
-        Assert.Equal(["json", "--no-env-resolution"], calls[2].Args.TakeLast(2).ToList());
+        // 1. config --quiet; 2. the one resolution of the file (paths kept); 3. that resolved again from a private copy, reading only what was checked
+        Assert.Equal(["json", "--no-env-resolution"], calls[1].Args.TakeLast(2).ToList());
+        Assert.Equal(["--format", "json"], calls[2].Args.TakeLast(2).ToList());
         Assert.Equal(calls[0].Args.First(a => a.StartsWith("--file=", StringComparison.Ordinal)), calls[1].Args.First(a => a.StartsWith("--file=", StringComparison.Ordinal)));
         Assert.Equal(Path.Combine(h.ComposeRoot, "newapp"), calls[1].Cwd);
+        var third = calls[2].Args;
+        Assert.Matches(@"^--file=.*/plugin-data/docker/tmp/c-[^/]+/stack\.json$", third.First(a => a.StartsWith("--file=", StringComparison.Ordinal)));
+        Assert.Contains($"--project-directory={Path.Combine(h.ComposeRoot, "newapp")}", third);
+        Assert.Contains("--env-file=/dev/null", third);
+        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(h.DataDir, "plugin-data", "docker", "tmp")));
         Assert.Equal(["compose.yaml"], Directory.GetFileSystemEntries(Path.Combine(h.ComposeRoot, "newapp")).Select(Path.GetFileName).ToList());
     }
 
@@ -190,6 +196,8 @@ public sealed class DockerComposeRulesTests : ComposeTestBase
         var (h, api) = await Start();
         var own = Path.Combine(h.ComposeRoot, "newapp");
         Directory.CreateDirectory(Path.Combine(own, "app"));
+        File.WriteAllText(Path.Combine(own, "Dockerfile"), "FROM x");
+        File.WriteAllText(Path.Combine(own, "app", "Dockerfile"), "FROM x");
         string Json(string value) => JsonValue.Create(value)!.ToJsonString(Relaxed);
         string Build(string def) => Cfg($$$$"""{"web":{"build":{{{{def}}}}}}""");
         foreach (var ok in new[]
@@ -357,10 +365,6 @@ public sealed class DockerComposeRulesTests : ComposeTestBase
 
     // ---- the rules found in the third review ----
 
-    /// <summary>A compose file with the config and the answer of <c>config --format json --no-env-resolution</c> (paths for env_file, label_file and build.dockerfile).</summary>
-    private static string CfgPaths(string servicesJson, string pathsJson, string? extraJson = null) =>
-        $"{Cfg(servicesJson, extraJson)}# fake-paths: {{\"name\":\"newapp\",\"services\":{pathsJson}}}\n";
-
     private static string JsonOf(string value) => JsonValue.Create(value)!.ToJsonString(Relaxed);
 
     [Fact]
@@ -444,6 +448,7 @@ public sealed class DockerComposeRulesTests : ComposeTestBase
         var (h, api) = await Start();
         var own = Path.Combine(h.ComposeRoot, "newapp");
         Directory.CreateDirectory(own);
+        File.WriteAllText(Path.Combine(own, "Dockerfile"), "FROM x");
         string Build(string def) => Cfg($$$$"""{"web":{"build":{"context":{{{{JsonOf(own)}}}},{{{{def}}}}}}}""");
         foreach (var (key, field, def) in new[] { ("isolation", "isolation", "\"isolation\":\"x\""), ("ulimits", "ulimits", "\"ulimits\":{\"nofile\":1}"), ("cache_to_local", "cache_to", "\"cache_to\":[\"type=local,dest=/tmp/x\"]") })
         {
@@ -485,23 +490,22 @@ public sealed class DockerComposeRulesTests : ComposeTestBase
         File.WriteAllText(Path.Combine(own, "app.env"), "A=1");
         File.WriteAllText(Path.Combine(own, "app", "Dockerfile"), "FROM x");
         File.WriteAllText(Path.Combine(h.ComposeRoot, "outside.env"), "S=1");
-        var appContext = $$$$"""{"web":{"build":{"context":{{{{JsonOf($"{own}/app")}}}}}}}""";
-        // fine: inside, relative dockerfile (joined to the context), an optional file that is missing
+        // fine: inside, a relative dockerfile (joined to the context), an optional file that is missing
         var ok = $$$$"""{"web":{"env_file":[{"path":{{{{JsonOf($"{own}/app.env")}}}}},{"path":{{{{JsonOf($"{own}/gone.env")}}}},"required":false}],"label_file":[{{{{JsonOf($"{own}/app.env")}}}}],"build":{"context":{{{{JsonOf($"{own}/app")}}}},"dockerfile":"Dockerfile"}}}""";
-        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(CfgPaths(appContext, ok)))).Status);
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Cfg(ok)))).Status);
         var outside = $"{h.ComposeRoot}/outside.env";
-        var bad = new (string Key, string Services, string Path)[]
+        var bad = new (string Key, string Def, string Path)[]
         {
-            ("env_file", $$$$"""{"web":{"env_file":[{"path":{{{{JsonOf(outside)}}}}}]}}""", outside),
-            ("env_file", $$$$"""{"web":{"env_file":[{{{{JsonOf(outside)}}}}]}}""", outside),
-            ("env_file", $$$$"""{"web":{"env_file":[{"path":{{{{JsonOf($"{own}/missing.env")}}}}}]}}""", $"{own}/missing.env"),
-            ("label_file", $$$$"""{"web":{"label_file":[{{{{JsonOf(outside)}}}}]}}""", outside),
-            ("build.dockerfile", $$$$"""{"web":{"build":{"context":{{{{JsonOf($"{own}/app")}}}},"dockerfile":"../../outside.env"}}}""", outside),
-            ("build.dockerfile", $$$$"""{"web":{"build":{"context":{{{{JsonOf($"{own}/app")}}}},"dockerfile":"/etc/passwd"}}}""", "/etc/passwd"),
+            ("env_file", $$$$"""{"env_file":[{"path":{{{{JsonOf(outside)}}}}}]}""", outside),
+            ("env_file", $$$$"""{"env_file":[{{{{JsonOf(outside)}}}}]}""", outside),
+            ("env_file", $$$$"""{"env_file":[{"path":{{{{JsonOf($"{own}/missing.env")}}}}}]}""", $"{own}/missing.env"),
+            ("label_file", $$$$"""{"label_file":[{{{{JsonOf(outside)}}}}]}""", outside),
+            ("build.dockerfile", $$$$"""{"build":{"context":{{{{JsonOf($"{own}/app")}}}},"dockerfile":"../../outside.env"}}""", outside),
+            ("build.dockerfile", $$$$"""{"build":{"context":{{{{JsonOf($"{own}/app")}}}},"dockerfile":"/etc/passwd"}}""", "/etc/passwd"),
         };
-        foreach (var (key, services, path) in bad)
+        foreach (var (key, def, path) in bad)
         {
-            var res = await api.Put("/admin/stacks/newapp/compose", Put(CfgPaths(appContext, services)));
+            var res = await api.Put("/admin/stacks/newapp/compose", Put(Cfg($$$$"""{"web":{{{{def}}}}}""")));
             Assert.Equal((key, 400, $"service web: {key} {path} is outside the stack folder"), (key, res.Status, res.Error));
         }
         var calls = h.ComposeCalls().Where(c => c.Has("--no-env-resolution")).ToList();
@@ -555,5 +559,193 @@ public sealed class DockerComposeRulesTests : ComposeTestBase
         // the config --format json failure is cut the same way
         h.Settings = h.Settings with { ComposeCommand = Cli("case \"$*\" in *--quiet*) exit 0;; esac\necho \"first\" >&2\necho \"second\" >&2\nexit 1", "cli2") };
         Assert.Equal("first", (await api.Put("/admin/stacks/newapp/compose", Put("services: {}\n"))).Error);
+    }
+
+    // ---- the rules found in the fourth review ----
+
+    private static string PrivateTmp(DockerHarness h) => Path.Combine(h.DataDir, "plugin-data", "docker", "tmp");
+
+    private sealed class ListLogger(List<string> messages) : Microsoft.Extensions.Logging.ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => messages.Add(formatter(state, exception));
+    }
+
+    [Fact]
+    public async Task Fourth1_LabelFileIsMergedIntoLabelsAndTheDockerfileReadIntoDockerfileInline_TheFileThatIsResolvedAndRunHasNeitherPath()
+    {
+        var (h, api) = await Start();
+        var dir = Path.Combine(h.ComposeRoot, "inl");
+        Directory.CreateDirectory(Path.Combine(dir, "app"));
+        File.WriteAllText(Path.Combine(dir, "labels.env"), "# comment\nfile.label=from-file\nboth=file\n");
+        File.WriteAllText(Path.Combine(dir, "app", "Dockerfile"), "FROM alpine\nRUN echo hi\n");
+        var raw = new JsonObject
+        {
+            ["name"] = "inl",
+            ["services"] = new JsonObject
+            {
+                ["web"] = new JsonObject
+                {
+                    ["image"] = "nginx", ["labels"] = new JsonObject { ["both"] = "explicit" }, ["label_file"] = new JsonArray($"{dir}/labels.env"),
+                    ["build"] = new JsonObject { ["context"] = $"{dir}/app", ["dockerfile"] = "Dockerfile" },
+                },
+            },
+        };
+        File.WriteAllText(Path.Combine(dir, "compose.yaml"), $"services: {{}}\n# fake-config: {raw.ToJsonString(Relaxed)}\n");
+        var res = await api.Post("/admin/stacks/inl/up", new { });
+        Assert.Equal(202, res.Status);
+        await h.Service.WaitOperationAsync(res["operation"]!["id"]!.ToString());
+        var log = File.ReadAllText(Path.Combine(h.ComposeRoot, ".compose-calls.log"));
+        var content = System.Text.RegularExpressions.Regex.Match(log, "up-file-content=(.*)").Groups[1].Value;
+        var run = JsonNode.Parse(content)!;
+        var web = run["services"]!["web"]!;
+        J.Eq("""{"file.label":"from-file","both":"explicit"}""", web["labels"]);
+        Assert.Null(web["label_file"]);
+        J.Eq($$$"""{"context":{{{JsonOf($"{dir}/app")}}},"dockerfile_inline":"FROM alpine\nRUN echo hi\n"}""", web["build"]);
+        // the checks ran on the resolved copy, not on the stack folder: one --no-env-resolution and one from the private file
+        var configs = h.ComposeCalls().Where(c => c.Has("config")).ToList();
+        Assert.Equal([true, false], configs.Select(c => c.Has("--no-env-resolution")).ToList());
+        Assert.Matches(@"^--file=.*/plugin-data/docker/tmp/c-[^/]+/stack\.json$", configs[1].Args.First(a => a.StartsWith("--file=", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Fourth1_ADockerfileOver1MBOrOneThatIsNotAFile_Is400_AMissingDefaultDockerfileIsOutsideTheStackFolder()
+    {
+        var (h, api) = await Start();
+        var own = Path.Combine(h.ComposeRoot, "newapp");
+        Directory.CreateDirectory(Path.Combine(own, "app"));
+        File.WriteAllText(Path.Combine(own, "app", "Dockerfile"), new string('x', 1024 * 1024 + 1));
+        string Build(string def) => Cfg($$$$"""{"web":{"build":{{{{def}}}}}}""");
+        var res = await api.Put("/admin/stacks/newapp/compose", Put(Build($$$$"""{"context":{{{{JsonOf($"{own}/app")}}}}}""")));
+        Assert.Equal((400, $"service web: build.dockerfile {own}/app/Dockerfile is not a file of 1 MB or less"), (res.Status, res.Error));
+        Directory.CreateDirectory(Path.Combine(own, "noimg"));
+        res = await api.Put("/admin/stacks/newapp/compose", Put(Build($$$$"""{"context":{{{{JsonOf($"{own}/noimg")}}}}}""")));
+        Assert.Equal((400, $"service web: build.dockerfile {own}/noimg/Dockerfile is outside the stack folder"), (res.Status, res.Error));
+        // dockerfile_inline needs no file
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Build($$$$"""{"context":{{{{JsonOf($"{own}/noimg")}}}},"dockerfile_inline":"FROM x"}""")))).Status);
+        Assert.NotEmpty(h.ComposeCalls());
+    }
+
+    [Fact]
+    public async Task Fourth2_ABuildContextAnAdditionalContextOrASecretConfigFileInsideAReadWriteBindOfTheStack_Is400()
+    {
+        var (h, api) = await Start();
+        var own = Path.Combine(h.ComposeRoot, "newapp");
+        Directory.CreateDirectory(Path.Combine(own, "data", "sub"));
+        File.WriteAllText(Path.Combine(own, "data", "sub", "Dockerfile"), "FROM x");
+        File.WriteAllText(Path.Combine(own, "data", "token.txt"), "x");
+        string Files(string kind, string id, string file) => new JsonObject { [kind] = new JsonObject { [id] = new JsonObject { ["file"] = file } } }.ToJsonString(Relaxed);
+        string Bind(bool readOnly = false) => $$$$"""{"type":"bind","source":{{{{JsonOf($"{own}/data")}}}},"target":"/d"{{{{(readOnly ? ",\"read_only\":true" : "")}}}}}""";
+        var res = await api.Put("/admin/stacks/newapp/compose", Put(Cfg($$$$"""{"web":{"volumes":[{{{{Bind()}}}}],"build":{"context":{{{{JsonOf($"{own}/data/sub")}}}}}}}""")));
+        Assert.Equal((400, $"service web: build context {own}/data/sub lies inside the read-write bind {own}/data"), (res.Status, res.Error));
+        res = await api.Put("/admin/stacks/newapp/compose", Put(Cfg("{\"web\":{\"volumes\":[" + Bind() + "],\"build\":{\"context\":" + JsonOf(own) + ",\"dockerfile_inline\":\"FROM x\",\"additional_contexts\":{\"x\":" + JsonOf($"{own}/data/sub") + "}}}}")));
+        Assert.Equal($"service web: build context {own}/data/sub lies inside the read-write bind {own}/data", res.Error);
+        res = await api.Put("/admin/stacks/newapp/compose", Put(Cfg($$$$"""{"web":{"volumes":[{{{{Bind()}}}}]}}""", Files("secrets", "t", $"{own}/data/token.txt"))));
+        Assert.Equal($"secret t: file {own}/data/token.txt lies inside the read-write bind {own}/data", res.Error);
+        res = await api.Put("/admin/stacks/newapp/compose", Put(Cfg($$$$"""{"web":{"volumes":[{{{{Bind()}}}}]}}""", Files("configs", "c", $"{own}/data/token.txt"))));
+        Assert.Equal($"config c: file {own}/data/token.txt lies inside the read-write bind {own}/data", res.Error);
+        // a read-only bind, or no bind, is fine
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Cfg($$$$"""{"web":{"volumes":[{{{{Bind(true)}}}}]}}""", Files("secrets", "t", $"{own}/data/token.txt"))))).Status);
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Cfg($$$$"""{"web":{"build":{"context":{{{{JsonOf($"{own}/data/sub")}}}}}}}""")))).Status);
+    }
+
+    [Fact]
+    public async Task Fourth3_LoggingDrivers_JsonFileLocalJournaldAndNoneAreFree_AnyOtherNeedsAllowPrivileged_InComposeAndInASpec()
+    {
+        var (h, api) = await Start(With(s => s with { AllowPrivileged = false }));
+        foreach (var driver in new[] { "json-file", "local", "journald", "none" })
+            Assert.Equal((driver, 200), (driver, (await api.Put("/admin/stacks/newapp/compose", Put(Cfg("{\"web\":{\"logging\":{\"driver\":\"" + driver + "\",\"options\":{\"max-size\":\"1m\"}}}}")))).Status));
+        var res = await api.Put("/admin/stacks/newapp/compose", Put(Cfg("""{"web":{"logging":{"driver":"gelf"}}}""")));
+        Assert.Equal((400, "service web: logging driver gelf needs the allowPrivileged setting"), (res.Status, res.Error));
+        res = await api.Post("/admin/containers", new { spec = new { image = "nginx:1.27", logDriver = "syslog" } });
+        Assert.Equal((400, "logDriver syslog needs the allowPrivileged setting"), (res.Status, res.Error));
+        foreach (var driver in new[] { "json-file", "local", "journald", "none" })
+            Assert.Equal((driver, 202), (driver, (await api.Post("/admin/containers", new { spec = new { image = "nginx:1.27", logDriver = driver, logOptions = new { a = "b" } } })).Status));
+        h.Settings = h.Settings with { AllowPrivileged = true };
+        Assert.Equal(202, (await api.Post("/admin/containers", new { spec = new { image = "nginx:1.27", logDriver = "syslog" } })).Status);
+    }
+
+    [Fact]
+    public async Task Fourth3_ALogDriverTheContainerAlreadyHas_IsKeptOnAnEdit()
+    {
+        await using var c = await ContainersCtx.Start(With(s => s with { AllowPrivileged = true }));
+        await c.Create(new { name = "logger", image = "nginx:1.27", logDriver = "syslog" });
+        c.Settings(s => s with { AllowPrivileged = false });
+        // the existing syslog driver is a power now (the edit rule), so only in-place edits stay free
+        Assert.Equal("done", (await c.Edit("logger", s => s["memoryBytes"] = 67108864))["state"]!.ToString());
+    }
+
+    [Fact]
+    public async Task Fourth4_AnnotationsRunOciAndIoContainerdNeedAllowPrivileged()
+    {
+        var (h, api) = await Start(With(s => s with { AllowPrivileged = false }));
+        foreach (var key in new[] { "run.oci.keep_original_groups", "io.containerd.cri.runtime-handler" })
+        {
+            var res = await api.Put("/admin/stacks/newapp/compose", Put(Cfg($$$$"""{"web":{"annotations":{"{{{{key}}}}":"1"}}}""")));
+            Assert.Equal((key, 400, $"service web: annotation {key} needs the allowPrivileged setting"), (key, res.Status, res.Error));
+        }
+        // the list form too
+        Assert.Equal(400, (await api.Put("/admin/stacks/newapp/compose", Put(Cfg("""{"web":{"annotations":["run.oci.x=1"]}}""")))).Status);
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Cfg("""{"web":{"annotations":{"com.example.note":"x"}}}""")))).Status);
+        h.Settings = h.Settings with { AllowPrivileged = true };
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Cfg("""{"web":{"annotations":{"run.oci.x":"1"}}}""")))).Status);
+    }
+
+    [Fact]
+    public async Task Fourth5_AnExternalNetworkWhoseEngineDriverIsNotBridgeOrOverlayNeedsAllowPrivileged_ComposeAndSpecNetworks()
+    {
+        var (h, api) = await Start(With(s => s with { AllowPrivileged = false }));
+        string Ext(string name) => Cfg("""{"web":{"networks":["front"]}}""", $$$$"""{"networks":{"front":{"name":"{{{{name}}}}","external":true}}}""");
+        var res = await api.Put("/admin/stacks/newapp/compose", Put(Ext("lan")));
+        Assert.Equal((400, "network lan: driver macvlan needs the allowPrivileged setting"), (res.Status, res.Error));
+        foreach (var fine in new[] { "shop_default", "backnet", "not-created-yet" })
+            Assert.Equal((fine, 200), (fine, (await api.Put("/admin/stacks/newapp/compose", Put(Ext(fine)))).Status));
+        res = await api.Post("/admin/containers", new { spec = new { image = "nginx:1.27", networks = new[] { new { name = "lan" } } } });
+        Assert.Equal((400, "network lan: driver macvlan needs the allowPrivileged setting"), (res.Status, res.Error));
+        // by its id too, and a network mode naming it
+        var id = "c4e8a1d2f3b4950617283a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d8e9";
+        Assert.Equal(400, (await api.Post("/admin/containers", new { spec = new { image = "nginx:1.27", networks = new[] { new { name = id } } } })).Status);
+        Assert.Equal(400, (await api.Post("/admin/containers", new { spec = new { image = "nginx:1.27", networkMode = "lan" } })).Status);
+        Assert.Equal(202, (await api.Post("/admin/containers", new { spec = new { image = "nginx:1.27", networks = new[] { new { name = "shop_default" } } } })).Status);
+        h.Settings = h.Settings with { AllowPrivileged = true };
+        Assert.Equal(202, (await api.Post("/admin/containers", new { spec = new { image = "nginx:1.27", networks = new[] { new { name = "lan" } } } })).Status);
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Ext("lan")))).Status);
+    }
+
+    [Fact]
+    public async Task Fourth6_ThePrivateFilesLiveUnderDataDirPluginDataDockerTmp0700_OneFolderPerCheckOrUp_RemovedAfter()
+    {
+        var (h, api) = await Start();
+        var root = PrivateTmp(h);
+        Assert.Equal(200, (await api.Put("/admin/stacks/newapp/compose", Put(Cfg("""{"web":{"image":"nginx"}}""")))).Status);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(root));
+        Assert.Empty(Directory.GetFileSystemEntries(root));
+        Directory.CreateDirectory(Path.Combine(h.ComposeRoot, "p6"));
+        File.WriteAllText(Path.Combine(h.ComposeRoot, "p6", "compose.yaml"), Cfg("""{"web":{}}"""));
+        var res = await api.Post("/admin/stacks/p6/up", new { });
+        Assert.Equal(202, res.Status);
+        await h.Service.WaitOperationAsync(res["operation"]!["id"]!.ToString());
+        Assert.Empty(Directory.GetFileSystemEntries(root));
+        var up = h.ComposeCalls().First(c => c.Has("up"));
+        Assert.StartsWith($"--file={root}/c-", up.Args.First(a => a.StartsWith("--file=", StringComparison.Ordinal)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Fourth6_ABindMountsEntryThatCoversTheServerDataFolder_IsIgnoredAndLogged_TheOthersStay()
+    {
+        var warnings = new List<string>();
+        var (h, api) = await Start(With(s => s with { BindMounts = ["/", "/data"] }));
+        // the harness server data folder is under the temp folder: '/' covers it, '/data' does not
+        var service = new DockerService(h.Service.Options, h.Services, new ListLogger(warnings));
+        Assert.Equal(["/data"], service.BindMounts());
+        Assert.Equal(["docker: the bindMounts entry / covers the server's data folder and is ignored"], warnings);
+        service.BindMounts();
+        Assert.Single(warnings);
+        var res = await api.Post("/admin/containers", new { spec = new { image = "nginx:1.27", mounts = new[] { new { type = "bind", source = h.DataDir, destination = "/x" } } } });
+        Assert.Equal((400, $"bind mount {h.DataDir} is outside the allowed folders"), (res.Status, res.Error));
+        res = await api.Post("/admin/containers", new { spec = new { image = "nginx:1.27", mounts = new[] { new { type = "bind", source = "/data/x", destination = "/x" } } } });
+        Assert.Equal(202, res.Status);
+        J.Eq("""["/data"]""", (await api.Get("/compose"))["bindMounts"]);
     }
 }

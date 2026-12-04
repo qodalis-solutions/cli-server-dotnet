@@ -203,15 +203,15 @@ public sealed class DockerReviewTests
     {
         var (h, api) = await Start(new DockerHarnessOptions { Engine = SchedulerStopped });
         await using var _ = h;
-        // jobs_default: scheduler stopped, worker stopped: no running container; backnet: nobody
-        J.Eq("""{"removed":["backnet","jobs_default"]}""", (await api.Post("/admin/networks/prune")).Body);
+        // jobs_default: scheduler stopped, worker stopped: no running container; backnet: nobody; lan (macvlan): only the stopped scheduler
+        J.Eq("""{"removed":["backnet","jobs_default","lan"]}""", (await api.Post("/admin/networks/prune")).Body);
         Assert.Empty(h.Engine.Calls("POST", "/networks/prune"));
-        Assert.Equal(2, h.Engine.Calls("DELETE", "/networks/").Count);
+        Assert.Equal(3, h.Engine.Calls("DELETE", "/networks/").Count);
         foreach (var settings in new Func<DockerSettings, DockerSettings>[] { s => s with { Protect = ["worker"] }, s => s with { Hide = ["worker"] } })
         {
             var (t, tApi) = await Start(With(settings, SchedulerStopped));
             await using var __ = t;
-            J.Eq("""{"removed":["backnet"]}""", (await tApi.Post("/admin/networks/prune")).Body);
+            J.Eq("""{"removed":["backnet","lan"]}""", (await tApi.Post("/admin/networks/prune")).Body);
         }
     }
 

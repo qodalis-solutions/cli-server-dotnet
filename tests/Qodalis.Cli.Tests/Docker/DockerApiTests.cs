@@ -360,7 +360,7 @@ public sealed class DockerApiTests
         var (h, api) = await Start(With(s => s with { Hide = ["internal-*"] }));
         await using var _ = h;
         var networks = (await api.Get("/networks"))["networks"]!;
-        Assert.Equal(["backnet:false:0:true", "bridge:true:2:false", "host:true:0:false", "jobs_default:false:2:false", "none:true:0:false", "shop_default:false:3:false"],
+        Assert.Equal(["backnet:false:0:true", "bridge:true:2:false", "host:true:0:false", "jobs_default:false:2:false", "lan:false:1:false", "none:true:0:false", "shop_default:false:3:false"],
             (networks as JsonArray)!.Select(n => $"{n!["name"]}:{n["builtin"]}:{n["containers"]}:{n["internal"]}").ToList());
         var shop = J.Find(networks, "name", "shop_default")!;
         Assert.Equal(("bridge", "local", "shop", "2026-12-04T08:00:00Z"), (shop["driver"]!.ToString(), shop["scope"]!.ToString(), shop["stack"]!.ToString(), shop["createdAt"]!.ToString()));

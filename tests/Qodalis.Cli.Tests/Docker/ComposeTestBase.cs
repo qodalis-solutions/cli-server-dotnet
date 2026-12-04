@@ -66,7 +66,7 @@ public abstract class ComposeTestBase : IAsyncLifetime
     {
         Assert.Equal(7 + tail.Length, own.Count);
         Assert.Equal($"--project-name={project}", own[0]);
-        Assert.Matches(@"qcli-compose-[^/]+/compose\.json$", own[1]);
+        Assert.Matches(@"plugin-data/docker/tmp/c-[^/]+/compose\.json$", own[1]);
         Assert.StartsWith("--file=", own[1], StringComparison.Ordinal);
         Assert.Equal([$"--project-directory={Path.GetDirectoryName(file)}", "--env-file=/dev/null", "up", "-d", "--remove-orphans", .. tail], own.Skip(2).ToList());
     }
