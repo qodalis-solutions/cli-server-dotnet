@@ -184,6 +184,7 @@ public sealed class DockerHarness : IAsyncDisposable
                     o.Settings = () => harness!.Settings;
                     o.Now = () => FakeEngine.FixtureNow;
                     o.NewId = () => $"op-{Interlocked.Increment(ref counter)}";
+                    o.ProgressTickMs = 0;
                     o.Suffix = () => Interlocked.Increment(ref suffixes).ToString("x").PadLeft(6, '0');
                     o.StatsGap = TimeSpan.Zero;
                     if (options.PullSilence != null) o.PullSilence = options.PullSilence;
