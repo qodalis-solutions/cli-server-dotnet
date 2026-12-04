@@ -21,11 +21,17 @@ namespace Qodalis.Cli.Plugin.Docker;
 /// <summary>An error with the HTTP status a route answers with; <see cref="IsConnection"/> when the host could not be reached (502).</summary>
 public class DockerEngineException(int status, string message, bool isConnection = false) : Exception(message)
 {
+    /// <summary>What the audit log records instead of the message (a message that can quote values).</summary>
+    public string? AuditText { get; init; }
+
     public int Status { get; } = status;
 
     /// <summary>The engine was not reached (connection refused, timeout, TLS failure), as opposed to its own refusal.</summary>
     public bool IsConnection { get; } = isConnection;
 }
+
+/// <summary>How a docker CLI reaches a host: its socket or <c>tcp://host:port</c> and the TLS files.</summary>
+public sealed record DockerConnection(string? UnixPath, string? Tcp, bool Tls, bool TlsVerify, string? TlsCa, string? TlsCert, string? TlsKey);
 
 /// <summary>An endpoint split into how to connect.</summary>
 public sealed record DockerEndpoint(string? SocketPath, string? Host, int Port, bool Tls, string Display)
@@ -157,6 +163,9 @@ public interface IDockerEngine : IDisposable
     /// <summary>Whether the host is a unix socket (the compose file can then be read from the server's disk).</summary>
     bool IsUnixSocket { get; }
 
+    /// <summary>How a docker CLI reaches this host (the compose CLI is started with it).</summary>
+    DockerConnection Connection { get; }
+
     /// <summary>A request whose whole answer is buffered; errors become <see cref="DockerEngineException"/> (the engine's status and message, or 502).</summary>
     Task<EngineResponse> RequestAsync(string method, string path, EngineRequestOptions? options = null, CancellationToken ct = default);
 
@@ -200,6 +209,11 @@ public sealed class DockerEngine : IDockerEngine
     public string Name { get; }
     public string Display => _endpoint.Display;
     public bool IsUnixSocket => _endpoint.SocketPath != null;
+
+    public DockerConnection Connection => new(
+        _endpoint.SocketPath,
+        _endpoint.SocketPath != null ? null : $"tcp://{(_endpoint.Host!.Contains(':') ? $"[{_endpoint.Host}]" : _endpoint.Host)}:{_endpoint.Port}",
+        _endpoint.Tls, _config.TlsVerify, _config.TlsCa, _config.TlsCert, _config.TlsKey);
 
     public void Dispose()
     {

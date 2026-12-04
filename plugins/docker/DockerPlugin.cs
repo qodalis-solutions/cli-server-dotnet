@@ -51,11 +51,32 @@ public sealed class DockerPluginOptions
     /// <summary>A pull that receives nothing for this long fails (default 120 s).</summary>
     public TimeSpan? PullSilence { get; set; }
 
-    /// <summary>Reads a compose file of the server's disk, at most the given bytes; null when there is none (default: <see cref="DockerCompose.Read"/> under <c>composeRoots</c>; tests read the fixtures).</summary>
-    public Func<string, int, string?>? ReadTextFile { get; set; }
+    /// <summary>Tests: the time limit of compose <c>up</c> (default: the <c>composeTimeoutSeconds</c> setting) and <c>down</c> (default 120 s).</summary>
+    public TimeSpan? ComposeTimeout { get; set; }
+
+    public TimeSpan? ComposeDownTimeout { get; set; }
+
+    /// <summary>The server's environment variables as the compose CLI may be given them (default: the process's; tests give each server its own).</summary>
+    public Func<string, string?>? Environment { get; set; }
 
     /// <summary>Opens the connection to a host (default: <see cref="DockerEngine"/>; tests may fake it).</summary>
     public Func<string, DockerHostConfig, TimeSpan, IDockerEngine>? EngineFactory { get; set; }
+}
+
+/// <summary>When the server starts: the events socket personalises <c>docker:operation</c> per socket; when it stops, the compose processes are killed.</summary>
+internal sealed class DockerStartup(DockerService docker, Qodalis.Cli.Services.ICliEventSocketManager? sockets) : Microsoft.Extensions.Hosting.IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        sockets?.SetPersonalizer(DockerService.OperationEvent, (e, principal) => principal == null || principal.Can(DockerPermissions.Admin) ? e : docker.OperationEventForReaders(e));
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        docker.Dispose();
+        return Task.CompletedTask;
+    }
 }
 
 /// <summary>The Qodalis Console's Docker page (<c>@qodalis/console-module-docker</c>) with its card on the Overview.</summary>
@@ -102,6 +123,8 @@ public static class CliBuilderDockerExtensions
         builder.AddProcessor<DockerCommands>();
         builder.AddSocket(DockerExecSocket.Endpoint);
         builder.Services.AddMcpToolProvider<DockerMcpToolProvider>();
+        // only docker:admin sees the log and message of a compose operation in the docker:operation event; stopping the server kills the compose processes
+        builder.Services.AddHostedService(sp => new DockerStartup(sp.GetRequiredService<DockerService>(), sp.GetService<Qodalis.Cli.Services.ICliEventSocketManager>()));
         builder.AddApplicationPart(assembly);
         // The Console's Docker page, when the package carries its build (the module is not published yet)
         builder.AddConsoleModule(DockerConsolePage.Module, assembly);

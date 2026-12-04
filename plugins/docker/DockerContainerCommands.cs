@@ -366,6 +366,12 @@ internal sealed class ExecProcessor : DockerProcessor
         var start = tokens.IndexOf("exec");
         if (start < 0) return FromParsedArgs(command);
         var result = new ExecInvocation();
+        // a host given before `exec` (`docker --host prod exec web ls`) is the command's own option
+        for (var k = 0; k < start; k++)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(tokens[k], @"^--host(?:=(.*))?$", System.Text.RegularExpressions.RegexOptions.Singleline);
+            if (m.Success) result.Host = m.Groups[1].Success ? m.Groups[1].Value : k + 1 < tokens.Count ? tokens[k + 1] : null;
+        }
         var i = start + 1;
         for (; i < tokens.Count; i++)
         {

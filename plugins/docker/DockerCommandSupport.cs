@@ -28,7 +28,7 @@ internal static class DockerCommandSupport
 
     public static readonly Dictionary<string, string> StackStateTones = new()
     {
-        ["running"] = CliTones.Success, ["partial"] = CliTones.Warning, ["stopped"] = CliTones.Muted,
+        ["running"] = CliTones.Success, ["partial"] = CliTones.Warning, ["stopped"] = CliTones.Muted, ["down"] = CliTones.Muted,
     };
 
     public static readonly Dictionary<string, string> HostStateTones = new()
