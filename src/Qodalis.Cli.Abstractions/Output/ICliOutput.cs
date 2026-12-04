@@ -17,7 +17,7 @@ public interface ICliOutput
     bool Interactive { get; }
 
     /// <summary>Whether the client can open interactive sessions on this request (<see cref="Session"/>).</summary>
-    bool Sessions { get; }
+    bool Sessions => false;
 
     // Text
 
@@ -99,7 +99,8 @@ public interface ICliOutput
     /// shown. Write it last and return 0. Throws <see cref="CliSessionUnavailableException"/> when
     /// <see cref="Sessions"/> is false.
     /// </summary>
-    void Session(string path, IReadOnlyDictionary<string, string>? parameters = null, string? title = null);
+    void Session(string path, IReadOnlyDictionary<string, string>? parameters = null, string? title = null) =>
+        throw new CliSessionUnavailableException(title);
 
     // Live
 

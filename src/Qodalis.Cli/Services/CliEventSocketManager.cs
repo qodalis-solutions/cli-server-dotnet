@@ -161,8 +161,8 @@ public class CliEventSocketManager : ICliEventSocketManager
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Personalizing {Type} for WebSocket client {ClientId} failed", cliEvent.Type, id);
-                    own = cliEvent;
+                    _logger.LogWarning(ex, "Personalizing {Type} for WebSocket client {ClientId} failed; skipping that client", cliEvent.Type, id);
+                    continue;
                 }
                 if (own == null) continue;
                 data = CliEventBus.SerializeToUtf8Bytes(own);

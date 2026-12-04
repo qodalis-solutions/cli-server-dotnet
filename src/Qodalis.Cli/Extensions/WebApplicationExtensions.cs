@@ -191,12 +191,14 @@ public static class WebApplicationExtensions
         {
             (code, reason) = (CliShellCloseCodes.Forbidden, CliShellAccess.CloseReason(failure.Message));
         }
-        else if (options.RequireAuthentication)
+        else if (options.RequireAuthentication && principal == null)
         {
-            if (principal == null)
-                (code, reason) = (CliShellCloseCodes.Unauthorized, CliShellAccess.LoginRequired);
-            else if (endpoint.Permission != null && !principal.Can(endpoint.Permission))
-                (code, reason) = (CliShellCloseCodes.Forbidden, CliShellAccess.Forbidden);
+            (code, reason) = (CliShellCloseCodes.Unauthorized, CliShellAccess.LoginRequired);
+        }
+        else if (principal != null && endpoint.Permission != null && !principal.Can(endpoint.Permission))
+        {
+            // Whenever a caller is known (a ticket the users middleware accepted), whatever RequireAuthentication says
+            (code, reason) = (CliShellCloseCodes.Forbidden, CliShellAccess.Forbidden);
         }
 
         var webSocket = await context.WebSockets.AcceptWebSocketAsync();

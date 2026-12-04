@@ -130,7 +130,7 @@ public sealed class CliPluginSocketSessions : ICliPluginSocketSessions
         var bound = SessionBoundSockets.IsBound(connection.Principal);
         if (bound) _entries[connection] = entry;
         using var stopWatching = new CancellationTokenSource();
-        Task? watch = bound && bridge != null ? WatchAsync(entry, checkInterval, stopWatching.Token) : null;
+        Task? watch = connection.Principal != null && bridge != null ? WatchAsync(entry, checkInterval, stopWatching.Token) : null;
         try
         {
             await endpoint.Handle(connection);
