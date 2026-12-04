@@ -31,10 +31,10 @@ builder.Services
         cli.AddProcessor<CliHttpCommandProcessor>();
         cli.AddWeather();
         // Docker (containers, images, stacks, volumes, networks), only when QCLI_DOCKER_ENDPOINT names the engine
-        // (unix:///var/run/docker.sock, tcp://host:2375): the socket is root-equivalent. The demo has no sign-in, so
-        // it also serves callers that are not signed in (allowUnprotected); a real host protects the server instead.
+        // (unix:///var/run/docker.sock, tcp://host:2375): the socket is root-equivalent. Without sign-in (the demo has
+        // none) callers are refused unless QCLI_DOCKER_ALLOW_UNPROTECTED=true (allowUnprotected); a real host protects the server.
         if (Environment.GetEnvironmentVariable("QCLI_DOCKER_ENDPOINT") is { Length: > 0 } dockerEndpoint)
-            cli.AddDocker(o => o.Settings = () => new DockerSettings { Endpoint = dockerEndpoint, AllowUnprotected = true });
+            cli.AddDocker(o => o.Settings = () => new DockerSettings { Endpoint = dockerEndpoint, AllowUnprotected = string.Equals(Environment.GetEnvironmentVariable("QCLI_DOCKER_ALLOW_UNPROTECTED"), "true", StringComparison.OrdinalIgnoreCase) });
         cli.AddFileSystem(o => o.AllowedPaths.Add("/tmp"));
         cli.AddJob(new SampleHealthCheckJob(), o =>
         {
