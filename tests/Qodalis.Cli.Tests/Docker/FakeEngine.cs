@@ -105,6 +105,7 @@ public sealed class FakeEngine : IAsyncDisposable
     private readonly object _lock = new();
     private readonly List<RecordedRequest> _requests = [];
     private readonly List<ResizeRequest> _resizes = [];
+    private int _execSocketsClosed;
     private readonly List<string> _stdin = [];
     private readonly ConcurrentDictionary<Stream, byte> _connections = new();
     private readonly Dictionary<string, int> _statsCalls = [];
@@ -133,6 +134,9 @@ public sealed class FakeEngine : IAsyncDisposable
 
     /// <summary>The requests received, in order (a snapshot).</summary>
     public IReadOnlyList<RecordedRequest> Requests { get { lock (_lock) return _requests.ToArray(); } }
+
+    /// <summary>How many interactive exec streams ended (the client closed its side, or the session ran its course).</summary>
+    public int ExecSocketsClosed => Volatile.Read(ref _execSocketsClosed);
 
     public IReadOnlyList<ResizeRequest> Resizes { get { lock (_lock) return _resizes.ToArray(); } }
 
@@ -871,6 +875,8 @@ public sealed class FakeEngine : IAsyncDisposable
             await Task.Delay(Timeout.Infinite, _closed.Token).ConfigureAwait(false);
             return;
         }
+        try
+        {
         if (_options.ExecStartDelayMs > 0) await Task.Delay(_options.ExecStartDelayMs).ConfigureAwait(false);
         await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")).ConfigureAwait(false);
         var fixture = ExecFixture(exec);
@@ -909,6 +915,11 @@ public sealed class FakeEngine : IAsyncDisposable
                 return;
             }
             await stream.WriteAsync(Encoding.UTF8.GetBytes($"{S(script, "echoPrefix")}{text}")).ConfigureAwait(false);
+        }
+        }
+        finally
+        {
+            if (exec.Tty) Interlocked.Increment(ref _execSocketsClosed);
         }
     }
 }
