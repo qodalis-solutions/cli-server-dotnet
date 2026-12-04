@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Docker</RootNamespace>
-    <Version>1.0.0-beta.38</Version>
+    <Version>1.0.0-beta.39</Version>
     <Description>Docker for Qodalis CLI Server: containers, images, compose stacks, volumes and networks through the Docker Engine API, from the Console, the terminal, MCP and a REST API, with an interactive exec socket</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
@@ -33,7 +33,7 @@
     <!-- The package's icon on the Console's plugins page (CliInstalledPlugin.Icon) -->
     <AssemblyMetadata Include="QodalisCliIcon" Value="🐳" />
   </ItemGroup>
-  <!-- The Console page this package serves (build/Qcli.ConsoleModules.targets); the module is not published yet: without a build the page is left out -->
+  <!-- The Console page this package serves (build/Qcli.ConsoleModules.targets) -->
   <ItemGroup>
     <QcliConsoleModule Include="docker" />
   </ItemGroup>
