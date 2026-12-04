@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Qodalis.Cli.Security;
@@ -18,6 +19,28 @@ public static class DockerPermissions
 }
 
 /// <summary>
+/// Cross-site requests under <c>allowUnprotected</c>: a call without a signed-in caller carrying an <c>Origin</c> whose
+/// host (host:port) differs from the request's <c>Host</c> is a browser page of another site; it may not change anything.
+/// An absent Origin (curl, scripts) passes.
+/// </summary>
+internal static class DockerCrossSite
+{
+    public const string Text = "cross-site requests are refused";
+
+    /// <summary>Whether <paramref name="origin"/> names another site than <paramref name="host"/> (the Host header).</summary>
+    public static bool IsCrossSite(string? origin, string? host)
+    {
+        if (string.IsNullOrEmpty(origin)) return false;
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var o) || o.Host.Length == 0) return true;
+        if (string.IsNullOrEmpty(host) || !Uri.TryCreate($"{o.Scheme}://{host}", UriKind.Absolute, out var h)) return true;
+        return !string.Equals(o.Authority, h.Authority, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool IsCrossSite(Microsoft.AspNetCore.Http.HttpRequest request) =>
+        IsCrossSite(request.Headers.Origin.ToString(), request.Host.Value);
+}
+
+/// <summary>
 /// The sign-in rule for every route (the socket is root-equivalent, see <see cref="DockerService.AssertCaller"/>) and the
 /// answers of errors: <c>{ "error": text }</c> with the status of a <see cref="DockerEngineException"/>.
 /// </summary>
@@ -29,6 +52,10 @@ internal sealed class DockerApiAttribute : ActionFilterAttribute, IExceptionFilt
         {
             var service = context.HttpContext.RequestServices.GetService(typeof(DockerService)) as DockerService;
             service?.AssertCaller(DockerCaller.Of(context.HttpContext.GetCliPrincipal()));
+            var request = context.HttpContext.Request;
+            if (context.HttpContext.GetCliPrincipal() == null && !HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method)
+                && DockerCrossSite.IsCrossSite(request))
+                throw new DockerEngineException(403, DockerCrossSite.Text);
         }
         catch (DockerEngineException ex)
         {

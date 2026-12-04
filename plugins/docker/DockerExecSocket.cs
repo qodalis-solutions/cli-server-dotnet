@@ -35,6 +35,9 @@ public static class DockerExecSocket
     /// <summary>What the <c>ready</c> message says the shell is: a short label, <c>sh</c> for the default shell, else the first word of the command.</summary>
     public static string ReadyShell(string? cmd, IReadOnlyList<string> command) => string.IsNullOrEmpty(cmd) ? "sh" : command[0];
 
+    private const int MaxUserLength = 256;
+    private const int MaxClientMessageBytes = 1024 * 1024;
+
     private static int Dimension(string? value, int fallback) =>
         int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n is >= 1 and <= 1000 ? n : fallback;
 
@@ -45,6 +48,13 @@ public static class DockerExecSocket
         var service = connection.HttpContext.RequestServices.GetRequiredService<DockerService>();
         var query = connection.HttpContext.Request.Query;
         var caller = DockerCaller.Of(connection.Principal);
+
+        // The server's hook checks the permission too; a principal without docker:exec never gets a shell, whatever the hook did
+        if (connection.Principal != null && !connection.Principal.Can(DockerPermissions.Exec))
+        {
+            await connection.CloseAsync(4403, "forbidden");
+            return;
+        }
 
         // Refusals after the sign-in and permission checks: one error message, then a normal close
         async Task RefuseAsync(string text)
@@ -77,6 +87,13 @@ public static class DockerExecSocket
                 return;
             }
 
+            // Without a signed-in caller (allowUnprotected) a page of another site may not open a session
+            if (connection.Principal == null && DockerCrossSite.IsCrossSite(connection.HttpContext.Request))
+            {
+                await connection.CloseAsync(4403, DockerCrossSite.Text);
+                return;
+            }
+
             receive = ReceiveAsync(connection, () => { lock (execLock) return exec; }, cts);
 
             var container = query["container"].FirstOrDefault();
@@ -85,12 +102,18 @@ public static class DockerExecSocket
                 await RefuseAsync("container is required");
                 return;
             }
+            var user = query["user"].FirstOrDefault();
+            if (user is { Length: > MaxUserLength })
+            {
+                await RefuseAsync($"user is too long ({MaxUserLength} characters at most)");
+                return;
+            }
             DockerPreparedExec prepared;
             try
             {
                 var cmd = query["cmd"].FirstOrDefault();
                 prepared = await service.PrepareExecSessionAsync(query["host"].FirstOrDefault(), container,
-                    string.IsNullOrEmpty(cmd) ? null : CliValueHelpers.SplitShellWords(cmd), query["user"].FirstOrDefault(), caller, cts.Token);
+                    string.IsNullOrEmpty(cmd) ? null : CliValueHelpers.SplitShellWords(cmd), user, caller, cts.Token);
             }
             catch (Exception ex) when (!cts.IsCancellationRequested)
             {
@@ -178,6 +201,11 @@ public static class DockerExecSocket
             {
                 var result = await connection.Socket.ReceiveAsync(buffer, cts.Token);
                 if (result.MessageType == System.Net.WebSockets.WebSocketMessageType.Close) break;
+                if (message.Length + result.Count > MaxClientMessageBytes)
+                {
+                    await connection.CloseAsync(1009, "message too big");
+                    break;
+                }
                 message.Write(buffer, 0, result.Count);
                 if (!result.EndOfMessage) continue;
                 var text = Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
