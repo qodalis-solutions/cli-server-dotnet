@@ -1,3 +1,4 @@
+using Qodalis.Cli.Abstractions.Helpers;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -327,6 +328,57 @@ public sealed class DockerCommandTests
         // v1 downgrade: text
         var v1 = await Send(Body("docker exec web", ["web"], new { }, sessions: true, version: 1));
         Assert.Contains("Interactive session", v1.Outputs.ToJsonString());
+    }
+
+    private static string Joined(JsonArray outputs) => string.Join("\n", outputs.Select(o => Value(o)));
+
+    private static List<string> LastCmd(DockerHarness h) =>
+        h.Engine.Calls("POST", "/containers/").Last().Body!["Cmd"]!.AsArray().Select(x => x!.GetValue<string>()).ToList();
+
+    [Fact]
+    public async Task Exec_TheFlagsOfTheCommandAreKept_UnameA_LsLaSlash_ShC()
+    {
+        await using var h = await DockerHarness.StartAsync();
+        Assert.Equal("Linux web 6.1.0 #1 SMP x86_64 GNU/Linux", Joined((await ExecuteAsync(h, "docker exec web uname -a")).Outputs));
+        Assert.Equal(["uname", "-a"], LastCmd(h));
+        Assert.Equal("total 0", Joined((await ExecuteAsync(h, "docker exec web ls -la /")).Outputs));
+        Assert.Equal(["ls", "-la", "/"], LastCmd(h));
+        var sh = await ExecuteAsync(h, "docker exec web sh -c \"echo a; exit 3\"");
+        Assert.Equal((3, "a"), (sh.ExitCode, Joined(sh.Outputs)));
+        Assert.Equal(["sh", "-c", "echo a; exit 3"], LastCmd(h));
+    }
+
+    [Fact]
+    public async Task Exec_AnOptionAfterTheContainerBelongsToTheCommand_BeforeItItIsOurs()
+    {
+        await using var h = await DockerHarness.StartAsync();
+        Assert.Equal("--host remote", Joined((await ExecuteAsync(h, "docker exec web echo --host remote")).Outputs));
+        Assert.Equal(["echo", "--host", "remote"], LastCmd(h));
+        Assert.Equal("Error: unknown Docker host: nope", Joined((await ExecuteAsync(h, "docker exec --host nope web ls")).Outputs));
+        Assert.Equal("root", Joined((await ExecuteAsync(h, "docker exec -u root --workdir /tmp web id -un")).Outputs));
+        var create = h.Engine.Calls("POST", "/containers/").Last().Body!;
+        Assert.Equal(["id", "-un"], create["Cmd"]!.AsArray().Select(x => x!.GetValue<string>()));
+        Assert.Equal("root", create["User"]!.GetValue<string>());
+        Assert.Equal("/tmp", create["WorkingDir"]!.GetValue<string>());
+        Assert.Equal("Error: --timeout must be a whole number from 1 to 300", Joined((await ExecuteAsync(h, "docker exec --timeout=0 web ls")).Outputs));
+        Assert.Equal("Error: the command did not finish in 1 s", Joined((await ExecuteAsync(h, "docker exec --timeout 1 web \"sleep 60\"")).Outputs));
+    }
+
+    [Fact]
+    public async Task Exec_TheSessionBlockCarriesTheCommandVerbatim_ItWordsSplitBackToWhatWasTyped()
+    {
+        await using var h = await DockerHarness.StartAsync();
+        var res = await h.Client.PostAsJsonAsync("/api/v1/qcli/execute", new Dictionary<string, object?>
+        {
+            ["command"] = "docker", ["chainCommands"] = new[] { "exec" }, ["rawCommand"] = "docker exec -it web sh -c \"echo a; exit 3\"",
+            ["positionals"] = Array.Empty<string>(), ["args"] = new Dictionary<string, object> { ["it"] = "web", ["c"] = "echo a; exit 3" },
+            ["outputVersion"] = 2, ["sessions"] = true,
+        });
+        var block = JsonNode.Parse(await res.Content.ReadAsStringAsync())!["outputs"]![0]!;
+        Assert.Equal("session", block["type"]!.GetValue<string>());
+        Assert.Equal("web", block["params"]!["container"]!.GetValue<string>());
+        Assert.Equal("sh \"-c\" \"echo a; exit 3\"", block["params"]!["cmd"]!.GetValue<string>());
+        Assert.Equal(["sh", "-c", "echo a; exit 3"], CliValueHelpers.SplitShellWords(block["params"]!["cmd"]!.GetValue<string>()));
     }
 
     [Fact]

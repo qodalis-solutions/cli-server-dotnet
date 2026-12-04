@@ -13,7 +13,6 @@ namespace Qodalis.Cli.Tests.Docker;
 public sealed class DockerExecSocketTests
 {
     private const string Path = "/ws/v1/qcli/docker/exec";
-    private const string DefaultShell = "/bin/sh -c command -v bash >/dev/null 2>&1 && exec bash || exec sh";
 
     private static Task<WsSession> Open(DockerHarness h, string query, string path = Path, string? origin = null) =>
         WsSession.OpenAsync(h.Users.Host, $"{path}?{query}", origin);
@@ -33,7 +32,7 @@ public sealed class DockerExecSocketTests
         await using var h = await DockerHarness.StartAsync();
         await using var s = await Open(h, "container=web");
         await s.UntilAsync(m => WsSession.Type(m) == "stdout");
-        Assert.Equal($$"""{"type":"ready","shell":"{{DefaultShell}}","os":"linux"}""", Raw(s.Messages[0]));
+        Assert.Equal("""{"type":"ready","shell":"sh","os":"linux"}""", Raw(s.Messages[0]));
         Assert.Equal("""{"type":"stdout","data":"welcome to the fake shell\r\n$ "}""", Raw(s.Messages[1]));
         await s.SendAsync(new { type = "stdin", data = "ls\r" });
         await s.UntilAsync(m => m.TryGetProperty("data", out var d) && d.GetString() == "echo: ls\r");
@@ -56,7 +55,7 @@ public sealed class DockerExecSocketTests
         await using var h = await DockerHarness.StartAsync();
         await using var s = await Open(h, "container=web&cmd=" + Uri.EscapeDataString("bash -l") + "&user=app&cols=100&rows=30", "/ws/qcli/docker/exec");
         await s.UntilAsync(m => WsSession.Type(m) == "stdout");
-        Assert.Contains("\"shell\":\"bash -l\"", Raw(s.Messages[0]));
+        Assert.Contains("\"shell\":\"bash\"", Raw(s.Messages[0]));
         var create = h.Engine.Calls("POST", "/containers/")[0].Body!;
         Assert.Equal(["bash", "-l"], create["Cmd"]!.AsArray().Select(x => x!.GetValue<string>()));
         Assert.Equal("app", create["User"]!.GetValue<string>());
@@ -159,6 +158,17 @@ public sealed class DockerExecSocketTests
         await s.SendAsync(new { type = "stdin", data = "exit\r" });
         Assert.Equal((1000, "exit"), await s.ClosedAsync());
         Assert.Equal("""{"type":"exit","code":3}""", Raw(s.Messages[^1]));
+    }
+
+    [Fact]
+    public async Task RunsExactlyTheWordsOfTheSessionBlocksCmd_ShC_EchoA_Exit3()
+    {
+        await using var h = await DockerHarness.StartAsync();
+        await using var s = await Open(h, "container=web&cmd=" + Uri.EscapeDataString("sh \"-c\" \"echo a; exit 3\""));
+        await s.UntilAsync(m => WsSession.Type(m) == "stdout");
+        Assert.Contains("\"shell\":\"sh\"", Raw(s.Messages[0]));
+        var create = h.Engine.Calls("POST", "/containers/")[0].Body!;
+        Assert.Equal(["sh", "-c", "echo a; exit 3"], create["Cmd"]!.AsArray().Select(x => x!.GetValue<string>()));
     }
 
     [Fact]

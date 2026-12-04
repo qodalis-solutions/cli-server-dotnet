@@ -111,7 +111,7 @@ and at most once a second while its progress changes.
 `WS /ws/v1/qcli/docker/exec?host=&container=&cmd=&user=&cols=&rows=&ticket=` (also `/ws/qcli/docker/exec`): an
 interactive session with a TTY. `cmd` defaults to `/bin/sh -c 'command -v bash >/dev/null 2>&1 && exec bash || exec sh'`.
 The messages are those of `/ws/v1/qcli/shell`: the client sends `{ type: 'stdin', data }` and `{ type: 'resize', cols, rows }`;
-the server `{ type: 'ready', shell, os }`, `{ type: 'stdout', data }`, `{ type: 'exit', code }` and `{ type: 'error', message }`.
+the server `{ type: 'ready', shell, os }` (`shell` is a short label: `sh` for the default shell, else the first word of `cmd`), `{ type: 'stdout', data }`, `{ type: 'exit', code }` and `{ type: 'error', message }`.
 Closing the socket ends the exec. Hidden and protected containers, read-only mode, an unknown host or container, a
 container that is not running and an unreachable engine are refused with ONE message `{ type: 'error', message }` (the text
 of the matching REST error) and a normal close (1000), because a browser cannot read the status of a refused upgrade. The
@@ -136,7 +136,7 @@ command is in the repository's `docs/output-v2-commands.md` of the Node server's
 | `docker stats [container] [--watch]` | read | `--watch` refreshes the table every 2 s |
 | `docker start\|stop\|restart\|kill\|pause\|unpause <container...>` | manage | one line per container; exit 1 when any failed |
 | `docker rm <container...> [--force] [--volumes] [--yes]` | admin | asks first |
-| `docker exec [-it] <container> [<command...>] [--user <u>] [--workdir <dir>] [--timeout <s>]` | exec | stdout, then stderr (warning); the command's exit code; quote a command with flags: `docker exec web "ls -la"` |
+| `docker exec [options] <container> [<command...>]` | exec | options `-i`, `-t`, `-it`, `--interactive`, `--tty`, `--user`/`-u`, `--workdir`/`-w`, `--timeout <s>`, `--host` go BEFORE the container (as in the docker CLI); everything after the container is the command, flags included, taken from the raw line and split like a shell line: `docker exec web ls -la /`, `docker exec -u root web sh -c "echo a; exit 3"`. Output: stdout, then stderr (warning); the command's exit code |
 | `docker images`, `docker images prune [--all] [--yes]` | read; admin | |
 | `docker pull <image>` | manage | progress until done |
 | `docker rmi <image...> [--force] [--yes]` | admin | asks first |
