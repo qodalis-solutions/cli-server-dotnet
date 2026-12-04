@@ -28,8 +28,29 @@ public sealed class DockerHarnessOptions
 
     public Action<UsersModuleOptions>? Users { get; init; }
 
+    /// <summary>Use the server's real events socket manager (default: a stand-in that sends nothing).</summary>
+    public bool RealEventSockets { get; init; }
+
     /// <summary>A pull that receives nothing for this long fails (default 120 s).</summary>
     public TimeSpan? PullSilence { get; init; }
+
+    /// <summary>The time limits of compose <c>up</c> and <c>down</c> (default: the setting, 120 s).</summary>
+    public TimeSpan? ComposeTimeout { get; init; }
+
+    public TimeSpan? ComposeDownTimeout { get; init; }
+}
+
+/// <summary>One call the fake compose CLI received: its working folder, arguments and the variables of its environment it logs.</summary>
+public sealed class ComposeCall
+{
+    public string Cwd { get; set; } = "";
+    public List<string> Args { get; } = [];
+    public Dictionary<string, string> Env { get; } = [];
+
+    public bool Has(string word) => Args.Contains(word);
+
+    /// <summary>The arguments without the leading <c>--host &lt;engine&gt;</c> the tests' TCP (or temporary unix) host adds.</summary>
+    public List<string> Own => Args.Count > 1 && Args[0] == "--host" ? Args.Skip(2).ToList() : Args;
 }
 
 /// <summary>
@@ -45,8 +66,14 @@ public sealed class DockerHarness : IAsyncDisposable
     private readonly string? _dir;
     private readonly ConcurrentQueue<CliEvent> _events = new();
 
-    private DockerHarness(UsersTestHost users, FakeEngine engine, string? dir, string composeRoot, DockerSettings settings)
+    /// <summary>The fake compose CLI of the fixtures (a shell script that records its calls).</summary>
+    public static readonly string FakeCompose = Path.Combine(FakeEngine.FixturesDir, "compose", "fake-compose.sh");
+
+    private readonly string _composeLog;
+
+    private DockerHarness(UsersTestHost users, FakeEngine engine, string? dir, string composeRoot, DockerSettings settings, string composeLog)
     {
+        _composeLog = composeLog;
         Users = users;
         Engine = engine;
         _dir = dir;
@@ -63,6 +90,35 @@ public sealed class DockerHarness : IAsyncDisposable
     public IServiceProvider Services => Users.Host.Services;
     public DockerService Service => Services.GetRequiredService<DockerService>();
 
+    /// <summary>
+    /// The server's environment as the compose CLI may be given it: these values, else the process's. Each harness has its
+    /// own (the tests run in parallel, so they cannot share the process's); it starts with the log and marker of the fake compose CLI.
+    /// </summary>
+    public ConcurrentDictionary<string, string> Env { get; } = new();
+
+    /// <summary>The calls the fake compose CLI received (<c>fixtures/compose/fake-compose.sh</c>), oldest first.</summary>
+    public List<ComposeCall> ComposeCalls()
+    {
+        if (!File.Exists(_composeLog)) return [];
+        var calls = new List<ComposeCall>();
+        foreach (var block in File.ReadAllText(_composeLog).Split("--- call\n", StringSplitOptions.RemoveEmptyEntries))
+        {
+            var call = new ComposeCall();
+            foreach (var line in block.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (line.StartsWith("cwd=", StringComparison.Ordinal)) call.Cwd = line[4..];
+                else if (line.StartsWith("arg=", StringComparison.Ordinal)) call.Args.Add(line[4..]);
+                else if (line.StartsWith("env.", StringComparison.Ordinal))
+                {
+                    var eq = line.IndexOf('=');
+                    call.Env[line[4..eq]] = line[(eq + 1)..];
+                }
+            }
+            calls.Add(call);
+        }
+        return calls;
+    }
+
     /// <summary>The settings the plugin reads on every call: replace them to change the plugin's behaviour.</summary>
     public DockerSettings Settings { get; set; }
 
@@ -74,9 +130,15 @@ public sealed class DockerHarness : IAsyncDisposable
         options ??= new DockerHarnessOptions();
         var dir = options.Unix ? Directory.CreateTempSubdirectory("qd-").FullName : null;
         // The fixtures' /srv is a real folder here, so the compose file can be read (it must be under a composeRoot)
-        var composeRoot = Directory.CreateTempSubdirectory("qd-srv-").FullName;
+        var composeRoot = DockerCompose.RealPath(Directory.CreateTempSubdirectory("qd-srv-").FullName)!;
         Directory.CreateDirectory(Path.Combine(composeRoot, "shop"));
         File.Copy(Path.Combine(FakeEngine.FixturesDir, "compose", "shop.yml"), Path.Combine(composeRoot, "shop", "docker-compose.yml"));
+        // a folder with a compose file and no containers: the stack `analytics`, listed as down
+        Directory.CreateDirectory(Path.Combine(composeRoot, "analytics"));
+        File.Copy(Path.Combine(FakeEngine.FixturesDir, "compose", "analytics.yml"), Path.Combine(composeRoot, "analytics", "compose.yaml"));
+        var composeLog = Path.Combine(composeRoot, ".compose-calls.log");
+        var composeMarker = Path.Combine(composeRoot, ".compose-down");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(FakeCompose, File.GetUnixFileMode(FakeCompose) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
         var e = options.Engine;
         var engine = await new FakeEngine(new FakeEngine.Options
         {
@@ -93,9 +155,14 @@ public sealed class DockerHarness : IAsyncDisposable
             LongLogLine = e?.LongLogLine ?? 0,
             CloneRunning = e?.CloneRunning ?? 0,
             StatsDelayMs = e?.StatsDelayMs ?? 0,
+            ComposeDownMarker = composeMarker,
         }).ListenAsync();
         // The tests run as an anonymous caller unless they say otherwise (allowUnprotected: false)
-        var settings = new DockerSettings { Endpoint = engine.Endpoint, AllowUnprotected = true, ComposeRoots = [composeRoot] };
+        var settings = new DockerSettings
+        {
+            Endpoint = engine.Endpoint, AllowUnprotected = true, ComposeRoots = [composeRoot],
+            ComposeCommand = FakeCompose, ComposeTimeoutSeconds = 900, ComposeHosts = ["local"], ComposeEnv = ["FAKE_COMPOSE_LOG", "FAKE_COMPOSE_DOWN_MARKER"],
+        };
         if (options.Settings != null) settings = options.Settings(settings);
         var counter = 0;
         DockerHarness? harness = null;
@@ -105,6 +172,7 @@ public sealed class DockerHarness : IAsyncDisposable
                 o.ProtectServer = options.Protect;
                 options.Users?.Invoke(o);
             },
+            realEventSockets: options.RealEventSockets,
             configureCli: cli =>
             {
                 if (options.Mcp) cli.AddMcp();
@@ -115,9 +183,14 @@ public sealed class DockerHarness : IAsyncDisposable
                     o.NewId = () => $"op-{Interlocked.Increment(ref counter)}";
                     o.StatsGap = TimeSpan.Zero;
                     if (options.PullSilence != null) o.PullSilence = options.PullSilence;
+                    o.ComposeTimeout = options.ComposeTimeout;
+                    o.ComposeDownTimeout = options.ComposeDownTimeout;
+                    o.Environment = name => harness!.Env.TryGetValue(name, out var value) ? value : Environment.GetEnvironmentVariable(name);
                 });
             });
-        harness = new DockerHarness(users, engine, dir, composeRoot, settings);
+        harness = new DockerHarness(users, engine, dir, composeRoot, settings, composeLog);
+        harness.Env["FAKE_COMPOSE_LOG"] = composeLog;
+        harness.Env["FAKE_COMPOSE_DOWN_MARKER"] = composeMarker;
         users.Host.Services.GetRequiredService<ICliEventBus>().Subscribe("*", (e, _) =>
         {
             harness._events.Enqueue(e);
@@ -155,11 +228,12 @@ public sealed class DockerHarness : IAsyncDisposable
     public static string NormalizeEndpoint(string text, string endpoint, string? composeRoot = null)
     {
         var normalized = text.Replace(endpoint["unix://".Length..], "/var/run/docker.sock");
-        return composeRoot == null ? normalized : normalized.Replace($"{composeRoot}/", "/srv/");
+        return composeRoot == null ? normalized : normalized.Replace($"{composeRoot}/", "/srv/").Replace($"{composeRoot}\"", "/srv\"");
     }
 
     public async ValueTask DisposeAsync()
     {
+        Service.Dispose();
         await Users.DisposeAsync();
         await Engine.DisposeAsync();
         if (_dir != null && Directory.Exists(_dir)) Directory.Delete(_dir, true);

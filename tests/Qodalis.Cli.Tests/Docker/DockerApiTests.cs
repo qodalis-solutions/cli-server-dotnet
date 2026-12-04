@@ -222,20 +222,23 @@ public sealed class DockerApiTests
     }
 
     [Fact]
-    public async Task Stacks_AndAStack_OnATcpHostTheComposeFileIsNotRead()
+    public async Task Stacks_AndAStack_OnATcpHostTheLabelIsNotRead_ButTheFileOfARootsSubFolderIsFoundByTheRule()
     {
         var (h, api) = await Start();
         await using var _ = h;
         var stacks = (await api.Get("/stacks"))["stacks"]!;
         var root = h.ComposeRoot;
         J.Eq($$"""
-            [{"name":"jobs","state":"partial","containers":2,"running":1,"services":["scheduler","worker"],"workingDir":"/srv/jobs","configFiles":["{{root}}/jobs/compose.yaml","{{root}}/jobs/compose.override.yaml"]},
-             {"name":"shop","state":"partial","containers":3,"running":2,"services":["cache","db","web"],"workingDir":"/srv/shop","configFiles":["{{root}}/shop/docker-compose.yml"]}]
+            [{"name":"analytics","state":"down","containers":0,"running":0,"services":[],"workingDir":"{{root}}/analytics","configFiles":["{{root}}/analytics/compose.yaml"],"composeFile":"{{root}}/analytics/compose.yaml"},
+             {"name":"jobs","state":"partial","containers":2,"running":1,"services":["scheduler","worker"],"workingDir":"/srv/jobs","configFiles":["{{root}}/jobs/compose.yaml","{{root}}/jobs/compose.override.yaml"],"composeFile":null},
+             {"name":"shop","state":"partial","containers":3,"running":2,"services":["cache","db","web"],"workingDir":"/srv/shop","configFiles":["{{root}}/shop/docker-compose.yml"],"composeFile":"{{root}}/shop/docker-compose.yml"}]
             """, stacks);
         var shop = (await api.Get("/stacks/shop")).Body!;
         Assert.Equal("shop", shop["stack"]!["name"]!.ToString());
         Assert.Equal(["cache", "db", "web"], J.Strings(shop["containers"], "name"));
-        Assert.Null(shop["composeFile"]); // a TCP host: the file is not read
+        // a TCP host: the label is not read, but the file of the root's sub-folder is found by the rule
+        Assert.Equal(Path.Combine(h.ComposeRoot, "shop", "docker-compose.yml"), shop["composeFile"]!["path"]!.ToString());
+        Assert.Contains("image: nginx:1.27", shop["composeFile"]!["content"]!.ToString());
         var none = await api.Get("/stacks/none");
         Assert.Equal((404, "no such stack: none"), (none.Status, none.Error));
     }
@@ -540,7 +543,7 @@ public sealed class DockerApiTests
         h.Engine.HoldPulls();
         var res = await api.Post("/images/pull", new { image = "busybox:musl" });
         Assert.Equal(202, res.Status);
-        J.Eq("""{"id":"op-1","kind":"pull","title":"Pull busybox:musl","state":"running","startedAt":"2026-12-04T10:15:00Z","progress":null,"host":"local"}""", res["operation"]);
+        J.Eq("""{"id":"op-1","kind":"pull","title":"Pull busybox:musl","state":"running","startedAt":"2026-12-04T10:15:00Z","progress":null,"log":[],"host":"local"}""", res["operation"]);
         await DockerApi.UntilAsync(async () => ((await api.Get("/operations/op-1"))["operation"]!["progress"]?["total"]?.GetValue<double>() ?? 0) > 0);
         J.Eq("""{"current":500000,"total":1000000}""", (await api.Get("/operations/op-1"))["operation"]!["progress"]);
         h.Engine.ReleasePulls();

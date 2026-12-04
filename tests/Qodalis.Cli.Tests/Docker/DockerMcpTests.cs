@@ -64,7 +64,7 @@ public sealed class DockerMcpTests
         var stats = (await Call(h, "docker_stats", new { containers = new[] { "web" } }))["result"]!["structuredContent"]!["stats"]![0]!;
         Assert.Equal(("web", 50), (stats["name"]!.ToString(), stats["cpuPercent"]!.GetValue<int>()));
         Assert.Equal(8, (await Call(h, "docker_list_images"))["result"]!["structuredContent"]!["images"]!.AsArray().Count);
-        Assert.Equal(["jobs", "shop"], J.Strings((await Call(h, "docker_list_stacks"))["result"]!["structuredContent"]!["stacks"], "name"));
+        Assert.Equal(["analytics", "jobs", "shop"], J.Strings((await Call(h, "docker_list_stacks"))["result"]!["structuredContent"]!["stacks"], "name"));
         Assert.Equal("27.4.1", (await Call(h, "docker_system_info"))["result"]!["structuredContent"]!["version"]!.ToString());
         var bad = (await Call(h, "docker_list_containers", new { host = "nope" }))["result"]!;
         Assert.True(bad["isError"]!.GetValue<bool>());

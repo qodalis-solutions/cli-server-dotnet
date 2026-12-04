@@ -24,10 +24,18 @@ public sealed class DockerCommandTranscriptTests
     /// <param name="SettingsJson">How the settings are written in the transcript's command text.</param>
     /// <param name="DeadHost">An extra host <c>remote</c> at a closed port.</param>
     /// <param name="Sessions">The terminal can run interactive sessions.</param>
-    public sealed record Scenario(string Line, Func<DockerSettings, DockerSettings>? Settings, string? SettingsJson, bool DeadHost, bool Sessions)
+    /// <param name="Setup">Prepares the harness before the command runs (compose folders).</param>
+    public sealed record Scenario(string Line, Func<DockerSettings, DockerSettings>? Settings, string? SettingsJson, bool DeadHost, bool Sessions, Action<DockerHarness>? Setup = null)
     {
         public string Text => Line + (SettingsJson != null ? $" {SettingsJson}" : "") + (DeadHost ? " [+ host remote: tcp://127.0.0.1:1]" : "") + (Sessions ? " [sessions]" : "");
     }
+
+    /// <summary>A stack folder with a compose file under the harness's <c>/srv</c> (the fake compose CLI fails <c>up</c> of a <c>fail-*</c> project).</summary>
+    private static Action<DockerHarness> WithStack(string name) => h =>
+    {
+        Directory.CreateDirectory(Path.Combine(h.ComposeRoot, name));
+        File.WriteAllText(Path.Combine(h.ComposeRoot, name, "compose.yaml"), "services:\n  web:\n    image: busybox:musl\n");
+    };
 
     private static readonly Func<DockerSettings, DockerSettings> Hide = s => s with { Hide = ["internal-*"] };
     private static readonly Func<DockerSettings, DockerSettings> Protect = s => s with { Protect = ["postgres*"] };
@@ -127,7 +135,26 @@ public sealed class DockerCommandTranscriptTests
         new("docker stacks down jobs", null, null, false, false),
         new("docker stacks down shop --yes", s => s with { Protect = ["db"] }, "{\"protect\":[\"db\"]}", false, false),
         new("docker stacks down jobs --yes", s => s with { Protect = ["worker"] }, "{\"protect\":[\"worker\"]}", false, false),
+        new("docker stacks down jobs --yes", s => s with { Hide = ["worker"] }, "{\"hide\":[\"worker\"]}", false, false),
+        new("docker stacks --json", null, null, false, false),
+        new("docker stacks show analytics", null, null, false, false),
+        new("docker stacks up analytics", null, null, false, false),
+        new("docker stacks up analytics --pull", null, null, false, false),
+        new("docker compose up analytics", null, null, false, false),
+        new("docker stacks up nofile", null, null, false, false),
+        new("docker stacks up fail-demo", null, null, false, false, WithStack("fail-demo")),
+        new("docker stacks up shop", s => s with { Protect = ["db"] }, "{\"protect\":[\"db\"]}", false, false),
+        new("docker stacks up analytics", s => s with { ReadOnly = true }, "{\"readOnly\":true}", false, false),
+        new("docker stacks up analytics", s => s with { ComposeCommand = "/nonexistent/docker compose" }, "{\"composeCommand\":\"/nonexistent/docker compose\"}", false, false),
+        new("docker stacks down analytics --yes", null, null, false, false),
+        new("docker stacks down shop --yes", null, null, false, false),
+        new("docker stacks down shop --volumes --yes", null, null, false, false),
+        new("docker stacks down shop --volumes", null, null, false, false),
         new("docker stacks down shop --yes", s => s with { Hide = ["cache"] }, "{\"hide\":[\"cache\"]}", false, false),
+        new("docker stacks rm analytics --yes", null, null, false, false),
+        new("docker stacks rm analytics", null, null, false, false),
+        new("docker stacks rm shop --yes", null, null, false, false),
+        new("docker stacks rm nofile --yes", null, null, false, false),
         new("docker volumes", null, null, false, false),
         new("docker volumes inspect shop_pgdata", null, null, false, false),
         new("docker volumes inspect nope", null, null, false, false),
@@ -198,6 +225,7 @@ public sealed class DockerCommandTranscriptTests
     public static async Task<string> RunAsync(Scenario scenario, int version)
     {
         await using var h = await DockerHarness.StartAsync(new DockerHarnessOptions { Unix = true, Settings = scenario.Settings });
+        scenario.Setup?.Invoke(h);
         if (scenario.DeadHost) h.Settings = h.Settings with { Hosts = new Dictionary<string, DockerHostConfig?> { ["remote"] = new DockerHostConfig { Endpoint = "tcp://127.0.0.1:1" } } };
         var res = await h.Client.PostAsJsonAsync("/api/v1/qcli/execute", Body(h.Services.GetRequiredService<ICliCommandRegistry>(), scenario.Line, version, scenario.Sessions));
         using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());

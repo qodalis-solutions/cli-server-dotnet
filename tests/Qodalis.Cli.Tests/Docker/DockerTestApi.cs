@@ -36,6 +36,7 @@ public sealed class DockerApi(DockerHarness h, string? token = null)
 
     public Task<DockerRes> Get(string path, string? bearer = null) => SendAsync(HttpMethod.Get, path, null, bearer);
     public Task<DockerRes> Post(string path, object? body = null, string? bearer = null) => SendAsync(HttpMethod.Post, path, body, bearer);
+    public Task<DockerRes> Put(string path, object? body = null, string? bearer = null) => SendAsync(HttpMethod.Put, path, body, bearer);
     public Task<DockerRes> Del(string path, string? bearer = null) => SendAsync(HttpMethod.Delete, path, null, bearer);
     public Task<DockerRes> PostRaw(string path, string raw) => SendAsync(HttpMethod.Post, path, null, null, raw);
 
