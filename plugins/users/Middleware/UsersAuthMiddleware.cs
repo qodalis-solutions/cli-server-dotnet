@@ -65,17 +65,23 @@ public class UsersAuthMiddleware
         var rule = CliRoutePolicy.Resolve(method, path, serverOptions.RoutePermissions);
         // C1: with the users plugin the shell always needs a users session, even without ProtectServer.
         var isShellSocket = rule.IsWebSocket && rule.Permission == CliRoutePolicy.ShellExecute;
+        // A plugin's socket (CliBuilder.AddSocket) answers like the shell: the failure is recorded and the endpoint accepts the
+        // upgrade and closes it with a readable code (4401/4403), its permission checked there. A server that is not protected
+        // only attaches the identity of a ticket the request carries.
+        var isPluginSocket = rule.IsWebSocket && serverOptions.PluginSockets.ContainsKey(path);
+        var closesWithCode = isShellSocket || isPluginSocket;
         // Host tokens never reach a non-public CLI route (users routes included), protected server or not; anonymous
         // and cli-token requests are unaffected. Only qcli_pat_ bearers are looked up, in the token store alone.
         // Where the request is authenticated next, an expired host token is left to it (401, as any expired token).
-        var authenticates = isUsersRoute || isShellSocket || (options.ProtectServer && rule.IsCliRoute);
+        var authenticates = isUsersRoute || isShellSocket || (options.ProtectServer && rule.IsCliRoute)
+            || (isPluginSocket && !string.IsNullOrEmpty(context.Request.Query["ticket"].FirstOrDefault()));
         if (rule.IsCliRoute && !rule.IsPublic && await IsHostTokenAsync(context, path, exceptExpired: authenticates))
         {
-            await FailAsync(context, isShellSocket, 403, AuthService.HostTokensCannotUseCliRoutesMessage);
+            await FailAsync(context, closesWithCode, 403, AuthService.HostTokensCannotUseCliRoutesMessage);
             return;
         }
 
-        if (!isUsersRoute && !isShellSocket && !(options.ProtectServer && rule.IsCliRoute))
+        if (!authenticates)
         {
             await _next(context);
             return;
@@ -138,7 +144,7 @@ public class UsersAuthMiddleware
                     var origin = context.Request.Headers.Origin.FirstOrDefault();
                     if (!string.IsNullOrEmpty(origin) && !serverOptions.IsOriginAllowed(origin, context.Request))
                     {
-                        await FailAsync(context, isShellSocket, 403, "origin not allowed");
+                        await FailAsync(context, closesWithCode, 403, "origin not allowed");
                         return;
                     }
                     auth = await authService.AuthenticateRequestAsync(context, adapter);
@@ -152,31 +158,31 @@ public class UsersAuthMiddleware
         catch (UsersApiException ex)
         {
             _logger.LogDebug("Users auth failed for {Path}: {Reason}", path, ex.Message);
-            await FailAsync(context, isShellSocket, ex.StatusCode, ex.Message);
+            await FailAsync(context, closesWithCode, ex.StatusCode, ex.Message);
             return;
         }
 
         if (auth == null)
         {
-            await FailAsync(context, isShellSocket, 401, "unauthorized");
+            await FailAsync(context, closesWithCode, 401, "unauthorized");
             return;
         }
 
         // Host tokens belong to the host's own guarded routes ([QcliAuthorize]), never to the CLI's.
         if (auth.IsHostToken)
         {
-            await FailAsync(context, isShellSocket, 403, AuthService.HostTokensCannotUseCliRoutesMessage);
+            await FailAsync(context, closesWithCode, 403, AuthService.HostTokensCannotUseCliRoutesMessage);
             return;
         }
 
         if (auth.User.MustChangePassword && !IsAllowedWhilePasswordChangeRequired(method, path, auth.User))
         {
-            await FailAsync(context, isShellSocket, 403, AuthService.PasswordChangeRequiredMessage);
+            await FailAsync(context, closesWithCode, 403, AuthService.PasswordChangeRequiredMessage);
             return;
         }
 
         // The shell endpoint checks shell:execute itself and closes with 4403 (C5).
-        if (!isUsersRoute && !isShellSocket && rule.Permission != null && !auth.Can(rule.Permission))
+        if (!isUsersRoute && !closesWithCode && rule.Permission != null && !auth.Can(rule.Permission))
         {
             await WriteErrorAsync(context, 403, $"permission denied: {rule.Permission}");
             return;

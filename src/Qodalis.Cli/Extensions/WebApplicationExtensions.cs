@@ -30,6 +30,7 @@ public static class WebApplicationExtensions
         app.Use(async (context, next) =>
         {
             var path = context.Request.Path.Value;
+            var options = context.RequestServices.GetService<CliServerOptions>() ?? new CliServerOptions();
             var kind = path switch
             {
                 "/ws/v1/qcli/events" or "/ws/qcli/events" => "events",
@@ -39,6 +40,9 @@ public static class WebApplicationExtensions
                 _ => null,
             };
 
+            CliPluginSocket? pluginSocket = null;
+            if (kind == null && path != null && options.PluginSockets.TryGetValue(path, out pluginSocket)) kind = "plugin";
+
             if (kind == null)
             {
                 await next();
@@ -47,7 +51,6 @@ public static class WebApplicationExtensions
 
             var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
                 .CreateLogger("Qodalis.Cli.WebSocketMiddleware");
-            var options = context.RequestServices.GetService<CliServerOptions>() ?? new CliServerOptions();
             var isShell = kind is "shell" or "terminal";
 
             if (isShell && !options.EnableShell && !context.WebSockets.IsWebSocketRequest)
@@ -74,6 +77,12 @@ public static class WebApplicationExtensions
             if (isShell)
             {
                 await HandleShellAsync(context, options, logger);
+                return;
+            }
+
+            if (pluginSocket != null)
+            {
+                await HandlePluginSocketAsync(context, options, pluginSocket);
                 return;
             }
 
@@ -164,6 +173,42 @@ public static class WebApplicationExtensions
             AuthBridge = access.Principal != null ? bridge : null,
             RemoteAddress = remoteAddress,
         }, context.RequestAborted);
+    }
+
+    /// <summary>
+    /// A plugin's socket (<see cref="CliBuilder.AddSocket"/>), checked as the shell socket is: the origin was checked
+    /// before (403), then the upgrade is accepted and a refusal closes it with a readable code: 4401 <c>login required</c>
+    /// (a protected server, no valid ticket), 4403 <c>forbidden</c> (missing the socket's permission) or the auth plugin's
+    /// own 403 text (host tokens, password change). A server without sign-in serves it to anyone.
+    /// </summary>
+    private static async Task HandlePluginSocketAsync(HttpContext context, CliServerOptions options, CliPluginSocket endpoint)
+    {
+        var principal = context.GetCliPrincipal();
+        var failure = context.Items.TryGetValue(CliAuthFailure.ItemKey, out var f) ? f as CliAuthFailure : null;
+        var code = 0;
+        var reason = string.Empty;
+        if (failure?.StatusCode == StatusCodes.Status403Forbidden)
+        {
+            (code, reason) = (CliShellCloseCodes.Forbidden, CliShellAccess.CloseReason(failure.Message));
+        }
+        else if (options.RequireAuthentication)
+        {
+            if (principal == null)
+                (code, reason) = (CliShellCloseCodes.Unauthorized, CliShellAccess.LoginRequired);
+            else if (endpoint.Permission != null && !principal.Can(endpoint.Permission))
+                (code, reason) = (CliShellCloseCodes.Forbidden, CliShellAccess.Forbidden);
+        }
+
+        var webSocket = await context.WebSockets.AcceptWebSocketAsync();
+        if (code != 0)
+        {
+            await ShellSessionManager.CloseWithAsync(webSocket, code, reason);
+            return;
+        }
+
+        var sessions = context.RequestServices.GetRequiredService<CliPluginSocketSessions>();
+        await sessions.RunAsync(endpoint, new CliPluginSocketConnection(context, webSocket, principal),
+            context.RequestServices.GetService<ICliAuthBridge>(), options.Shell.EffectiveSessionCheckInterval);
     }
 
     /// <summary>Startup WARNING when callers who are not signed in may install plugins and change settings.</summary>

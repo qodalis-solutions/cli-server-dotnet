@@ -37,6 +37,7 @@ public partial class AuthService
     private readonly ILogger<AuthService> _logger;
     private readonly ICliShellSessions? _shells;
     private readonly ICliLogSocketManager? _logs;
+    private readonly ICliPluginSocketSessions? _pluginSockets;
     private readonly IApiTokenStore _apiTokens;
     private readonly SemaphoreSlim _tokenGate = new(1, 1);
     private readonly ConcurrentDictionary<string, LockoutState> _lockouts = new();
@@ -131,7 +132,8 @@ public partial class AuthService
         ICliShellSessions? shellSessions = null,
         ICliLogSocketManager? logSocketManager = null,
         IApiTokenStore? apiTokenStore = null,
-        ICliEventBus? eventBus = null)
+        ICliEventBus? eventBus = null,
+        ICliPluginSocketSessions? pluginSocketSessions = null)
     {
         Events = new UsersEvents(eventBus);
         _userStore = userStore;
@@ -145,6 +147,7 @@ public partial class AuthService
         _logger = logger ?? NullLogger<AuthService>.Instance;
         _shells = shellSessions;
         _logs = logSocketManager;
+        _pluginSockets = pluginSocketSessions;
         _apiTokens = apiTokenStore ?? new InMemoryApiTokenStore();
         _hashGate = new SemaphoreSlim(Math.Max(1, _options.PasswordHashConcurrency));
     }
@@ -743,7 +746,8 @@ public partial class AuthService
         {
             await Task.WhenAll(
                 _events?.CloseEndedSessionsAsync(IsSocketSessionActiveAsync) ?? Task.CompletedTask,
-                _logs?.CloseEndedSessionsAsync(IsSocketSessionActiveAsync) ?? Task.CompletedTask);
+                _logs?.CloseEndedSessionsAsync(IsSocketSessionActiveAsync) ?? Task.CompletedTask,
+                _pluginSockets?.CloseEndedSessionsAsync(IsSocketSessionActiveAsync) ?? Task.CompletedTask);
         }
         catch (Exception ex)
         {
