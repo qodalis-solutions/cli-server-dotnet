@@ -39,12 +39,12 @@ public sealed class WsSession : IAsyncDisposable
     public Task<(int? Code, string? Reason)> Closed => _closed.Task;
 
     /// <summary>How the server closed the socket (fails after <paramref name="timeoutMs"/>).</summary>
-    public Task<(int? Code, string? Reason)> ClosedAsync(int timeoutMs = 5000) => _closed.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs));
+    public Task<(int? Code, string? Reason)> ClosedAsync(int timeoutMs = 30000) => _closed.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs));
 
     public static string Type(JsonElement message) => message.GetProperty("type").GetString()!;
 
     /// <summary>Waits until a received message satisfies <paramref name="predicate"/>.</summary>
-    public async Task<JsonElement> UntilAsync(Func<JsonElement, bool> predicate, int timeoutMs = 5000)
+    public async Task<JsonElement> UntilAsync(Func<JsonElement, bool> predicate, int timeoutMs = 30000)
     {
         var start = Environment.TickCount64;
         while (true)

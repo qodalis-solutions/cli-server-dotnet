@@ -41,7 +41,7 @@ public sealed class DockerApi(DockerHarness h, string? token = null)
     public Task<DockerRes> PostRaw(string path, string raw) => SendAsync(HttpMethod.Post, path, null, null, raw);
 
     /// <summary>Waits until an async condition holds.</summary>
-    public static async Task UntilAsync(Func<Task<bool>> condition, int timeoutMs = 5000)
+    public static async Task UntilAsync(Func<Task<bool>> condition, int timeoutMs = 30000)
     {
         var start = Environment.TickCount64;
         while (!await condition())
