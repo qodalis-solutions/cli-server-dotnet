@@ -16,6 +16,7 @@ COPY src/Qodalis.Cli.Abstractions/Qodalis.Cli.Abstractions.csproj src/Qodalis.Cl
 COPY src/Qodalis.Cli/Qodalis.Cli.csproj src/Qodalis.Cli/
 COPY plugins/filesystem/Qodalis.Cli.Plugin.FileSystem.csproj plugins/filesystem/
 COPY plugins/weather/Qodalis.Cli.Plugin.Weather.csproj plugins/weather/
+COPY plugins/docker/Qodalis.Cli.Plugin.Docker.csproj plugins/docker/
 COPY src/Qodalis.Cli.Server/Qodalis.Cli.Server.csproj src/Qodalis.Cli.Server/
 RUN dotnet restore src/Qodalis.Cli.Server/Qodalis.Cli.Server.csproj
 

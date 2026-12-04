@@ -1,0 +1,229 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Abstractions.Config;
+
+namespace Qodalis.Cli.Plugin.Docker;
+
+/// <summary>A host's connection settings (the default host's <c>endpoint</c>/<c>tls*</c> settings, or an entry of <c>hosts</c>).</summary>
+public sealed record DockerHostConfig
+{
+    public string Endpoint { get; init; } = "";
+    public string? TlsCa { get; init; }
+    public string? TlsCert { get; init; }
+    public string? TlsKey { get; init; }
+    public bool TlsVerify { get; init; } = true;
+}
+
+/// <summary>The settings of the plugin, read on every call (contract section 2).</summary>
+public sealed record DockerSettings
+{
+    public string Endpoint { get; init; } = "";
+    public string? TlsCa { get; init; }
+    public string? TlsCert { get; init; }
+    public string? TlsKey { get; init; }
+    public bool TlsVerify { get; init; } = true;
+
+    /// <summary>More hosts by name; an entry that is null or has no endpoint is dropped and logged.</summary>
+    public IReadOnlyDictionary<string, DockerHostConfig?> Hosts { get; init; } = new Dictionary<string, DockerHostConfig?>();
+
+    public bool ReadOnly { get; init; }
+    public IReadOnlyList<string> Hide { get; init; } = [];
+    public IReadOnlyList<string> Protect { get; init; } = [];
+    public double TimeoutSeconds { get; init; } = 15;
+
+    /// <summary>Folders whose compose files may be shown; empty: no compose file is ever read.</summary>
+    public IReadOnlyList<string> ComposeRoots { get; init; } = [];
+
+    /// <summary>Serve callers that are not signed in (a server that is not protected).</summary>
+    public bool AllowUnprotected { get; init; }
+}
+
+/// <summary>The settings definitions of the plugin (config provider <c>docker</c>, section <c>settings</c>) and their reader.</summary>
+public static class DockerSettingsReader
+{
+    public static IReadOnlyList<CliConfigSettingDefinition> Definitions =>
+    [
+        new()
+        {
+            Key = "endpoint", Label = "Endpoint", Type = CliConfigEntryTypes.String, Required = true,
+            Description = "The default host: unix:///var/run/docker.sock, tcp://host:2375, tcp://host:2376 (TLS) or https://host:2376. The socket is root-equivalent, so there is no default.",
+            Validation = new CliConfigValidation { Max = 500 },
+        },
+        new() { Key = "tlsCa", Label = "TLS CA file", Description = "Path of the PEM file of the CA of the default host", Type = CliConfigEntryTypes.String, Validation = new CliConfigValidation { Max = 500 } },
+        new() { Key = "tlsCert", Label = "TLS certificate file", Description = "Path of the PEM client certificate of the default host", Type = CliConfigEntryTypes.String, Validation = new CliConfigValidation { Max = 500 } },
+        new() { Key = "tlsKey", Label = "TLS key file", Description = "Path of the PEM client key of the default host", Type = CliConfigEntryTypes.String, Validation = new CliConfigValidation { Max = 500 } },
+        new() { Key = "tlsVerify", Label = "Verify the certificate", Description = "Verify the certificate of the engine", Type = CliConfigEntryTypes.Boolean, Default = true },
+        new()
+        {
+            Key = "hosts", Label = "More hosts", Type = CliConfigEntryTypes.Json, Default = new JsonObject(),
+            Description = "Other hosts as JSON: { \"<name>\": { \"endpoint\": \"...\", \"tlsCa\": \"...\", \"tlsCert\": \"...\", \"tlsKey\": \"...\", \"tlsVerify\": true } }; names are a-z, 0-9 and -, up to 32 characters, and local is the default host",
+        },
+        new() { Key = "readOnly", Label = "Read only", Description = "Refuse every change (actions, pulls, exec, removals)", Type = CliConfigEntryTypes.Boolean, Default = false },
+        new()
+        {
+            Key = "hide", Label = "Hidden containers", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
+            Description = "Containers nobody sees: names with * wildcards (postgres*) or label:<key>[=<value>]",
+        },
+        new()
+        {
+            Key = "protect", Label = "Protected containers", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
+            Description = "Containers that can be read but not changed: names with * wildcards or label:<key>[=<value>]",
+        },
+        new()
+        {
+            Key = "timeoutSeconds", Label = "Timeout (seconds)", Type = CliConfigEntryTypes.Number, Default = 15,
+            Description = "Timeout of one Engine API call (not of streams, pulls or exec)", Validation = new CliConfigValidation { Min = 1, Max = 120 },
+        },
+        new()
+        {
+            Key = "composeRoots", Label = "Compose folders", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
+            Description = "Folders whose compose files may be shown on the stack pages (absolute paths); empty: no compose file is ever read",
+        },
+        new()
+        {
+            Key = "allowUnprotected", Label = "Serve unprotected callers", Type = CliConfigEntryTypes.Boolean, Default = false,
+            Description = "Serve callers that are not signed in (a server without the users plugin's protection). The Docker socket is root-equivalent: leave it off unless the server is otherwise protected",
+        },
+    ];
+
+    private static string Text(JsonNode? value) => value is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : "";
+
+    private static List<string> List(JsonNode? value) =>
+        value is JsonArray a
+            ? a.Select(i => i is JsonValue v ? (v.TryGetValue<string>(out var s) ? s : v.ToJsonString()).Trim() : (i?.ToJsonString() ?? "null")).Where(s => s.Length > 0).ToList()
+            : [];
+
+    private static bool? Bool(JsonNode? value) => value is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
+
+    /// <summary>The plugin's settings from a provider's <c>value(key)</c> of section <c>settings</c>, read on every call.</summary>
+    public static DockerSettings Read(Func<string, JsonNode?> value)
+    {
+        var raw = value("hosts");
+        if (raw is JsonValue text && text.TryGetValue<string>(out var json))
+        {
+            try { raw = JsonNode.Parse(json); }
+            catch (JsonException) { raw = null; }
+        }
+        var hosts = new Dictionary<string, DockerHostConfig?>();
+        if (raw is JsonObject obj)
+        {
+            foreach (var (name, entry) in obj)
+            {
+                hosts[name] = entry is JsonObject e && e["endpoint"] is JsonValue ev && ev.TryGetValue<string>(out var endpoint)
+                    ? new DockerHostConfig
+                    {
+                        Endpoint = endpoint,
+                        TlsCa = NullIfEmpty(Text(e["tlsCa"])),
+                        TlsCert = NullIfEmpty(Text(e["tlsCert"])),
+                        TlsKey = NullIfEmpty(Text(e["tlsKey"])),
+                        TlsVerify = Bool(e["tlsVerify"]) != false,
+                    }
+                    : null;
+            }
+        }
+        var timeout = value("timeoutSeconds") is { } t && double.TryParse(t.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0;
+        return new DockerSettings
+        {
+            Endpoint = Text(value("endpoint")),
+            TlsCa = NullIfEmpty(Text(value("tlsCa"))),
+            TlsCert = NullIfEmpty(Text(value("tlsCert"))),
+            TlsKey = NullIfEmpty(Text(value("tlsKey"))),
+            TlsVerify = Bool(value("tlsVerify")) != false,
+            Hosts = hosts,
+            ReadOnly = Bool(value("readOnly")) == true,
+            Hide = List(value("hide")),
+            Protect = List(value("protect")),
+            TimeoutSeconds = double.IsFinite(timeout) && timeout >= 1 ? Math.Min(120, timeout) : 15,
+            ComposeRoots = List(value("composeRoots")),
+            AllowUnprotected = Bool(value("allowUnprotected")) == true,
+        };
+    }
+
+    private static string? NullIfEmpty(string s) => s.Length == 0 ? null : s;
+}
+
+/// <summary>A host as the service uses it: its name and its engine connection.</summary>
+public sealed record DockerHostContext(string Name, IDockerEngine Client);
+
+/// <summary>
+/// The hosts of the settings (contract section 2): <c>local</c> (the default host) first, then the valid entries of
+/// <c>hosts</c> by name. Invalid entries are dropped and logged once. Connections are kept per host while its
+/// configuration is unchanged.
+/// </summary>
+public sealed partial class DockerHosts(Func<DockerSettings> settings, ILogger? logger = null, Func<string, DockerHostConfig, TimeSpan, IDockerEngine>? factory = null)
+{
+    [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,31}$")]
+    private static partial Regex NamePattern();
+
+    public const string Local = "local";
+
+    private readonly ConcurrentDictionary<string, (string Key, IDockerEngine Client)> _clients = new();
+    private readonly ConcurrentDictionary<string, byte> _warned = new();
+    private readonly Func<string, DockerHostConfig, TimeSpan, IDockerEngine> _factory = factory ?? ((name, config, timeout) => new DockerEngine(name, config, timeout));
+
+    public static bool IsValidName(string name) => NamePattern().IsMatch(name);
+
+    private void WarnOnce(string key, string text)
+    {
+        if (_warned.TryAdd(key, 0)) logger?.LogWarning("{Message}", text);
+    }
+
+    /// <summary>The configured hosts by name, <c>local</c> first.</summary>
+    public IReadOnlyDictionary<string, DockerHostConfig> Configs()
+    {
+        var s = settings();
+        var result = new Dictionary<string, DockerHostConfig>();
+        if (!string.IsNullOrWhiteSpace(s.Endpoint))
+            result[Local] = new DockerHostConfig { Endpoint = s.Endpoint.Trim(), TlsCa = Empty(s.TlsCa), TlsCert = Empty(s.TlsCert), TlsKey = Empty(s.TlsKey), TlsVerify = s.TlsVerify };
+        foreach (var name in (s.Hosts ?? new Dictionary<string, DockerHostConfig?>()).Keys.OrderBy(k => k, StringComparer.Ordinal))
+        {
+            var entry = s.Hosts![name];
+            if (!NamePattern().IsMatch(name) || name == Local)
+            {
+                WarnOnce($"name:{name}", $"docker: ignoring the host \"{name}\": invalid or reserved name");
+                continue;
+            }
+            if (entry == null || string.IsNullOrWhiteSpace(entry.Endpoint))
+            {
+                WarnOnce($"entry:{name}", $"docker: ignoring the host \"{name}\": it needs an endpoint");
+                continue;
+            }
+            result[name] = entry with { Endpoint = entry.Endpoint.Trim(), TlsCa = Empty(entry.TlsCa), TlsCert = Empty(entry.TlsCert), TlsKey = Empty(entry.TlsKey) };
+        }
+        return result;
+    }
+
+    private static string? Empty(string? s) => string.IsNullOrEmpty(s) ? null : s;
+
+    /// <summary>The connection of a host; null (and logged once) when its endpoint is invalid.</summary>
+    public IDockerEngine? Client(string name, DockerHostConfig config)
+    {
+        var timeout = TimeSpan.FromSeconds(Math.Min(120, Math.Max(1, settings().TimeoutSeconds is var t && t > 0 ? t : 15)));
+        var key = JsonSerializer.Serialize(new object[] { config, timeout.TotalMilliseconds });
+        if (_clients.TryGetValue(name, out var cached) && cached.Key == key) return cached.Client;
+        try
+        {
+            var client = _factory(name, config, timeout);
+            if (_clients.TryGetValue(name, out var old)) old.Client.Dispose();
+            _clients[name] = (key, client);
+            return client;
+        }
+        catch (Exception ex)
+        {
+            WarnOnce($"endpoint:{name}:{key}", $"docker: ignoring the host \"{name}\": {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>The host called <paramref name="name"/> (default <c>local</c>); 404 when unknown.</summary>
+    public DockerHostContext Host(string? name)
+    {
+        var wanted = string.IsNullOrWhiteSpace(name) ? Local : name.Trim();
+        var client = Configs().TryGetValue(wanted, out var config) ? Client(wanted, config) : null;
+        if (client == null) throw new DockerEngineException(404, $"unknown Docker host: {wanted}");
+        return new DockerHostContext(wanted, client);
+    }
+}
