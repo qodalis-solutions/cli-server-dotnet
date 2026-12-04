@@ -1,0 +1,106 @@
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Extensions;
+using Qodalis.Cli.Mcp;
+using Qodalis.Cli.Models;
+using Qodalis.Cli.Plugins;
+
+[assembly: CliPlugin(typeof(Qodalis.Cli.Plugin.Docker.DockerPluginEntry), Id = "docker")]
+
+namespace Qodalis.Cli.Plugin.Docker;
+
+/// <summary>
+/// The entry point of the Docker plugin (<c>cli.AddPlugin&lt;DockerPluginEntry&gt;(new { endpoint = "unix:///var/run/docker.sock" })</c>,
+/// or installed from the Plugin store): containers, images, compose stacks, volumes and networks of Docker hosts (the
+/// Engine API), in the Console's Docker page, the terminal (<c>docker</c>), over MCP and at <c>/api/v1/qcli/docker</c>,
+/// with an interactive exec WebSocket. The settings (config provider <c>docker</c>) are read on every call; without an
+/// <c>endpoint</c> the plugin is <c>needs-configuration</c> and serves no host: the socket is root-equivalent, so the
+/// host says which one to use.
+/// </summary>
+public sealed class DockerPluginEntry : ICliPluginEntry
+{
+    /// <summary>Its settings (code options of the same keys are their defaults).</summary>
+    public static IReadOnlyList<Qodalis.Cli.Abstractions.Config.CliConfigSettingDefinition> Settings => DockerSettingsReader.Definitions;
+
+    public void Register(CliPluginContext context)
+    {
+        var settings = context.Settings(new CliPluginSettingsOptions
+        {
+            Title = "Docker", Description = "The Docker hosts the plugin manages", Settings = [.. Settings],
+        });
+        context.Builder.AddDocker(o => o.Settings = () => DockerSettingsReader.Read(key => settings.GetValue("settings", key)));
+    }
+}
+
+/// <summary>The Docker plugin's options (<c>cli.AddDocker(o =&gt; …)</c>).</summary>
+public sealed class DockerPluginOptions
+{
+    /// <summary>The settings, read on every call (default: none, so no host).</summary>
+    public Func<DockerSettings> Settings { get; set; } = () => new DockerSettings();
+
+    /// <summary>The clock (default: the system clock; tests fix it).</summary>
+    public Func<DateTimeOffset>? Now { get; set; }
+
+    /// <summary>The ids of operations (default: GUIDs; tests count).</summary>
+    public Func<string>? NewId { get; set; }
+
+    /// <summary>The pause between the two stats samples (default 1 s; tests use zero).</summary>
+    public TimeSpan? StatsGap { get; set; }
+
+    /// <summary>Reads a compose file of the server's disk, at most the given bytes; null when there is none (default: the file system; tests read the fixtures).</summary>
+    public Func<string, int, string?>? ReadTextFile { get; set; }
+
+    /// <summary>Opens the connection to a host (default: <see cref="DockerEngine"/>; tests may fake it).</summary>
+    public Func<string, DockerHostConfig, TimeSpan, IDockerEngine>? EngineFactory { get; set; }
+}
+
+/// <summary>The Qodalis Console's Docker page (<c>@qodalis/console-module-docker</c>) with its card on the Overview.</summary>
+public static class DockerConsolePage
+{
+    public static readonly CliConsoleModule Module = new()
+    {
+        Id = "docker",
+        Title = "Docker",
+        Icon = "🐳",
+        Group = "operations",
+        Order = 20,
+        Permission = DockerPermissions.Read,
+        Widgets = ["overview"],
+    };
+}
+
+/// <summary>Registers the Docker plugin.</summary>
+public static class CliBuilderDockerExtensions
+{
+    /// <summary>
+    /// Adds the Docker plugin: the <c>docker</c> commands, the API at <c>/api/v1/qcli/docker</c>, the MCP tools, the exec
+    /// socket and the Console's Docker page when the package carries its build. Once per builder.
+    /// </summary>
+    public static CliBuilder AddDocker(this CliBuilder builder, Action<DockerPluginOptions>? configure = null)
+    {
+        if (builder.Services.Any(d => d.ServiceType == typeof(DockerService))) return builder;
+        var options = new DockerPluginOptions();
+        configure?.Invoke(options);
+
+        var assembly = typeof(DockerService).Assembly;
+        builder.AddInstalledPlugin(assembly);
+        builder.AddPermissionsOnce("docker", p => p.Group("Docker")
+            .Add(DockerPermissions.Read, "See Docker containers, images, stacks, volumes, networks, logs and stats")
+            .Add(DockerPermissions.Manage, "Start, stop and restart containers and stacks, pull images")
+            .Add(DockerPermissions.Exec, "Run commands inside containers")
+            .Add(DockerPermissions.Admin, "Remove containers and images, prune, create and remove volumes and networks"));
+        builder.AddRoutePermission(DockerController.Prefix, DockerPermissions.Read, DockerPermissions.Manage);
+        builder.AddRoutePermission($"{DockerController.Prefix}/exec", DockerPermissions.Exec, DockerPermissions.Exec);
+        builder.AddRoutePermission($"{DockerController.Prefix}/admin", DockerPermissions.Admin, DockerPermissions.Admin);
+
+        builder.Services.AddSingleton(options);
+        builder.Services.AddSingleton(sp => new DockerService(options, sp, sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Docker")));
+        builder.AddProcessor<DockerCommands>();
+        builder.Services.AddMcpToolProvider<DockerMcpToolProvider>();
+        builder.AddApplicationPart(assembly);
+        // The Console's Docker page, when the package carries its build (the module is not published yet)
+        builder.AddConsoleModule(DockerConsolePage.Module, assembly);
+        return builder;
+    }
+}

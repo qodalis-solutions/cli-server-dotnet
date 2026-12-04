@@ -3,6 +3,7 @@ using Qodalis.Cli.Services;
 using Qodalis.Cli.Processors;
 using Qodalis.Cli.Server.Jobs;
 using Qodalis.Cli.Plugin.Weather;
+using Qodalis.Cli.Plugin.Docker;
 using Qodalis.Cli.Plugin.Jobs;
 using Qodalis.Cli.Plugin.Admin.Extensions;
 using Qodalis.Cli.Plugin.Logs.Seq.Extensions;
@@ -29,6 +30,11 @@ builder.Services
         // The built-in http command (http:request); the example commands live in the demo app (demo/)
         cli.AddProcessor<CliHttpCommandProcessor>();
         cli.AddWeather();
+        // Docker (containers, images, stacks, volumes, networks), only when QCLI_DOCKER_ENDPOINT names the engine
+        // (unix:///var/run/docker.sock, tcp://host:2375): the socket is root-equivalent. The demo has no sign-in, so
+        // it also serves callers that are not signed in (allowUnprotected); a real host protects the server instead.
+        if (Environment.GetEnvironmentVariable("QCLI_DOCKER_ENDPOINT") is { Length: > 0 } dockerEndpoint)
+            cli.AddDocker(o => o.Settings = () => new DockerSettings { Endpoint = dockerEndpoint, AllowUnprotected = true });
         cli.AddFileSystem(o => o.AllowedPaths.Add("/tmp"));
         cli.AddJob(new SampleHealthCheckJob(), o =>
         {
