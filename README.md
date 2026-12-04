@@ -895,7 +895,7 @@ in the plugin store but never installed.
 | Plugin | Entry | Order | Settings (required ones marked *) |
 |---|---|---|---|
 | weather | `WeatherPluginEntry` | 50 | defaultLocation |
-| docker | `DockerPluginEntry` | 50 | endpoint* (no default), tlsCa, tlsCert, tlsKey, tlsVerify, hosts (JSON), readOnly, hide, protect, timeoutSeconds, composeRoots, allowUnprotected; the demo server enables it only with `QCLI_DOCKER_ENDPOINT` |
+| docker | `DockerPluginEntry` | 50 | endpoint* (no default), tlsCa, tlsCert, tlsKey, tlsVerify, hosts (JSON), readOnly, hide, protect, timeoutSeconds, composeRoots, allowUnprotected, composeCommand, composeHosts, composeEnv, composeTimeoutSeconds; the demo server enables it only with `QCLI_DOCKER_ENDPOINT` (compose folders: `QCLI_DOCKER_COMPOSE_ROOTS`) |
 | aws | `AwsPluginEntry` | 50 | region, profile, accessKeyId and secretAccessKey (secrets), applied when changed |
 | docs | `DocsPluginEntry` | 50 | folder, basePath, title, name (served without `UseQodalisDocs`) |
 | audit | `AuditPluginEntry` | 50 | maxEntries |
@@ -1107,7 +1107,7 @@ sign-out, expiry and revocation. The control messages `connected`, `disconnect` 
 | [`Qodalis.Cli.Plugin.Logs.Seq`](plugins/logs-seq) | Logs in Seq: persistent, shared by several services, the Console's log history | `cli.AddSeqLogs(...)` |
 | [`Qodalis.Cli.Plugin.Admin`](plugins/admin) | Qodalis Console at `/qcli/admin` and the `admin` command | `cli.AddAdmin(...)` + `app.UseQodalisAdmin()` |
 | [`Qodalis.Cli.Plugin.Weather`](plugins/weather) | Example plugin: `weather current`, `weather forecast`, the weather API (`/api/v1/qcli/weather`) and the Console's Weather page | `cli.AddWeather()` |
-| [`Qodalis.Cli.Plugin.Docker`](plugins/docker) | Docker containers, images, compose stacks, volumes and networks of one or more hosts through the Docker Engine API: a Console page, the terminal (`docker`), MCP, a REST API and an interactive exec WebSocket; opt-in, hide / protect / read-only rules, audit | `cli.AddDocker(...)` |
+| [`Qodalis.Cli.Plugin.Docker`](plugins/docker) | Docker containers, images, compose stacks (create, update and deploy them with the `docker compose` CLI), volumes and networks of one or more hosts through the Docker Engine API: a Console page, the terminal (`docker`), MCP, a REST API and an interactive exec WebSocket; opt-in, hide / protect / read-only rules, audit | `cli.AddDocker(...)` |
 | [`plugins/aws`](plugins/aws) | AWS commands (S3, EC2, Lambda, CloudWatch, SNS, SQS, IAM, DynamoDB, ECS) | `cli.AddModule(new AwsModule())` |
 
 Each plugin folder has a README with its options and namespaces (for example, the `UseOsFileSystem` / `UseInMemory` helpers come from `using Qodalis.Cli.Plugin.FileSystem;`). Custom file storage implements `IFileStorageProvider` (`o.Provider = new MyProvider()`); custom data sources implement `IDataExplorerProvider`.
@@ -1121,7 +1121,7 @@ Every plugin README has a `Terminal commands` section. Commands served by this s
 |---|---|---|
 | [admin](plugins/admin/README.md#terminal-commands) | `admin status [--history]`, `admin plugins [list\|show\|enable\|disable <id>\|deps\|search\|info\|installed\|install\|update\|remove]` (plan with `--dry-run`; disable and remove ask first), `admin updates [check]`, `admin console [list\|search\|info\|config\|install\|update\|remove]` (remove asks first), `admin clients`, `admin logs [--level] [--search] [--service] [--since] [-n]`, `admin restart [--yes]` (asks first) | `admin:access`; `logs` also `logs:read`; `restart` also `server:restart`; plugin changes `plugins:install`, Console plugin changes `console:install`; `updates` `updates:read` or `plugins:install` |
 | [databases](plugins/databases/README.md#terminal-commands) | `databases list\|stats\|migrations\|runs\|up\|down` | `databases:read`; `up`/`down` `databases:migrate` |
-| [docker](plugins/docker/README.md#terminal-commands) | `docker [hosts\|ps\|inspect\|logs\|stats\|start\|stop\|restart\|kill\|pause\|unpause\|rm\|exec\|images\|pull\|rmi\|stacks\|volumes\|networks\|system ...]` (removals and prunes ask first; `--yes`; `--host`, `--json`) | `docker:read`; actions `docker:manage`; `exec` `docker:exec`; removals, prunes, create `docker:admin` |
+| [docker](plugins/docker/README.md#terminal-commands) | `docker [hosts\|ps\|inspect\|logs\|stats\|start\|stop\|restart\|kill\|pause\|unpause\|rm\|exec\|images\|pull\|rmi\|stacks (compose) [up\|down\|rm]\|volumes\|networks\|system ...]` (removals and prunes ask first; `--yes`; `--host`, `--json`) | `docker:read`; actions `docker:manage`; `exec` `docker:exec`; removals, prunes, create, `stacks up\|down\|rm` `docker:admin` |
 | [docs](plugins/docs/README.md#terminal-commands) | `docs list [--group]`, `docs read <slug>` | none |
 | [public-api](plugins/public-api/README.md#terminal-commands) | `api usage [--user <name\|id>] [--days N]` | none for your own; `tokens:read` for another account |
 | [aws](plugins/aws/README.md#terminal-commands) | `aws configure\|status\|s3\|ec2\|lambda\|cloudwatch\|sns\|sqs\|iam\|ecs\|dynamodb ...` | `aws:read`; changes also `aws:write` |
