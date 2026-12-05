@@ -326,7 +326,7 @@ internal sealed class VolumesInspectProcessor : DockerProcessor
 {
     public VolumesInspectProcessor(DockerService service) : base(service, "inspect", "Shows a volume", [HostParam(), JsonParam()]) => TakesValue();
 
-    /// <summary>Output v2: a key-value Name, Driver, Mountpoint, Created (datetime), Stack, In use (bool), Labels (tags).</summary>
+    /// <summary>Output v2: a key-value Name, Driver, Mountpoint, Created (datetime), Stack, In use (bool), Labels (tags); then a table Container, ID (12) when containers use it.</summary>
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CancellationToken ct)
     {
         if (First(command) is not { } name) return Fail(output, "name a volume: docker volumes inspect <name>");
@@ -341,6 +341,8 @@ internal sealed class VolumesInspectProcessor : DockerProcessor
             new("In use", CliTyped.Bool(v.InUse)),
             new("Labels", CliTyped.Tags(v.Labels.Select(l => $"{l.Key}={l.Value}"))),
         });
+        if (result.Containers.Count > 0)
+            output.Table(result.Containers.Select(c => new object?[] { c.Name, c.Id[..Math.Min(12, c.Id.Length)] }).ToList(), [Col.Text("Container"), Col.Text("ID")]);
         return 0;
     }
 }
@@ -494,6 +496,53 @@ internal sealed class NetworksCreateProcessor : DockerProcessor
     }
 }
 
+internal sealed class NetworksConnectProcessor : DockerProcessor
+{
+    public NetworksConnectProcessor(DockerService service) : base(service, "connect", "Connects a container to a network",
+    [
+        HostParam(),
+        Param("alias", "A name the container answers to on the network (repeat the flag for more)", CommandParameterType.String),
+    ])
+    {
+        TakesValue();
+        RequiredPermissions = [DockerPermissions.Admin];
+    }
+
+    /// <summary>Output v2: a success <c>Connected &lt;container&gt; to &lt;network&gt;</c>.</summary>
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CancellationToken ct)
+    {
+        var words = Positionals(command);
+        if (words.Count < 2) return Fail(output, "name a network and a container: docker networks connect <network> <container>");
+        var body = new JsonObject { ["container"] = words[1] };
+        var aliases = ListArg(command, "alias");
+        if (aliases.Count > 0) body["aliases"] = new JsonArray(aliases.Select(a => (JsonNode)a).ToArray());
+        await Service.ChangeNetworkAsync(HostOf(command), words[0], "connect", body, Caller, ct);
+        output.Success($"Connected {words[1]} to {words[0]}");
+        return 0;
+    }
+}
+
+internal sealed class NetworksDisconnectProcessor : DockerProcessor
+{
+    public NetworksDisconnectProcessor(DockerService service) : base(service, "disconnect", "Disconnects a container from a network", [HostParam(), ForceParam("Force the disconnect")])
+    {
+        TakesValue();
+        RequiredPermissions = [DockerPermissions.Admin];
+    }
+
+    /// <summary>Output v2: a success <c>Disconnected &lt;container&gt; from &lt;network&gt;</c>.</summary>
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CancellationToken ct)
+    {
+        var words = Positionals(command);
+        if (words.Count < 2) return Fail(output, "name a network and a container: docker networks disconnect <network> <container>");
+        var body = new JsonObject { ["container"] = words[1] };
+        if (Flag(command, "force")) body["force"] = true;
+        await Service.ChangeNetworkAsync(HostOf(command), words[0], "disconnect", body, Caller, ct);
+        output.Success($"Disconnected {words[1]} from {words[0]}");
+        return 0;
+    }
+}
+
 internal sealed class NetworksRmProcessor : DockerProcessor
 {
     public NetworksRmProcessor(DockerService service) : base(service, "rm", "Removes one or more networks", [HostParam(), YesParam()])
@@ -546,7 +595,7 @@ internal sealed class NetworksProcessor : DockerProcessor
     public NetworksProcessor(DockerService service) : base(service, "networks", "Lists networks", [HostParam(), JsonParam()])
     {
         Aliases = ["network"];
-        Processors = [new NetworksInspectProcessor(service), new NetworksCreateProcessor(service), new NetworksRmProcessor(service), new NetworksPruneProcessor(service)];
+        Processors = [new NetworksInspectProcessor(service), new NetworksCreateProcessor(service), new NetworksConnectProcessor(service), new NetworksDisconnectProcessor(service), new NetworksRmProcessor(service), new NetworksPruneProcessor(service)];
     }
 
     /// <summary>Output v2: a table Name, Driver, Scope, Subnets (tags), Containers (number), Stack; a row opens <c>docker networks inspect &lt;name&gt;</c>.</summary>

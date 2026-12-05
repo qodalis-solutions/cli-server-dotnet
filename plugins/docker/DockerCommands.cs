@@ -44,6 +44,9 @@ public sealed class DockerCommands : DockerProcessor
             new StacksProcessor(service),
             new VolumesProcessor(service),
             new NetworksProcessor(service),
+            new RegistriesProcessor(service),
+            new LoginProcessor(service),
+            new LogoutProcessor(service),
             new SystemProcessor(service),
         ];
     }

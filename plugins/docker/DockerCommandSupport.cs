@@ -70,6 +70,20 @@ internal static class DockerCommandSupport
         };
     }
 
+    /// <summary>The values of a flag given once or several times (<c>--alias a --alias b</c>).</summary>
+    public static List<string> ListArg(CliProcessCommand command, string name)
+    {
+        if (!command.Args.TryGetValue(name, out var value) || value is null) return [];
+        IEnumerable<object?> items = value switch
+        {
+            JsonElement { ValueKind: JsonValueKind.Array } e => e.EnumerateArray().Select(x => (object?)x),
+            string s => [s],
+            System.Collections.IEnumerable list when value is not JsonElement => list.Cast<object?>(),
+            _ => [value],
+        };
+        return items.Select(x => x switch { JsonElement { ValueKind: JsonValueKind.String } je => je.GetString(), string t => t, _ => null }).Where(x => !string.IsNullOrEmpty(x)).Select(x => x!).ToList();
+    }
+
     /// <summary>The text of an argument that is a string (not a flag), else <c>null</c>.</summary>
     public static string? Text(CliProcessCommand command, string name) => Arg(command, name) as string;
 

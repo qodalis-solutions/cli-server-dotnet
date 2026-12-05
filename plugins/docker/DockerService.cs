@@ -83,7 +83,11 @@ public sealed partial class DockerService : IDisposable
         _now = options.Now ?? (() => DateTimeOffset.UtcNow);
         _newId = options.NewId ?? (() => Guid.NewGuid().ToString());
         Hosts = new DockerHosts(() => options.Settings(), logger, options.EngineFactory);
+        _registryStore = new RegistryStore(options.DataDir);
     }
+
+    /// <summary>The registry logins (<c>&lt;plugin data dir&gt;/registries.json</c>).</summary>
+    private readonly RegistryStore _registryStore;
 
     public DockerPluginOptions Options { get; }
     public IServiceProvider Services { get; }
@@ -187,7 +191,16 @@ public sealed partial class DockerService : IDisposable
     /// <summary>The engine's raw container items without the hidden ones.</summary>
     private List<JsonNode> Visible(List<JsonNode> raw) => raw.Where(c => !IsHiddenRaw(c)).ToList();
 
-    private DockerContainer Map(JsonNode raw) => DockerShapes.MapContainer(raw, IsProtectedRaw(raw));
+    private DockerContainer Map(JsonNode raw)
+    {
+        var container = DockerShapes.MapContainer(raw, IsProtectedRaw(raw));
+        var current = container.Labels.GetValueOrDefault(DockerShapes.ComposeConfigFiles);
+        var files = CleanConfigFilesLabel(container.Stack, current);
+        if (files == current) return container;
+        if (files == null) container.Labels.Remove(DockerShapes.ComposeConfigFiles);
+        else container.Labels[DockerShapes.ComposeConfigFiles] = files;
+        return container;
+    }
 
     /// <summary>
     /// The sign-in rule: the socket is root-equivalent, so unless <c>allowUnprotected</c> is on a call without a signed-in
@@ -557,10 +570,13 @@ public sealed partial class DockerService : IDisposable
             new DfUsage(cache.Count, Sum(cache, c => Raw.Num(c["Size"])), Sum(cache.Where(c => !Raw.IsTrue(c["InUse"])), c => Raw.Num(c["Size"]))));
     }
 
-    private static DockerEvent MapEvent(JsonNode raw)
+    private DockerEvent MapEvent(JsonNode raw)
     {
         var attributes = new Dictionary<string, string>();
         foreach (var (k, v) in Raw.Props(raw["Actor"]?["Attributes"])) attributes[k] = Raw.Str(v);
+        var files = CleanConfigFilesLabel(attributes.GetValueOrDefault(DockerShapes.ComposeProject), attributes.GetValueOrDefault(DockerShapes.ComposeConfigFiles));
+        if (files == null) attributes.Remove(DockerShapes.ComposeConfigFiles);
+        else attributes[DockerShapes.ComposeConfigFiles] = files;
         JsonNode? time = raw["time"];
         if (time == null && Raw.Truthy(raw["timeNano"])) time = JsonValue.Create(Raw.Num(raw["timeNano"]) / 1e9);
         return new DockerEvent
@@ -574,7 +590,7 @@ public sealed partial class DockerService : IDisposable
         };
     }
 
-    private static List<DockerEvent> ParseEvents(string text)
+    private List<DockerEvent> ParseEvents(string text)
     {
         var events = new List<DockerEvent>();
         foreach (var line in text.Split('\n'))
@@ -1227,7 +1243,12 @@ public sealed partial class DockerService : IDisposable
             }
             else if (message != null) update(o => o.Message = message);
         }
-        await using var stream = await h.Client.StreamAsync("POST", "/images/create", new EngineRequestOptions { Query = query, Timeout = TimeSpan.FromSeconds(60) }, cts.Token).ConfigureAwait(false);
+        var login = RegistryFor(name);
+        await using var stream = await h.Client.StreamAsync("POST", "/images/create", new EngineRequestOptions
+        {
+            Query = query, Timeout = TimeSpan.FromSeconds(60),
+            Headers = login == null ? null : new Dictionary<string, string> { ["X-Registry-Auth"] = DockerRegistries.AuthHeader(login) },
+        }, cts.Token).ConfigureAwait(false);
         var splitter = new DockerLineSplitter(DockerStreams.MaxLine);
         var decoder = Encoding.UTF8.GetDecoder();
         var chunk = new byte[16 * 1024];
@@ -1276,7 +1297,7 @@ public sealed partial class DockerService : IDisposable
     // Stacks
     // ---------------------------------------------------------------------------------------------------------
 
-    private static DockerStack StackOf(string name, List<DockerContainer> containers, string? composeFile)
+    private DockerStack StackOf(DockerHostContext h, string name, List<DockerContainer> containers, string? composeFile)
     {
         var running = containers.Count(c => c.State == "running");
         var first = containers.FirstOrDefault(c => c.Labels.GetValueOrDefault(DockerShapes.ComposeWorkingDir, "").Length > 0 || c.Labels.GetValueOrDefault(DockerShapes.ComposeConfigFiles, "").Length > 0);
@@ -1286,28 +1307,26 @@ public sealed partial class DockerService : IDisposable
             containers.Count, running,
             containers.Select(c => c.Service).Where(s => !string.IsNullOrEmpty(s)).Select(s => s!).Distinct().OrderBy(s => s, StringComparer.Ordinal).ToList(),
             first?.Labels.GetValueOrDefault(DockerShapes.ComposeWorkingDir) ?? "",
-            (first?.Labels.GetValueOrDefault(DockerShapes.ComposeConfigFiles) ?? "").Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList(),
+            ShownConfigFiles(ComposeRootsFor(h), name, SplitFiles(first?.Labels.GetValueOrDefault(DockerShapes.ComposeConfigFiles))),
             composeFile);
     }
 
     private static DockerStack DownStack(string name, string file) =>
-        new(name, "down", 0, 0, [], Path.GetDirectoryName(file) ?? "", [file], file);
+        new(name, "down", 0, 0, [], Path.GetDirectoryName(file) ?? "", [file], file, false);
 
     public async Task<StacksResponse> StacksAsync(string? hostName = null, CancellationToken ct = default)
     {
         var h = Host(hostName);
         var all = await AllRawContainersAsync(h, ct: ct).ConfigureAwait(false);
+        var unavailable = await ComposeUnavailableAsync(h).ConfigureAwait(false);
         var containers = Visible(all).Select(Map).ToList();
         var groups = containers.Where(c => !string.IsNullOrEmpty(c.Stack)).GroupBy(c => c.Stack!).ToList();
-        var stacks = groups.Select(g =>
-        {
-            var list = g.ToList();
-            return StackOf(g.Key, list, ComposeFileOf(h, g.Key, StackOf(g.Key, list, null).ConfigFiles)?.Path);
-        }).ToList();
+        var byProject = ByProject(all);
+        var stacks = groups.Select(g => StackWithContainers(h, g.Key, g.ToList(), byProject.GetValueOrDefault(g.Key) ?? [], unavailable).Stack).ToList();
         // a folder of a root with a compose file is a stack even without containers; a project whose containers are all hidden is not
         var projects = ProjectsOf(all);
         foreach (var (name, file) in DockerCompose.Discover(ComposeRootsFor(h)))
-            if (!projects.Contains(name)) stacks.Add(DownStack(name, file.Path));
+            if (!projects.Contains(name) && !ForbiddenFolder(Path.GetDirectoryName(file.Path)!)) stacks.Add(DownStackOf(name, file, unavailable));
         return new StacksResponse(h.Name, SortBy(stacks, s => s.Name));
     }
 
@@ -1326,6 +1345,7 @@ public sealed partial class DockerService : IDisposable
     {
         var h = Host(hostName);
         var all = await AllRawContainersAsync(h, ct: ct).ConfigureAwait(false);
+        var unavailable = await ComposeUnavailableAsync(h).ConfigureAwait(false);
         var containers = Visible(all).Select(Map).Where(c => c.Stack == name).ToList();
         var roots = ComposeRootsFor(h);
         DockerStack stack;
@@ -1333,16 +1353,16 @@ public sealed partial class DockerService : IDisposable
         if (containers.Count > 0)
         {
             containers = SortBy(containers, c => c.Name);
-            var found = ComposeFileOf(h, name, StackOf(name, containers, null).ConfigFiles);
-            stack = StackOf(name, containers, found?.Path);
-            real = found?.Real;
+            var described = StackWithContainers(h, name, containers, ByProject(all).GetValueOrDefault(name) ?? [], unavailable);
+            stack = described.Stack;
+            real = described.Found?.Real;
         }
         else
         {
             // no containers at all: a down stack (a project whose containers are all hidden does not exist)
-            var found = ProjectsOf(all).Contains(name) ? null : DockerCompose.FindRootFile(name, roots);
+            var found = ProjectsOf(all).Contains(name) ? null : RootComposeFile(name, roots);
             if (found == null) throw new DockerEngineException(404, $"no such stack: {name}");
-            stack = DownStack(name, found.Path);
+            stack = DownStackOf(name, found, unavailable);
             real = found.Real;
         }
         var content = real != null ? DockerCompose.Read(real, roots, DockerCompose.FileCap) : null;
@@ -1517,9 +1537,19 @@ public sealed partial class DockerService : IDisposable
         var h = Host(hostName);
         AssertPathName("volume", name);
         var rawTask = h.Client.JsonAsync("GET", $"/volumes/{Uri.EscapeDataString(name)}", null, ct);
-        var usedTask = VolumesInUseAsync(h, ct);
-        await Task.WhenAll(rawTask, usedTask).ConfigureAwait(false);
-        return new VolumeResponse(h.Name, MapVolume(rawTask.Result ?? new JsonObject(), usedTask.Result));
+        var allTask = AllRawContainersAsync(h, ct: ct);
+        await Task.WhenAll(rawTask, allTask).ConfigureAwait(false);
+        var raw = rawTask.Result ?? new JsonObject();
+        var all = allTask.Result;
+        var used = new HashSet<string>();
+        foreach (var c in all)
+            foreach (var m in Arr(c["Mounts"]))
+                if (Raw.Str(m["Type"]) == "volume" && Raw.Truthy(m["Name"])) used.Add(Raw.Str(m["Name"]));
+        // the containers that mount it: visible ones only (a hidden container does not exist)
+        var volumeName = Raw.Str(raw["Name"]);
+        var users = Visible(all).Where(c => Arr(c["Mounts"]).Any(m => Raw.Str(m["Type"]) == "volume" && Raw.Str(m["Name"]) == volumeName)).ToList();
+        return new VolumeResponse(h.Name, MapVolume(raw, used),
+            SortBy(users.Select(c => new VolumeUser(Raw.Str(c["Id"]), DockerShapes.ContainerName(c))), c => c.Name));
     }
 
     private static readonly Regex ObjectName = new(@"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}\z", RegexOptions.CultureInvariant);

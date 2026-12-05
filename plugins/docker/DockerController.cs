@@ -103,6 +103,9 @@ public sealed class DockerController(DockerService docker) : ControllerBase
         StatusCode = status,
     };
 
+    /// <summary>A registry server in a path (<c>https%3A%2F%2Findex.docker.io%2Fv1%2F</c>): the framework keeps <c>%2F</c> encoded in a route value, a server name is the whole decoded text.</summary>
+    private static string Unslash(string value) => value.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase);
+
     private CancellationToken Ct => HttpContext.RequestAborted;
 
     private DockerCaller Caller => DockerCaller.Of(HttpContext.GetCliPrincipal());
@@ -195,6 +198,9 @@ public sealed class DockerController(DockerService docker) : ControllerBase
     [HttpGet("stacks/{name}")]
     public async Task<IActionResult> Stack(string name) => Json(await docker.StackAsync(HostName, name, Ct));
 
+    [HttpGet("stacks/{name}/logs")]
+    public async Task<IActionResult> StackLogs(string name) => Json(await docker.StackLogsAsync(HostName, name, Whole("tail"), Str("since"), Ct));
+
     [HttpGet("volumes")]
     public async Task<IActionResult> Volumes() => Json(await docker.VolumesAsync(HostName, Ct));
 
@@ -280,6 +286,27 @@ public sealed class DockerController(DockerService docker) : ControllerBase
 
     [HttpDelete("admin/volumes/{name}")]
     public async Task<IActionResult> RemoveVolume(string name) => Json(await docker.RemoveVolumeAsync(HostName, name, Flag("force") == true, Caller, Ct));
+
+    [HttpGet("admin/registries")]
+    public IActionResult Registries() => Json(docker.Registries());
+
+    [HttpPost("admin/registries")]
+    public async Task<IActionResult> AddRegistry() => Json(await docker.AddRegistryAsync(HostName, await BodyAsync(), Caller, Ct), 201);
+
+    [HttpPut("admin/registries/{server}")]
+    public async Task<IActionResult> UpdateRegistry(string server) => Json(await docker.UpdateRegistryAsync(HostName, Unslash(server), await BodyAsync(), Caller, Ct));
+
+    [HttpDelete("admin/registries/{server}")]
+    public async Task<IActionResult> RemoveRegistry(string server) => Json(await docker.RemoveRegistryAsync(Unslash(server), Caller));
+
+    [HttpPost("admin/registries/{server}/test")]
+    public async Task<IActionResult> TestRegistry(string server) => Json(await docker.TestRegistryAsync(HostName, Unslash(server), Caller, Ct));
+
+    [HttpPost("admin/networks/{id}/connect")]
+    public async Task<IActionResult> ConnectNetwork(string id) => Json(await docker.ChangeNetworkAsync(HostName, id, "connect", await BodyAsync(), Caller, Ct));
+
+    [HttpPost("admin/networks/{id}/disconnect")]
+    public async Task<IActionResult> DisconnectNetwork(string id) => Json(await docker.ChangeNetworkAsync(HostName, id, "disconnect", await BodyAsync(), Caller, Ct));
 
     [HttpPost("admin/networks/prune")]
     public async Task<IActionResult> PruneNetworks() => Json(await docker.PruneNetworksAsync(HostName, Caller, Ct));

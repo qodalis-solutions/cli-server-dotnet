@@ -280,6 +280,9 @@ public static partial class DockerContainers
     public const long MinMemoryBytes = 6291456;
     public const long MaxSafeInteger = 9007199254740991;
     private const string ComposeLabelPrefix = "com.docker.compose.";
+
+    /// <summary>Dropped when a stack's container is recreated by hand: the next <c>docker compose up</c> then recreates it from its file.</summary>
+    private const string ComposeConfigHash = "com.docker.compose.config-hash";
     private const long DefaultShm = 67108864;
 
     private static readonly Regex SpecName = new(@"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}\z", RegexOptions.CultureInvariant);
@@ -1126,6 +1129,19 @@ public static partial class DockerContainers
     {
         var body = Drop(inspect?["Config"], ConfigKeys);
         foreach (var (k, v) in mapped.Config) body[k] = v?.DeepClone();
+        // the compose labels of the old container stay (they are reserved in the spec, so the spec never carries them): a stack still knows its container; not the config hash
+        var kept = new JsonObject();
+        if (inspect?["Config"]?["Labels"] is JsonObject oldLabels)
+            foreach (var (k, v) in oldLabels)
+                if (k.StartsWith(ComposeLabelPrefix, StringComparison.Ordinal) && k != ComposeConfigHash) kept[k] = v?.DeepClone();
+        if (kept.Count > 0)
+        {
+            var labels = new JsonObject();
+            if (mapped.Config["Labels"] is JsonObject given)
+                foreach (var (k, v) in given) labels[k] = v?.DeepClone();
+            foreach (var (k, v) in kept) labels[k] = v?.DeepClone();
+            body["Labels"] = labels;
+        }
         var hostConfig = Drop(inspect?["HostConfig"], HostConfigKeys);
         foreach (var (k, v) in mapped.HostConfig) hostConfig[k] = v?.DeepClone();
         body["HostConfig"] = hostConfig;

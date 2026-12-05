@@ -74,6 +74,9 @@ public sealed class EngineRequestOptions
 
     /// <summary>304 is an answer (start of a running container), not an error.</summary>
     public bool Allow304 { get; init; }
+
+    /// <summary>More request headers (<c>X-Registry-Auth</c> of a pull).</summary>
+    public IReadOnlyDictionary<string, string>? Headers { get; init; }
 }
 
 public sealed record EngineResponse(int Status, byte[] Body);
@@ -460,6 +463,8 @@ public sealed class DockerEngine : IDockerEngine
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         }
         else if (method == "POST") request.Content = new ByteArrayContent([]);
+        if (options.Headers != null)
+            foreach (var (name, value) in options.Headers) request.Headers.TryAddWithoutValidation(name, value);
         return request;
     }
 
