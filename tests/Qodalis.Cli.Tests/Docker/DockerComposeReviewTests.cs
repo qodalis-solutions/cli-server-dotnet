@@ -303,6 +303,30 @@ public sealed class DockerComposeReviewTests : ComposeTestBase
         Assert.True(res.Text.Length < 5000);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task L3_APasswordThatStraddlesTheCutOfALongLineIsScrubbedBeforeTheCut(bool splitAcrossReads)
+    {
+        const string secret = "SECRETPASSWORD123";
+        var script = splitAcrossReads
+            ? "printf '%1995s' '' | tr ' ' x; printf SECRETPA; sleep 0.5; printf SSWORD123; head -c 3000 /dev/zero | tr '\\0' y; echo; echo done"
+            : "printf '%1995s' '' | tr ' ' x; printf SECRETPASSWORD123; head -c 3000 /dev/zero | tr '\\0' y; echo; echo done";
+        var res = await DockerCompose.RunAsync(new ComposeRunOptions
+        {
+            Argv = ["sh", "-c", script],
+            Cwd = Path.GetTempPath(),
+            Env = new Dictionary<string, string> { ["PATH"] = Environment.GetEnvironmentVariable("PATH")! },
+            Timeout = TimeSpan.FromSeconds(20),
+            Secrets = [secret],
+        });
+        Assert.Equal(0, res.ExitCode);
+        var all = string.Join("\n", res.Lines) + res.Text;
+        for (var n = 3; n <= secret.Length; n++)
+            Assert.DoesNotContain(secret[..n], all);
+        Assert.Contains("***", res.Lines[0]);
+    }
+
     // ---- L4 ----
 
     [Fact]

@@ -10,6 +10,9 @@ namespace Qodalis.Cli.Plugin.Docker;
 /// <summary>A login as it is kept.</summary>
 public sealed record RegistryEntry(string Server, string Username, string Password, string AddedBy, string AddedAt, string UpdatedAt)
 {
+    /// <summary>Never shows the password (the generated one would).</summary>
+    public override string ToString() => $"RegistryEntry {{ Server = {Server}, Username = {Username}, Password = ***, AddedBy = {AddedBy}, AddedAt = {AddedAt}, UpdatedAt = {UpdatedAt} }}";
+
     /// <summary>What the routes answer: the entry without its password.</summary>
     public DockerRegistry ToRegistry() => new(Server, Username, AddedBy, AddedAt, UpdatedAt);
 }
@@ -260,14 +263,14 @@ public sealed class RegistryStore
         var temp = $"{file}.{Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant()}.tmp";
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        using (var stream = new FileStream(temp, options))
-        {
-            stream.Write(new UTF8Encoding(false).GetBytes(DockerRegistries.StoreJson(sorted)));
-            // to disk before the rename, so a crash never leaves a renamed file without its content
-            stream.Flush(true);
-        }
         try
         {
+            using (var stream = new FileStream(temp, options))
+            {
+                stream.Write(new UTF8Encoding(false).GetBytes(DockerRegistries.StoreJson(sorted)));
+                // to disk before the rename, so a crash never leaves a renamed file without its content
+                stream.Flush(true);
+            }
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             File.Move(temp, file, true);
         }

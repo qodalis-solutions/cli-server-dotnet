@@ -440,11 +440,20 @@ public static partial class DockerCompose
         var redact = options.Redact.Where(x => !string.IsNullOrEmpty(x)).Distinct().OrderByDescending(x => x.Length).ToList();
         var secrets = options.Secrets.Where(x => !string.IsNullOrEmpty(x)).Distinct().OrderByDescending(x => x.Length).ToList();
 
-        void Push(string line)
+        // the longest text that is replaced: a cut is made only where no part of one can still be arriving
+        var longest = redact.Concat(secrets).Select(x => x.Length).DefaultIfEmpty(0).Max();
+
+        string Scrub(string line)
         {
             var clean = StripAnsi(line).Replace("\r", "");
             foreach (var secret in redact) clean = clean.Replace(secret, "<tls file>");
             foreach (var secret in secrets) clean = clean.Replace(secret, "***");
+            return clean;
+        }
+
+        void Push(string line)
+        {
+            var clean = Scrub(line);
             if (string.IsNullOrWhiteSpace(clean)) return;
             var cut = clean.Length > MaxLine ? $"{clean[..MaxLine]}…" : clean;
             lines.Add(cut);
@@ -463,7 +472,10 @@ public static partial class DockerCompose
                 Push(part);
                 dropping[kind] = false;
             }
-            if (partial[kind].Length > MaxLine)
+            // scrub before cutting, so a password that straddles the cut is not left half there; wait until a secret
+            // that is still arriving would start beyond the cut
+            if (partial[kind].Length > MaxLine) partial[kind] = Scrub(partial[kind]);
+            if (partial[kind].Length > MaxLine + longest)
             {
                 partial[kind] = $"{partial[kind][..MaxLine]}…";
                 dropping[kind] = true;

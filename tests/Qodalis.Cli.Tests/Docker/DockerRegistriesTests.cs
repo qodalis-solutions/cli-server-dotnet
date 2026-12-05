@@ -271,6 +271,35 @@ public sealed class DockerRegistriesTests
         }
     }
 
+    [Fact]
+    public void AFailedWriteLeavesNoTemporaryFile()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "qcli-reg-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var store = new RegistryStore(dir);
+            // a folder in the place of registries.json: the write itself succeeds, the rename fails
+            Directory.CreateDirectory(Path.Combine(dir, "registries.json", "keep"));
+            var entry = new RegistryEntry("r.example.com", "u", "pw", "me", "t", "t");
+            Assert.ThrowsAny<Exception>(() => store.Mutate<int>(_ => ([entry], 0)));
+            Assert.Empty(Directory.GetFiles(dir));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void ToStringOfAnEntryNeverShowsThePassword()
+    {
+        var entry = new RegistryEntry("r.example.com", "u", "s3cr3t-pw", "me", "t", "t");
+        Assert.DoesNotContain("s3cr3t-pw", entry.ToString());
+        Assert.DoesNotContain("s3cr3t-pw", $"{entry}");
+        Assert.Contains("r.example.com", entry.ToString());
+    }
+
     // ---- the engine check ----
 
     [Fact]
