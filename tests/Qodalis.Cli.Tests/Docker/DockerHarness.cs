@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Extensions;
@@ -38,6 +39,9 @@ public sealed class DockerHarnessOptions
     public TimeSpan? ComposeTimeout { get; init; }
 
     public TimeSpan? ComposeDownTimeout { get; init; }
+
+    /// <summary>Do not give the plugin a data folder (the private compose files then use a fresh folder under the system temporary folder; the logins are kept in memory).</summary>
+    public bool NoDataDir { get; init; }
 }
 
 /// <summary>One call the fake compose CLI received: its working folder, arguments and the variables of its environment it logs.</summary>
@@ -46,6 +50,9 @@ public sealed class ComposeCall
     public string Cwd { get; set; } = "";
     public List<string> Args { get; } = [];
     public Dictionary<string, string> Env { get; } = [];
+
+    /// <summary>The other <c>&lt;key&gt;=&lt;value&gt;</c> lines of the call (<c>up-file-mode</c>, <c>docker-config-content</c>, ...).</summary>
+    public Dictionary<string, string> Records { get; } = [];
 
     public bool Has(string word) => Args.Contains(word);
 
@@ -71,8 +78,9 @@ public sealed class DockerHarness : IAsyncDisposable
 
     private readonly string _composeLog;
 
-    private DockerHarness(UsersTestHost users, FakeEngine engine, string? dir, string composeRoot, DockerSettings settings, string composeLog, string dataDir)
+    private DockerHarness(UsersTestHost users, FakeEngine engine, string? dir, string composeRoot, DockerSettings settings, string composeLog, string dataDir, CapturingLoggerProvider logs)
     {
+        _logs = logs;
         DataDir = dataDir;
         _composeLog = composeLog;
         Users = users;
@@ -117,6 +125,11 @@ public sealed class DockerHarness : IAsyncDisposable
                     var eq = line.IndexOf('=');
                     call.Env[line[4..eq]] = line[(eq + 1)..];
                 }
+                else if (line.Contains('='))
+                {
+                    var eq = line.IndexOf('=');
+                    call.Records[line[..eq]] = line[(eq + 1)..];
+                }
             }
             calls.Add(call);
         }
@@ -125,6 +138,11 @@ public sealed class DockerHarness : IAsyncDisposable
 
     /// <summary>The settings the plugin reads on every call: replace them to change the plugin's behaviour.</summary>
     public DockerSettings Settings { get; set; }
+
+    /// <summary>What the plugin logged (its warnings), oldest first.</summary>
+    public IReadOnlyCollection<string> Logs => _logs.Messages;
+
+    private readonly CapturingLoggerProvider _logs;
 
     /// <summary>The events published on the server's bus.</summary>
     public IReadOnlyCollection<CliEvent> Events => _events;
@@ -176,12 +194,14 @@ public sealed class DockerHarness : IAsyncDisposable
         var counter = 0;
         var suffixes = 0;
         DockerHarness? harness = null;
+        var logs = new CapturingLoggerProvider();
         var users = await UsersTestHost.StartAsync(
             o =>
             {
                 o.ProtectServer = options.Protect;
                 options.Users?.Invoke(o);
             },
+            configureServices: services => services.AddLogging(b => b.AddProvider(logs)),
             realEventSockets: options.RealEventSockets,
             configureCli: cli =>
             {
@@ -189,8 +209,8 @@ public sealed class DockerHarness : IAsyncDisposable
                 cli.AddDocker(o =>
                 {
                     o.Settings = () => harness!.Settings;
-                    o.DataDir = pluginDataDir;
-                    o.ServerDataDir = dataDir;
+                    o.DataDir = options.NoDataDir ? null : pluginDataDir;
+                    o.ServerDataDir = options.NoDataDir ? null : dataDir;
                     o.Now = () => FakeEngine.FixtureNow;
                     o.NewId = () => $"op-{Interlocked.Increment(ref counter)}";
                     o.ProgressTickMs = 0;
@@ -202,7 +222,7 @@ public sealed class DockerHarness : IAsyncDisposable
                     o.Environment = name => harness!.Env.TryGetValue(name, out var value) ? value : Environment.GetEnvironmentVariable(name);
                 });
             });
-        harness = new DockerHarness(users, engine, dir, composeRoot, settings, composeLog, dataDir);
+        harness = new DockerHarness(users, engine, dir, composeRoot, settings, composeLog, dataDir, logs);
         harness.Env["FAKE_COMPOSE_LOG"] = composeLog;
         harness.Env["FAKE_COMPOSE_DOWN_MARKER"] = composeMarker;
         users.Host.Services.GetRequiredService<ICliEventBus>().Subscribe("*", (e, _) =>

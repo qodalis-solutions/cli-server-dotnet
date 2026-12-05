@@ -43,7 +43,7 @@ public sealed class DockerCommandsDescriptorTests
         var root = await DockerRoot(h);
         Assert.Equal(
             "docker(hosts,ps,inspect,logs,stats,start,stop,restart,kill,pause,unpause,rm,exec,run,create,update,images(prune),pull,rmi," +
-            "stacks(show,up,start,stop,restart,pull,down,rm),volumes(inspect,create,rm,prune),networks(inspect,create,rm,prune)," +
+            "stacks(show,up,start,stop,restart,pull,down,rm),volumes(inspect,create,rm,prune),networks(inspect,create,connect,disconnect,rm,prune),registries,login,logout," +
             "system(info,df,events))",
             Tree(root));
     }

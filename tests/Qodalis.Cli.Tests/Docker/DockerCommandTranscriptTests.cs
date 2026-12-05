@@ -7,6 +7,7 @@ using Qodalis.Cli.Abstractions.Helpers;
 using Qodalis.Cli.Plugin.Docker;
 using Qodalis.Cli.Services;
 using Microsoft.Extensions.DependencyInjection;
+using static Qodalis.Cli.Tests.Docker.DockerRegistryFixtures;
 
 namespace Qodalis.Cli.Tests.Docker;
 
@@ -247,6 +248,41 @@ public sealed class DockerCommandTranscriptTests
         new("docker update --memory 64m tmp", null, null, false, false, Made("""{"name":"tmp","image":"alpine:3.20","command":["sleep","60"],"autoRemove":true}""")),
         new("docker stacks up priv-demo", null, null, false, false, WithStack("priv-demo", ComposeWith("""{"name":"priv-demo","services":{"web":{"privileged":true}}}"""))),
         new("docker stacks up ok-demo", null, null, false, false, WithStack("ok-demo", ComposeWith("""{"name":"ok-demo","services":{"web":{}}}"""))),
+
+        new("docker registries", null, null, false, false),
+        new("docker registries", null, null, false, false, Setup: WithLogins("registry.example.com", "ghcr.io")),
+        new("docker registries --json", null, null, false, false, Setup: WithLogins("registry.example.com", "ghcr.io")),
+        new("docker login registry.example.com", null, null, false, false),
+        new("docker login registry.example.com --username ci", null, null, false, false),
+        new("docker login", null, null, false, false),
+        new("docker login registry.example.com --password secret-on-the-line", null, null, false, false),
+        new("docker login bad!host", null, null, false, false),
+        new("docker login registry.example.com", s => s with { ReadOnly = true }, "{\"readOnly\":true}", false, false),
+        new("docker logout registry.example.com --yes", null, null, false, false, Setup: WithLogins("registry.example.com")),
+        new("docker logout registry.example.com", null, null, false, false, Setup: WithLogins("registry.example.com")),
+        new("docker logout https://registry.example.com/v2/ -y", null, null, false, false, Setup: WithLogins("registry.example.com")),
+        new("docker logout nope.example.com --yes", null, null, false, false),
+        new("docker logout", null, null, false, false),
+        new("docker logout registry.example.com --yes", s => s with { ReadOnly = true }, "{\"readOnly\":true}", false, false, Setup: WithLogins("registry.example.com")),
+        new("docker networks connect backnet toolbox", null, null, false, false),
+        new("docker networks connect backnet toolbox --alias tb", null, null, false, false),
+        new("docker networks connect bridge toolbox", null, null, false, false),
+        new("docker networks connect host toolbox", null, null, false, false),
+        new("docker networks connect backnet", null, null, false, false),
+        new("docker networks connect backnet internal-agent", Hide, "{\"hide\":[\"internal-*\"]}", false, false),
+        new("docker networks connect backnet postgres-prod", Protect, "{\"protect\":[\"postgres*\"]}", false, false),
+        new("docker networks connect nope toolbox", null, null, false, false),
+        new("docker networks connect lan toolbox", s => s with { AllowPrivileged = false }, "{\"allowPrivileged\":false}", false, false),
+        new("docker networks connect lan toolbox", s => s with { AllowPrivileged = true }, "{\"allowPrivileged\":true}", false, false),
+        new("docker networks connect backnet toolbox", s => s with { ReadOnly = true }, "{\"readOnly\":true}", false, false),
+        new("docker networks disconnect shop_default web", null, null, false, false),
+        new("docker networks disconnect shop_default web --force", null, null, false, false),
+        new("docker networks disconnect shop_default", null, null, false, false),
+        new("docker networks disconnect none web", null, null, false, false),
+        new("docker networks disconnect shop_default web", s => s with { ReadOnly = true }, "{\"readOnly\":true}", false, false),
+        new("docker stacks", s => s with { Protect = ["db"] }, "{\"protect\":[\"db\"]}", false, false),
+        new("docker volumes inspect prod_pgdata", Protect, "{\"protect\":[\"postgres*\"]}", false, false),
+        new("docker volumes inspect shop_pgdata", s => s with { Hide = ["db"] }, "{\"hide\":[\"db\"]}", false, false),
     ];
 
     private static readonly string[] BooleanFlags = ["--json", "--all", "--yes", "--force", "--volumes", "--internal", "--timestamps", "--follow", "--rm", "--privileged", "--init", "--no-healthcheck", "-d", "-P", "-t", "-i", "-it", "--read-only"];

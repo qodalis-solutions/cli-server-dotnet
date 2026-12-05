@@ -155,7 +155,7 @@ public sealed class DockerContainersAccessTests
         Assert.Equal(
             [
                 ("docker.container.update", "docker:local/container/postgres-prod", (string?)"container postgres-prod is protected"),
-                ("docker.container.update", "docker:local/container/web", "container web belongs to stack shop; change the stack's compose file"),
+                ("docker.container.update", "docker:local/container/web", "container web belongs to stack shop; edit the stack"),
                 ("docker.container.create", "docker:local/container/a", "privileged needs the allowPrivileged setting"),
                 ("docker.container.create", "docker:local/container/postgres-x", "container postgres-x would be hidden or protected"),
             ],

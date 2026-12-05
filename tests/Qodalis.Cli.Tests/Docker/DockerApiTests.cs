@@ -229,9 +229,9 @@ public sealed class DockerApiTests
         var stacks = (await api.Get("/stacks"))["stacks"]!;
         var root = h.ComposeRoot;
         J.Eq($$"""
-            [{"name":"analytics","state":"down","containers":0,"running":0,"services":[],"workingDir":"{{root}}/analytics","configFiles":["{{root}}/analytics/compose.yaml"],"composeFile":"{{root}}/analytics/compose.yaml"},
-             {"name":"jobs","state":"partial","containers":2,"running":1,"services":["scheduler","worker"],"workingDir":"/srv/jobs","configFiles":["{{root}}/jobs/compose.yaml","{{root}}/jobs/compose.override.yaml"],"composeFile":null},
-             {"name":"shop","state":"partial","containers":3,"running":2,"services":["cache","db","web"],"workingDir":"/srv/shop","configFiles":["{{root}}/shop/docker-compose.yml"],"composeFile":"{{root}}/shop/docker-compose.yml"}]
+            [{"name":"analytics","state":"down","containers":0,"running":0,"services":[],"workingDir":"{{root}}/analytics","configFiles":["{{root}}/analytics/compose.yaml"],"composeFile":"{{root}}/analytics/compose.yaml","editable":true},
+             {"name":"jobs","state":"partial","containers":2,"running":1,"services":["scheduler","worker"],"workingDir":"/srv/jobs","configFiles":["{{root}}/jobs/compose.yaml","{{root}}/jobs/compose.override.yaml"],"composeFile":null,"editable":false,"reason":"the compose file of stack jobs is outside the compose folders (composeRoots): {{root}}/jobs/compose.yaml"},
+             {"name":"shop","state":"partial","containers":3,"running":2,"services":["cache","db","web"],"workingDir":"/srv/shop","configFiles":["{{root}}/shop/docker-compose.yml"],"composeFile":"{{root}}/shop/docker-compose.yml","editable":true}]
             """, stacks);
         var shop = (await api.Get("/stacks/shop")).Body!;
         Assert.Equal("shop", shop["stack"]!["name"]!.ToString());

@@ -48,7 +48,7 @@ public sealed class DockerContainersApiTests
         var protectedOne = await c.Get("/admin/containers/postgres-prod/spec");
         CJ.AssertHas(protectedOne.Body, """{"editable":false,"reason":"container postgres-prod is protected","stack":null}""");
         var stacked = await c.Get("/admin/containers/web/spec");
-        CJ.AssertHas(stacked.Body, """{"editable":false,"reason":"container web belongs to stack shop; change the stack's compose file","stack":"shop"}""");
+        CJ.AssertHas(stacked.Body, """{"editable":false,"reason":"container web belongs to stack shop; edit the stack","stack":"shop"}""");
         Assert.Equal(404, (await c.Get("/admin/containers/internal-agent/spec")).Status);
         Assert.Equal(404, (await c.Get("/admin/containers/nope/spec")).Status);
         // the compose labels are not part of the spec: they cannot be set

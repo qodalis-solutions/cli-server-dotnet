@@ -433,7 +433,7 @@ public sealed class DockerCommandTests
         Walk(root, "");
         foreach (var name in new[] { "hosts", "ps", "inspect", "logs", "stats", "images", "stacks", "volumes", "networks", "system" }) Assert.Null(perms[name]);
         foreach (var name in new[] { "start", "stop", "restart", "kill", "pause", "unpause", "pull", "stacks start", "stacks stop", "stacks restart", "stacks pull" }) Assert.Equal("docker:manage", perms[name]);
-        foreach (var name in new[] { "rm", "rmi", "images prune", "stacks down", "volumes create", "volumes rm", "volumes prune", "networks create", "networks rm", "networks prune" }) Assert.Equal("docker:admin", perms[name]);
+        foreach (var name in new[] { "rm", "rmi", "images prune", "stacks down", "volumes create", "volumes rm", "volumes prune", "networks create", "networks rm", "networks prune", "networks connect", "networks disconnect", "registries", "login", "logout" }) Assert.Equal("docker:admin", perms[name]);
         Assert.Equal("docker:exec", perms["exec"]);
     }
 
