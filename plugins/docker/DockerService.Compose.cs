@@ -49,9 +49,9 @@ public sealed partial class DockerService
         if (!string.IsNullOrEmpty(label) && h.Client.IsUnixSocket)
         {
             var real = DockerCompose.CheckStack(label, roots);
-            if (real != null) return new FoundComposeFile(label, real);
+            if (real != null && !ForbiddenFolder(Path.GetDirectoryName(label)!)) return new FoundComposeFile(label, real);
         }
-        return DockerCompose.FindRootFile(name, roots);
+        return RootComposeFile(name, roots);
     }
 
     /// <summary>The roots that apply to a host: the folders belong to the hosts of <c>composeHosts</c>; no root file or <c>down</c> stack is used for another host.</summary>
@@ -187,7 +187,7 @@ public sealed partial class DockerService
     /// The CLI's words and the host's connection as docker's global flags: always, the default socket included, so a docker
     /// context or <c>DOCKER_HOST</c> of the server can never pick another engine (<c>docker-compose</c> gets <c>DOCKER_HOST</c>).
     /// </summary>
-    private (List<string> Argv, Dictionary<string, string> Env) ComposeInvocation(DockerHostContext h, IEnumerable<string> args)
+    private (List<string> Argv, Dictionary<string, string> Env) ComposeInvocation(DockerHostContext h, IEnumerable<string> args, IReadOnlyDictionary<string, string>? extraEnv = null)
     {
         var words = ComposeWords();
         var c = h.Client.Connection;
@@ -196,7 +196,9 @@ public sealed partial class DockerService
         {
             // docker-compose has no global connection flags: DOCKER_HOST cannot carry separate TLS files
             if (c.Tls) throw new DockerEngineException(400, "compose on a TLS host needs \"docker compose\"");
-            return ([.. words, .. args], ComposeEnvironment(new Dictionary<string, string> { ["DOCKER_HOST"] = target }));
+            var legacy = new Dictionary<string, string> { ["DOCKER_HOST"] = target };
+            if (extraEnv != null) foreach (var (k, v) in extraEnv) legacy[k] = v;
+            return ([.. words, .. args], ComposeEnvironment(legacy));
         }
         var flags = new List<string> { "--host", target };
         if (c.Tls)
@@ -207,7 +209,7 @@ public sealed partial class DockerService
             if (!string.IsNullOrEmpty(c.TlsKey)) flags.AddRange(["--tlskey", c.TlsKey]);
         }
         // the global flags come right after the program (`docker --host x compose ...`)
-        return ([words[0], .. flags, .. words.Skip(1), .. args], ComposeEnvironment());
+        return ([words[0], .. flags, .. words.Skip(1), .. args], ComposeEnvironment(extraEnv));
     }
 
     /// <summary>The TLS file paths of a host: the compose CLI can quote them in its messages, which are shown and logged without them.</summary>
@@ -307,7 +309,7 @@ public sealed partial class DockerService
         var status = await ComposeStatusAsync(h.Name).ConfigureAwait(false);
         if (DockerComposeRules.ComposeTooOld(status.Version))
             throw new DockerEngineException(409, $"compose {System.Text.RegularExpressions.Regex.Replace(status.Version!, "^v", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase)} is too old (2.24 or newer)");
-        var ownFolder = StackOwnFolder(name, folder);
+        var ownFolder = ForbiddenFolder(folder) ? null : StackOwnFolder(name, folder);
         var raw = (await ComposeConfigAsync(h, name, file, folder, flags: ["--no-env-resolution"]).ConfigureAwait(false)).Config;
         CheckRawPaths(raw, ownFolder, folder);
         var privateDir = MakePrivateDir();
@@ -778,6 +780,7 @@ public sealed partial class DockerService
             // `file` is only for a stack that has no file by the rule, and it must pass the same checks
             var given = fileNode!.GetValue<string>();
             real = DockerCompose.CheckStack(given, ComposeRoots());
+            if (real != null && ForbiddenFolder(Path.GetDirectoryName(given)!)) real = null;
             if (real == null) throw new DockerEngineException(400, "file must be a compose file under composeRoots");
             file = given;
         }
@@ -807,17 +810,21 @@ public sealed partial class DockerService
         var runFile = real;
         var shownFile = file;
         (List<string> Argv, Dictionary<string, string> Env) invocation;
+        var secrets = new List<string>();
         try
         {
             var privateFile = Path.Combine(privateDir, "compose.json");
             WritePrivateFile(privateFile, checkedConfig);
+            // the registry logins go to compose as a docker config folder inside the private folder (removed with it): the pulls and builds of `up` use them
+            var dockerConfig = WriteDockerConfig(privateDir);
+            secrets = dockerConfig?.Secrets ?? [];
             var args = new List<string>
             {
                 $"--project-name={name}", $"--file={privateFile}", $"--project-directory={Path.GetDirectoryName(runFile)}", "--env-file=/dev/null",
                 "up", "-d", "--remove-orphans",
             };
             if (pull) args.AddRange(["--pull", "always"]);
-            invocation = ComposeInvocation(h, args);
+            invocation = ComposeInvocation(h, args, dockerConfig == null ? null : new Dictionary<string, string> { ["DOCKER_CONFIG"] = dockerConfig.Folder });
         }
         catch
         {
@@ -837,6 +844,7 @@ public sealed partial class DockerService
                         Timeout = limit,
                         Registry = _composeProcesses,
                         Redact = TlsPaths(h),
+                        Secrets = secrets,
                         OnLines = lines => update(o =>
                         {
                             o.Log = lines;
@@ -881,6 +889,9 @@ public sealed partial class DockerService
         AssertComposeHost(h.Name);
         await AssertComposeAsync(h.Name).ConfigureAwait(false);
         var roots = ComposeRoots();
+        // refused like `up`: a protected container, or hidden ones, of the stack (a write would change what the next `up` does to them)
+        var unfiltered = await StackContainersUnfilteredAsync(h, name, ct).ConfigureAwait(false);
+        await RefusingAsync(caller, h.Name, evt, target, details, P(("stack", name)), () => AssertStackChangeable(name, unfiltered, h.Name)).ConfigureAwait(false);
         var visible = (await RawContainersAsync(h, ct: ct).ConfigureAwait(false)).Select(Map).Where(c => c.Stack == name).ToList();
         var existing = ComposeFileOf(h, name, LabelFilesOf(visible.Select(c => (IReadOnlyDictionary<string, string>)c.Labels)));
         // a new stack goes under the first root that exists
@@ -928,7 +939,7 @@ public sealed partial class DockerService
                     }
                 }
                 // the folder and the target are never links, and the folder's real path is under a root
-                if (!DockerCompose.IsPlainFolderUnderRoot(folder, roots)) throw new DockerEngineException(400, "the folder of the compose file is not a plain folder under composeRoots");
+                if (!DockerCompose.IsPlainFolderUnderRoot(folder, roots) || ForbiddenFolder(folder)) throw new DockerEngineException(400, "the folder of the compose file is not a plain folder under composeRoots");
                 var mode = Convert.ToInt32("644", 8);
                 var info = new FileInfo(targetPath);
                 if (info.LinkTarget != null) throw new DockerEngineException(400, "the compose file is a symbolic link");
@@ -993,8 +1004,10 @@ public sealed partial class DockerService
         using var reservation = ReserveStack(h, name);
         AssertComposeHost(h.Name);
         await AssertComposeAsync(h.Name).ConfigureAwait(false);
-        if ((await StackContainersUnfilteredAsync(h, name, ct).ConfigureAwait(false)).Count > 0) throw new DockerEngineException(409, $"stack {name} still has containers");
-        var file = DockerCompose.FindRootFile(name, ComposeRoots()) ?? throw new DockerEngineException(404, $"stack {name} has no compose file under composeRoots");
+        var raw = await StackContainersUnfilteredAsync(h, name, ct).ConfigureAwait(false);
+        await RefusingAsync(caller, h.Name, evt, target, details, P(("stack", name)), () => AssertStackChangeable(name, raw, h.Name)).ConfigureAwait(false);
+        if (raw.Count > 0) throw new DockerEngineException(409, $"stack {name} still has containers");
+        var file = RootComposeFile(name, ComposeRoots()) ?? throw new DockerEngineException(404, $"stack {name} has no compose file under composeRoots");
         await AuditedAsync(caller, h.Name, evt, target, details, P(("stack", name), ("file", file.Path)), () =>
         {
             File.Delete(file.Path);

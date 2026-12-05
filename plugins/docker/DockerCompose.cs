@@ -31,6 +31,9 @@ public sealed class ComposeRunOptions
 
     /// <summary>Texts (the TLS file paths of the host) replaced by <c>&lt;tls file&gt;</c> in every line of the output.</summary>
     public IReadOnlyList<string> Redact { get; init; } = [];
+
+    /// <summary>Secrets (registry passwords, in clear and encoded) replaced by <c>***</c> in every line of the output.</summary>
+    public IReadOnlyList<string> Secrets { get; init; } = [];
 }
 
 /// <summary>What <see cref="DockerCompose.RunAsync"/> returns; it never throws.</summary>
@@ -435,11 +438,13 @@ public static partial class DockerCompose
         var stdout = new StringBuilder();
         var stdoutLock = new object();
         var redact = options.Redact.Where(x => !string.IsNullOrEmpty(x)).Distinct().OrderByDescending(x => x.Length).ToList();
+        var secrets = options.Secrets.Where(x => !string.IsNullOrEmpty(x)).Distinct().OrderByDescending(x => x.Length).ToList();
 
         void Push(string line)
         {
             var clean = StripAnsi(line).Replace("\r", "");
             foreach (var secret in redact) clean = clean.Replace(secret, "<tls file>");
+            foreach (var secret in secrets) clean = clean.Replace(secret, "***");
             if (string.IsNullOrWhiteSpace(clean)) return;
             var cut = clean.Length > MaxLine ? $"{clean[..MaxLine]}…" : clean;
             lines.Add(cut);

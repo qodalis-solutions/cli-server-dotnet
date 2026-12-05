@@ -94,14 +94,13 @@ public sealed partial class DockerService
         var container = Map(await ResolveAsync(h, reference, ct).ConfigureAwait(false));
         var inspect = await InspectAsync(h, container.Id, ct).ConfigureAwait(false);
         var spec = DockerContainers.MaskSpec(await SpecOfAsync(h, inspect, ct).ConfigureAwait(false));
-        var reason = NotEditableReason(container);
-        return new ContainerSpecResponse(h.Name, spec.ToJson(), container.Stack, reason == null, reason);
+        (DockerStack Stack, FoundComposeFile? Found)? belongs = container.Stack != null ? await StackOfContainerAsync(h, container.Stack, ct).ConfigureAwait(false) : null;
+        string? reason = null, warning = null;
+        if (container.Protected) reason = $"container {container.Name} is protected";
+        else if (belongs?.Found != null) reason = $"container {container.Name} belongs to stack {container.Stack}; edit the stack";
+        else if (belongs != null) warning = UnmanagedWarning(container.Name, container.Stack!);
+        return new ContainerSpecResponse(h.Name, spec.ToJson(), container.Stack, belongs?.Stack.Editable, reason == null, reason, warning);
     }
-
-    private static string? NotEditableReason(DockerContainer container) =>
-        container.Protected ? $"container {container.Name} is protected"
-        : container.Stack != null ? $"container {container.Name} belongs to stack {container.Stack}; change the stack's compose file"
-        : null;
 
     /// <summary>Pulls as asked (<c>missing</c>: only when the host does not have it; <c>never</c> fails without it).</summary>
     private async Task EnsureImageAsync(DockerHostContext h, string image, string pull, Action<Action<DockerOperation>> update)
@@ -418,10 +417,12 @@ public sealed partial class DockerService
         var pull = PullPolicy(input["pull"]);
         var h = Host(hostName);
         var container = Map(await ResolveAsync(h, reference, ct).ConfigureAwait(false));
+        // a container of a stack whose compose file the plugin manages is changed through the stack; any other is edited like a standalone one
+        var managed = container.Stack != null && !container.Protected && (await StackOfContainerAsync(h, container.Stack, ct).ConfigureAwait(false)).Found != null;
         await RefusingAsync(caller, h.Name, evt, new Target("container", container.Name), $"update container {container.Name}", P(("image", submitted.Image), ("recreated", false)), () =>
         {
             AssertNotProtected(container);
-            if (container.Stack != null) throw new DockerEngineException(409, NotEditableReason(container)!);
+            if (managed) throw new DockerEngineException(409, $"container {container.Name} belongs to stack {container.Stack}; edit the stack");
             AssertNotLocked(h.Name, container);
         }).ConfigureAwait(false);
         var inspect = await InspectAsync(h, container.Id, ct).ConfigureAwait(false);

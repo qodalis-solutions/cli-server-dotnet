@@ -116,7 +116,24 @@ public sealed class DockerImage
 /// <param name="State"><c>running</c>, <c>partial</c>, <c>stopped</c>, or <c>down</c> (a compose file without containers).</param>
 /// <param name="ComposeFile">The compose file found by the rule (a label under the composeRoots, else a file of a root's sub-folder), or null.</param>
 public sealed record DockerStack(string Name, string State, int Containers, int Running, List<string> Services, string WorkingDir, List<string> ConfigFiles,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? ComposeFile = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? ComposeFile = null,
+    bool Editable = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null);
+
+/// <summary>A line of the merged logs of a stack (<c>GET /stacks/:name/logs</c>).</summary>
+public sealed record DockerStackLogLine(string Container, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Service, string Stream,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Time, string Text);
+
+public sealed record StackLogsResponse(string Host, List<DockerStackLogLine> Lines);
+
+/// <summary>A visible container that uses a volume.</summary>
+public sealed record VolumeUser(string Id, string Name);
+
+/// <summary>A registry login without its password (section 14.1).</summary>
+public sealed record DockerRegistry(string Server, string Username, string AddedBy, string AddedAt, string UpdatedAt);
+public sealed record RegistriesResponse(List<DockerRegistry> Registries);
+public sealed record RegistryResponse(DockerRegistry Registry);
+public sealed record RegistryTestResponse(bool Ok, string Message);
 
 public sealed class DockerVolume
 {
@@ -219,13 +236,15 @@ public sealed record ComposeInfo(bool Available, [property: JsonIgnore(Condition
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error, List<string>? BindMounts = null, bool AllowPrivileged = false);
 
 /// <summary><c>GET /admin/containers/:id/spec</c>: the container's configuration as a spec (secret-like env values masked).</summary>
-public sealed record ContainerSpecResponse(string Host, JsonObject Spec, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Stack, bool Editable,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason);
+public sealed record ContainerSpecResponse(string Host, JsonObject Spec, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Stack,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? StackEditable, bool Editable,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Warning = null);
 public sealed record StackWriteResponse(DockerStack Stack, ComposeFile ComposeFile);
 public sealed record StackDetailResponse(string Host, DockerStack Stack, List<DockerContainer> Containers,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] ComposeFile? ComposeFile);
 public sealed record VolumesResponse(string Host, List<DockerVolume> Volumes);
-public sealed record VolumeResponse(string Host, DockerVolume Volume);
+public sealed record VolumeResponse(string Host, DockerVolume Volume, List<VolumeUser> Containers);
 public sealed record NetworksResponse(string Host, List<DockerNetwork> Networks);
 public sealed record NetworkAttachment(string Id, string Name, string Ip);
 public sealed record NetworkDetailResponse(string Host, DockerNetwork Network, List<NetworkAttachment> Containers);
