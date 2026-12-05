@@ -96,7 +96,7 @@ public sealed class DockerComposeTests : ComposeTestBase
         Assert.Equal(200, list.Status);
         var stacks = DownStacks(list.Body);
         Assert.Equal(["alpha", "beta", "both"], DownNames(list.Body));
-        J.Eq($$"""{"name":"alpha","state":"down","containers":0,"running":0,"services":[],"workingDir":"{{Path.Combine(root, "alpha")}}","configFiles":["{{Path.Combine(root, "alpha", "compose.yml")}}"],"composeFile":"{{Path.Combine(root, "alpha", "compose.yml")}}"}""", stacks[0]);
+        J.Eq($$"""{"name":"alpha","state":"down","containers":0,"running":0,"services":[],"workingDir":"{{Path.Combine(root, "alpha")}}","configFiles":["{{Path.Combine(root, "alpha", "compose.yml")}}"],"composeFile":"{{Path.Combine(root, "alpha", "compose.yml")}}","editable":true}""", stacks[0]);
         Assert.Equal(Path.Combine(root, "both", "compose.yaml"), stacks[2]!["composeFile"]!.ToString());
         var one = (await api.Get("/stacks/alpha")).Body!;
         Assert.Equal("local", one["host"]!.ToString());

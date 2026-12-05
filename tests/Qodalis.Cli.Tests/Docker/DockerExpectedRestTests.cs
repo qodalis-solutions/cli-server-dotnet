@@ -9,7 +9,7 @@ namespace Qodalis.Cli.Tests.Docker;
 /// scenarios as <c>transcripts.ts</c>, each on a fresh server on a unix socket, the address of the fake written as
 /// <c>unix:///var/run/docker.sock</c> and the temporary folder as <c>/srv/</c>.
 /// </summary>
-public sealed class DockerExpectedRestTests
+public sealed partial class DockerExpectedRestTests
 {
     /// <summary>The body is <c>{ spec: Change(the spec of Container), ...Extra }</c>, the spec read from <c>GET /admin/containers/&lt;Container&gt;/spec</c> first.</summary>
     private sealed record Edit(string Container, Func<JsonObject, JsonObject> Change, string? Extra = null);
@@ -67,7 +67,7 @@ public sealed class DockerExpectedRestTests
     private static readonly Func<DockerSettings, DockerSettings> Hide = s => s with { Hide = ["internal-*"] };
     private static readonly Func<DockerSettings, DockerSettings> Protect = s => s with { Protect = ["postgres*"] };
 
-    private static readonly Scenario[] Scenarios =
+    private static readonly Scenario[] CoreScenarios =
     [
         new("hosts", "GET", "/hosts"), new("info", "GET", "/info"), new("df", "GET", "/df"),
         new("events", "GET", "/events", Settings: Hide), new("events-day", "GET", "/events?since=86400&limit=3"),
@@ -256,6 +256,23 @@ public sealed class DockerExpectedRestTests
         }, WaitOperation: true),
     ];
 
+    private static readonly Scenario[] Scenarios = [.. CoreScenarios, .. RegistryScenarios()];
+
+    private static JsonNode? MaskPasswords(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+                var copy = new JsonObject();
+                foreach (var (key, child) in o) copy[key] = key == "password" ? "***" : MaskPasswords(child);
+                return copy;
+            case JsonArray a:
+                return new JsonArray(a.Select(MaskPasswords).ToArray());
+            default:
+                return node?.DeepClone();
+        }
+    }
+
     private static readonly string ExpectedDir = Path.Combine(FakeEngine.FixturesDir, "expected", "rest");
 
     public static IEnumerable<object[]> Names() => Scenarios.Select(s => new object[] { s.Name });
@@ -288,7 +305,9 @@ public sealed class DockerExpectedRestTests
             "PUT" => await api.Put(s.Path, body == null ? null : JsonNode.Parse(body)),
             _ => await api.Post(s.Path, body == null ? null : JsonNode.Parse(body)),
         };
-        var entry = new JsonObject { ["request"] = $"{s.Method} {s.Path}{(body != null ? $" {body}" : "")}", ["status"] = res.Status, ["body"] = res.Body?.DeepClone() };
+        // a password in a request body is never written down, not even in the expected files
+        var shown = body != null && body.Contains("\"password\"") ? MaskPasswords(JsonNode.Parse(body))!.ToJsonString(Relaxed) : body;
+        var entry = new JsonObject { ["request"] = $"{s.Method} {s.Path}{(shown != null ? $" {shown}" : "")}", ["status"] = res.Status, ["body"] = res.Body?.DeepClone() };
         if (s.WaitOperation)
         {
             var opId = $"op-{s.PriorOps + 1}";

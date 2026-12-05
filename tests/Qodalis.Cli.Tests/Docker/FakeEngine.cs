@@ -48,7 +48,8 @@ public sealed class FakeEngine : IAsyncDisposable
         return frame;
     }
 
-    public sealed record RecordedRequest(string Method, string Path, IReadOnlyDictionary<string, string> Query, JsonNode? Body);
+    /// <param name="RegistryAuth">The decoded <c>X-Registry-Auth</c> header of the request (a test reads it; the plugin's answers never carry it).</param>
+    public sealed record RecordedRequest(string Method, string Path, IReadOnlyDictionary<string, string> Query, JsonNode? Body, JsonNode? RegistryAuth = null);
 
     public sealed record ResizeRequest(string Exec, string? H, string? W);
 
@@ -168,7 +169,16 @@ public sealed class FakeEngine : IAsyncDisposable
     private Socket? _listener;
     private Task? _accepting;
 
-    public FakeEngine(Options? options = null) => _options = options ?? new Options();
+    public FakeEngine(Options? options = null)
+    {
+        _options = options ?? new Options();
+        _configFilesLabel = _options.ConfigFilesLabel;
+    }
+
+    private string? _configFilesLabel;
+
+    /// <summary>From now on the compose files label of every container is this (a test points it into the plugin's private folder).</summary>
+    public void SetConfigFilesLabel(string? label) => Volatile.Write(ref _configFilesLabel, label);
 
     public int Port { get; private set; }
 
@@ -528,7 +538,26 @@ public sealed class FakeEngine : IAsyncDisposable
         var gone = GoneProject();
         lock (_lock)
             return Json("networks.json").AsArray().Select(n => n!).Concat(_createdNetworks)
-                .Where(n => !_removedNetworks.Contains(S(n, "Name")) && (gone.Length == 0 || n["Labels"]?["com.docker.compose.project"]?.ToString() != gone)).ToList();
+                .Where(n => !_removedNetworks.Contains(S(n, "Name")) && (gone.Length == 0 || n["Labels"]?["com.docker.compose.project"]?.ToString() != gone))
+                .Select(n =>
+                {
+                    // a running container made by a test has an endpoint on each network it is on
+                    var joined = _created.Where(c => c.State is "running" or "paused" && c.Networks.ContainsKey(S(n, "Name"))).ToList();
+                    if (joined.Count == 0) return n;
+                    var copy = (JsonObject)n.DeepClone();
+                    var containers = copy["Containers"] is JsonObject existing ? existing : new JsonObject();
+                    foreach (var c in joined)
+                    {
+                        var endpoint = c.Networks[S(n, "Name")]!;
+                        containers[c.Id] = new JsonObject
+                        {
+                            ["Name"] = c.Name, ["EndpointID"] = S(endpoint, "EndpointID"), ["MacAddress"] = S(endpoint, "MacAddress"),
+                            ["IPv4Address"] = $"{S(endpoint, "IPAddress")}/16", ["IPv6Address"] = "",
+                        };
+                    }
+                    copy["Containers"] = containers;
+                    return (JsonNode)copy;
+                }).ToList();
     }
 
     private List<JsonNode> Volumes()
@@ -731,7 +760,7 @@ public sealed class FakeEngine : IAsyncDisposable
                     break;
                 }
                 var res = new Res(stream);
-                await HandleAsync(request[0], request[1], body, res).ConfigureAwait(false);
+                await HandleAsync(request[0], request[1], body, res, headers).ConfigureAwait(false);
                 if (res.Streaming) break;
             }
         }
@@ -773,13 +802,51 @@ public sealed class FakeEngine : IAsyncDisposable
         // only the compose files named by the labels move; every other /srv path stays as the fixtures have it
         if (_options.ComposeRoot is { } root)
             text = Regex.Replace(text, "(\"com\\.docker\\.compose\\.project\\.config_files\":\")([^\"]*)(\")",
-                m => m.Groups[1].Value + (_options.ConfigFilesLabel != null ? JsonEncodedText.Encode(_options.ConfigFilesLabel, JsonOut.Encoder).ToString() : m.Groups[2].Value.Replace("/srv/", root + "/")) + m.Groups[3].Value);
+                m => m.Groups[1].Value + (Volatile.Read(ref _configFilesLabel) is { } label ? JsonEncodedText.Encode(label, JsonOut.Encoder).ToString() : m.Groups[2].Value.Replace("/srv/", root + "/")) + m.Groups[3].Value);
         res.Whole(status, Encoding.UTF8.GetBytes(text));
     }
 
     private void Fail(Res res, int status, string message) => Send(res, status, new { message });
 
-    private async Task HandleAsync(string method, string target, byte[] raw, Res res)
+    /// <summary>The <c>X-Registry-Auth</c> header decoded (base64url JSON), or null.</summary>
+    private static JsonNode? RegistryAuthOf(IReadOnlyDictionary<string, string>? headers)
+    {
+        if (headers == null || !headers.TryGetValue("x-registry-auth", out var header)) return null;
+        try
+        {
+            var padded = header.Replace('-', '+').Replace('_', '/');
+            padded = padded.PadRight(padded.Length + (4 - padded.Length % 4) % 4, '=');
+            return JsonNode.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(padded)));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary><c>https://Registry.Example.com/v1/</c> -&gt; <c>registry.example.com</c>; Docker Hub is <c>docker.io</c>.</summary>
+    private static string RegistryHost(string server)
+    {
+        var host = Regex.Replace(server.ToLowerInvariant(), "^[a-z][a-z0-9+.-]*://", "").Split('/')[0];
+        return host is "docker.io" or "index.docker.io" or "registry-1.docker.io" ? "docker.io" : host;
+    }
+
+    private static string RegistryEndpoint(string server) => server == "docker.io" ? "registry-1.docker.io" : server;
+
+    /// <summary><c>POST /auth</c>: one fixture user per registry (<c>registries.json</c>); any other login is the engine's 401 text.</summary>
+    private void Auth(JsonNode? body, Res res)
+    {
+        var server = RegistryHost(S(body, "serveraddress"));
+        var user = Json("registries.json")[server];
+        if (user != null && S(user, "username") == S(body, "username") && S(user, "password") == S(body, "password"))
+        {
+            Send(res, 200, new JsonObject { ["IdentityToken"] = "", ["Status"] = "Login Succeeded" });
+            return;
+        }
+        Fail(res, 401, $"Get \"https://{RegistryEndpoint(server)}/v2/\": unauthorized: incorrect username or password");
+    }
+
+    private async Task HandleAsync(string method, string target, byte[] raw, Res res, IReadOnlyDictionary<string, string>? headers = null)
     {
         var (path, query) = Split(target);
         JsonNode? body = null;
@@ -788,7 +855,8 @@ public sealed class FakeEngine : IAsyncDisposable
             try { body = JsonNode.Parse(raw); }
             catch (JsonException) { body = null; }
         }
-        lock (_lock) _requests.Add(new RecordedRequest(method, path, query, body));
+        var registryAuth = RegistryAuthOf(headers);
+        lock (_lock) _requests.Add(new RecordedRequest(method, path, query, body, registryAuth));
         if (_options.Hang?.IsMatch(path) == true)
         {
             await Task.Delay(Timeout.Infinite, _closed.Token).ConfigureAwait(false);
@@ -799,7 +867,7 @@ public sealed class FakeEngine : IAsyncDisposable
         if (failing != null) { Fail(res, failing.Status, failing.Message); return; }
         try
         {
-            await RouteAsync(method, path, query, body, res).ConfigureAwait(false);
+            await RouteAsync(method, path, query, body, res, registryAuth).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -811,7 +879,7 @@ public sealed class FakeEngine : IAsyncDisposable
         }
     }
 
-    private async Task RouteAsync(string method, string path, Dictionary<string, string> query, JsonNode? body, Res res)
+    private async Task RouteAsync(string method, string path, Dictionary<string, string> query, JsonNode? body, Res res, JsonNode? registryAuth = null)
     {
         Match m;
         string Q(string key) => query.GetValueOrDefault(key, "");
@@ -929,6 +997,25 @@ public sealed class FakeEngine : IAsyncDisposable
             Send(res, 200, new JsonObject { ["Warnings"] = new JsonArray() });
             return;
         }
+        if (method == "POST" && (m = Regex.Match(path, @"^/networks/([^/]+)/disconnect$")).Success)
+        {
+            var reference = Decode(m.Groups[1].Value);
+            var network = Networks().FirstOrDefault(n => S(n, "Name") == reference || S(n, "Id") == reference);
+            if (network == null) { Fail(res, 404, $"network {reference} not found"); return; }
+            var c = FindContainer(body?["Container"]?.ToString() ?? "");
+            if (c == null) { Fail(res, 404, $"No such container: {body?["Container"]}"); return; }
+            var made = MadeBy(c);
+            if (made != null)
+            {
+                lock (_lock)
+                {
+                    if (!made.Networks.ContainsKey(S(network, "Name"))) { Fail(res, 400, $"container {made.Id} is not connected to network {S(network, "Name")}"); return; }
+                    made.Networks.Remove(S(network, "Name"));
+                }
+            }
+            Send(res, 200);
+            return;
+        }
         if (method == "POST" && (m = Regex.Match(path, @"^/networks/([^/]+)/connect$")).Success)
         {
             var reference = Decode(m.Groups[1].Value);
@@ -981,7 +1068,8 @@ public sealed class FakeEngine : IAsyncDisposable
         }
         // images
         if (method == "GET" && path == "/images/json") { Send(res, 200, Json("images.json")); return; }
-        if (method == "POST" && path == "/images/create") { await PullAsync(query, res).ConfigureAwait(false); return; }
+        if (method == "POST" && path == "/auth") { Auth(body, res); return; }
+        if (method == "POST" && path == "/images/create") { await PullAsync(query, res, registryAuth).ConfigureAwait(false); return; }
         if (method == "POST" && path == "/images/prune") { Send(res, 200, Json("images-prune.json")); return; }
         if (method == "DELETE" && (m = Regex.Match(path, @"^/images/(.+)$")).Success)
         {
@@ -1186,9 +1274,24 @@ public sealed class FakeEngine : IAsyncDisposable
         }
     }
 
-    private async Task PullAsync(Dictionary<string, string> query, Res res)
+    private async Task PullAsync(Dictionary<string, string> query, Res res, JsonNode? registryAuth)
     {
         var repo = Regex.Replace(query.GetValueOrDefault("fromImage", ""), "@.*$", "");
+        // the engine pulls with the login of the X-Registry-Auth header: without the right one the registry says no
+        var first = repo.Split('/')[0];
+        var registries = Json("registries.json");
+        var server = repo.Contains('/') && (first.Contains('.') || first.Contains(':') || first == "localhost") ? RegistryHost(first) : "docker.io";
+        var isPrivate = server == "docker.io" ? (registries["docker.io"]?["privateRepos"]?.AsArray().Any(r => r?.ToString() == repo) ?? false) : registries[server] != null;
+        if (isPrivate)
+        {
+            var user = registries[server];
+            if (user == null || S(registryAuth, "username") != S(user, "username") || S(registryAuth, "password") != S(user, "password"))
+            {
+                var path = server == "docker.io" ? repo : repo[(repo.IndexOf('/') + 1)..];
+                Fail(res, 401, $"Head \"https://{RegistryEndpoint(server)}/v2/{path}/manifests/{query.GetValueOrDefault("tag", "latest")}\": unauthorized: authentication required");
+                return;
+            }
+        }
         var file = $"pull-{repo.Replace('/', '_')}.json";
         if (!Exists(file)) { Fail(res, 404, $"pull access denied for {repo}, repository does not exist or may require 'docker login'"); return; }
         var fromImage = query.GetValueOrDefault("fromImage", "");

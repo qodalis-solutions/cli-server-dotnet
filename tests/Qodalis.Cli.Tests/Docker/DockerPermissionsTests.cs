@@ -47,7 +47,7 @@ public sealed class DockerPermissionsTests
     {
         var (h, api, tokens) = await ProtectedServer();
         await using var _ = h;
-        foreach (var path in new[] { "/hosts", "/info", "/df", "/events", "/containers", "/containers/web", "/containers/web/logs", "/stats", "/images", "/stacks", "/stacks/shop", "/volumes", "/networks", "/operations" })
+        foreach (var path in new[] { "/hosts", "/info", "/df", "/events", "/containers", "/containers/web", "/containers/web/logs", "/stats", "/images", "/stacks", "/stacks/shop", "/stacks/shop/logs", "/volumes", "/networks", "/operations" })
         {
             Assert.Equal((path, 401), (path, (await api.Get(path)).Status));
             foreach (var role in new[] { "none", "exec", "admin" }) Assert.Equal((path, role, 403), (path, role, (await api.Get(path, tokens[role])).Status));
@@ -67,6 +67,39 @@ public sealed class DockerPermissionsTests
         }
         // the permission of a method is the only one it needs
         Assert.Equal(200, (await api.Post("/containers/web/restart", null, tokens["manageOnly"])).Status);
+    }
+
+    [Fact]
+    public async Task RegistriesAndNetworkConnectAndDisconnect_NeedDockerAdmin_TheLoginIsStoredUnderTheNameOfTheSignedInUser()
+    {
+        var (h, api, tokens) = await ProtectedServer();
+        await using var _ = h;
+        var login = new { server = "registry.example.com", username = "ci", password = DockerRegistryFixtures.Logins["registry.example.com"].Password };
+        var routes = new (string Method, string Path, object? Body, int Status)[]
+        {
+            ("GET", "/admin/registries", null, 200), ("POST", "/admin/registries", login, 201),
+            ("PUT", "/admin/registries/registry.example.com", new { password = login.password }, 200),
+            ("POST", "/admin/registries/registry.example.com/test", null, 200),
+            ("POST", "/admin/networks/backnet/connect", new { container = "toolbox" }, 200),
+            ("POST", "/admin/networks/backnet/disconnect", new { container = "toolbox" }, 200),
+            ("DELETE", "/admin/registries/registry.example.com", null, 200),
+        };
+        Task<DockerRes> Send(string method, string path, object? body, string? token) => method switch
+        {
+            "GET" => api.Get(path, token), "DELETE" => api.Del(path, token), "PUT" => api.Put(path, body, token), _ => api.Post(path, body, token),
+        };
+        foreach (var (method, path, body, _) in routes)
+        {
+            Assert.Equal((method, path, 401), (method, path, (await Send(method, path, body, null)).Status));
+            foreach (var role in new[] { "none", "reader", "manager", "manageOnly", "exec" }) Assert.Equal((method, path, role, 403), (method, path, role, (await Send(method, path, body, tokens[role])).Status));
+        }
+        foreach (var (method, path, body, status) in routes) Assert.Equal((method, path, status), (method, path, (await Send(method, path, body, tokens["admin"])).Status));
+        var adds = (await h.AuditAsync()).Where(e => e.Event == "docker.registry.add").ToList();
+        Assert.Equal([("admin2", "admin2")], adds.Select(e => (e.Username, e.Actor)).ToList());
+        // the entry itself was removed by the last route: add again to see who is recorded
+        Assert.Equal(201, (await api.Post("/admin/registries", login, tokens["admin"])).Status);
+        var listed = (await api.Get("/admin/registries", tokens["admin"]))["registries"]![0]!;
+        Assert.Equal(("registry.example.com", "admin2"), (listed["server"]!.ToString(), listed["addedBy"]!.ToString()));
     }
 
     [Fact]

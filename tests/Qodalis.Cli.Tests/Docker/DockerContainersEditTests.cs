@@ -341,7 +341,7 @@ public sealed class DockerContainersEditTests
         res = await c.Put("/admin/containers/postgres-prod", Body("postgres:17"));
         Assert.Equal((409, "container postgres-prod is protected"), (res.Status, res.Error));
         res = await c.Put("/admin/containers/web", Body("nginx:1.27"));
-        Assert.Equal((409, "container web belongs to stack shop; change the stack's compose file"), (res.Status, res.Error));
+        Assert.Equal((409, "container web belongs to stack shop; edit the stack"), (res.Status, res.Error));
         res = await c.Put("/admin/containers/aa11bb", Body("nginx:1.27"));
         Assert.Equal((400, "more than one container matches aa11bb"), (res.Status, res.Error));
         res = await c.Put("/admin/containers/nope", Body("nginx:1.27"));

@@ -107,7 +107,7 @@ public sealed class DockerContainersCommandTests
         Assert.Equal("Error: name a container: docker update [options] <container>", await Err("docker update --memory 512m"));
         Assert.Equal("Error: docker update takes one container", await Err("docker update --memory 512m toolbox web"));
         Assert.Contains("cannot be applied in place", await Err("docker update --memory 0 toolbox"));
-        Assert.Equal("Error: container web belongs to stack shop; change the stack's compose file", await Err("docker update --memory 512m web"));
+        Assert.Equal("Error: container web belongs to stack shop; edit the stack", await Err("docker update --memory 512m web"));
         Assert.Equal("Error: no such container: nope", await Err("docker update --memory 512m nope"));
         Assert.Equal("Error: memory must be at least 6 MB", await Err("docker update --memory 1000 toolbox"));
         Assert.Empty(h.Engine.Calls("POST", "/containers/create"));
