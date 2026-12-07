@@ -72,13 +72,16 @@ public static class CliBuilderAdminExtensions
         });
         builder.Services.AddSingleton<ICliProcessorFilter>(sp => sp.GetRequiredService<ModuleRegistry>());
 
-        // Config: the auth (read-only) and logs providers; the API at /api/v1/qcli/config serves every provider
+        // Config: the auth (read-only), logs and console providers; the API at /api/v1/qcli/config serves every provider
         builder.AddConfigProvider(sp => AdminConfigProviders.Auth(sp.GetRequiredService<AdminConfig>(), () =>
         {
             var external = sp.GetRequiredService<Qodalis.Cli.Security.CliServerOptions>().ExternalAuthentication;
             return external ? "external" : sp.GetService<Qodalis.Cli.Security.ICliAuthBridge>() != null ? "users" : "password";
         }));
         builder.AddConfigProvider(sp => AdminConfigProviders.Logs(logBuffer).SetStore(sp.GetRequiredService<AdminConfig>().LogsConfigStore));
+        // The console provider (settings of the Console for every user): navigation.hiddenPages marks pages menu: false
+        builder.Services.AddSingleton(sp => (AdminConfigProviders.ConsoleConfigProvider)AdminConfigProviders.Console().SetStore(sp.GetRequiredService<AdminConfig>().LogsConfigStore));
+        builder.AddConfigProvider(sp => sp.GetRequiredService<AdminConfigProviders.ConsoleConfigProvider>());
         builder.AddRoutePermission("/api/v1/qcli/config", CliConfigPermissions.Read, CliConfigPermissions.Write);
 
         // Console plugins from the marketplace: pages added and removed at runtime, loaded from installed.json at
