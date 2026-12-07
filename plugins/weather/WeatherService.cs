@@ -1,9 +1,7 @@
-using System.Text.Json;
-
 namespace Qodalis.Cli.Plugin.Weather;
 
 /// <summary>
-/// The weather API's source: wttr.in answers cached in memory per place (lower-cased, trimmed) for
+/// The weather API's source: Open-Meteo answers (geocoding and forecast of a place) cached in memory per place (lower-cased, trimmed) for
 /// <see cref="CacheDuration"/>, at most <see cref="CacheSize"/> places (the oldest dropped), shared by the current and
 /// forecast routes. The commands fetch live and do not use it.
 /// </summary>
@@ -23,9 +21,9 @@ public sealed class WeatherService
     private readonly Dictionary<string, LinkedListNode<Entry>> _entries = new(StringComparer.Ordinal);
     private readonly LinkedList<Entry> _order = new();
 
-    private sealed record Entry(string Key, JsonElement Json, DateTimeOffset FetchedAt);
+    private sealed record Entry(string Key, WeatherAnswer Answer, DateTimeOffset FetchedAt);
 
-    /// <param name="httpClient">The client that calls wttr.in (default: the commands' shared client).</param>
+    /// <param name="httpClient">The client that calls Open-Meteo (default: the commands' shared client).</param>
     /// <param name="defaultLocation">The place when a request names none (default London).</param>
     /// <param name="time">The clock (tests).</param>
     public WeatherService(HttpClient? httpClient = null, Func<string?>? defaultLocation = null, TimeProvider? time = null)
@@ -42,44 +40,44 @@ public sealed class WeatherService
     /// <summary>The current weather of <paramref name="query"/> (a resolved place).</summary>
     public async Task<WeatherCurrent> CurrentAsync(string query, CancellationToken cancellationToken)
     {
-        var (json, fetchedAt) = await GetAsync(query, cancellationToken);
-        return WeatherData.Current(json, query, fetchedAt);
+        var answer = await GetAsync(query, cancellationToken);
+        return WeatherData.Current(answer, query);
     }
 
     /// <summary>The first <paramref name="days"/> days of the forecast of <paramref name="query"/> (a resolved place).</summary>
     public async Task<WeatherForecast> ForecastAsync(string query, int days, CancellationToken cancellationToken)
     {
-        var (json, _) = await GetAsync(query, cancellationToken);
-        return WeatherData.Forecast(json, query, days);
+        var answer = await GetAsync(query, cancellationToken);
+        return WeatherData.Forecast(answer, query, days);
     }
 
-    private async Task<(JsonElement Json, DateTimeOffset FetchedAt)> GetAsync(string query, CancellationToken cancellationToken)
+    private async Task<WeatherAnswer> GetAsync(string query, CancellationToken cancellationToken)
     {
         var key = query.Trim().ToLowerInvariant();
         lock (_lock)
         {
             if (_entries.TryGetValue(key, out var node))
             {
-                if (_time.GetUtcNow() - node.Value.FetchedAt < CacheDuration) return (node.Value.Json, node.Value.FetchedAt);
+                if (_time.GetUtcNow() - node.Value.FetchedAt < CacheDuration) return node.Value.Answer;
                 _order.Remove(node);
                 _entries.Remove(key);
             }
         }
 
-        var json = await WeatherData.FetchAsync(_http, query, cancellationToken);
+        var answer = await WeatherData.FetchAsync(_http, query, cancellationToken);
         // Only answers the mapping can read get here (FetchAsync checks them)
         var fetchedAt = _time.GetUtcNow();
 
         lock (_lock)
         {
             if (_entries.Remove(key, out var stale)) _order.Remove(stale);
-            _entries[key] = _order.AddLast(new Entry(key, json, fetchedAt));
+            _entries[key] = _order.AddLast(new Entry(key, answer, fetchedAt));
             while (_entries.Count > CacheSize)
             {
                 _entries.Remove(_order.First!.Value.Key);
                 _order.RemoveFirst();
             }
         }
-        return (json, fetchedAt);
+        return answer;
     }
 }

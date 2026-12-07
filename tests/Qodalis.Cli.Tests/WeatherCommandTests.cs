@@ -9,41 +9,16 @@ using Qodalis.Cli.Tests.Helpers;
 namespace Qodalis.Cli.Tests;
 
 /// <summary>
-/// The weather plugin's commands on output v2 (wttr.in answered by a fake handler): <c>weather</c> /
+/// The weather plugin's commands on output v2 (Open-Meteo answered by a fake handler): <c>weather</c> /
 /// <c>weather current</c> (progress, heading, typed key-value), <c>weather forecast</c> / <c>fc</c> (progress, heading,
 /// table), the v1 plain text, and failed fetches (the progress fails, an error, exit 1).
 /// </summary>
 public sealed class WeatherCommandTests
 {
-    private const string Answer = """
-        {
-          "current_condition": [{ "temp_C": "12", "FeelsLikeC": "10", "humidity": "81", "windspeedKmph": "15", "winddir16Point": "WSW",
-                                  "weatherDesc": [{ "value": "Partly cloudy" }], "visibility": "10", "pressure": "1015" }],
-          "nearest_area": [{ "areaName": [{ "value": "Paris" }], "country": [{ "value": "France" }] }],
-          "weather": [
-            { "date": "2026-12-03", "maxtempC": "9", "mintempC": "4", "hourly": [{}, {}, {}, {}, { "weatherDesc": [{ "value": "Sunny" }], "chanceofrain": "0" }] },
-            { "date": "2026-12-04", "maxtempC": "7.5", "mintempC": "-1", "hourly": [{}, {}, {}, {}, { "weatherDesc": [{ "value": "Light rain" }], "chanceofrain": "85" }] },
-            { "date": "2026-12-05", "maxtempC": "n/a", "mintempC": "2", "hourly": [{}, {}, {}, {}, { "weatherDesc": [{ "value": "Cloudy" }], "chanceofrain": "20" }] }
-          ]
-        }
-        """;
-
-    /// <summary>Answers every request with <paramref name="status"/> and <paramref name="body"/>, recording the requests.</summary>
-    private sealed class FakeHandler(HttpStatusCode status, string body) : HttpMessageHandler
+    private static async Task<(ConfigTestHost Host, WeatherTestSupport.Handler Handler)> StartAsync(HttpStatusCode status = HttpStatusCode.OK,
+        string forecast = WeatherTestSupport.Wx, Func<string?>? defaultLocation = null, string geocoding = WeatherTestSupport.Geo)
     {
-        public List<HttpRequestMessage> Requests { get; } = [];
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Requests.Add(request);
-            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
-        }
-    }
-
-    private static async Task<(ConfigTestHost Host, FakeHandler Handler)> StartAsync(HttpStatusCode status = HttpStatusCode.OK, string body = Answer,
-        Func<string?>? defaultLocation = null)
-    {
-        var handler = new FakeHandler(status, body);
+        var handler = new WeatherTestSupport.Handler(status, forecast, geocoding);
         var host = await ConfigTestHost.StartAsync(cli => cli.AddModule(new WeatherModule(defaultLocation, new HttpClient(handler))));
         return (host, handler);
     }
@@ -56,7 +31,7 @@ public sealed class WeatherCommandTests
 
     private const string CurrentText =
         "Fetching the weather for Paris\nWeather for Paris, France\nCondition: Partly cloudy\nTemperature (°C): 12\nFeels like (°C): 10\n" +
-        "Humidity (%): 81\nWind (km/h): 15\nWind direction: WSW\nVisibility (km): 10\nPressure (hPa): 1015";
+        "Humidity (%): 71\nWind (km/h): 14\nWind direction: WSW\nVisibility (km): 10\nPressure (hPa): 1016";
 
     [Fact]
     public async Task Current_V1PlainText_AndTheWeatherAloneIsCurrent()
@@ -66,9 +41,10 @@ public sealed class WeatherCommandTests
         Assert.Equal((0, CurrentText), await Plain(h, "weather current Paris"));
         Assert.Equal((0, CurrentText), await Plain(h, "weather Paris"));
         Assert.Equal((0, CurrentText), await Plain(h, "weather --location Paris"));
-        var request = handler.Requests[0];
-        Assert.Equal("https://wttr.in/Paris?format=j1", request.RequestUri!.ToString());
-        Assert.Equal("qodalis-cli/1.0", string.Join(' ', request.Headers.GetValues("User-Agent")));
+        Assert.Equal([WeatherTestSupport.GeocodingUrl("Paris"), WeatherTestSupport.ForecastUrl("48.85341", "2.3488")], handler.Urls.Take(2));
+        Assert.Equal("qodalis-cli/1.0", string.Join(' ', handler.Requests[0].Headers.GetValues("User-Agent")));
+        // The commands fetch live: a geocoding and a forecast request per command
+        Assert.Equal(6, handler.Requests.Count);
     }
 
     [Fact]
@@ -88,6 +64,7 @@ public sealed class WeatherCommandTests
             entries.Select(e => e.Key));
         Assert.Equal([null, "number", "number", "number", "number", null, "number", "number"], entries.Select(e => e.Type));
         Assert.Equal("12", entries[1].Value!.ToString());
+        Assert.Equal("10", entries[6].Value!.ToString());
     }
 
     [Fact]
@@ -108,9 +85,9 @@ public sealed class WeatherCommandTests
             "Fetching the forecast for Paris",
             "3-day forecast for Paris, France",
             "Date | Condition | Min (°C) | Max (°C) | Rain (%)",
-            "2026-12-03 | Sunny | 4 | 9 | 0",
-            "2026-12-04 | Light rain | -1 | 7.5 | 85",
-            "2026-12-05 | Cloudy | 2 |  | 20"), result.Text);
+            "2026-12-03 | Light rain | 6 | 11 | 80",
+            "2026-12-04 | Clear | 5 | 9 | 0",
+            "2026-12-05 | Overcast |  |  | "), result.Text);
         Assert.Equal((0, result.Text), await Plain(h, "weather fc Paris"));
     }
 
@@ -134,10 +111,25 @@ public sealed class WeatherCommandTests
     [Fact]
     public async Task AnAnswerWithoutTheFields_IsAFailedFetch()
     {
-        var (h, _) = await StartAsync(body: "{}");
+        var (h, _) = await StartAsync(forecast: "{}");
         await using var __ = h;
         var result = await Stream(h, "weather current Paris");
         Assert.Equal(1, result.ExitCode);
-        Assert.StartsWith("Error: failed to fetch weather data: ", Assert.IsType<TextOutput>(result.Blocks[^1]).Value);
+        Assert.Equal("Error: failed to fetch weather data: unexpected answer from Open-Meteo", Assert.IsType<TextOutput>(result.Blocks[^1]).Value);
+    }
+
+    [Fact]
+    public async Task AnUnknownPlace_TheProgressFails_ThenAPlaceNotFoundError_Exit1_NoForecastRequest()
+    {
+        var (h, handler) = await StartAsync(geocoding: "{}");
+        await using var __ = h;
+        var result = await Stream(h, "weather current Qzxqzx");
+        Assert.Equal(1, result.ExitCode);
+        var progress = Assert.IsType<ProgressOutput>(result.Blocks[0]);
+        Assert.Equal((true, "error"), (progress.Done, progress.Tone));
+        Assert.Equal("Error: failed to fetch weather data: place not found: Qzxqzx", Assert.IsType<TextOutput>(result.Blocks[^1]).Value);
+        var forecast = await Stream(h, "weather forecast Qzxqzx");
+        Assert.Equal("Error: failed to fetch forecast data: place not found: Qzxqzx", Assert.IsType<TextOutput>(forecast.Blocks[^1]).Value);
+        Assert.Equal(2, handler.Requests.Count);
     }
 }

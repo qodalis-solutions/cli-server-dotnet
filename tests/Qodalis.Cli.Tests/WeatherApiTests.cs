@@ -12,25 +12,12 @@ using Qodalis.Cli.Tests.Helpers;
 namespace Qodalis.Cli.Tests;
 
 /// <summary>
-/// The weather plugin's API (<c>/api/v1/qcli/weather/current</c> and <c>/forecast</c>, wttr.in answered by a fake
+/// The weather plugin's API (<c>/api/v1/qcli/weather/current</c> and <c>/forecast</c>, Open-Meteo answered by a fake
 /// handler), its cache, its protection on a protected server and the Console's Weather page.
 /// </summary>
 public sealed class WeatherApiTests : IDisposable
 {
     private const string Api = "/api/v1/qcli/weather";
-
-    private const string Answer = """
-        {
-          "current_condition": [{ "temp_C": "12", "FeelsLikeC": "10", "humidity": "71", "windspeedKmph": "14", "winddir16Point": "WSW",
-                                  "weatherDesc": [{ "value": "Partly cloudy" }], "visibility": "10", "pressure": "", "localObsDateTime": "2026-12-03 10:15 AM" }],
-          "nearest_area": [{ "areaName": [{ "value": "Paris" }], "country": [{ "value": "France" }] }],
-          "weather": [
-            { "date": "2026-12-03", "maxtempC": "11", "mintempC": "6", "hourly": [{}, {}, {}, {}, { "weatherDesc": [{ "value": "Light rain" }], "chanceofrain": "80" }] },
-            { "date": "2026-12-04", "maxtempC": "7.5", "mintempC": "-1", "hourly": [{}, {}, {}, {}, { "weatherDesc": [{ "value": "Sunny" }], "chanceofrain": "0" }] },
-            { "date": "2026-12-05", "maxtempC": "n/a", "mintempC": "2", "hourly": [{}, {}, {}, {}, { "weatherDesc": [{ "value": "Cloudy" }] }] }
-          ]
-        }
-        """;
 
     private readonly List<string> _dirs = [];
 
@@ -39,22 +26,11 @@ public sealed class WeatherApiTests : IDisposable
         foreach (var dir in _dirs) Directory.Delete(dir, true);
     }
 
-    /// <summary>Answers every request with <paramref name="status"/> and <paramref name="body"/>, recording the requests.</summary>
-    private sealed class FakeHandler(HttpStatusCode status, string body) : HttpMessageHandler
+    private static async Task<(ConfigTestHost Host, WeatherTestSupport.Handler Handler, ManualTimeProvider Time)> StartAsync(
+        HttpStatusCode status = HttpStatusCode.OK, string forecast = WeatherTestSupport.Wx, Func<string?>? defaultLocation = null,
+        string geocoding = WeatherTestSupport.Geo)
     {
-        public List<HttpRequestMessage> Requests { get; } = [];
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Requests.Add(request);
-            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
-        }
-    }
-
-    private static async Task<(ConfigTestHost Host, FakeHandler Handler, ManualTimeProvider Time)> StartAsync(
-        HttpStatusCode status = HttpStatusCode.OK, string body = Answer, Func<string?>? defaultLocation = null)
-    {
-        var handler = new FakeHandler(status, body);
+        var handler = new WeatherTestSupport.Handler(status, forecast, geocoding);
         var time = new ManualTimeProvider();
         time.SetUtcNow(new DateTimeOffset(2026, 12, 3, 10, 15, 0, TimeSpan.Zero));
         var host = await ConfigTestHost.StartAsync(cli => cli.AddWeather(o =>
@@ -72,45 +48,23 @@ public sealed class WeatherApiTests : IDisposable
         return (res.StatusCode, await res.Content.ReadAsStringAsync());
     }
 
-    [Fact]
-    public void TheMapping_GivesTheContractsObjects_NullForUnusableNumbers()
-    {
-        using var doc = JsonDocument.Parse(Answer);
-        var current = WeatherData.Current(doc.RootElement, "paris", new DateTimeOffset(2026, 12, 3, 12, 15, 0, TimeSpan.FromHours(2)));
-        Assert.Equal(new WeatherCurrent("paris", "Paris, France", "Partly cloudy", 12, 10, 71, 14, "WSW", 10, null, "2026-12-03T10:15:00Z"), current);
+    private static string Geocoding(string encodedName) => WeatherTestSupport.GeocodingUrl(encodedName);
 
-        var forecast = WeatherData.Forecast(doc.RootElement, "paris");
-        Assert.Equal(("paris", "Paris, France", 3), (forecast.Query, forecast.Location, forecast.Days.Count));
-        Assert.Equal(new WeatherForecastDay("2026-12-03", "Light rain", 6, 11, 80), forecast.Days[0]);
-        Assert.Equal(new WeatherForecastDay("2026-12-04", "Sunny", -1, 7.5, 0), forecast.Days[1]);
-        Assert.Equal(new WeatherForecastDay("2026-12-05", "Cloudy", 2, null, null), forecast.Days[2]);
-        Assert.Single(WeatherData.Forecast(doc.RootElement, "paris", 1).Days);
-
-        // An answer without the place, the conditions or the days is unusable; missing values are null
-        using var empty = JsonDocument.Parse("{}");
-        Assert.Equal("unexpected answer from wttr.in", Assert.Throws<InvalidOperationException>(() => WeatherData.Check(empty.RootElement)).Message);
-        WeatherData.Check(doc.RootElement);
-        using var bare = JsonDocument.Parse("""
-            { "current_condition": [{}], "nearest_area": [{ "areaName": [{ "value": "Atlantis" }] }], "weather": [{ "hourly": [] }] }
-            """);
-        WeatherData.Check(bare.RootElement);
-        Assert.Equal(new WeatherCurrent("x", "Atlantis", null, null, null, null, null, null, null, null, null),
-            WeatherData.Current(bare.RootElement, "x", new DateTimeOffset(2026, 12, 3, 10, 15, 0, 450, TimeSpan.Zero)));
-        Assert.Equal(new WeatherForecastDay("", null, null, null, null), Assert.Single(WeatherData.Forecast(bare.RootElement, "x").Days));
-    }
+    private static string Forecast(string lat, string lon) => WeatherTestSupport.ForecastUrl(lat, lon);
 
     [Fact]
     public async Task Current_200_CamelCaseInTheContractsOrder()
     {
         var (h, handler, _) = await StartAsync();
         await using var _ = h;
-        var (status, body) = await GetAsync(h, $"{Api}/current?location=%20Paris%20");
+        var (status, body) = await GetAsync(h, $"{Api}/current?location=%20paris%20");
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(
-            "{\"query\":\"Paris\",\"location\":\"Paris, France\",\"condition\":\"Partly cloudy\",\"temperatureC\":12,\"feelsLikeC\":10," +
-            "\"humidity\":71,\"windKmh\":14,\"windDirection\":\"WSW\",\"visibilityKm\":10,\"pressureHpa\":null," +
+            "{\"query\":\"paris\",\"location\":\"Paris, France\",\"condition\":\"Partly cloudy\",\"temperatureC\":12,\"feelsLikeC\":10," +
+            "\"humidity\":71,\"windKmh\":14,\"windDirection\":\"WSW\",\"visibilityKm\":10,\"pressureHpa\":1016," +
             "\"observedAt\":\"2026-12-03T10:15:00Z\"}", body);
-        Assert.Equal("https://wttr.in/Paris?format=j1", Assert.Single(handler.Requests).RequestUri!.ToString());
+        Assert.Equal([Geocoding("paris"), Forecast("48.85341", "2.3488")], handler.Urls);
+        Assert.Equal("qodalis-cli/1.0", string.Join(' ', handler.Requests[0].Headers.GetValues("User-Agent")));
     }
 
     [Fact]
@@ -118,19 +72,19 @@ public sealed class WeatherApiTests : IDisposable
     {
         var (h, _, _) = await StartAsync();
         await using var _ = h;
-        var (status, body) = await GetAsync(h, $"{Api}/forecast?location=Paris");
+        var (status, body) = await GetAsync(h, $"{Api}/forecast?location=paris");
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(
-            "{\"query\":\"Paris\",\"location\":\"Paris, France\",\"days\":[" +
+            "{\"query\":\"paris\",\"location\":\"Paris, France\",\"days\":[" +
             "{\"date\":\"2026-12-03\",\"condition\":\"Light rain\",\"minC\":6,\"maxC\":11,\"rain\":80}," +
-            "{\"date\":\"2026-12-04\",\"condition\":\"Sunny\",\"minC\":-1,\"maxC\":7.5,\"rain\":0}," +
-            "{\"date\":\"2026-12-05\",\"condition\":\"Cloudy\",\"minC\":2,\"maxC\":null,\"rain\":null}]}", body);
+            "{\"date\":\"2026-12-04\",\"condition\":\"Clear\",\"minC\":5,\"maxC\":9,\"rain\":0}," +
+            "{\"date\":\"2026-12-05\",\"condition\":\"Overcast\",\"minC\":null,\"maxC\":null,\"rain\":null}]}", body);
 
         using var one = JsonDocument.Parse((await GetAsync(h, $"{Api}/forecast?location=Paris&days=%201%20")).Body);
         Assert.Equal(1, one.RootElement.GetProperty("days").GetArrayLength());
-        // Missing is the default; blank and repeated are refused
-        using var missing = JsonDocument.Parse((await GetAsync(h, $"{Api}/forecast?location=Paris")).Body);
-        Assert.Equal(3, missing.RootElement.GetProperty("days").GetArrayLength());
+        using var two = JsonDocument.Parse((await GetAsync(h, $"{Api}/forecast?location=Paris&days=2")).Body);
+        Assert.Equal(2, two.RootElement.GetProperty("days").GetArrayLength());
+        // Blank and repeated are refused
         Assert.Equal(HttpStatusCode.BadRequest, (await GetAsync(h, $"{Api}/forecast?location=Paris&days=")).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await GetAsync(h, $"{Api}/forecast?location=Paris&days=%20")).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await GetAsync(h, $"{Api}/forecast?location=Paris&days=1&days=2")).Status);
@@ -147,7 +101,7 @@ public sealed class WeatherApiTests : IDisposable
         place = "";
         using (var doc = JsonDocument.Parse((await GetAsync(h, $"{Api}/forecast?location=%20%20")).Body))
             Assert.Equal("London", doc.RootElement.GetProperty("query").GetString());
-        Assert.Equal(["https://wttr.in/Berlin?format=j1", "https://wttr.in/London?format=j1"], handler.Requests.Select(r => r.RequestUri!.ToString()));
+        Assert.Equal([Geocoding("Berlin"), Geocoding("London")], handler.Urls.Where(u => u.Contains("geocoding")));
     }
 
     [Theory]
@@ -175,73 +129,88 @@ public sealed class WeatherApiTests : IDisposable
         Assert.Equal((HttpStatusCode.BadRequest, "{\"error\":\"location is too long (100 characters at most)\"}"),
             await GetAsync(h, $"{Api}/{route}?location={new string('a', 101)}"));
         Assert.Equal(HttpStatusCode.OK, (await GetAsync(h, $"{Api}/{route}?location={new string('a', 100)}")).Status);
-        Assert.Single(handler.Requests);
+        Assert.Equal(1, handler.Lookups);
     }
 
     [Fact]
-    public async Task AFailedOrUnusableAnswer_502()
+    public async Task AFailedOrUnusableAnswer_502_NotCached()
     {
-        var (down, _, _) = await StartAsync(HttpStatusCode.ServiceUnavailable, "down");
+        var (down, downHandler, _) = await StartAsync(HttpStatusCode.ServiceUnavailable, "down");
         await using (down)
         {
             Assert.Equal((HttpStatusCode.BadGateway, "{\"error\":\"failed to fetch weather data: HTTP 503: Service Unavailable\"}"),
                 await GetAsync(down, $"{Api}/current?location=Paris"));
             Assert.Equal(HttpStatusCode.BadGateway, (await GetAsync(down, $"{Api}/forecast?location=Paris")).Status);
+            Assert.Equal(2, downHandler.Requests.Count);
         }
 
-        var (empty, handler, _) = await StartAsync(body: "{}");
-        await using (empty)
+        foreach (var junk in new[] { """{"error":true,"reason":"Parameter latitude is invalid"}""", """{"current":{"time":"x"}}""", """{"daily":{"time":[]}}""", "[]", "\"x\"" })
         {
-            var (status, body) = await GetAsync(empty, $"{Api}/current?location=Paris");
-            Assert.Equal(HttpStatusCode.BadGateway, status);
-            Assert.Equal("{\"error\":\"failed to fetch weather data: unexpected answer from wttr.in\"}", body);
-            // An unusable answer is not cached
-            await GetAsync(empty, $"{Api}/current?location=Paris");
-            Assert.Equal(2, handler.Requests.Count);
+            var (empty, _, _) = await StartAsync(forecast: junk);
+            await using (empty)
+            {
+                var (status, body) = await GetAsync(empty, $"{Api}/forecast?location=nowhere");
+                Assert.Equal((HttpStatusCode.BadGateway, "{\"error\":\"failed to fetch weather data: unexpected answer from Open-Meteo\"}"), (status, body));
+            }
         }
+
+        // A geocoding hit without usable coordinates is unusable too
+        var (nocoords, _, _) = await StartAsync(geocoding: """{"results":[{"name":"X","latitude":"1","longitude":2}]}""");
+        await using (nocoords)
+            Assert.Equal((HttpStatusCode.BadGateway, "{\"error\":\"failed to fetch weather data: unexpected answer from Open-Meteo\"}"),
+                await GetAsync(nocoords, $"{Api}/current?location=x"));
+    }
+
+    [Theory]
+    [InlineData("""{"generationtime_ms":0.1}""")]
+    [InlineData("""{"results":[]}""")]
+    [InlineData("""{"results":[null,5]}""")]
+    public async Task APlaceTheGeocoderDoesNotKnow_404_TheForecastIsNotRequested_NotCached(string geocoding)
+    {
+        var (h, handler, _) = await StartAsync(geocoding: geocoding);
+        await using var _ = h;
+        foreach (var route in new[] { "current", "forecast" })
+            Assert.Equal((HttpStatusCode.NotFound, "{\"error\":\"place not found: Qzxqzx\"}"), await GetAsync(h, $"{Api}/{route}?location=%20Qzxqzx%20"));
+        Assert.Equal([Geocoding("Qzxqzx"), Geocoding("Qzxqzx")], handler.Urls);
     }
 
     [Fact]
-    public async Task OneUpstreamCall_ServesBothRoutes_PerPlace_For10Minutes()
+    public async Task OneLookup_ServesBothRoutes_PerPlace_For10Minutes()
     {
         var (h, handler, time) = await StartAsync();
         await using var _ = h;
         await GetAsync(h, $"{Api}/current?location=Paris");
         await GetAsync(h, $"{Api}/forecast?location=%20PARIS");
         using (var doc = JsonDocument.Parse((await GetAsync(h, $"{Api}/current?location=paris")).Body))
-        {
-            // The query asked for, and the time of the cached answer
-            Assert.Equal("paris", doc.RootElement.GetProperty("query").GetString());
-            Assert.Equal("2026-12-03T10:15:00Z", doc.RootElement.GetProperty("observedAt").GetString());
-        }
-        Assert.Single(handler.Requests);
-
-        await GetAsync(h, $"{Api}/current?location=Rome");
+            // The query asked for; the observation time is Open-Meteo's, not the time of the fetch
+            Assert.Equal(("paris", "2026-12-03T10:15:00Z"), (doc.RootElement.GetProperty("query").GetString(), doc.RootElement.GetProperty("observedAt").GetString()));
         Assert.Equal(2, handler.Requests.Count);
 
+        await GetAsync(h, $"{Api}/current?location=Rome");
+        Assert.Equal(4, handler.Requests.Count);
+
         time.Advance(TimeSpan.FromMinutes(10));
-        using (var doc = JsonDocument.Parse((await GetAsync(h, $"{Api}/current?location=Paris")).Body))
-            Assert.Equal("2026-12-03T10:25:00Z", doc.RootElement.GetProperty("observedAt").GetString());
-        Assert.Equal(3, handler.Requests.Count);
+        await GetAsync(h, $"{Api}/current?location=Paris");
+        Assert.Equal(6, handler.Requests.Count);
     }
 
     [Fact]
     public async Task TheCacheKeeps100Places_DroppingTheOldest()
     {
-        var handler = new FakeHandler(HttpStatusCode.OK, Answer);
+        var handler = new WeatherTestSupport.Handler();
         var service = new WeatherService(new HttpClient(handler));
         for (var i = 0; i <= WeatherService.CacheSize; i++) await service.CurrentAsync($"place{i}", default);
         await service.CurrentAsync("place100", default);
         await service.CurrentAsync("place1", default);
-        Assert.Equal(101, handler.Requests.Count);
+        Assert.Equal(101, handler.Lookups);
         await service.CurrentAsync("place0", default);
-        Assert.Equal(102, handler.Requests.Count);
+        Assert.Equal(102, handler.Lookups);
     }
 
     [Fact]
     public async Task OnAProtectedServer_ASignedInCaller_NoPermission()
     {
-        var handler = new FakeHandler(HttpStatusCode.OK, Answer);
+        var handler = new WeatherTestSupport.Handler();
         await using var h = await UsersTestHost.StartAsync(o => o.ProtectServer = true,
             configureCli: cli => cli.AddWeather(o => o.HttpClient = new HttpClient(handler)));
         var root = await h.RootTokenAsync();
@@ -304,20 +273,5 @@ public sealed class WeatherApiTests : IDisposable
         Assert.Equal("Rome", h.Service<WeatherService>().Resolve(" Rome "));
         // The route is mapped: a bad request is answered before any fetch
         Assert.Equal(HttpStatusCode.BadRequest, (await h.Client.GetAsync($"{Api}/forecast?days=9")).StatusCode);
-    }
-
-    [Theory]
-    [InlineData("2026-12-03 10:15 AM", true)]
-    [InlineData("2026-12-03 9:05 pm", true)]
-    [InlineData("2026-02-30 10:15 AM", false)]
-    [InlineData("2026-12-03 13:15 PM", false)]
-    [InlineData("2026-12-03 10:75 AM", false)]
-    [InlineData("2026-12-03T10:15:00Z", false)]
-    [InlineData("", false)]
-    public void ObservedAt_IsNullWithoutAParseableObservationTime(string localObsDateTime, bool observed)
-    {
-        using var doc = JsonDocument.Parse(Answer.Replace("2026-12-03 10:15 AM", localObsDateTime));
-        var current = Qodalis.Cli.Plugin.Weather.WeatherData.Current(doc.RootElement, "Paris", new DateTimeOffset(2026, 12, 3, 10, 15, 0, TimeSpan.Zero));
-        Assert.Equal(observed ? "2026-12-03T10:15:00Z" : null, current.ObservedAt);
     }
 }
