@@ -3,7 +3,7 @@ using Qodalis.Cli.Abstractions.Config;
 
 namespace Qodalis.Cli.Plugin.Admin.Services;
 
-/// <summary>The admin plugin's config providers: <c>auth</c> (read-only) and <c>logs</c>.</summary>
+/// <summary>The admin plugin's config providers: <c>auth</c> (read-only), <c>logs</c> and <c>console</c>.</summary>
 public static class AdminConfigProviders
 {
     /// <summary>How the Console signs users in: <c>password</c>, <c>users</c> or <c>external</c>.</summary>
@@ -118,5 +118,60 @@ public static class AdminConfigProviders
                 },
             ],
         });
+    }
+
+    /// <summary>The most pages the <c>console</c> provider's <c>hiddenPages</c> holds.</summary>
+    public const int ConsoleHiddenPagesMax = 100;
+
+    /// <summary>
+    /// <c>console</c>: settings of the Qodalis Console for every user. One section, <c>navigation</c>, with
+    /// <c>hiddenPages</c>: the Console pages (plugin ids) left out of the left menu; they stay reachable from the Plugins
+    /// page and by their address. At most 100 ids, each 1 to 100 characters of <c>[A-Za-z0-9._-]</c>; the stored array
+    /// is kept as sent, duplicates are removed when it is read (<see cref="ConsoleConfigProvider.HiddenPages"/>).
+    /// </summary>
+    public static ConsoleConfigProvider Console() => new();
+
+    /// <summary>The <c>console</c> config provider.</summary>
+    public sealed class ConsoleConfigProvider() : CliStoredConfigProvider(Options())
+    {
+        private static CliStoredConfigProviderOptions Options() => new()
+        {
+            Id = "console",
+            Title = "Qodalis Console",
+            Description = "Settings of the Qodalis Console for every user",
+            Order = 85,
+            Sections =
+            [
+                new CliConfigSectionDefinition
+                {
+                    Id = "navigation",
+                    Title = "Navigation",
+                    Settings =
+                    [
+                        new CliConfigSettingDefinition
+                        {
+                            Key = "hiddenPages", Label = "Pages hidden from the menu",
+                            Description = "Console pages (plugin ids) left out of the left menu for every user; they stay reachable from the Plugins page and by their address",
+                            Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
+                            Validation = new CliConfigValidation { Max = ConsoleHiddenPagesMax, Pattern = "^[A-Za-z0-9._-]+$" },
+                            Validate = value => value is JsonArray ids && ids.Any(id => id is JsonValue v && v.TryGetValue<string>(out var text) &&
+                                                                                         (text.Length is < 1 or > 100))
+                                ? "each id must be 1 to 100 characters"
+                                // The pattern's $ also matches before a final line break
+                                : value is JsonArray lines && lines.Any(id => id is JsonValue v && v.TryGetValue<string>(out var text) &&
+                                                                              text.AsSpan().IndexOfAny('\n', '\r') >= 0)
+                                    ? "an id may not contain a line break"
+                                    : null,
+                        },
+                    ],
+                },
+            ],
+        };
+
+        /// <summary>The ids hidden now (duplicates removed).</summary>
+        public HashSet<string> HiddenPages() =>
+            GetValue("navigation", "hiddenPages") is JsonArray ids
+                ? ids.Select(id => id is JsonValue v && v.TryGetValue<string>(out var text) ? text : null).OfType<string>().ToHashSet(StringComparer.Ordinal)
+                : [];
     }
 }
