@@ -132,4 +132,22 @@ public sealed class WeatherCommandTests
         Assert.Equal("Error: failed to fetch forecast data: place not found: Qzxqzx", Assert.IsType<TextOutput>(forecast.Blocks[^1]).Value);
         Assert.Equal(2, handler.Requests.Count);
     }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("not json")]
+    [InlineData("""{"current":{"time":"x"}}""")]
+    public async Task TheTextHandlers_AnUnusableAnswer_IsAFailedFetch_NotAnException(string forecast)
+    {
+        var http = new HttpClient(new WeatherTestSupport.Handler(forecast: forecast));
+        var current = await CliWeatherCommandProcessor.FetchWeather(http, "Paris", CancellationToken.None);
+        Assert.StartsWith("Error: failed to fetch weather data: ", current);
+        var days = await CliWeatherCommandProcessor.FetchForecast(http, "Paris", CancellationToken.None);
+        Assert.StartsWith("Error: failed to fetch forecast data: ", days);
+        if (forecast == "{}")
+        {
+            Assert.Equal("Error: failed to fetch weather data: unexpected answer from Open-Meteo", current);
+            Assert.Equal("Error: failed to fetch forecast data: unexpected answer from Open-Meteo", days);
+        }
+    }
 }

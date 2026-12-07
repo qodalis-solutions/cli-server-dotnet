@@ -67,6 +67,21 @@ public sealed class WeatherApiTests : IDisposable
         Assert.Equal("qodalis-cli/1.0", string.Join(' ', handler.Requests[0].Headers.GetValues("User-Agent")));
     }
 
+    [Theory]
+    [InlineData("current")]
+    [InlineData("forecast")]
+    public async Task ARepeatedLocation_IsIgnored_TheDefaultPlaceIsUsed_LikeNode(string route)
+    {
+        var (h, handler, _) = await StartAsync(defaultLocation: () => "Berlin");
+        await using var _ = h;
+        var (status, _) = await GetAsync(h, $"{Api}/{route}?location=Paris&location=London");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(Geocoding("Berlin"), handler.Urls.First());
+        // Even two over-long values are not a 400: Node ignores the array
+        var longValue = new string('a', 101);
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(h, $"{Api}/{route}?location={longValue}&location={longValue}")).Status);
+    }
+
     [Fact]
     public async Task Forecast_200_ThreeDaysByDefault_OrTheDaysAsked()
     {

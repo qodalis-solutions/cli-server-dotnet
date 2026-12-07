@@ -154,14 +154,14 @@ public static class AdminConfigProviders
                             Description = "Console pages (plugin ids) left out of the left menu for every user; they stay reachable from the Plugins page and by their address",
                             Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
                             Validation = new CliConfigValidation { Max = ConsoleHiddenPagesMax, Pattern = "^[A-Za-z0-9._-]+$" },
-                            Validate = value => value is JsonArray ids && ids.Any(id => id is JsonValue v && v.TryGetValue<string>(out var text) &&
-                                                                                         (text.Length is < 1 or > 100))
-                                ? "each id must be 1 to 100 characters"
-                                // The pattern's $ also matches before a final line break
-                                : value is JsonArray lines && lines.Any(id => id is JsonValue v && v.TryGetValue<string>(out var text) &&
-                                                                              text.AsSpan().IndexOfAny('\n', '\r') >= 0)
-                                    ? "an id may not contain a line break"
-                                    : null,
+                            Validate = value =>
+                            {
+                                if (value is not JsonArray ids) return null;
+                                var texts = ids.Select(id => id is JsonValue v && v.TryGetValue<string>(out var text) ? text : null).OfType<string>().ToList();
+                                // Explicit (the pattern already rejects it): a trailing newline must never pass
+                                if (texts.Any(t => t.AsSpan().IndexOfAny('\r', '\n') >= 0)) return "ids must not contain line breaks";
+                                return texts.Any(t => t.Length is < 1 or > 100) ? "each id must be 1 to 100 characters" : null;
+                            },
                         },
                     ],
                 },

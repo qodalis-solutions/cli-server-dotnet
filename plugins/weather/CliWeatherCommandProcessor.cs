@@ -91,7 +91,7 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
     }
 
     /// <summary>A failed fetch or an answer without the fields read (not a cancellation of the request).</summary>
-    private static bool IsFetchFailure(Exception ex, CancellationToken cancellationToken) =>
+    internal static bool IsFetchFailure(Exception ex, CancellationToken cancellationToken) =>
         ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested;
 
     /// <summary>
@@ -175,9 +175,9 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
                    $"  Visibility:  {N(w.VisibilityKm)} km\n" +
                    $"  Pressure:    {N(w.PressureHpa)} hPa";
         }
-        catch (Exception ex) when (ex is HttpRequestException or PlaceNotFoundException)
+        catch (Exception ex) when (IsFetchFailure(ex, cancellationToken))
         {
-            return $"Failed to fetch weather data: {ex.Message}";
+            return $"Error: failed to fetch weather data: {ex.Message}";
         }
     }
 
@@ -194,9 +194,9 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
                 lines.Add($"  {day.Date}: {day.Condition}, {N(day.MinC)}°C - {N(day.MaxC)}°C, rain {N(day.Rain)}%");
             return string.Join("\n", lines);
         }
-        catch (Exception ex) when (ex is HttpRequestException or PlaceNotFoundException)
+        catch (Exception ex) when (IsFetchFailure(ex, cancellationToken))
         {
-            return $"Failed to fetch forecast data: {ex.Message}";
+            return $"Error: failed to fetch forecast data: {ex.Message}";
         }
     }
 }

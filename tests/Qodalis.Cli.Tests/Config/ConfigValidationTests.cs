@@ -146,6 +146,9 @@ public class ConfigValidationTests
     public void Pattern_StringItemsUrlSecret()
     {
         Assert.Null(V("string", "abc", new CliConfigValidation { Pattern = "^[a-z]+$" }));
+        Assert.Equal("must match ^[a-z]+$", V("string", "abc\n", new CliConfigValidation { Pattern = "^[a-z]+$" }));
+        Assert.Null(V("string", "abc", new CliConfigValidation { Pattern = "^[a-z]+$" }));
+        Assert.Null(V("string", "a$", new CliConfigValidation { Pattern = "^[a$]+$" }));
         Assert.Equal("must match ^[a-z]+$", V("string", "ABC", new CliConfigValidation { Pattern = "^[a-z]+$" }));
         Assert.Equal("'x' must match ^\\d+$", V("string[]", J("[\"1\",\"x\"]"), new CliConfigValidation { Pattern = "^\\d+$" }));
         Assert.Equal("must match ^https:", V("url", "http://a.b", new CliConfigValidation { Pattern = "^https:" }));

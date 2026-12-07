@@ -110,6 +110,23 @@ public sealed class ConsoleConfigProviderTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnIdWithATrailingLineBreak_IsRefusedByThePatternWithTheNodeText()
+    {
+        var res = await PatchPages("[\"billing\\n\"]");
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+        var body = await res.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("'billing\n' must match ^[A-Za-z0-9._-]+$", FindString(body, "must match"));
+    }
+
+    private static string? FindString(JsonElement e, string part) => e.ValueKind switch
+    {
+        JsonValueKind.String => e.GetString()!.Contains(part) ? e.GetString() : null,
+        JsonValueKind.Object => e.EnumerateObject().Select(p => FindString(p.Value, part)).FirstOrDefault(x => x != null),
+        JsonValueKind.Array => e.EnumerateArray().Select(x => FindString(x, part)).FirstOrDefault(x => x != null),
+        _ => null,
+    };
+
+    [Fact]
     public async Task TheStoredArrayIsReturnedAsSent_DuplicatesAndAll()
     {
         Assert.Equal(HttpStatusCode.OK, (await PatchPages("""["weather","weather","billing","weather"]""")).StatusCode);
