@@ -27,7 +27,7 @@ public sealed class WeatherPluginEntry : ICliPluginEntry
     {
         var settings = context.Settings(new CliPluginSettingsOptions
         {
-            Title = "Weather", Description = "The weather commands (wttr.in)", Settings = [.. Settings],
+            Title = "Weather", Description = "The weather commands (Open-Meteo)", Settings = [.. Settings],
         });
         context.Builder.AddWeather(o => o.DefaultLocation = () => settings.GetValue("settings", "defaultLocation")?.ToString());
     }

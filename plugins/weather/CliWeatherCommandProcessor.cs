@@ -29,7 +29,7 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
     ];
 
     public override string? Documentation { get; set; } =
-        "Weather from wttr.in, fetched by the server. Give the place as the value or with --location; the default is London.";
+        "Weather from Open-Meteo, fetched by the server. Give the place as the value or with --location; the default is London.";
 
     /// <inheritdoc />
     public override IEnumerable<ICliCommandProcessor>? Processors { get; set; }
@@ -38,7 +38,7 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
     private readonly HttpClient _http;
 
     /// <param name="defaultLocation">The place when a command names none (read on every command; default London).</param>
-    /// <param name="httpClient">The client that calls wttr.in (default: one shared client).</param>
+    /// <param name="httpClient">The client that calls Open-Meteo (default: one shared client).</param>
     public CliWeatherCommandProcessor(Func<string?>? defaultLocation = null, HttpClient? httpClient = null)
     {
         _defaultLocation = defaultLocation;
@@ -105,7 +105,7 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
         var progress = output.Progress($"Fetching the weather for {location}");
         try
         {
-            var weather = WeatherData.Current(await WeatherData.FetchAsync(http, location, cancellationToken), location, DateTimeOffset.UtcNow);
+            var weather = WeatherData.Current(await WeatherData.FetchAsync(http, location, cancellationToken), location);
             var entries = new List<KeyValuePair<string, object?>>
             {
                 new("Condition", weather.Condition),
@@ -160,13 +160,13 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
     private static string N(double? value) => value?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
 
     /// <summary>
-    /// Fetches current weather conditions from wttr.in for the specified location (the text before output v2).
+    /// Fetches current weather conditions from Open-Meteo for the specified location (the text before output v2).
     /// </summary>
     internal static async Task<string> FetchWeather(HttpClient http, string location, CancellationToken cancellationToken)
     {
         try
         {
-            var w = WeatherData.Current(await WeatherData.FetchAsync(http, location, cancellationToken), location, DateTimeOffset.UtcNow);
+            var w = WeatherData.Current(await WeatherData.FetchAsync(http, location, cancellationToken), location);
             return $"Weather for {w.Location}\n" +
                    $"  Condition:   {w.Condition}\n" +
                    $"  Temperature: {N(w.TemperatureC)}°C (feels like {N(w.FeelsLikeC)}°C)\n" +
@@ -175,14 +175,14 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
                    $"  Visibility:  {N(w.VisibilityKm)} km\n" +
                    $"  Pressure:    {N(w.PressureHpa)} hPa";
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException or PlaceNotFoundException)
         {
             return $"Failed to fetch weather data: {ex.Message}";
         }
     }
 
     /// <summary>
-    /// Fetches a 3-day weather forecast from wttr.in for the specified location (the text before output v2).
+    /// Fetches a 3-day weather forecast from Open-Meteo for the specified location (the text before output v2).
     /// </summary>
     internal static async Task<string> FetchForecast(HttpClient http, string location, CancellationToken cancellationToken)
     {
@@ -194,7 +194,7 @@ public class CliWeatherCommandProcessor : Cli.CliCommandProcessor, ICliOutputCom
                 lines.Add($"  {day.Date}: {day.Condition}, {N(day.MinC)}°C - {N(day.MaxC)}°C, rain {N(day.Rain)}%");
             return string.Join("\n", lines);
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException or PlaceNotFoundException)
         {
             return $"Failed to fetch forecast data: {ex.Message}";
         }

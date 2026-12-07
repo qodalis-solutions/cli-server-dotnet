@@ -21,7 +21,7 @@ public class WeatherModule : Cli.CliModule
     public override IEnumerable<ICliCommandProcessor> Processors { get; }
 
     /// <param name="defaultLocation">The place when a command names none, read on every command (default London).</param>
-    /// <param name="httpClient">The client that calls wttr.in (default: one shared client).</param>
+    /// <param name="httpClient">The client that calls Open-Meteo (default: one shared client).</param>
     public WeatherModule(Func<string?>? defaultLocation = null, HttpClient? httpClient = null)
     {
         Processors = [new CliWeatherCommandProcessor(defaultLocation, httpClient)];

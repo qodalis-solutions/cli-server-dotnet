@@ -33,6 +33,8 @@
     <None Include="fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- The Docker plugin's fixtures (a copy of cli-server-node/plugins/docker/fixtures) for the fake Engine API, in docker-fixtures/ -->
     <None Include="..\..\plugins\docker\fixtures\**\*" Link="docker-fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The weather plugin's fixtures (shared with cli-server-node: Open-Meteo answers and the expected answers), in weather-fixtures/ -->
+    <None Include="..\..\plugins\weather\fixtures\**\*" Link="weather-fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

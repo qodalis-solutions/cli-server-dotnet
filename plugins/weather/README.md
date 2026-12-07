@@ -2,7 +2,7 @@
 
 Weather plugin for [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet): commands for the
 current weather and a 3-day forecast, a REST API for the same data and the Qodalis Console's Weather page, all from the
-[wttr.in](https://wttr.in) API.
+[Open-Meteo](https://open-meteo.com) API (no key needed).
 
 ## Install
 
@@ -22,7 +22,7 @@ builder.Services.AddControllers().AddCli(cli =>
 ```
 
 `AddWeather` options: `DefaultLocation` (read on every command and request; null or blank: London), `HttpClient` (the
-client that calls wttr.in; tests pass one with a fake handler) and `TimeProvider` (the API cache's clock).
+client that calls Open-Meteo; tests pass one with a fake handler) and `TimeProvider` (the API cache's clock).
 `cli.AddModule(new WeatherModule())` still adds the commands alone, without the API or the page.
 
 ## Commands
@@ -65,12 +65,12 @@ Pressure (hPa): 1015
 
 `weather forecast Paris` prints a table Date, Condition, Min (°C), Max (°C), Rain (%). A failed fetch is an error
 (`Error: failed to fetch weather data: <message>`), exit code 1. `new WeatherModule(defaultLocation, httpClient)` takes
-the `HttpClient` that calls wttr.in (tests pass one with a fake handler).
+the `HttpClient` that calls Open-Meteo (tests pass one with a fake handler).
 
 ## REST API
 
-Mounted under the server's API base, `/api/v1/qcli/weather`. JSON is camelCase; a number wttr.in sent no usable value
-for is `null`.
+Mounted under the server's API base, `/api/v1/qcli/weather`. JSON is camelCase; a value Open-Meteo sent no usable number
+for is `null` (temperatures, humidity, wind and pressure are whole numbers, visibility has one decimal).
 
 `GET /api/v1/qcli/weather/current?location=<place>`: `location` is optional (missing or blank: the `defaultLocation`
 setting, default London).
@@ -81,9 +81,12 @@ setting, default London).
   "pressureHpa": 1016, "observedAt": "2026-12-03T10:15:00Z" }
 ```
 
-`query` is the place asked for (after the default was applied), `location` is `<area>, <country>` as the commands print
-it, `observedAt` is the moment the server received wttr.in's answer, in UTC (wttr.in's local observation time carries
-no zone); null when wttr.in sends no observation time that can be parsed.
+`query` is the place asked for (after the default was applied), `location` is the place Open-Meteo's geocoder found
+(`<name>, <country>`, as the commands print it; a `<lat>,<lon>` place is not geocoded and is named as asked).
+`observedAt` is Open-Meteo's observation time (`current.time`, local) converted to UTC with `utc_offset_seconds`, whole
+seconds; null when it cannot be parsed. A place can be a name (`Paris`), a name with a country, region or country code
+(`Paris, France`: the first result matching it is used) or coordinates (`51.5,-0.12`). The place is geocoded first, then
+its forecast fetched.
 
 `GET /api/v1/qcli/weather/forecast?location=<place>&days=<1-3>`: `days` is optional (missing: 3; a blank or repeated `days` is 400).
 
@@ -92,16 +95,17 @@ no zone); null when wttr.in sends no observation time that can be parsed.
   "days": [ { "date": "2026-12-03", "condition": "Light rain", "minC": 6, "maxC": 11, "rain": 80 } ] }
 ```
 
-The values `weather forecast` shows: the condition and `rain` (chance of rain, %) at noon, the day's min and max.
+The condition is the WMO weather code of the day as text; `rain` is the day's highest chance of rain (%).
 
 | Status | Body |
 |---|---|
 | 400 | `{ "error": "location is too long (100 characters at most)" }` |
 | 400 | `{ "error": "days must be a number from 1 to 3" }` (forecast) |
-| 502 | `{ "error": "failed to fetch weather data: <message>" }`: wttr.in failed or answered something unusable |
+| 404 | `{ "error": "place not found: <place>" }`: the geocoder knows no such place |
+| 502 | `{ "error": "failed to fetch weather data: <message>" }`: Open-Meteo failed or answered something unusable |
 
 Answers are cached in memory per place (lower-cased, trimmed) for 10 minutes, at most 100 places (the oldest dropped),
-and shared by both routes: one wttr.in call serves both. The commands keep fetching live. On a protected server
+and shared by both routes: one Open-Meteo lookup serves both. The commands keep fetching live. On a protected server
 (users plugin) the routes need a signed-in caller and no specific permission, like the commands.
 
 ## Console page
@@ -130,3 +134,7 @@ Its settings (config provider `weather` unless noted; code options are their def
 ## License
 
 MIT
+
+## Attribution
+
+Weather data by Open-Meteo.com (CC BY 4.0)

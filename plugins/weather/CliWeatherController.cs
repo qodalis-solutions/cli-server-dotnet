@@ -6,7 +6,7 @@ namespace Qodalis.Cli.Plugin.Weather;
 
 /// <summary>
 /// The weather API (<c>/api/v1/qcli/weather</c>), the Console's Weather page reads it: the current weather and the
-/// forecast of a place, from wttr.in through <see cref="WeatherService"/> (cached for 10 minutes). On a protected
+/// forecast of a place, from Open-Meteo through <see cref="WeatherService"/> (cached for 10 minutes). On a protected
 /// server any signed-in caller may read it (no permission, like the commands).
 /// </summary>
 [ApiController]
@@ -42,12 +42,16 @@ public sealed class CliWeatherController(WeatherService weather) : ControllerBas
             ? Error(StatusCodes.Status400BadRequest, $"location is too long ({MaxLocationLength} characters at most)")
             : null;
 
-    /// <summary>200 with the answer; 502 <c>failed to fetch weather data: &lt;message&gt;</c> when wttr.in fails or answers something unusable.</summary>
+    /// <summary>200 with the answer; 404 <c>place not found: &lt;place&gt;</c>; 502 <c>failed to fetch weather data: &lt;message&gt;</c> when Open-Meteo fails or answers something unusable.</summary>
     private async Task<IActionResult> FetchAsync<T>(Func<Task<T>> fetch, CancellationToken cancellationToken)
     {
         try
         {
             return Ok(await fetch());
+        }
+        catch (PlaceNotFoundException ex)
+        {
+            return Error(StatusCodes.Status404NotFound, ex.Message);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
