@@ -1,3 +1,4 @@
+using System.Text;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -128,12 +129,33 @@ public static class CliConfigValues
     {
         try
         {
-            return Regex.IsMatch(value, pattern, RegexOptions.None, TimeSpan.FromSeconds(1));
+            return Regex.IsMatch(value, EndOfInput(pattern), RegexOptions.None, TimeSpan.FromSeconds(1));
         }
         catch (Exception ex) when (ex is ArgumentException or RegexMatchTimeoutException)
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// The pattern with every <c>$</c> outside a character class turned into <c>\z</c>: in .NET <c>$</c> also matches before a
+    /// final line break, in JavaScript it does not (<c>billing\n</c> must not match <c>^[a-z]+$</c>).
+    /// </summary>
+    internal static string EndOfInput(string pattern)
+    {
+        if (!pattern.Contains('$')) return pattern;
+        var sb = new StringBuilder(pattern.Length + 4);
+        var inClass = false;
+        for (var i = 0; i < pattern.Length; i++)
+        {
+            var c = pattern[i];
+            if (c == '\\' && i + 1 < pattern.Length) { sb.Append(c).Append(pattern[++i]); continue; }
+            if (c == '[') inClass = true;
+            else if (c == ']') inClass = false;
+            if (c == '$' && !inClass) sb.Append("\\z");
+            else sb.Append(c);
+        }
+        return sb.ToString();
     }
 
     private static string Num(double d) => d.ToString(CultureInfo.InvariantCulture);

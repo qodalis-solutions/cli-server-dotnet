@@ -18,16 +18,18 @@ public sealed class CliWeatherController(WeatherService weather) : ControllerBas
 
     /// <summary>The current weather of <paramref name="location"/> (default: the plugin's <c>defaultLocation</c>).</summary>
     [HttpGet("current")]
-    public Task<IActionResult> Current([FromQuery] string? location, CancellationToken cancellationToken)
+    public Task<IActionResult> Current(CancellationToken cancellationToken)
     {
+        var location = AskedLocation();
         if (InvalidLocation(location) is { } error) return Task.FromResult(error);
         return FetchAsync(() => weather.CurrentAsync(weather.Resolve(location), cancellationToken), cancellationToken);
     }
 
     /// <summary>The forecast of <paramref name="location"/>, <paramref name="days"/> days (1 to 3, default 3).</summary>
     [HttpGet("forecast")]
-    public Task<IActionResult> Forecast([FromQuery] string? location, [FromQuery] string? days, CancellationToken cancellationToken)
+    public Task<IActionResult> Forecast(CancellationToken cancellationToken)
     {
+        var location = AskedLocation();
         if (InvalidLocation(location) is { } error) return Task.FromResult(error);
         var count = 3;
         // Missing: 3; anything else must be 1 to 3 in digits (blank, 1.5 or a repeated days is 400)
@@ -35,6 +37,13 @@ public sealed class CliWeatherController(WeatherService weather) : ControllerBas
         if (raw.Count > 0 && (raw.Count > 1 || !int.TryParse((raw[0] ?? string.Empty).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out count) || count is < 1 or > 3))
             return Task.FromResult<IActionResult>(Error(StatusCodes.Status400BadRequest, "days must be a number from 1 to 3"));
         return FetchAsync(() => weather.ForecastAsync(weather.Resolve(location), count, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>The <c>location</c> query value; null when missing or repeated (Express gives an array, which the default place replaces).</summary>
+    private string? AskedLocation()
+    {
+        var raw = Request.Query["location"];
+        return raw.Count == 1 ? raw[0] : null;
     }
 
     private IActionResult? InvalidLocation(string? location) =>
