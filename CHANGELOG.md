@@ -3,8 +3,9 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
-## Unreleased
+## 1.0.0-beta.42
 
+- The admin plugin embeds Qodalis Console 1.0.0-beta.39.
 - **Weather plugin: Open-Meteo instead of wttr.in.** The place is geocoded (`geocoding-api.open-meteo.com`: the text before the first comma is the name, the rest matches a result's country, country code or region; a `<lat>,<lon>` place is not geocoded) and its 3-day forecast fetched (`api.open-meteo.com`). Numbers are rounded half away from zero (visibility to one decimal), the condition is the WMO weather code as text, the wind direction a 16-point compass name, `observedAt` Open-Meteo's observation time in UTC and the forecast's `rain` the day's highest chance of rain. An unknown place is `404 { "error": "place not found: <place>" }` from the API and `Error: failed to fetch weather data: place not found: <place>` from the commands. Weather data by Open-Meteo.com (CC BY 4.0). The fixtures in `plugins/weather/fixtures` are shared with the Node server; tests replay every scenario and compare the URLs, the REST answers and the command transcripts.
 - **Console settings** (admin plugin): a `console` config provider (order 85, section `navigation`) with `hiddenPages`, the Console pages (plugin ids) left out of the left menu for every user. At most 100 ids of 1 to 100 characters `[A-Za-z0-9._-]` (line breaks refused); the stored array is kept as sent and duplicates are removed when it is read. `GET /console/extensions` (and `/dashboard/extensions`) adds `"menu": false` to the hidden pages and no field to the others. Stored in the same store as the `logs` provider.
 
