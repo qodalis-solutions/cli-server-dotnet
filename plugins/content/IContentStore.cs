@@ -1,0 +1,101 @@
+namespace Qodalis.Cli.Plugin.Content;
+
+/// <summary>
+/// Where the content plugin keeps its data: an in-memory store (<see cref="InMemoryContentStore"/>, tests and the demo)
+/// or a database (<c>Qodalis.Cli.Plugin.Content.EfCore</c>). Implementations are singletons and thread-safe. The rules
+/// (slugs, statuses, revisions, comment moderation) live in <see cref="ContentService"/>; a store only keeps and finds.
+/// </summary>
+public interface IContentStore
+{
+    // Articles
+
+    Task<ContentArticle?> GetArticleAsync(string id, CancellationToken ct = default);
+
+    /// <summary>The article whose current slug is <paramref name="slug"/>.</summary>
+    Task<ContentArticle?> GetArticleBySlugAsync(string slug, CancellationToken ct = default);
+
+    /// <summary>The id of the article that had <paramref name="slug"/> before (a redirect).</summary>
+    Task<string?> FindArticleIdByOldSlugAsync(string slug, CancellationToken ct = default);
+
+    Task<ContentArticle?> GetArticleBySourceUrlAsync(string sourceUrl, CancellationToken ct = default);
+
+    /// <summary>Whether another article has the slug now or had it before.</summary>
+    Task<bool> SlugTakenAsync(string slug, string? exceptArticleId, CancellationToken ct = default);
+
+    Task<ContentPage<ContentArticle>> QueryArticlesAsync(ContentArticleQuery query, CancellationToken ct = default);
+
+    /// <summary>The <c>scheduled</c> articles whose <c>PublishAt</c> is due.</summary>
+    Task<IReadOnlyList<ContentArticle>> DueScheduledAsync(DateTimeOffset now, CancellationToken ct = default);
+
+    /// <summary>
+    /// Inserts or updates the article with its categories, tags and terms; remembers <paramref name="retiredSlugs"/> as old
+    /// slugs (and forgets the article's old slug equal to its current one); stores <paramref name="revision"/> and keeps
+    /// only the newest <paramref name="keepRevisions"/>.
+    /// </summary>
+    Task SaveArticleAsync(ContentArticle article, IReadOnlyList<string> retiredSlugs, ContentRevision? revision, int keepRevisions, CancellationToken ct = default);
+
+    /// <summary>Removes the article and its slugs, links, revisions, comments and reports.</summary>
+    Task<bool> DeleteArticleAsync(string id, CancellationToken ct = default);
+
+    Task<IReadOnlyList<ContentRevision>> ListRevisionsAsync(string articleId, CancellationToken ct = default);
+
+    Task<ContentRevision?> GetRevisionAsync(string articleId, int revision, CancellationToken ct = default);
+
+    // Categories and taxonomies
+
+    Task<IReadOnlyList<ContentCategoryCount>> ListCategoriesAsync(CancellationToken ct = default);
+
+    Task<ContentCategory?> GetCategoryAsync(string id, CancellationToken ct = default);
+
+    Task<ContentCategory?> GetCategoryBySlugAsync(string slug, CancellationToken ct = default);
+
+    Task SaveCategoryAsync(ContentCategory category, CancellationToken ct = default);
+
+    /// <summary>Removes the category, its links to articles, and moves its children to its parent.</summary>
+    Task<bool> DeleteCategoryAsync(string id, CancellationToken ct = default);
+
+    Task<IReadOnlyList<ContentTaxonomy>> ListTaxonomiesAsync(CancellationToken ct = default);
+
+    // Sources
+
+    Task<IReadOnlyList<ContentSource>> ListSourcesAsync(CancellationToken ct = default);
+
+    Task<ContentSource?> GetSourceAsync(string id, CancellationToken ct = default);
+
+    Task SaveSourceAsync(ContentSource source, CancellationToken ct = default);
+
+    Task<bool> DeleteSourceAsync(string id, CancellationToken ct = default);
+
+    // Comments
+
+    Task<ContentComment?> GetCommentAsync(string id, CancellationToken ct = default);
+
+    Task SaveCommentAsync(ContentComment comment, CancellationToken ct = default);
+
+    Task<ContentPage<ContentComment>> QueryCommentsAsync(ContentCommentQuery query, CancellationToken ct = default);
+
+    /// <summary>The approved comments of an article, oldest first.</summary>
+    Task<ContentPage<ContentComment>> QueryApprovedCommentsAsync(string articleId, int page, int size, CancellationToken ct = default);
+
+    /// <summary>Sets the article's <c>CommentCount</c> to its approved comments and returns it.</summary>
+    Task<int> RecountCommentsAsync(string articleId, CancellationToken ct = default);
+
+    /// <summary>The comments (any status) from a hashed IP since a time: the guest rate limit.</summary>
+    Task<int> CountCommentsByIpSinceAsync(string ipHash, DateTimeOffset since, CancellationToken ct = default);
+
+    Task AddReportAsync(ContentReport report, CancellationToken ct = default);
+
+    Task<IReadOnlyList<ContentReport>> ListReportsAsync(IReadOnlyCollection<string> commentIds, CancellationToken ct = default);
+
+    // Settings and statistics
+
+    /// <summary>The raw settings by key (JSON values).</summary>
+    Task<IReadOnlyDictionary<string, string>> GetSettingsAsync(CancellationToken ct = default);
+
+    Task SetSettingAsync(string key, string json, CancellationToken ct = default);
+
+    /// <summary>The articles per status.</summary>
+    Task<IReadOnlyDictionary<string, int>> CountArticlesByStatusAsync(CancellationToken ct = default);
+
+    Task<int> CountPendingCommentsAsync(CancellationToken ct = default);
+}

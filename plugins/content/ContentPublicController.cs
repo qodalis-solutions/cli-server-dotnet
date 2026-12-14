@@ -1,0 +1,160 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
+using Qodalis.Cli.Security;
+
+namespace Qodalis.Cli.Plugin.Content;
+
+/// <summary>The body of <c>PATCH /comments/{id}</c>.</summary>
+public sealed class ContentCommentEdit
+{
+    public string? Body { get; set; }
+}
+
+/// <summary>The body of <c>POST /comments/{id}/report</c>.</summary>
+public sealed class ContentReportInput
+{
+    public string? Reason { get; set; }
+}
+
+/// <summary>
+/// The public read API at <c>/api/qcli/content/public</c> for the host's site: published articles, their approved comments,
+/// the RSS and Atom feeds and the sitemap. Anonymous (<c>CliBuilder.AddPublicRoute</c>); posting a comment needs a signed-in
+/// user, or the <c>allowGuests</c> setting. Every GET carries an <c>ETag</c> (a hash of the body) and
+/// <c>Cache-Control: public, max-age=…</c>, and answers 304 to a matching <c>If-None-Match</c>.
+/// </summary>
+[ApiController]
+[Route(Prefix)]
+[ContentErrors]
+public sealed class ContentPublicController(ContentService content) : ControllerBase
+{
+    public const string Prefix = "/api/qcli/content/public";
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    // ---------------------------------------------------------------- caching
+
+    private IActionResult Cached(string contentType, string body)
+    {
+        var etag = "\"" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body)))[..32].ToLowerInvariant() + "\"";
+        Response.Headers.ETag = etag;
+        Response.Headers.CacheControl = $"public, max-age={content.Options.MaxAgeSeconds}";
+        if (Request.Headers.IfNoneMatch.Count > 0 && Request.Headers.IfNoneMatch.Any(v => Matches(v, etag))) return StatusCode(StatusCodes.Status304NotModified);
+        return new ContentResult { Content = body, ContentType = contentType, StatusCode = 200 };
+    }
+
+    private static bool Matches(string? header, string etag) =>
+        header != null && header.Split(',').Select(t => t.Trim()).Any(t => t == "*" || (t.StartsWith("W/", StringComparison.Ordinal) ? t[2..] : t) == etag);
+
+    private IActionResult CachedJson(object value) => Cached("application/json; charset=utf-8", JsonSerializer.Serialize(value, Json));
+
+    // ---------------------------------------------------------------- articles
+
+    [HttpGet("articles")]
+    public async Task<IActionResult> Articles([FromQuery] string? category, [FromQuery] string? tag, [FromQuery] string? language, [FromQuery] string? kind,
+        [FromQuery] string? q, [FromQuery] string? from, [FromQuery] string? to, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct)
+    {
+        if (!string.IsNullOrEmpty(kind) && !ContentKinds.All.Contains(kind)) throw ContentException.BadRequest("unknown kind", "kind");
+        var query = new ContentArticleQuery
+        {
+            CategoryId = category, Tag = tag, Language = language, Kind = kind, Q = q, From = Date(from, "from"), To = Date(to, "to"),
+            Terms = ContentAdminController.TaxonomyFilters(Request.Query), Sort = "-publishedAt", Page = Math.Max(page ?? 1, 1), Size = Math.Clamp(size ?? 20, 1, 100),
+        };
+        var result = await content.ListPublicArticlesAsync(query, ct);
+        return CachedJson(new { items = result.Items.Select(ContentViews.PublicSummary), total = result.Total });
+    }
+
+    private static DateTimeOffset? Date(string? value, string field)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        if (DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var date)) return date;
+        throw ContentException.BadRequest($"{field} must be an ISO 8601 date", field);
+    }
+
+    [HttpGet("articles/{slug}")]
+    public async Task<IActionResult> Article(string slug, CancellationToken ct)
+    {
+        var (article, redirectTo) = await content.GetPublicArticleAsync(slug, ct);
+        if (redirectTo != null)
+        {
+            Response.Headers.Location = $"{Request.PathBase}{Prefix}/articles/{Uri.EscapeDataString(redirectTo)}";
+            return StatusCode(StatusCodes.Status301MovedPermanently);
+        }
+        return article == null ? throw ContentException.NotFound("article not found") : CachedJson(ContentViews.PublicArticle(article));
+    }
+
+    // ---------------------------------------------------------------- comments
+
+    [HttpGet("articles/{slug}/comments")]
+    public async Task<IActionResult> Comments(string slug, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct)
+    {
+        var result = await content.ListPublicCommentsAsync(slug, Math.Max(page ?? 1, 1), Math.Clamp(size ?? 20, 1, 100), ct);
+        return CachedJson(new { items = result.Items.Select(c => ContentViews.PublicComment(c)), total = result.Total });
+    }
+
+    [HttpPost("articles/{slug}/comments")]
+    public async Task<IActionResult> AddComment(string slug, [FromBody] ContentCommentInput input, CancellationToken ct)
+    {
+        var comment = await content.AddCommentAsync(slug, input, HttpContext.GetCliPrincipal(), HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
+        // a spam comment looks like a pending one to its author
+        return StatusCode(StatusCodes.Status201Created, ContentViews.PublicComment(comment, comment.Status == ContentCommentStatuses.Spam ? ContentCommentStatuses.Pending : null));
+    }
+
+    [HttpPatch("comments/{id}")]
+    public async Task<IActionResult> EditComment(string id, [FromBody] ContentCommentEdit input, CancellationToken ct) =>
+        Ok(ContentViews.PublicComment(await content.EditCommentAsync(id, input.Body, HttpContext.GetCliPrincipal(), ct)));
+
+    [HttpDelete("comments/{id}")]
+    public async Task<IActionResult> DeleteComment(string id, CancellationToken ct)
+    {
+        await content.DeleteOwnCommentAsync(id, HttpContext.GetCliPrincipal(), ct);
+        return NoContent();
+    }
+
+    [HttpPost("comments/{id}/report")]
+    public async Task<IActionResult> Report(string id, [FromBody] ContentReportInput input, CancellationToken ct)
+    {
+        await content.ReportCommentAsync(id, input.Reason, HttpContext.GetCliPrincipal(), ct);
+        return NoContent();
+    }
+
+    // ---------------------------------------------------------------- feeds and sitemap
+
+    private string ArticleUrl(string slug)
+    {
+        if (!string.IsNullOrWhiteSpace(content.Options.PublicBaseUrlValue)) return $"{content.Options.PublicBaseUrlValue.TrimEnd('/')}/{slug}";
+        return $"{Request.Scheme}://{Request.Host}{Request.PathBase}{Prefix}/articles/{slug}";
+    }
+
+    private string SiteUrl() =>
+        string.IsNullOrWhiteSpace(content.Options.PublicBaseUrlValue) ? $"{Request.Scheme}://{Request.Host}{Request.PathBase}{Prefix}/articles" : content.Options.PublicBaseUrlValue.TrimEnd('/');
+
+    private async Task<IReadOnlyList<ContentArticle>> NewestAsync(string? language, string? category, int count, CancellationToken ct) =>
+        (await content.ListPublicArticlesAsync(new ContentArticleQuery { Language = language, CategoryId = category, Sort = "-publishedAt", Size = count }, ct)).Items;
+
+    [HttpGet("feed.xml")]
+    public async Task<IActionResult> Rss([FromQuery] string? language, [FromQuery] string? category, CancellationToken ct) =>
+        Cached("application/rss+xml; charset=utf-8", ContentFeeds.Rss(content.Options.FeedTitle, SiteUrl(), await NewestAsync(language, category, 50, ct), ArticleUrl));
+
+    [HttpGet("atom.xml")]
+    public async Task<IActionResult> Atom([FromQuery] string? language, [FromQuery] string? category, CancellationToken ct) =>
+        Cached("application/atom+xml; charset=utf-8",
+            ContentFeeds.Atom(content.Options.FeedTitle, SiteUrl(), $"{Request.Scheme}://{Request.Host}{Request.PathBase}{Prefix}/atom.xml", await NewestAsync(language, category, 50, ct), ArticleUrl));
+
+    [HttpGet("sitemap.xml")]
+    public async Task<IActionResult> Sitemap(CancellationToken ct)
+    {
+        var all = new List<ContentArticle>();
+        for (var page = 1; all.Count < 50000; page++)
+        {
+            var result = await content.ListPublicArticlesAsync(new ContentArticleQuery { Sort = "-publishedAt", Size = 100, Page = page }, ct);
+            all.AddRange(result.Items);
+            if (result.Items.Count < 100 || all.Count >= result.Total) break;
+        }
+        return Cached("application/xml; charset=utf-8", ContentFeeds.Sitemap(all, ArticleUrl));
+    }
+}
