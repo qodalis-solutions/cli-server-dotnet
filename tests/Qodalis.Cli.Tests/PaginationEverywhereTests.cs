@@ -292,4 +292,46 @@ public class PaginationAuditTests : IDisposable
         Assert.Equal(4, (await get("x?page=1&size=1&event=login&q=user")).Item2.GetProperty("total").GetInt32());
         Assert.Equal(JsonValueKind.Array, PagingChecks.Of(await new Qodalis.Cli.Plugin.Audit.Controllers.CliAuditController(store).GetEntries(null, null, null, null, null)).Body.ValueKind);
     }
+
+    [Theory]
+    [MemberData(nameof(Stores))]
+    public async Task AuditStats_CountTheWholeRange_PerBucketAndPerEvent_WithTheListFilters(bool ef)
+    {
+        Qodalis.Cli.Abstractions.Audit.IAuditStore store;
+        if (ef)
+        {
+            var options = new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<Qodalis.Cli.Plugin.Audit.EfCore.AuditStorageDbContext>().UseSqlite(_connection).Options;
+            store = new Qodalis.Cli.Plugin.Audit.EfCore.EfCoreAuditStore(new SqliteContextFactory<Qodalis.Cli.Plugin.Audit.EfCore.AuditStorageDbContext>(options, o => new Qodalis.Cli.Plugin.Audit.EfCore.AuditStorageDbContext(o)));
+        }
+        else store = new Qodalis.Cli.Plugin.Audit.InMemoryAuditStore(5000);
+        await SeedAsync(store);
+        // more than the 1000-entry page cap: 1100 more "bulk" entries in the same range
+        for (var i = 0; i < 1100; i++)
+            await store.LogAsync(new Qodalis.Cli.Abstractions.Audit.AuditEntry { Event = "bulk", Username = "bulk", Timestamp = 1000 + i % 7 });
+
+        async Task<JsonElement> Stats(string query)
+        {
+            var http = new DefaultHttpContext();
+            var controller = new Qodalis.Cli.Plugin.Audit.Controllers.CliAuditController(store) { ControllerContext = new ControllerContext { HttpContext = http } };
+            var qs = new QueryString("?" + query);
+            http.Request.QueryString = qs;
+            string? S(string k) => http.Request.Query.TryGetValue(k, out var v) ? v.ToString() : null;
+            var (status, body) = PagingChecks.Of(await controller.GetStats(S("event"), S("username"), S("q"), S("from"), S("to"), S("buckets")));
+            Assert.Equal(200, status);
+            return body;
+        }
+
+        var all = await Stats("from=1000&to=1007&buckets=7");
+        Assert.Equal(1107, all.GetProperty("total").GetInt32());
+        Assert.Equal(7, all.GetProperty("buckets").GetArrayLength());
+        Assert.Equal(1107, all.GetProperty("buckets").EnumerateArray().Sum(b => b.GetProperty("count").GetInt32()));
+        Assert.Equal("bulk", all.GetProperty("byEvent")[0].GetProperty("event").GetString());
+        Assert.Equal(1100, all.GetProperty("byEvent")[0].GetProperty("count").GetInt32());
+        Assert.Equal(4, all.GetProperty("byEvent").EnumerateArray().Single(e => e.GetProperty("event").GetString() == "login").GetProperty("count").GetInt32());
+        // the filters of the list narrow it; a narrower range leaves entries out
+        Assert.Equal(4, (await Stats("from=1000&to=1007&event=login")).GetProperty("total").GetInt32());
+        Assert.Equal(1, (await Stats("from=1000&to=1007&q=NUMBER%203")).GetProperty("total").GetInt32());
+        Assert.Equal(2, (await Stats("from=1000&to=1003&event=login&buckets=3")).GetProperty("total").GetInt32());
+        Assert.Equal(0, (await Stats("from=5000&to=6000&buckets=2")).GetProperty("total").GetInt32());
+    }
 }

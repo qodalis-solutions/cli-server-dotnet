@@ -107,6 +107,25 @@ public class EfCoreAuditStore : IAuditStore
     }
 
     /// <inheritdoc />
+    public async Task<AuditStatistics> GetStatisticsAsync(AuditQueryOptions options, double bucketMs, int buckets)
+    {
+        await using var db = await CreateDbContextAsync(CancellationToken.None);
+        var query = Filtered(db.Entries, options).AsNoTracking();
+        var total = await query.CountAsync();
+        // per event in the database
+        var byEvent = await query.GroupBy(e => e.Event).Select(g => new { Event = g.Key, Count = g.Count() }).ToListAsync();
+        // per bucket: only the timestamps leave the database
+        var from = options.From!.Value.ToUnixTimeMilliseconds();
+        var counts = new int[buckets];
+        foreach (var t in await query.Select(e => e.Timestamp).ToListAsync())
+        {
+            var index = (int)Math.Floor((t - from) / bucketMs);
+            if (index >= 0 && index < buckets) counts[index]++;
+        }
+        return new AuditStatistics(total, counts, [.. byEvent.OrderByDescending(e => e.Count).ThenBy(e => e.Event, StringComparer.Ordinal).Select(e => new AuditEventCount(e.Event, e.Count))]);
+    }
+
+    /// <inheritdoc />
     public async Task<List<AuditEntry>> GetEntriesAsync(AuditQueryOptions? options = null)
     {
         await using var db = await CreateDbContextAsync(CancellationToken.None);
