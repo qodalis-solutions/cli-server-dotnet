@@ -247,6 +247,9 @@ public partial class CliBuilder
         var normalized = (path ?? string.Empty).TrimEnd('/').ToLowerInvariant();
         if (!normalized.StartsWith('/') || !CliRoutePolicy.IsCliPath(normalized) || normalized.StartsWith("/ws/", StringComparison.Ordinal))
             throw new ArgumentException($"invalid route permission: {path}", nameof(path));
+        // a permission cannot reach into a public route (declared before or after): the public route would silently win or lose
+        if (ServerOptions.RoutePermissions.Any(r => r.Public && (r.Path == normalized || r.Path.StartsWith(normalized + "/", StringComparison.Ordinal) || normalized.StartsWith(r.Path + "/", StringComparison.Ordinal))))
+            throw new ArgumentException($"the route {path} overlaps a public route", nameof(path));
         if (ServerOptions.RoutePermissions.All(r => r.Path != normalized))
             ServerOptions.RoutePermissions.Add(new CliRoutePermission(normalized, read, write));
         return this;

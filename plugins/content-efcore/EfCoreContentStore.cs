@@ -257,6 +257,41 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
 
     public async Task SaveArticleAsync(ContentArticle article, IReadOnlyList<string> retiredSlugs, ContentRevision? revision, int keepRevisions, int? expectedRevision = null, CancellationToken ct = default)
     {
+        // a deadlock with a concurrent writer rolled this write back (nothing is committed): once more, and only then a conflict
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                await SaveOnceAsync(article, retiredSlugs, revision, expectedRevision, ct);
+                break;
+            }
+            catch (DbUpdateException ex) when (IsDeadlock(ex))
+            {
+                if (attempt > 0) throw Conflict();
+            }
+        }
+        if (revision != null) await TrimRevisionsAsync(article.Id, keepRevisions, ct);
+    }
+
+    /// <summary>Drops the revisions past the kept ones. The article is already committed: a failure here (a deadlock with a writer) is not the caller's, the next save trims again.</summary>
+    private async Task TrimRevisionsAsync(string articleId, int keepRevisions, CancellationToken ct)
+    {
+        try
+        {
+            await using var l = await OpenAsync(ct);
+            l.Db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+            var stale = await l.Db.Set<ContentRevisionEntity>().Where(r => r.ArticleId == articleId).OrderByDescending(r => r.Revision).Skip(keepRevisions).ToListAsync(ct);
+            if (stale.Count == 0) return;
+            l.Db.Set<ContentRevisionEntity>().RemoveRange(stale);
+            await l.Db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException)
+        {
+        }
+    }
+
+    private async Task SaveOnceAsync(ContentArticle article, IReadOnlyList<string> retiredSlugs, ContentRevision? revision, int? expectedRevision, CancellationToken ct)
+    {
         await using var l = await OpenAsync(ct);
         var db = l.Db;
         db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
@@ -305,20 +340,10 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         {
             throw Conflict();
         }
-        catch (DbUpdateException ex)
+        catch (DbUpdateException ex) when (!IsDeadlock(ex))
         {
             // a unique key or the revision's primary key lost a race: another request wrote first
             throw await ConflictFromAsync(ex, article, ct) ?? (Exception)ex;
-        }
-
-        if (revision != null)
-        {
-            var stale = await db.Set<ContentRevisionEntity>().Where(r => r.ArticleId == article.Id).OrderByDescending(r => r.Revision).Skip(keepRevisions).ToListAsync(ct);
-            if (stale.Count > 0)
-            {
-                db.Set<ContentRevisionEntity>().RemoveRange(stale);
-                await db.SaveChangesAsync(ct);
-            }
         }
     }
 
@@ -343,8 +368,19 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
                 || text.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase) || text.Contains("PRIMARY KEY constraint", StringComparison.OrdinalIgnoreCase)
                 || text.Contains("unique index", StringComparison.OrdinalIgnoreCase) || text.Contains("23505")) return true;
             var number = e.GetType().GetProperty("Number")?.GetValue(e) as int?;
-            if (number is 1062 or 2601 or 2627 or 1213 or 1205) return true; // duplicate keys, and the deadlock a concurrent writer caused (MySQL 1213, SQL Server 1205)
-            if (e.GetType().GetProperty("SqlState")?.GetValue(e) as string is "23505" or "40001" or "40P01") return true; // unique violation, serialization failure, deadlock
+            if (number is 1062 or 2601 or 2627) return true;
+            if (e.GetType().GetProperty("SqlState")?.GetValue(e) as string is "23505") return true;
+        }
+        return IsDeadlock(error);
+    }
+
+    /// <summary>A deadlock or serialization failure with a concurrent writer (MySQL 1213, SQL Server 1205, PostgreSQL 40P01/40001): the transaction was rolled back.</summary>
+    internal static bool IsDeadlock(Exception error)
+    {
+        for (var e = error; e != null; e = e.InnerException)
+        {
+            if (e.GetType().GetProperty("Number")?.GetValue(e) as int? is 1213 or 1205) return true;
+            if (e.GetType().GetProperty("SqlState")?.GetValue(e) as string is "40001" or "40P01") return true;
         }
         return false;
     }

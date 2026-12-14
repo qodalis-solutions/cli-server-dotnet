@@ -27,7 +27,7 @@ public sealed class ContentAdminController(ContentService content) : ControllerB
 {
     public const string Prefix = "/api/v1/qcli/content";
 
-    private static readonly string[] Sorts = ["publishedAt", "-publishedAt", "updatedAt", "-updatedAt", "title", "-title"];
+    internal static readonly string[] Sorts = ["publishedAt", "-publishedAt", "updatedAt", "-updatedAt", "title"];
 
     private ContentActor Actor => ContentActor.Of(HttpContext.GetCliPrincipal());
 

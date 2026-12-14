@@ -71,13 +71,14 @@ public sealed class ContentPublicController(ContentService content) : Controller
 
     [AcceptVerbs("GET", "HEAD", Route = "articles")]
     public async Task<IActionResult> Articles([FromQuery] string? category, [FromQuery] string? tag, [FromQuery] string? language, [FromQuery] string? kind,
-        [FromQuery] string? q, [FromQuery] string? from, [FromQuery] string? to, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct)
+        [FromQuery] string? q, [FromQuery] string? from, [FromQuery] string? to, [FromQuery] int? page, [FromQuery] int? size, [FromQuery] string? sort, CancellationToken ct)
     {
+        if (!string.IsNullOrEmpty(sort) && !ContentAdminController.Sorts.Contains(sort)) throw ContentException.BadRequest($"sort is one of {string.Join(", ", ContentAdminController.Sorts)}", "sort");
         if (!string.IsNullOrEmpty(kind) && !ContentKinds.All.Contains(kind)) throw ContentException.BadRequest("unknown kind", "kind");
         var query = new ContentArticleQuery
         {
             CategoryId = category, Tag = tag, Language = language, Kind = kind, Q = q, From = Date(from, "from"), To = Date(to, "to"),
-            Terms = ContentAdminController.TaxonomyFilters(Request.Query), Sort = "-publishedAt", Page = Math.Max(page ?? 1, 1), Size = ContentAdminController.Size(size),
+            Terms = ContentAdminController.TaxonomyFilters(Request.Query), Sort = string.IsNullOrEmpty(sort) ? "-publishedAt" : sort, Page = Math.Max(page ?? 1, 1), Size = ContentAdminController.Size(size),
         };
         var result = await content.ListPublicArticlesAsync(query, ct);
         return CachedJson(new { items = result.Items.Select(ContentViews.PublicSummary), total = result.Total });

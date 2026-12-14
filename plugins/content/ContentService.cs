@@ -114,7 +114,7 @@ public sealed partial class ContentService
     public async Task<ContentArticle> UpdateArticleAsync(string id, ContentArticleInput input, ContentActor actor, CancellationToken ct = default)
     {
         Require(actor, ContentPermissions.Write);
-        var (existing, _) = await FindAsync(id, ct);
+        var existing = await Store.GetArticleAsync(id, ct); // changes take the id only, never a slug
         if (existing == null) throw ContentException.NotFound("article not found");
         return await SaveAsync(existing, input, actor, restoring: false, ct);
     }
@@ -339,7 +339,7 @@ public sealed partial class ContentService
     public async Task DeleteArticleAsync(string id, ContentActor actor, CancellationToken ct = default)
     {
         Require(actor, ContentPermissions.Admin);
-        var (article, _) = await FindAsync(id, ct);
+        var article = await Store.GetArticleAsync(id, ct);
         if (article == null) throw ContentException.NotFound("article not found");
         await Store.DeleteArticleAsync(article.Id, ct);
         await AuditAsync("content.article.delete", actor, $"article:{article.Id}", article.Title, new() { ["slug"] = article.Slug });
@@ -414,14 +414,14 @@ public sealed partial class ContentService
     public async Task<IReadOnlyList<ContentRevision>> ListRevisionsAsync(string id, ContentActor actor, CancellationToken ct = default)
     {
         Require(actor, ContentPermissions.Read);
-        var (article, _) = await FindAsync(id, ct);
+        var article = await Store.GetArticleAsync(id, ct);
         return article == null ? throw ContentException.NotFound("article not found") : await Store.ListRevisionsAsync(article.Id, ct);
     }
 
     public async Task<ContentRevision> GetRevisionAsync(string id, int revision, ContentActor actor, CancellationToken ct = default)
     {
         Require(actor, ContentPermissions.Read);
-        var (article, _) = await FindAsync(id, ct);
+        var article = await Store.GetArticleAsync(id, ct);
         if (article == null) throw ContentException.NotFound("article not found");
         return await Store.GetRevisionAsync(article.Id, revision, ct) ?? throw ContentException.NotFound("revision not found");
     }
@@ -430,7 +430,7 @@ public sealed partial class ContentService
     public async Task<ContentArticle> RestoreRevisionAsync(string id, int revision, ContentActor actor, CancellationToken ct = default)
     {
         Require(actor, ContentPermissions.Publish);
-        var (article, _) = await FindAsync(id, ct);
+        var article = await Store.GetArticleAsync(id, ct);
         if (article == null) throw ContentException.NotFound("article not found");
         var stored = await Store.GetRevisionAsync(article.Id, revision, ct) ?? throw ContentException.NotFound("revision not found");
         using var document = JsonDocument.Parse(stored.Snapshot);
@@ -704,7 +704,7 @@ public sealed partial class ContentService
         settings.AllowGuests = Bool("allowGuests", settings.AllowGuests);
         settings.AutoApproveUsers = Bool("autoApproveUsers", settings.AutoApproveUsers);
         settings.MaxLinks = Int("maxLinks", settings.MaxLinks, 0, 100);
-        settings.GuestRateLimitPerHour = Int("guestRateLimitPerHour", settings.GuestRateLimitPerHour, 0, 100000);
+        settings.GuestRateLimitPerHour = Int("guestRateLimitPerHour", settings.GuestRateLimitPerHour, 1, 100000);
         settings.EditWindowMinutes = Int("editWindowMinutes", settings.EditWindowMinutes, 0, 10080);
         settings.ReportThreshold = Int("reportThreshold", settings.ReportThreshold, 1, 1000);
         if (body.TryGetProperty("wordFilter", out var words))

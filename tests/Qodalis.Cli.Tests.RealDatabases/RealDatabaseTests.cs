@@ -61,6 +61,13 @@ public class RealDatabaseTests
         Assert.True(puts.Count(p => p.Status == HttpStatusCode.OK) <= 1); // a deadlock between writers is a conflict too, so possibly none
         Assert.All(puts.Where(p => p.Status != HttpStatusCode.OK), p => Assert.Equal(HttpStatusCode.Conflict, p.Status));
 
+        // writers without a revision: each answer is a 200 or a 409, never a 500, and some write always commits (a deadlock is retried inside the store)
+        var racers = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => h.PutAsync($"{Admin}/articles/{id}", new { body = $"racer {i}" })));
+        Assert.All(racers, p => Assert.True(p.Status is HttpStatusCode.OK or HttpStatusCode.Conflict, p.Status.ToString()));
+        Assert.Contains(racers, p => p.Status == HttpStatusCode.OK);
+        var final = (await h.GetAsync($"{Admin}/articles/{id}")).Body;
+        Assert.StartsWith("racer ", Qodalis.Cli.Tests.ContentTestHost.Str(final, "body"));
+
         // atomic reports
         await h.PutAsync($"{Admin}/settings", new { reportThreshold = 100 });
         await h.PublishedAsync("Post");

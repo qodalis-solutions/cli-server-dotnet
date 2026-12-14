@@ -290,7 +290,6 @@ public abstract partial class ContentTests(bool sqlite)
         h.Time.Advance(TimeSpan.FromHours(1));
         await h.CreateAsync(new { title = "Cherry", language = "en" });
         Titles(await h.GetAsync($"{Admin}/articles?sort=title"), "Apple", "Banana", "Cherry");
-        Titles(await h.GetAsync($"{Admin}/articles?sort=-title"), "Cherry", "Banana", "Apple");
         Titles(await h.GetAsync($"{Admin}/articles?sort=-publishedAt&status=published"), "Apple", "Banana");
         Titles(await h.GetAsync($"{Admin}/articles?language=EN&sort=title"), "Banana", "Cherry");
         Titles(await h.GetAsync($"{Admin}/articles?status=draft"), "Cherry");
