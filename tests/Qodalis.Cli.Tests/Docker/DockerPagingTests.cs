@@ -60,4 +60,25 @@ public sealed class DockerPagingTests
         Assert.Equal(ofType, (await Getter(api)($"/events?since=86400&page=1&type={type}")).Item2.GetProperty("total").GetInt32());
         Assert.Equal(ofType, (await api.Get($"/events?since=86400&type={type}")).Body!["events"]!.AsArray().Count);
     }
+
+    [Theory]
+    [InlineData("networks", "subnets", "stack")]
+    [InlineData("volumes", null, "stack")]
+    public async Task Q_AlsoMatchesTheStack_AndTheSubnetsOfANetwork(string path, string? subnets, string stack)
+    {
+        await using var h = await DockerHarness.StartAsync();
+        var api = new DockerApi(h);
+        var rows = (await api.Get($"/{path}")).Body![path]!.AsArray();
+        var withStack = rows.First(r => !string.IsNullOrEmpty(r![stack]?.ToString()))!;
+        var name = withStack[stack]!.ToString();
+        var expected = rows.Count(r => new[] { r!["name"]?.ToString(), r["id"]?.ToString(), r["driver"]?.ToString(), r[stack]?.ToString() }.Concat(subnets == null ? [] : r[subnets]!.AsArray().Select(x => x!.ToString()))
+            .Any(v => v != null && v.Contains(name, StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(expected, (await Getter(api)($"/{path}?page=1&q={name.ToUpperInvariant()}")).Item2.GetProperty("total").GetInt32());
+        if (subnets != null)
+        {
+            var net = rows.First(r => r![subnets]!.AsArray().Count > 0)!;
+            var subnet = net[subnets]![0]!.ToString();
+            Assert.True((await Getter(api)($"/{path}?page=1&q={Uri.EscapeDataString(subnet)}")).Item2.GetProperty("total").GetInt32() >= 1);
+        }
+    }
 }
