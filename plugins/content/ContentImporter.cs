@@ -182,7 +182,7 @@ public sealed partial class ContentImporter : IDisposable
                 uri = location.IsAbsoluteUri ? location : new Uri(uri, location);
                 continue;
             }
-            var kind = $"HTTP {(int)response.StatusCode}, {response.Content.Headers.ContentType?.MediaType ?? "no content type"}";
+            var kind = $"HTTP {(int)response.StatusCode}, content-type {response.Content.Headers.ContentType?.MediaType ?? "none"}";
             if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"not a valid RSS/Atom feed ({kind})");
             if (response.Content.Headers.ContentLength > MaxFeedBytes) throw new InvalidOperationException("the feed is larger than 8 MB");
             await using var stream = await response.Content.ReadAsStreamAsync(ct);

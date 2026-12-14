@@ -215,6 +215,9 @@ public abstract partial class ContentTests
             Assert.Contains(expected, events);
         var byAuthor = entries.Single(e => e.Event == "content.comment.delete");
         Assert.Equal("alice", byAuthor.Actor);
+        Assert.Equal(true, byAuthor.Properties!["byAuthor"] is JsonElement j ? j.GetBoolean() : byAuthor.Properties["byAuthor"]);
+        // a guest can neither edit nor delete: 401
+        Assert.Equal(HttpStatusCode.Unauthorized, (await h.SendAsync(HttpMethod.Delete, $"{Public}/comments/{other}")).StatusCode);
     }
 
     // ---------------------------------------------------------------- importer: SSRF, redirects, size
@@ -320,7 +323,7 @@ public abstract partial class ContentTests
         h.Feeds.Answers["https://html.example.com/rss.xml"] = new(HttpStatusCode.OK, "<html><body>SECRET internal page</body></html>", "text/html");
         var (_, html) = await h.PostAsync($"{Admin}/sources", new { name = "Html", feedUrl = "https://html.example.com/rss.xml" });
         var error = Str(await FetchAsync(h, Str(html, "id")), "error");
-        Assert.Equal("not a valid RSS/Atom feed (HTTP 200, text/html)", error);
+        Assert.Equal("not a valid RSS/Atom feed (HTTP 200, content-type text/html)", error);
         Assert.DoesNotContain("SECRET", error);
     }
 

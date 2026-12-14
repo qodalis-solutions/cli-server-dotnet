@@ -172,7 +172,8 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
         using var timer = new PeriodicTimer(service.Options.PublishPollInterval);
         try
         {
-            do
+            // the first run is one period after the start: an import at once would race whatever the host does right after starting
+            while (await timer.WaitForNextTickAsync(ct))
             {
                 try
                 {
@@ -188,7 +189,6 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
                     logger.LogWarning("content: the background run failed: {Message}", ex.Message);
                 }
             }
-            while (await timer.WaitForNextTickAsync(ct));
         }
         catch (OperationCanceledException)
         {
