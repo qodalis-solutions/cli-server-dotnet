@@ -11,10 +11,18 @@ public sealed class InMemoryMessagingStore : IMessagingStore
     private readonly Dictionary<string, ProviderRecord> _providers = [];
     private readonly List<CaptureRecord> _capture = [];
 
+    /// <summary>A key older than 24 hours is released: the old message keeps no key, so the new one can use it.</summary>
+    private void Release(MessageRecord message)
+    {
+        if (message.IdempotencyKey == null) return;
+        foreach (var old in _messages.Values.Where(m => m.IdempotencyKey == message.IdempotencyKey && m.CreatedAt < message.CreatedAt - TimeSpan.FromHours(24))) old.IdempotencyKey = null;
+    }
+
     public Task InsertMessageAsync(MessageRecord message, MessageEventRecord firstEvent, CancellationToken ct = default)
     {
         lock (_gate)
         {
+            Release(message);
             if (message.IdempotencyKey != null && _messages.Values.Any(m => m.IdempotencyKey == message.IdempotencyKey && m.CreatedAt >= message.CreatedAt - TimeSpan.FromHours(24)))
                 throw new DuplicateIdempotencyKeyException(message.IdempotencyKey);
             _messages[message.Id] = message.Clone();
@@ -27,6 +35,7 @@ public sealed class InMemoryMessagingStore : IMessagingStore
     {
         lock (_gate)
         {
+            foreach (var (m, _) in messages) Release(m);
             foreach (var (m, _) in messages)
                 if (m.IdempotencyKey != null && _messages.Values.Any(x => x.IdempotencyKey == m.IdempotencyKey && x.CreatedAt >= m.CreatedAt - TimeSpan.FromHours(24)))
                     throw new DuplicateIdempotencyKeyException(m.IdempotencyKey);
