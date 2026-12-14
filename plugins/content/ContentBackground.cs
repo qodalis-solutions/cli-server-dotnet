@@ -87,7 +87,14 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        await _stop.CancelAsync();
+        try
+        {
+            await _stop.CancelAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+            return; // disposed before it was stopped (a host torn down twice)
+        }
         if (_loop != null)
         {
             try

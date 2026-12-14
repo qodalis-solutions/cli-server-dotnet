@@ -48,6 +48,7 @@ public class MessageRecipientEntity
     public string MessageId { get; set; } = "";
     public string Address { get; set; } = "";
     public string Channel { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
 }
 
 /// <summary>A row of <c>QcliMessageTemplates</c>: an admin override.</summary>

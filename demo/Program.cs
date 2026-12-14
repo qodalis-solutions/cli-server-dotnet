@@ -23,6 +23,11 @@ using Qodalis.Cli.Plugin.PublicApi;
 using Qodalis.Cli.Plugin.Docs;
 using Qodalis.Cli.Plugin.Portal;
 using Qodalis.Cli.Plugin.Content;
+using Qodalis.Cli.Plugin.Messaging;
+using Qodalis.Cli.Plugin.Messaging.Fcm;
+using Qodalis.Cli.Plugin.Messaging.Resend;
+using Qodalis.Cli.Plugin.Messaging.Smtp;
+using Qodalis.Cli.Plugin.Messaging.Telegram;
 using Qodalis.Cli.Plugin.Config.EfCore;
 using Qodalis.Cli.Plugin.Config.Redis;
 using Microsoft.EntityFrameworkCore;
@@ -356,6 +361,13 @@ builder.Services
         // The public read API is at /api/qcli/content/public (articles, comments, feed.xml, atom.xml, sitemap.xml); manage it
         // from the Console's Content page, `content` in the terminal, or /api/v1/qcli/content.
         cli.AddContent(c => c.PublicBaseUrl("http://localhost:8046/blog"));
+
+        // ---------------------------------------------------------------
+        // Messaging: email, SMS, push and chat through providers (in memory here; see Qodalis.Cli.Plugin.Messaging.EfCore)
+        // ---------------------------------------------------------------
+        // `capture` keeps every message in the Console's Messaging page instead of sending it; add a real provider there
+        // (smtp, resend, fcm, telegram) or in code with AddMessagingResend() and o.AddProvider(...).
+        cli.AddMessaging(m => m.DevProvider = "capture").AddMessagingSmtp().AddMessagingResend().AddMessagingFcm().AddMessagingTelegram();
     })
     .AddJsonOptions(options =>
     {

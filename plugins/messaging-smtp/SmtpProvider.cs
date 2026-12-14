@@ -33,6 +33,14 @@ public sealed record SmtpSettings(string Host, int Port, string Security, string
     public bool AcceptAnyCertificate { get; init; }
 }
 
+/// <summary>MailKit's client that keeps the recipients the server refused instead of failing on the first one.</summary>
+internal sealed class RecordingSmtpClient : SmtpClient
+{
+    public List<string> Rejected { get; } = [];
+
+    protected override void OnRecipientNotAccepted(MimeMessage message, MailboxAddress mailbox, SmtpResponse response) => Rejected.Add(mailbox.Address);
+}
+
 /// <summary>Sends email through an SMTP server with MailKit.</summary>
 public sealed class SmtpProvider(string id, SmtpSettings settings) : ICliMessageProvider
 {
@@ -41,9 +49,9 @@ public sealed class SmtpProvider(string id, SmtpSettings settings) : ICliMessage
     public IReadOnlyList<string> Channels { get; } = [MessageChannels.Email];
     public bool HasTest => true;
 
-    private async Task<SmtpClient> ConnectAsync(CancellationToken ct)
+    private async Task<RecordingSmtpClient> ConnectAsync(CancellationToken ct)
     {
-        var client = new SmtpClient { Timeout = 30_000 };
+        var client = new RecordingSmtpClient { Timeout = 30_000 };
         if (settings.AcceptAnyCertificate) client.ServerCertificateValidationCallback = (_, _, _, _) => true;
         var options = settings.Security switch
         {
@@ -69,27 +77,22 @@ public sealed class SmtpProvider(string id, SmtpSettings settings) : ICliMessage
         mime.Subject = m.Subject ?? "";
         if (m.Headers != null) foreach (var (name, value) in m.Headers) mime.Headers.Add(name, value);
         mime.Body = new BodyBuilder { TextBody = m.Text, HtmlBody = m.Html }.ToMessageBody();
+        RecordingSmtpClient? opened = null;
         try
         {
-            using var client = await ConnectAsync(ct);
-            string? response = null;
-            client.MessageSent += (_, e) => response = e.Response;
-            var rejected = new List<string>();
-            try
-            {
-                await client.SendAsync(mime, ct);
-            }
-            catch (SmtpCommandException ex) when (ex.ErrorCode is SmtpErrorCode.RecipientNotAccepted && ex.Mailbox != null)
-            {
-                rejected.Add(ex.Mailbox.Address);
-                if (rejected.Count >= m.To.Count) throw;
-            }
+            using var client = opened = await ConnectAsync(ct);
+            await client.SendAsync(mime, ct);
+            var rejected = client.Rejected;
             await client.DisconnectAsync(true, ct);
             return new ProviderSendResult(mime.MessageId is { Length: > 0 } mid ? mid : $"smtp-{m.Id}", MessageStatuses.Sent, rejected.Count > 0 ? rejected : null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            throw ToProviderError(ex, m.To);
+            var error = ToProviderError(ex, m.To);
+            // every recipient refused: the addresses the server named are the invalid ones
+            if (error.Permanent && error.InvalidAddresses == null && opened?.Rejected is { Count: > 0 } named && ex is SmtpCommandException)
+                throw new ProviderException(error.Message, true, error.Code, null, [.. named]);
+            throw error;
         }
     }
 

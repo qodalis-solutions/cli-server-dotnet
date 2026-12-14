@@ -35,6 +35,7 @@
     <None Include="..\..\plugins\docker\fixtures\**\*" Link="docker-fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- The content plugin's recorded RSS and Atom feeds (never the network), in content-fixtures/ -->
     <None Include="content-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="messaging-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- The weather plugin's fixtures (shared with cli-server-node: Open-Meteo answers and the expected answers), in weather-fixtures/ -->
     <None Include="..\..\plugins\weather\fixtures\**\*" Link="weather-fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
@@ -68,6 +69,12 @@
     <ProjectReference Include="..\..\plugins\portal\Qodalis.Cli.Plugin.Portal.csproj" />
     <ProjectReference Include="..\..\plugins\content\Qodalis.Cli.Plugin.Content.csproj" />
     <ProjectReference Include="..\..\plugins\content-efcore\Qodalis.Cli.Plugin.Content.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\messaging\Qodalis.Cli.Plugin.Messaging.csproj" />
+    <ProjectReference Include="..\..\plugins\messaging-efcore\Qodalis.Cli.Plugin.Messaging.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\messaging-smtp\Qodalis.Cli.Plugin.Messaging.Smtp.csproj" />
+    <ProjectReference Include="..\..\plugins\messaging-resend\Qodalis.Cli.Plugin.Messaging.Resend.csproj" />
+    <ProjectReference Include="..\..\plugins\messaging-fcm\Qodalis.Cli.Plugin.Messaging.Fcm.csproj" />
+    <ProjectReference Include="..\..\plugins\messaging-telegram\Qodalis.Cli.Plugin.Messaging.Telegram.csproj" />
     <!-- The demo server, for its smoke test (an alias: Qodalis.Cli.Server has a Program too) -->
     <ProjectReference Include="..\..\demo\Demo.csproj" Aliases="demo" />
     <ProjectReference Include="..\..\plugins\data-explorer-sql\Qodalis.Cli.Plugin.DataExplorer.Sql.csproj" />
