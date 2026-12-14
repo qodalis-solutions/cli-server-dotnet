@@ -1,0 +1,126 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+
+namespace Qodalis.Cli.Plugin.Messaging;
+
+/// <summary>Logs the message and counts it delivered (development).</summary>
+internal sealed class ConsoleProvider(string id, ProviderDeps deps) : ICliMessageProvider
+{
+    public string Id => id;
+    public string Type => "console";
+    public IReadOnlyList<string> Channels => MessageChannels.All;
+
+    public Task<ProviderSendResult> SendAsync(OutboundMessage m, CancellationToken ct = default)
+    {
+        var text = m.Text ?? "";
+        deps.Logger?.LogInformation("messaging[{Id}]: {Channel} to {To}: {Subject} {Text}", id, m.Channel, string.Join(", ", m.To), m.Subject, text.Length > 200 ? text[..200] : text);
+        return Task.FromResult(new ProviderSendResult($"console-{m.Id}", MessageStatuses.Delivered));
+    }
+}
+
+/// <summary>Keeps the message in the capture inbox (a Console tab, <c>GET /capture</c>): a fake inbox for development and tests.</summary>
+internal sealed class CaptureProvider(string id, ProviderDeps deps) : ICliMessageProvider
+{
+    public string Id => id;
+    public string Type => "capture";
+    public IReadOnlyList<string> Channels => MessageChannels.All;
+
+    public async Task<ProviderSendResult> SendAsync(OutboundMessage m, CancellationToken ct = default)
+    {
+        await deps.Capture(m);
+        return new ProviderSendResult($"capture-{m.Id}", MessageStatuses.Delivered);
+    }
+}
+
+/// <summary>POSTs the message as JSON to a URL, signed: <c>X-Qcli-Signature: sha256=&lt;hex HMAC of the body with the secret&gt;</c>.</summary>
+internal sealed class WebhookProvider(string id, string url, string secret, ProviderDeps deps) : ICliMessageProvider
+{
+    public string Id => id;
+    public string Type => "webhook";
+    public IReadOnlyList<string> Channels { get; } = [MessageChannels.Chat];
+    public bool HasTest => true;
+
+    public async Task<ProviderSendResult> SendAsync(OutboundMessage m, CancellationToken ct = default)
+    {
+        var body = new JsonObject
+        {
+            ["id"] = m.Id, ["channel"] = m.Channel, ["to"] = new JsonArray([.. m.To.Select(t => (JsonNode?)t)]), ["subject"] = m.Subject, ["text"] = m.Text, ["html"] = m.Html,
+            ["data"] = m.Data?.DeepClone(),
+        }.ToJsonString();
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        if (secret.Length > 0)
+            request.Headers.TryAddWithoutValidation("X-Qcli-Signature", "sha256=" + Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(body))).ToLowerInvariant());
+        HttpResponseMessage response;
+        try
+        {
+            response = await deps.Http.SendAsync(request, ct);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new ProviderException($"the webhook is unreachable: {ex.Message}", false, "network");
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new ProviderException("the webhook did not answer in time", false, "network");
+        }
+        using (response)
+        {
+            if (response.IsSuccessStatusCode)
+                return new ProviderSendResult(response.Headers.TryGetValues("x-message-id", out var ids) ? ids.First() : $"webhook-{m.Id}", MessageStatuses.Sent);
+            var status = (int)response.StatusCode;
+            var retryable = status >= 500 || status is 429 or 408;
+            int? retryAfter = response.Headers.RetryAfter?.Delta is { } d && d > TimeSpan.Zero ? (int)d.TotalSeconds : null;
+            throw new ProviderException($"the webhook answered HTTP {status}", !retryable, $"http_{status}", retryAfter);
+        }
+    }
+
+    public Task TestAsync(CancellationToken ct = default) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? Task.CompletedTask : throw new InvalidOperationException("the URL must be http or https");
+}
+
+internal sealed class ConsoleProviderType : MessageProviderType
+{
+    public override string Type => "console";
+    public override string Title => "Console (log)";
+    public override IReadOnlyList<string> Channels => MessageChannels.All;
+    public override IReadOnlyList<ProviderSettingDefinition> Settings => [];
+    public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps) => new ConsoleProvider(id, deps);
+}
+
+internal sealed class CaptureProviderType : MessageProviderType
+{
+    public override string Type => "capture";
+    public override string Title => "Capture inbox (fake, for development)";
+    public override IReadOnlyList<string> Channels => MessageChannels.All;
+    public override IReadOnlyList<ProviderSettingDefinition> Settings => [];
+    public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps) => new CaptureProvider(id, deps);
+}
+
+internal sealed class WebhookProviderType : MessageProviderType
+{
+    public override string Type => "webhook";
+    public override string Title => "Webhook (chat)";
+    public override IReadOnlyList<string> Channels { get; } = [MessageChannels.Chat];
+
+    public override IReadOnlyList<ProviderSettingDefinition> Settings { get; } =
+    [
+        new() { Key = "url", Label = "URL", Required = true, Description = "Receives a JSON POST per message" },
+        new() { Key = "secret", Label = "Secret", Secret = true, Description = "Signs the body: X-Qcli-Signature: sha256=<hex HMAC>" },
+    ];
+
+    public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
+    {
+        var url = (settings["url"]?.GetValue<string>() ?? "").Trim();
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) throw new ArgumentException("the url setting must be an http or https URL");
+        return new WebhookProvider(id, url, settings["secret"]?.GetValue<string>() ?? "", deps);
+    }
+}
+
+internal static class MessagingBuiltinProviders
+{
+    public static readonly MessageProviderType[] Types = [new ConsoleProviderType(), new CaptureProviderType(), new WebhookProviderType()];
+}

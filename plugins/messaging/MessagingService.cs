@@ -1,0 +1,577 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Abstractions.Audit;
+using Qodalis.Cli.Abstractions.Events;
+
+namespace Qodalis.Cli.Plugin.Messaging;
+
+/// <summary>
+/// The delivery log, templates, providers and suppressions: the logic behind the API, the commands, the MCP tools and the worker.
+/// <c>ICliMessaging.SendAsync</c> validates, renders, checks suppression and the rate limit and queues; <see cref="TickAsync"/>
+/// (the worker, every 2 s) delivers with retries, backoff and failover. See the other partial files for the admin operations.
+/// </summary>
+public sealed partial class MessagingService : ICliMessaging, IDisposable
+{
+    /// <summary>Delays before the retries on one provider; after the last one the next provider is tried.</summary>
+    public static readonly int[] BackoffSeconds = [30, 120, 600, 1800, 7200];
+
+    private static readonly Regex EmailPattern = new(@"^[^\s@]+@[^\s@]+\.[^\s@]+$", RegexOptions.CultureInvariant);
+    private static readonly Regex LanguagePattern = new(@"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$", RegexOptions.CultureInvariant);
+    private static readonly TimeSpan Day = TimeSpan.FromDays(1);
+    private static readonly TimeSpan StuckAfter = TimeSpan.FromMinutes(5);
+
+    private sealed class ProviderEntry
+    {
+        public required ICliMessageProvider Provider { get; init; }
+        public required int Priority { get; set; }
+        public required bool ReadOnly { get; init; }
+        public required IReadOnlyList<string> Channels { get; init; }
+        public ProviderRecord? Record { get; init; }
+    }
+
+    private readonly ConcurrentDictionary<string, MessageProviderType> _providerTypes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, ProviderEntry> _providers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TemplateDefault> _defaults = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _providerErrors = new(StringComparer.Ordinal);
+    private readonly Lazy<HttpClient> _http;
+    private readonly IServiceProvider _services;
+    private readonly ILogger? _logger;
+    private readonly byte[] _key;
+    private readonly string _signSecret;
+    private readonly SemaphoreSlim _tickGate = new(1, 1);
+    private readonly SemaphoreSlim _wake = new(0, int.MaxValue);
+    private readonly ProviderDeps _deps;
+    private bool _again;
+
+    public MessagingService(IMessagingStore store, MessagingOptions options, TimeProvider time, IServiceProvider services, IEnumerable<MessageProviderType> providerTypes,
+        ILogger<MessagingService>? logger = null)
+    {
+        Store = store;
+        Options = options;
+        _services = services;
+        _logger = logger;
+        Time = time;
+        _signSecret = string.IsNullOrEmpty(options.Secret) ? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)) : options.Secret;
+        _key = HKDF.DeriveKey(HashAlgorithmName.SHA256, Encoding.UTF8.GetBytes(_signSecret), 32, info: "qcli-messaging"u8.ToArray());
+        _http = new Lazy<HttpClient>(() => new HttpClient(options.HttpHandler?.Invoke() ?? new SocketsHttpHandler(), disposeHandler: true) { Timeout = TimeSpan.FromSeconds(30) });
+        _deps = new ProviderDeps { Http = HttpProxyClient(), Time = time, Logger = logger, Capture = CaptureAsync };
+        foreach (var type in MessagingBuiltinProviders.Types) _providerTypes[type.Type] = type;
+        foreach (var type in providerTypes) _providerTypes[type.Type] = type;
+        foreach (var template in options.Templates) RegisterTemplate(template);
+        foreach (var (provider, priority) in options.CodeProviders) AddProvider(provider, priority);
+        if (string.IsNullOrEmpty(options.Secret))
+            logger?.LogWarning("messaging: no secret is set: unsubscribe links stop working and stored provider secrets are not encrypted across a restart");
+    }
+
+    public IMessagingStore Store { get; }
+
+    public MessagingOptions Options { get; }
+
+    public TimeProvider Time { get; }
+
+    public DateTimeOffset Now => Time.GetUtcNow();
+
+    /// <summary>The HTTP client the providers share (created on first use).</summary>
+    private HttpClient HttpProxyClient() => _http.Value;
+
+    public void Dispose()
+    {
+        if (_http.IsValueCreated) _http.Value.Dispose();
+    }
+
+    // ---------------------------------------------------------------- plumbing
+
+    internal async Task AuditAsync(string evt, MessagingCaller caller, string target, string details, Dictionary<string, object?>? properties = null)
+    {
+        var store = _services.GetService<IAuditStore>();
+        if (store == null) return;
+        try
+        {
+            var name = caller.Name ?? (caller.SignedIn ? caller.UserId : null) ?? "system";
+            await store.LogAsync(new AuditEntry
+            {
+                Timestamp = Now.ToUnixTimeMilliseconds(), Event = evt, Username = name, UserId = caller.UserId, Actor = name, ActorId = caller.UserId,
+                Target = target, Details = details, Properties = properties,
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning("messaging: audit failed: {Message}", ex.Message);
+        }
+    }
+
+    private static void Require(MessagingCaller caller, string permission)
+    {
+        if (!caller.Can(permission)) throw MessagingException.Forbidden($"requires {permission}");
+    }
+
+    private void PublishStatus(MessageRecord message)
+    {
+        if (_services.GetService<ICliEventBus>() is not { } bus) return;
+        try
+        {
+            _ = bus.PublishAsync("messaging.message.status", new { id = message.Id, channel = message.Channel, status = message.Status },
+                CliEventAudience.WithPermission(MessagingPermissions.Read)).ContinueWith(_ => { }, TaskScheduler.Default);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning("messaging: event failed: {Message}", ex.Message);
+        }
+    }
+
+    // ---------------------------------------------------------------- secrets
+
+    private string Encrypt(string text)
+    {
+        var iv = RandomNumberGenerator.GetBytes(12);
+        var plain = Encoding.UTF8.GetBytes(text);
+        var cipher = new byte[plain.Length];
+        var tag = new byte[16];
+        using var aes = new AesGcm(_key, 16);
+        aes.Encrypt(iv, plain, cipher, tag);
+        return $"enc1:{Convert.ToBase64String(iv)}.{Convert.ToBase64String(tag)}.{Convert.ToBase64String(cipher)}";
+    }
+
+    private string Decrypt(string value)
+    {
+        if (!value.StartsWith("enc1:", StringComparison.Ordinal)) return value;
+        var parts = value[5..].Split('.');
+        var cipher = Convert.FromBase64String(parts[2]);
+        var plain = new byte[cipher.Length];
+        using var aes = new AesGcm(_key, 16);
+        aes.Decrypt(Convert.FromBase64String(parts[0]), cipher, Convert.FromBase64String(parts[1]), plain);
+        return Encoding.UTF8.GetString(plain);
+    }
+
+    private HashSet<string> SecretKeys(string type) =>
+        _providerTypes.TryGetValue(type, out var t) ? [.. t.Settings.Where(s => s.Secret).Select(s => s.Key)] : [];
+
+    /// <summary>The settings as stored: the secrets encrypted when the server has a secret.</summary>
+    private JsonObject SealSettings(string type, JsonObject settings)
+    {
+        if (string.IsNullOrEmpty(Options.Secret)) return (JsonObject)settings.DeepClone();
+        var secrets = SecretKeys(type);
+        var result = new JsonObject();
+        foreach (var (key, value) in settings)
+        {
+            var text = value is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+            result[key] = secrets.Contains(key) && !string.IsNullOrEmpty(text) && !text.StartsWith("enc1:", StringComparison.Ordinal) ? Encrypt(text) : value?.DeepClone();
+        }
+        return result;
+    }
+
+    private JsonObject OpenSettings(string type, JsonObject settings)
+    {
+        var secrets = SecretKeys(type);
+        var result = new JsonObject();
+        foreach (var (key, value) in settings)
+        {
+            var text = value is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+            result[key] = secrets.Contains(key) && text != null ? Decrypt(text) : value?.DeepClone();
+        }
+        return result;
+    }
+
+    // ---------------------------------------------------------------- provider registry
+
+    /// <summary>Registers a kind of provider (<c>smtp</c>, <c>resend</c>, …); stored providers of that type that could not start before start now.</summary>
+    public void RegisterProviderType(MessageProviderType type)
+    {
+        _providerTypes[type.Type] = type;
+        _ = StartStoredAsync(CancellationToken.None).ContinueWith(_ => { }, TaskScheduler.Default);
+    }
+
+    public IReadOnlyList<MessageProviderType> ProviderTypes => [.. _providerTypes.Values.OrderBy(t => t.Type, StringComparer.Ordinal)];
+
+    /// <summary>Registers a provider instance made in code (read-only in the Console); <paramref name="priority"/> orders the failover (lower first).</summary>
+    public void AddProvider(ICliMessageProvider provider, int priority = 100) =>
+        _providers[provider.Id] = new ProviderEntry { Provider = provider, Priority = priority, ReadOnly = true, Channels = provider.Channels };
+
+    /// <summary>Starts the stored providers and requeues messages a crash left in <c>sending</c> (called when the server starts).</summary>
+    public async Task StartAsync(CancellationToken ct = default)
+    {
+        if (Options.DevProvider is "console" or "capture")
+            AddProvider(_providerTypes[Options.DevProvider].Create(Options.DevProvider, [], _deps), 1000);
+        await StartStoredAsync(ct);
+        await Store.RequeueStuckAsync(Now - StuckAfter, Now, ct);
+    }
+
+    private async Task StartStoredAsync(CancellationToken ct)
+    {
+        foreach (var record in await Store.ListProvidersAsync(ct))
+        {
+            if (_providers.TryGetValue(record.Id, out var known) && known.ReadOnly) continue;
+            try
+            {
+                Instantiate(record);
+                _providerErrors.TryRemove(record.Id, out _);
+            }
+            catch (Exception ex)
+            {
+                _providerErrors[record.Id] = ex.Message;
+            }
+        }
+    }
+
+    private void Instantiate(ProviderRecord record)
+    {
+        if (!_providerTypes.TryGetValue(record.Type, out var type)) throw new InvalidOperationException($"unknown provider type: {record.Type} (is its package installed?)");
+        var provider = type.Create(record.Id, OpenSettings(record.Type, record.Settings), _deps);
+        _providers[record.Id] = new ProviderEntry { Provider = provider, Priority = record.Priority, ReadOnly = false, Channels = record.Channels, Record = record };
+    }
+
+    // ---------------------------------------------------------------- templates (lookup; the admin operations are in MessagingService.Admin.cs)
+
+    public void RegisterTemplate(TemplateDefault template)
+    {
+        var language = string.IsNullOrEmpty(template.Language) ? "en" : template.Language;
+        try
+        {
+            MessagingTemplate.Compile(template.Text);
+            if (!string.IsNullOrEmpty(template.Subject)) MessagingTemplate.Compile(template.Subject);
+            if (!string.IsNullOrEmpty(template.Html)) MessagingTemplate.Compile(template.Html);
+        }
+        catch (TemplateSyntaxException ex)
+        {
+            throw new ArgumentException($"default template {template.Key}: {ex.Message}");
+        }
+        _defaults[TemplateId(template.Key, template.Channel, language)] = template with { Language = language };
+    }
+
+    private static string TemplateId(string key, string channel, string language) => $"{key}\0{channel}\0{language}";
+
+    private static TemplateRecord DefaultRecord(TemplateDefault t) => new()
+    {
+        Key = t.Key, Language = t.Language, Channel = t.Channel, Subject = t.Subject, Text = t.Text, Html = t.Html, Version = 1, IsDefault = true,
+    };
+
+    /// <summary>(key, channel, language), then the language's base (<c>pt-BR</c> to <c>pt</c>), then <c>en</c>; an override wins over a default at each step.</summary>
+    public async Task<TemplateRecord?> FindTemplateAsync(string key, string channel, string language, CancellationToken ct = default)
+    {
+        foreach (var l in new[] { language, language.Split('-')[0], "en" }.Where(l => l.Length > 0).Distinct())
+        {
+            if (await Store.GetTemplateAsync(key, channel, l, ct) is { } over) return over;
+            if (_defaults.TryGetValue(TemplateId(key, channel, l), out var d)) return DefaultRecord(d);
+        }
+        return null;
+    }
+
+    // ---------------------------------------------------------------- send
+
+    private static string NormalizeAddress(string channel, string? address)
+    {
+        var a = address?.Trim();
+        if (string.IsNullOrEmpty(a)) throw new MessagingException("every recipient must be a non-empty string", 400, "to");
+        if (a.Length > 320) throw new MessagingException("a recipient is too long", 400, "to");
+        if (channel != MessageChannels.Email) return a;
+        if (!EmailPattern.IsMatch(a)) throw new MessagingException($"not a valid email address: {a}", 400, "to");
+        return a.ToLowerInvariant();
+    }
+
+    internal static string CheckChannel(string? channel) =>
+        channel != null && MessageChannels.All.Contains(channel) ? channel : throw new MessagingException($"channel must be one of: {string.Join(", ", MessageChannels.All)}", 400, "channel");
+
+    internal static string CheckLanguage(string? language)
+    {
+        var l = string.IsNullOrEmpty(language) ? "en" : language;
+        return LanguagePattern.IsMatch(l) ? l : throw new MessagingException("language must be a language code such as en or pt-BR", 400, "language");
+    }
+
+    /// <summary>Sends from a JSON request body (the API, MCP): every field is type-checked.</summary>
+    public Task<SendResult> SendAsync(JsonElement body, MessagingCaller caller, CancellationToken ct = default) =>
+        SendAsync(MessagingInputs.ParseSend(body), caller, ct);
+
+    public async Task<SendResult> SendAsync(SendInput input, MessagingCaller? callerOrNull = null, CancellationToken ct = default)
+    {
+        var caller = callerOrNull ?? MessagingCaller.System;
+        Require(caller, MessagingPermissions.Send);
+        var channel = CheckChannel(input.Channel);
+        var category = input.Category ?? MessageCategories.Transactional;
+        if (!MessageCategories.All.Contains(category)) throw new MessagingException($"category must be one of: {string.Join(", ", MessageCategories.All)}", 400, "category");
+        var priority = input.Priority ?? MessagePriorities.Normal;
+        if (!MessagePriorities.All.Contains(priority)) throw new MessagingException($"priority must be one of: {string.Join(", ", MessagePriorities.All)}", 400, "priority");
+        var tagsIn = input.Tags ?? [];
+        if (tagsIn.Count > 20 || tagsIn.Any(t => string.IsNullOrEmpty(t) || t.Length > 64)) throw new MessagingException("tags: up to 20 texts of up to 64 characters", 400, "tags");
+        var tags = tagsIn.Distinct().ToList();
+        if (input.IdempotencyKey != null && (input.IdempotencyKey.Length is 0 or > 200)) throw new MessagingException("idempotencyKey: a text of up to 200 characters", 400, "idempotencyKey");
+        if (input.Provider != null && input.Provider.Length > 64) throw new MessagingException("provider: a provider id", 400, "provider");
+        var language = CheckLanguage(input.Language);
+        var now = Now;
+
+        // The same idempotency key within 24 hours: the first message
+        if (input.IdempotencyKey != null && await Store.FindByIdempotencyKeyAsync(input.IdempotencyKey, now - Day, ct) is { } first) return new SendResult(first.Id, first.Status);
+
+        // Recipients: the given ones, else what the host resolves for the user
+        IReadOnlyList<string> recipients = input.To ?? [];
+        if (recipients.Count == 0 && !string.IsNullOrEmpty(input.UserId))
+        {
+            if (Options.RecipientResolver == null) throw new MessagingException("no recipients: to is empty and the host has no recipient resolver", 400, "to");
+            recipients = await Options.RecipientResolver(input.UserId, channel, ct);
+        }
+        if (recipients.Count == 0) throw new MessagingException("to: at least one recipient is required", 400, "to");
+        if (recipients.Count > 50) throw new MessagingException("to: at most 50 recipients", 400, "to");
+        var all = recipients.Select(a => NormalizeAddress(channel, a)).Distinct().ToList();
+
+        // Content: a template rendered now (the log keeps what was sent), or the given parts
+        var (subject, text, html) = (input.Subject, input.Text, input.Html);
+        if (!string.IsNullOrEmpty(input.Template))
+        {
+            var template = await FindTemplateAsync(input.Template, channel, language, ct)
+                ?? throw new MessagingException($"unknown template: {input.Template} ({channel}, {language})", 400, "template");
+            (subject, text, html) = RenderParts(template, input.Data ?? []);
+        }
+        if (string.IsNullOrEmpty(text) && string.IsNullOrEmpty(html)) throw new MessagingException("text or html is required (or a template)", 400, "text");
+        if (channel == MessageChannels.Email && string.IsNullOrEmpty(subject)) throw new MessagingException("subject is required for email", 400, "subject");
+        if ((subject?.Length ?? 0) > 500) throw new MessagingException("subject is too long (500 characters)", 400, "subject");
+        if ((text?.Length ?? 0) + (html?.Length ?? 0) > 1_000_000) throw new MessagingException("the message is too large", 400, "text");
+
+        // Suppression and the rate limit, per recipient
+        var dropped = new List<string>();
+        var kept = new List<string>();
+        var suppressedAny = false;
+        var limit = Options.PerRecipientPerHour;
+        var exempt = priority == MessagePriorities.High && category == MessageCategories.Transactional;
+        foreach (var address in all)
+        {
+            var s = await Store.GetSuppressionAsync(channel, address, ct);
+            if (s != null && (s.Reason != SuppressionReasons.Unsubscribe || category == MessageCategories.Marketing))
+            {
+                dropped.Add($"{MessagingIds.MaskAddress(address)} suppressed ({s.Reason})");
+                suppressedAny = true;
+                continue;
+            }
+            if (!exempt && limit > 0 && await Store.CountRecentAsync(channel, address, now - TimeSpan.FromHours(1), ct) >= limit)
+            {
+                dropped.Add($"{MessagingIds.MaskAddress(address)} rate limited");
+                continue;
+            }
+            kept.Add(address);
+        }
+
+        var message = new MessageRecord
+        {
+            Id = MessagingIds.NewUlid(now), Channel = channel, To = all, UserId = string.IsNullOrEmpty(input.UserId) ? null : input.UserId, Subject = subject, Text = text, Html = html,
+            Template = string.IsNullOrEmpty(input.Template) ? null : input.Template, Data = input.Data, Language = string.IsNullOrEmpty(input.Template) ? null : language,
+            Category = category, Tags = tags, Priority = priority, SendAt = input.SendAt?.ToUniversalTime(), IdempotencyKey = input.IdempotencyKey,
+            ProviderForced = input.Provider, Status = MessageStatuses.Queued, CreatedAt = now, UpdatedAt = now, CreatedBy = caller.Name,
+        };
+        if (kept.Count == 0)
+        {
+            // Nothing is sent: the final status is the answer
+            message.Status = suppressedAny ? MessageStatuses.Suppressed : MessageStatuses.RateLimited;
+            await Store.InsertMessageAsync(message, new MessageEventRecord(message.Id, message.Status, now, string.Join("; ", dropped)), ct);
+            await AuditAsync("messaging.send", caller, $"messaging:message/{message.Id}", $"Message {message.Status}", new() { ["id"] = message.Id });
+            PublishStatus(message);
+            return new SendResult(message.Id, message.Status);
+        }
+        message.To = kept;
+        await Store.InsertMessageAsync(message, new MessageEventRecord(message.Id, MessageStatuses.Queued, now, dropped.Count > 0 ? $"dropped: {string.Join("; ", dropped)}" : null), ct);
+        await AuditAsync("messaging.send", caller, $"messaging:message/{message.Id}", "Message queued", new() { ["id"] = message.Id });
+        PublishStatus(message);
+        Wake();
+        return new SendResult(message.Id, MessageStatuses.Queued);
+    }
+
+    private static (string? Subject, string? Text, string? Html) RenderParts(TemplateRecord t, JsonObject data)
+    {
+        try
+        {
+            return (
+                string.IsNullOrEmpty(t.Subject) ? null : MessagingTemplate.Render(t.Subject, data),
+                string.IsNullOrEmpty(t.Text) ? null : MessagingTemplate.Render(t.Text, data),
+                string.IsNullOrEmpty(t.Html) ? null : MessagingTemplate.Render(t.Html, data, html: true));
+        }
+        catch (TemplateSyntaxException ex)
+        {
+            throw new MessagingException(ex.Message, 400, "template", ex.Position);
+        }
+    }
+
+    // ---------------------------------------------------------------- the worker
+
+    /// <summary>Wakes the worker after a send.</summary>
+    public void Wake() => _wake.Release();
+
+    internal Task WaitForWakeAsync(TimeSpan timeout, CancellationToken ct) => _wake.WaitAsync(timeout, ct);
+
+    /// <summary>One pass of the worker: delivers the queued messages that are due (a batch of 50, oldest first); how many it handled.</summary>
+    public async Task<int> TickAsync(CancellationToken ct = default)
+    {
+        if (!await _tickGate.WaitAsync(0, ct))
+        {
+            _again = true;
+            return 0;
+        }
+        var handled = 0;
+        try
+        {
+            do
+            {
+                _again = false;
+                foreach (var due in await Store.ListDueAsync(Now, 50, ct))
+                {
+                    if (!await Store.ClaimAsync(due.Id, Now, ct)) continue;
+                    handled++;
+                    due.Status = MessageStatuses.Sending;
+                    try
+                    {
+                        await DeliverAsync(due, ct);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _logger?.LogWarning("messaging: delivering {Id} failed: {Message}", due.Id, ex.Message);
+                    }
+                }
+            }
+            while (_again);
+        }
+        finally
+        {
+            _tickGate.Release();
+        }
+        return handled;
+    }
+
+    private List<ProviderEntry> ChainFor(MessageRecord message)
+    {
+        var enabled = _providers.Values.Where(p => (p.Record?.Enabled ?? true) && p.Channels.Contains(message.Channel));
+        if (message.ProviderForced != null) return [.. enabled.Where(p => p.Provider.Id == message.ProviderForced)];
+        return [.. enabled.OrderBy(p => p.Priority).ThenBy(p => p.Provider.Id, StringComparer.Ordinal)];
+    }
+
+    private async Task MoveAsync(MessageRecord message, string status, string? detail)
+    {
+        var at = Now;
+        message.Status = status;
+        message.UpdatedAt = at;
+        await Store.UpdateMessageAsync(message, new MessageEventRecord(message.Id, status, at, detail));
+        PublishStatus(message);
+    }
+
+    private async Task DeliverAsync(MessageRecord message, CancellationToken ct)
+    {
+        var chain = ChainFor(message);
+        if (message.ProviderIndex >= chain.Count)
+        {
+            message.Error = chain.Count == 0
+                ? $"no provider for the {message.Channel} channel{(message.ProviderForced != null ? $" named {message.ProviderForced}" : "")}"
+                : "every provider failed";
+            await MoveAsync(message, MessageStatuses.Failed, message.Error);
+            return;
+        }
+        var provider = chain[message.ProviderIndex].Provider;
+        message.Provider = provider.Id;
+        message.Attempts++;
+        message.ProviderAttempts++;
+        var outbound = new OutboundMessage
+        {
+            Id = message.Id, Channel = message.Channel, To = message.To, Subject = message.Subject, Text = message.Text, Html = message.Html, Data = message.Data,
+            Category = message.Category, Tags = message.Tags, Priority = message.Priority, Headers = HeadersFor(message),
+        };
+        try
+        {
+            var result = await provider.SendAsync(outbound, ct);
+            foreach (var address in result.InvalidAddresses ?? []) await SuppressAsync(message.Channel, address, SuppressionReasons.Invalid, "the provider refused the address", ct);
+            message.ProviderMessageId = result.ProviderMessageId;
+            message.Error = null;
+            message.NextAttemptAt = null;
+            await MoveAsync(message, result.Status, $"{provider.Id} accepted it (attempt {message.ProviderAttempts})");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            await OnFailureAsync(message, chain.Count, provider.Id, ex, ct);
+        }
+    }
+
+    private async Task OnFailureAsync(MessageRecord message, int providers, string providerId, Exception error, CancellationToken ct)
+    {
+        var pe = error as ProviderException ?? new ProviderException(error.Message, false, "unexpected");
+        message.Error = pe.Message;
+        if (pe.Permanent)
+        {
+            foreach (var address in pe.InvalidAddresses ?? []) await SuppressAsync(message.Channel, address, SuppressionReasons.Invalid, pe.Message, ct);
+            await MoveAsync(message, MessageStatuses.Failed, $"{providerId}: {pe.Message}");
+            return;
+        }
+        var now = Now;
+        if (message.ProviderAttempts <= BackoffSeconds.Length)
+        {
+            var delay = pe.RetryAfterSeconds ?? BackoffSeconds[message.ProviderAttempts - 1];
+            message.NextAttemptAt = now.AddSeconds(delay);
+            await MoveAsync(message, MessageStatuses.Queued, $"{providerId}: {pe.Message}; retry {message.ProviderAttempts} in {delay} s");
+            return;
+        }
+        // This provider is out of attempts: the next one, from the start
+        if (message.ProviderIndex + 1 < providers)
+        {
+            message.ProviderIndex++;
+            message.ProviderAttempts = 0;
+            message.NextAttemptAt = now;
+            await MoveAsync(message, MessageStatuses.Queued, $"{providerId}: {pe.Message}; failing over to the next provider");
+            return;
+        }
+        await MoveAsync(message, MessageStatuses.Failed, $"{providerId}: {pe.Message}; no provider is left");
+    }
+
+    private Dictionary<string, string>? HeadersFor(MessageRecord message)
+    {
+        if (message.Channel != MessageChannels.Email || message.Category != MessageCategories.Marketing || string.IsNullOrEmpty(Options.PublicUrl) || message.To.Count != 1) return null;
+        var url = UnsubscribeUrl(message.Channel, message.To[0]);
+        return new() { ["List-Unsubscribe"] = $"<{url}>", ["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click" };
+    }
+
+    // ---------------------------------------------------------------- suppressions and unsubscribe
+
+    private Task<bool> SuppressAsync(string channel, string address, string reason, string? detail, CancellationToken ct = default) =>
+        Store.AddSuppressionAsync(new SuppressionRecord
+        {
+            Channel = channel, Address = channel == MessageChannels.Email ? address.Trim().ToLowerInvariant() : address.Trim(), Reason = reason, CreatedAt = Now, Detail = detail,
+        }, ct);
+
+    private string Sign(string payload) => Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(_signSecret), Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+
+    private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private static byte[] FromBase64Url(string text)
+    {
+        var s = text.Replace('-', '+').Replace('_', '/');
+        return Convert.FromBase64String(s + new string('=', (4 - s.Length % 4) % 4));
+    }
+
+    /// <summary>A signed link that unsubscribes the address from marketing messages (<c>GET/POST /api/qcli/messaging/unsubscribe?t=</c>).</summary>
+    public string UnsubscribeUrl(string channel, string address)
+    {
+        var payload = Base64Url(Encoding.UTF8.GetBytes($"{channel}\n{address}"));
+        return $"{(Options.PublicUrl ?? "").TrimEnd('/')}/api/qcli/messaging/unsubscribe?t={payload}.{Sign(payload)}";
+    }
+
+    public async Task<(string Channel, string Address)> UnsubscribeAsync(string token, CancellationToken ct = default)
+    {
+        var parts = token.Split('.');
+        var payload = parts.Length == 2 ? parts[0] : "";
+        var expected = payload.Length > 0 ? Sign(payload) : "";
+        if (payload.Length == 0 || parts[1].Length != expected.Length || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(parts[1]), Encoding.ASCII.GetBytes(expected)))
+            throw new MessagingException("the unsubscribe link is not valid");
+        var decoded = Encoding.UTF8.GetString(FromBase64Url(payload)).Split('\n');
+        if (decoded.Length != 2) throw new MessagingException("the unsubscribe link is not valid");
+        var channel = CheckChannel(decoded[0]);
+        await SuppressAsync(channel, decoded[1], SuppressionReasons.Unsubscribe, "unsubscribed through the link", ct);
+        await AuditAsync("messaging.suppression.add", MessagingCaller.System, $"messaging:suppression/{channel}/{MessagingIds.MaskAddress(decoded[1])}",
+            $"Unsubscribed {channel} {MessagingIds.MaskAddress(decoded[1])}", new() { ["channel"] = channel, ["reason"] = SuppressionReasons.Unsubscribe });
+        return (channel, decoded[1]);
+    }
+
+    // ---------------------------------------------------------------- capture
+
+    private async Task CaptureAsync(OutboundMessage m) =>
+        await Store.AddCaptureAsync(new CaptureRecord
+        {
+            Id = MessagingIds.NewUlid(Now), MessageId = m.Id, Channel = m.Channel, To = m.To, Subject = m.Subject, Text = m.Text, Html = m.Html, Data = m.Data, CreatedAt = Now,
+        });
+}
