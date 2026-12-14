@@ -60,7 +60,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         _signSecret = string.IsNullOrEmpty(options.Secret) ? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)) : options.Secret;
         _key = HKDF.DeriveKey(HashAlgorithmName.SHA256, Encoding.UTF8.GetBytes(_signSecret), 32, info: "qcli-messaging"u8.ToArray());
         _http = new Lazy<HttpClient>(() => new HttpClient(options.HttpHandler?.Invoke() ?? new SocketsHttpHandler(), disposeHandler: true) { Timeout = TimeSpan.FromSeconds(Math.Max(1, options.ProviderTimeoutSeconds)) });
-        _deps = new ProviderDeps { Http = HttpProxyClient(), Time = time, Logger = logger, Capture = CaptureAsync };
+        _deps = new ProviderDeps { Http = HttpProxyClient(), Timeout = TimeSpan.FromSeconds(Math.Max(1, options.ProviderTimeoutSeconds)), Time = time, Logger = logger, Capture = CaptureAsync };
         foreach (var type in MessagingBuiltinProviders.Types) _providerTypes[type.Type] = type;
         _providerTypes["webhook"] = new WebhookProviderType(options);
         foreach (var type in providerTypes) _providerTypes[type.Type] = type;
@@ -139,15 +139,25 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         return $"enc1:{Convert.ToBase64String(iv)}.{Convert.ToBase64String(tag)}.{Convert.ToBase64String(cipher)}";
     }
 
+    /// <summary>What a stored secret that cannot be decrypted (the server secret changed or was removed) counts as: missing, until it is entered again.</summary>
+    internal const string SecretUnreadable = "secret cannot be decrypted; enter it again";
+
     private string Decrypt(string value)
     {
         if (!value.StartsWith("enc1:", StringComparison.Ordinal)) return value;
-        var parts = value[5..].Split('.');
-        var cipher = Convert.FromBase64String(parts[2]);
-        var plain = new byte[cipher.Length];
-        using var aes = new AesGcm(_key, 16);
-        aes.Decrypt(Convert.FromBase64String(parts[0]), cipher, Convert.FromBase64String(parts[1]), plain);
-        return Encoding.UTF8.GetString(plain);
+        try
+        {
+            var parts = value[5..].Split('.');
+            var cipher = Convert.FromBase64String(parts[2]);
+            var plain = new byte[cipher.Length];
+            using var aes = new AesGcm(_key, 16);
+            aes.Decrypt(Convert.FromBase64String(parts[0]), cipher, Convert.FromBase64String(parts[1]), plain);
+            return Encoding.UTF8.GetString(plain);
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException or IndexOutOfRangeException or ArgumentException)
+        {
+            throw new InvalidOperationException(SecretUnreadable);
+        }
     }
 
     private HashSet<string> SecretKeys(string type) =>
@@ -167,14 +177,31 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         return result;
     }
 
-    private JsonObject OpenSettings(string type, JsonObject settings)
+    /// <summary>The settings with the secrets decrypted; an unreadable secret throws <see cref="InvalidOperationException"/> (<see cref="SecretUnreadable"/>).</summary>
+    private JsonObject OpenSettings(string type, JsonObject settings) => OpenSettings(type, settings, out var unreadable) is var result && unreadable ? throw new InvalidOperationException(SecretUnreadable) : result;
+
+    /// <summary>The settings with the secrets decrypted, leaving out those that cannot be (they count as missing).</summary>
+    private JsonObject OpenSettings(string type, JsonObject settings, out bool unreadable)
     {
+        unreadable = false;
         var secrets = SecretKeys(type);
         var result = new JsonObject();
         foreach (var (key, value) in settings)
         {
             var text = value is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-            result[key] = secrets.Contains(key) && text != null ? Decrypt(text) : value?.DeepClone();
+            if (!secrets.Contains(key) || text == null)
+            {
+                result[key] = value?.DeepClone();
+                continue;
+            }
+            try
+            {
+                result[key] = Decrypt(text);
+            }
+            catch (InvalidOperationException)
+            {
+                unreadable = true;
+            }
         }
         return result;
     }
@@ -296,6 +323,15 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
     public Task<SendResult> SendAsync(JsonElement body, MessagingCaller caller, CancellationToken ct = default) =>
         SendAsync(MessagingInputs.ParseSend(body), caller, ct);
 
+    /// <summary>What a repeated send with the same key answers: the first message and every part it was split into (<c>key</c>, <c>key#2</c>, …).</summary>
+    private async Task<SendResult?> RepeatAsync(string key, DateTimeOffset now, CancellationToken ct)
+    {
+        if (await Store.FindByIdempotencyKeyAsync(key, now - Day, ct) is not { } first) return null;
+        var ids = new List<string> { first.Id };
+        for (var n = 2; await Store.FindByIdempotencyKeyAsync($"{key}#{n}", now - Day, ct) is { } more; n++) ids.Add(more.Id);
+        return new SendResult(first.Id, first.Status, ids);
+    }
+
     public async Task<SendResult> SendAsync(SendInput input, MessagingCaller? callerOrNull = null, CancellationToken ct = default)
     {
         var caller = callerOrNull ?? MessagingCaller.System;
@@ -308,19 +344,13 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         var tagsIn = input.Tags ?? [];
         if (tagsIn.Count > 20 || tagsIn.Any(t => string.IsNullOrEmpty(t) || t.Length > 64)) throw new MessagingException("tags: up to 20 texts of up to 64 characters", 400, "tags");
         var tags = tagsIn.Distinct().ToList();
-        if (input.IdempotencyKey != null && (input.IdempotencyKey.Length is 0 or > 190)) throw new MessagingException("idempotencyKey: a text of up to 190 characters", 400, "idempotencyKey");
+        if (input.IdempotencyKey != null && (input.IdempotencyKey.Length is 0 or > 190 || input.IdempotencyKey.Contains('#'))) throw new MessagingException("idempotencyKey: a text of up to 190 characters without #", 400, "idempotencyKey");
         if (input.Provider != null && input.Provider.Length > 64) throw new MessagingException("provider: a provider id", 400, "provider");
         var language = CheckLanguage(input.Language);
         var now = Now;
 
         // The same idempotency key within 24 hours: the first message
-        if (input.IdempotencyKey != null && await Store.FindByIdempotencyKeyAsync(input.IdempotencyKey, now - Day, ct) is { } first)
-        {
-            // a repeat returns every message the first call made (a split push or chat: <key>, <key>#2, ...)
-            var repeated = new List<string> { first.Id };
-            for (var n = 2; await Store.FindByIdempotencyKeyAsync($"{input.IdempotencyKey}#{n}", now - Day, ct) is { } more; n++) repeated.Add(more.Id);
-            return new SendResult(first.Id, first.Status, repeated);
-        }
+        if (input.IdempotencyKey != null && await RepeatAsync(input.IdempotencyKey, now, ct) is { } repeat) return repeat;
 
         // Recipients: the given ones, else what the host resolves for the user
         IReadOnlyList<string> recipients = input.To ?? [];
@@ -380,7 +410,15 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         {
             // Nothing is sent: the final status is the answer
             message.Status = suppressedAny ? MessageStatuses.Suppressed : MessageStatuses.RateLimited;
-            await Store.InsertMessageAsync(message, new MessageEventRecord(message.Id, message.Status, now, string.Join("; ", dropped)), ct);
+            try
+            {
+                await Store.InsertMessageAsync(message, new MessageEventRecord(message.Id, message.Status, now, string.Join("; ", dropped)), ct);
+            }
+            catch (DuplicateIdempotencyKeyException) when (message.IdempotencyKey != null)
+            {
+                // a concurrent send with the same key won: its message is the answer
+                return await RepeatAsync(message.IdempotencyKey, now, ct) ?? throw MessagingException.Conflict("the idempotency key is in use");
+            }
             await AuditAsync("messaging.send", caller, $"messaging:message/{message.Id}", $"Message {message.Status}", new() { ["id"] = message.Id });
             PublishStatus(message);
             return new SendResult(message.Id, message.Status);
@@ -398,7 +436,15 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             }
             part.To = [.. recipients1];
             var note = index == 0 && dropped.Count > 0 ? $"dropped: {string.Join("; ", dropped)}" : null;
-            await Store.InsertMessageAsync(part, new MessageEventRecord(part.Id, MessageStatuses.Queued, now, note), ct);
+            try
+            {
+                await Store.InsertMessageAsync(part, new MessageEventRecord(part.Id, MessageStatuses.Queued, now, note), ct);
+            }
+            catch (DuplicateIdempotencyKeyException) when (part.IdempotencyKey != null)
+            {
+                // a concurrent send with the same key won: its message(s) are the answer
+                return await RepeatAsync(input.IdempotencyKey!, now, ct) ?? throw MessagingException.Conflict("the idempotency key is in use");
+            }
             await AuditAsync("messaging.send", caller, $"messaging:message/{part.Id}", "Message queued", new() { ["id"] = part.Id });
             PublishStatus(part);
             ids.Add(part.Id);
@@ -425,13 +471,25 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
     // ---------------------------------------------------------------- the worker
 
     /// <summary>Wakes the worker after a send.</summary>
-    public void Wake() => _wake.Release();
+    public void Wake()
+    {
+        // one pending wake is enough: they do not pile up
+        try
+        {
+            if (_wake.CurrentCount == 0) _wake.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+        }
+    }
 
-    internal Task WaitForWakeAsync(TimeSpan timeout, CancellationToken ct) => _wake.WaitAsync(timeout, ct);
+    internal Task<bool> WaitForWakeAsync(TimeSpan timeout, CancellationToken ct) => _wake.WaitAsync(timeout, ct);
 
-    /// <summary>One pass of the worker: delivers the queued messages that are due (a batch of 50, oldest first); how many it handled.</summary>
+    /// <summary>One pass of the worker: delivers the queued messages that are due (a batch of 50, oldest first, up to <see cref="MessagingOptions.Concurrency"/> at a time); how many it handled.</summary>
     public async Task<int> TickAsync(CancellationToken ct = default)
     {
+        // outside the delivery loop: a long send never holds the requeue back
+        await RequeueStuckIfDueAsync(ct);
         if (!await _tickGate.WaitAsync(0, ct))
         {
             _again = true;
@@ -443,25 +501,27 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             do
             {
                 _again = false;
-                await RequeueStuckIfDueAsync(ct);
-                foreach (var listed in await Store.ListDueAsync(Now, 50, ct))
+                var due = await Store.ListDueAsync(Now, 50, ct);
+                await Parallel.ForEachAsync(due, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Options.Concurrency), CancellationToken = ct }, async (listed, token) =>
                 {
-                    // claimed only while it is still queued and due; the row that is delivered is the one read after the claim, never the list's snapshot
-                    if (!await Store.ClaimAsync(listed.Id, Now, onlyDue: true, ct)) continue;
-                    var due = await Store.GetMessageAsync(listed.Id, ct);
-                    if (due is not { Status: MessageStatuses.Sending }) continue;
-                    handled++;
+                    // claimed only while it is still queued and due, with a lease; the row delivered is the one read after the claim, never the list's snapshot
+                    var claim = MessagingIds.NewUlid(Now);
+                    if (!await Store.ClaimAsync(listed.Id, Now, onlyDue: true, claim, Now.AddSeconds(Options.LeaseSeconds), token)) return;
+                    var row = await Store.GetMessageAsync(listed.Id, token);
+                    if (row is not { Status: MessageStatuses.Sending } || row.ClaimToken != claim) return;
+                    Interlocked.Increment(ref handled);
                     try
                     {
-                        await DeliverAsync(due, ct);
+                        // the send is not cancelled by a shutdown (it is let finish); the deadline bounds it
+                        await DeliverAsync(row, new WriteGuard(claim));
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    catch (Exception ex)
                     {
-                        _logger?.LogWarning("messaging: delivering {Id} failed: {Message}", due.Id, ex.Message);
+                        _logger?.LogWarning("messaging: delivering {Id} failed: {Message}", row.Id, ex.Message);
                     }
-                }
+                });
             }
-            while (_again);
+            while (_again && !ct.IsCancellationRequested);
         }
         finally
         {
@@ -472,7 +532,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
 
     private DateTimeOffset _lastRequeue = DateTimeOffset.MinValue;
 
-    /// <summary>Messages a crashed or stopped worker left in <c>sending</c> (for more than 10 minutes) go back to the queue: every process checks every minute.</summary>
+    /// <summary>Messages whose lease ended (a crashed or stopped worker) go back to the queue: every process checks every minute.</summary>
     private async Task RequeueStuckIfDueAsync(CancellationToken ct)
     {
         var now = Now;
@@ -481,6 +541,9 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         await Store.RequeueStuckAsync(now - StuckAfter, now, ct);
     }
 
+    /// <summary>The requeue on its own (the background service runs it every minute beside the delivery loop).</summary>
+    internal Task RequeueStuckAsync(CancellationToken ct) => RequeueStuckIfDueAsync(ct);
+
     private List<ProviderEntry> ChainFor(MessageRecord message)
     {
         var enabled = _providers.Values.Where(p => (p.Record?.Enabled ?? true) && p.Channels.Contains(message.Channel));
@@ -488,16 +551,22 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         return [.. enabled.OrderBy(p => p.Priority).ThenBy(p => p.Provider.Id, StringComparer.Ordinal)];
     }
 
-    private async Task MoveAsync(MessageRecord message, string status, string? detail)
+    /// <summary>Writes the new status and its event; false when the row was no longer as the guard expected (a lost lease, a concurrent change): nothing was written.</summary>
+    private async Task<bool> MoveAsync(MessageRecord message, string status, string? detail, WriteGuard? guard = null)
     {
         var at = Now;
         message.Status = status;
         message.UpdatedAt = at;
-        await Store.UpdateMessageAsync(message, new MessageEventRecord(message.Id, status, at, detail));
+        if (!await Store.UpdateMessageAsync(message, new MessageEventRecord(message.Id, status, at, detail), guard))
+        {
+            _logger?.LogWarning("messaging: {Id} was not moved to {Status}: it is no longer as expected (lease lost or changed meanwhile)", message.Id, status);
+            return false;
+        }
         PublishStatus(message);
+        return true;
     }
 
-    private async Task DeliverAsync(MessageRecord message, CancellationToken ct)
+    private async Task DeliverAsync(MessageRecord message, WriteGuard guard)
     {
         var chain = ChainFor(message);
         // the message names its current provider by id, so reordering the providers does not move what is in flight
@@ -513,7 +582,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             message.Error = chain.Count == 0
                 ? $"no provider for the {message.Channel} channel{(message.ProviderForced != null ? $" named {message.ProviderForced}" : "")}"
                 : "every provider failed";
-            await MoveAsync(message, MessageStatuses.Failed, message.Error);
+            await MoveAsync(message, MessageStatuses.Failed, message.Error, guard);
             return;
         }
         var provider = chain[position].Provider;
@@ -525,29 +594,41 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             Id = message.Id, Channel = message.Channel, To = message.To, Subject = message.Subject, Text = message.Text, Html = message.Html, Data = message.Data,
             Category = message.Category, Tags = message.Tags, Priority = message.Priority, Headers = HeadersFor(message),
         };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(1, Options.SendDeadlineSeconds)));
+        ProviderSendResult result;
         try
         {
-            var result = await provider.SendAsync(outbound, ct);
-            foreach (var address in result.InvalidAddresses ?? []) await SuppressAsync(message.Channel, address, SuppressionReasons.Invalid, "the provider refused the address", ct);
-            message.ProviderMessageId = result.ProviderMessageId;
-            message.Error = null;
-            message.NextAttemptAt = null;
-            await MoveAsync(message, result.Status, $"{provider.Id} accepted it (attempt {message.ProviderAttempts})");
+            result = await provider.SendAsync(outbound, deadline.Token);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
-            await OnFailureAsync(message, chain.Count, provider.Id, ex, ct);
+            await OnFailureAsync(message, provider.Id, new ProviderException($"the send took longer than {Options.SendDeadlineSeconds} s", false, "deadline"), guard);
+            return;
         }
+        catch (Exception ex)
+        {
+            await OnFailureAsync(message, provider.Id, ex, guard);
+            return;
+        }
+        message.ProviderMessageId = result.ProviderMessageId;
+        message.Error = null;
+        message.NextAttemptAt = null;
+        // the lease may have ended while the provider worked: then another worker owns the row and this result is dropped
+        var detail = $"{provider.Id} accepted it (attempt {message.ProviderAttempts})";
+        if (result.Unaccepted is { Count: > 0 } skipped) detail += $"; not accepted (will not be retried): {string.Join(", ", skipped)}";
+        if (!await MoveAsync(message, result.Status, detail, guard)) return;
+        foreach (var address in result.InvalidAddresses ?? [])
+            await SuppressAsync(message.Channel, address, SuppressionReasons.Invalid, "the provider refused the address");
     }
 
-    private async Task OnFailureAsync(MessageRecord message, int providers, string providerId, Exception error, CancellationToken ct)
+    private async Task OnFailureAsync(MessageRecord message, string providerId, Exception error, WriteGuard guard)
     {
         var pe = error as ProviderException ?? new ProviderException(error.Message, false, "unexpected");
         message.Error = pe.Message;
         if (pe.Permanent)
         {
-            foreach (var address in pe.InvalidAddresses ?? []) await SuppressAsync(message.Channel, address, SuppressionReasons.Invalid, pe.Message, ct);
-            await MoveAsync(message, MessageStatuses.Failed, $"{providerId}: {pe.Message}");
+            if (await MoveAsync(message, MessageStatuses.Failed, $"{providerId}: {pe.Message}", guard))
+                foreach (var address in pe.InvalidAddresses ?? []) await SuppressAsync(message.Channel, address, SuppressionReasons.Invalid, pe.Message);
             return;
         }
         var now = Now;
@@ -555,21 +636,30 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         {
             var delay = pe.RetryAfterSeconds ?? BackoffSeconds[message.ProviderAttempts - 1];
             message.NextAttemptAt = now.AddSeconds(delay);
-            await MoveAsync(message, MessageStatuses.Queued, $"{providerId}: {pe.Message}; retry {message.ProviderAttempts} in {delay} s");
+            await MoveAsync(message, MessageStatuses.Queued, $"{providerId}: {pe.Message}; retry {message.ProviderAttempts} in {delay} s", guard);
             return;
         }
         // This provider is out of attempts: the next one, from the start
         var chain = ChainFor(message);
         var at = chain.FindIndex(p => p.Provider.Id == providerId);
-        if (at >= 0 && at + 1 < chain.Count)
+        if (at < 0)
+        {
+            // the provider was removed or disabled meanwhile: the chain starts again
+            message.Provider = null;
+            message.ProviderAttempts = 0;
+            message.NextAttemptAt = now;
+            await MoveAsync(message, MessageStatuses.Queued, $"{providerId}: {pe.Message}; the provider is gone, starting the chain again", guard);
+            return;
+        }
+        if (at + 1 < chain.Count)
         {
             message.Provider = chain[at + 1].Provider.Id;
             message.ProviderAttempts = 0;
             message.NextAttemptAt = now;
-            await MoveAsync(message, MessageStatuses.Queued, $"{providerId}: {pe.Message}; failing over to the next provider");
+            await MoveAsync(message, MessageStatuses.Queued, $"{providerId}: {pe.Message}; failing over to the next provider", guard);
             return;
         }
-        await MoveAsync(message, MessageStatuses.Failed, $"{providerId}: {pe.Message}; no provider is left");
+        await MoveAsync(message, MessageStatuses.Failed, $"{providerId}: {pe.Message}; no provider is left", guard);
     }
 
     private Dictionary<string, string>? HeadersFor(MessageRecord message)

@@ -54,16 +54,6 @@ public class TemplateDto
     public DateTimeOffset? UpdatedAt { get; set; }
     public string? UpdatedBy { get; set; }
     public bool IsDefault { get; set; }
-
-    /// <summary>Whether the code registered a default for it (an override can be reset to it).</summary>
-    public bool HasDefault { get; set; }
-}
-
-public sealed class TemplateDetailDto : TemplateDto
-{
-    public string? DefaultText { get; set; }
-    public string? DefaultSubject { get; set; }
-    public string? DefaultHtml { get; set; }
 }
 
 public sealed class ProviderDto
@@ -75,8 +65,8 @@ public sealed class ProviderDto
     public int Priority { get; set; }
     public bool Enabled { get; set; }
     public bool ReadOnly { get; set; }
-    public bool Webhook { get; set; }
-    public bool Testable { get; set; }
+    /// <summary>Only present when a stored secret cannot be decrypted (the provider is not used until it is entered again).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Error { get; set; }
 
     /// <summary>Only present, as <c>false</c>, for a provider that does not verify the server certificate.</summary>
@@ -90,6 +80,6 @@ public sealed record ProviderList(IReadOnlyList<ProviderDto> Items);
 
 public sealed record SuppressionPage(IReadOnlyList<SuppressionRecord> Items, int Total);
 
-public sealed record CaptureDto(string Id, string MessageId, string Channel, IReadOnlyList<string> To, string? Subject, string? Text, string? Html, JsonObject? Data, DateTimeOffset CreatedAt);
+public sealed record CaptureDto(string Id, string Channel, IReadOnlyList<string> To, string? Subject, string? Text, string? Html, JsonObject? Data, DateTimeOffset CreatedAt);
 
 public sealed record StatsDto(DateTimeOffset Since, IReadOnlyDictionary<string, int> ByStatus, IReadOnlyList<ProviderStats> ByProvider);

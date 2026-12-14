@@ -19,12 +19,15 @@ public interface IMessagingStore
     Task<IReadOnlyList<MessageRecord>> ListDueAsync(DateTimeOffset now, int limit, CancellationToken ct = default);
 
     /// <summary>Moves a queued message to <c>sending</c> (<c>UPDATE … WHERE Status = 'queued'</c>); false when another worker (or a cancel) got there first.</summary>
-    Task<bool> ClaimAsync(string id, DateTimeOffset now, bool onlyDue = true, CancellationToken ct = default);
+    Task<bool> ClaimAsync(string id, DateTimeOffset now, bool onlyDue = true, string? claimToken = null, DateTimeOffset? leaseUntil = null, CancellationToken ct = default);
 
-    /// <summary>Replaces the mutable fields and appends the event (when given), together.</summary>
-    Task UpdateMessageAsync(MessageRecord message, MessageEventRecord? evt, CancellationToken ct = default);
+    /// <summary>
+    /// Replaces the mutable fields and appends the event (when given), together; with a <paramref name="guard"/> only while the row still matches it
+    /// (<c>UPDATE … WHERE</c>). False when nothing was written (the row is gone or no longer as expected). The claim is released when the new status is not <c>sending</c>.
+    /// </summary>
+    Task<bool> UpdateMessageAsync(MessageRecord message, MessageEventRecord? evt, WriteGuard? guard = null, CancellationToken ct = default);
 
-    /// <summary>Puts messages stuck in <c>sending</c> since before <paramref name="before"/> back in the queue (a crash); the count.</summary>
+    /// <summary>Puts messages in <c>sending</c> whose lease ended before <paramref name="now"/> (or, without a lease, that were last changed before <paramref name="before"/>) back in the queue; the count.</summary>
     Task<int> RequeueStuckAsync(DateTimeOffset before, DateTimeOffset now, CancellationToken ct = default);
 
     /// <summary>Newest first.</summary>

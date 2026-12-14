@@ -88,7 +88,9 @@ public static class MessagingModelBuilderExtensions
             e.Property(m => m.Language).HasMaxLength(35);
             e.Property(m => m.Category).HasMaxLength(16);
             e.Property(m => m.Priority).HasMaxLength(16);
+            CaseSensitive(e.Property(m => m.IdempotencyKey), 200, caseSensitiveCollation);
             e.Property(m => m.IdempotencyKey).HasMaxLength(200);
+            e.Property(m => m.ClaimToken).HasMaxLength(64);
             e.Property(m => m.ProviderForced).HasMaxLength(64);
             e.Property(m => m.Provider).HasMaxLength(64);
             e.Property(m => m.ProviderMessageId).HasMaxLength(200);

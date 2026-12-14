@@ -110,15 +110,25 @@ public sealed class MessageRecord
     public DateTimeOffset UpdatedAt { get; set; }
     public string? CreatedBy { get; set; }
 
+    /// <summary>Who holds the message while it is <c>sending</c> (a ULID set by the claim) and until when: only the holder's writes count, an expired lease is requeued.</summary>
+    public string? ClaimToken { get; set; }
+    public DateTimeOffset? LeaseUntil { get; set; }
+
     public MessageRecord Clone() => new()
     {
         Id = Id, Channel = Channel, To = [.. To], UserId = UserId, Subject = Subject, Text = Text, Html = Html, Template = Template,
         Data = Data?.DeepClone() as JsonObject, Language = Language, Category = Category, Tags = [.. Tags], Priority = Priority, SendAt = SendAt,
         IdempotencyKey = IdempotencyKey, ProviderForced = ProviderForced, Provider = Provider, ProviderMessageId = ProviderMessageId, Status = Status,
         Attempts = Attempts, ProviderAttempts = ProviderAttempts, NextAttemptAt = NextAttemptAt, Error = Error,
-        CreatedAt = CreatedAt, UpdatedAt = UpdatedAt, CreatedBy = CreatedBy,
+        CreatedAt = CreatedAt, UpdatedAt = UpdatedAt, CreatedBy = CreatedBy, ClaimToken = ClaimToken, LeaseUntil = LeaseUntil,
     };
 }
+
+/// <summary>A write that only applies while the row is still as expected: held by <see cref="ClaimToken"/> (status <c>sending</c>), or in one of <see cref="Statuses"/>.</summary>
+public sealed record WriteGuard(string? ClaimToken = null, IReadOnlyList<string>? Statuses = null);
+
+/// <summary>An insert hit the unique idempotency key: another request made the message first.</summary>
+public sealed class DuplicateIdempotencyKeyException(string key) : Exception($"the idempotency key {key} is taken");
 
 public sealed record MessageEventRecord(string MessageId, string Status, DateTimeOffset At, string? Detail);
 
@@ -205,7 +215,7 @@ public sealed class OutboundMessage
     public Dictionary<string, string>? Headers { get; set; }
 }
 
-public sealed record ProviderSendResult(string ProviderMessageId, string Status = "sent", IReadOnlyList<string>? InvalidAddresses = null);
+public sealed record ProviderSendResult(string ProviderMessageId, string Status = "sent", IReadOnlyList<string>? InvalidAddresses = null, IReadOnlyList<string>? Unaccepted = null);
 
 /// <summary>An event a provider's webhook reports (<see cref="Status"/>: delivered, bounced, complained, failed or event).</summary>
 public sealed record ProviderWebhookEvent(string ProviderMessageId, string Status, string? Detail = null, string? Address = null, bool Hard = false);
@@ -258,6 +268,10 @@ public sealed class ProviderSettingDefinition
 /// <summary>What a provider is given to talk to its service and the plugin.</summary>
 public sealed class ProviderDeps
 {
+    /// <summary>The provider timeout (<see cref="MessagingOptions.ProviderTimeoutSeconds"/>): an HTTP call or a whole SMTP send may take this long.</summary>
+    public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(30);
+
+
     /// <summary>The HTTP client of providers (tests replace its handler with recorded responses).</summary>
     public required HttpClient Http { get; init; }
     public required TimeProvider Time { get; init; }

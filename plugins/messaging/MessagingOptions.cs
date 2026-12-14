@@ -61,6 +61,15 @@ public sealed class MessagingOptions
     /// <summary>Seconds a provider's HTTP call may take before it counts as a temporary failure.</summary>
     public int ProviderTimeoutSeconds { get; set; } = 30;
 
+    /// <summary>The overall time of one send, every protocol step included (a temporary error past it); kept below the lease.</summary>
+    public int SendDeadlineSeconds { get; set; } = 120;
+
+    /// <summary>How long a claim holds a message while it is sent; an expired lease is requeued.</summary>
+    public int LeaseSeconds { get; set; } = 300;
+
+    /// <summary>Sends run in parallel per process.</summary>
+    public int Concurrency { get; set; } = 4;
+
     /// <summary>Lets the webhook provider call private, loopback and link-local addresses (off: such targets are refused).</summary>
     public bool AllowPrivateWebhookHosts { get; set; }
 

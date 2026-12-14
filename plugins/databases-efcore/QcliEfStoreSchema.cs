@@ -17,6 +17,21 @@ namespace Qodalis.Cli.Plugin.Databases.EfCore;
 /// </summary>
 public static class QcliEfStoreSchema
 {
+    /// <summary>Whether the database refused a write for a unique index or a primary key, on any provider.</summary>
+    public static bool IsUniqueViolation(Exception error)
+    {
+        for (var e = error; e != null; e = e.InnerException)
+        {
+            var text = e.Message;
+            if (text.Contains("UNIQUE constraint", StringComparison.OrdinalIgnoreCase) || text.Contains("duplicate key", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase) || text.Contains("PRIMARY KEY constraint", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("unique index", StringComparison.OrdinalIgnoreCase) || text.Contains("23505")) return true;
+            if (e.GetType().GetProperty("Number")?.GetValue(e) as int? is 1062 or 2601 or 2627) return true;
+            if (e.GetType().GetProperty("SqlState")?.GetValue(e) as string is "23505") return true;
+        }
+        return false;
+    }
+
     /// <summary>
     /// Renames the legacy tables (<paramref name="renames"/>: legacy name → an entity's table), then
     /// creates what is missing. A table a host created in its own migrations is kept.

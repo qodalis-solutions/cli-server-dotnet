@@ -13,7 +13,7 @@ public sealed partial class MessagingService
     private TemplateDto TemplateView(TemplateRecord t) => new()
     {
         Key = t.Key, Language = t.Language, Channel = t.Channel, Subject = t.Subject, Text = t.Text, Html = t.Html, Version = t.Version,
-        UpdatedAt = t.UpdatedAt, UpdatedBy = t.UpdatedBy, IsDefault = t.IsDefault, HasDefault = _defaults.ContainsKey(TemplateId(t.Key, t.Channel, t.Language)),
+        UpdatedAt = t.IsDefault ? null : t.UpdatedAt, UpdatedBy = t.UpdatedBy, IsDefault = t.IsDefault,
     };
 
     public async Task<IReadOnlyList<TemplateDto>> ListTemplatesAsync(MessagingCaller caller, CancellationToken ct = default)
@@ -25,19 +25,13 @@ public sealed partial class MessagingService
         return [.. all.Values.OrderBy(t => t.Key + t.Channel + t.Language, StringComparer.Ordinal).Select(TemplateView)];
     }
 
-    public async Task<TemplateDetailDto> GetTemplateAsync(MessagingCaller caller, string key, string channelRaw, string language, CancellationToken ct = default)
+    public async Task<TemplateDto> GetTemplateAsync(MessagingCaller caller, string key, string channelRaw, string language, CancellationToken ct = default)
     {
         Require(caller, MessagingPermissions.Manage);
         var channel = CheckChannel(channelRaw);
         _defaults.TryGetValue(TemplateId(key, channel, language), out var d);
         var found = await Store.GetTemplateAsync(key, channel, language, ct) ?? (d != null ? DefaultRecord(d) : null) ?? throw MessagingException.NotFound("template not found");
-        var view = TemplateView(found);
-        return new TemplateDetailDto
-        {
-            Key = view.Key, Language = view.Language, Channel = view.Channel, Subject = view.Subject, Text = view.Text, Html = view.Html, Version = view.Version,
-            UpdatedAt = view.UpdatedAt, UpdatedBy = view.UpdatedBy, IsDefault = view.IsDefault, HasDefault = view.HasDefault,
-            DefaultText = d?.Text, DefaultSubject = d?.Subject, DefaultHtml = d?.Html,
-        };
+        return TemplateView(found);
     }
 
     /// <summary>Compiles the parts that are set; a syntax error is a 400 with the position, line and column in that part.</summary>
@@ -121,11 +115,13 @@ public sealed partial class MessagingService
         Require(caller, MessagingPermissions.Manage);
         if (body.ValueKind != JsonValueKind.Object) throw new MessagingException("the body must be an object");
         var to = body.TryGetProperty("to", out var t) && t.ValueKind == JsonValueKind.String ? [t.GetString()!] : MessagingInputs.List(body, "to") ?? [];
+        // sent as the real caller (audited and stored under their name), whatever the send permission they hold: the manage permission is the gate
+        var sender = new MessagingCaller(caller.UserId, caller.Name, caller.SignedIn, p => p == MessagingPermissions.Send || caller.Can(p));
         return await SendAsync(new SendInput
         {
             Channel = MessagingInputs.Text(body, "channel"), To = to, Template = MessagingInputs.Text(body, "key") ?? "", Language = MessagingInputs.Text(body, "language"),
             Data = MessagingInputs.Object(body, "data") ?? [], Tags = ["test"], Priority = MessagePriorities.High,
-        }, MessagingCaller.System, ct);
+        }, sender, ct);
     }
 
     // ---------------------------------------------------------------- messages
@@ -180,7 +176,7 @@ public sealed partial class MessagingService
         };
     }
 
-    public async Task<SendResult> RetryAsync(MessagingCaller caller, string id, CancellationToken ct = default)
+    public async Task<MessageDto> RetryAsync(MessagingCaller caller, string id, CancellationToken ct = default)
     {
         Require(caller, MessagingPermissions.Manage);
         var m = await Store.GetMessageAsync(id, ct) ?? throw MessagingException.NotFound("message not found");
@@ -189,23 +185,26 @@ public sealed partial class MessagingService
         m.ProviderAttempts = 0;
         m.NextAttemptAt = null;
         m.Error = null;
-        await MoveAsync(m, MessageStatuses.Queued, $"retried by {caller.Name ?? "system"}");
+        // conditional on still being failed: two retries (or a retry and a worker) cannot both win
+        if (!await MoveAsync(m, MessageStatuses.Queued, $"retried by {caller.Name ?? "system"}", new WriteGuard(Statuses: [MessageStatuses.Failed])))
+            throw MessagingException.Conflict("only a failed message can be retried");
         await AuditAsync("messaging.retry", caller, $"messaging:message/{id}", "Message retried", new() { ["id"] = id });
         Wake();
-        return new SendResult(id, MessageStatuses.Queued);
+        return View(m, true);
     }
 
-    public async Task<SendResult> CancelAsync(MessagingCaller caller, string id, CancellationToken ct = default)
+    public async Task<MessageDto> CancelAsync(MessagingCaller caller, string id, CancellationToken ct = default)
     {
         Require(caller, MessagingPermissions.Manage);
         var m = await Store.GetMessageAsync(id, ct) ?? throw MessagingException.NotFound("message not found");
         if (m.Status != MessageStatuses.Queued) throw MessagingException.Conflict("only a queued message can be cancelled");
-        // Claim it so the worker cannot take it meanwhile
-        if (!await Store.ClaimAsync(id, Now, onlyDue: false, ct)) throw MessagingException.Conflict("only a queued message can be cancelled");
-        m.Status = MessageStatuses.Sending;
-        await MoveAsync(m, MessageStatuses.Cancelled, $"cancelled by {caller.Name ?? "system"}");
+        // Claim it so the worker cannot take it meanwhile; the write that follows is conditional on that claim
+        var claim = MessagingIds.NewUlid(Now);
+        if (!await Store.ClaimAsync(id, Now, onlyDue: false, claim, Now.AddSeconds(Options.LeaseSeconds), ct)) throw MessagingException.Conflict("only a queued message can be cancelled");
+        if (!await MoveAsync(m, MessageStatuses.Cancelled, $"cancelled by {caller.Name ?? "system"}", new WriteGuard(claim)))
+            throw MessagingException.Conflict("only a queued message can be cancelled");
         await AuditAsync("messaging.cancel", caller, $"messaging:message/{id}", "Message cancelled", new() { ["id"] = id });
-        return new SendResult(id, MessageStatuses.Cancelled);
+        return View(m, true);
     }
 
     public async Task<StatsDto> StatsAsync(MessagingCaller caller, string? sinceText = null, CancellationToken ct = default)
@@ -271,15 +270,16 @@ public sealed partial class MessagingService
         var typeName = record?.Type ?? entry?.Provider.Type ?? "";
         var secrets = SecretKeys(typeName);
         var settings = new JsonObject();
+        var unreadable = false;
         if (record != null)
-            foreach (var (key, value) in OpenSettings(record.Type, record.Settings))
+            foreach (var (key, value) in OpenSettings(record.Type, record.Settings, out unreadable))
                 settings[key] = secrets.Contains(key) ? MessagingIds.MaskSecret(value is JsonValue v && v.TryGetValue<string>(out var s) ? s : value?.ToString()) : value?.DeepClone();
         return new ProviderDto
         {
             Id = id, Type = entry?.Provider.Type ?? record?.Type, Channels = entry?.Channels ?? record?.Channels, Settings = settings,
             Priority = entry?.Priority ?? record?.Priority ?? 100, Enabled = record?.Enabled ?? true, ReadOnly = entry?.ReadOnly ?? false,
             CertificateVerified = settings["rejectUnauthorized"] is JsonValue ru && ((ru.TryGetValue<bool>(out var verify) && !verify) || (ru.TryGetValue<string>(out var vs) && vs == "false")) ? false : null,
-            Webhook = entry?.Provider.HasWebhook ?? false, Testable = entry?.Provider.HasTest ?? false, Error = _providerErrors.GetValueOrDefault(id),
+            Error = unreadable ? SecretUnreadable : null,
         };
     }
 
@@ -311,7 +311,7 @@ public sealed partial class MessagingService
             throw new MessagingException($"unknown provider type: {(typeName.Length == 0 ? "(missing)" : typeName)}. Known: {string.Join(", ", _providerTypes.Keys.Order(StringComparer.Ordinal))}", 400, "type");
         var incoming = MessagingInputs.Object(body, "settings") ?? [];
         var secrets = SecretKeys(type.Type);
-        var merged = stored != null && stored.Type == type.Type ? OpenSettings(stored.Type, stored.Settings) : [];
+        var merged = stored != null && stored.Type == type.Type ? OpenSettings(stored.Type, stored.Settings, out _) : [];
         // Changing where a provider connects (host, port, url, ...) needs its secrets sent again: a stored secret never goes to a new address
         if (stored != null && stored.Type == type.Type)
         {
@@ -332,6 +332,8 @@ public sealed partial class MessagingService
             if (!incoming.ContainsKey(def.Key)) continue;
             var value = incoming[def.Key];
             var text = value is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+            // an encrypted value is what the server stores, never what a caller sends
+            if (secrets.Contains(def.Key) && text != null && text.StartsWith("enc1:", StringComparison.Ordinal)) throw new MessagingException($"invalid settings: {def.Key}", 400, def.Key);
             // A secret the body omits, sends empty or sends masked ("••••1234") stays as it was
             if (secrets.Contains(def.Key) && (string.IsNullOrEmpty(text) || text.StartsWith(MessagingIds.SecretMask, StringComparison.Ordinal))) continue;
             merged[def.Key] = value?.DeepClone();
@@ -417,7 +419,7 @@ public sealed partial class MessagingService
         {
             throw;
         }
-        catch (Exception ex) when (ex is JsonException or FormatException or ArgumentException)
+        catch (Exception ex) when (ex is JsonException or FormatException or ArgumentException or InvalidOperationException or InvalidCastException)
         {
             throw new MessagingException("bad webhook");
         }
@@ -435,18 +437,18 @@ public sealed partial class MessagingService
             if (message == null) continue; // not ours (or deleted): ignored
             if (evt.Status == "event")
             {
-                await Store.UpdateMessageAsync(message, new MessageEventRecord(message.Id, message.Status, Now, $"{providerId}: {evt.Detail ?? "event"}"), ct);
+                await Store.UpdateMessageAsync(message, new MessageEventRecord(message.Id, message.Status, Now, $"{providerId}: {evt.Detail ?? "event"}"), new WriteGuard(Statuses: [message.Status]), ct);
                 continue;
             }
             // a bounce or complaint is about one address: it moves the message and suppresses only when that address is the message's only recipient
             if (evt.Status is MessageStatuses.Bounced or MessageStatuses.Complained
                 && !(message.To.Count == 1 && (evt.Address == null || string.Equals(evt.Address, message.To[0], StringComparison.OrdinalIgnoreCase))))
             {
-                await Store.UpdateMessageAsync(message, new MessageEventRecord(message.Id, message.Status, Now, $"{providerId}: {evt.Status} for one of {message.To.Count} recipients ({evt.Detail ?? evt.Status})"), ct);
+                await Store.UpdateMessageAsync(message, new MessageEventRecord(message.Id, message.Status, Now, $"{providerId}: {evt.Status} for one of {message.To.Count} recipients ({evt.Detail ?? evt.Status})"), new WriteGuard(Statuses: [message.Status]), ct);
                 continue;
             }
             if (!allowed.TryGetValue(evt.Status, out var from) || !from.Contains(message.Status)) continue;
-            await MoveAsync(message, evt.Status, $"{providerId}: {evt.Detail ?? evt.Status}");
+            if (!await MoveAsync(message, evt.Status, $"{providerId}: {evt.Detail ?? evt.Status}", new WriteGuard(Statuses: from))) continue; // changed meanwhile: not ours any more
             applied++;
             if (evt.Status == MessageStatuses.Complained || (evt.Status == MessageStatuses.Bounced && evt.Hard))
                 foreach (var address in evt.Address != null ? [evt.Address] : message.To)
@@ -462,7 +464,7 @@ public sealed partial class MessagingService
         Require(caller, MessagingPermissions.Read);
         var items = await Store.ListCaptureAsync(200, ct);
         var full = caller.Can(MessagingPermissions.Manage);
-        return [.. items.Select(c => new CaptureDto(c.Id, c.MessageId, c.Channel, full ? c.To : [.. c.To.Select(MessagingIds.MaskAddress)], full ? c.Subject : null, full ? c.Text : null, full ? c.Html : null,
+        return [.. items.Select(c => new CaptureDto(c.Id, c.Channel, full ? c.To : [.. c.To.Select(MessagingIds.MaskAddress)], full ? c.Subject : null, full ? c.Text : null, full ? c.Html : null,
             full ? c.Data : null, c.CreatedAt))];
     }
 
@@ -470,5 +472,6 @@ public sealed partial class MessagingService
     {
         Require(caller, MessagingPermissions.Manage);
         await Store.ClearCaptureAsync(ct);
+        await AuditAsync("messaging.capture.clear", caller, "messaging:capture", "Capture inbox cleared");
     }
 }

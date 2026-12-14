@@ -115,6 +115,7 @@ public sealed class MessagingTestHost : IAsyncDisposable
                     c.AddMessaging(o =>
                     {
                         o.TickInterval = TimeSpan.Zero;
+                        o.Concurrency = 1; // the fake provider numbers its answers in call order: one send at a time keeps them deterministic
                         o.Secret = "test-secret";
                         o.PublicUrl = "https://api.example.com";
                         o.AddProvider(primary, 10);

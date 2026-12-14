@@ -1,0 +1,252 @@
+using System.Net;
+using System.Text.Json;
+using Qodalis.Cli.Plugin.Messaging;
+using Qodalis.Cli.Plugin.Messaging.Smtp;
+using static Qodalis.Cli.Tests.MessagingTestHost;
+
+namespace Qodalis.Cli.Tests;
+
+/// <summary>A provider whose send waits for a gate (and counts how many sends run at once).</summary>
+public sealed class SlowProvider(string id) : ICliMessageProvider
+{
+    private int _running;
+    public int MaxRunning { get; private set; }
+    public int Calls;
+    public TaskCompletionSource Gate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public bool Hang { get; set; }
+
+    public string Id => id;
+    public string Type => "slow";
+    public IReadOnlyList<string> Channels { get; } = [MessageChannels.Email];
+
+    public async Task<ProviderSendResult> SendAsync(OutboundMessage message, CancellationToken ct = default)
+    {
+        var now = Interlocked.Increment(ref _running);
+        lock (this) MaxRunning = Math.Max(MaxRunning, now);
+        Interlocked.Increment(ref Calls);
+        try
+        {
+            if (Hang) await Task.Delay(Timeout.Infinite, ct);
+            else await Gate.Task.WaitAsync(ct);
+            return new ProviderSendResult($"{id}-{message.Id}");
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _running);
+        }
+    }
+}
+
+/// <summary>The second review's decisions (30-41): leases, deadlines, secrets, idempotency races, parallel delivery, shapes.</summary>
+public abstract class MessagingReviewTests(bool sqlite)
+{
+    private Task<MessagingTestHost> StartAsync(Action<MessagingOptions>? o = null, Action<Qodalis.Cli.Extensions.CliBuilder>? cli = null) => MessagingTestHost.StartAsync(sqlite, o, cli);
+
+    [Fact]
+    public async Task ALostLease_DiscardsTheLateWrite_AndOnlyTheHolderWrites()
+    {
+        await using var h = await StartAsync();
+        var (id, _) = await h.SendEmailAsync();
+        var now = h.Time.GetUtcNow();
+        Assert.True(await h.Store.ClaimAsync(id, now, true, "token-a", now.AddMinutes(5)));
+        h.Time.Advance(TimeSpan.FromMinutes(6));
+        Assert.Equal(1, await h.Store.RequeueStuckAsync(h.Time.GetUtcNow().AddMinutes(-10), h.Time.GetUtcNow())); // the lease ended: queued again
+        Assert.True(await h.Store.ClaimAsync(id, h.Time.GetUtcNow(), true, "token-b", h.Time.GetUtcNow().AddMinutes(5)));
+        var m = await h.Store.GetMessageAsync(id) ?? throw new InvalidOperationException();
+        m.Status = "sent";
+        Assert.False(await h.Store.UpdateMessageAsync(m, null, new WriteGuard("token-a"))); // the first worker's late result
+        Assert.True(await h.Store.UpdateMessageAsync(m, null, new WriteGuard("token-b")));
+        Assert.Equal("sent", (await h.Store.GetMessageAsync(id))!.Status);
+        Assert.Null((await h.Store.GetMessageAsync(id))!.ClaimToken);
+    }
+
+    [Fact]
+    public async Task ALeasedMessage_IsNotRequeuedBeforeItsLeaseEnds()
+    {
+        await using var h = await StartAsync();
+        var (id, _) = await h.SendEmailAsync();
+        var now = h.Time.GetUtcNow();
+        Assert.True(await h.Store.ClaimAsync(id, now, true, "t", now.AddMinutes(5)));
+        h.Time.Advance(TimeSpan.FromMinutes(20)); // well past the old 10 minute rule, but not past the lease? it is: the lease is 5 minutes
+        Assert.Equal(1, await h.Store.RequeueStuckAsync(h.Time.GetUtcNow().AddMinutes(-10), h.Time.GetUtcNow()));
+        Assert.True(await h.Store.ClaimAsync(id, h.Time.GetUtcNow(), true, "t2", h.Time.GetUtcNow().AddMinutes(5)));
+        h.Time.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(0, await h.Store.RequeueStuckAsync(h.Time.GetUtcNow().AddMinutes(-10), h.Time.GetUtcNow()));
+    }
+
+    [Fact]
+    public async Task ASendPastItsDeadline_IsATemporaryError_AndTheMessageIsRetried()
+    {
+        await using var h = await StartAsync(o => o.SendDeadlineSeconds = 1);
+        var slow = new SlowProvider("slow") { Hang = true };
+        h.Messaging.AddProvider(slow, 1);
+        var (id, _) = await h.SendEmailAsync(new { provider = "slow" });
+        await h.Tick();
+        var m = await h.MessageAsync(id, $"a;{All}");
+        Assert.Equal("queued", Str(m, "status"));
+        Assert.Contains("longer than", Str(m, "error"));
+    }
+
+    [Fact]
+    public async Task DeliveryRunsInParallel_UpToTheConcurrency()
+    {
+        await using var h = await StartAsync(o => o.Concurrency = 3);
+        var slow = new SlowProvider("slow");
+        h.Messaging.AddProvider(slow, 1);
+        var ids = new List<string>();
+        for (var i = 0; i < 6; i++) ids.Add((await h.SendEmailAsync(new { provider = "slow" }, to: $"u{i}@example.com")).Id);
+        var tick = h.Tick();
+        for (var i = 0; i < 100 && Volatile.Read(ref slow.Calls) < 3; i++) await Task.Delay(20);
+        await Task.Delay(100);
+        Assert.Equal(3, Volatile.Read(ref slow.Calls)); // three at a time, the rest wait
+        slow.Gate.SetResult();
+        await tick;
+        Assert.Equal(3, slow.MaxRunning);
+        foreach (var id in ids) Assert.Equal("sent", Str(await h.MessageAsync(id), "status"));
+    }
+
+    [Fact]
+    public async Task AnUnreadableSecret_ListsWithAnError_NeverFails_AndAnEncryptedValueIsRefused()
+    {
+        await using var h = await StartAsync();
+        await h.Store.SaveProviderAsync(new ProviderRecord
+        {
+            Id = "hook", Type = "webhook", Channels = ["chat"], Priority = 5, Enabled = true,
+            Settings = new System.Text.Json.Nodes.JsonObject { ["url"] = "https://hooks.example.com/x", ["secret"] = "enc1:AAAA.BBBB.CCCC" },
+        });
+        await h.Messaging.StartAsync();
+        var (status, list) = await h.GetAsync($"{Admin}/providers", $"a;{All}");
+        Assert.Equal(HttpStatusCode.OK, status);
+        var hook = list.GetProperty("items").EnumerateArray().Single(p => Str(p, "id") == "hook");
+        Assert.Equal("secret cannot be decrypted; enter it again", Str(hook, "error"));
+        // entering it again repairs it; a value that looks encrypted is refused
+        Assert.Equal(HttpStatusCode.BadRequest, (await h.PutAsync($"{Admin}/providers/hook", new { settings = new { secret = "enc1:AAAA.BBBB.CCCC" } }, $"a;{All}")).Status);
+        var fixedUp = await h.PutAsync($"{Admin}/providers/hook", new { settings = new { secret = "brand-new-secret" } }, $"a;{All}");
+        Assert.Equal(HttpStatusCode.OK, fixedUp.Status);
+        Assert.False(fixedUp.Body.TryGetProperty("error", out _));
+    }
+
+    [Fact]
+    public async Task ConcurrentSendsWithOneKey_AreOneMessage_NeverA500_AndAHashIsRefused()
+    {
+        await using var h = await StartAsync();
+        var body = new { channel = "email", to = new[] { "a@example.com" }, subject = "s", text = "x", idempotencyKey = "race-1" };
+        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => h.PostAsync($"{Admin}/send", body)));
+        Assert.All(results, r => Assert.True(r.Status == HttpStatusCode.Accepted, $"{r.Status} {r.Body}"));
+        Assert.Single(results.Select(r => Str(r.Body, "id")).Distinct());
+        Assert.Equal(HttpStatusCode.BadRequest, (await h.PostAsync($"{Admin}/send", new { channel = "email", to = new[] { "a@example.com" }, subject = "s", text = "x", idempotencyKey = "bad#key" })).Status);
+        // keys are case-sensitive
+        var (_, upper) = await h.PostAsync($"{Admin}/send", new { channel = "email", to = new[] { "a@example.com" }, subject = "s", text = "x", idempotencyKey = "RACE-1" });
+        Assert.NotEqual(Str(results[0].Body, "id"), Str(upper, "id"));
+    }
+
+    [Fact]
+    public async Task RetryAndCancel_AreConditional_OneWinsTheRace_AndReturnTheMessage()
+    {
+        await using var h = await StartAsync();
+        h.Primary.Outcomes.Enqueue(new ProviderException("no", true, "x"));
+        var (id, _) = await h.SendEmailAsync();
+        await h.Tick();
+        Assert.Equal("failed", Str(await h.MessageAsync(id), "status"));
+        var retries = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => h.PostAsync($"{Admin}/messages/{id}/retry", null, $"a;{All}")));
+        Assert.Equal(1, retries.Count(r => r.Status == HttpStatusCode.OK));
+        Assert.All(retries.Where(r => r.Status != HttpStatusCode.OK), r => Assert.Equal(HttpStatusCode.Conflict, r.Status));
+        var won = retries.Single(r => r.Status == HttpStatusCode.OK).Body;
+        Assert.Equal(id, Str(won, "id"));
+        Assert.Equal("queued", Str(won, "status"));
+        Assert.True(won.TryGetProperty("channel", out _));
+        var (cs, cancelled) = await h.PostAsync($"{Admin}/messages/{id}/cancel", null, $"a;{All}");
+        Assert.Equal(HttpStatusCode.OK, cs);
+        Assert.Equal("cancelled", Str(cancelled, "status"));
+        Assert.True(cancelled.TryGetProperty("to", out _));
+    }
+
+    [Fact]
+    public async Task TheWebhookWrites_AreConditional_ALateEventForAMovedMessageIsDropped()
+    {
+        await using var h = await StartAsync();
+        var (id, _) = await h.SendEmailAsync();
+        await h.Tick();
+        var m = await h.Store.GetMessageAsync(id) ?? throw new InvalidOperationException();
+        m.Status = "delivered";
+        Assert.False(await h.Store.UpdateMessageAsync(m, null, new WriteGuard(Statuses: ["queued"])));
+        Assert.Equal("sent", (await h.Store.GetMessageAsync(id))!.Status);
+    }
+
+    [Fact]
+    public async Task ChangingRejectUnauthorized_NeedsTheSecretsAgain()
+    {
+        await using var h = await StartAsync(cli: c => c.AddMessagingSmtp());
+        var settings = new { host = "localhost", port = 2525, security = "none", from = "a@example.com", user = "u", password = "pw-secret" };
+        Assert.Equal(HttpStatusCode.Created, (await h.PostAsync($"{Admin}/providers", new { id = "relay", type = "smtp", settings }, $"a;{All}")).Status);
+        var (status, error) = await h.PutAsync($"{Admin}/providers/relay", new { settings = new { rejectUnauthorized = false } }, $"a;{All}");
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("secrets required", Str(error, "error"));
+        Assert.Equal(HttpStatusCode.OK, (await h.PutAsync($"{Admin}/providers/relay", new { settings = new { rejectUnauthorized = false, password = "pw-secret" } }, $"a;{All}")).Status);
+    }
+
+    [Fact]
+    public async Task ATestSend_IsStoredAndAuditedUnderTheCaller_AndTheCaptureClearIsAudited()
+    {
+        await using var h = await StartAsync();
+        await h.PutAsync($"{Admin}/templates/hello/email/en", new { subject = "Hi {{ n }}", text = "x {{ n }}" }, "boss;messaging:manage");
+        var (status, sent) = await h.PostAsync($"{Admin}/templates/test", new { key = "hello", channel = "email", language = "en", data = new { n = "A" }, to = "t@example.com" }, "boss;messaging:manage");
+        Assert.Equal(HttpStatusCode.Accepted, status);
+        Assert.Equal(["id"], sent.EnumerateObject().Select(p => p.Name).ToList());
+        Assert.Equal("boss", Str(await h.MessageAsync(Str(sent, "id"), "boss;messaging:manage,messaging:read"), "createdBy"));
+        Assert.Equal(HttpStatusCode.NoContent, (await h.SendAsync(HttpMethod.Delete, $"{Admin}/capture", configure: r => r.Headers.Add("X-Test-User", "boss;messaging:manage"))).StatusCode);
+        var (_, audit) = await h.GetAsync("/api/v1/qcli/audit?size=50", "boss;audit:read");
+        var text = audit.GetRawText();
+        Assert.Contains("messaging.capture.clear", text);
+    }
+
+    [Fact]
+    public async Task TheShapes_AreExactlyTheWireShapes()
+    {
+        await using var h = await StartAsync(o => o.AddTemplate(new TemplateDefault("order.paid", "email", "Total {{ total }}", "en", "Order")), c => c.AddMessagingSmtp());
+        var (_, providers) = await h.GetAsync($"{Admin}/providers", $"a;{All}");
+        var provider = providers.GetProperty("items")[0];
+        Assert.All(provider.EnumerateObject().Select(p => p.Name), n => Assert.Contains(n, new[] { "id", "type", "channels", "settings", "priority", "enabled", "readOnly", "certificateVerified", "error" }));
+        var (_, templates) = await h.GetAsync($"{Admin}/templates", $"a;{All}");
+        var t = templates.GetProperty("items")[0];
+        Assert.All(t.EnumerateObject().Select(p => p.Name), n => Assert.Contains(n, new[] { "key", "language", "channel", "subject", "text", "html", "version", "updatedAt", "updatedBy", "isDefault" }));
+        Assert.True(t.GetProperty("isDefault").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, t.GetProperty("updatedAt").ValueKind);
+        await h.PostAsync($"{Admin}/providers", new { id = "cap", type = "capture", channels = new[] { "sms" }, priority = 1, enabled = true }, $"a;{All}");
+        await h.PostAsync($"{Admin}/send", new { channel = "sms", to = new[] { "+40700000000" }, text = "x" });
+        await h.Tick();
+        var (_, capture) = await h.GetAsync($"{Admin}/capture", $"a;{All}");
+        Assert.All(capture.GetProperty("items")[0].EnumerateObject().Select(p => p.Name), n => Assert.Contains(n, new[] { "id", "channel", "to", "subject", "text", "html", "data", "createdAt" }));
+    }
+
+    [Fact]
+    public async Task AProviderRemovedDuringFailover_RestartsTheChain()
+    {
+        await using var h = await StartAsync();
+        var (id, _) = await h.SendEmailAsync();
+        var m = await h.Store.GetMessageAsync(id) ?? throw new InvalidOperationException();
+        h.Primary.Outcomes.Enqueue(new ProviderException("down", false, "network"));
+        await h.Tick();
+        m = await h.Store.GetMessageAsync(id) ?? throw new InvalidOperationException();
+        m.Provider = "ghost"; // the provider it was on is gone
+        m.NextAttemptAt = null;
+        await h.Store.UpdateMessageAsync(m, null);
+        h.Time.Advance(TimeSpan.FromHours(3));
+        await h.Tick();
+        Assert.Equal("sent", Str(await h.MessageAsync(id), "status"));
+    }
+
+    [Fact]
+    public async Task TheWakeSemaphore_DoesNotAccumulate()
+    {
+        await using var h = await StartAsync();
+        for (var i = 0; i < 1000; i++) h.Messaging.Wake();
+        var woken = 0;
+        while (await h.Messaging.WaitForWakeAsync(TimeSpan.FromMilliseconds(50), CancellationToken.None)) woken++; // one pending wake, not a thousand
+        Assert.InRange(woken, 0, 1);
+    }
+}
+
+public sealed class MessagingReviewInMemoryTests() : MessagingReviewTests(false);
+
+public sealed class MessagingReviewSqliteTests() : MessagingReviewTests(true);

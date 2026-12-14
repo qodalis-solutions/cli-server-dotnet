@@ -15,6 +15,8 @@ public sealed class InMemoryMessagingStore : IMessagingStore
     {
         lock (_gate)
         {
+            if (message.IdempotencyKey != null && _messages.Values.Any(m => m.IdempotencyKey == message.IdempotencyKey && m.CreatedAt >= message.CreatedAt - TimeSpan.FromHours(24)))
+                throw new DuplicateIdempotencyKeyException(message.IdempotencyKey);
             _messages[message.Id] = message.Clone();
             _events.Add(firstEvent);
         }
@@ -40,7 +42,7 @@ public sealed class InMemoryMessagingStore : IMessagingStore
                 .OrderBy(m => m.CreatedAt).ThenBy(m => m.Id, StringComparer.Ordinal).Take(limit).Select(m => m.Clone())]);
     }
 
-    public Task<bool> ClaimAsync(string id, DateTimeOffset now, bool onlyDue = true, CancellationToken ct = default)
+    public Task<bool> ClaimAsync(string id, DateTimeOffset now, bool onlyDue = true, string? claimToken = null, DateTimeOffset? leaseUntil = null, CancellationToken ct = default)
     {
         lock (_gate)
         {
@@ -49,18 +51,29 @@ public sealed class InMemoryMessagingStore : IMessagingStore
             if (onlyDue && ((m.SendAt != null && m.SendAt > now) || (m.NextAttemptAt != null && m.NextAttemptAt > now))) return Task.FromResult(false);
             m.Status = MessageStatuses.Sending;
             m.UpdatedAt = now;
+            m.ClaimToken = claimToken;
+            m.LeaseUntil = leaseUntil;
             return Task.FromResult(true);
         }
     }
 
-    public Task UpdateMessageAsync(MessageRecord message, MessageEventRecord? evt, CancellationToken ct = default)
+    public Task<bool> UpdateMessageAsync(MessageRecord message, MessageEventRecord? evt, WriteGuard? guard = null, CancellationToken ct = default)
     {
         lock (_gate)
         {
-            _messages[message.Id] = message.Clone();
+            if (!_messages.TryGetValue(message.Id, out var current)) return Task.FromResult(false);
+            if (guard?.ClaimToken != null && (current.Status != MessageStatuses.Sending || current.ClaimToken != guard.ClaimToken)) return Task.FromResult(false);
+            if (guard?.Statuses != null && !guard.Statuses.Contains(current.Status)) return Task.FromResult(false);
+            var next = message.Clone();
+            if (next.Status != MessageStatuses.Sending)
+            {
+                next.ClaimToken = null;
+                next.LeaseUntil = null;
+            }
+            _messages[message.Id] = next;
             if (evt != null) _events.Add(evt);
         }
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
 
     public Task<int> RequeueStuckAsync(DateTimeOffset before, DateTimeOffset now, CancellationToken ct = default)
@@ -68,9 +81,11 @@ public sealed class InMemoryMessagingStore : IMessagingStore
         lock (_gate)
         {
             var n = 0;
-            foreach (var m in _messages.Values.Where(m => m.Status == MessageStatuses.Sending && m.UpdatedAt < before))
+            foreach (var m in _messages.Values.Where(m => m.Status == MessageStatuses.Sending && (m.LeaseUntil != null ? m.LeaseUntil < now : m.UpdatedAt < before)))
             {
                 m.Status = MessageStatuses.Queued;
+                m.ClaimToken = null;
+                m.LeaseUntil = null;
                 m.UpdatedAt = now;
                 n++;
             }

@@ -29,22 +29,36 @@ public static class CliBuilderSmtpExtensions
 /// <summary>Settings of the SMTP provider; <see cref="Security"/> is <c>none</c>, <c>starttls</c> or <c>tls</c> (implicit TLS, port 465).</summary>
 public sealed record SmtpSettings(string Host, int Port, string Security, string? User, string? Password, string From)
 {
+    /// <summary>The whole send (connect, login, every command, the data) may take this long.</summary>
+    public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(30);
+
     /// <summary>Accept any server certificate (for a test server); not a setting of the Console.</summary>
     public bool AcceptAnyCertificate { get; init; }
 }
 
-/// <summary>MailKit's client that keeps the recipients the server refused instead of failing on the first one.</summary>
+/// <summary>MailKit's client that keeps the recipients the server refused, by kind, instead of failing on the first one.</summary>
 internal sealed class RecordingSmtpClient : SmtpClient
 {
+    /// <summary>550, 551 and 553 at RCPT: the address is not valid, it is suppressed.</summary>
     public List<string> Rejected { get; } = [];
 
-    /// <summary>The 5xx refusals (the address does not exist): suppressed. A 4xx one (mailbox busy, greylisting) is temporary for that address and not recorded as invalid.</summary>
+    /// <summary>4xx at RCPT (mailbox busy, greylisting): temporary for that address.</summary>
     public List<string> TemporaryRejected { get; } = [];
+
+    /// <summary>Any other 5xx at RCPT (policy, relay denied): permanent, but it does not say the address is invalid.</summary>
+    public List<string> OtherRejected { get; } = [];
+
+    /// <summary>How many recipients the server accepted (none accepted means the refusal was of every recipient, not of the message).</summary>
+    public int Accepted { get; private set; }
+
+    protected override void OnRecipientAccepted(MimeMessage message, MailboxAddress mailbox, SmtpResponse response) => Accepted++;
 
     protected override void OnRecipientNotAccepted(MimeMessage message, MailboxAddress mailbox, SmtpResponse response)
     {
-        if ((int)response.StatusCode is 550 or 551 or 553) Rejected.Add(mailbox.Address);
-        else if ((int)response.StatusCode < 500) TemporaryRejected.Add(mailbox.Address); // any other 5xx is permanent and names no address
+        var code = (int)response.StatusCode;
+        if (code is 550 or 551 or 553) Rejected.Add(mailbox.Address);
+        else if (code < 500) TemporaryRejected.Add(mailbox.Address);
+        else OtherRejected.Add(mailbox.Address);
     }
 }
 
@@ -82,54 +96,64 @@ public sealed class SmtpProvider(string id, SmtpSettings settings) : ICliMessage
         mime.From.Add(MailboxAddress.Parse(settings.From));
         foreach (var to in m.To) mime.To.Add(MailboxAddress.Parse(to));
         mime.Subject = m.Subject ?? "";
+        // the Message-Id carries the sender's domain, not the machine's name
+        mime.MessageId = $"{Guid.NewGuid():N}@{(mime.From.Mailboxes.First().Domain is { Length: > 0 } domain ? domain : "localhost")}";
         if (m.Headers != null) foreach (var (name, value) in m.Headers) mime.Headers.Add(name, value);
         mime.Body = new BodyBuilder { TextBody = m.Text, HtmlBody = m.Html }.ToMessageBody();
         RecordingSmtpClient? opened = null;
+        // the provider timeout bounds the whole send, not each command
+        using var overall = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        overall.CancelAfter(settings.Timeout);
         try
         {
-            using var client = opened = await ConnectAsync(ct);
-            await client.SendAsync(mime, ct);
-            var rejected = client.Rejected;
-            await client.DisconnectAsync(true, ct);
-            return new ProviderSendResult(mime.MessageId is { Length: > 0 } mid ? mid : $"smtp-{m.Id}", MessageStatuses.Sent, rejected.Count > 0 ? rejected : null);
+            using var client = opened = await ConnectAsync(overall.Token);
+            await client.SendAsync(mime, overall.Token);
+            await client.DisconnectAsync(true, overall.Token);
+            // some recipients accepted: the 4xx and other refusals are not retried; only 550/551/553 mark an address invalid
+            var unaccepted = client.TemporaryRejected.Concat(client.OtherRejected).ToList();
+            return new ProviderSendResult(mime.MessageId, MessageStatuses.Sent, client.Rejected.Count > 0 ? client.Rejected : null, unaccepted.Count > 0 ? unaccepted : null);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && overall.IsCancellationRequested)
+        {
+            throw new ProviderException("the SMTP send timed out", false, "timeout");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // every recipient refused with a 4xx: nothing is invalid, the message is retried
-            if (ex is SmtpCommandException && opened?.TemporaryRejected is { Count: > 0 } && (opened.Rejected.Count == 0))
-                throw new ProviderException(ex.Message, false, "smtp_4xx");
-            var error = ToProviderError(ex, m.To);
-            // every recipient refused: the addresses the server named are the invalid ones
-            if (error.Permanent && error.InvalidAddresses == null && opened?.Rejected is { Count: > 0 } named && ex is SmtpCommandException)
-                throw new ProviderException(error.Message, true, error.Code, null, [.. named]);
-            throw error;
+            throw Map(ex, opened);
         }
+    }
+
+    /// <summary>
+    /// The refusals by stage: a refused sender (MAIL FROM) is a configuration error, temporary and never a suppression; at RCPT only 550/551/553
+    /// name an invalid address, and refusing every recipient with a 4xx anywhere is temporary; a refusal of the message itself (DATA) fails it
+    /// without suppressing anyone.
+    /// </summary>
+    private static ProviderException Map(Exception ex, RecordingSmtpClient? opened)
+    {
+        if (ex is SmtpCommandException command)
+        {
+            var code = (int)command.StatusCode;
+            if (command.ErrorCode == SmtpErrorCode.SenderNotAccepted)
+                return new ProviderException($"the server refused the sender (check the from setting): {command.Message}", false, "smtp_sender");
+            // every recipient was refused ("No recipients were accepted"): any 4xx makes it temporary, otherwise it is permanent and only 550/551/553 addresses are invalid
+            if (opened is { Accepted: 0 } o && (o.Rejected.Count > 0 || o.TemporaryRejected.Count > 0 || o.OtherRejected.Count > 0))
+            {
+                if (o.TemporaryRejected.Count > 0) return new ProviderException(command.Message, false, "smtp_4xx");
+                return new ProviderException(command.Message, true, $"smtp_{code}", null, o.Rejected.Count > 0 ? [.. o.Rejected] : null);
+            }
+            if (command.ErrorCode == SmtpErrorCode.MessageNotAccepted) return new ProviderException(command.Message, code >= 500, $"smtp_{code}");
+            return new ProviderException(command.Message, code is >= 500 and < 600, $"smtp_{code}");
+        }
+        if (ex is ProviderException pe) return pe;
+        if (ex is AuthenticationException) return new ProviderException($"the SMTP login was refused: {ex.Message}", false, "smtp_auth");
+        if (ex is FormatException or ParseException) return new ProviderException(ex.Message, true, "invalid_message");
+        return new ProviderException(ex.Message, false, "network");
     }
 
     public async Task TestAsync(CancellationToken ct = default)
     {
         using var client = await ConnectAsync(ct);
         await client.DisconnectAsync(true, ct);
-    }
-
-    /// <summary>5xx replies are permanent (invalid recipients are suppressed), 4xx and network errors temporary.</summary>
-    public static ProviderException ToProviderError(Exception error, IReadOnlyList<string> to)
-    {
-        if (error is ProviderException pe) return pe;
-        if (error is SmtpCommandException command)
-        {
-            var code = (int)command.StatusCode;
-            if (code is >= 500 and < 600)
-            {
-                // a message too big or refused for policy reasons does not name an address
-                IReadOnlyList<string>? invalid = code is 550 or 551 or 553 ? (command.Mailbox != null ? [command.Mailbox.Address] : to.Count == 1 ? to : null) : null;
-                return new ProviderException(command.Message, true, $"smtp_{code}", null, invalid);
-            }
-            return new ProviderException(command.Message, false, $"smtp_{code}");
-        }
-        if (error is AuthenticationException) return new ProviderException($"the SMTP login was refused: {error.Message}", false, "smtp_auth");
-        if (error is FormatException or ParseException) return new ProviderException(error.Message, true, "invalid_message");
-        return new ProviderException(error.Message, false, "network");
     }
 }
 
@@ -147,7 +171,7 @@ public sealed class SmtpProviderType : MessageProviderType
         new() { Key = "user", Label = "User" },
         new() { Key = "password", Label = "Password", Secret = true },
         new() { Key = "from", Label = "From", Required = true, Description = "Ana <ana@example.com>" },
-        new() { Key = "rejectUnauthorized", Label = "Verify the server certificate", Type = "boolean", Default = true, Description = "Turn off only for a server with a self-signed certificate" },
+        new() { Key = "rejectUnauthorized", Label = "Verify the server certificate", Type = "boolean", Default = true, Description = "Turn off only for a server with a self-signed certificate", Endpoint = true },
     ];
 
     public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
@@ -166,6 +190,6 @@ public sealed class SmtpProviderType : MessageProviderType
         {
             throw new ArgumentException("from is not a valid address", "from");
         }
-        return new SmtpProvider(id, new SmtpSettings(Get("host"), port, security, Get("user").Length > 0 ? Get("user") : null, Get("password").Length > 0 ? Get("password") : null, Get("from")) { AcceptAnyCertificate = settings["rejectUnauthorized"] is JsonValue ru && ((ru.TryGetValue<bool>(out var b) && !b) || (ru.TryGetValue<string>(out var rs) && rs == "false")) });
+        return new SmtpProvider(id, new SmtpSettings(Get("host"), port, security, Get("user").Length > 0 ? Get("user") : null, Get("password").Length > 0 ? Get("password") : null, Get("from")) { Timeout = deps.Timeout, AcceptAnyCertificate = settings["rejectUnauthorized"] is JsonValue ru && ((ru.TryGetValue<bool>(out var b) && !b) || (ru.TryGetValue<string>(out var rs) && rs == "false")) });
     }
 }
