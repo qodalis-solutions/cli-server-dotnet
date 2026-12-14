@@ -78,4 +78,19 @@ public abstract partial class ContentTests
         await CheckPagedAsync(h, $"{Admin}/comments", 5);
         await CheckPagedAsync(h, $"{Public}/articles", 1);
     }
+
+    [Fact]
+    public async Task TaxonomyQ_IsCaseInsensitive_PrefixMatchesFirst_ThenContains()
+    {
+        await using var h = await StartAsync();
+        await h.CreateAsync(new { title = "A", terms = new Dictionary<string, string[]> { ["Currencies"] = ["USD", "EUR", "Eurasian", "pound-eur", "RON"], ["Euro-zone"] = ["x"], ["Banks"] = ["ECB"] } });
+        var (_, values) = await h.GetAsync($"{Admin}/taxonomies/Currencies/values?q=EUR");
+        Assert.Equal(["EUR", "Eurasian", "pound-eur"], values.GetProperty("items").EnumerateArray().Select(v => Str(v, "value")).ToList());
+        Assert.Equal(3, values.GetProperty("total").GetInt32());
+        var (_, keys) = await h.GetAsync($"{Admin}/taxonomies?q=EU");
+        Assert.Equal(["Euro-zone"], keys.GetProperty("items").EnumerateArray().Select(t => Str(t, "key")).ToList());
+        var (_, contains) = await h.GetAsync($"{Admin}/taxonomies?q=an");
+        Assert.Equal(["Banks"], contains.GetProperty("items").EnumerateArray().Select(t => Str(t, "key")).ToList());
+        Assert.Equal(0, (await h.GetAsync($"{Admin}/taxonomies?q=zzz")).Body.GetProperty("total").GetInt32());
+    }
 }
