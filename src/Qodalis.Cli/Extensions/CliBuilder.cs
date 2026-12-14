@@ -252,6 +252,24 @@ public partial class CliBuilder
         return this;
     }
 
+    /// <summary>
+    /// Makes the routes under <paramref name="path"/> anonymous on a protected server (the content plugin's public API
+    /// for the host's site): no sign-in and no permission, whatever the longest-prefix table says below it. A request that
+    /// carries a user's bearer token still gets its identity (<see cref="Qodalis.Cli.Security.CliPrincipalHttpContextExtensions.GetCliPrincipal"/>)
+    /// when the users plugin is mounted. Same rule as <see cref="AddRoutePermission"/> otherwise.
+    /// </summary>
+    /// <param name="path">A path under a CLI prefix, e.g. <c>/api/qcli/content/public</c>.</param>
+    /// <exception cref="ArgumentException">The path is not under a CLI prefix.</exception>
+    public CliBuilder AddPublicRoute(string path)
+    {
+        var normalized = (path ?? string.Empty).TrimEnd('/').ToLowerInvariant();
+        if (!normalized.StartsWith('/') || !CliRoutePolicy.IsCliPath(normalized) || normalized.StartsWith("/ws/", StringComparison.Ordinal))
+            throw new ArgumentException($"invalid public route: {path}", nameof(path));
+        if (ServerOptions.RoutePermissions.All(r => r.Path != normalized))
+            ServerOptions.RoutePermissions.Add(new CliRoutePermission(normalized, string.Empty, null, Public: true));
+        return this;
+    }
+
     private static readonly string[] OwnSocketNames = ["events", "shell", "logs"];
 
     /// <summary>
