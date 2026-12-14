@@ -408,6 +408,19 @@ public class MessagingProviderTests
     }
 
     [Fact]
+    public async Task Smtp_TheProviderTimeout_BoundsTheWholeSend_AsATemporaryError()
+    {
+        await using var server = new FakeSmtp { DataDelay = TimeSpan.FromSeconds(5) };
+        var deps = new ProviderDeps { Http = new HttpClient(), Time = TimeProvider.System, Timeout = TimeSpan.FromSeconds(1), Capture = _ => Task.CompletedTask };
+        var provider = new SmtpProviderType().Create("smtp", new JsonObject { ["host"] = "127.0.0.1", ["port"] = server.Port, ["security"] = "none", ["from"] = "a@example.com" }, deps);
+        var started = DateTime.UtcNow;
+        var error = await Assert.ThrowsAsync<ProviderException>(() => provider.SendAsync(Email("ok@example.com")));
+        Assert.False(error.Permanent);
+        Assert.Equal("timeout", error.Code);
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(4));
+    }
+
+    [Fact]
     public async Task Smtp_StartTlsNotOffered_IsTemporary_AndNothingIsSentInTheClear()
     {
         await using var server = new FakeSmtp();

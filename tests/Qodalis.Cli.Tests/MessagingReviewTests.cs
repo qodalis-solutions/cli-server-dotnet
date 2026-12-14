@@ -2,6 +2,9 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Plugin.Messaging;
+using Qodalis.Cli.Extensions;
+using Qodalis.Cli.Plugin.Jobs;
+using Qodalis.Cli.Plugin.Messaging.Resend;
 using Qodalis.Cli.Plugin.Messaging.Smtp;
 using static Qodalis.Cli.Tests.MessagingTestHost;
 
@@ -309,6 +312,61 @@ public abstract class MessagingReviewTests(bool sqlite)
     }
 
     [Fact]
+    public async Task AKeyOlderThan24Hours_IsReleased_AndReusable()
+    {
+        await using var h = await StartAsync();
+        var key = new { idempotencyKey = "daily" };
+        var (first, _) = await h.SendEmailAsync(key);
+        Assert.Equal(first, (await h.SendEmailAsync(key)).Id); // within 24 hours: the first message
+        h.Time.Advance(TimeSpan.FromHours(25));
+        var (again, _) = await h.SendEmailAsync(key);
+        Assert.NotEqual(first, again);
+        Assert.Null((await h.Store.GetMessageAsync(first))!.IdempotencyKey); // the old message gave its key up
+        Assert.Equal(again, (await h.SendEmailAsync(key)).Id);
+    }
+
+    [Fact]
+    public async Task AWebhookBodyWithWrongFieldTypes_Is400_OverHttp()
+    {
+        const string secret = "whsec_c3VwZXItc2VjcmV0LWtleQ==";
+        await using var h = await StartAsync(cli: c => c.AddMessagingResend());
+        var created = await h.PostAsync($"{Admin}/providers", new { id = "resend", type = "resend", channels = new[] { "email" }, priority = 5, enabled = true, settings = new { apiKey = "re_key", from = "a@example.com", webhookSecret = secret } }, $"a;{All}");
+        Assert.Equal(HttpStatusCode.Created, created.Status);
+        var body = """{"type":"email.delivered","data":{"email_id":5,"to":"not-an-array"}}""";
+        var ts = MessagingTestHost.Start.ToUnixTimeSeconds().ToString();
+        var sig = Convert.ToBase64String(System.Security.Cryptography.HMACSHA256.HashData(Convert.FromBase64String(secret[6..]), System.Text.Encoding.UTF8.GetBytes($"msg_9.{ts}.{body}")));
+        var response = await h.SendAsync(HttpMethod.Post, $"{Public}/webhooks/resend", body, configure: r =>
+        {
+            r.Headers.Add("svix-id", "msg_9");
+            r.Headers.Add("svix-timestamp", ts);
+            r.Headers.Add("svix-signature", $"v1,{sig}");
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task TheCleanupJob_IsRegisteredWithItsReadableName()
+    {
+        await using var h = await StartAsync(cli: c => c.ConfigureJobs(_ => { }));
+        var (status, jobs) = await h.GetAsync("/api/v1/qcli/jobs", $"a;{All},jobs:read");
+        Assert.Equal(HttpStatusCode.OK, status);
+        var job = jobs.EnumerateArray().Single(j => Str(j, "id") == "messaging-cleanup");
+        Assert.Equal("Messaging: clean up the log", Str(job, "name"));
+    }
+
+    [Fact]
+    public async Task TheConsoleProvider_LogsOnlyMaskedAddresses()
+    {
+        var logger = new CapturingLogger();
+        var deps = new ProviderDeps { Http = new HttpClient(), Time = TimeProvider.System, Logger = logger, Capture = _ => Task.CompletedTask };
+        var provider = new ConsoleProvider("console", deps);
+        await provider.SendAsync(new OutboundMessage { Id = "01", Channel = "email", To = ["ana.maria@example.com"], Subject = "s", Text = "t" });
+        var line = Assert.Single(logger.Lines);
+        Assert.DoesNotContain("ana.maria@example.com", line);
+        Assert.Contains("@example.com", line);
+    }
+
+    [Fact]
     public async Task TheWakeSemaphore_DoesNotAccumulate()
     {
         await using var h = await StartAsync();
@@ -322,3 +380,11 @@ public abstract class MessagingReviewTests(bool sqlite)
 public sealed class MessagingReviewInMemoryTests() : MessagingReviewTests(false);
 
 public sealed class MessagingReviewSqliteTests() : MessagingReviewTests(true);
+
+internal sealed class CapturingLogger : Microsoft.Extensions.Logging.ILogger
+{
+    public List<string> Lines { get; } = [];
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+    public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+    public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Lines.Add(formatter(state, exception));
+}
