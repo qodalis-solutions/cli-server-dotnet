@@ -29,6 +29,8 @@ public class MessageEntity
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public string? CreatedBy { get; set; }
+    public string? ClaimToken { get; set; }
+    public DateTime? LeaseUntil { get; set; }
 }
 
 /// <summary>A row of <c>QcliMessageEvents</c>: one status change of a message.</summary>

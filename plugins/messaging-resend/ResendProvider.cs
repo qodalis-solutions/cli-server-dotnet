@@ -32,6 +32,8 @@ public sealed record ResendSettings(string ApiKey, string From, string? WebhookS
 /// <summary>Sends email through the Resend API and reads its delivery webhooks (signed with Svix headers).</summary>
 public sealed class ResendProvider(string id, ResendSettings settings, ProviderDeps deps) : ICliMessageProvider
 {
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _seen = new(StringComparer.Ordinal);
+
     private const int ToleranceSeconds = 300;
 
     public string Id => id;
@@ -138,6 +140,10 @@ public sealed class ResendProvider(string id, ResendSettings settings, ProviderD
             }
         });
         if (!ok) throw new MessagingException("the webhook signature is not valid", 401);
+        // a delivery Svix repeats (a retry after a slow answer) is acknowledged and ignored: its svix-id is remembered for 10 minutes
+        var now = deps.Time.GetUtcNow();
+        foreach (var (seenId, at) in _seen) if (now - at > TimeSpan.FromMinutes(10)) _seen.TryRemove(seenId, out _);
+        if (!_seen.TryAdd(id1!, now)) return [];
         JsonObject evt;
         try
         {

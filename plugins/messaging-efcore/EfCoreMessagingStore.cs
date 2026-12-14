@@ -98,7 +98,7 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         Language = e.Language, Category = e.Category, Tags = Strings(e.Tags), Priority = e.Priority, SendAt = At(e.SendAt), IdempotencyKey = e.IdempotencyKey,
         ProviderForced = e.ProviderForced, Provider = e.Provider, ProviderMessageId = e.ProviderMessageId, Status = e.Status, Attempts = e.Attempts,
         ProviderAttempts = e.ProviderAttempts, NextAttemptAt = At(e.NextAttemptAt), Error = e.Error, CreatedAt = At(e.CreatedAt),
-        UpdatedAt = At(e.UpdatedAt), CreatedBy = e.CreatedBy,
+        UpdatedAt = At(e.UpdatedAt), CreatedBy = e.CreatedBy, ClaimToken = e.ClaimToken, LeaseUntil = At(e.LeaseUntil),
     };
 
     private static void Fill(MessageEntity e, MessageRecord m)
@@ -109,6 +109,7 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         e.ProviderMessageId = m.ProviderMessageId; e.Status = m.Status; e.Attempts = m.Attempts; e.ProviderAttempts = m.ProviderAttempts;
         e.NextAttemptAt = Db(m.NextAttemptAt); e.Error = m.Error is { Length: > 2000 } ? m.Error[..2000] : m.Error; e.CreatedAt = Db(m.CreatedAt); e.UpdatedAt = Db(m.UpdatedAt);
         e.CreatedBy = m.CreatedBy is { Length: > 256 } ? m.CreatedBy[..256] : m.CreatedBy;
+        e.ClaimToken = m.ClaimToken; e.LeaseUntil = Db(m.LeaseUntil);
     }
 
     private static MessageEventEntity EventRow(MessageEventRecord e) => new()
@@ -132,7 +133,14 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         foreach (var address in message.To.Select(a => a.ToLowerInvariant()).Distinct())
             l.Db.Set<MessageRecipientEntity>().Add(new MessageRecipientEntity { MessageId = message.Id, Address = address, Channel = message.Channel, CreatedAt = Db(message.CreatedAt) });
         l.Db.Set<MessageEventEntity>().Add(EventRow(firstEvent));
-        await l.Db.SaveChangesAsync(ct);
+        try
+        {
+            await l.Db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (message.IdempotencyKey != null && QcliEfStoreSchema.IsUniqueViolation(ex))
+        {
+            throw new DuplicateIdempotencyKeyException(message.IdempotencyKey);
+        }
     }
 
     public async Task<MessageRecord?> GetMessageAsync(string id, CancellationToken ct = default)
@@ -160,31 +168,47 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         return [.. rows.Select(Map)];
     }
 
-    public async Task<bool> ClaimAsync(string id, DateTimeOffset now, bool onlyDue = true, CancellationToken ct = default)
+    public async Task<bool> ClaimAsync(string id, DateTimeOffset now, bool onlyDue = true, string? claimToken = null, DateTimeOffset? leaseUntil = null, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
         var at = Db(now);
         return await l.Db.Set<MessageEntity>().Where(m => m.Id == id && m.Status == MessageStatuses.Queued && (!onlyDue || ((m.SendAt == null || m.SendAt <= at) && (m.NextAttemptAt == null || m.NextAttemptAt <= at))))
-            .ExecuteUpdateAsync(s => s.SetProperty(m => m.Status, MessageStatuses.Sending).SetProperty(m => m.UpdatedAt, at), ct) == 1;
+            .ExecuteUpdateAsync(s => s.SetProperty(m => m.Status, MessageStatuses.Sending).SetProperty(m => m.UpdatedAt, at).SetProperty(m => m.ClaimToken, claimToken).SetProperty(m => m.LeaseUntil, Db(leaseUntil)), ct) == 1;
     }
 
-    public async Task UpdateMessageAsync(MessageRecord message, MessageEventRecord? evt, CancellationToken ct = default)
+    public async Task<bool> UpdateMessageAsync(MessageRecord message, MessageEventRecord? evt, WriteGuard? guard = null, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
-        l.Db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
-        var entity = await l.Db.Set<MessageEntity>().FirstOrDefaultAsync(m => m.Id == message.Id, ct);
-        if (entity == null) return;
-        Fill(entity, message);
-        if (evt != null) l.Db.Set<MessageEventEntity>().Add(EventRow(evt));
-        await l.Db.SaveChangesAsync(ct);
+        await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
+        var id = message.Id;
+        var token = guard?.ClaimToken;
+        var statuses = guard?.Statuses?.ToArray();
+        var leased = message.Status == MessageStatuses.Sending;
+        var (claim, lease) = (leased ? message.ClaimToken : null, leased ? Db(message.LeaseUntil) : null);
+        var error = message.Error is { Length: > 2000 } ? message.Error[..2000] : message.Error;
+        var (updatedAt, nextAt) = (Db(message.UpdatedAt), Db(message.NextAttemptAt));
+        // one conditional UPDATE of what a delivery or an admin action changes: the row must still be as the guard expects
+        var rows = await l.Db.Set<MessageEntity>()
+            .Where(m => m.Id == id && (token == null || (m.Status == MessageStatuses.Sending && m.ClaimToken == token)) && (statuses == null || statuses.Contains(m.Status)))
+            .ExecuteUpdateAsync(s => s.SetProperty(m => m.Provider, message.Provider).SetProperty(m => m.ProviderMessageId, message.ProviderMessageId).SetProperty(m => m.Status, message.Status)
+                .SetProperty(m => m.Attempts, message.Attempts).SetProperty(m => m.ProviderAttempts, message.ProviderAttempts).SetProperty(m => m.NextAttemptAt, nextAt)
+                .SetProperty(m => m.Error, error).SetProperty(m => m.UpdatedAt, updatedAt).SetProperty(m => m.ClaimToken, claim).SetProperty(m => m.LeaseUntil, lease), ct);
+        if (rows != 1) return false;
+        if (evt != null)
+        {
+            l.Db.Set<MessageEventEntity>().Add(EventRow(evt));
+            await l.Db.SaveChangesAsync(ct);
+        }
+        await tx.CommitAsync(ct);
+        return true;
     }
 
     public async Task<int> RequeueStuckAsync(DateTimeOffset before, DateTimeOffset now, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
         var (b, n) = (Db(before), Db(now));
-        return await l.Db.Set<MessageEntity>().Where(m => m.Status == MessageStatuses.Sending && m.UpdatedAt < b)
-            .ExecuteUpdateAsync(s => s.SetProperty(m => m.Status, MessageStatuses.Queued).SetProperty(m => m.UpdatedAt, n), ct);
+        return await l.Db.Set<MessageEntity>().Where(m => m.Status == MessageStatuses.Sending && (m.LeaseUntil != null ? m.LeaseUntil < n : m.UpdatedAt < b))
+            .ExecuteUpdateAsync(s => s.SetProperty(m => m.Status, MessageStatuses.Queued).SetProperty(m => m.UpdatedAt, n).SetProperty(m => m.ClaimToken, (string?)null).SetProperty(m => m.LeaseUntil, (DateTime?)null), ct);
     }
 
     public async Task<(IReadOnlyList<MessageRecord> Items, int Total)> ListMessagesAsync(MessageQuery query, CancellationToken ct = default)

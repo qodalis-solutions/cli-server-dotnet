@@ -50,7 +50,10 @@ public sealed class MessagingController(MessagingService messaging) : Controller
 
     [HttpPost("templates/test")]
     public async Task<IActionResult> TestSend([FromBody] JsonElement body, CancellationToken ct) =>
-        StatusCode(StatusCodes.Status202Accepted, await messaging.TestSendAsync(Caller, body, ct));
+        StatusCode(StatusCodes.Status202Accepted, TestResult(await messaging.TestSendAsync(Caller, body, ct)));
+
+    /// <summary>{ id, ids? }: <c>ids</c> only when the send was split.</summary>
+    private static object TestResult(SendResult r) => r.Ids.Count > 1 ? new { id = r.Id, ids = r.Ids } : new { id = r.Id };
 
     [HttpGet("templates/{key}/{channel}/{language}")]
     public async Task<IActionResult> Template(string key, string channel, string language, CancellationToken ct) =>

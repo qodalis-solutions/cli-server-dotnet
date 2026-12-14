@@ -61,7 +61,7 @@ public sealed class MessagingEfCoreTests : IAsyncLifetime
         Assert.Equal(SpecTables.Order(StringComparer.Ordinal), db.Model.GetEntityTypes().Select(e => e.GetTableName()).Order(StringComparer.Ordinal));
         Assert.Equal(
             new[] { "Id", "Channel", "To", "UserId", "Subject", "Text", "Html", "Template", "Data", "Language", "Category", "Tags", "Priority", "SendAt", "IdempotencyKey", "ProviderForced", "Provider",
-                "ProviderMessageId", "Status", "Attempts", "ProviderAttempts", "NextAttemptAt", "Error", "CreatedAt", "UpdatedAt", "CreatedBy" }.Order(StringComparer.Ordinal),
+                "ProviderMessageId", "Status", "Attempts", "ProviderAttempts", "NextAttemptAt", "Error", "CreatedAt", "UpdatedAt", "CreatedBy", "ClaimToken", "LeaseUntil" }.Order(StringComparer.Ordinal),
             db.Model.FindEntityType(typeof(MessageEntity))!.GetProperties().Select(p => p.GetColumnName()).Order(StringComparer.Ordinal));
         Assert.Equal(["Address", "Channel", "CreatedAt", "MessageId"], db.Model.FindEntityType(typeof(MessageRecipientEntity))!.GetProperties().Select(p => p.GetColumnName()).Order(StringComparer.Ordinal));
     }

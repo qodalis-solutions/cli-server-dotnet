@@ -111,7 +111,12 @@ public class MessagingProviderTests
         // one valid signature among several is enough
         var (multi, _) = Signed(secret, delivered);
         var withOld = multi with { Headers = new Dictionary<string, string>(multi.Headers) { ["svix-signature"] = "v1,AAAA " + multi.Headers["svix-signature"] } };
-        Assert.Single(provider.ParseWebhook(withOld));
+        Assert.Single(Resend(handler, time, secret).ParseWebhook(withOld));
+
+        // the same svix-id again (a Svix retry): acknowledged and ignored (remembered for 10 minutes)
+        var replay = Resend(handler, time, secret);
+        Assert.Single(replay.ParseWebhook(request));
+        Assert.Empty(replay.ParseWebhook(request));
     }
 
     // ---------------------------------------------------------------- telegram
@@ -210,6 +215,8 @@ public class MessagingProviderTests
 
     [Theory]
     [InlineData(404, """{"error":{"status":"NOT_FOUND","details":[{"errorCode":"UNREGISTERED"}]}}""", true, true)]
+    [InlineData(404, """{"error":{"status":"NOT_FOUND","message":"Requested entity was not found."}}""", false, false)]
+    [InlineData(403, """{"error":{"status":"PERMISSION_DENIED","details":[{"errorCode":"SENDER_ID_MISMATCH"}]}}""", false, false)]
     [InlineData(400, """{"error":{"status":"INVALID_ARGUMENT","message":"The registration token is not a valid FCM registration token"}}""", true, true)]
     [InlineData(400, """{"error":{"status":"INVALID_ARGUMENT","message":"Invalid JSON payload"}}""", true, false)]
     [InlineData(503, """{"error":{"status":"UNAVAILABLE"}}""", false, false)]
@@ -255,6 +262,7 @@ public class MessagingProviderTests
         public List<string> Recipients { get; } = [];
         public Func<string, string?> Reject { get; set; } = _ => null;
         public string? DataReply { get; set; }
+        public string? MailReply { get; set; }
         public bool RequireAuth { get; set; }
         public string? AuthSeen { get; private set; }
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -290,7 +298,7 @@ public class MessagingProviderTests
                     AuthSeen = Encoding.UTF8.GetString(Convert.FromBase64String(line[11..])).Replace('\0', '|');
                     await writer.WriteLineAsync("235 ok");
                 }
-                else if (upper.StartsWith("MAIL FROM")) await writer.WriteLineAsync("250 ok");
+                else if (upper.StartsWith("MAIL FROM")) await writer.WriteLineAsync(MailReply ?? "250 ok");
                 else if (upper.StartsWith("RCPT TO"))
                 {
                     var address = line[(line.IndexOf('<') + 1)..line.IndexOf('>')];
@@ -378,6 +386,46 @@ public class MessagingProviderTests
         var policy = await Assert.ThrowsAsync<ProviderException>(() => Smtp(server).SendAsync(Email("policy@example.com")));
         Assert.True(policy.Permanent);
         Assert.Null(policy.InvalidAddresses);
+    }
+
+    [Fact]
+    public async Task Smtp_ARefusedSender_IsAConfigurationError_Temporary_NeverASuppression()
+    {
+        await using var server = new FakeSmtp { MailReply = "550 5.7.1 sender not allowed" };
+        var error = await Assert.ThrowsAsync<ProviderException>(() => Smtp(server).SendAsync(Email("ok@example.com")));
+        Assert.False(error.Permanent);
+        Assert.Null(error.InvalidAddresses);
+        Assert.Equal("smtp_sender", error.Code);
+    }
+
+    [Fact]
+    public async Task Smtp_ADataStage5xx_FailsTheMessage_WithoutSuppressing()
+    {
+        await using var server = new FakeSmtp { DataReply = "554 5.6.0 message rejected as spam" };
+        var error = await Assert.ThrowsAsync<ProviderException>(() => Smtp(server).SendAsync(Email("ok@example.com")));
+        Assert.True(error.Permanent);
+        Assert.Null(error.InvalidAddresses);
+    }
+
+    [Fact]
+    public async Task Smtp_MixedRecipientRefusals_550And450_IsTemporary_AcceptedPlus450_IsSentWithTheUnaccepted()
+    {
+        await using var server = new FakeSmtp { Reject = a => a.StartsWith("gone") ? "550 no such user" : a.StartsWith("busy") ? "450 busy" : null };
+        var all = await Assert.ThrowsAsync<ProviderException>(() => Smtp(server).SendAsync(Email("gone@example.com", "busy@example.com")));
+        Assert.False(all.Permanent);
+        Assert.Null(all.InvalidAddresses);
+        var some = await Smtp(server).SendAsync(Email("ok@example.com", "busy@example.com", "gone@example.com"));
+        Assert.Equal(["busy@example.com"], some.Unaccepted);
+        Assert.Equal(["gone@example.com"], some.InvalidAddresses);
+    }
+
+    [Fact]
+    public async Task Smtp_TheMessageId_CarriesTheFromDomain()
+    {
+        await using var server = new FakeSmtp();
+        var result = await Smtp(server).SendAsync(Email("ok@example.com"));
+        Assert.EndsWith("@example.com", result.ProviderMessageId);
+        Assert.Contains("@example.com>", server.Messages.Single());
     }
 
     [Fact]

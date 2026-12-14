@@ -26,6 +26,7 @@ internal sealed class MessagingBackground(MessagingService service, IServiceProv
 {
     private CancellationTokenSource? _stop;
     private Task? _loop;
+    private Task? _requeue;
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -47,7 +48,7 @@ internal sealed class MessagingBackground(MessagingService service, IServiceProv
                 if (!registry.IsRegistered(MessagingCleanupJob.JobId))
                     registry.Register(new MessagingCleanupJob(service), new CliJobOptions
                     {
-                        Id = MessagingCleanupJob.JobId, Name = MessagingCleanupJob.JobId, Description = "Deletes delivered, sent and failed messages past the retention", Group = "messaging",
+                        Id = MessagingCleanupJob.JobId, Name = "Messaging: clean up the log", Description = "Deletes delivered, sent and failed messages past the retention", Group = "messaging",
                         Tags = ["messaging"], Interval = TimeSpan.FromDays(1), MaxRetries = 0,
                     });
                 cleanupByJob = true;
@@ -58,6 +59,8 @@ internal sealed class MessagingBackground(MessagingService service, IServiceProv
             }
         }
         if (service.Options.TickInterval > TimeSpan.Zero || !cleanupByJob) _loop = Task.Run(() => LoopAsync(cleanupByJob, _stop.Token));
+        // beside the delivery loop, so a long send never holds the requeue of expired leases back
+        if (service.Options.TickInterval > TimeSpan.Zero) _requeue = Task.Run(() => RequeueLoopAsync(_stop.Token));
     }
 
     private async Task LoopAsync(bool cleanupByJob, CancellationToken ct)
@@ -96,6 +99,29 @@ internal sealed class MessagingBackground(MessagingService service, IServiceProv
         }
     }
 
+    private async Task RequeueLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromMinutes(1), ct);
+                try
+                {
+                    await service.RequeueStuckAsync(ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning("messaging: the requeue failed: {Message}", ex.Message);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>Stops claiming at once and lets the sends in flight finish (up to 30 s); it does not cancel them.</summary>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         if (_stop != null) await _stop.CancelAsync();
@@ -103,9 +129,9 @@ internal sealed class MessagingBackground(MessagingService service, IServiceProv
         {
             try
             {
-                await _loop.WaitAsync(cancellationToken);
+                await _loop.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
             }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
             {
             }
         }

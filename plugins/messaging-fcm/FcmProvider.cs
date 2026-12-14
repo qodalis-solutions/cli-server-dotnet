@@ -162,7 +162,7 @@ public sealed class FcmProvider(string id, ServiceAccount account, ProviderDeps 
             var errorMessage = error?["message"]?.GetValue<string>();
             var message = $"FCM answered HTTP {status} {code}{(errorMessage != null ? $": {errorMessage}" : "")}";
             if (status == 401 && !retried) return await SendOneAsync(m, token, true, ct);
-            if (code == "UNREGISTERED" || status == 404) throw new ProviderException(message, true, "UNREGISTERED", null, [token]);
+            if (code == "UNREGISTERED") throw new ProviderException(message, true, "UNREGISTERED", null, [token]);
             if (code == "INVALID_ARGUMENT" || status == 400)
             {
                 // Only a complaint about the token marks it invalid; a bad payload is the message's fault
@@ -171,7 +171,8 @@ public sealed class FcmProvider(string id, ServiceAccount account, ProviderDeps 
                 throw new ProviderException(message, true, "INVALID_ARGUMENT", null, aboutToken ? [token] : null);
             }
             int? retryAfter = response.Headers.RetryAfter?.Delta is { } d && d > TimeSpan.Zero ? (int)d.TotalSeconds : null;
-            if (status is 429 or 408 or 401 || status >= 500) throw new ProviderException(message, false, code.Length > 0 ? code : $"http_{status}", retryAfter);
+            // a 403 or 404 without UNREGISTERED (wrong project, sender mismatch) is the server's configuration: temporary, the token is not blamed
+            if (status is 429 or 408 or 401 or 403 or 404 || status >= 500) throw new ProviderException(message, false, code.Length > 0 ? code : $"http_{status}", retryAfter);
             throw new ProviderException(message, true, code.Length > 0 ? code : $"http_{status}");
         }
     }

@@ -17,7 +17,7 @@ internal sealed class ConsoleProvider(string id, ProviderDeps deps) : ICliMessag
     public Task<ProviderSendResult> SendAsync(OutboundMessage m, CancellationToken ct = default)
     {
         var text = m.Text ?? "";
-        deps.Logger?.LogInformation("messaging[{Id}]: {Channel} to {To}: {Subject} {Text}", id, m.Channel, string.Join(", ", m.To), m.Subject, text.Length > 200 ? text[..200] : text);
+        deps.Logger?.LogInformation("messaging[{Id}]: {Channel} to {To}: {Subject} {Text}", id, m.Channel, string.Join(", ", m.To.Select(MessagingIds.MaskAddress)), m.Subject, text.Length > 200 ? text[..200] : text);
         return Task.FromResult(new ProviderSendResult($"console-{m.Id}", MessageStatuses.Delivered));
     }
 }

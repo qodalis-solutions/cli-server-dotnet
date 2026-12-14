@@ -37,7 +37,7 @@ public abstract class MessagingTemplatesApiTests(bool sqlite)
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(2, saved.GetProperty("version").GetInt32()); // the default is version 1
         Assert.False(saved.GetProperty("isDefault").GetBoolean());
-        Assert.True(saved.GetProperty("hasDefault").GetBoolean());
+        Assert.False(saved.TryGetProperty("hasDefault", out _));
         var (_, again) = await h.PutAsync($"{Admin}/templates/order.paid/email/en", new { subject = "Paid {{ name }}", text = "Thanks again {{ name }}" }, Mgr);
         Assert.Equal(3, again.GetProperty("version").GetInt32());
 
