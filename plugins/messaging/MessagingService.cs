@@ -502,12 +502,14 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             {
                 _again = false;
                 var due = await Store.ListDueAsync(Now, 50, ct);
-                await Parallel.ForEachAsync(due, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Options.Concurrency), CancellationToken = ct }, async (listed, token) =>
+                // the loop itself is not cancelled by a shutdown (that would not wait for the sends in flight): a stop only keeps it from claiming more
+                await Parallel.ForEachAsync(due, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Options.Concurrency) }, async (listed, token) =>
                 {
+                    if (ct.IsCancellationRequested) return;
                     // claimed only while it is still queued and due, with a lease; the row delivered is the one read after the claim, never the list's snapshot
                     var claim = MessagingIds.NewUlid(Now);
-                    if (!await Store.ClaimAsync(listed.Id, Now, onlyDue: true, claim, Now.AddSeconds(Options.LeaseSeconds), token)) return;
-                    var row = await Store.GetMessageAsync(listed.Id, token);
+                    if (!await Store.ClaimAsync(listed.Id, Now, onlyDue: true, claim, Now.AddSeconds(Options.LeaseSeconds))) return;
+                    var row = await Store.GetMessageAsync(listed.Id);
                     if (row is not { Status: MessageStatuses.Sending } || row.ClaimToken != claim) return;
                     Interlocked.Increment(ref handled);
                     try
