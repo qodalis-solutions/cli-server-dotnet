@@ -23,6 +23,9 @@ public class AuditQueryOptions
     /// <summary>The most entries to return; null for all.</summary>
     public int? Limit { get; set; }
 
+    /// <summary>A case-insensitive text found in the event, user, actor or details.</summary>
+    public string? Q { get; set; }
+
     /// <summary>Entries to skip, for paging (newest first).</summary>
     public int? Offset { get; set; }
 }

@@ -45,6 +45,9 @@ public sealed class CliEventAuditStore : IAuditStore
     public Task<List<AuditEntry>> GetEntriesAsync(AuditQueryOptions? options = null) => Inner.GetEntriesAsync(options);
 
     /// <inheritdoc />
+    public Task<int> CountAsync(AuditQueryOptions? options = null) => Inner.CountAsync(options);
+
+    /// <inheritdoc />
     public Task ClearAsync() => Inner.ClearAsync();
 
     /// <inheritdoc />

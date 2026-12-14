@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Qodalis.Cli.Abstractions.Audit;
+using Qodalis.Cli.Controllers;
 using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Plugin.Audit.Controllers;
@@ -45,8 +46,24 @@ public class CliAuditController : ControllerBase
         [FromQuery] int? limit,
         [FromQuery] int? offset,
         [FromQuery] string? from = null,
-        [FromQuery] string? to = null)
+        [FromQuery] string? to = null,
+        [FromQuery] string? q = null)
     {
+        var paged = CliListPage.TryRead(ControllerContext?.HttpContext?.Request.Query ?? QueryCollection.Empty, out var page, out var size, out var bad);
+        if (bad != null) return bad;
+        if (paged)
+        {
+            // paged: the same filters plus `q`, newest first, { items, total }; limit and offset do not apply
+            if (!TryParseTime(from, out var pf)) return BadRequest(new { error = "from must be an ISO 8601 time or epoch milliseconds" });
+            if (!TryParseTime(to, out var pt)) return BadRequest(new { error = "to must be an ISO 8601 time or epoch milliseconds" });
+            var filters = new AuditQueryOptions { Event = NullIfEmpty(@event), Username = NullIfEmpty(username), Actor = NullIfEmpty(actor), From = pf, To = pt, Q = NullIfEmpty(q) };
+            var rows = await _store.GetEntriesAsync(new AuditQueryOptions
+            {
+                Event = filters.Event, Username = filters.Username, Actor = filters.Actor, From = filters.From, To = filters.To, Q = filters.Q,
+                Limit = size, Offset = (page - 1) * size,
+            });
+            return Ok(new { items = rows, total = await _store.CountAsync(filters) });
+        }
         if (!ModelState.IsValid || limit < 0 || offset < 0)
             return BadRequest(new { error = "limit and offset must be integers >= 0" });
         if (!TryParseTime(from, out var fromTime))
@@ -63,6 +80,7 @@ public class CliAuditController : ControllerBase
             To = toTime,
             Limit = Math.Min(limit ?? DefaultLimit, MaxLimit),
             Offset = offset,
+            Q = NullIfEmpty(q),
         }));
     }
 
