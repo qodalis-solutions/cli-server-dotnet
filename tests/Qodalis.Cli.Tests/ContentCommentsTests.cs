@@ -201,11 +201,12 @@ public abstract partial class ContentTests
         await h.PublishedAsync("Post");
         var comment = Str((await Say(h, "post", "rude", Moderator)).Body, "id");
         Assert.Equal(1, await CountOf(h, "post"));
-        Assert.Equal("reason", Str((await h.PostAsync($"{Public}/comments/{comment}/report", new { reason = "" })).Body, "field"));
+        Assert.Equal("reason", Str((await h.PostAsync($"{Public}/comments/{comment}/report", new { reason = "" }, Alice)).Body, "field"));
+        // three different reporters
         for (var i = 1; i <= 2; i++)
-            Assert.Equal(HttpStatusCode.NoContent, (await h.SendAsync(HttpMethod.Post, $"{Public}/comments/{comment}/report", new { reason = $"report {i}" })).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await h.SendAsync(HttpMethod.Post, $"{Public}/comments/{comment}/report", new { reason = $"report {i}" }, $"reporter{i};commands:execute")).StatusCode);
         Assert.Equal(1, await CountOf(h, "post"));
-        Assert.Equal(HttpStatusCode.NoContent, (await h.SendAsync(HttpMethod.Post, $"{Public}/comments/{comment}/report", new { reason = "report 3" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await h.SendAsync(HttpMethod.Post, $"{Public}/comments/{comment}/report", new { reason = "report 3" }, "reporter3;commands:execute")).StatusCode);
 
         Assert.Equal(0, await CountOf(h, "post"));
         Assert.Empty(await Approved(h, "post"));
@@ -219,7 +220,7 @@ public abstract partial class ContentTests
         Assert.Equal(0, (await h.GetAsync($"{Admin}/comments?status=approved")).Body.GetProperty("items")[0].GetProperty("reportCount").GetInt32());
         Assert.Equal(1, await CountOf(h, "post"));
         await Settings(h, new { reportThreshold = 1 });
-        await h.PostAsync($"{Public}/comments/{comment}/report", new { reason = "now it is one" });
+        await h.SendAsync(HttpMethod.Post, $"{Public}/comments/{comment}/report", new { reason = "now it is one" }, "reporter4;commands:execute");
         Assert.Equal(0, await CountOf(h, "post"));
     }
 

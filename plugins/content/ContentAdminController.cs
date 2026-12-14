@@ -107,7 +107,7 @@ public sealed class ContentAdminController(ContentService content) : ControllerB
     public async Task<IActionResult> GetRevision(string id, int rev, CancellationToken ct)
     {
         var revision = await content.GetRevisionAsync(id, rev, Actor, ct);
-        return Ok(new { revision = revision.Revision, snapshot = JsonNode.Parse(revision.Snapshot) });
+        return Ok(new { revision = revision.Revision, createdAt = revision.CreatedAt, createdBy = revision.CreatedBy, snapshot = JsonNode.Parse(revision.Snapshot) });
     }
 
     [HttpPost("articles/{id}/revisions/{rev:int}/restore")]
@@ -180,9 +180,9 @@ public sealed class ContentAdminController(ContentService content) : ControllerB
     // ---------------------------------------------------------------- comments, settings, statistics
 
     [HttpGet("comments")]
-    public async Task<IActionResult> Comments([FromQuery] string? status, [FromQuery] string? articleId, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct)
+    public async Task<IActionResult> Comments([FromQuery] string? status, [FromQuery] string? articleId, [FromQuery] string? sort, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct)
     {
-        var (items, total) = await content.ListCommentsAsync(new ContentCommentQuery { Status = status, ArticleId = articleId, Page = Page(page), Size = Size(size) }, Actor, ct);
+        var (items, total) = await content.ListCommentsAsync(new ContentCommentQuery { Status = status, ArticleId = articleId, Sort = string.IsNullOrEmpty(sort) ? "newest" : sort, Page = Page(page), Size = Size(size) }, Actor, ct);
         return Ok(new { items, total });
     }
 

@@ -11,7 +11,7 @@ public abstract partial class ContentTests
 {
     private static object Source(string id = "ecb", string url = RssUrl, object? more = null)
     {
-        var body = new Dictionary<string, object?> { ["id"] = id, ["name"] = id.ToUpperInvariant(), ["feedUrl"] = url, ["language"] = "en", ["terms"] = new Dictionary<string, string[]> { ["currencies"] = ["EUR"] } };
+        var body = new Dictionary<string, object?> { ["id"] = id, ["name"] = id.ToUpperInvariant(), ["feedUrl"] = url, ["language"] = "en", ["requireApproval"] = false, ["terms"] = new Dictionary<string, string[]> { ["currencies"] = ["EUR"] } };
         if (more != null) foreach (var p in more.GetType().GetProperties()) body[p.Name] = p.GetValue(more);
         return body;
     }
@@ -91,13 +91,13 @@ public abstract partial class ContentTests
         h.Feeds.Answers[RssUrl] = new(HttpStatusCode.InternalServerError, "oops");
         var failed = await FetchAsync(h);
         Assert.Equal(0, failed.GetProperty("added").GetInt32());
-        Assert.Equal("the feed answered 500", Str(failed, "error"));
-        Assert.Equal("the feed answered 500", Str((await h.GetAsync($"{Admin}/sources/ecb")).Body, "lastError"));
+        Assert.Equal("not a valid RSS/Atom feed (HTTP 500, application/xml)", Str(failed, "error"));
+        Assert.Equal("not a valid RSS/Atom feed (HTTP 500, application/xml)", Str((await h.GetAsync($"{Admin}/sources/ecb")).Body, "lastError"));
 
         h.Feeds.Answers[RssUrl] = new(HttpStatusCode.OK, "<html><body>not a feed");
-        Assert.Equal("the feed is not valid XML", Str(await FetchAsync(h), "error"));
+        Assert.Equal("not a valid RSS/Atom feed (HTTP 200, application/xml)", Str(await FetchAsync(h), "error"));
         h.Feeds.Answers[RssUrl] = new(HttpStatusCode.OK, "<root/>");
-        Assert.Equal("the document is not an RSS or Atom feed", Str(await FetchAsync(h), "error"));
+        Assert.Equal("not a valid RSS/Atom feed (HTTP 200, application/xml)", Str(await FetchAsync(h), "error"));
 
         h.Feeds.Answers[RssUrl] = new(HttpStatusCode.OK, FakeFeedHandler.Fixture("rates.rss.xml"));
         Assert.False((await FetchAsync(h)).TryGetProperty("error", out _));

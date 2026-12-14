@@ -15,7 +15,7 @@ public class ContentDbContext : DbContext
 
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-        modelBuilder.ApplyQcliContent(_tables.Table, _tables.Schema);
+        modelBuilder.ApplyQcliContent(_tables.Table, _tables.Schema, ContentModelBuilderExtensions.CaseSensitiveCollationFor(Database.ProviderName));
 }
 
 /// <summary>The content tables as part of another model: a host such as RateBell maps them into its own <c>DbContext</c> and creates them in its own EF migrations.</summary>
@@ -25,6 +25,14 @@ public static class ContentModelBuilderExtensions
     public const string Articles = "ContentArticles", Slugs = "ContentSlugs", Categories = "ContentCategories", ArticleCategories = "ContentArticleCategories",
         Tags = "ContentTags", Terms = "ContentTerms", Revisions = "ContentRevisions", Sources = "ContentSources", Comments = "ContentComments",
         Reports = "ContentReports", Settings = "ContentSettings";
+
+    /// <summary>A binary (case-sensitive) collation for slugs and URLs on SQL Server and MySQL/MariaDB; <c>null</c> for providers that compare case-sensitively already.</summary>
+    public static string? CaseSensitiveCollationFor(string? providerName) => providerName switch
+    {
+        not null when providerName.Contains("SqlServer", StringComparison.OrdinalIgnoreCase) => "Latin1_General_100_BIN2",
+        not null when providerName.Contains("MySql", StringComparison.OrdinalIgnoreCase) => "utf8mb4_bin",
+        _ => null,
+    };
 
     /// <summary>The base names of every table.</summary>
     public static readonly IReadOnlyList<string> TableBaseNames =
@@ -38,7 +46,11 @@ public static class ContentModelBuilderExtensions
     /// <param name="modelBuilder">The host's model builder.</param>
     /// <param name="table">Base name → table name (default <c>Qcli</c> + base name).</param>
     /// <param name="schema">The tables' schema.</param>
-    public static ModelBuilder ApplyQcliContent(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null)
+    /// <param name="caseSensitiveCollation">
+    /// The collation of the slug and source URL columns, which are compared case-sensitively (<c>null</c>: the database's, right on PostgreSQL and
+    /// SQLite; see <see cref="CaseSensitiveCollationFor"/> for SQL Server and MySQL).
+    /// </param>
+    public static ModelBuilder ApplyQcliContent(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null, string? caseSensitiveCollation = null)
     {
         string Name(string baseName) => table?.Invoke(baseName) ?? "Qcli" + baseName;
 
@@ -55,6 +67,11 @@ public static class ContentModelBuilderExtensions
             e.Property(a => a.Id).HasMaxLength(64);
             e.Property(a => a.Kind).HasMaxLength(16);
             e.Property(a => a.Slug).HasMaxLength(200);
+            if (caseSensitiveCollation != null)
+            {
+                e.Property(a => a.Slug).UseCollation(caseSensitiveCollation);
+                e.Property(a => a.SourceUrl).UseCollation(caseSensitiveCollation);
+            }
             e.Property(a => a.Title).HasMaxLength(300);
             e.Property(a => a.Excerpt).HasMaxLength(2000);
             e.Property(a => a.SourceUrl).HasMaxLength(850);
@@ -65,10 +82,12 @@ public static class ContentModelBuilderExtensions
             e.Property(a => a.CreatedBy).HasMaxLength(256);
             e.Property(a => a.UpdatedBy).HasMaxLength(256);
             e.Property(a => a.MetaTitle).HasMaxLength(300);
-            e.Property(a => a.MetaDescription).HasMaxLength(500);
+            e.Property(a => a.MetaDescription).HasMaxLength(1000);
             e.Property(a => a.CanonicalUrl).HasMaxLength(2000);
             e.Property(a => a.OgImageUrl).HasMaxLength(2000);
             e.Property(a => a.CommentsMode).HasMaxLength(16);
+            // the optimistic concurrency of an update: UPDATE ... WHERE Id = @id AND Revision = @loaded
+            e.Property(a => a.Revision).IsConcurrencyToken();
         });
         modelBuilder.Entity<ContentSlugEntity>(e =>
         {
@@ -76,6 +95,7 @@ public static class ContentModelBuilderExtensions
             e.HasKey(s => s.Slug);
             e.HasIndex(s => s.ArticleId);
             e.Property(s => s.Slug).HasMaxLength(200);
+            if (caseSensitiveCollation != null) e.Property(s => s.Slug).UseCollation(caseSensitiveCollation);
             e.Property(s => s.ArticleId).HasMaxLength(64);
         });
         modelBuilder.Entity<ContentCategoryEntity>(e =>
@@ -142,7 +162,7 @@ public static class ContentModelBuilderExtensions
             e.Property(c => c.ParentId).HasMaxLength(64);
             e.Property(c => c.AuthorUserId).HasMaxLength(128);
             e.Property(c => c.AuthorName).HasMaxLength(100);
-            e.Property(c => c.AuthorEmail).HasMaxLength(200);
+            e.Property(c => c.AuthorEmail).HasMaxLength(320);
             e.Property(c => c.Status).HasMaxLength(16);
             e.Property(c => c.Ip).HasMaxLength(64);
         });
@@ -151,6 +171,9 @@ public static class ContentModelBuilderExtensions
             e.ToTable(Name(Reports), schema);
             e.HasKey(r => r.Id);
             e.HasIndex(r => r.CommentId);
+            e.HasIndex(r => new { r.CommentId, r.ReporterKey }).IsUnique();
+            e.HasIndex(r => new { r.ReporterKey, r.CreatedAt });
+            e.Property(r => r.ReporterKey).HasMaxLength(160);
             e.Property(r => r.Id).HasMaxLength(64);
             e.Property(r => r.CommentId).HasMaxLength(64);
             e.Property(r => r.Reason).HasMaxLength(500);

@@ -146,7 +146,7 @@ public sealed class ContentSource
     public string Name { get; set; } = "";
     public string FeedUrl { get; set; } = "";
     public bool Enabled { get; set; } = true;
-    public bool RequireApproval { get; set; }
+    public bool RequireApproval { get; set; } = true;
     public int SummaryLength { get; set; } = 300;
     public bool AllowImages { get; set; }
     public string? Language { get; set; }
@@ -184,6 +184,9 @@ public sealed class ContentReport
     public string CommentId { get; set; } = "";
     public string Reason { get; set; } = "";
     public string? ReporterUserId { get; set; }
+
+    /// <summary>Who reported, for one report per reporter: the user id, or a hash of the IP of a guest.</summary>
+    public string ReporterKey { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; }
 }
 
@@ -225,6 +228,9 @@ public sealed class ContentArticleQuery
 /// <summary>Filters of the admin comment list.</summary>
 public sealed class ContentCommentQuery
 {
+    /// <summary><c>newest</c> (default: newest first) or <c>reported</c> (most reports first, then oldest first).</summary>
+    public string Sort { get; set; } = "newest";
+
     public string? Status { get; set; }
     public string? ArticleId { get; set; }
     public int Page { get; set; } = 1;

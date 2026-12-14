@@ -122,7 +122,7 @@ public sealed class ContentEfCoreTests : IAsyncLifetime
         Assert.Equal(new[] { "Notes" }.Concat(SpecTables).Order(StringComparer.Ordinal).ToList(), Tables());
         Assert.Equal(["ArticleId", "Taxonomy", "Value"], Columns("QcliContentTerms").Order(StringComparer.Ordinal));
         Assert.Equal(["Key", "Value"], Columns("QcliContentSettings").Order(StringComparer.Ordinal));
-        Assert.Equal(["CommentId", "CreatedAt", "Id", "Reason", "ReporterUserId"], Columns("QcliContentReports").Order(StringComparer.Ordinal));
+        Assert.Equal(["CommentId", "CreatedAt", "Id", "Reason", "ReporterKey", "ReporterUserId"], Columns("QcliContentReports").Order(StringComparer.Ordinal));
 
         var client = host.GetTestClient();
         var created = await client.PostAsync($"{Admin}/articles", new StringContent("""{"title":"In the host","status":"published","tags":["x"],"terms":{"c":["EUR"]}}""", System.Text.Encoding.UTF8, "application/json"));

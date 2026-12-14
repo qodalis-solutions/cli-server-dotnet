@@ -21,6 +21,15 @@ public sealed class ContentOptions
     /// <summary>Opens the feed fetch (default: an <see cref="HttpClient"/>; tests fake it).</summary>
     public Func<HttpMessageHandler>? FeedHandler { get; set; }
 
+    /// <summary>
+    /// Allows feed URLs on loopback, private, link-local and similar addresses (default <c>false</c>: the importer refuses them, also after a
+    /// redirect). For tests and a feed on the host's own network.
+    /// </summary>
+    public bool AllowPrivateFeedHosts { get; set; }
+
+    /// <summary>Resolves a feed host to addresses (default: DNS); tests fake it.</summary>
+    public Func<string, CancellationToken, Task<System.Net.IPAddress[]>>? HostResolver { get; set; }
+
     /// <summary>Fetch timeout of a feed (default 20 s).</summary>
     public TimeSpan FetchTimeout { get; set; } = TimeSpan.FromSeconds(20);
 

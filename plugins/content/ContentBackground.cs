@@ -70,13 +70,14 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
             });
             try
             {
-                foreach (var source in await service.Store.ListSourcesAsync(cancellationToken)) RegisterSource(registry, source);
+                foreach (var source in await service.Store.ListSourcesAsync(cancellationToken)) await SourceChangedAsync(registry, source);
             }
             catch (Exception ex)
             {
                 logger.LogWarning("content: the import jobs were not registered: {Message}", ex.Message);
             }
             service.SourceChanged += source => _ = SourceChangedAsync(registry, source);
+            service.SourceDeleted += id => _ = SourceDeletedAsync(id);
         }
         else
         {
@@ -129,23 +130,39 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
         try
         {
             var id = ContentImportJob.JobId(source.Id);
-            if (!registry.IsRegistered(id))
-            {
-                RegisterSource(registry, source);
-                return;
-            }
+            var registered = registry.IsRegistered(id);
+            if (!registered) RegisterSource(registry, source);
             using var scope = services.CreateScope();
-            if (scope.ServiceProvider.GetService<ICliJobManager>() is { } manager)
+            if (scope.ServiceProvider.GetService<ICliJobManager>() is not { } manager) return;
+            if (registered)
                 await manager.UpdateAsync(id, o =>
                 {
                     o.Name = $"Import {source.Name}";
                     o.Description = $"Fetches {source.FeedUrl}";
                     o.Interval = TimeSpan.FromMinutes(source.IntervalMinutes);
                 }, CancellationToken.None);
+            // a disabled source is not scheduled; enabling it resumes the job
+            var job = await manager.GetJobAsync(id, CancellationToken.None);
+            if (!source.Enabled && job is { Status: not JobStatus.Paused and not JobStatus.Stopped }) await manager.PauseAsync(id, CancellationToken.None);
+            else if (source.Enabled && job is { Status: JobStatus.Paused or JobStatus.Stopped }) await manager.ResumeAsync(id, CancellationToken.None);
         }
         catch (Exception ex)
         {
             logger.LogWarning("content: the job of source {Id} was not updated: {Message}", source.Id, ex.Message);
+        }
+    }
+
+    /// <summary>A deleted source's job is stopped (a job cannot be unregistered); creating the source again resumes it.</summary>
+    private async Task SourceDeletedAsync(string sourceId)
+    {
+        try
+        {
+            using var scope = services.CreateScope();
+            if (scope.ServiceProvider.GetService<ICliJobManager>() is { } manager) await manager.StopAsync(ContentImportJob.JobId(sourceId), CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("content: the job of source {Id} was not stopped: {Message}", sourceId, ex.Message);
         }
     }
 
