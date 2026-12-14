@@ -138,6 +138,45 @@ public abstract class MessagingDecisionsTests(bool sqlite)
         Assert.False(list.GetProperty("items").EnumerateArray().Single(p => Str(p, "id") == "relay").GetProperty("certificateVerified").GetBoolean());
     }
 
+    [Theory]
+    [InlineData("http://127.0.0.1:9/x", false)]
+    [InlineData("http://169.254.169.254/latest", false)]
+    [InlineData("http://[::1]/x", false)]
+    [InlineData("http://internal.example/x", false)]
+    [InlineData("http://127.0.0.1:9/x", true)]
+    public async Task TheWebhook_RefusesPrivateTargets_UnlessAllowed(string url, bool allow)
+    {
+        var handler = new RecordingHandler((r, _) => RecordingHandler.Json(HttpStatusCode.OK, "{}"));
+        await using var h = await StartAsync(o =>
+        {
+            o.HttpHandler = () => handler;
+            o.AllowPrivateWebhookHosts = allow;
+            o.HostResolver = (_, _) => Task.FromResult(new[] { System.Net.IPAddress.Parse("10.0.0.5") });
+        });
+        await h.PostAsync($"{Admin}/providers", new { id = "hook", type = "webhook", channels = new[] { "chat" }, priority = 1, enabled = true, settings = new { url } }, $"a;{All}");
+        var (_, sent) = await h.PostAsync($"{Admin}/send", new { channel = "chat", to = new[] { "room" }, text = "x" });
+        await h.Tick();
+        var message = await h.MessageAsync(Str(sent, "id"), $"a;{All}");
+        if (allow)
+        {
+            Assert.Equal("sent", Str(message, "status"));
+            return;
+        }
+        Assert.Equal("failed", Str(message, "status"));
+        Assert.Contains("not allowed", Str(message, "error"));
+        Assert.Empty(handler.Calls);
+    }
+
+    [Fact]
+    public async Task TheDefaultWebhookClient_RefusesALoopbackTargetAtConnectTime()
+    {
+        await using var h = await StartAsync();
+        await h.PostAsync($"{Admin}/providers", new { id = "hook", type = "webhook", channels = new[] { "chat" }, priority = 1, enabled = true, settings = new { url = "http://127.0.0.1:9/x" } }, $"a;{All}");
+        var (_, sent) = await h.PostAsync($"{Admin}/send", new { channel = "chat", to = new[] { "room" }, text = "x" });
+        await h.Tick();
+        Assert.Equal("failed", Str(await h.MessageAsync(Str(sent, "id"), $"a;{All}"), "status"));
+    }
+
     [Fact]
     public async Task ErrorsAndEventDetails_AreHidden_FromCallersWithoutManage()
     {

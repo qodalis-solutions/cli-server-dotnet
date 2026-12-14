@@ -37,12 +37,35 @@ internal sealed class CaptureProvider(string id, ProviderDeps deps) : ICliMessag
 }
 
 /// <summary>POSTs the message as JSON to a URL, signed: <c>X-Qcli-Signature: sha256=&lt;hex HMAC of the body with the secret&gt;</c>.</summary>
-internal sealed class WebhookProvider(string id, string url, string secret, ProviderDeps deps) : ICliMessageProvider
+internal sealed class WebhookProvider(string id, string url, string secret, ProviderDeps deps, HttpClient http, MessagingOptions options) : ICliMessageProvider
 {
     public string Id => id;
     public string Type => "webhook";
     public IReadOnlyList<string> Channels { get; } = [MessageChannels.Chat];
     public bool HasTest => true;
+
+    internal const string Refused = "the webhook host is not allowed (a private, loopback or link-local address)";
+
+    internal static async Task<System.Net.IPAddress[]> ResolveAsync(MessagingOptions options, string host, CancellationToken ct)
+    {
+        if (System.Net.IPAddress.TryParse(host.Trim('[', ']'), out var literal)) return [literal];
+        return options.HostResolver != null ? await options.HostResolver(host, ct) : await System.Net.Dns.GetHostAddressesAsync(host, ct);
+    }
+
+    private static async Task CheckTargetAsync(MessagingOptions options, Uri uri, CancellationToken ct)
+    {
+        System.Net.IPAddress[] addresses;
+        try
+        {
+            addresses = await ResolveAsync(options, uri.Host, ct);
+        }
+        catch (System.Net.Sockets.SocketException)
+        {
+            throw new ProviderException("the webhook host could not be resolved", false, "network");
+        }
+        if (addresses.Length == 0 || addresses.Any(a => !Qodalis.Cli.Security.CliAddressGuard.IsPublicAddress(a)))
+            throw new ProviderException(Refused, true, "host_not_allowed");
+    }
 
     public async Task<ProviderSendResult> SendAsync(OutboundMessage m, CancellationToken ct = default)
     {
@@ -57,7 +80,9 @@ internal sealed class WebhookProvider(string id, string url, string secret, Prov
         HttpResponseMessage response;
         try
         {
-            response = await deps.Http.SendAsync(request, ct);
+            // the target is checked before the call (DNS too); the shared client does not follow redirects, so a 3xx is just a failure
+            if (!options.AllowPrivateWebhookHosts) await CheckTargetAsync(options, request.RequestUri!, ct);
+            response = await http.SendAsync(request, ct);
         }
         catch (HttpRequestException ex)
         {
@@ -112,11 +137,40 @@ internal sealed class WebhookProviderType : MessageProviderType
         new() { Key = "secret", Label = "Secret", Secret = true, Description = "Signs the body: X-Qcli-Signature: sha256=<hex HMAC>" },
     ];
 
+    private readonly MessagingOptions _options;
+
+    /// <summary>The client of a guarded webhook: no redirects, and the connection goes only to an address that passed the check (DNS rebinding included).</summary>
+    private static HttpClient GuardedClient(MessagingOptions options)
+    {
+        var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
+        handler.ConnectCallback = async (context, ct) =>
+        {
+            var addresses = await WebhookProvider.ResolveAsync(options, context.DnsEndPoint.Host, ct);
+            var address = addresses.FirstOrDefault(Qodalis.Cli.Security.CliAddressGuard.IsPublicAddress) ?? throw new HttpRequestException(WebhookProvider.Refused);
+            var socket = new System.Net.Sockets.Socket(address.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(new System.Net.IPEndPoint(address, context.DnsEndPoint.Port), ct);
+                return new System.Net.Sockets.NetworkStream(socket, ownsSocket: true);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        };
+        return new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(Math.Max(1, options.ProviderTimeoutSeconds)) };
+    }
+
+    public WebhookProviderType(MessagingOptions? options = null) => _options = options ?? new MessagingOptions();
+
     public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
     {
         var url = (settings["url"]?.GetValue<string>() ?? "").Trim();
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) throw new ArgumentException("the url setting must be an http or https URL", "url");
-        return new WebhookProvider(id, url, settings["secret"]?.GetValue<string>() ?? "", deps);
+        // with an injected handler (tests) the shared client is used; otherwise a guarded one unless private hosts are allowed
+        var http = _options.AllowPrivateWebhookHosts || _options.HttpHandler != null ? deps.Http : GuardedClient(_options);
+        return new WebhookProvider(id, url, settings["secret"]?.GetValue<string>() ?? "", deps, http, _options);
     }
 }
 
