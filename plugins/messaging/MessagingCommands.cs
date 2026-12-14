@@ -235,15 +235,17 @@ internal sealed class ListProviders : MessagingProcessor
 {
     public ListProviders(MessagingService service, IServiceProvider services) : base(service, services, "list", "Lists the providers in failover order (secrets masked)")
     {
-        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean)];
+        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. CliPaging.Parameters()];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, MessagingCaller caller, CancellationToken ct)
     {
-        var list = await Service.ListProvidersAsync(caller, ct);
+        var page = CliPaging.From(command);
+        var list = await Service.ListProvidersAsync(caller, page.Skip, Math.Min(page.Take, 100), ct);
         if (Flag(command, "json")) return Json(output, list);
         output.Table(list.Items.Select(p => new object?[] { p.Id, p.Type ?? "", string.Join(", ", p.Channels ?? []), p.Priority, p.Enabled ? "enabled" : "disabled", p.ReadOnly ? "code" : "stored", (p.CertificateVerified == false ? "(certificate not verified) " : "") + (p.Error ?? "") }).ToList(),
-            [Col.Code("Id"), Col.Text("Type"), Col.Text("Channels"), Col.Number("Priority"), Col.Status("State", new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted }), Col.Text("Source"), Col.Text("Error")]);
+            [Col.Code("Id"), Col.Text("Type"), Col.Text("Channels"), Col.Number("Priority"), Col.Status("State", new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted }), Col.Text("Source"), Col.Text("Error")],
+            new CliTableOptions { Total = list.Total, Page = page });
         return 0;
     }
 }
@@ -286,15 +288,18 @@ internal sealed class ListTemplates : MessagingProcessor
 {
     public ListTemplates(MessagingService service, IServiceProvider services) : base(service, services, "list", "Lists the templates (defaults and overrides)")
     {
-        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean)];
+        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. CliPaging.Parameters()];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, MessagingCaller caller, CancellationToken ct)
     {
-        var items = await Service.ListTemplatesAsync(caller, ct);
-        if (Flag(command, "json")) return Json(output, new { items });
+        var page = CliPaging.From(command);
+        var result = await Service.ListTemplatesAsync(caller, page.Skip, Math.Min(page.Take, 100), ct);
+        var items = result.Items;
+        if (Flag(command, "json")) return Json(output, result);
         output.Table(items.Select(t => new object?[] { t.Key, t.Channel, t.Language, t.Version, t.IsDefault ? "default" : "override" }).ToList(),
-            [Col.Code("Key"), Col.Text("Channel"), Col.Text("Language"), Col.Number("Version"), Col.Status("Source", new() { ["default"] = CliTones.Muted, ["override"] = CliTones.Info })]);
+            [Col.Code("Key"), Col.Text("Channel"), Col.Text("Language"), Col.Number("Version"), Col.Status("Source", new() { ["default"] = CliTones.Muted, ["override"] = CliTones.Info })],
+            new CliTableOptions { Total = result.Total, Page = page });
         return 0;
     }
 }
@@ -343,7 +348,7 @@ internal sealed class ListSuppressions : MessagingProcessor
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, MessagingCaller caller, CancellationToken ct)
     {
         var page = CliPaging.From(command);
-        var result = await Service.ListSuppressionsAsync(caller, Text(command, "channel"), Text(command, "q"), page.Skip / Math.Max(page.Take, 1) + 1, Math.Min(page.Take, 200), ct);
+        var result = await Service.ListSuppressionsAsync(caller, Text(command, "channel"), Text(command, "q"), page.Skip, Math.Min(page.Take, 100), ct);
         if (Flag(command, "json")) return Json(output, result);
         output.Table(result.Items.Select(s => new object?[] { s.Channel, s.Address, s.Reason, s.CreatedAt, s.Detail ?? "" }).ToList(),
             [Col.Text("Channel"), Col.Code("Address"), Col.Text("Reason"), Col.DateTime("Since"), Col.Text("Detail")], new CliTableOptions { Total = result.Total, Page = page });

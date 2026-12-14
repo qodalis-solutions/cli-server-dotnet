@@ -67,15 +67,15 @@ public sealed class MessagingMcpToolProvider(MessagingService messaging) : IMcpT
                 {
                     ["status"] = McpSchema.Property("string", $"One of: {string.Join(", ", MessageStatuses.All)}"), ["channel"] = McpSchema.Property("string", "email, sms, push or chat"),
                     ["to"] = McpSchema.Property("string", "A recipient"), ["template"] = McpSchema.Property("string", "A template key"),
-                    ["limit"] = McpSchema.Property("integer", "Maximum messages (1-100, default 20)"),
+                    ["page"] = McpSchema.Property("integer", "Page (default 1)"), ["size"] = McpSchema.Property("integer", "Per page (1-100, default 20)"),
                 }),
                 RequiredPermissions = [MessagingPermissions.Read],
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = Guarded(async (args, caller, ct) =>
                 {
                     string? Get(string name) => args[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-                    var limit = args["limit"] is JsonValue l && l.TryGetValue<int>(out var n) ? Math.Clamp(n, 1, 100) : 20;
-                    var query = messaging.ParseQuery(name => name == "size" ? limit.ToString() : Get(name));
+                    string? Arg(string name) => args[name] is JsonValue v ? (v.TryGetValue<string>(out var s) ? s : v.ToString()) : null;
+                    var query = messaging.ParseQuery(Arg);
                     var page = await messaging.ListMessagesAsync(caller, query, ct);
                     var text = string.Join("\n", page.Items.Select(m => $"{m.Id} {m.Status,-10} {m.Channel} {string.Join(",", m.To)}"));
                     return Result(page, text.Length == 0 ? "No messages" : text);
@@ -94,10 +94,14 @@ public sealed class MessagingMcpToolProvider(MessagingService messaging) : IMcpT
             {
                 Name = "messaging_providers",
                 Description = "The providers: type, channels, failover order, state (secrets masked)",
-                InputSchema = McpSchema.Object(new JsonObject()),
+                InputSchema = McpSchema.Object(new JsonObject { ["page"] = McpSchema.Property("integer", "Page (default 1)"), ["size"] = McpSchema.Property("integer", "Per page (1-100, default 20)") }),
                 RequiredPermissions = [MessagingPermissions.Admin],
                 Annotations = McpToolAnnotations.ReadOnly,
-                CallAsync = Guarded(async (args, caller, ct) => Result(await messaging.ListProvidersAsync(caller, ct))),
+                CallAsync = Guarded(async (args, caller, ct) =>
+                {
+                    var (page, size) = MessagingInputs.Paging(name => args[name] is JsonValue v ? (v.TryGetValue<string>(out var s) ? s : v.ToString()) : null);
+                    return Result(await messaging.ListProvidersAsync(caller, (page - 1) * size, size, ct));
+                }),
             },
         ];
         return Task.FromResult(tools);

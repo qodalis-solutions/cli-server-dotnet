@@ -230,15 +230,18 @@ internal sealed class ListSources : ContentProcessor
 {
     public ListSources(ContentService service, IServiceProvider services) : base(service, services, "list", "Lists the feed sources")
     {
-        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean)];
+        Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean), .. CliPaging.Parameters()];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ContentActor actor, CancellationToken ct)
     {
-        var sources = await Service.ListSourcesAsync(actor, ct);
-        if (Flag(command, "json")) return Json(output, new { items = sources.Select(ContentViews.Source) });
+        var page = CliPaging.From(command);
+        var all = (await Service.ListSourcesAsync(actor, ct)).OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Id, StringComparer.Ordinal).ToList();
+        var sources = all.Skip(page.Skip).Take(Math.Min(page.Take, 100)).ToList();
+        if (Flag(command, "json")) return Json(output, new { items = sources.Select(ContentViews.Source), total = all.Count });
         output.Table(sources.Select(s => new object?[] { s.Id, s.Name, s.Enabled ? "enabled" : "disabled", s.IntervalMinutes, s.LastFetchedAt, s.LastError ?? "" }).ToList(),
-            [Col.Code("Id"), Col.Text("Name"), Col.Status("State", new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted }), Col.Number("Every (min)"), Col.DateTime("Last fetch"), Col.Text("Last error")]);
+            [Col.Code("Id"), Col.Text("Name"), Col.Status("State", new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted }), Col.Number("Every (min)"), Col.DateTime("Last fetch"), Col.Text("Last error")],
+            new CliTableOptions { Total = all.Count, Page = page });
         return 0;
     }
 }

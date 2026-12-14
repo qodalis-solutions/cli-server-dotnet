@@ -440,6 +440,17 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         if (stale.Count > 0) await l.Db.Set<MessageCaptureEntity>().Where(c => stale.Contains(c.Id)).ExecuteDeleteAsync(ct);
     }
 
+    public async Task<(IReadOnlyList<CaptureRecord> Items, int Total)> ListCapturePageAsync(int skip, int take, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var total = await l.Db.Set<MessageCaptureEntity>().CountAsync(ct);
+        var rows = await l.Db.Set<MessageCaptureEntity>().OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id).Skip(skip).Take(take).ToListAsync(ct);
+        return ([.. rows.Select(c => new CaptureRecord
+        {
+            Id = c.Id, MessageId = c.MessageId, Channel = c.Channel, To = Strings(c.To), Subject = c.Subject, Text = c.Text, Html = c.Html, Data = Obj(c.Data), CreatedAt = At(c.CreatedAt),
+        })], total);
+    }
+
     public async Task<IReadOnlyList<CaptureRecord>> ListCaptureAsync(int limit, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);

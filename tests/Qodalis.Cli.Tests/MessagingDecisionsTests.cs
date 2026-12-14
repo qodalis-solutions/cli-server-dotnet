@@ -123,7 +123,7 @@ public abstract class MessagingDecisionsTests(bool sqlite)
     {
         await using var h = await StartAsync();
         var (_, list) = await h.GetAsync($"{Admin}/providers", $"a;{All}");
-        Assert.Equal(["items"], list.EnumerateObject().Select(p => p.Name).ToList());
+        Assert.Equal(["items", "total"], list.EnumerateObject().Select(p => p.Name).ToList());
         Assert.All(list.GetProperty("items").EnumerateArray(), p => Assert.False(p.TryGetProperty("certificateVerified", out _)));
     }
 

@@ -7,6 +7,18 @@ namespace Qodalis.Cli.Plugin.Messaging;
 /// <summary>Reads request bodies with the strict type checks of the API (a wrong type is a 400 naming the field).</summary>
 internal static class MessagingInputs
 {
+    /// <summary><c>page</c> (at least 1, default 1) and <c>size</c> (1..100, default 20) of a list request; anything else is a 400.</summary>
+    public static (int Page, int Size) Paging(Func<string, string?> get)
+    {
+        int Read(string name, int fallback, int min, int max)
+        {
+            var raw = get(name);
+            if (string.IsNullOrEmpty(raw)) return fallback;
+            return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n >= min && n <= max ? n : throw new MessagingException($"{name} must be {(max == int.MaxValue ? $"at least {min}" : $"{min} to {max}")}", 400, name);
+        }
+        return (Read("page", 1, 1, int.MaxValue), Read("size", 20, 1, 100));
+    }
+
     public static string? Text(JsonElement body, string name)
     {
         if (!body.TryGetProperty(name, out var p) || p.ValueKind == JsonValueKind.Null) return null;

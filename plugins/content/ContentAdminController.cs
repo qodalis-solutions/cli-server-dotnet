@@ -31,7 +31,15 @@ public sealed class ContentAdminController(ContentService content) : ControllerB
 
     private ContentActor Actor => ContentActor.Of(HttpContext.GetCliPrincipal());
 
-    private static int Page(int? page) => Math.Max(page ?? 1, 1);
+    internal static int Page(int? page) =>
+        page is null ? 1 : page >= 1 ? page.Value : throw ContentException.BadRequest("page is at least 1", "page");
+
+    /// <summary>One page of an already loaded list: <c>{ items, total }</c> (page from 1, size 1..100, else 400).</summary>
+    private static object PageOf<T, R>(IReadOnlyList<T> all, int? page, int? size, Func<T, R> map)
+    {
+        var (p, s) = (Page(page), Size(size));
+        return new { items = all.Skip((p - 1) * s).Take(s).Select(map).ToList(), total = all.Count };
+    }
 
     internal static int Size(int? size) =>
         size is null ? 20 : size is >= 1 and <= 100 ? size.Value : throw ContentException.BadRequest("size is 1-100", "size");
@@ -102,8 +110,8 @@ public sealed class ContentAdminController(ContentService content) : ControllerB
         Ok(new { updated = await content.BulkArticlesAsync(body.Ids ?? [], body.Action ?? "", Actor, ct) });
 
     [HttpGet("articles/{id}/revisions")]
-    public async Task<IActionResult> Revisions(string id, CancellationToken ct) =>
-        Ok(new { items = (await content.ListRevisionsAsync(id, Actor, ct)).Select(r => new RevisionInfoDto(r.Revision, r.CreatedAt, r.CreatedBy)) });
+    public async Task<IActionResult> Revisions(string id, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct) =>
+        Ok(PageOf(await content.ListRevisionsAsync(id, Actor, ct), page, size, r => new RevisionInfoDto(r.Revision, r.CreatedAt, r.CreatedBy)));
 
     [HttpGet("articles/{id}/revisions/{rev:int}")]
     public async Task<IActionResult> GetRevision(string id, int rev, CancellationToken ct)
@@ -119,8 +127,8 @@ public sealed class ContentAdminController(ContentService content) : ControllerB
     // ---------------------------------------------------------------- categories, taxonomies
 
     [HttpGet("categories")]
-    public async Task<IActionResult> Categories(CancellationToken ct) =>
-        Ok(new { items = (await content.ListCategoriesAsync(Actor, ct)).Select(ContentViews.Category) });
+    public async Task<IActionResult> Categories([FromQuery] int? page, [FromQuery] int? size, CancellationToken ct) =>
+        Ok(PageOf([.. (await content.ListCategoriesAsync(Actor, ct)).OrderBy(c => c.Category.Position).ThenBy(c => c.Category.Name, StringComparer.Ordinal).ThenBy(c => c.Category.Id, StringComparer.Ordinal)], page, size, ContentViews.Category));
 
     [HttpPost("categories")]
     public async Task<IActionResult> CreateCategory([FromBody] JsonElement body, CancellationToken ct)
@@ -141,18 +149,23 @@ public sealed class ContentAdminController(ContentService content) : ControllerB
     }
 
     [HttpGet("taxonomies")]
-    public async Task<IActionResult> Taxonomies(CancellationToken ct) =>
-        Ok(new
-        {
-            items = (await content.ListTaxonomiesAsync(Actor, ct))
-                .Select(t => new { key = t.Key, values = t.Values.Select(v => new { value = v.Value, count = v.Count }) }),
-        });
+    public async Task<IActionResult> Taxonomies([FromQuery] int? page, [FromQuery] int? size, CancellationToken ct) =>
+        Ok(PageOf([.. (await content.ListTaxonomiesAsync(Actor, ct)).OrderBy(t => t.Key, StringComparer.Ordinal)], page, size,
+            t => new { key = t.Key, valueCount = t.Values.Count, values = t.Values.Select(v => new { value = v.Value, count = v.Count }) }));
+
+    /// <summary>The values of one taxonomy, paged (a taxonomy can have thousands).</summary>
+    [HttpGet("taxonomies/{key}/values")]
+    public async Task<IActionResult> TaxonomyValues(string key, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct)
+    {
+        var taxonomy = (await content.ListTaxonomiesAsync(Actor, ct)).FirstOrDefault(t => t.Key == key) ?? throw ContentException.NotFound("taxonomy not found");
+        return Ok(PageOf([.. taxonomy.Values.OrderBy(v => v.Value, StringComparer.Ordinal)], page, size, v => new { value = v.Value, count = v.Count }));
+    }
 
     // ---------------------------------------------------------------- sources
 
     [HttpGet("sources")]
-    public async Task<IActionResult> Sources(CancellationToken ct) =>
-        Ok(new { items = (await content.ListSourcesAsync(Actor, ct)).Select(ContentViews.Source) });
+    public async Task<IActionResult> Sources([FromQuery] int? page, [FromQuery] int? size, CancellationToken ct) =>
+        Ok(PageOf([.. (await content.ListSourcesAsync(Actor, ct)).OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Id, StringComparer.Ordinal)], page, size, ContentViews.Source));
 
     [HttpPost("sources")]
     public async Task<IActionResult> CreateSource([FromBody] JsonElement body, CancellationToken ct)
