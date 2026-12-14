@@ -3,6 +3,12 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## Unreleased
+
+- **Content plugin** (`Qodalis.Cli.Plugin.Content`, `Qodalis.Cli.Plugin.Content.EfCore`, design `web-cli/docs/superpowers/specs/2026-12-14-content-plugin-design.md`): articles and links with slugs and old-slug redirects, scheduling, revisions, categories, tags and taxonomies; an RSS/Atom importer run as jobs; comments with moderation (word filter, link limit, honeypot, rate limit, reports, edit window) and moderator notifications; admin API `/api/v1/qcli/content`, public API `/api/qcli/content/public` with ETag, feeds and sitemap; `content` terminal commands and MCP tools. `cli.AddContent(...)`, `cli.AddContentEfCore(...)`, `modelBuilder.ApplyQcliContent()`, `qcli-content` schema source. Permissions `content:read|write|publish|sources|admin`, `comments:moderate`.
+- **`CliBuilder.AddPublicRoute(path)`**: a plugin's routes are anonymous on a protected server; a user's bearer token is still read for them.
+- **Job filters**: `search`, `status`, `tag` and `group` on `/jobs/stats` and `/jobs/executions`, announced as `jobs.filters` in `/capabilities`.
+
 ## 1.0.0-beta.42
 
 - The admin plugin embeds Qodalis Console 1.0.0-beta.39.

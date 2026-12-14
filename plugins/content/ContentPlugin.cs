@@ -18,7 +18,6 @@ namespace Qodalis.Cli.Plugin.Content;
 /// </summary>
 public sealed class ContentPluginEntry : ICliPluginEntry
 {
-    public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["jobs"] = "*", ["audit"] = "*", ["users"] = "*" };
 
     /// <summary>Its settings (code options of the same keys are their defaults).</summary>
     public static IReadOnlyList<CliConfigSettingDefinition> Settings =>

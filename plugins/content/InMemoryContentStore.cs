@@ -83,8 +83,8 @@ public sealed class InMemoryContentStore : IContentStore
 
     private static IEnumerable<ContentArticle> Sort(IEnumerable<ContentArticle> items, string sort) => sort switch
     {
-        "publishedAt" => items.OrderBy(a => a.PublishedAt ?? DateTimeOffset.MinValue).ThenBy(a => a.Id, StringComparer.Ordinal),
-        "-publishedAt" => items.OrderByDescending(a => a.PublishedAt ?? DateTimeOffset.MinValue).ThenByDescending(a => a.Id, StringComparer.Ordinal),
+        "publishedAt" => items.OrderBy(a => a.PublishedAt == null).ThenBy(a => a.PublishedAt).ThenBy(a => a.Id, StringComparer.Ordinal),
+        "-publishedAt" => items.OrderBy(a => a.PublishedAt == null).ThenByDescending(a => a.PublishedAt).ThenByDescending(a => a.Id, StringComparer.Ordinal),
         "updatedAt" => items.OrderBy(a => a.UpdatedAt).ThenBy(a => a.Id, StringComparer.Ordinal),
         "title" => items.OrderBy(a => a.Title, StringComparer.OrdinalIgnoreCase).ThenBy(a => a.Id, StringComparer.Ordinal),
         "-title" => items.OrderByDescending(a => a.Title, StringComparer.OrdinalIgnoreCase).ThenByDescending(a => a.Id, StringComparer.Ordinal),
