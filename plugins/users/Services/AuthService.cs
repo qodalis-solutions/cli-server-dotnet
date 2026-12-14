@@ -646,6 +646,13 @@ public partial class AuthService
     // Sessions
     // -------------------------------------------------------------------------
 
+    /// <summary>The sessions that have not expired (idle timeout and maximum lifetime).</summary>
+    public async Task<IEnumerable<Session>> GetLiveSessionsAsync()
+    {
+        var now = Now();
+        return (await _sessionStore.GetActiveSessionsAsync()).Where(s => ExpiresAt(s.LoginTime, s.LastActivity) > now);
+    }
+
     /// <summary>Listing view of a stored session (never includes the token or its hash).</summary>
     public SessionInfo ToSessionInfo(Session session, string? userName, string? currentSessionId) => new()
     {

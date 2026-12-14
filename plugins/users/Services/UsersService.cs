@@ -347,7 +347,30 @@ public class UsersService
     // Groups
     // =========================================================================
 
-    public Task<List<Group>> ListGroupsAsync() => _groupStore.GetGroupsAsync();
+    /// <summary>The groups with the number of their members.</summary>
+    public async Task<List<Group>> ListGroupsAsync()
+    {
+        var groups = await _groupStore.GetGroupsAsync();
+        var members = await _userStore.CountMembersAsync();
+        foreach (var g in groups) g.MemberCount = members.GetValueOrDefault(g.Name.ToLowerInvariant());
+        return groups;
+    }
+
+    /// <summary>The numbers of the users page: users, groups and live sessions, counted in the stores.</summary>
+    public async Task<UserStats> GetStatsAsync()
+    {
+        var now = _auth.Now();
+        var counts = await _userStore.CountUsersAsync(now);
+        var groups = await _groupStore.GetGroupsAsync();
+        var live = (await _auth.GetLiveSessionsAsync()).ToList();
+        return new UserStats
+        {
+            Users = counts.Users, Disabled = counts.Disabled, ActiveLast7Days = counts.ActiveLast7Days, NeverSignedIn = counts.NeverSignedIn,
+            NewLast30Days = counts.NewLast30Days, MustChangePassword = counts.MustChangePassword,
+            Groups = groups.Count, CustomGroups = groups.Count(g => !g.IsBuiltIn),
+            Sessions = live.Count, UsersWithSessions = live.Select(s => s.UserId).Distinct().Count(),
+        };
+    }
 
     public async Task<Group> GetGroupOrThrowAsync(string name) =>
         await _groupStore.GetGroupAsync(name) ?? throw UsersApiException.NotFound("group not found");

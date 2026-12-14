@@ -31,6 +31,28 @@ public interface IUserStore
     }
 
     /// <summary>Finds a user by id, or by name (case-insensitive).</summary>
+    /// <summary>
+    /// Counts the users for the statistics page (<paramref name="now"/> in epoch milliseconds). The default reads every user;
+    /// a database store overrides it with count queries.
+    /// </summary>
+    async Task<UserCounts> CountUsersAsync(long now)
+    {
+        var users = await GetUsersAsync();
+        const long Day = 86_400_000L;
+        return new UserCounts(users.Count, users.Count(u => u.Disabled), users.Count(u => u.LastLoginAt is { } t && t >= now - 7 * Day),
+            users.Count(u => u.LastLoginAt == null), users.Count(u => u.CreatedAt >= now - 30 * Day), users.Count(u => u.MustChangePassword));
+    }
+
+    /// <summary>How many users are in each group (group names compared ignoring case; the key is lower-cased).</summary>
+    async Task<Dictionary<string, int>> CountMembersAsync()
+    {
+        var counts = new Dictionary<string, int>();
+        foreach (var user in await GetUsersAsync())
+            foreach (var group in user.Groups.Select(g => g.ToLowerInvariant()).Distinct())
+                counts[group] = counts.GetValueOrDefault(group) + 1;
+        return counts;
+    }
+
     Task<User?> GetUserAsync(string idOrName);
 
     Task<User> CreateUserAsync(CreateUserDto data);

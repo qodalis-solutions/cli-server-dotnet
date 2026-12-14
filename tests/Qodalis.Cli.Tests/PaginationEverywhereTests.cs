@@ -165,6 +165,80 @@ public class PaginationUsersTests : IAsyncLifetime
     }
 }
 
+public class UsersStatsTests : IAsyncLifetime
+{
+    private UsersTestHost _h = null!;
+    private string _root = string.Empty;
+
+    public async Task InitializeAsync()
+    {
+        _h = await UsersTestHost.StartAsync();
+        _root = (await _h.LoginAsync("root", "root")).Item1;
+    }
+
+    public async Task DisposeAsync() => await _h.DisposeAsync();
+
+    private async Task<JsonElement> Stats(string? token = null) => await ReadJsonAsync(await _h.GetAsync("users/stats", token ?? _root));
+
+    [Fact]
+    public async Task Stats_CountUsersGroupsAndLiveSessions_AndGroupsCarryMemberCount()
+    {
+        await _h.PostAsync("groups", _root, new { name = "staff", permissions = new string[0] });
+        for (var i = 0; i < 3; i++) await _h.PostAsync("users", _root, new { name = $"u{i}", email = $"u{i}@t.com", groups = i == 0 ? new[] { "users" } : new[] { "users", "staff" } });
+        await _h.SendAsync(HttpMethod.Put, "users/u2", _root, new { disabled = true });
+
+        var s = await Stats();
+        Assert.Equal(4, s.GetProperty("users").GetInt32());
+        Assert.Equal(1, s.GetProperty("disabled").GetInt32());
+        Assert.Equal(1, s.GetProperty("activeLast7Days").GetInt32()); // root signed in
+        Assert.Equal(3, s.GetProperty("neverSignedIn").GetInt32());
+        Assert.Equal(4, s.GetProperty("newLast30Days").GetInt32());
+        Assert.Equal(3, s.GetProperty("groups").GetInt32());
+        Assert.Equal(1, s.GetProperty("customGroups").GetInt32());
+        Assert.Equal(1, s.GetProperty("sessions").GetInt32());
+        Assert.Equal(1, s.GetProperty("usersWithSessions").GetInt32());
+
+        var groups = (await ReadJsonAsync(await _h.GetAsync("groups", _root))).EnumerateArray().ToDictionary(g => g.GetProperty("name").GetString()!, g => g.GetProperty("memberCount").GetInt32());
+        Assert.Equal(1, groups["admin"]);
+        Assert.Equal(3, groups["users"]);
+        Assert.Equal(2, groups["staff"]);
+        var paged = (await ReadJsonAsync(await _h.GetAsync("groups?page=1&q=staff", _root))).GetProperty("items")[0];
+        Assert.Equal(2, paged.GetProperty("memberCount").GetInt32());
+        Assert.False((await ReadJsonAsync(await _h.GetAsync("groups/staff", _root))).TryGetProperty("memberCount", out _));
+    }
+
+    [Fact]
+    public async Task Stats_CountOnlyUnexpiredSessions_AndTheTimeWindows()
+    {
+        await _h.LoginAsync("root", "root");
+        var second = (await _h.LoginAsync("root", "root")).Item1;
+        Assert.Equal(3, (await Stats()).GetProperty("sessions").GetInt32());
+        Assert.Equal(1, (await Stats()).GetProperty("usersWithSessions").GetInt32());
+
+        // the first sessions are idle past the 30 minute timeout; the second one is kept alive
+        _h.Time.Advance(TimeSpan.FromMinutes(20));
+        Assert.Equal(200, (int)(await _h.GetAsync("users/stats", second)).StatusCode);
+        _h.Time.Advance(TimeSpan.FromMinutes(15));
+        var s = await Stats(second);
+        Assert.Equal(1, s.GetProperty("sessions").GetInt32());
+
+        _h.Time.Advance(TimeSpan.FromDays(8));
+        var again = (await _h.LoginAsync("root", "root")).Item1;
+        var later = await Stats(again);
+        Assert.Equal(1, later.GetProperty("activeLast7Days").GetInt32()); // only the sign-in just made
+        Assert.Equal(1, later.GetProperty("newLast30Days").GetInt32());
+        _h.Time.Advance(TimeSpan.FromMinutes(10));
+        // the sign-in of 8 days later (10 minutes idle) and the one just made
+        Assert.Equal(2, (await Stats(await _h.RootTokenAsync())).GetProperty("sessions").GetInt32());
+    }
+
+    [Fact]
+    public async Task Stats_NeedUsersRead()
+    {
+        Assert.Equal(401, (int)(await _h.GetAsync("users/stats")).StatusCode);
+    }
+}
+
 public class PaginationAuditTests : IDisposable
 {
     private readonly Microsoft.Data.Sqlite.SqliteConnection _connection = new("Data Source=:memory:");
