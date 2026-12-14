@@ -91,13 +91,13 @@ public abstract partial class ContentTests
         h.Feeds.Answers[RssUrl] = new(HttpStatusCode.InternalServerError, "oops");
         var failed = await FetchAsync(h);
         Assert.Equal(0, failed.GetProperty("added").GetInt32());
-        Assert.Equal("not a valid RSS/Atom feed (HTTP 500, application/xml)", Str(failed, "error"));
-        Assert.Equal("not a valid RSS/Atom feed (HTTP 500, application/xml)", Str((await h.GetAsync($"{Admin}/sources/ecb")).Body, "lastError"));
+        Assert.Equal("not a valid RSS/Atom feed (HTTP 500, content-type application/xml)", Str(failed, "error"));
+        Assert.Equal("not a valid RSS/Atom feed (HTTP 500, content-type application/xml)", Str((await h.GetAsync($"{Admin}/sources/ecb")).Body, "lastError"));
 
         h.Feeds.Answers[RssUrl] = new(HttpStatusCode.OK, "<html><body>not a feed");
-        Assert.Equal("not a valid RSS/Atom feed (HTTP 200, application/xml)", Str(await FetchAsync(h), "error"));
+        Assert.Equal("not a valid RSS/Atom feed (HTTP 200, content-type application/xml)", Str(await FetchAsync(h), "error"));
         h.Feeds.Answers[RssUrl] = new(HttpStatusCode.OK, "<root/>");
-        Assert.Equal("not a valid RSS/Atom feed (HTTP 200, application/xml)", Str(await FetchAsync(h), "error"));
+        Assert.Equal("not a valid RSS/Atom feed (HTTP 200, content-type application/xml)", Str(await FetchAsync(h), "error"));
 
         h.Feeds.Answers[RssUrl] = new(HttpStatusCode.OK, FakeFeedHandler.Fixture("rates.rss.xml"));
         Assert.False((await FetchAsync(h)).TryGetProperty("error", out _));

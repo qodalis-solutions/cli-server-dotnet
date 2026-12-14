@@ -123,6 +123,7 @@ public static class ContentModelBuilderExtensions
             e.HasIndex(t => t.Tag);
             e.Property(t => t.ArticleId).HasMaxLength(64);
             e.Property(t => t.Tag).HasMaxLength(100);
+            if (caseSensitiveCollation != null) e.Property(t => t.Tag).UseCollation(caseSensitiveCollation);
         });
         modelBuilder.Entity<ContentTermEntity>(e =>
         {
@@ -132,6 +133,11 @@ public static class ContentModelBuilderExtensions
             e.Property(t => t.ArticleId).HasMaxLength(64);
             e.Property(t => t.Taxonomy).HasMaxLength(50);
             e.Property(t => t.Value).HasMaxLength(200);
+            if (caseSensitiveCollation != null)
+            {
+                e.Property(t => t.Taxonomy).UseCollation(caseSensitiveCollation);
+                e.Property(t => t.Value).UseCollation(caseSensitiveCollation);
+            }
         });
         modelBuilder.Entity<ContentRevisionEntity>(e =>
         {
