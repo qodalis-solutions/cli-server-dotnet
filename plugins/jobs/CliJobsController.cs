@@ -58,6 +58,37 @@ public class CliJobsController : ControllerBase
     }
 
     /// <summary>
+    /// Counts for the filters of the jobs page, so no page loads every job: <c>{ total, byStatus, tags, groups }</c>. It takes the filters of the list
+    /// (<c>q</c> or <c>search</c>, <c>status</c>, <c>tag</c>, <c>group</c>); each count ignores the filter it counts (the status counts ignore <c>status</c>,
+    /// the tags ignore <c>tag</c>, the groups ignore <c>group</c>), and <c>total</c> honours all of them.
+    /// </summary>
+    [HttpGet("facets")]
+    public async Task<IActionResult> GetFacets([FromQuery] string[]? tag = null, [FromQuery] string? q = null, [FromQuery] string? search = null,
+        [FromQuery] string? status = null, [FromQuery] string? group = null, CancellationToken ct = default)
+    {
+        if (!string.IsNullOrEmpty(status) && !CliJobFilter.IsJobState(status))
+            return BadRequest(new { error = "status must be one of: all, active, running, paused, stopped, failing", code = "INVALID_QUERY" });
+        var tags = CliJobTags.FromQuery(tag).ToList();
+        var text = string.IsNullOrEmpty(q) ? search : q;
+        var jobs = await _jobs.GetJobsAsync(ct);
+        List<CliJobInfo> With(string? st, string? gr, IReadOnlyList<string> tg)
+        {
+            var filter = CliJobFilter.From(text, st, gr, tg);
+            return [.. jobs.Where(j => !filter.Any || filter.Matches(j))];
+        }
+
+        var byStatus = new Dictionary<string, int>();
+        foreach (var state in new[] { "active", "running", "paused", "stopped", "failing" }) byStatus[state] = With(state, group, tags).Count;
+        var tagCounts = With(status, group, []).SelectMany(j => (j.Tags ?? []).Distinct(StringComparer.OrdinalIgnoreCase))
+            .GroupBy(t => t, StringComparer.OrdinalIgnoreCase).Select(g => new { tag = g.Key, count = g.Count() })
+            .OrderByDescending(t => t.count).ThenBy(t => t.tag, StringComparer.Ordinal).ToList();
+        var groupCounts = With(status, null, tags).Where(j => !string.IsNullOrWhiteSpace(j.Group))
+            .GroupBy(j => j.Group!, StringComparer.OrdinalIgnoreCase).Select(g => new { group = g.Key, count = g.Count() })
+            .OrderByDescending(g => g.count).ThenBy(g => g.group, StringComparer.Ordinal).ToList();
+        return Ok(new { total = With(status, group, tags).Count, byStatus, tags = tagCounts, groups = groupCounts });
+    }
+
+    /// <summary>
     /// Gets details of a specific job by ID.
     /// </summary>
     /// <param name="id">The job identifier.</param>

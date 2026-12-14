@@ -72,4 +72,41 @@ public class JobsPagingTests
         Assert.Equal("info 0", first.GetProperty("items")[0].GetProperty("message").GetString());
         Assert.Equal(3, (await get($"{url}?page=1&level=WARNING")).Item2.GetProperty("total").GetInt32());
     }
+
+    [Fact]
+    public async Task Facets_CountByStatusTagAndGroup_EachIgnoringItsOwnFilter()
+    {
+        await using var h = await StartAsync();
+        var get = Getter(h.Client);
+        (await h.Client.PostAsync($"{Jobs}/job-1/pause", null)).EnsureSuccessStatusCode();
+        static Dictionary<string, int> Counts(JsonElement list, string key) =>
+            list.EnumerateArray().ToDictionary(e => e.GetProperty(key).GetString()!, e => e.GetProperty("count").GetInt32());
+
+        var (status, all) = await get($"{Jobs}/facets");
+        Assert.Equal(200, status);
+        Assert.Equal(6, all.GetProperty("total").GetInt32());
+        Assert.Equal(1, all.GetProperty("byStatus").GetProperty("paused").GetInt32());
+        Assert.Equal(5, all.GetProperty("byStatus").GetProperty("active").GetInt32());
+        Assert.Equal(0, all.GetProperty("byStatus").GetProperty("failing").GetInt32());
+        Assert.Equal(new Dictionary<string, int> { ["even"] = 3, ["odd"] = 2 }, Counts(all.GetProperty("tags"), "tag"));
+        Assert.Equal(new Dictionary<string, int> { ["system"] = 3, ["banks"] = 2 }, Counts(all.GetProperty("groups"), "group"));
+        Assert.Equal("system", all.GetProperty("groups")[0].GetProperty("group").GetString()); // the most jobs first
+
+        var banks = (await get($"{Jobs}/facets?group=banks")).Item2;
+        Assert.Equal(2, banks.GetProperty("total").GetInt32());
+        Assert.Equal(new Dictionary<string, int> { ["even"] = 1, ["odd"] = 1 }, Counts(banks.GetProperty("tags"), "tag"));
+        Assert.Equal(2, Counts(banks.GetProperty("groups"), "group")["banks"]); // the group counts ignore the group filter
+        Assert.Equal(3, Counts(banks.GetProperty("groups"), "group")["system"]);
+
+        var even = (await get($"{Jobs}/facets?tag=even")).Item2;
+        Assert.Equal(3, even.GetProperty("total").GetInt32());
+        Assert.Equal(2, Counts(even.GetProperty("tags"), "tag")["odd"]); // the tag counts ignore the tag filter
+        Assert.Equal(new Dictionary<string, int> { ["system"] = 2, ["banks"] = 1 }, Counts(even.GetProperty("groups"), "group"));
+
+        var paused = (await get($"{Jobs}/facets?status=paused")).Item2;
+        Assert.Equal(1, paused.GetProperty("total").GetInt32());
+        Assert.Equal(5, paused.GetProperty("byStatus").GetProperty("active").GetInt32()); // the status counts ignore the status filter
+        Assert.Equal(1, (await get($"{Jobs}/facets?q=chat")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(400, (await get($"{Jobs}/facets?status=bogus")).Item1);
+    }
 }
