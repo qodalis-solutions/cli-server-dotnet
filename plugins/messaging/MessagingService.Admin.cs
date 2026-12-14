@@ -163,7 +163,12 @@ public sealed partial class MessagingService
     {
         Require(caller, MessagingPermissions.Read);
         var m = await Store.GetMessageAsync(id, ct) ?? throw MessagingException.NotFound("message not found");
-        var full = caller.Can(MessagingPermissions.Manage);
+        return await DetailAsync(m, caller.Can(MessagingPermissions.Manage), ct);
+    }
+
+    /// <summary>The message with its events and the rendered content: what <c>GET /messages/{id}</c>, retry and cancel answer.</summary>
+    private async Task<MessageDetailDto> DetailAsync(MessageRecord m, bool full, CancellationToken ct = default)
+    {
         var view = View(m, full);
         return new MessageDetailDto
         {
@@ -171,12 +176,12 @@ public sealed partial class MessagingService
             Language = view.Language, Category = view.Category, Tags = view.Tags, Priority = view.Priority, SendAt = view.SendAt, IdempotencyKey = view.IdempotencyKey,
             Provider = view.Provider, ProviderMessageId = view.ProviderMessageId, Status = view.Status, Attempts = view.Attempts, NextAttemptAt = view.NextAttemptAt, Error = view.Error,
             CreatedAt = view.CreatedAt, UpdatedAt = view.UpdatedAt, CreatedBy = view.CreatedBy,
-            Events = [.. (await Store.ListEventsAsync(id, ct)).Select(e => new MessageEventDto(e.Status, e.At, full ? e.Detail : null))],
+            Events = [.. (await Store.ListEventsAsync(m.Id, ct)).Select(e => new MessageEventDto(e.Status, e.At, full ? e.Detail : null))],
             Rendered = new RenderedDto(view.Subject, view.Text, view.Html),
         };
     }
 
-    public async Task<MessageDto> RetryAsync(MessagingCaller caller, string id, CancellationToken ct = default)
+    public async Task<MessageDetailDto> RetryAsync(MessagingCaller caller, string id, CancellationToken ct = default)
     {
         Require(caller, MessagingPermissions.Manage);
         var m = await Store.GetMessageAsync(id, ct) ?? throw MessagingException.NotFound("message not found");
@@ -190,10 +195,10 @@ public sealed partial class MessagingService
             throw MessagingException.Conflict("only a failed message can be retried");
         await AuditAsync("messaging.retry", caller, $"messaging:message/{id}", "Message retried", new() { ["id"] = id });
         Wake();
-        return View(m, true);
+        return await DetailAsync(m, true, ct);
     }
 
-    public async Task<MessageDto> CancelAsync(MessagingCaller caller, string id, CancellationToken ct = default)
+    public async Task<MessageDetailDto> CancelAsync(MessagingCaller caller, string id, CancellationToken ct = default)
     {
         Require(caller, MessagingPermissions.Manage);
         var m = await Store.GetMessageAsync(id, ct) ?? throw MessagingException.NotFound("message not found");
@@ -204,7 +209,7 @@ public sealed partial class MessagingService
         if (!await MoveAsync(m, MessageStatuses.Cancelled, $"cancelled by {caller.Name ?? "system"}", new WriteGuard(claim)))
             throw MessagingException.Conflict("only a queued message can be cancelled");
         await AuditAsync("messaging.cancel", caller, $"messaging:message/{id}", "Message cancelled", new() { ["id"] = id });
-        return View(m, true);
+        return await DetailAsync(m, true, ct);
     }
 
     public async Task<StatsDto> StatsAsync(MessagingCaller caller, string? sinceText = null, CancellationToken ct = default)

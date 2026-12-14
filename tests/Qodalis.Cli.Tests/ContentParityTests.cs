@@ -321,4 +321,13 @@ public abstract partial class ContentTests
         await Assert.ThrowsAsync<ArgumentException>(() => ContentTestHost.StartAsync(sqlite, cli: c => c.AddPublicRoute("/api/qcli/other/area").AddRoutePermission("/api/qcli/other/area/sub", "x:read")));
         await Assert.ThrowsAsync<ArgumentException>(() => ContentTestHost.StartAsync(sqlite, cli: c => c.AddPublicRoute("/api/qcli/other/area/sub").AddRoutePermission("/api/qcli/other/area", "x:read")));
     }
+
+    [Fact]
+    public async Task Tags_AreReturnedSorted_InEveryStore()
+    {
+        await using var h = await StartAsync();
+        var created = await h.CreateAsync(new { title = "Sorted", tags = new[] { "zeta", "alpha", "mid" } });
+        var read = (await h.GetAsync($"{Admin}/articles/{Str(created, "id")}")).Body;
+        Assert.Equal(["alpha", "mid", "zeta"], read.GetProperty("tags").EnumerateArray().Select(t => t.GetString()!).ToList());
+    }
 }
