@@ -1,0 +1,164 @@
+using System.Net;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging.Abstractions;
+using Qodalis.Cli.Controllers;
+using Qodalis.Cli.Plugin.Admin.Controllers;
+using Qodalis.Cli.Plugin.FileSystem;
+using Qodalis.Cli.Services;
+using Qodalis.Cli.Tests.Helpers;
+using static Qodalis.Cli.Tests.Helpers.UsersTestHost;
+
+namespace Qodalis.Cli.Tests;
+
+/// <summary>The shared checks of a paged list: total, first and last page, past the end, default size and the bounds.</summary>
+public static class PagingChecks
+{
+    public static async Task CheckAsync(Func<string, Task<(int Status, JsonElement Body)>> get, string url, int total)
+    {
+        string Url(string query) => $"{url}{(url.Contains('?') ? '&' : '?')}{query}";
+        var (_, first) = await get(Url("page=1&size=2"));
+        Assert.Equal(total, first.GetProperty("total").GetInt32());
+        Assert.Equal(Math.Min(2, total), first.GetProperty("items").GetArrayLength());
+        var lastPage = (total + 1) / 2;
+        var (_, last) = await get(Url($"page={lastPage}&size=2"));
+        Assert.Equal(total - (lastPage - 1) * 2, last.GetProperty("items").GetArrayLength());
+        var (_, beyond) = await get(Url($"page={lastPage + 1}&size=2"));
+        Assert.Equal(0, beyond.GetProperty("items").GetArrayLength());
+        Assert.Equal(total, beyond.GetProperty("total").GetInt32());
+        var (_, all) = await get(Url("page=1"));
+        Assert.Equal(Math.Min(total, 20), all.GetProperty("items").GetArrayLength());
+        foreach (var bad in new[] { "page=1&size=0", "page=1&size=101", "page=1&size=x", "page=0", "page=-1", "page=x", "size=0" })
+        {
+            var (status, body) = await get(Url(bad));
+            Assert.Equal(400, status);
+            Assert.True(body.TryGetProperty("error", out _), bad);
+        }
+        Assert.Equal(200, (await get(Url("page=1&size=100"))).Status);
+    }
+
+    public static (int Status, JsonElement Body) Of(IActionResult result)
+    {
+        var (status, value) = result switch
+        {
+            ObjectResult o => (o.StatusCode ?? 200, o.Value),
+            JsonResult j => (j.StatusCode ?? 200, j.Value),
+            _ => (200, null),
+        };
+        return (status, JsonSerializer.SerializeToElement(value, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
+    }
+}
+
+public class PaginationFileSystemAndWsTests
+{
+    private static T WithQuery<T>(T controller, string path) where T : ControllerBase
+    {
+        var http = new DefaultHttpContext();
+        var q = path.Contains('?') ? path[(path.IndexOf('?') + 1)..] : "";
+        http.Request.QueryString = new QueryString("?" + q);
+        controller.ControllerContext = new ControllerContext { HttpContext = http };
+        return controller;
+    }
+
+    [Fact]
+    public async Task FsLs_IsPaged_DirectoriesFirst_FilteredByName_AndKeepsTheOldAnswerWithoutPage()
+    {
+        var provider = new InMemoryFileStorageProvider();
+        await provider.MkdirAsync("root");
+        for (var i = 0; i < 4; i++) await provider.WriteFileAsync($"root/file{i}.txt", "x");
+        for (var i = 0; i < 3; i++) await provider.MkdirAsync($"root/dir{i}");
+
+        async Task<(int, JsonElement)> Get(string url)
+        {
+            var c = WithQuery(new FileSystemController(provider, NullLogger<FileSystemController>.Instance), url);
+            return PagingChecks.Of(await c.ListDirectory("root", CancellationToken.None));
+        }
+        await PagingChecks.CheckAsync(Get, "ls?x=1", 7);
+        var (_, first) = await Get("ls?page=1&size=3");
+        Assert.All(first.GetProperty("items").EnumerateArray(), e => Assert.Equal("directory", e.GetProperty("type").GetString()));
+        var (_, filtered) = await Get("ls?page=1&q=FILE1");
+        Assert.Equal(1, filtered.GetProperty("total").GetInt32());
+        var (_, old) = await Get("ls");
+        Assert.Equal(7, old.GetProperty("entries").GetArrayLength());
+    }
+
+    [Fact]
+    public void WsClients_ArePaged_NewestFirst_Filtered_AndKeepTheOldAnswerWithoutPage()
+    {
+        var esm = new FakeEventSocketManager();
+        for (var i = 0; i < 5; i++)
+            esm.Clients.Add(new CliWebSocketClientInfo { Id = $"c{i}", ConnectedAt = $"2026-12-15T10:0{i}:00Z", RemoteAddress = $"10.0.0.{i}", Type = i % 2 == 0 ? "events" : "shell" });
+        (int, JsonElement) Get(string url) => PagingChecks.Of(WithQuery(new WsClientsController(esm), url).GetClients());
+
+        PagingChecks.CheckAsync(u => Task.FromResult(Get(u)), "x?a=1", 5).GetAwaiter().GetResult();
+        var (_, newest) = Get("x?page=1&size=2");
+        Assert.Equal("c4", newest.GetProperty("items")[0].GetProperty("id").GetString());
+        Assert.Equal(2, Get("x?page=1&q=shell").Item2.GetProperty("total").GetInt32());
+        Assert.Equal(5, Get("x").Item2.GetProperty("total").GetInt32());
+        Assert.True(Get("x").Item2.TryGetProperty("clients", out _));
+    }
+}
+
+public class PaginationUsersTests : IAsyncLifetime
+{
+    private UsersTestHost _h = null!;
+    private string _root = string.Empty;
+
+    public async Task InitializeAsync()
+    {
+        _h = await UsersTestHost.StartAsync();
+        _root = (await _h.LoginAsync("root", "root")).Item1;
+    }
+
+    public async Task DisposeAsync() => await _h.DisposeAsync();
+
+    private async Task<(int, JsonElement)> Get(string path)
+    {
+        var res = await _h.GetAsync(path, _root);
+        return ((int)res.StatusCode, await ReadJsonAsync(res));
+    }
+
+    [Fact]
+    public async Task Users_ArePaged_WithFiltersOrderedByLogin_AndKeepTheOldAnswerWithoutPage()
+    {
+        await _h.PostAsync("groups", _root, new { name = "staff", permissions = new string[0] });
+        for (var i = 0; i < 5; i++)
+            await _h.PostAsync("users", _root, new { name = $"user{i}", email = $"user{i}@test.com", groups = i < 2 ? new[] { "users", "staff" } : new[] { "users" } });
+        await _h.SendAsync(HttpMethod.Put, "users/user4", _root, new { disabled = true });
+        await PagingChecks.CheckAsync(Get, "users", 6);
+        Assert.Equal("root", (await Get("users?page=1&size=1")).Item2.GetProperty("items")[0].GetProperty("name").GetString());
+        Assert.Equal(5, (await Get("users?page=1&q=USER")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(1, (await Get("users?page=1&disabled=true")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(400, (await Get("users?page=1&disabled=maybe")).Item1);
+        Assert.Equal(2, (await Get("users?page=1&group=staff")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(JsonValueKind.Array, (await Get("users")).Item2.ValueKind);
+    }
+
+    [Fact]
+    public async Task Groups_ArePaged_ByName_Filtered_AndKeepTheOldAnswerWithoutPage()
+    {
+        for (var i = 0; i < 3; i++) await _h.PostAsync("groups", _root, new { name = $"team{i}", description = $"Team number {i}", permissions = new string[0] });
+        var existing = (await Get("groups")).Item2.GetArrayLength();
+        await PagingChecks.CheckAsync(Get, "groups", existing);
+        Assert.Equal(3, (await Get("groups?page=1&q=number")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(JsonValueKind.Array, (await Get("groups")).Item2.ValueKind);
+    }
+
+    [Fact]
+    public async Task Sessions_AndTokens_ArePaged_NewestFirst_Filtered_AndKeepTheOldAnswerWithoutPage()
+    {
+        for (var i = 0; i < 4; i++) await _h.LoginAsync("root", "root");
+        var sessions = (await Get("sessions")).Item2.GetArrayLength();
+        await PagingChecks.CheckAsync(Get, "sessions", sessions);
+        Assert.Equal(sessions, (await Get("sessions?page=1&user=root")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(0, (await Get("sessions?page=1&user=nobody")).Item2.GetProperty("total").GetInt32());
+
+        for (var i = 0; i < 5; i++) Assert.Equal(201, (int)(await _h.PostAsync("tokens", _root, new { name = $"ci-{i}" })).StatusCode);
+        await PagingChecks.CheckAsync(Get, "tokens", 5);
+        await PagingChecks.CheckAsync(Get, "tokens?all=true", 5);
+        Assert.Equal(1, (await Get("tokens?page=1&q=ci-3")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(5, (await Get("tokens?page=1&user=root")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(JsonValueKind.Array, (await Get("tokens")).Item2.ValueKind);
+    }
+}

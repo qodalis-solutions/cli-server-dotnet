@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Qodalis.Cli.Controllers;
 using Qodalis.Cli.Plugin.Users.Models;
 using Qodalis.Cli.Plugin.Users.Services;
 
@@ -19,7 +20,14 @@ public class GroupsController : UsersControllerBase
 
     /// <summary>List all groups. Any authenticated user.</summary>
     [HttpGet]
-    public async Task<IActionResult> GetAll() => JsonOk(await _users.ListGroupsAsync());
+    public async Task<IActionResult> GetAll([FromQuery] string? q)
+    {
+        if (!CliListPage.TryRead(Request.Query, out var page, out var size, out var bad)) return bad ?? JsonOk(await _users.ListGroupsAsync());
+        // paged: `q` over name and description; by name
+        var all = (await _users.ListGroupsAsync()).Where(g => CliListPage.Matches(q, g.Name, g.Description)).OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        var result = CliListPage.Of(all, page, size);
+        return JsonOk(new { items = result.Items, total = result.Total });
+    }
 
     /// <summary>Get a group by name (case-insensitive). Any authenticated user.</summary>
     [HttpGet("{name}")]

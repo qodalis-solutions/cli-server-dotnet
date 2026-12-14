@@ -97,6 +97,13 @@ public class DataExplorerController : ControllerBase
             return NotFound(new { error = "Schema introspection is not supported by this data source." });
         }
 
-        return Ok(DataExplorerPolicy.FilterSchema(schema, options));
+        var filtered = DataExplorerPolicy.FilterSchema(schema, options);
+        var paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        if (bad != null) return bad;
+        if (!paged) return Ok(filtered);
+        // tables by name, filtered by `q` before paging; a table's columns come with it
+        var tables = filtered.Tables.Where(t => CliListPage.Matches(Request.Query["q"].ToString(), t.Name)).OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        var result = CliListPage.Of(tables, page, size);
+        return Ok(new { source = filtered.Source, items = result.Items, total = result.Total });
     }
 }

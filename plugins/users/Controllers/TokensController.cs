@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Qodalis.Cli.Controllers;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Plugin.Users.Models;
 using Qodalis.Cli.Plugin.Users.Services;
@@ -34,8 +35,10 @@ public class TokensController : UsersControllerBase
 
     /// <summary>List the caller's tokens, or every user's tokens with <c>?all=true</c> (<c>tokens:read</c>).</summary>
     [HttpGet]
-    public async Task<IActionResult> GetAll([FromQuery] string? all)
+    public async Task<IActionResult> GetAll([FromQuery] string? all, [FromQuery] string? q, [FromQuery] string? user)
     {
+        var paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        if (bad != null) return bad;
         var caller = Auth;
         if (all != null && all != "true" && all != "false")
             throw UsersApiException.BadRequest("all must be true or false");
@@ -51,8 +54,19 @@ public class TokensController : UsersControllerBase
                 names[t.UserId] = (await _userStore.GetUserAsync(t.UserId))?.Name ?? t.UserId;
         }
         var views = tokens.Select(t => AuthService.ToApiTokenView(t, names[t.UserId])).ToList();
-        await ApiTokenUsageViews.AddUsageAsync(_usage, views, _logger, HttpContext.RequestAborted);
-        return JsonOk(views);
+        if (!paged)
+        {
+            await ApiTokenUsageViews.AddUsageAsync(_usage, views, _logger, HttpContext.RequestAborted);
+            return JsonOk(views);
+        }
+        // paged: `q` over name and user, `user` (id or name); newest first; usage only for the page
+        var found = views
+            .Where(v => (string.IsNullOrEmpty(user) || v.UserId == user || string.Equals(v.UserName, user, StringComparison.OrdinalIgnoreCase)) && CliListPage.Matches(q, v.Name, v.UserName))
+            .OrderByDescending(v => v.CreatedAt).ToList();
+        var result = CliListPage.Of(found, page, size);
+        var pageViews = result.Items.ToList();
+        await ApiTokenUsageViews.AddUsageAsync(_usage, pageViews, _logger, HttpContext.RequestAborted);
+        return JsonOk(new { items = pageViews, total = result.Total });
     }
 
     /// <summary>Create a token for the caller. Requires a session (403 with an API token).</summary>

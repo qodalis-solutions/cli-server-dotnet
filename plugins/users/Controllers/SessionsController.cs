@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Qodalis.Cli.Controllers;
 using Qodalis.Cli.Plugin.Users.Models;
 using Qodalis.Cli.Plugin.Users.Services;
 using Qodalis.Cli.Plugin.Users.Stores;
@@ -90,14 +91,24 @@ public class SessionsController : UsersControllerBase
     /// <summary>List active sessions. Requires <c>sessions:read</c>.</summary>
     [HttpGet]
     [UsersPermission(UsersPermissions.SessionsRead)]
-    public async Task<IActionResult> GetAll()
+    public async Task<IActionResult> GetAll([FromQuery] string? user, [FromQuery] string? q)
     {
+        var paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        if (bad != null) return bad;
         var currentId = Auth.Session?.Id;
         var sessions = await _sessionStore.GetActiveSessionsAsync();
         var names = (await _userStore.GetUsersAsync()).ToDictionary(u => u.Id, u => u.Name);
-        return JsonOk(sessions
+        var views = sessions
             .Select(s => _auth.ToSessionInfo(s, names.GetValueOrDefault(s.UserId), currentId))
-            .ToList());
+            .ToList();
+        if (!paged) return JsonOk(views);
+        // paged: `user` (id or name) and `q` (user name, address, agent); newest first
+        var found = views
+            .Where(v => (string.IsNullOrEmpty(user) || v.UserId == user || string.Equals(v.UserName, user, StringComparison.OrdinalIgnoreCase))
+                && CliListPage.Matches(q, v.UserName, v.Metadata?.RemoteAddress, v.Metadata?.UserAgent))
+            .OrderByDescending(v => v.CreatedAt).ToList();
+        var result = CliListPage.Of(found, page, size);
+        return JsonOk(new { items = result.Items, total = result.Total });
     }
 
     /// <summary>
