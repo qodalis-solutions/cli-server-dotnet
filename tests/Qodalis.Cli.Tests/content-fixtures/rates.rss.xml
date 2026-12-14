@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Central bank news</title>
+    <link>https://bank.example.com/news</link>
+    <description>Press releases</description>
+    <atom:link href="https://bank.example.com/news/rss.xml" rel="self" type="application/rss+xml"/>
+    <item>
+      <title>Key rate held at 4.25%</title>
+      <link>https://bank.example.com/news/2026/12/key-rate-held</link>
+      <guid isPermaLink="true">https://bank.example.com/news/2026/12/key-rate-held</guid>
+      <pubDate>Fri, 12 Dec 2026 09:30:00 GMT</pubDate>
+      <description><![CDATA[<p>The <b>Monetary Policy Committee</b> decided to keep the key rate unchanged at 4.25% &amp; to continue monitoring inflation expectations closely.</p><p>Annual inflation slowed to 3.1% in November, while core inflation stayed near 3.4%. The committee noted that the outlook for the economy remains uncertain and that decisions will depend on incoming data.</p><script>alert('x')</script>]]></description>
+      <enclosure url="https://bank.example.com/img/key-rate.jpg" length="12345" type="image/jpeg"/>
+    </item>
+    <item>
+      <title>Reserve requirements unchanged</title>
+      <link>https://bank.example.com/news/2026/12/reserves</link>
+      <pubDate>Thu, 11 Dec 2026 07:00:00 EST</pubDate>
+      <description>Short note.</description>
+      <media:content url="https://bank.example.com/img/reserves.png" medium="image" type="image/png"/>
+    </item>
+    <item>
+      <title>Țara și monedă: raport anual</title>
+      <link>https://bank.example.com/news/2026/12/raport-anual</link>
+      <pubDate>Wed, 10 Dec 2026 12:00:00 +0200</pubDate>
+      <description>Raportul anual &#8211; cifre &amp; analize pentru anul 2026.</description>
+    </item>
+    <item>
+      <title>Same link twice</title>
+      <link>https://bank.example.com/news/2026/12/key-rate-held</link>
+      <pubDate>Fri, 12 Dec 2026 09:31:00 GMT</pubDate>
+      <description>Duplicate of the first item.</description>
+    </item>
+    <item>
+      <title>An item without a link</title>
+      <description>Nothing to open.</description>
+    </item>
+    <item>
+      <title>Not a web page</title>
+      <link>ftp://bank.example.com/news/old.txt</link>
+      <description>Refused scheme.</description>
+    </item>
+  </channel>
+</rss>

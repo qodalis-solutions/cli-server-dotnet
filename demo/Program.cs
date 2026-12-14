@@ -22,6 +22,7 @@ using Qodalis.Cli.Plugin.Users.Extensions;
 using Qodalis.Cli.Plugin.PublicApi;
 using Qodalis.Cli.Plugin.Docs;
 using Qodalis.Cli.Plugin.Portal;
+using Qodalis.Cli.Plugin.Content;
 using Qodalis.Cli.Plugin.Config.EfCore;
 using Qodalis.Cli.Plugin.Config.Redis;
 using Microsoft.EntityFrameworkCore;
@@ -348,6 +349,13 @@ builder.Services
             o.AddFolder("docs");
         });
         cli.AddPortal(o => o.Name = "Qodalis CLI demo");
+
+        // ---------------------------------------------------------------
+        // Content: articles, news links, feed importers and comments (in memory here; see Qodalis.Cli.Plugin.Content.EfCore)
+        // ---------------------------------------------------------------
+        // The public read API is at /api/qcli/content/public (articles, comments, feed.xml, atom.xml, sitemap.xml); manage it
+        // from the Console's Content page, `content` in the terminal, or /api/v1/qcli/content.
+        cli.AddContent(c => c.PublicBaseUrl("http://localhost:8046/blog"));
     })
     .AddJsonOptions(options =>
     {

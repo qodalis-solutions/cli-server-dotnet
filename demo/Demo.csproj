@@ -36,6 +36,7 @@
         <ProjectReference Include="../plugins/public-api/Qodalis.Cli.Plugin.PublicApi.csproj" />
         <ProjectReference Include="../plugins/docs/Qodalis.Cli.Plugin.Docs.csproj" />
         <ProjectReference Include="../plugins/portal/Qodalis.Cli.Plugin.Portal.csproj" />
+        <ProjectReference Include="../plugins/content/Qodalis.Cli.Plugin.Content.csproj" />
         <ProjectReference Include="../plugins/config-efcore/Qodalis.Cli.Plugin.Config.EfCore.csproj" />
         <ProjectReference Include="../plugins/config-redis/Qodalis.Cli.Plugin.Config.Redis.csproj" />
     </ItemGroup>
