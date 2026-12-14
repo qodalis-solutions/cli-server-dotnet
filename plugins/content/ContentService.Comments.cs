@@ -1,0 +1,300 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Abstractions.Notifications;
+using Qodalis.Cli.Security;
+
+namespace Qodalis.Cli.Plugin.Content;
+
+/// <summary>The body of a public comment request.</summary>
+public sealed class ContentCommentInput
+{
+    public string? Body { get; set; }
+    public string? ParentId { get; set; }
+    public string? AuthorName { get; set; }
+    public string? AuthorEmail { get; set; }
+
+    /// <summary>The honeypot: a field no human sees. When filled the comment is stored as spam.</summary>
+    public string? Website { get; set; }
+}
+
+public sealed partial class ContentService
+{
+    public const string PendingNotificationKind = "content.comment.pending";
+    private const string IpSaltKey = "ipSalt";
+
+    [GeneratedRegex(@"https?://\S*|www\.\S*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LinkPattern();
+
+    [GeneratedRegex(@"^[^@\s]+@[^@\s]+\.[^@\s]+$", RegexOptions.CultureInvariant)]
+    private static partial Regex EmailPattern();
+
+    private string? _ipSalt;
+
+    private async Task<string> HashIpAsync(string? ip, CancellationToken ct)
+    {
+        _ipSalt ??= await ReadOrCreateSaltAsync(ct);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{_ipSalt}|{ip ?? "unknown"}")))[..32].ToLowerInvariant();
+    }
+
+    private async Task<string> ReadOrCreateSaltAsync(CancellationToken ct)
+    {
+        var settings = await Store.GetSettingsAsync(ct);
+        if (settings.TryGetValue(IpSaltKey, out var json) && JsonSerializer.Deserialize<string>(json) is { Length: > 0 } salt) return salt;
+        var created = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        await Store.SetSettingAsync(IpSaltKey, JsonSerializer.Serialize(created), ct);
+        return created;
+    }
+
+    /// <summary>Whether the text trips the word filter (whole words, any case) or has more links than <c>maxLinks</c>.</summary>
+    internal static bool NeedsReview(string body, ContentSettings settings)
+    {
+        if (LinkPattern().Matches(body).Count > settings.MaxLinks) return true;
+        foreach (var word in settings.WordFilter.Where(w => w.Length > 0))
+            if (Regex.IsMatch(body, $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(word)}(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                return true;
+        return false;
+    }
+
+    private async Task<ContentArticle> PublicArticleAsync(string slugOrId, CancellationToken ct)
+    {
+        var article = await Store.GetArticleBySlugAsync(slugOrId, ct);
+        if (article is not { Status: ContentStatuses.Published } || article.PublishedAt > Now) throw ContentException.NotFound("article not found");
+        return article;
+    }
+
+    // ---------------------------------------------------------------- public API
+
+    /// <summary>A published article by slug, or the current slug when it is an old one (a redirect).</summary>
+    public async Task<(ContentArticle? Article, string? RedirectTo)> GetPublicArticleAsync(string slug, CancellationToken ct = default)
+    {
+        var article = await Store.GetArticleBySlugAsync(slug, ct);
+        if (article != null) return article is { Status: ContentStatuses.Published } && article.PublishedAt <= Now ? (article, null) : (null, null);
+        var owner = await Store.FindArticleIdByOldSlugAsync(slug, ct);
+        var current = owner == null ? null : await Store.GetArticleAsync(owner, ct);
+        return current is { Status: ContentStatuses.Published } && current.PublishedAt <= Now ? (null, current.Slug) : (null, null);
+    }
+
+    public async Task<ContentPage<ContentArticle>> ListPublicArticlesAsync(ContentArticleQuery query, CancellationToken ct = default)
+    {
+        query.PublicOnly = true;
+        query.Now = Now;
+        query.Status = null;
+        query.Size = Math.Clamp(query.Size, 1, 100);
+        if (!query.Sort.Contains("publishedAt") && !query.Sort.Contains("title")) query.Sort = "-publishedAt";
+        await ResolveCategorySlugAsync(query, ct);
+        return await Store.QueryArticlesAsync(query, ct);
+    }
+
+    /// <summary>The approved comments of a published article; a hidden-comments article answers 404.</summary>
+    public async Task<ContentPage<ContentComment>> ListPublicCommentsAsync(string slug, int page, int size, CancellationToken ct = default)
+    {
+        var article = await PublicArticleAsync(slug, ct);
+        if (article.CommentsMode == ContentCommentsModes.Hidden) throw ContentException.NotFound("comments are not available");
+        return await Store.QueryApprovedCommentsAsync(article.Id, page, size, ct);
+    }
+
+    /// <summary>
+    /// Adds a comment: signed-in users, or guests when <c>allowGuests</c>. A filled honeypot is answered like a comment
+    /// but stored as spam. Returns the comment and the status to show its author.
+    /// </summary>
+    public async Task<ContentComment> AddCommentAsync(string slug, ContentCommentInput input, CliPrincipal? principal, string? ip, CancellationToken ct = default)
+    {
+        var article = await PublicArticleAsync(slug, ct);
+        if (article.CommentsMode == ContentCommentsModes.Hidden) throw ContentException.NotFound("comments are not available");
+        if (article.CommentsMode == ContentCommentsModes.Closed) throw ContentException.Forbidden("comments are closed");
+        var settings = await GetSettingsCoreAsync(ct);
+
+        var body = input.Body ?? "";
+        if (string.IsNullOrWhiteSpace(body) || body.Length > 5000) throw ContentException.BadRequest("body is 1-5000 characters", "body");
+
+        string authorName;
+        string? authorEmail = null;
+        if (principal != null)
+        {
+            authorName = principal.UserName;
+        }
+        else
+        {
+            if (!settings.AllowGuests) throw new ContentException(401, "sign in to comment");
+            authorName = input.AuthorName?.Trim() ?? "";
+            if (authorName.Length is 0 or > 80) throw ContentException.BadRequest("authorName is 1-80 characters", "authorName");
+            var email = input.AuthorEmail?.Trim();
+            if (!string.IsNullOrEmpty(email))
+            {
+                if (email.Length > 200 || !EmailPattern().IsMatch(email)) throw ContentException.BadRequest("authorEmail is not a valid email address", "authorEmail");
+                authorEmail = email;
+            }
+        }
+
+        string? parentId = null;
+        if (!string.IsNullOrWhiteSpace(input.ParentId))
+        {
+            var parent = await Store.GetCommentAsync(input.ParentId.Trim(), ct);
+            if (parent == null || parent.ArticleId != article.Id || parent.ParentId != null || parent.Status is ContentCommentStatuses.Deleted or ContentCommentStatuses.Spam)
+                throw ContentException.BadRequest("parentId must be a top-level comment of this article", "parentId");
+            parentId = parent.Id;
+        }
+
+        var now = Now;
+        var ipHash = await HashIpAsync(ip, ct);
+        var spam = !string.IsNullOrWhiteSpace(input.Website);
+        if (!spam && principal == null && settings.GuestRateLimitPerHour > 0
+            && await Store.CountCommentsByIpSinceAsync(ipHash, now.AddHours(-1), ct) >= settings.GuestRateLimitPerHour)
+            throw ContentException.TooMany("too many comments: try again later");
+
+        var trusted = principal != null && (principal.Can(ContentPermissions.ModerateComments) || settings.AutoApproveUsers);
+        var status = spam ? ContentCommentStatuses.Spam
+            : trusted && !NeedsReview(body, settings) ? ContentCommentStatuses.Approved
+            : ContentCommentStatuses.Pending;
+        var comment = new ContentComment
+        {
+            Id = NewId(), ArticleId = article.Id, ParentId = parentId, AuthorUserId = principal?.UserId, AuthorName = authorName, AuthorEmail = authorEmail,
+            Body = body, Status = status, CreatedAt = now, Ip = ipHash,
+        };
+        await Store.SaveCommentAsync(comment, ct);
+        await Store.RecountCommentsAsync(article.Id, ct);
+        if (status == ContentCommentStatuses.Pending) NotifyPending(comment, article);
+        return comment;
+    }
+
+    private void NotifyPending(ContentComment comment, ContentArticle article)
+    {
+        if (_services.GetService<ICliNotifications>() is not { } notifications) return;
+        try
+        {
+            var text = comment.Body.Length > 140 ? comment.Body[..140] + "…" : comment.Body;
+            notifications.Notify(new CliNotificationInput
+            {
+                Key = NotificationKey(comment.Id), Kind = PendingNotificationKind, Severity = CliNotificationSeverities.Info,
+                Title = "Comment awaiting moderation", Message = $"{comment.AuthorName} on “{article.Title}”: {text}".Trim(),
+                Link = "/qcli/modules/content", RequiredPermission = ContentPermissions.ModerateComments,
+                Data = new JsonObject { ["commentId"] = comment.Id, ["articleId"] = article.Id },
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning("content: notification failed: {Message}", ex.Message);
+        }
+    }
+
+    private void ResolvePending(string commentId)
+    {
+        try
+        {
+            _services.GetService<ICliNotifications>()?.Resolve(NotificationKey(commentId));
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning("content: notification failed: {Message}", ex.Message);
+        }
+    }
+
+    private static string NotificationKey(string commentId) => $"{PendingNotificationKind}:{commentId}";
+
+    private async Task<ContentComment> OwnCommentAsync(string id, CliPrincipal? principal, CancellationToken ct)
+    {
+        var comment = await Store.GetCommentAsync(id, ct);
+        if (comment is null or { Status: ContentCommentStatuses.Deleted or ContentCommentStatuses.Spam }) throw ContentException.NotFound("comment not found");
+        if (principal == null) throw new ContentException(401, "sign in to change a comment");
+        if (comment.AuthorUserId != principal.UserId) throw ContentException.Forbidden("only the author can change a comment");
+        var settings = await GetSettingsCoreAsync(ct);
+        if (Now - comment.CreatedAt > TimeSpan.FromMinutes(settings.EditWindowMinutes)) throw ContentException.Forbidden("the time to change this comment is over");
+        return comment;
+    }
+
+    /// <summary>The author changes the text within <c>editWindowMinutes</c>; text that trips the filters goes back to <c>pending</c>.</summary>
+    public async Task<ContentComment> EditCommentAsync(string id, string? body, CliPrincipal? principal, CancellationToken ct = default)
+    {
+        var comment = await OwnCommentAsync(id, principal, ct);
+        if (string.IsNullOrWhiteSpace(body) || body.Length > 5000) throw ContentException.BadRequest("body is 1-5000 characters", "body");
+        var settings = await GetSettingsCoreAsync(ct);
+        comment.Body = body;
+        comment.EditedAt = Now;
+        if (comment.Status == ContentCommentStatuses.Approved && NeedsReview(body, settings)) comment.Status = ContentCommentStatuses.Pending;
+        await Store.SaveCommentAsync(comment, ct);
+        await Store.RecountCommentsAsync(comment.ArticleId, ct);
+        if (comment.Status == ContentCommentStatuses.Pending && await Store.GetArticleAsync(comment.ArticleId, ct) is { } article) NotifyPending(comment, article);
+        return comment;
+    }
+
+    /// <summary>The author deletes it within the edit window: it is kept as <c>deleted</c> (for counts and the audit).</summary>
+    public async Task DeleteOwnCommentAsync(string id, CliPrincipal? principal, CancellationToken ct = default)
+    {
+        var comment = await OwnCommentAsync(id, principal, ct);
+        comment.Status = ContentCommentStatuses.Deleted;
+        await Store.SaveCommentAsync(comment, ct);
+        await Store.RecountCommentsAsync(comment.ArticleId, ct);
+        ResolvePending(comment.Id);
+    }
+
+    /// <summary>A report of a comment the caller can see: an approved one, or their own. At <c>reportThreshold</c> reports it returns to <c>pending</c>.</summary>
+    public async Task ReportCommentAsync(string id, string? reason, CliPrincipal? principal, CancellationToken ct = default)
+    {
+        var comment = await Store.GetCommentAsync(id, ct);
+        var visible = comment != null && (comment.Status == ContentCommentStatuses.Approved || (principal != null && comment.AuthorUserId == principal.UserId && comment.Status == ContentCommentStatuses.Pending));
+        if (!visible) throw ContentException.NotFound("comment not found");
+        var text = reason?.Trim() ?? "";
+        if (text.Length is 0 or > 500) throw ContentException.BadRequest("reason is 1-500 characters", "reason");
+        var settings = await GetSettingsCoreAsync(ct);
+        await Store.AddReportAsync(new ContentReport { Id = NewId(), CommentId = comment!.Id, Reason = text, ReporterUserId = principal?.UserId, CreatedAt = Now }, ct);
+        comment.ReportCount++;
+        var wasApproved = comment.Status == ContentCommentStatuses.Approved;
+        if (wasApproved && comment.ReportCount >= settings.ReportThreshold) comment.Status = ContentCommentStatuses.Pending;
+        await Store.SaveCommentAsync(comment, ct);
+        if (wasApproved && comment.Status == ContentCommentStatuses.Pending)
+        {
+            await Store.RecountCommentsAsync(comment.ArticleId, ct);
+            if (await Store.GetArticleAsync(comment.ArticleId, ct) is { } article) NotifyPending(comment, article);
+        }
+    }
+
+    // ---------------------------------------------------------------- moderation
+
+    public async Task<(IReadOnlyList<AdminCommentDto> Items, int Total)> ListCommentsAsync(ContentCommentQuery query, ContentActor actor, CancellationToken ct = default)
+    {
+        Require(actor, ContentPermissions.ModerateComments);
+        if (!string.IsNullOrEmpty(query.Status) && !ContentCommentStatuses.All.Contains(query.Status))
+            throw ContentException.BadRequest("status must be pending, approved, spam or deleted", "status");
+        var page = await Store.QueryCommentsAsync(query, ct);
+        var reports = (await Store.ListReportsAsync([.. page.Items.Select(c => c.Id)], ct)).ToLookup(r => r.CommentId);
+        var titles = new Dictionary<string, string?>();
+        foreach (var articleId in page.Items.Select(c => c.ArticleId).Distinct())
+            titles[articleId] = (await Store.GetArticleAsync(articleId, ct))?.Title;
+        return ([.. page.Items.Select(c => ContentViews.AdminComment(c, titles.GetValueOrDefault(c.ArticleId), reports[c.Id]))], page.Total);
+    }
+
+    /// <summary>Sets the status of the comments that exist (<c>approve</c>, <c>spam</c>, <c>delete</c>, <c>pending</c>); returns how many changed.</summary>
+    public async Task<int> ModerateCommentsAsync(IReadOnlyList<string> ids, string action, ContentActor actor, CancellationToken ct = default)
+    {
+        Require(actor, ContentPermissions.ModerateComments);
+        var (status, evt) = action switch
+        {
+            "approve" => (ContentCommentStatuses.Approved, "content.comment.approve"),
+            "spam" => (ContentCommentStatuses.Spam, "content.comment.spam"),
+            "delete" => (ContentCommentStatuses.Deleted, "content.comment.delete"),
+            "pending" => (ContentCommentStatuses.Pending, "content.comment.pending"),
+            _ => throw ContentException.BadRequest("action must be approve, spam, delete or pending", "action"),
+        };
+        var updated = 0;
+        var articles = new HashSet<string>();
+        foreach (var id in ids.Where(i => !string.IsNullOrWhiteSpace(i)).Distinct())
+        {
+            var comment = await Store.GetCommentAsync(id, ct);
+            if (comment == null || comment.Status == status) continue;
+            comment.Status = status;
+            if (status == ContentCommentStatuses.Approved) comment.ReportCount = 0;
+            await Store.SaveCommentAsync(comment, ct);
+            articles.Add(comment.ArticleId);
+            if (status != ContentCommentStatuses.Pending) ResolvePending(comment.Id);
+            await AuditAsync(evt, actor, $"comment:{comment.Id}", comment.AuthorName, new() { ["articleId"] = comment.ArticleId });
+            updated++;
+        }
+        foreach (var articleId in articles) await Store.RecountCommentsAsync(articleId, ct);
+        return updated;
+    }
+}

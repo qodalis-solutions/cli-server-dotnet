@@ -1,0 +1,131 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Cli.Extensions;
+using Qodalis.Cli.Mcp;
+using Qodalis.Cli.Models;
+using Qodalis.Cli.Plugins;
+
+[assembly: CliPlugin(typeof(Qodalis.Cli.Plugin.Content.ContentPluginEntry), Id = "content")]
+
+namespace Qodalis.Cli.Plugin.Content;
+
+/// <summary>
+/// The content plugin from the Console (or <c>cli.AddPlugin&lt;ContentPluginEntry&gt;(new { publicBaseUrl = "https://example.com/blog" })</c>):
+/// articles and news links, feed importers, comments and the public read API. The settings are read while the server starts.
+/// Kept in memory unless <c>Qodalis.Cli.Plugin.Content.EfCore</c> sets a store. Uses the jobs plugin (scheduled publishing,
+/// importers), the audit plugin and the notifications when they are there.
+/// </summary>
+public sealed class ContentPluginEntry : ICliPluginEntry
+{
+    public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["jobs"] = "*", ["audit"] = "*", ["users"] = "*" };
+
+    /// <summary>Its settings (code options of the same keys are their defaults).</summary>
+    public static IReadOnlyList<CliConfigSettingDefinition> Settings =>
+    [
+        new()
+        {
+            Key = "publicBaseUrl", Label = "Public base URL", Description = "Where the site serves an article: feeds and the sitemap link to <URL>/<slug>; empty: the public API's own URL",
+            Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 500 },
+        },
+        new()
+        {
+            Key = "feedTitle", Label = "Feed title", Type = CliConfigEntryTypes.String, Default = "Articles", RequiresRestart = true,
+            Validation = new CliConfigValidation { Required = true, Max = 200 },
+        },
+        new()
+        {
+            Key = "maxAgeSeconds", Label = "Cache (seconds)", Description = "max-age of the public API's answers", Type = CliConfigEntryTypes.Number, Default = 60,
+            RequiresRestart = true, Validation = new CliConfigValidation { Min = 0, Max = 86400 },
+        },
+    ];
+
+    public void Register(CliPluginContext context)
+    {
+        var settings = context.BootSettings(new CliPluginSettingsOptions
+        {
+            Title = "Content", Description = "Articles, news links, feed importers and comments", Settings = [.. Settings],
+        });
+        context.Builder.AddContent(o =>
+        {
+            if (settings.Text("publicBaseUrl") is { Length: > 0 } url) o.PublicBaseUrlValue = url;
+            if (settings.Text("feedTitle") is { Length: > 0 } title) o.FeedTitle = title;
+            o.MaxAgeSeconds = (int)settings.Number("maxAgeSeconds", 60);
+        });
+    }
+}
+
+/// <summary>The Console's Content page (<c>@qodalis/console-module-content</c>).</summary>
+public static class ContentConsolePage
+{
+    public static readonly CliConsoleModule Module = new()
+    {
+        Id = "content",
+        Title = "Content",
+        Icon = "📰",
+        Group = "content",
+        Order = 10,
+        Permission = ContentPermissions.Read,
+        Widgets = ["overview"],
+    };
+}
+
+/// <summary>Registers the content plugin.</summary>
+public static class CliBuilderContentExtensions
+{
+    /// <summary>
+    /// Adds the content plugin: the admin API (<c>/api/v1/qcli/content</c>), the public read API
+    /// (<c>/api/qcli/content/public</c>, anonymous), the <c>content</c> commands, the MCP tools, the permissions, the jobs
+    /// (<c>content-publish-scheduled</c>, <c>content-import:&lt;source&gt;</c>) and the Console's Content page when the package
+    /// carries its build. The articles are kept in memory unless a store package (<c>AddContentEfCore</c>) sets one, in either order.
+    /// Once per builder.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// cli.AddContent(c =&gt; c.PublicBaseUrl("https://ratebell.app/blog").AddSource("ecb", "ECB", "https://example.com/feed.xml", s =&gt; s.RequireApproval = true));
+    /// </code>
+    /// </example>
+    public static CliBuilder AddContent(this CliBuilder builder, Action<ContentOptions>? configure = null)
+    {
+        if (builder.Services.Any(d => d.ServiceType == typeof(ContentService))) return builder;
+        var options = new ContentOptions();
+        configure?.Invoke(options);
+
+        var assembly = typeof(ContentService).Assembly;
+        builder.AddInstalledPlugin(assembly);
+        builder.AddPermissionsOnce("content", p => p.Group("Content")
+            .Add(ContentPermissions.Read, "See every article and link, whatever its status, with revisions, sources and statistics")
+            .Add(ContentPermissions.Write, "Create, edit and hide articles and links; manage categories")
+            .Add(ContentPermissions.Publish, "Publish or schedule articles and restore revisions")
+            .Add(ContentPermissions.Sources, "Create, change and fetch feed importer sources")
+            .Add(ContentPermissions.ModerateComments, "See the comment queue, approve, mark as spam and delete comments, read reports")
+            .Add(ContentPermissions.Admin, "Content settings; delete articles and sources"));
+        builder.AddRoutePermission(ContentAdminController.Prefix, ContentPermissions.Read, ContentPermissions.Write);
+        builder.AddRoutePermission($"{ContentAdminController.Prefix}/sources", ContentPermissions.Read, ContentPermissions.Sources);
+        builder.AddRoutePermission($"{ContentAdminController.Prefix}/comments", ContentPermissions.ModerateComments);
+        builder.AddRoutePermission($"{ContentAdminController.Prefix}/settings", ContentPermissions.Admin);
+        // the site reads the published articles and comments without signing in
+        builder.AddPublicRoute(ContentPublicController.Prefix);
+
+        builder.Services.AddSingleton(options);
+        builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.TryAddSingleton<IContentStore, InMemoryContentStore>();
+        builder.Services.AddSingleton<ContentService>();
+        builder.Services.AddSingleton<ContentImporter>();
+        builder.Services.AddHostedService<ContentBackground>();
+        builder.AddProcessor<ContentCommands>();
+        builder.Services.AddMcpToolProvider<ContentMcpToolProvider>();
+        builder.AddApplicationPart(assembly);
+        // The Console's Content page, when the package carries its build (the module may not be built yet)
+        builder.AddConsoleModule(ContentConsolePage.Module, assembly);
+        return builder;
+    }
+
+    /// <summary>Uses <typeparamref name="T"/> (constructed through DI, singleton) as the content store, before or after <see cref="AddContent"/>.</summary>
+    public static CliBuilder SetContentStore<T>(this CliBuilder builder) where T : class, IContentStore
+    {
+        builder.Services.RemoveAll<IContentStore>();
+        builder.Services.AddSingleton<IContentStore, T>();
+        return builder;
+    }
+}

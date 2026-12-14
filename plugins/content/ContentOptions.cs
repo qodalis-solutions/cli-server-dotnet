@@ -1,0 +1,55 @@
+namespace Qodalis.Cli.Plugin.Content;
+
+/// <summary>The options of the content plugin (<c>cli.AddContent(c =&gt; c.PublicBaseUrl(...).AddSource(...))</c>).</summary>
+public sealed class ContentOptions
+{
+    /// <summary>
+    /// Where the host's site serves an article: feeds and the sitemap link to <c>&lt;PublicBaseUrl&gt;/&lt;slug&gt;</c>
+    /// (e.g. <c>https://ratebell.app/blog</c>). Empty: the public API's own article URL.
+    /// </summary>
+    public string? PublicBaseUrlValue { get; set; }
+
+    /// <summary>The title of the RSS and Atom feeds (default <c>Articles</c>).</summary>
+    public string FeedTitle { get; set; } = "Articles";
+
+    /// <summary><c>Cache-Control: public, max-age=</c> of the public API (default 60).</summary>
+    public int MaxAgeSeconds { get; set; } = 60;
+
+    /// <summary>The importer sources of the host's code, upserted at startup (code wins for the fields it sets).</summary>
+    public List<ContentSource> Sources { get; } = [];
+
+    /// <summary>Opens the feed fetch (default: an <see cref="HttpClient"/>; tests fake it).</summary>
+    public Func<HttpMessageHandler>? FeedHandler { get; set; }
+
+    /// <summary>Fetch timeout of a feed (default 20 s).</summary>
+    public TimeSpan FetchTimeout { get; set; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>Revisions kept per article (default 50).</summary>
+    public int KeepRevisions { get; set; } = 50;
+
+    /// <summary>The scheduled-publish job's period (default one minute).</summary>
+    public TimeSpan PublishPollInterval { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>Sets <see cref="PublicBaseUrlValue"/>.</summary>
+    public ContentOptions PublicBaseUrl(string url)
+    {
+        PublicBaseUrlValue = url;
+        return this;
+    }
+
+    /// <summary>Adds a feed source (an id of letters, digits, <c>-</c> and <c>_</c>, and a feed URL are required).</summary>
+    public ContentOptions AddSource(ContentSource source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        Sources.Add(source);
+        return this;
+    }
+
+    /// <summary>Adds a feed source.</summary>
+    public ContentOptions AddSource(string id, string name, string feedUrl, Action<ContentSource>? configure = null)
+    {
+        var source = new ContentSource { Id = id, Name = name, FeedUrl = feedUrl };
+        configure?.Invoke(source);
+        return AddSource(source);
+    }
+}
