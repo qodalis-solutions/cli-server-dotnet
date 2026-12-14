@@ -42,7 +42,7 @@ public class CliJobsController : ControllerBase
     public async Task<IActionResult> ListJobs([FromQuery] string[]? tag = null, [FromQuery] string? q = null, [FromQuery] string? search = null,
         [FromQuery] string? status = null, [FromQuery] string? group = null, CancellationToken ct = default)
     {
-        var paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
         var tags = CliJobTags.FromQuery(tag);
         var jobs = await _jobs.GetJobsAsync(ct);
@@ -52,7 +52,7 @@ public class CliJobsController : ControllerBase
             return BadRequest(new { error = "status must be one of: all, active, running, paused, stopped, failing", code = "INVALID_QUERY" });
         var filter = CliJobFilter.From(string.IsNullOrEmpty(q) ? search : q, string.IsNullOrEmpty(status) ? null : status, group, tags.ToList());
         var found = jobs.Where(j => CliJobTags.HasAll(j.Tags, tags.ToList()) && (!filter.Any || filter.Matches(j)))
-            .OrderBy(j => j.Name ?? j.Id, StringComparer.OrdinalIgnoreCase).ThenBy(j => j.Id, StringComparer.Ordinal).ToList();
+            .OrderBy(j => CliListPage.Key(j.Name ?? j.Id), StringComparer.Ordinal).ThenBy(j => j.Id, StringComparer.Ordinal).ToList();
         var result = CliListPage.Of(found, page, size);
         return Ok(new { items = result.Items.Select(MapJobDto), total = result.Total });
     }
@@ -354,12 +354,12 @@ public class CliJobsController : ControllerBase
         if (execution == null || execution.JobId != id)
             return NotFound(new { error = "Execution not found", code = "EXECUTION_NOT_FOUND" });
 
-        var paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
         if (paged)
         {
             // paged: the log lines of the run, oldest first, optionally of one `level`
-            var level = Request.Query["level"].ToString();
+            var level = CliListPage.QueryOf(this)["level"].ToString();
             var lines = execution.Logs.Where(l => string.IsNullOrEmpty(level) || string.Equals(l.Level.ToString(), level, StringComparison.OrdinalIgnoreCase))
                 .Select(l => new { l.Timestamp, l.Level, l.Message }).ToList();
             return Ok(CliListPage.Of(lines, page, size));

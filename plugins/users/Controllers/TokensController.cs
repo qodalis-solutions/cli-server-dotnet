@@ -37,7 +37,7 @@ public class TokensController : UsersControllerBase
     [HttpGet]
     public async Task<IActionResult> GetAll([FromQuery] string? all, [FromQuery] string? q, [FromQuery] string? user)
     {
-        var paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
         var caller = Auth;
         if (all != null && all != "true" && all != "false")

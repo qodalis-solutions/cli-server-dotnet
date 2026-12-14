@@ -22,9 +22,9 @@ public class GroupsController : UsersControllerBase
     [HttpGet]
     public async Task<IActionResult> GetAll([FromQuery] string? q)
     {
-        if (!CliListPage.TryRead(Request.Query, out var page, out var size, out var bad)) return bad ?? JsonOk(await _users.ListGroupsAsync());
+        if (!CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad)) return bad ?? JsonOk(await _users.ListGroupsAsync());
         // paged: `q` over name and description; by name
-        var all = (await _users.ListGroupsAsync()).Where(g => CliListPage.Matches(q, g.Name, g.Description)).OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        var all = (await _users.ListGroupsAsync()).Where(g => CliListPage.Matches(q, g.Name, g.Description)).OrderBy(g => CliListPage.Key(g.Name), StringComparer.Ordinal).ToList();
         var result = CliListPage.Of(all, page, size);
         return JsonOk(new { items = result.Items, total = result.Total });
     }

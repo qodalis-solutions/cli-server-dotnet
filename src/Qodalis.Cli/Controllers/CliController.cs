@@ -114,9 +114,9 @@ public class CliController : ControllerBase
     public IActionResult GetCommands()
     {
         var descriptors = _registry.Processors.Select(_serverInfo.MapToDescriptor).ToList();
-        var paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
-        if (Request.Query.TryGetValue("q", out var q) && q.ToString().Length > 0)
+        if (CliListPage.QueryOf(this).TryGetValue("q", out var q) && q.ToString().Length > 0)
             descriptors = [.. descriptors.Where(d => CliListPage.Matches(q, [d.Command, d.Description, .. d.Aliases ?? []]))];
         // without a page the answer is the array as before (the web CLI's plugins read it)
         if (!paged) return Ok(descriptors);

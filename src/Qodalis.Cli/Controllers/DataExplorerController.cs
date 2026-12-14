@@ -98,11 +98,11 @@ public class DataExplorerController : ControllerBase
         }
 
         var filtered = DataExplorerPolicy.FilterSchema(schema, options);
-        var paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
         if (!paged) return Ok(filtered);
         // tables by name, filtered by `q` before paging; a table's columns come with it
-        var tables = filtered.Tables.Where(t => CliListPage.Matches(Request.Query["q"].ToString(), t.Name)).OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        var tables = filtered.Tables.Where(t => CliListPage.Matches(CliListPage.QueryOf(this)["q"].ToString(), t.Name)).OrderBy(t => CliListPage.Key(t.Name), StringComparer.Ordinal).ToList();
         var result = CliListPage.Of(tables, page, size);
         return Ok(new { source = filtered.Source, items = result.Items, total = result.Total });
     }
