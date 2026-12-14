@@ -84,6 +84,8 @@ public sealed class MessagingTestHost : IAsyncDisposable
         _dbPath = dbPath;
     }
 
+    public string? DbPath => _dbPath;
+    private bool OwnsDb { get; init; } = true;
     public IHost Host { get; }
     public HttpClient Client { get; }
     public ManualTimeProvider Time { get; }
@@ -94,13 +96,13 @@ public sealed class MessagingTestHost : IAsyncDisposable
     public MessagingService Messaging => Host.Services.GetRequiredService<MessagingService>();
     public IMessagingStore Store => Host.Services.GetRequiredService<IMessagingStore>();
 
-    public static async Task<MessagingTestHost> StartAsync(bool sqlite = false, Action<MessagingOptions>? options = null, Action<CliBuilder>? cli = null, bool audit = true)
+    public static async Task<MessagingTestHost> StartAsync(bool sqlite = false, Action<MessagingOptions>? options = null, Action<CliBuilder>? cli = null, bool audit = true, string? sharedDb = null)
     {
         var time = new ManualTimeProvider();
         time.SetUtcNow(Start);
         var primary = new FakeProvider("primary", MessageChannels.Email, MessageChannels.Push, MessageChannels.Chat);
         var secondary = new FakeProvider("secondary", MessageChannels.Email);
-        var dbPath = sqlite ? Path.Combine(Path.GetTempPath(), $"qcli-messaging-{Guid.NewGuid():N}.db") : null;
+        var dbPath = sqlite ? sharedDb ?? Path.Combine(Path.GetTempPath(), $"qcli-messaging-{Guid.NewGuid():N}.db") : null;
 
         var host = await new HostBuilder().ConfigureWebHost(web =>
         {
@@ -143,7 +145,7 @@ public sealed class MessagingTestHost : IAsyncDisposable
                 app.UseCli();
             });
         }).StartAsync();
-        return new MessagingTestHost(host, time, primary, secondary, dbPath);
+        return new MessagingTestHost(host, time, primary, secondary, dbPath) { OwnsDb = sharedDb == null };
     }
 
     public async ValueTask DisposeAsync()
@@ -151,7 +153,7 @@ public sealed class MessagingTestHost : IAsyncDisposable
         Client.Dispose();
         await Host.StopAsync();
         Host.Dispose();
-        if (_dbPath != null)
+        if (_dbPath != null && OwnsDb)
         {
             SqliteConnection.ClearAllPools();
             try
