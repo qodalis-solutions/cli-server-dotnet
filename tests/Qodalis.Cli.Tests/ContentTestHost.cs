@@ -23,7 +23,7 @@ namespace Qodalis.Cli.Tests;
 /// <summary>A feed server that never touches the network: URL → recorded answer.</summary>
 public sealed class FakeFeedHandler : HttpMessageHandler
 {
-    public sealed record Answer(HttpStatusCode Status, string Body, string ContentType = "application/xml");
+    public sealed record Answer(HttpStatusCode Status, string Body, string ContentType = "application/xml", string? Location = null);
 
     public Dictionary<string, Answer> Answers { get; } = [];
     public List<HttpRequestMessage> Requests { get; } = [];
@@ -35,7 +35,9 @@ public sealed class FakeFeedHandler : HttpMessageHandler
         Requests.Add(request);
         var url = request.RequestUri!.ToString();
         if (!Answers.TryGetValue(url, out var answer)) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
-        return Task.FromResult(new HttpResponseMessage(answer.Status) { Content = new StringContent(answer.Body, Encoding.UTF8, answer.ContentType) });
+        var response = new HttpResponseMessage(answer.Status) { Content = new StringContent(answer.Body, Encoding.UTF8, answer.ContentType) };
+        if (answer.Location != null) response.Headers.Location = new Uri(answer.Location);
+        return Task.FromResult(response);
     }
 }
 
@@ -94,6 +96,8 @@ public sealed class ContentTestHost : IAsyncDisposable
                     c.AddContent(o =>
                     {
                         o.FeedHandler = () => feeds;
+                        // names resolve to a public address; an IP literal or a redirect to a private one is refused by the real check
+                        o.HostResolver = (_, _) => Task.FromResult(new[] { System.Net.IPAddress.Parse("93.184.216.34") });
                         o.PublicBaseUrl("https://example.com/blog");
                         options?.Invoke(o);
                     });

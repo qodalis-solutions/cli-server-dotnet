@@ -18,7 +18,8 @@ public sealed record ContentFeedItem(string? Title, string? Link, string? Summar
 /// </summary>
 public sealed partial class ContentImporter : IDisposable
 {
-    private const long MaxFeedBytes = 10 * 1024 * 1024;
+    private const long MaxFeedBytes = 8 * 1024 * 1024;
+    private const int MaxRedirects = 5;
     private static readonly string UserAgent = "QodalisCLI-Content/" + (typeof(ContentImporter).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0] ?? "1.0");
 
     private readonly ContentService _service;
@@ -30,12 +31,88 @@ public sealed partial class ContentImporter : IDisposable
         _service = service;
         _http = new Lazy<HttpClient>(() =>
         {
-            var handler = service.Options.FeedHandler?.Invoke() ?? new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All, MaxAutomaticRedirections = 5 };
+            var handler = service.Options.FeedHandler?.Invoke() ?? DefaultHandler(service.Options);
             var client = new HttpClient(handler, disposeHandler: true) { Timeout = service.Options.FetchTimeout };
             client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
             client.DefaultRequestHeaders.Accept.ParseAdd("application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5");
             return client;
         });
+    }
+
+    /// <summary>
+    /// The default handler: no automatic redirects (each hop is checked here), and a connect callback that connects to an address
+    /// that passed the check, so a host that resolves differently the second time (DNS rebinding) cannot reach the private network.
+    /// </summary>
+    private static SocketsHttpHandler DefaultHandler(ContentOptions options)
+    {
+        var handler = new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All, AllowAutoRedirect = false };
+        if (!options.AllowPrivateFeedHosts)
+        {
+            handler.ConnectCallback = async (context, ct) =>
+            {
+                var addresses = await ResolveAsync(options, context.DnsEndPoint.Host, ct);
+                var address = addresses.FirstOrDefault(IsPublicAddress) ?? throw new InvalidOperationException(HostRefused);
+                var socket = new System.Net.Sockets.Socket(address.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
+                try
+                {
+                    await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), ct);
+                    return new System.Net.Sockets.NetworkStream(socket, ownsSocket: true);
+                }
+                catch
+                {
+                    socket.Dispose();
+                    throw;
+                }
+            };
+        }
+        return handler;
+    }
+
+    private const string HostRefused = "the feed host is not allowed";
+
+    private static async Task<IPAddress[]> ResolveAsync(ContentOptions options, string host, CancellationToken ct)
+    {
+        if (IPAddress.TryParse(host.Trim('[', ']'), out var literal)) return [literal];
+        return options.HostResolver != null ? await options.HostResolver(host, ct) : await Dns.GetHostAddressesAsync(host, ct);
+    }
+
+    /// <summary>
+    /// Whether an address is routable on the public internet: not loopback, private (10/8, 172.16/12, 192.168/16), link-local
+    /// (169.254/16, fe80::/10), carrier-grade NAT (100.64/10), unique local (fc00::/7), multicast or unspecified; an IPv4-mapped IPv6
+    /// address is judged as its IPv4 address.
+    /// </summary>
+    public static bool IsPublicAddress(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        if (IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) || address.Equals(IPAddress.None)) return false;
+        var b = address.GetAddressBytes();
+        if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            return !(b[0] == 0 || b[0] == 10 || b[0] >= 224
+                || (b[0] == 100 && b[1] is >= 64 and <= 127)
+                || (b[0] == 169 && b[1] == 254)
+                || (b[0] == 172 && b[1] is >= 16 and <= 31)
+                || (b[0] == 192 && b[1] == 168)
+                || (b[0] == 192 && b[1] == 0 && b[2] == 0)
+                || (b[0] == 198 && b[1] is 18 or 19));
+        }
+        if (address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast || address.IsIPv6UniqueLocal) return false;
+        return true;
+    }
+
+    private async Task CheckHostAsync(Uri uri, CancellationToken ct)
+    {
+        if (_service.Options.AllowPrivateFeedHosts) return;
+        IPAddress[] addresses;
+        try
+        {
+            addresses = await ResolveAsync(_service.Options, uri.Host, ct);
+        }
+        catch (Exception ex) when (ex is System.Net.Sockets.SocketException or ArgumentException)
+        {
+            throw new InvalidOperationException("the feed host could not be resolved");
+        }
+        if (addresses.Length == 0 || addresses.Any(a => !IsPublicAddress(a))) throw new InvalidOperationException(HostRefused);
     }
 
     public void Dispose()
@@ -54,8 +131,7 @@ public sealed partial class ContentImporter : IDisposable
         {
             if (!Uri.TryCreate(source.FeedUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
                 throw new InvalidOperationException("the feed URL must be http or https");
-            var xml = await DownloadAsync(uri, ct);
-            var items = Parse(xml);
+            var items = await DownloadAsync(uri, ct);
             fetched = items.Count;
             var store = _service.Store;
             foreach (var item in items)
@@ -93,23 +169,43 @@ public sealed partial class ContentImporter : IDisposable
         return new FetchResultDto(fetched, added, skipped, error);
     }
 
-    private async Task<string> DownloadAsync(Uri uri, CancellationToken ct)
+    private async Task<IReadOnlyList<ContentFeedItem>> DownloadAsync(Uri uri, CancellationToken ct)
     {
-        using var response = await _http.Value.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"the feed answered {(int)response.StatusCode}");
-        if (response.Content.Headers.ContentLength > MaxFeedBytes) throw new InvalidOperationException("the feed is larger than 10 MB");
-        await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[81920];
-        int read;
-        while ((read = await stream.ReadAsync(chunk, ct)) > 0)
+        for (var hop = 0; ; hop++)
         {
-            buffer.Write(chunk, 0, read);
-            if (buffer.Length > MaxFeedBytes) throw new InvalidOperationException("the feed is larger than 10 MB");
+            if (uri.Scheme is not ("http" or "https")) throw new InvalidOperationException("the feed URL must be http or https");
+            await CheckHostAsync(uri, ct);
+            using var response = await _http.Value.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
+            if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } location)
+            {
+                if (hop >= MaxRedirects) throw new InvalidOperationException("the feed redirects too many times");
+                uri = location.IsAbsoluteUri ? location : new Uri(uri, location);
+                continue;
+            }
+            var kind = $"HTTP {(int)response.StatusCode}, {response.Content.Headers.ContentType?.MediaType ?? "no content type"}";
+            if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"not a valid RSS/Atom feed ({kind})");
+            if (response.Content.Headers.ContentLength > MaxFeedBytes) throw new InvalidOperationException("the feed is larger than 8 MB");
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[81920];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, ct)) > 0)
+            {
+                buffer.Write(chunk, 0, read);
+                if (buffer.Length > MaxFeedBytes) throw new InvalidOperationException("the feed is larger than 8 MB");
+            }
+            buffer.Position = 0;
+            using var reader = new StreamReader(buffer, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var text = await reader.ReadToEndAsync(ct);
+            try
+            {
+                return Parse(text);
+            }
+            catch (InvalidOperationException)
+            {
+                throw new InvalidOperationException($"not a valid RSS/Atom feed ({kind})");
+            }
         }
-        buffer.Position = 0;
-        using var reader = new StreamReader(buffer, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        return await reader.ReadToEndAsync(ct);
     }
 
     private static bool IsHttp(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";

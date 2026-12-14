@@ -228,7 +228,7 @@ public class CliJobsController : ControllerBase
         [FromQuery] string? search = null,
         CancellationToken ct = default)
     {
-        // `status` is the run's status; the words that only name a job state (active, paused, stopped, failing, scheduled) select jobs instead
+        // `status` is the run's status; the words that only name a job state (all, active, paused, stopped, failing; `running` stays a run status) select jobs instead
         var jobState = CliJobFilter.IsExclusiveJobState(status) ? status : null;
         var query = new JobExecutionQuery
         {
@@ -291,6 +291,9 @@ public class CliJobsController : ControllerBase
     {
         if (!TimeBuckets.TryParse(since, until, buckets, out var range, out var error))
             return BadRequest(new { error });
+
+        if (!string.IsNullOrEmpty(status) && !CliJobFilter.IsJobState(status))
+            return BadRequest(new { error = "status must be one of: all, active, running, paused, stopped, failing", code = "INVALID_QUERY" });
 
         List<JobExecution> runs;
         try

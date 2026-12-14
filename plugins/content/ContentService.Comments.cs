@@ -90,12 +90,12 @@ public sealed partial class ContentService
         return await Store.QueryArticlesAsync(query, ct);
     }
 
-    /// <summary>The approved comments of a published article; a hidden-comments article answers 404.</summary>
-    public async Task<ContentPage<ContentComment>> ListPublicCommentsAsync(string slug, int page, int size, CancellationToken ct = default)
+    /// <summary>The approved comments of a published article (and the caller's own pending ones when signed in); a hidden-comments article answers 404.</summary>
+    public async Task<ContentPage<ContentComment>> ListPublicCommentsAsync(string slug, int page, int size, CliPrincipal? principal = null, CancellationToken ct = default)
     {
         var article = await PublicArticleAsync(slug, ct);
         if (article.CommentsMode == ContentCommentsModes.Hidden) throw ContentException.NotFound("comments are not available");
-        return await Store.QueryApprovedCommentsAsync(article.Id, page, size, ct);
+        return await Store.QueryApprovedCommentsAsync(article.Id, page, size, principal?.UserId, ct);
     }
 
     /// <summary>
@@ -126,7 +126,7 @@ public sealed partial class ContentService
             var email = input.AuthorEmail?.Trim();
             if (!string.IsNullOrEmpty(email))
             {
-                if (email.Length > 200 || !EmailPattern().IsMatch(email)) throw ContentException.BadRequest("authorEmail is not a valid email address", "authorEmail");
+                if (email.Length > 320 || !EmailPattern().IsMatch(email)) throw ContentException.BadRequest("authorEmail is not a valid email address", "authorEmail");
                 authorEmail = email;
             }
         }
@@ -230,10 +230,12 @@ public sealed partial class ContentService
         await Store.SaveCommentAsync(comment, ct);
         await Store.RecountCommentsAsync(comment.ArticleId, ct);
         ResolvePending(comment.Id);
+        await AuditAsync("content.comment.delete", new ContentActor(principal!.UserId, principal.UserName, _ => false), $"comment:{comment.Id}", comment.AuthorName,
+            new() { ["articleId"] = comment.ArticleId, ["byAuthor"] = true });
     }
 
     /// <summary>A report of a comment the caller can see: an approved one, or their own. At <c>reportThreshold</c> reports it returns to <c>pending</c>.</summary>
-    public async Task ReportCommentAsync(string id, string? reason, CliPrincipal? principal, CancellationToken ct = default)
+    public async Task ReportCommentAsync(string id, string? reason, CliPrincipal? principal, string? ip = null, CancellationToken ct = default)
     {
         var comment = await Store.GetCommentAsync(id, ct);
         var visible = comment != null && (comment.Status == ContentCommentStatuses.Approved || (principal != null && comment.AuthorUserId == principal.UserId && comment.Status == ContentCommentStatuses.Pending));
@@ -241,7 +243,12 @@ public sealed partial class ContentService
         var text = reason?.Trim() ?? "";
         if (text.Length is 0 or > 500) throw ContentException.BadRequest("reason is 1-500 characters", "reason");
         var settings = await GetSettingsCoreAsync(ct);
-        await Store.AddReportAsync(new ContentReport { Id = NewId(), CommentId = comment!.Id, Reason = text, ReporterUserId = principal?.UserId, CreatedAt = Now }, ct);
+        // one report per reporter: a user by id, a guest by hashed IP; guests are rate-limited like guest comments
+        var key = principal != null ? $"user:{principal.UserId}" : $"ip:{await HashIpAsync(ip, ct)}";
+        if (principal == null && settings.GuestRateLimitPerHour > 0 && await Store.CountReportsByKeySinceAsync(key, Now.AddHours(-1), ct) >= settings.GuestRateLimitPerHour)
+            throw ContentException.TooMany("too many reports: try again later");
+        var stored = await Store.AddReportAsync(new ContentReport { Id = NewId(), CommentId = comment!.Id, Reason = text, ReporterUserId = principal?.UserId, ReporterKey = key, CreatedAt = Now }, ct);
+        if (!stored) return; // the same reporter again: nothing changes
         comment.ReportCount++;
         var wasApproved = comment.Status == ContentCommentStatuses.Approved;
         if (wasApproved && comment.ReportCount >= settings.ReportThreshold) comment.Status = ContentCommentStatuses.Pending;
@@ -250,6 +257,8 @@ public sealed partial class ContentService
         {
             await Store.RecountCommentsAsync(comment.ArticleId, ct);
             if (await Store.GetArticleAsync(comment.ArticleId, ct) is { } article) NotifyPending(comment, article);
+            await AuditAsync("content.comment.reported", ContentActor.System(), $"comment:{comment.Id}", comment.AuthorName,
+                new() { ["articleId"] = comment.ArticleId, ["reports"] = comment.ReportCount });
         }
     }
 
@@ -260,6 +269,7 @@ public sealed partial class ContentService
         Require(actor, ContentPermissions.ModerateComments);
         if (!string.IsNullOrEmpty(query.Status) && !ContentCommentStatuses.All.Contains(query.Status))
             throw ContentException.BadRequest("status must be pending, approved, spam or deleted", "status");
+        if (query.Sort is not ("newest" or "reported")) throw ContentException.BadRequest("sort must be newest or reported", "sort");
         var page = await Store.QueryCommentsAsync(query, ct);
         var reports = (await Store.ListReportsAsync([.. page.Items.Select(c => c.Id)], ct)).ToLookup(r => r.CommentId);
         var titles = new Dictionary<string, string?>();

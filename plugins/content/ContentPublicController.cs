@@ -38,11 +38,11 @@ public sealed class ContentPublicController(ContentService content) : Controller
 
     // ---------------------------------------------------------------- caching
 
-    private IActionResult Cached(string contentType, string body)
+    private IActionResult Cached(string contentType, string body, bool isPrivate = false)
     {
         var etag = "\"" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body)))[..32].ToLowerInvariant() + "\"";
         Response.Headers.ETag = etag;
-        Response.Headers.CacheControl = $"public, max-age={content.Options.MaxAgeSeconds}";
+        Response.Headers.CacheControl = isPrivate ? "private, no-store" : $"public, max-age={content.Options.MaxAgeSeconds}";
         if (Request.Headers.IfNoneMatch.Count > 0 && Request.Headers.IfNoneMatch.Any(v => Matches(v, etag))) return StatusCode(StatusCodes.Status304NotModified);
         return new ContentResult { Content = body, ContentType = contentType, StatusCode = 200 };
     }
@@ -92,8 +92,11 @@ public sealed class ContentPublicController(ContentService content) : Controller
     [HttpGet("articles/{slug}/comments")]
     public async Task<IActionResult> Comments(string slug, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct)
     {
-        var result = await content.ListPublicCommentsAsync(slug, Math.Max(page ?? 1, 1), Math.Clamp(size ?? 20, 1, 100), ct);
-        return CachedJson(new { items = result.Items.Select(c => ContentViews.PublicComment(c)), total = result.Total });
+        // a signed-in caller also sees their own pending comments: such an answer is private
+        var principal = HttpContext.GetCliPrincipal();
+        var result = await content.ListPublicCommentsAsync(slug, Math.Max(page ?? 1, 1), Math.Clamp(size ?? 20, 1, 100), principal, ct);
+        var body = JsonSerializer.Serialize(new { items = result.Items.Select(c => ContentViews.PublicComment(c)), total = result.Total }, Json);
+        return Cached("application/json; charset=utf-8", body, isPrivate: principal != null);
     }
 
     [HttpPost("articles/{slug}/comments")]
@@ -118,7 +121,7 @@ public sealed class ContentPublicController(ContentService content) : Controller
     [HttpPost("comments/{id}/report")]
     public async Task<IActionResult> Report(string id, [FromBody] ContentReportInput input, CancellationToken ct)
     {
-        await content.ReportCommentAsync(id, input.Reason, HttpContext.GetCliPrincipal(), ct);
+        await content.ReportCommentAsync(id, input.Reason, HttpContext.GetCliPrincipal(), HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
         return NoContent();
     }
 

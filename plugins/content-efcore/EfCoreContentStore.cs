@@ -206,7 +206,7 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         if (!string.IsNullOrEmpty(query.Tag))
         {
             var tag = query.Tag.Trim().ToLowerInvariant();
-            q = q.Where(a => db.Set<ContentTagEntity>().Any(t => t.ArticleId == a.Id && t.Tag == tag));
+            q = q.Where(a => db.Set<ContentTagEntity>().Any(t => t.ArticleId == a.Id && t.Tag.ToLower() == tag));
         }
         if (!string.IsNullOrEmpty(query.SourceId)) q = q.Where(a => a.SourceId == query.SourceId);
         foreach (var (taxonomy, value) in query.Terms)
@@ -253,7 +253,7 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         return await HydrateAsync(l.Db, rows, false, ct);
     }
 
-    public async Task SaveArticleAsync(ContentArticle article, IReadOnlyList<string> retiredSlugs, ContentRevision? revision, int keepRevisions, CancellationToken ct = default)
+    public async Task SaveArticleAsync(ContentArticle article, IReadOnlyList<string> retiredSlugs, ContentRevision? revision, int keepRevisions, int? expectedRevision = null, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
         var db = l.Db;
@@ -267,8 +267,10 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         }
         else
         {
+            if (expectedRevision != null && entity.Revision != expectedRevision) throw Conflict();
             Fill(entity, article);
         }
+        if (expectedRevision != null && entity.Id != article.Id) throw Conflict();
 
         // the links are diffed against the rows, so one SaveChanges (one transaction) writes the whole article
         await SyncAsync(db.Set<ContentArticleCategoryEntity>(), c => c.ArticleId == article.Id, c => c.CategoryId,
@@ -293,7 +295,14 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
                 ArticleId = article.Id, Revision = revision.Revision, Snapshot = revision.Snapshot, CreatedAt = Db(revision.CreatedAt), CreatedBy = revision.CreatedBy,
             });
         }
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw Conflict();
+        }
 
         if (revision != null)
         {
@@ -305,6 +314,8 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
             }
         }
     }
+
+    private static ContentException Conflict() => ContentException.Conflict("the article was changed meanwhile: reload it", "revision");
 
     /// <summary>Makes the rows of <paramref name="where"/> the ones named by <paramref name="wanted"/> (by <paramref name="key"/>): removes the others, adds the missing.</summary>
     private static async Task SyncAsync<T>(DbSet<T> set, System.Linq.Expressions.Expression<Func<T, bool>> where, Func<T, string> key, IEnumerable<string> wanted,
@@ -498,18 +509,19 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         if (!string.IsNullOrEmpty(query.Status)) q = q.Where(c => c.Status == query.Status);
         if (!string.IsNullOrEmpty(query.ArticleId)) q = q.Where(c => c.ArticleId == query.ArticleId);
         var total = await q.CountAsync(ct);
-        var ordered = string.IsNullOrEmpty(query.Status)
-            ? q.OrderBy(c => c.Status == ContentCommentStatuses.Pending ? 0 : 1).ThenByDescending(c => c.ReportCount).ThenByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id)
+        var ordered = query.Sort == "reported"
+            ? q.OrderByDescending(c => c.ReportCount).ThenBy(c => c.CreatedAt).ThenBy(c => c.Id)
             : q.OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id);
         var size = Math.Clamp(query.Size, 1, 100);
         var rows = await ordered.Skip((Math.Max(query.Page, 1) - 1) * size).Take(size).ToListAsync(ct);
         return new ContentPage<ContentComment>([.. rows.Select(Map)], total);
     }
 
-    public async Task<ContentPage<ContentComment>> QueryApprovedCommentsAsync(string articleId, int page, int size, CancellationToken ct = default)
+    public async Task<ContentPage<ContentComment>> QueryApprovedCommentsAsync(string articleId, int page, int size, string? alsoPendingOfUserId = null, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
-        var q = l.Db.Set<ContentCommentEntity>().Where(c => c.ArticleId == articleId && c.Status == ContentCommentStatuses.Approved);
+        var q = l.Db.Set<ContentCommentEntity>().Where(c => c.ArticleId == articleId
+            && (c.Status == ContentCommentStatuses.Approved || (alsoPendingOfUserId != null && c.Status == ContentCommentStatuses.Pending && c.AuthorUserId == alsoPendingOfUserId)));
         var total = await q.CountAsync(ct);
         size = Math.Clamp(size, 1, 100);
         var rows = await q.OrderBy(c => c.CreatedAt).ThenBy(c => c.Id).Skip((Math.Max(page, 1) - 1) * size).Take(size).ToListAsync(ct);
@@ -537,14 +549,33 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         return await l.Db.Set<ContentCommentEntity>().CountAsync(c => c.Ip == ipHash && c.CreatedAt >= cutoff, ct);
     }
 
-    public async Task AddReportAsync(ContentReport report, CancellationToken ct = default)
+    public async Task<bool> AddReportAsync(ContentReport report, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
+        if (await l.Db.Set<ContentReportEntity>().AnyAsync(r => r.CommentId == report.CommentId && r.ReporterKey == report.ReporterKey, ct)) return false;
         l.Db.Set<ContentReportEntity>().Add(new ContentReportEntity
         {
-            Id = report.Id, CommentId = report.CommentId, Reason = report.Reason, ReporterUserId = report.ReporterUserId, CreatedAt = Db(report.CreatedAt),
+            Id = report.Id, CommentId = report.CommentId, Reason = report.Reason, ReporterUserId = report.ReporterUserId, ReporterKey = report.ReporterKey, CreatedAt = Db(report.CreatedAt),
         });
-        await l.Db.SaveChangesAsync(ct);
+        try
+        {
+            await l.Db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // the same reporter, at the same moment: the unique index decided
+            await using var again = await OpenAsync(ct);
+            if (await again.Db.Set<ContentReportEntity>().AnyAsync(r => r.CommentId == report.CommentId && r.ReporterKey == report.ReporterKey, ct)) return false;
+            throw;
+        }
+        return true;
+    }
+
+    public async Task<int> CountReportsByKeySinceAsync(string reporterKey, DateTimeOffset since, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var cutoff = Db(since);
+        return await l.Db.Set<ContentReportEntity>().CountAsync(r => r.ReporterKey == reporterKey && r.CreatedAt >= cutoff, ct);
     }
 
     public async Task<IReadOnlyList<ContentReport>> ListReportsAsync(IReadOnlyCollection<string> commentIds, CancellationToken ct = default)
@@ -553,7 +584,7 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         await using var l = await OpenAsync(ct);
         var ids = commentIds.ToList();
         var rows = await l.Db.Set<ContentReportEntity>().Where(r => ids.Contains(r.CommentId)).OrderBy(r => r.CreatedAt).ToListAsync(ct);
-        return [.. rows.Select(r => new ContentReport { Id = r.Id, CommentId = r.CommentId, Reason = r.Reason, ReporterUserId = r.ReporterUserId, CreatedAt = At(r.CreatedAt) })];
+        return [.. rows.Select(r => new ContentReport { Id = r.Id, CommentId = r.CommentId, Reason = r.Reason, ReporterUserId = r.ReporterUserId, ReporterKey = r.ReporterKey, CreatedAt = At(r.CreatedAt) })];
     }
 
     // ---------------------------------------------------------------- settings and statistics

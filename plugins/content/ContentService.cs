@@ -42,7 +42,10 @@ public sealed partial class ContentService
     /// <summary>Raised after a source is created or changed (the background scheduler follows it).</summary>
     public event Action<ContentSource>? SourceChanged;
 
-    private static string NewId() => Guid.CreateVersion7().ToString("N");
+    /// <summary>Raised after a source is deleted.</summary>
+    public event Action<string>? SourceDeleted;
+
+    private static string NewId() => ContentIds.NewUlid();
 
     private static void Require(ContentActor actor, string permission)
     {
@@ -123,7 +126,7 @@ public sealed partial class ContentService
         if (!creating && input.Revision is { } expected && expected != existing!.Revision && !restoring)
             throw ContentException.Conflict($"the article is at revision {existing.Revision}, not {expected}: reload it", "revision");
 
-        var article = existing?.Clone() ?? new ContentArticle { Id = NewId(), CreatedAt = now, CreatedBy = actor.Name };
+        var article = existing?.Clone() ?? new ContentArticle { Id = NewId(), CreatedAt = now, CreatedBy = Cut(actor.Name, 256) };
         var previousStatus = existing?.Status;
         var retired = new List<string>();
         var settings = await GetSettingsCoreAsync(ct);
@@ -147,7 +150,7 @@ public sealed partial class ContentService
         if (input.Has("excerpt")) article.Excerpt = Limit(input.Excerpt, 2000, "excerpt");
         if (input.Has("body")) article.Body = Limit(input.Body, 1_000_000, "body", trim: false);
         if (input.Has("metaTitle")) article.MetaTitle = Limit(input.MetaTitle, 300, "metaTitle");
-        if (input.Has("metaDescription")) article.MetaDescription = Limit(input.MetaDescription, 500, "metaDescription");
+        if (input.Has("metaDescription")) article.MetaDescription = Limit(input.MetaDescription, 1000, "metaDescription");
         if (input.Has("canonicalUrl")) article.CanonicalUrl = Url(input.CanonicalUrl, "canonicalUrl", allowRelative: false);
         if (input.Has("coverUrl")) article.CoverUrl = Url(input.CoverUrl, "coverUrl", allowRelative: true);
         if (input.Has("ogImageUrl")) article.OgImageUrl = Url(input.OgImageUrl, "ogImageUrl", allowRelative: true);
@@ -222,13 +225,13 @@ public sealed partial class ContentService
         ApplyStatusRules(article, previousStatus, now, actor);
 
         article.UpdatedAt = now;
-        article.UpdatedBy = actor.Name;
+        article.UpdatedBy = Cut(actor.Name, 256);
         article.Revision = creating ? 1 : article.Revision + 1;
         var revision = new ContentRevision
         {
-            ArticleId = article.Id, Revision = article.Revision, Snapshot = Snapshot(article), CreatedAt = now, CreatedBy = actor.Name,
+            ArticleId = article.Id, Revision = article.Revision, Snapshot = Snapshot(article), CreatedAt = now, CreatedBy = Cut(actor.Name, 256),
         };
-        await Store.SaveArticleAsync(article, retired, revision, Options.KeepRevisions, ct);
+        await Store.SaveArticleAsync(article, retired, revision, Options.KeepRevisions, existing?.Revision, ct);
 
         var saved = await Store.GetArticleAsync(article.Id, ct) ?? article;
         await AuditAsync(AuditEvent(previousStatus, saved, restoring), actor, $"article:{saved.Id}", saved.Title, new() { ["slug"] = saved.Slug, ["status"] = saved.Status, ["revision"] = saved.Revision });
@@ -254,6 +257,8 @@ public sealed partial class ContentService
         if (article.Status == ContentStatuses.Published && article.PublishedAt == null) article.PublishedAt = now;
     }
 
+    private static string? Cut(string? value, int max) => value != null && value.Length > max ? value[..max] : value;
+
     private static string? Limit(string? value, int max, string field, bool trim = true)
     {
         if (value == null) return null;
@@ -274,7 +279,7 @@ public sealed partial class ContentService
     }
 
     internal static List<string> NormalizeTags(IEnumerable<string>? tags) =>
-        [.. (tags ?? []).Select(t => t?.Trim().ToLowerInvariant() ?? "").Where(t => t.Length > 0).Distinct().Take(100).Select(t => t.Length > 100 ? t[..100] : t)];
+        [.. (tags ?? []).Select(t => t?.Trim() ?? "").Where(t => t.Length > 0).Select(t => t.Length > 100 ? t[..100] : t).Distinct(StringComparer.OrdinalIgnoreCase).Take(100)];
 
     internal static Dictionary<string, List<string>> NormalizeTerms(Dictionary<string, List<string>>? terms)
     {
@@ -283,7 +288,7 @@ public sealed partial class ContentService
         {
             var taxonomy = key?.Trim() ?? "";
             if (!TaxonomyPattern.IsMatch(taxonomy)) throw ContentException.BadRequest("a taxonomy key is 1-50 characters of letters, digits, _, . and -", "terms");
-            var list = (values ?? []).Select(v => v?.Trim() ?? "").Where(v => v.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+            var list = (values ?? []).Select(v => v?.Trim() ?? "").Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (list.Any(v => v.Length > 200)) throw ContentException.BadRequest("a term is at most 200 characters", "terms");
             if (list.Count > 0) result[taxonomy] = list;
         }
@@ -387,7 +392,7 @@ public sealed partial class ContentService
         await Store.SaveArticleAsync(article, [], new ContentRevision
         {
             ArticleId = article.Id, Revision = 1, Snapshot = Snapshot(article), CreatedAt = now, CreatedBy = actor,
-        }, Options.KeepRevisions, ct);
+        }, Options.KeepRevisions, null, ct);
         return article;
     }
 
@@ -418,6 +423,9 @@ public sealed partial class ContentService
         using var document = JsonDocument.Parse(stored.Snapshot);
         var input = ContentArticleInput.FromJson(document.RootElement.Clone());
         input.Revision = null;
+        // the content, categories, tags and terms come back; the article keeps its current status and schedule
+        input.Present.Remove("status");
+        input.Present.Remove("publishAt");
         return await SaveAsync(article, input, actor, restoring: true, ct);
     }
 
@@ -438,10 +446,17 @@ public sealed partial class ContentService
             article.UpdatedAt = now;
             article.UpdatedBy = actor.Name;
             article.Revision++;
-            await Store.SaveArticleAsync(article, [], new ContentRevision
+            try
             {
-                ArticleId = article.Id, Revision = article.Revision, Snapshot = Snapshot(article), CreatedAt = now, CreatedBy = actor.Name,
-            }, Options.KeepRevisions, ct);
+                await Store.SaveArticleAsync(article, [], new ContentRevision
+                {
+                    ArticleId = article.Id, Revision = article.Revision, Snapshot = Snapshot(article), CreatedAt = now, CreatedBy = actor.Name,
+                }, Options.KeepRevisions, article.Revision - 1, ct);
+            }
+            catch (ContentException ex) when (ex.Status == 409)
+            {
+                continue; // someone changed it meanwhile: the next run looks again
+            }
             await AuditAsync("content.article.publish", actor, $"article:{article.Id}", article.Title, new() { ["slug"] = article.Slug, ["scheduled"] = true });
             count++;
         }
@@ -568,9 +583,10 @@ public sealed partial class ContentService
         }
         var feedUrl = Text("feedUrl")?.Trim() ?? existing?.FeedUrl ?? "";
         if (!Uri.TryCreate(feedUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) throw ContentException.BadRequest("feedUrl must be an http(s) URL", "feedUrl");
+        if (feedUrl.Length > 2000) throw ContentException.BadRequest("feedUrl is at most 2000 characters", "feedUrl");
         source.FeedUrl = feedUrl;
         source.Enabled = Flag("enabled", existing?.Enabled ?? true);
-        source.RequireApproval = Flag("requireApproval", existing?.RequireApproval ?? false);
+        source.RequireApproval = Flag("requireApproval", existing?.RequireApproval ?? true);
         source.AllowImages = Flag("allowImages", existing?.AllowImages ?? false);
         source.SummaryLength = Number("summaryLength", existing?.SummaryLength ?? 300);
         if (source.SummaryLength is < 20 or > 5000) throw ContentException.BadRequest("summaryLength is 20-5000", "summaryLength");
@@ -605,6 +621,7 @@ public sealed partial class ContentService
         var source = await Store.GetSourceAsync(id, ct) ?? throw ContentException.NotFound("source not found");
         await Store.DeleteSourceAsync(id, ct);
         await AuditAsync("content.source.delete", actor, $"source:{id}", source.Name);
+        SourceDeleted?.Invoke(id);
     }
 
     /// <summary>

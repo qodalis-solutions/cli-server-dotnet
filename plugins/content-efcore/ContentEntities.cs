@@ -135,6 +135,7 @@ public class ContentReportEntity
     public string CommentId { get; set; } = "";
     public string Reason { get; set; } = "";
     public string? ReporterUserId { get; set; }
+    public string ReporterKey { get; set; } = "";
     public DateTime CreatedAt { get; set; }
 }
 

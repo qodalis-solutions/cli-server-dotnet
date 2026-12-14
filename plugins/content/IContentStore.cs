@@ -32,7 +32,11 @@ public interface IContentStore
     /// slugs (and forgets the article's old slug equal to its current one); stores <paramref name="revision"/> and keeps
     /// only the newest <paramref name="keepRevisions"/>.
     /// </summary>
-    Task SaveArticleAsync(ContentArticle article, IReadOnlyList<string> retiredSlugs, ContentRevision? revision, int keepRevisions, CancellationToken ct = default);
+    /// <remarks>
+    /// With <paramref name="expectedRevision"/> the write is an update of that revision only (<c>WHERE Id AND Revision</c>): another
+    /// writer's change makes it fail with a 409 <see cref="ContentException"/> and nothing is written.
+    /// </remarks>
+    Task SaveArticleAsync(ContentArticle article, IReadOnlyList<string> retiredSlugs, ContentRevision? revision, int keepRevisions, int? expectedRevision = null, CancellationToken ct = default);
 
     /// <summary>Removes the article and its slugs, links, revisions, comments and reports.</summary>
     Task<bool> DeleteArticleAsync(string id, CancellationToken ct = default);
@@ -74,8 +78,8 @@ public interface IContentStore
 
     Task<ContentPage<ContentComment>> QueryCommentsAsync(ContentCommentQuery query, CancellationToken ct = default);
 
-    /// <summary>The approved comments of an article, oldest first.</summary>
-    Task<ContentPage<ContentComment>> QueryApprovedCommentsAsync(string articleId, int page, int size, CancellationToken ct = default);
+    /// <summary>The approved comments of an article, oldest first, with the pending ones of <paramref name="alsoPendingOfUserId"/> when set.</summary>
+    Task<ContentPage<ContentComment>> QueryApprovedCommentsAsync(string articleId, int page, int size, string? alsoPendingOfUserId = null, CancellationToken ct = default);
 
     /// <summary>Sets the article's <c>CommentCount</c> to its approved comments and returns it.</summary>
     Task<int> RecountCommentsAsync(string articleId, CancellationToken ct = default);
@@ -83,7 +87,11 @@ public interface IContentStore
     /// <summary>The comments (any status) from a hashed IP since a time: the guest rate limit.</summary>
     Task<int> CountCommentsByIpSinceAsync(string ipHash, DateTimeOffset since, CancellationToken ct = default);
 
-    Task AddReportAsync(ContentReport report, CancellationToken ct = default);
+    /// <summary>Stores the report unless its reporter (<see cref="ContentReport.ReporterKey"/>) already reported the comment; returns whether it was stored.</summary>
+    Task<bool> AddReportAsync(ContentReport report, CancellationToken ct = default);
+
+    /// <summary>The reports of a reporter key (user id or hashed IP) since a time: the report rate limit.</summary>
+    Task<int> CountReportsByKeySinceAsync(string reporterKey, DateTimeOffset since, CancellationToken ct = default);
 
     Task<IReadOnlyList<ContentReport>> ListReportsAsync(IReadOnlyCollection<string> commentIds, CancellationToken ct = default);
 

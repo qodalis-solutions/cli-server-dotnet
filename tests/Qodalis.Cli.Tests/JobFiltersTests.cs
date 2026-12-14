@@ -110,6 +110,23 @@ public class JobFiltersTests
     }
 
     [Fact]
+    public async Task Search_AlsoMatchesTags_AndGroupIgnoresCase_AndAnUnknownStatusOnStatsIs400()
+    {
+        await using var h = await StartAsync();
+        await RunAllAsync(h, "fetch-bnr", "fetch-maib", "broken", "cleanup");
+        Assert.Equal(["fetch-maib"], StatJobs(await GetAsync(h.Client, $"{Jobs}/stats?search=COUNTRY:MD")));
+        Assert.Equal(["fetch-bnr", "fetch-maib"], StatJobs(await GetAsync(h.Client, $"{Jobs}/stats?search=bank&group=BANKS")));
+        Assert.Equal(["fetch-bnr"], StatJobs(await GetAsync(h.Client, $"{Jobs}/stats?tag=bank&tag=country:ro")));
+        var bad = await h.Client.GetAsync($"{Jobs}/stats?status=weird");
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, bad.StatusCode);
+        var body = await bad.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("INVALID_QUERY", body.GetProperty("code").GetString());
+        Assert.Equal("status must be one of: all, active, running, paused, stopped, failing", body.GetProperty("error").GetString());
+        // on executions `running` stays the run status (nothing runs now)
+        Assert.Empty(JobIds(await GetAsync(h.Client, $"{Jobs}/executions?status=running")));
+    }
+
+    [Fact]
     public async Task FiveHundredJobs_ASearchNeedsNoIdList()
     {
         await using var h = await StartAsync(bulk: 500);

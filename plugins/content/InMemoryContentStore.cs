@@ -60,7 +60,7 @@ public sealed class InMemoryContentStore : IContentStore
             if (!string.IsNullOrEmpty(query.Kind)) items = items.Where(a => a.Kind == query.Kind);
             if (!string.IsNullOrEmpty(query.Language)) items = items.Where(a => string.Equals(a.Language, query.Language, StringComparison.OrdinalIgnoreCase));
             if (!string.IsNullOrEmpty(query.CategoryId)) items = items.Where(a => a.Categories.Contains(query.CategoryId));
-            if (!string.IsNullOrEmpty(query.Tag)) items = items.Where(a => a.Tags.Contains(query.Tag.Trim().ToLowerInvariant()));
+            if (!string.IsNullOrEmpty(query.Tag)) items = items.Where(a => a.Tags.Contains(query.Tag.Trim(), StringComparer.OrdinalIgnoreCase));
             if (!string.IsNullOrEmpty(query.SourceId)) items = items.Where(a => a.SourceId == query.SourceId);
             foreach (var (taxonomy, value) in query.Terms)
                 items = items.Where(a => a.Terms.TryGetValue(taxonomy, out var values) && values.Contains(value, StringComparer.Ordinal));
@@ -98,10 +98,12 @@ public sealed class InMemoryContentStore : IContentStore
                 .Where(a => a.Status == ContentStatuses.Scheduled && a.PublishAt <= now).OrderBy(a => a.PublishAt).Select(a => a.Clone())]);
     }
 
-    public Task SaveArticleAsync(ContentArticle article, IReadOnlyList<string> retiredSlugs, ContentRevision? revision, int keepRevisions, CancellationToken ct = default)
+    public Task SaveArticleAsync(ContentArticle article, IReadOnlyList<string> retiredSlugs, ContentRevision? revision, int keepRevisions, int? expectedRevision = null, CancellationToken ct = default)
     {
         lock (_gate)
         {
+            if (expectedRevision != null && (!_articles.TryGetValue(article.Id, out var current) || current.Revision != expectedRevision))
+                throw ContentException.Conflict("the article was changed meanwhile: reload it", "revision");
             var copy = article.Clone();
             copy.OldSlugs = [];
             _articles[copy.Id] = copy;
@@ -251,20 +253,19 @@ public sealed class InMemoryContentStore : IContentStore
             IEnumerable<ContentComment> items = _comments.Values;
             if (!string.IsNullOrEmpty(query.Status)) items = items.Where(c => c.Status == query.Status);
             if (!string.IsNullOrEmpty(query.ArticleId)) items = items.Where(c => c.ArticleId == query.ArticleId);
-            // without a status: the queue first (pending, then reported), then the newest
-            var list = (string.IsNullOrEmpty(query.Status)
-                ? items.OrderBy(c => c.Status == ContentCommentStatuses.Pending ? 0 : 1).ThenByDescending(c => c.ReportCount).ThenByDescending(c => c.CreatedAt)
-                : items.OrderByDescending(c => c.CreatedAt)).ThenByDescending(c => c.Id, StringComparer.Ordinal).ToList();
+            var list = (query.Sort == "reported"
+                ? items.OrderByDescending(c => c.ReportCount).ThenBy(c => c.CreatedAt).ThenBy(c => c.Id, StringComparer.Ordinal)
+                : items.OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id, StringComparer.Ordinal)).ToList();
             var size = Math.Clamp(query.Size, 1, 100);
             return Task.FromResult(new ContentPage<ContentComment>([.. list.Skip((Math.Max(query.Page, 1) - 1) * size).Take(size).Select(Clone)], list.Count));
         }
     }
 
-    public Task<ContentPage<ContentComment>> QueryApprovedCommentsAsync(string articleId, int page, int size, CancellationToken ct = default)
+    public Task<ContentPage<ContentComment>> QueryApprovedCommentsAsync(string articleId, int page, int size, string? alsoPendingOfUserId = null, CancellationToken ct = default)
     {
         lock (_gate)
         {
-            var list = _comments.Values.Where(c => c.ArticleId == articleId && c.Status == ContentCommentStatuses.Approved)
+            var list = _comments.Values.Where(c => c.ArticleId == articleId && (c.Status == ContentCommentStatuses.Approved || (alsoPendingOfUserId != null && c.Status == ContentCommentStatuses.Pending && c.AuthorUserId == alsoPendingOfUserId)))
                 .OrderBy(c => c.CreatedAt).ThenBy(c => c.Id, StringComparer.Ordinal).ToList();
             size = Math.Clamp(size, 1, 100);
             return Task.FromResult(new ContentPage<ContentComment>([.. list.Skip((Math.Max(page, 1) - 1) * size).Take(size).Select(Clone)], list.Count));
@@ -286,10 +287,19 @@ public sealed class InMemoryContentStore : IContentStore
         lock (_gate) return Task.FromResult(_comments.Values.Count(c => c.Ip == ipHash && c.CreatedAt >= since));
     }
 
-    public Task AddReportAsync(ContentReport report, CancellationToken ct = default)
+    public Task<bool> AddReportAsync(ContentReport report, CancellationToken ct = default)
     {
-        lock (_gate) _reports.Add(new ContentReport { Id = report.Id, CommentId = report.CommentId, Reason = report.Reason, ReporterUserId = report.ReporterUserId, CreatedAt = report.CreatedAt });
-        return Task.CompletedTask;
+        lock (_gate)
+        {
+            if (_reports.Any(r => r.CommentId == report.CommentId && r.ReporterKey == report.ReporterKey)) return Task.FromResult(false);
+            _reports.Add(new ContentReport { Id = report.Id, CommentId = report.CommentId, Reason = report.Reason, ReporterUserId = report.ReporterUserId, ReporterKey = report.ReporterKey, CreatedAt = report.CreatedAt });
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<int> CountReportsByKeySinceAsync(string reporterKey, DateTimeOffset since, CancellationToken ct = default)
+    {
+        lock (_gate) return Task.FromResult(_reports.Count(r => r.ReporterKey == reporterKey && r.CreatedAt >= since));
     }
 
     public Task<IReadOnlyList<ContentReport>> ListReportsAsync(IReadOnlyCollection<string> commentIds, CancellationToken ct = default)
