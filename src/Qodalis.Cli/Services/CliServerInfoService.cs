@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Abstractions;
+using Qodalis.Cli.Abstractions.Jobs;
 using Qodalis.Cli.Models;
 using Qodalis.Cli.Security;
 
@@ -65,6 +66,7 @@ public class CliServerInfoService : ICliServerInfoService
             ShellAuth = enabled
                 ? CliShellAccess.ResolveMode(_options.Shell, _services?.GetService<ICliAuthBridge>() != null)
                 : null,
+            Jobs = _services?.GetService<CliJobsCapabilities>() is { } jobs ? new CliJobsCapability { Filters = [.. jobs.Filters] } : null,
         };
     }
 
@@ -145,4 +147,17 @@ public sealed class CliServerCapabilities
     [JsonPropertyName("shellAuth")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ShellAuth { get; init; }
+
+    /// <summary>What the jobs plugin offers, when it is mounted.</summary>
+    [JsonPropertyName("jobs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CliJobsCapability? Jobs { get; init; }
+}
+
+/// <summary><c>jobs</c> of <see cref="CliServerCapabilities"/>.</summary>
+public sealed class CliJobsCapability
+{
+    /// <summary>The job filters the server applies itself on <c>/jobs/stats</c> and <c>/jobs/executions</c>: <c>search</c>, <c>status</c>, <c>tag</c>, <c>group</c>.</summary>
+    [JsonPropertyName("filters")]
+    public List<string> Filters { get; init; } = [];
 }
