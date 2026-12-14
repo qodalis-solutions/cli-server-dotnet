@@ -79,6 +79,8 @@ internal sealed class FakeJobRegistry : ICliJobRegistry
         Registered.Add((job, options));
         return options.Id!;
     }
+
+    public bool Unregister(string id) => Registered.RemoveAll(r => r.Options.Id == id) > 0;
 }
 
 internal sealed class FakeJobContext : ICliJobExecutionContext
