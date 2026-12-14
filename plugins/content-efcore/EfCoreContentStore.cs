@@ -257,7 +257,7 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
 
     public async Task SaveArticleAsync(ContentArticle article, IReadOnlyList<string> retiredSlugs, ContentRevision? revision, int keepRevisions, int? expectedRevision = null, CancellationToken ct = default)
     {
-        // a deadlock with a concurrent writer rolled this write back (nothing is committed): once more, and only then a conflict
+        // a deadlock with a concurrent writer rolled this write back (nothing is committed): again, and only then a conflict
         for (var attempt = 0; ; attempt++)
         {
             try
@@ -267,7 +267,9 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
             }
             catch (DbUpdateException ex) when (IsDeadlock(ex))
             {
-                if (attempt > 0) throw Conflict();
+                // retried (with a short random pause so the writers do not collide again), and only then a conflict
+                if (attempt >= 3) throw Conflict();
+                await Task.Delay(Random.Shared.Next(5, 40) * (attempt + 1), ct);
             }
         }
         if (revision != null) await TrimRevisionsAsync(article.Id, keepRevisions, ct);
@@ -334,7 +336,11 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         }
         try
         {
+            // one explicit transaction: the article, its links and its revision commit together or not at all, whatever the provider does for SaveChanges
+            // (MySql.EntityFrameworkCore left the article updated when the revision insert then failed)
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
             await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
         }
         catch (DbUpdateConcurrencyException)
         {

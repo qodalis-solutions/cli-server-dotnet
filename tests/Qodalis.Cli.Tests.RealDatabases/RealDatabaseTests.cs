@@ -64,7 +64,7 @@ public class RealDatabaseTests
         // writers without a revision: each answer is a 200 or a 409, never a 500, and some write always commits (a deadlock is retried inside the store)
         var racers = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => h.PutAsync($"{Admin}/articles/{id}", new { body = $"racer {i}" })));
         Assert.All(racers, p => Assert.True(p.Status is HttpStatusCode.OK or HttpStatusCode.Conflict, p.Status.ToString()));
-        Assert.Contains(racers, p => p.Status == HttpStatusCode.OK);
+        Assert.True(racers.Any(p => p.Status == HttpStatusCode.OK), string.Join(" | ", racers.Select(p => $"{(int)p.Status} {p.Body.GetRawText()}")) + " FINAL " + (await h.GetAsync($"{Admin}/articles/{id}")).Body.GetProperty("body").GetString());
         var final = (await h.GetAsync($"{Admin}/articles/{id}")).Body;
         Assert.StartsWith("racer ", Qodalis.Cli.Tests.ContentTestHost.Str(final, "body"));
 
@@ -95,6 +95,17 @@ public class RealDatabaseTests
         var (second, _) = await h.SendEmailAsync(to: "b@example.com");
         var claims = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => h.Store.ClaimAsync(second, h.Time.GetUtcNow())));
         Assert.Equal(1, claims.Count(c => c));
+        // a lease: only the holder's write counts, and an expired lease is requeued
+        var (third, _) = await h.SendEmailAsync(to: "c@example.com");
+        Assert.True(await h.Store.ClaimAsync(third, h.Time.GetUtcNow(), true, "tok-a", h.Time.GetUtcNow().AddMinutes(5)));
+        var row = await h.Store.GetMessageAsync(third) ?? throw new InvalidOperationException();
+        row.Status = "sent";
+        Assert.False(await h.Store.UpdateMessageAsync(row, null, new Qodalis.Cli.Plugin.Messaging.WriteGuard("tok-other")));
+        Assert.True(await h.Store.UpdateMessageAsync(row, null, new Qodalis.Cli.Plugin.Messaging.WriteGuard("tok-a")));
+        // a concurrent send with one idempotency key is one message
+        var keyed = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => h.PostAsync($"{Qodalis.Cli.Tests.MessagingTestHost.Admin}/send", new { channel = "email", to = new[] { "k@example.com" }, subject = "s", text = "x", idempotencyKey = "Race-Key" })));
+        Assert.All(keyed, r => Assert.Equal(System.Net.HttpStatusCode.Accepted, r.Status));
+        Assert.Single(keyed.Select(r => Qodalis.Cli.Tests.MessagingTestHost.Str(r.Body, "id")).Distinct());
         await using var db = await h.Host.Services.GetRequiredService<IDbContextFactory<MessagingDbContext>>().CreateDbContextAsync();
         Assert.Empty(await QcliEfStoreSchema.EnsureIndexesAsync(db));
         // a case-sensitive address column: suppressions of Ana@x and ana@x are one (addresses are lowercased) and the list works
