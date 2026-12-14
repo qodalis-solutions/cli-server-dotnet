@@ -15,6 +15,7 @@ COPY plugins/admin/Qodalis.Cli.Plugin.Admin.csproj plugins/admin/
 COPY plugins/public-api/Qodalis.Cli.Plugin.PublicApi.csproj plugins/public-api/
 COPY plugins/docs/Qodalis.Cli.Plugin.Docs.csproj plugins/docs/
 COPY plugins/portal/Qodalis.Cli.Plugin.Portal.csproj plugins/portal/
+COPY plugins/content/Qodalis.Cli.Plugin.Content.csproj plugins/content/
 COPY plugins/data-explorer-sql/Qodalis.Cli.Plugin.DataExplorer.Sql.csproj plugins/data-explorer-sql/
 COPY plugins/data-explorer-mongo/Qodalis.Cli.Plugin.DataExplorer.Mongo.csproj plugins/data-explorer-mongo/
 COPY plugins/data-explorer-postgres/Qodalis.Cli.Plugin.DataExplorer.Postgres.csproj plugins/data-explorer-postgres/

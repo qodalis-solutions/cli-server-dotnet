@@ -175,17 +175,26 @@ public sealed partial class ContentImporter : IDisposable
 
     private static readonly Dictionary<string, string> Zones = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["UT"] = "+0000", ["UTC"] = "+0000", ["GMT"] = "+0000", ["Z"] = "+0000", ["EST"] = "-0500", ["EDT"] = "-0400", ["CST"] = "-0600", ["CDT"] = "-0500",
-        ["MST"] = "-0700", ["MDT"] = "-0600", ["PST"] = "-0800", ["PDT"] = "-0700",
+        ["UT"] = "+00:00", ["UTC"] = "+00:00", ["GMT"] = "+00:00", ["Z"] = "+00:00", ["EST"] = "-05:00", ["EDT"] = "-04:00", ["CST"] = "-06:00", ["CDT"] = "-05:00",
+        ["MST"] = "-07:00", ["MDT"] = "-06:00", ["PST"] = "-08:00", ["PDT"] = "-07:00",
     };
+
+    [GeneratedRegex(@"^[A-Za-z]{3,9},\s*", RegexOptions.CultureInvariant)]
+    private static partial Regex Weekday();
+
+    [GeneratedRegex(@"(?<=\d\s)([+-]\d{2})(\d{2})$", RegexOptions.CultureInvariant)]
+    private static partial Regex NumericOffset();
 
     /// <summary>An RFC 822 (RSS) or ISO 8601 (Atom) date; null when it is neither.</summary>
     internal static DateTimeOffset? ParseDate(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        var value = text.Trim();
+        // the weekday is dropped: feeds often get it wrong, and .NET refuses a date whose weekday does not match
+        var value = Weekday().Replace(text.Trim(), "");
         var space = value.LastIndexOf(' ');
         if (space > 0 && Zones.TryGetValue(value[(space + 1)..], out var offset)) value = value[..space] + " " + offset;
+        // RFC 822 writes the offset without a colon (+0200), which .NET does not read
+        value = NumericOffset().Replace(value, "$1:$2");
         return DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date) ? date.ToUniversalTime() : null;
     }
 

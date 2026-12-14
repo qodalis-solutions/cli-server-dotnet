@@ -40,7 +40,8 @@ public sealed class ContentMcpToolProvider(ContentService content) : IMcpToolPro
 
     public Task<IReadOnlyList<McpToolDefinition>> GetToolsAsync(McpToolContext context, CancellationToken cancellationToken)
     {
-        var idsProperty = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Ids" };
+        // a JSON node has one parent: each tool gets its own
+        static JsonObject IdsProperty() => new() { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Ids" };
         IReadOnlyList<McpToolDefinition> tools =
         [
             new()
@@ -86,7 +87,7 @@ public sealed class ContentMcpToolProvider(ContentService content) : IMcpToolPro
                 Description = "Changes the status of articles: publish, hide, archive or draft (publishing needs content:publish)",
                 InputSchema = McpSchema.Object(new JsonObject
                 {
-                    ["ids"] = idsProperty, ["action"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("publish", "hide", "archive", "draft"), ["description"] = "The new status" },
+                    ["ids"] = IdsProperty(), ["action"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("publish", "hide", "archive", "draft"), ["description"] = "The new status" },
                 }, "ids", "action"),
                 RequiredPermissions = [ContentPermissions.Write],
                 CallAsync = Guarded(async (args, actor, ct) =>
@@ -114,7 +115,7 @@ public sealed class ContentMcpToolProvider(ContentService content) : IMcpToolPro
                 Description = "Approves, marks as spam, deletes or returns to pending the comments with these ids",
                 InputSchema = McpSchema.Object(new JsonObject
                 {
-                    ["ids"] = idsProperty, ["action"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("approve", "spam", "delete", "pending"), ["description"] = "What to do" },
+                    ["ids"] = IdsProperty(), ["action"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("approve", "spam", "delete", "pending"), ["description"] = "What to do" },
                 }, "ids", "action"),
                 RequiredPermissions = [ContentPermissions.ModerateComments],
                 CallAsync = Guarded(async (args, actor, ct) =>

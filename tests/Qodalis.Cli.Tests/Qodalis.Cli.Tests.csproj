@@ -33,6 +33,8 @@
     <None Include="fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- The Docker plugin's fixtures (a copy of cli-server-node/plugins/docker/fixtures) for the fake Engine API, in docker-fixtures/ -->
     <None Include="..\..\plugins\docker\fixtures\**\*" Link="docker-fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The content plugin's recorded RSS and Atom feeds (never the network), in content-fixtures/ -->
+    <None Include="content-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- The weather plugin's fixtures (shared with cli-server-node: Open-Meteo answers and the expected answers), in weather-fixtures/ -->
     <None Include="..\..\plugins\weather\fixtures\**\*" Link="weather-fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
@@ -64,6 +66,8 @@
     <ProjectReference Include="..\..\plugins\databases-efcore\Qodalis.Cli.Plugin.Databases.EfCore.csproj" />
     <ProjectReference Include="..\..\plugins\docs\Qodalis.Cli.Plugin.Docs.csproj" />
     <ProjectReference Include="..\..\plugins\portal\Qodalis.Cli.Plugin.Portal.csproj" />
+    <ProjectReference Include="..\..\plugins\content\Qodalis.Cli.Plugin.Content.csproj" />
+    <ProjectReference Include="..\..\plugins\content-efcore\Qodalis.Cli.Plugin.Content.EfCore.csproj" />
     <!-- The demo server, for its smoke test (an alias: Qodalis.Cli.Server has a Program too) -->
     <ProjectReference Include="..\..\demo\Demo.csproj" Aliases="demo" />
     <ProjectReference Include="..\..\plugins\data-explorer-sql\Qodalis.Cli.Plugin.DataExplorer.Sql.csproj" />

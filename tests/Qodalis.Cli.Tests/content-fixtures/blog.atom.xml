@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+  <title>Example blog</title>
+  <link href="https://blog.example.org/"/>
+  <link rel="self" href="https://blog.example.org/atom.xml"/>
+  <updated>2026-12-12T10:00:00Z</updated>
+  <id>https://blog.example.org/</id>
+  <entry>
+    <title>Hello Atom</title>
+    <link rel="alternate" type="text/html" href="https://blog.example.org/hello-atom"/>
+    <link rel="enclosure" type="image/png" href="https://blog.example.org/img/hello.png"/>
+    <id>https://blog.example.org/hello-atom</id>
+    <published>2026-12-12T08:00:00+02:00</published>
+    <updated>2026-12-12T09:00:00Z</updated>
+    <summary type="html">&lt;p&gt;A first entry with &lt;em&gt;markup&lt;/em&gt; and an entity: caf&amp;eacute;.&lt;/p&gt;</summary>
+  </entry>
+  <entry>
+    <title>Only content</title>
+    <link href="https://blog.example.org/only-content"/>
+    <id>https://blog.example.org/only-content</id>
+    <updated>2026-12-11T09:00:00Z</updated>
+    <content type="html">&lt;div&gt;The body has no summary.&lt;/div&gt;</content>
+    <media:thumbnail url="https://blog.example.org/img/thumb.jpg"/>
+  </entry>
+</feed>
