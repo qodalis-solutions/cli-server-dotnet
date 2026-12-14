@@ -81,6 +81,14 @@ public class UsersAuthMiddleware
             return;
         }
 
+        // A plugin's public route (AddPublicRoute): anonymous, but a user's bearer token still tells who calls
+        if (rule.OptionalIdentity)
+        {
+            await TryAttachIdentityAsync(context, options);
+            await _next(context);
+            return;
+        }
+
         if (!authenticates)
         {
             await _next(context);
@@ -198,6 +206,31 @@ public class UsersAuthMiddleware
         if (options.SetHostUser && context.User.Identity?.IsAuthenticated != true)
             context.User = CliHostUser.Create(principal, auth.User.Email, auth.ApiToken);
         await _next(context);
+    }
+
+    /// <summary>
+    /// The caller's identity on a public route: a user's bearer token (session or CLI token) is read and the principal
+    /// set; anything else (no token, an invalid or expired one, a host token, a password change pending) leaves the
+    /// request anonymous.
+    /// </summary>
+    private async Task TryAttachIdentityAsync(HttpContext context, UsersModuleOptions options)
+    {
+        if (AuthService.BearerToken(context) == null) return;
+        try
+        {
+            var authService = context.RequestServices.GetRequiredService<AuthService>();
+            var auth = await authService.AuthenticateRequestAsync(context, context.RequestServices.GetService<IExternalAuthAdapter>());
+            if (auth == null || auth.IsHostToken || auth.User.MustChangePassword) return;
+            context.SetUsersAuth(auth);
+            var principal = auth.ToCliPrincipal();
+            context.SetCliPrincipal(principal);
+            if (options.SetHostUser && context.User.Identity?.IsAuthenticated != true)
+                context.User = CliHostUser.Create(principal, auth.User.Email, auth.ApiToken);
+        }
+        catch (Exception ex) when (ex is UsersApiException)
+        {
+            _logger.LogDebug("Optional identity ignored: {Reason}", ex.Message);
+        }
     }
 
     /// <summary>

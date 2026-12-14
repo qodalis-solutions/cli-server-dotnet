@@ -5,7 +5,8 @@ namespace Qodalis.Cli.Security;
 /// <param name="IsPublic">Reachable without authentication.</param>
 /// <param name="Permission">Required permission, or null for "authenticated".</param>
 /// <param name="IsWebSocket">A WebSocket endpoint.</param>
-public sealed record CliRouteRule(bool IsCliRoute, bool IsPublic, string? Permission, bool IsWebSocket)
+/// <param name="OptionalIdentity">A public route of a plugin (<c>CliBuilder.AddPublicRoute</c>) that still reads the caller's identity when the request carries a user's bearer token.</param>
+public sealed record CliRouteRule(bool IsCliRoute, bool IsPublic, string? Permission, bool IsWebSocket, bool OptionalIdentity = false)
 {
     public static readonly CliRouteRule NotCli = new(false, true, null, false);
 }
@@ -18,7 +19,8 @@ public sealed record CliRouteRule(bool IsCliRoute, bool IsPublic, string? Permis
 /// <param name="Path">A path under a CLI prefix, e.g. <c>/api/v1/qcli/databases</c>, covering everything below it.</param>
 /// <param name="Read">Permission for GET and HEAD.</param>
 /// <param name="Write">Permission for the other methods; null = <paramref name="Read"/>.</param>
-public sealed record CliRoutePermission(string Path, string Read, string? Write = null);
+/// <param name="Public">The routes are anonymous (<c>CliBuilder.AddPublicRoute</c>): no sign-in, no permission; a user's bearer token is still read for the routes that want to know who calls.</param>
+public sealed record CliRoutePermission(string Path, string Read, string? Write = null, bool Public = false);
 
 /// <summary>
 /// Permission table for CLI server routes when the server is protected
@@ -103,6 +105,7 @@ public static class CliRoutePolicy
                 if (IsUnder(path, route.Path.TrimEnd('/')) && (match == null || route.Path.Length > match.Path.Length))
                     match = route;
             }
+            if (match is { Public: true }) return new(true, true, null, false, OptionalIdentity: true);
             if (match != null) return new(true, false, isGet ? match.Read : match.Write ?? match.Read, false);
         }
 
