@@ -64,7 +64,7 @@ internal sealed class WebhookProvider(string id, string url, string secret, Prov
             throw new ProviderException("the webhook host could not be resolved", false, "network");
         }
         if (addresses.Length == 0 || addresses.Any(a => !Qodalis.Cli.Security.CliAddressGuard.IsPublicAddress(a)))
-            throw new ProviderException(Refused, true, "host_not_allowed");
+            throw new ProviderException(Refused, false, "host_not_allowed");
     }
 
     public async Task<ProviderSendResult> SendAsync(OutboundMessage m, CancellationToken ct = default)

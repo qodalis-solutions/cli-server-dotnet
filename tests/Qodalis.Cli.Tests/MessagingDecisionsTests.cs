@@ -162,7 +162,8 @@ public abstract class MessagingDecisionsTests(bool sqlite)
             Assert.Equal("sent", Str(message, "status"));
             return;
         }
-        Assert.Equal("failed", Str(message, "status"));
+        // temporary, like an authentication error: the message waits for a retry (the host may be fixed or the setting changed)
+        Assert.Equal("queued", Str(message, "status"));
         Assert.Contains("not allowed", Str(message, "error"));
         Assert.Empty(handler.Calls);
     }
@@ -174,7 +175,7 @@ public abstract class MessagingDecisionsTests(bool sqlite)
         await h.PostAsync($"{Admin}/providers", new { id = "hook", type = "webhook", channels = new[] { "chat" }, priority = 1, enabled = true, settings = new { url = "http://127.0.0.1:9/x" } }, $"a;{All}");
         var (_, sent) = await h.PostAsync($"{Admin}/send", new { channel = "chat", to = new[] { "room" }, text = "x" });
         await h.Tick();
-        Assert.Equal("failed", Str(await h.MessageAsync(Str(sent, "id"), $"a;{All}"), "status"));
+        Assert.Equal("queued", Str(await h.MessageAsync(Str(sent, "id"), $"a;{All}"), "status")); // temporary: waits for a retry
     }
 
     [Fact]
