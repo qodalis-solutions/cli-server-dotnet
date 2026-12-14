@@ -161,7 +161,7 @@ public abstract class MessagingTemplatesApiTests(bool sqlite)
     public async Task TheWebhookProvider_PostsASignedJson_AndMapsErrors()
     {
         var handler = new RecordingHandler((r, _) => RecordingHandler.Json(HttpStatusCode.OK, "{}"));
-        await using var h = await MessagingTestHost.StartAsync(sqlite, o => o.HttpHandler = () => handler);
+        await using var h = await MessagingTestHost.StartAsync(sqlite, o => { o.HttpHandler = () => handler; o.HostResolver = (_, _) => Task.FromResult(new[] { System.Net.IPAddress.Parse("93.184.216.34") }); });
         await h.PostAsync($"{Admin}/providers", new { id = "hook", type = "webhook", channels = new[] { "chat" }, priority = 1, enabled = true, settings = new { url = "https://hooks.example.com/x", secret = "s3cret" } }, "adm;messaging:admin");
         var (_, sent) = await h.PostAsync($"{Admin}/send", new { channel = "chat", to = new[] { "room-1" }, text = "deployed" });
         await h.Tick();

@@ -61,6 +61,12 @@ public sealed class MessagingOptions
     /// <summary>Seconds a provider's HTTP call may take before it counts as a temporary failure.</summary>
     public int ProviderTimeoutSeconds { get; set; } = 30;
 
+    /// <summary>Lets the webhook provider call private, loopback and link-local addresses (off: such targets are refused).</summary>
+    public bool AllowPrivateWebhookHosts { get; set; }
+
+    /// <summary>Resolves a host name for the webhook guard (tests replace it; default: DNS).</summary>
+    public Func<string, CancellationToken, Task<System.Net.IPAddress[]>>? HostResolver { get; set; }
+
     /// <summary>Encrypts the secrets of stored providers and signs the unsubscribe links (a random one per process when empty).</summary>
     public string? Secret { get; set; }
 

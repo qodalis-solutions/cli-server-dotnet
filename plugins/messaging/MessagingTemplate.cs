@@ -113,6 +113,7 @@ public sealed partial class MessagingTemplate
                 Node node = kind == "if" ? new IfNode(path, [], []) : new EachNode(path, []);
                 current.Add(node);
                 var list = node is IfNode f ? f.Yes : ((EachNode)node).Body;
+                if (stack.Count >= MaxDepth) throw new TemplateSyntaxException($"blocks are nested deeper than {MaxDepth}", open);
                 stack.Push(new Frame { Kind = kind!, Pos = open, Node = node, Parent = current });
                 current = list;
             }
@@ -160,10 +161,18 @@ public sealed partial class MessagingTemplate
     /// <summary>Renders <paramref name="template"/> with <paramref name="data"/>; <paramref name="html"/> escapes <c>{{ }}</c> output.</summary>
     public static string Render(string template, JsonNode? data, bool html = false) => Compile(template).Render(data, html);
 
+    /// <summary>Limits of one template: nesting depth, loop iterations per render, output size.</summary>
+    public const int MaxDepth = 20, MaxIterations = 10_000, MaxOutput = 1_048_576;
+
+    private sealed class Budget
+    {
+        public int Iterations;
+    }
+
     public string Render(JsonNode? data, bool html = false)
     {
         var output = new StringBuilder();
-        Run(_nodes, data as JsonObject ?? [], [], html, output);
+        Run(_nodes, data as JsonObject ?? [], [], html, output, new Budget());
         return output.ToString();
     }
 
@@ -221,8 +230,8 @@ public sealed partial class MessagingTemplate
         if (value.TryGetValue<decimal>(out number)) return true;
         if (value.TryGetValue<double>(out var d) && double.IsFinite(d) && Math.Abs(d) < 7.9e27)
         {
-            number = (decimal)d;
-            return true;
+            // decimal semantics: the shortest text that round-trips the double, read as a decimal
+            return decimal.TryParse(d.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out number);
         }
         return value.TryGetValue<string>(out var s) && s.Trim().Length > 0 && decimal.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out number);
     }
@@ -260,10 +269,11 @@ public sealed partial class MessagingTemplate
         return sb.ToString();
     }
 
-    private static void Run(List<Node> nodes, JsonObject root, List<Scope> scopes, bool html, StringBuilder output)
+    private static void Run(List<Node> nodes, JsonObject root, List<Scope> scopes, bool html, StringBuilder output, Budget budget)
     {
         foreach (var node in nodes)
         {
+            if (output.Length > MaxOutput) throw new TemplateSyntaxException("the output is larger than 1 MB", 0);
             switch (node)
             {
                 case TextNode t:
@@ -285,12 +295,15 @@ public sealed partial class MessagingTemplate
                     break;
                 }
                 case IfNode i:
-                    Run(Truthy(Resolve(i.Path, root, scopes)) ? i.Yes : i.No, root, scopes, html, output);
+                    Run(Truthy(Resolve(i.Path, root, scopes)) ? i.Yes : i.No, root, scopes, html, output, budget);
                     break;
                 case EachNode e:
                     if (Resolve(e.Path, root, scopes) is JsonArray list)
                         foreach (var item in list)
-                            Run(e.Body, root, [.. scopes, new Scope(item)], html, output);
+                        {
+                            if (++budget.Iterations > MaxIterations) throw new TemplateSyntaxException($"more than {MaxIterations} loop iterations", 0);
+                            Run(e.Body, root, [.. scopes, new Scope(item)], html, output, budget);
+                        }
                     break;
             }
         }

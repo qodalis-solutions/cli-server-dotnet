@@ -62,6 +62,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         _http = new Lazy<HttpClient>(() => new HttpClient(options.HttpHandler?.Invoke() ?? new SocketsHttpHandler(), disposeHandler: true) { Timeout = TimeSpan.FromSeconds(Math.Max(1, options.ProviderTimeoutSeconds)) });
         _deps = new ProviderDeps { Http = HttpProxyClient(), Time = time, Logger = logger, Capture = CaptureAsync };
         foreach (var type in MessagingBuiltinProviders.Types) _providerTypes[type.Type] = type;
+        _providerTypes["webhook"] = new WebhookProviderType(options);
         foreach (var type in providerTypes) _providerTypes[type.Type] = type;
         foreach (var template in options.Templates) RegisterTemplate(template);
         foreach (var (provider, priority) in options.CodeProviders) AddProvider(provider, priority);
