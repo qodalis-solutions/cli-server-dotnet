@@ -23,7 +23,6 @@ public class MessageEntity
     public string? ProviderMessageId { get; set; }
     public string Status { get; set; } = "";
     public int Attempts { get; set; }
-    public int ProviderIndex { get; set; }
     public int ProviderAttempts { get; set; }
     public DateTime? NextAttemptAt { get; set; }
     public string? Error { get; set; }

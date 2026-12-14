@@ -58,6 +58,9 @@ public sealed class MessagingOptions
     /// <summary>Days to keep delivered, sent and failed messages (default 90).</summary>
     public int RetentionDays { get; set; } = 90;
 
+    /// <summary>Seconds a provider's HTTP call may take before it counts as a temporary failure.</summary>
+    public int ProviderTimeoutSeconds { get; set; } = 30;
+
     /// <summary>Encrypts the secrets of stored providers and signs the unsubscribe links (a random one per process when empty).</summary>
     public string? Secret { get; set; }
 

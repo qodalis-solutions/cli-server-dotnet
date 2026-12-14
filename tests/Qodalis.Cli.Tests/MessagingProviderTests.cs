@@ -369,6 +369,18 @@ public class MessagingProviderTests
     }
 
     [Fact]
+    public async Task Smtp_Only550_551_553_NameAnInvalidAddress_OtherRejectsAreNotSuppressed()
+    {
+        await using var server = new FakeSmtp { Reject = a => a.StartsWith("policy") ? "554 5.7.1 refused by policy" : a.StartsWith("gone") ? "550 5.1.1 no such user" : null };
+        var gone = await Assert.ThrowsAsync<ProviderException>(() => Smtp(server).SendAsync(Email("gone@example.com")));
+        Assert.True(gone.Permanent);
+        Assert.Equal(["gone@example.com"], gone.InvalidAddresses);
+        var policy = await Assert.ThrowsAsync<ProviderException>(() => Smtp(server).SendAsync(Email("policy@example.com")));
+        Assert.True(policy.Permanent);
+        Assert.Null(policy.InvalidAddresses);
+    }
+
+    [Fact]
     public async Task Smtp_A4xxReject_IsTemporaryForThatAddress_NeverSuppressed()
     {
         await using var server = new FakeSmtp { Reject = a => a.StartsWith("busy") ? "450 4.2.1 mailbox busy" : null };

@@ -111,8 +111,7 @@ public abstract class MessagingTemplatesApiTests(bool sqlite)
         var (list, providers) = await h.GetAsync($"{Admin}/providers", "adm;messaging:admin");
         Assert.Equal(HttpStatusCode.OK, list);
         Assert.Contains(providers.GetProperty("items").EnumerateArray(), p => Str(p, "id") == "primary" && p.GetProperty("readOnly").GetBoolean());
-        Assert.Contains(providers.GetProperty("types").EnumerateArray(), t => Str(t, "type") == "capture");
-        Assert.Contains(providers.GetProperty("types").EnumerateArray(), t => Str(t, "type") == "webhook");
+        Assert.False(providers.TryGetProperty("types", out _));
 
         var (created, hook) = await h.PostAsync($"{Admin}/providers", new { id = "hook", type = "webhook", channels = new[] { "chat" }, priority = 5, enabled = true, settings = new { url = "https://hooks.example.com/x", secret = "s3cret" } }, "adm;messaging:admin");
         Assert.Equal(HttpStatusCode.Created, created);

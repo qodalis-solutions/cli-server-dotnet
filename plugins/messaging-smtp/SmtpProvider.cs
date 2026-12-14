@@ -43,8 +43,8 @@ internal sealed class RecordingSmtpClient : SmtpClient
 
     protected override void OnRecipientNotAccepted(MimeMessage message, MailboxAddress mailbox, SmtpResponse response)
     {
-        if ((int)response.StatusCode >= 500) Rejected.Add(mailbox.Address);
-        else TemporaryRejected.Add(mailbox.Address);
+        if ((int)response.StatusCode is 550 or 551 or 553) Rejected.Add(mailbox.Address);
+        else if ((int)response.StatusCode < 500) TemporaryRejected.Add(mailbox.Address); // any other 5xx is permanent and names no address
     }
 }
 

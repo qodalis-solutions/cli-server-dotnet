@@ -59,7 +59,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         Time = time;
         _signSecret = string.IsNullOrEmpty(options.Secret) ? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)) : options.Secret;
         _key = HKDF.DeriveKey(HashAlgorithmName.SHA256, Encoding.UTF8.GetBytes(_signSecret), 32, info: "qcli-messaging"u8.ToArray());
-        _http = new Lazy<HttpClient>(() => new HttpClient(options.HttpHandler?.Invoke() ?? new SocketsHttpHandler(), disposeHandler: true) { Timeout = TimeSpan.FromSeconds(30) });
+        _http = new Lazy<HttpClient>(() => new HttpClient(options.HttpHandler?.Invoke() ?? new SocketsHttpHandler(), disposeHandler: true) { Timeout = TimeSpan.FromSeconds(Math.Max(1, options.ProviderTimeoutSeconds)) });
         _deps = new ProviderDeps { Http = HttpProxyClient(), Time = time, Logger = logger, Capture = CaptureAsync };
         foreach (var type in MessagingBuiltinProviders.Types) _providerTypes[type.Type] = type;
         foreach (var type in providerTypes) _providerTypes[type.Type] = type;
@@ -219,10 +219,18 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         }
     }
 
+    private void WarnIfUnverified(string id, JsonObject settings)
+    {
+        if (settings["rejectUnauthorized"] is JsonValue v && ((v.TryGetValue<bool>(out var b) && !b) || (v.TryGetValue<string>(out var s) && s == "false")))
+            _logger?.LogWarning("messaging: provider {Id} does not verify the server certificate (rejectUnauthorized is false)", id);
+    }
+
     private void Instantiate(ProviderRecord record)
     {
         if (!_providerTypes.TryGetValue(record.Type, out var type)) throw new InvalidOperationException($"unknown provider type: {record.Type} (is its package installed?)");
-        var provider = type.Create(record.Id, OpenSettings(record.Type, record.Settings), _deps);
+        var opened = OpenSettings(record.Type, record.Settings);
+        var provider = type.Create(record.Id, opened, _deps);
+        WarnIfUnverified(record.Id, opened);
         _providers[record.Id] = new ProviderEntry { Provider = provider, Priority = record.Priority, ReadOnly = false, Channels = record.Channels, Record = record };
     }
 
@@ -299,13 +307,19 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         var tagsIn = input.Tags ?? [];
         if (tagsIn.Count > 20 || tagsIn.Any(t => string.IsNullOrEmpty(t) || t.Length > 64)) throw new MessagingException("tags: up to 20 texts of up to 64 characters", 400, "tags");
         var tags = tagsIn.Distinct().ToList();
-        if (input.IdempotencyKey != null && (input.IdempotencyKey.Length is 0 or > 200)) throw new MessagingException("idempotencyKey: a text of up to 200 characters", 400, "idempotencyKey");
+        if (input.IdempotencyKey != null && (input.IdempotencyKey.Length is 0 or > 190)) throw new MessagingException("idempotencyKey: a text of up to 190 characters", 400, "idempotencyKey");
         if (input.Provider != null && input.Provider.Length > 64) throw new MessagingException("provider: a provider id", 400, "provider");
         var language = CheckLanguage(input.Language);
         var now = Now;
 
         // The same idempotency key within 24 hours: the first message
-        if (input.IdempotencyKey != null && await Store.FindByIdempotencyKeyAsync(input.IdempotencyKey, now - Day, ct) is { } first) return new SendResult(first.Id, first.Status);
+        if (input.IdempotencyKey != null && await Store.FindByIdempotencyKeyAsync(input.IdempotencyKey, now - Day, ct) is { } first)
+        {
+            // a repeat returns every message the first call made (a split push or chat: <key>, <key>#2, ...)
+            var repeated = new List<string> { first.Id };
+            for (var n = 2; await Store.FindByIdempotencyKeyAsync($"{input.IdempotencyKey}#{n}", now - Day, ct) is { } more; n++) repeated.Add(more.Id);
+            return new SendResult(first.Id, first.Status, repeated);
+        }
 
         // Recipients: the given ones, else what the host resolves for the user
         IReadOnlyList<string> recipients = input.To ?? [];
@@ -379,7 +393,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             if (index > 0)
             {
                 part.Id = MessagingIds.NewUlid(now);
-                part.IdempotencyKey = null; // the key names the first one
+                part.IdempotencyKey = input.IdempotencyKey == null ? null : $"{input.IdempotencyKey}#{index + 1}";
             }
             part.To = [.. recipients1];
             var note = index == 0 && dropped.Count > 0 ? $"dropped: {string.Join("; ", dropped)}" : null;
@@ -486,10 +500,14 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
     {
         var chain = ChainFor(message);
         // the message names its current provider by id, so reordering the providers does not move what is in flight
-        var position = message.Provider == null ? message.ProviderIndex : chain.FindIndex(p => p.Provider.Id == message.Provider);
-        if (position < 0) position = Math.Min(message.ProviderIndex, chain.Count);
-        message.ProviderIndex = position;
-        if (message.ProviderIndex >= chain.Count)
+        // (a provider that is gone restarts the chain from its start)
+        var position = message.Provider == null ? 0 : chain.FindIndex(p => p.Provider.Id == message.Provider);
+        if (position < 0)
+        {
+            position = 0;
+            message.ProviderAttempts = 0;
+        }
+        if (position >= chain.Count)
         {
             message.Error = chain.Count == 0
                 ? $"no provider for the {message.Channel} channel{(message.ProviderForced != null ? $" named {message.ProviderForced}" : "")}"
@@ -497,7 +515,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             await MoveAsync(message, MessageStatuses.Failed, message.Error);
             return;
         }
-        var provider = chain[message.ProviderIndex].Provider;
+        var provider = chain[position].Provider;
         message.Provider = provider.Id;
         message.Attempts++;
         message.ProviderAttempts++;
@@ -540,10 +558,11 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             return;
         }
         // This provider is out of attempts: the next one, from the start
-        if (message.ProviderIndex + 1 < providers)
+        var chain = ChainFor(message);
+        var at = chain.FindIndex(p => p.Provider.Id == providerId);
+        if (at >= 0 && at + 1 < chain.Count)
         {
-            message.ProviderIndex++;
-            message.Provider = ChainFor(message)[message.ProviderIndex].Provider.Id;
+            message.Provider = chain[at + 1].Provider.Id;
             message.ProviderAttempts = 0;
             message.NextAttemptAt = now;
             await MoveAsync(message, MessageStatuses.Queued, $"{providerId}: {pe.Message}; failing over to the next provider");
