@@ -110,6 +110,49 @@ public abstract class MessagingReviewTests(bool sqlite)
     }
 
     [Fact]
+    public async Task AFastMessage_IsDeliveredWhileASlowOneIsInFlight()
+    {
+        await using var h = await StartAsync(o => o.Concurrency = 2);
+        var slow = new SlowProvider("slow");
+        h.Messaging.AddProvider(slow, 1);
+        var (slowId, _) = await h.SendEmailAsync(new { provider = "slow" });
+        var tick = h.Tick();
+        for (var i = 0; i < 100 && Volatile.Read(ref slow.Calls) == 0; i++) await Task.Delay(20);
+        Assert.Equal(1, Volatile.Read(ref slow.Calls));
+        // arrives now, with the slow send still running
+        var (fastId, _) = await h.SendEmailAsync(new { provider = h.Primary.Id }, to: "fast@example.com");
+        var sent = false;
+        for (var i = 0; i < 100 && !sent; i++)
+        {
+            await Task.Delay(50);
+            sent = Str(await h.MessageAsync(fastId), "status") == "sent";
+        }
+        Assert.True(sent, "the fast message waited for the slow send");
+        Assert.False(tick.IsCompleted);
+        slow.Gate.SetResult();
+        await tick;
+        Assert.Equal("sent", Str(await h.MessageAsync(slowId), "status"));
+    }
+
+    [Fact]
+    public async Task CancelAndRetry_ReturnTheDetailShape_WithEventsAndRendered()
+    {
+        await using var h = await StartAsync();
+        var (id, _) = await h.SendEmailAsync(new { sendAt = h.Time.GetUtcNow().AddHours(1) });
+        var (_, cancelled) = await h.PostAsync($"{Admin}/messages/{id}/cancel", null, $"a;{All}");
+        Assert.Equal("cancelled", Str(cancelled, "status"));
+        Assert.Contains(cancelled.GetProperty("events").EnumerateArray(), e => Str(e, "status") == "cancelled");
+        Assert.True(cancelled.TryGetProperty("rendered", out _));
+        h.Primary.Outcomes.Enqueue(new ProviderException("x", true, "x"));
+        var (id2, _) = await h.SendEmailAsync(to: "r@example.com");
+        await h.Tick();
+        var (_, retried) = await h.PostAsync($"{Admin}/messages/{id2}/retry", null, $"a;{All}");
+        Assert.Equal("queued", Str(retried, "status"));
+        Assert.True(retried.GetProperty("events").GetArrayLength() >= 3);
+        Assert.True(retried.TryGetProperty("rendered", out _));
+    }
+
+    [Fact]
     public async Task AnUnreadableSecret_ListsWithAnError_NeverFails_AndAnEncryptedValueIsRefused()
     {
         await using var h = await StartAsync();

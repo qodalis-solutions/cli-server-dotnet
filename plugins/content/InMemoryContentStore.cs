@@ -106,6 +106,7 @@ public sealed class InMemoryContentStore : IContentStore
                 throw ContentException.Conflict("the article was changed meanwhile: reload it", "revision");
             var copy = article.Clone();
             copy.OldSlugs = [];
+            copy.Tags = [.. copy.Tags.Order(StringComparer.Ordinal)]; // as a database returns them
             _articles[copy.Id] = copy;
             foreach (var slug in retiredSlugs) _oldSlugs[slug] = copy.Id;
             if (_oldSlugs.TryGetValue(copy.Slug, out var owner) && owner == copy.Id) _oldSlugs.Remove(copy.Slug);

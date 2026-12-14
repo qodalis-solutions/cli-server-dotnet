@@ -504,37 +504,56 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             return 0;
         }
         var handled = 0;
+        var running = new List<Task>();
+        var attempted = new HashSet<string>(StringComparer.Ordinal); // one attempt per message in a pass: its retry waits for the next pass
         try
         {
-            do
+            // up to Concurrency sends at a time; a slot that frees is filled at once (the list is read again), so a message that arrives while a slow send
+            // is in flight does not wait for it. A shutdown only stops the claiming: the sends in flight are waited for, not cancelled.
+            while (true)
             {
-                _again = false;
-                var due = await Store.ListDueAsync(Now, 50, ct);
-                // the loop itself is not cancelled by a shutdown (that would not wait for the sends in flight): a stop only keeps it from claiming more
-                await Parallel.ForEachAsync(due, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Options.Concurrency) }, async (listed, token) =>
+                running.RemoveAll(t => t.IsCompleted);
+                var started = 0;
+                if (!ct.IsCancellationRequested && running.Count < Math.Max(1, Options.Concurrency))
                 {
-                    if (ct.IsCancellationRequested) return;
-                    // claimed only while it is still queued and due, with a lease; the row delivered is the one read after the claim, never the list's snapshot
-                    var claim = MessagingIds.NewUlid(Now);
-                    if (!await Store.ClaimAsync(listed.Id, Now, onlyDue: true, claim, Now.AddSeconds(Options.LeaseSeconds))) return;
-                    var row = await Store.GetMessageAsync(listed.Id);
-                    if (row is not { Status: MessageStatuses.Sending } || row.ClaimToken != claim) return;
-                    Interlocked.Increment(ref handled);
-                    try
+                    _again = false;
+                    foreach (var listed in await Store.ListDueAsync(Now, Math.Max(10, Options.Concurrency * 2), ct))
                     {
-                        // the send is not cancelled by a shutdown (it is let finish); the deadline bounds it
-                        await DeliverAsync(row, new WriteGuard(claim));
+                        if (running.Count >= Math.Max(1, Options.Concurrency) || ct.IsCancellationRequested) break;
+                        if (attempted.Contains(listed.Id)) continue;
+                        // claimed only while it is still queued and due, with a lease; the row delivered is the one read after the claim, never the list's snapshot
+                        var claim = MessagingIds.NewUlid(Now);
+                        if (!await Store.ClaimAsync(listed.Id, Now, onlyDue: true, claim, Now.AddSeconds(Options.LeaseSeconds))) continue;
+                        var row = await Store.GetMessageAsync(listed.Id);
+                        if (row is not { Status: MessageStatuses.Sending } || row.ClaimToken != claim) continue;
+                        handled++;
+                        started++;
+                        attempted.Add(row.Id);
+                        running.Add(Task.Run(async () =>
+                        {
+                            try
+                            {
+                                await DeliverAsync(row, new WriteGuard(claim));
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger?.LogWarning("messaging: delivering {Id} failed: {Message}", row.Id, ex.Message);
+                            }
+                        }, CancellationToken.None));
                     }
-                    catch (Exception ex)
-                    {
-                        _logger?.LogWarning("messaging: delivering {Id} failed: {Message}", row.Id, ex.Message);
-                    }
-                });
+                }
+                if (running.Count == 0)
+                {
+                    if (started == 0 && !_again) break;
+                    continue;
+                }
+                // wait for a send to finish, or look again soon for what came meanwhile
+                await Task.WhenAny(Task.WhenAny(running), Task.Delay(150, CancellationToken.None));
             }
-            while (_again && !ct.IsCancellationRequested);
         }
         finally
         {
+            await Task.WhenAll(running);
             _tickGate.Release();
         }
         return handled;
