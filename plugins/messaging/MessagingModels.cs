@@ -249,6 +249,9 @@ public sealed class ProviderSettingDefinition
     public string Type { get; set; } = "string";
     public bool Required { get; set; }
     public bool Secret { get; set; }
+
+    /// <summary>Where the provider connects (host, port, url): changing it needs the secrets sent again, so a stored secret is never sent to a new address.</summary>
+    public bool Endpoint { get; set; }
     public object? Default { get; set; }
     public string? Description { get; set; }
 }
@@ -326,6 +329,6 @@ internal static class MessagingIds
 
     public const string SecretMask = "••••";
 
-    /// <summary><c>••••</c> + the last 4 characters of a secret.</summary>
-    public static string MaskSecret(string? value) => string.IsNullOrEmpty(value) ? "" : SecretMask + (value.Length <= 4 ? value : value[^4..]);
+    /// <summary><c>••••</c> + the last 4 characters of a secret of 12 or more characters; shorter ones show only <c>••••</c>.</summary>
+    public static string MaskSecret(string? value) => string.IsNullOrEmpty(value) ? "" : value.Length >= 12 ? SecretMask + value[^4..] : SecretMask;
 }

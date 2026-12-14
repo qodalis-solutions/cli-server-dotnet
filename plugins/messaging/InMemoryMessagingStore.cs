@@ -40,11 +40,13 @@ public sealed class InMemoryMessagingStore : IMessagingStore
                 .OrderBy(m => m.CreatedAt).ThenBy(m => m.Id, StringComparer.Ordinal).Take(limit).Select(m => m.Clone())]);
     }
 
-    public Task<bool> ClaimAsync(string id, DateTimeOffset now, CancellationToken ct = default)
+    public Task<bool> ClaimAsync(string id, DateTimeOffset now, bool onlyDue = true, CancellationToken ct = default)
     {
         lock (_gate)
         {
             if (!_messages.TryGetValue(id, out var m) || m.Status != MessageStatuses.Queued) return Task.FromResult(false);
+            // only while it is due: a retry or a scheduled send still waiting is not claimed
+            if (onlyDue && ((m.SendAt != null && m.SendAt > now) || (m.NextAttemptAt != null && m.NextAttemptAt > now))) return Task.FromResult(false);
             m.Status = MessageStatuses.Sending;
             m.UpdatedAt = now;
             return Task.FromResult(true);
@@ -229,6 +231,12 @@ public sealed class InMemoryMessagingStore : IMessagingStore
     public Task<IReadOnlyList<CaptureRecord>> ListCaptureAsync(int limit, CancellationToken ct = default)
     {
         lock (_gate) return Task.FromResult<IReadOnlyList<CaptureRecord>>([.. Enumerable.Reverse(_capture).Take(limit)]);
+    }
+
+    public Task DeleteCaptureOlderThanAsync(DateTimeOffset before, CancellationToken ct = default)
+    {
+        lock (_gate) _capture.RemoveAll(c => c.CreatedAt < before);
+        return Task.CompletedTask;
     }
 
     public Task ClearCaptureAsync(CancellationToken ct = default)

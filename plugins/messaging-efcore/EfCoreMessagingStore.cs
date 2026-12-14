@@ -160,11 +160,11 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         return [.. rows.Select(Map)];
     }
 
-    public async Task<bool> ClaimAsync(string id, DateTimeOffset now, CancellationToken ct = default)
+    public async Task<bool> ClaimAsync(string id, DateTimeOffset now, bool onlyDue = true, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
         var at = Db(now);
-        return await l.Db.Set<MessageEntity>().Where(m => m.Id == id && m.Status == MessageStatuses.Queued)
+        return await l.Db.Set<MessageEntity>().Where(m => m.Id == id && m.Status == MessageStatuses.Queued && (!onlyDue || ((m.SendAt == null || m.SendAt <= at) && (m.NextAttemptAt == null || m.NextAttemptAt <= at))))
             .ExecuteUpdateAsync(s => s.SetProperty(m => m.Status, MessageStatuses.Sending).SetProperty(m => m.UpdatedAt, at), ct) == 1;
     }
 
@@ -416,6 +416,13 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         {
             Id = c.Id, MessageId = c.MessageId, Channel = c.Channel, To = Strings(c.To), Subject = c.Subject, Text = c.Text, Html = c.Html, Data = Obj(c.Data), CreatedAt = At(c.CreatedAt),
         })];
+    }
+
+    public async Task DeleteCaptureOlderThanAsync(DateTimeOffset before, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var cutoff = Db(before);
+        await l.Db.Set<MessageCaptureEntity>().Where(c => c.CreatedAt < cutoff).ExecuteDeleteAsync(ct);
     }
 
     public async Task ClearCaptureAsync(CancellationToken ct = default)

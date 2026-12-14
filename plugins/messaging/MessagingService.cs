@@ -24,7 +24,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
     private static readonly Regex EmailPattern = new(@"^[^\s@]+@[^\s@]+\.[^\s@]+$", RegexOptions.CultureInvariant);
     private static readonly Regex LanguagePattern = new(@"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$", RegexOptions.CultureInvariant);
     private static readonly TimeSpan Day = TimeSpan.FromDays(1);
-    private static readonly TimeSpan StuckAfter = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan StuckAfter = TimeSpan.FromMinutes(10);
 
     private sealed class ProviderEntry
     {
@@ -116,7 +116,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         if (_services.GetService<ICliEventBus>() is not { } bus) return;
         try
         {
-            _ = bus.PublishAsync("messaging.message.status", new { id = message.Id, channel = message.Channel, status = message.Status },
+            _ = bus.PublishAsync("messaging:status", new { id = message.Id, channel = message.Channel, status = message.Status },
                 CliEventAudience.WithPermission(MessagingPermissions.Read)).ContinueWith(_ => { }, TaskScheduler.Default);
         }
         catch (Exception ex)
@@ -370,12 +370,26 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             PublishStatus(message);
             return new SendResult(message.Id, message.Status);
         }
-        message.To = kept;
-        await Store.InsertMessageAsync(message, new MessageEventRecord(message.Id, MessageStatuses.Queued, now, dropped.Count > 0 ? $"dropped: {string.Join("; ", dropped)}" : null), ct);
-        await AuditAsync("messaging.send", caller, $"messaging:message/{message.Id}", "Message queued", new() { ["id"] = message.Id });
-        PublishStatus(message);
+        // Push and chat go to devices and chats one by one: a dead token must not hold back the others. Email keeps one message for all.
+        var parts = message.Channel is MessageChannels.Push or MessageChannels.Chat && kept.Count > 1 ? kept.Select(a => new List<string> { a }).ToList() : new List<List<string>> { kept };
+        var ids = new List<string>();
+        foreach (var (recipients1, index) in parts.Select((r, i) => (r, i)))
+        {
+            var part = index == 0 ? message : message.Clone();
+            if (index > 0)
+            {
+                part.Id = MessagingIds.NewUlid(now);
+                part.IdempotencyKey = null; // the key names the first one
+            }
+            part.To = [.. recipients1];
+            var note = index == 0 && dropped.Count > 0 ? $"dropped: {string.Join("; ", dropped)}" : null;
+            await Store.InsertMessageAsync(part, new MessageEventRecord(part.Id, MessageStatuses.Queued, now, note), ct);
+            await AuditAsync("messaging.send", caller, $"messaging:message/{part.Id}", "Message queued", new() { ["id"] = part.Id });
+            PublishStatus(part);
+            ids.Add(part.Id);
+        }
         Wake();
-        return new SendResult(message.Id, MessageStatuses.Queued);
+        return new SendResult(ids[0], MessageStatuses.Queued, ids);
     }
 
     private static (string? Subject, string? Text, string? Html) RenderParts(TemplateRecord t, JsonObject data)
@@ -414,11 +428,14 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             do
             {
                 _again = false;
-                foreach (var due in await Store.ListDueAsync(Now, 50, ct))
+                await RequeueStuckIfDueAsync(ct);
+                foreach (var listed in await Store.ListDueAsync(Now, 50, ct))
                 {
-                    if (!await Store.ClaimAsync(due.Id, Now, ct)) continue;
+                    // claimed only while it is still queued and due; the row that is delivered is the one read after the claim, never the list's snapshot
+                    if (!await Store.ClaimAsync(listed.Id, Now, onlyDue: true, ct)) continue;
+                    var due = await Store.GetMessageAsync(listed.Id, ct);
+                    if (due is not { Status: MessageStatuses.Sending }) continue;
                     handled++;
-                    due.Status = MessageStatuses.Sending;
                     try
                     {
                         await DeliverAsync(due, ct);
@@ -436,6 +453,17 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             _tickGate.Release();
         }
         return handled;
+    }
+
+    private DateTimeOffset _lastRequeue = DateTimeOffset.MinValue;
+
+    /// <summary>Messages a crashed or stopped worker left in <c>sending</c> (for more than 10 minutes) go back to the queue: every process checks every minute.</summary>
+    private async Task RequeueStuckIfDueAsync(CancellationToken ct)
+    {
+        var now = Now;
+        if (now - _lastRequeue < TimeSpan.FromMinutes(1)) return;
+        _lastRequeue = now;
+        await Store.RequeueStuckAsync(now - StuckAfter, now, ct);
     }
 
     private List<ProviderEntry> ChainFor(MessageRecord message)
@@ -457,6 +485,10 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
     private async Task DeliverAsync(MessageRecord message, CancellationToken ct)
     {
         var chain = ChainFor(message);
+        // the message names its current provider by id, so reordering the providers does not move what is in flight
+        var position = message.Provider == null ? message.ProviderIndex : chain.FindIndex(p => p.Provider.Id == message.Provider);
+        if (position < 0) position = Math.Min(message.ProviderIndex, chain.Count);
+        message.ProviderIndex = position;
         if (message.ProviderIndex >= chain.Count)
         {
             message.Error = chain.Count == 0
@@ -511,6 +543,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         if (message.ProviderIndex + 1 < providers)
         {
             message.ProviderIndex++;
+            message.Provider = ChainFor(message)[message.ProviderIndex].Provider.Id;
             message.ProviderAttempts = 0;
             message.NextAttemptAt = now;
             await MoveAsync(message, MessageStatuses.Queued, $"{providerId}: {pe.Message}; failing over to the next provider");
@@ -551,16 +584,30 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         return $"{(Options.PublicUrl ?? "").TrimEnd('/')}/api/qcli/messaging/unsubscribe?t={payload}.{Sign(payload)}";
     }
 
+    /// <summary>Checks a signed unsubscribe token without doing anything; any malformed token is a 400, never an error.</summary>
+    public (string Channel, string Address) ReadUnsubscribeToken(string token)
+    {
+        try
+        {
+            var parts = (token ?? "").Split('.');
+            var payload = parts.Length == 2 ? parts[0] : "";
+            var expected = payload.Length > 0 ? Sign(payload) : "";
+            if (payload.Length == 0 || parts[1].Length != expected.Length || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(parts[1]), Encoding.ASCII.GetBytes(expected)))
+                throw new MessagingException("the unsubscribe link is not valid");
+            var decoded = Encoding.UTF8.GetString(FromBase64Url(payload)).Split('\n');
+            if (decoded.Length != 2 || decoded[1].Length == 0) throw new MessagingException("the unsubscribe link is not valid");
+            return (CheckChannel(decoded[0]), decoded[1]);
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException or DecoderFallbackException)
+        {
+            throw new MessagingException("the unsubscribe link is not valid");
+        }
+    }
+
     public async Task<(string Channel, string Address)> UnsubscribeAsync(string token, CancellationToken ct = default)
     {
-        var parts = token.Split('.');
-        var payload = parts.Length == 2 ? parts[0] : "";
-        var expected = payload.Length > 0 ? Sign(payload) : "";
-        if (payload.Length == 0 || parts[1].Length != expected.Length || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(parts[1]), Encoding.ASCII.GetBytes(expected)))
-            throw new MessagingException("the unsubscribe link is not valid");
-        var decoded = Encoding.UTF8.GetString(FromBase64Url(payload)).Split('\n');
-        if (decoded.Length != 2) throw new MessagingException("the unsubscribe link is not valid");
-        var channel = CheckChannel(decoded[0]);
+        var (channel, address) = ReadUnsubscribeToken(token);
+        var decoded = new[] { channel, address };
         await SuppressAsync(channel, decoded[1], SuppressionReasons.Unsubscribe, "unsubscribed through the link", ct);
         await AuditAsync("messaging.suppression.add", MessagingCaller.System, $"messaging:suppression/{channel}/{MessagingIds.MaskAddress(decoded[1])}",
             $"Unsubscribed {channel} {MessagingIds.MaskAddress(decoded[1])}", new() { ["channel"] = channel, ["reason"] = SuppressionReasons.Unsubscribe });

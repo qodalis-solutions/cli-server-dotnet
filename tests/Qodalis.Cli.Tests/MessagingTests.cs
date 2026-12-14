@@ -233,7 +233,7 @@ public abstract partial class MessagingTests(bool sqlite)
         await using var h = await StartAsync();
         var (id, _) = await h.SendEmailAsync();
         Assert.True(await h.Store.ClaimAsync(id, h.Time.GetUtcNow()));
-        h.Time.Advance(TimeSpan.FromMinutes(6));
+        h.Time.Advance(TimeSpan.FromMinutes(11));
         await h.Messaging.StartAsync();
         Assert.Equal("queued", Str(await h.MessageAsync(id), "status"));
         await h.Tick();
@@ -548,12 +548,16 @@ public abstract partial class MessagingTests(bool sqlite)
         Assert.Null(h.Primary.Sent[1].Headers);
 
         var link = header["https://api.example.com".Length..];
+        // a GET (a mail scanner opening the link) only asks; the button posts
         var page = await h.SendAsync(HttpMethod.Get, link);
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
-        Assert.Contains("Unsubscribed", await page.Content.ReadAsStringAsync());
+        var confirm = await page.Content.ReadAsStringAsync();
+        Assert.Contains("<form method=\"post\"", confirm);
+        Assert.Equal(0, (await h.GetAsync($"{Admin}/suppressions", Admin_)).Body.GetProperty("total").GetInt32());
+        Assert.True((await h.SendAsync(HttpMethod.Post, link)).IsSuccessStatusCode);
         var (_, list) = await h.GetAsync($"{Admin}/suppressions", Admin_);
         Assert.Equal("unsubscribe", Str(list.GetProperty("items")[0], "reason"));
-        Assert.Equal("suppressed", (await h.SendAsync(HttpMethod.Post, link)).IsSuccessStatusCode ? (await h.PostAsync($"{Admin}/send", new { channel = "email", to = new[] { "ana@example.com" }, subject = "s", text = "x", category = "marketing" })).Body.GetProperty("status").GetString() : "post failed");
+        Assert.Equal("suppressed", Str((await h.PostAsync($"{Admin}/send", new { channel = "email", to = new[] { "ana@example.com" }, subject = "s", text = "x", category = "marketing" })).Body, "status"));
 
         var bad = await h.SendAsync(HttpMethod.Get, link[..^3] + "abc");
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);

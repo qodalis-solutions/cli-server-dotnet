@@ -149,12 +149,14 @@ public sealed class MessagingPublicController(MessagingService messaging) : Cont
     }
 
     [HttpGet("unsubscribe")]
-    public async Task<IActionResult> UnsubscribePage([FromQuery] string? t, CancellationToken ct)
+    public IActionResult UnsubscribePage([FromQuery] string? t)
     {
         try
         {
-            await messaging.UnsubscribeAsync(t ?? "", ct);
-            return Content(Page("Unsubscribed", "You will not receive these messages any more."), "text/html; charset=utf-8");
+            // a link in a mail is opened by scanners too: nothing changes on GET, the button posts
+            messaging.ReadUnsubscribeToken(t ?? "");
+            var form = $"<form method=\"post\" action=\"?t={Uri.EscapeDataString(t ?? "")}\"><button type=\"submit\" style=\"font-size:1rem;padding:.6rem 1.2rem\">Unsubscribe</button></form>";
+            return Content(Page("Unsubscribe", "Stop receiving these messages?").Replace("</body>", form + "</body>"), "text/html; charset=utf-8");
         }
         catch (MessagingException ex)
         {
@@ -166,6 +168,9 @@ public sealed class MessagingPublicController(MessagingService messaging) : Cont
     public async Task<IActionResult> Unsubscribe([FromQuery] string? t, CancellationToken ct)
     {
         await messaging.UnsubscribeAsync(t ?? "", ct);
+        // the confirmation form posts from a browser; a mail client's one-click POST (RFC 8058) wants the JSON
+        if (Request.HasFormContentType && !Request.Headers.Accept.ToString().Contains("json", StringComparison.OrdinalIgnoreCase) && Request.Headers.Accept.ToString().Contains("html", StringComparison.OrdinalIgnoreCase))
+            return Content(Page("Unsubscribed", "You will not receive these messages any more."), "text/html; charset=utf-8");
         return Ok(new { ok = true });
     }
 }
