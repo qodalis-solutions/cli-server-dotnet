@@ -398,12 +398,12 @@ public class MessagingProviderTests
     [Fact]
     public async Task Smtp_ASendPastItsDeadline_IsAborted_SoTheRetryDoesNotDeliverTwice()
     {
-        await using var server = new FakeSmtp { DataDelay = TimeSpan.FromSeconds(2) };
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(600));
+        await using var server = new FakeSmtp { DataDelay = TimeSpan.FromSeconds(4) };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Smtp(server).SendAsync(Email("ok@example.com"), deadline.Token));
         server.DataDelay = TimeSpan.Zero;
         await Smtp(server).SendAsync(Email("ok@example.com")); // the retry
-        await Task.Delay(2500); // the slow answer of the first connection comes after the sender left
+        await Task.Delay(4500); // the slow answer of the first connection comes after the sender left
         Assert.Single(server.Messages);
     }
 
