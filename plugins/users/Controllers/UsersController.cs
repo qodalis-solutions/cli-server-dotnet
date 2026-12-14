@@ -32,7 +32,7 @@ public class UsersController : UsersControllerBase
         // paged: `q` over login and email, `group`, `disabled`; ordered by login
         if (!string.IsNullOrEmpty(disabled) && disabled != "true" && disabled != "false") throw UsersApiException.BadRequest("disabled must be true or false");
         var all = (await _users.ListUsersAsync(null, null, null))
-            .Where(u => CliListPage.Matches(q ?? query, u.Name, u.Email)
+            .Where(u => CliListPage.Matches(q ?? query, [u.Name, u.Email, .. u.Groups])
                 && (string.IsNullOrEmpty(group) || u.Groups.Contains(group, StringComparer.OrdinalIgnoreCase))
                 && (string.IsNullOrEmpty(disabled) || u.Disabled == (disabled == "true")))
             .OrderBy(u => CliListPage.Key(u.Name), StringComparer.Ordinal).ToList();

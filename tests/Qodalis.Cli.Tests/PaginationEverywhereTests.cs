@@ -131,6 +131,7 @@ public class PaginationUsersTests : IAsyncLifetime
         Assert.Equal("root", (await Get("users?page=1&size=1")).Item2.GetProperty("items")[0].GetProperty("name").GetString());
         Assert.Equal(5, (await Get("users?page=1&q=USER")).Item2.GetProperty("total").GetInt32());
         Assert.Equal(1, (await Get("users?page=1&disabled=true")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(2, (await Get("users?page=1&q=STAF")).Item2.GetProperty("total").GetInt32()); // a group name
         Assert.Equal(400, (await Get("users?page=1&disabled=maybe")).Item1);
         Assert.Equal(2, (await Get("users?page=1&group=staff")).Item2.GetProperty("total").GetInt32());
         Assert.Equal(JsonValueKind.Array, (await Get("users")).Item2.ValueKind);
