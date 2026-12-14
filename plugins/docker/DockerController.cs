@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Qodalis.Cli.Controllers;
 using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Plugin.Docker;
@@ -167,11 +168,46 @@ public sealed class DockerController(DockerService docker) : ControllerBase
     [HttpGet("df")]
     public async Task<IActionResult> Df() => Json(await docker.DfAsync(HostName, Ct));
 
+    /// <summary>
+    /// Without <c>page</c> the answer is the service's (<c>{ host, &lt;key&gt;: [...] }</c>); with it the rows are filtered, kept in the service's
+    /// order (by name) and answered as <c>{ host, items, total }</c>.
+    /// </summary>
+    private IActionResult? PageOf<T>(string host, List<T> rows, Func<T, bool> matches, out bool paged)
+    {
+        paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        if (bad != null) return bad;
+        if (!paged) return null;
+        var result = CliListPage.Of(rows.Where(matches).ToList(), page, size);
+        return Json(new { host, items = result.Items, total = result.Total });
+    }
+
+    private bool Matches(params string?[] values) => CliListPage.Matches(Str("q"), values);
+
     [HttpGet("events")]
-    public async Task<IActionResult> Events() => Json(await docker.EventsAsync(HostName, Whole("since"), Whole("limit"), Ct));
+    public async Task<IActionResult> Events()
+    {
+        var paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        if (bad != null) return bad;
+        var type = Str("type");
+        if (!paged)
+        {
+            // as before (`since`, `limit`); `type` filters here too
+            var plain = await docker.EventsAsync(HostName, Whole("since"), Whole("limit"), Ct);
+            return Json(string.IsNullOrEmpty(type) ? plain : plain with { Events = plain.Events.Where(e => e.Type == type).ToList() });
+        }
+        // paged: the newest events (up to the engine's limit of 1000) of `since` seconds, filtered by `type`, newest first
+        var all = await docker.EventsAsync(HostName, Whole("since"), 1000, Ct);
+        var result = CliListPage.Of(all.Events.Where(e => string.IsNullOrEmpty(type) || e.Type == type).ToList(), page, size);
+        return Json(new { host = all.Host, items = result.Items, total = result.Total });
+    }
 
     [HttpGet("containers")]
-    public async Task<IActionResult> Containers() => Json(await docker.ListContainersAsync(HostName, Flag("all"), Str("stack"), Ct));
+    public async Task<IActionResult> Containers()
+    {
+        var all = await docker.ListContainersAsync(HostName, Flag("all"), Str("stack"), Ct);
+        var state = Str("state");
+        return PageOf(all.Host, all.Containers, c => (string.IsNullOrEmpty(state) || c.State == state) && Matches(c.Name, c.Image, c.Id, c.Stack, c.Status), out _) ?? Json(all);
+    }
 
     [HttpGet("containers/{id}")]
     public async Task<IActionResult> Container(string id) => Json(await docker.GetContainerAsync(HostName, id, Ct));
@@ -190,10 +226,18 @@ public sealed class DockerController(DockerService docker) : ControllerBase
     public async Task<IActionResult> Compose() => Json(await docker.ComposeAsync(HostName, Ct));
 
     [HttpGet("images")]
-    public async Task<IActionResult> Images() => Json(await docker.ImagesAsync(HostName, Ct));
+    public async Task<IActionResult> Images()
+    {
+        var all = await docker.ImagesAsync(HostName, Ct);
+        return PageOf(all.Host, all.Images, i => Matches([i.Id, i.ShortId, .. i.Tags]), out _) ?? Json(all);
+    }
 
     [HttpGet("stacks")]
-    public async Task<IActionResult> Stacks() => Json(await docker.StacksAsync(HostName, Ct));
+    public async Task<IActionResult> Stacks()
+    {
+        var all = await docker.StacksAsync(HostName, Ct);
+        return PageOf(all.Host, all.Stacks, st => Matches([st.Name, .. st.Services]), out _) ?? Json(all);
+    }
 
     [HttpGet("stacks/{name}")]
     public async Task<IActionResult> Stack(string name) => Json(await docker.StackAsync(HostName, name, Ct));
@@ -202,13 +246,21 @@ public sealed class DockerController(DockerService docker) : ControllerBase
     public async Task<IActionResult> StackLogs(string name) => Json(await docker.StackLogsAsync(HostName, name, Whole("tail"), Str("since"), Ct));
 
     [HttpGet("volumes")]
-    public async Task<IActionResult> Volumes() => Json(await docker.VolumesAsync(HostName, Ct));
+    public async Task<IActionResult> Volumes()
+    {
+        var all = await docker.VolumesAsync(HostName, Ct);
+        return PageOf(all.Host, all.Volumes, v => Matches(v.Name, v.Driver, v.Labels.GetValueOrDefault("com.docker.compose.project")), out _) ?? Json(all);
+    }
 
     [HttpGet("volumes/{name}")]
     public async Task<IActionResult> Volume(string name) => Json(await docker.VolumeAsync(HostName, name, Ct));
 
     [HttpGet("networks")]
-    public async Task<IActionResult> Networks() => Json(await docker.NetworksAsync(HostName, Ct));
+    public async Task<IActionResult> Networks()
+    {
+        var all = await docker.NetworksAsync(HostName, Ct);
+        return PageOf(all.Host, all.Networks, n => Matches(n.Name, n.Id, n.Driver), out _) ?? Json(all);
+    }
 
     [HttpGet("networks/{id}")]
     public async Task<IActionResult> Network(string id) => Json(await docker.NetworkAsync(HostName, id, Ct));
