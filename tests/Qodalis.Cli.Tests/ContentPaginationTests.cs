@@ -1,0 +1,63 @@
+using System.Net;
+using System.Text.Json;
+using static Qodalis.Cli.Tests.ContentTestHost;
+
+namespace Qodalis.Cli.Tests;
+
+/// <summary>Every list of the content plugin takes page (from 1) and size (1..100, default 20) and answers { items, total }.</summary>
+public abstract partial class ContentTests
+{
+    private static async Task CheckPagedAsync(ContentTestHost h, string url, int total, string? user = null)
+    {
+        string Url(string query) => $"{url}{(url.Contains('?') ? '&' : '?')}{query}";
+        var (_, first) = await h.GetAsync(Url("size=2"), user);
+        Assert.Equal(total, first.GetProperty("total").GetInt32());
+        Assert.Equal(Math.Min(2, total), first.GetProperty("items").GetArrayLength());
+        var lastPage = (total + 1) / 2;
+        var (_, last) = await h.GetAsync(Url($"page={lastPage}&size=2"), user);
+        Assert.Equal(total - (lastPage - 1) * 2, last.GetProperty("items").GetArrayLength());
+        var (_, beyond) = await h.GetAsync(Url($"page={lastPage + 1}&size=2"), user);
+        Assert.Equal(0, beyond.GetProperty("items").GetArrayLength());
+        Assert.Equal(total, beyond.GetProperty("total").GetInt32());
+        var (_, all) = await h.GetAsync(url, user); // the default size is 20
+        Assert.Equal(Math.Min(total, 20), all.GetProperty("items").GetArrayLength());
+        foreach (var bad in new[] { "size=0", "size=101", "size=x", "page=0", "page=-1" })
+            Assert.Equal(HttpStatusCode.BadRequest, (await h.GetAsync(Url(bad), user)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await h.GetAsync(Url("size=100"), user)).Status);
+    }
+
+    [Fact]
+    public async Task EveryAdminList_IsPaged_WithTotalLastPageAndSizeBounds()
+    {
+        await using var h = await StartAsync();
+        for (var i = 0; i < 5; i++) await h.PostAsync($"{Admin}/categories", new { name = $"Cat {i}", position = 5 - i });
+        for (var i = 0; i < 3; i++) await h.PostAsync($"{Admin}/sources", new { name = $"Source {i}", feedUrl = $"https://feeds.example.com/{i}.xml" });
+        var article = await h.CreateAsync(new { title = "Rev", body = "v1", tags = new[] { "t1" }, terms = new Dictionary<string, string[]> { ["Currencies"] = ["EUR", "USD", "RON"], ["Banks"] = ["ECB"], ["Topics"] = ["a"] } });
+        var id = Str(article, "id");
+        for (var i = 2; i <= 5; i++) await h.PutAsync($"{Admin}/articles/{id}", new { body = $"v{i}", revision = i - 1 });
+        for (var i = 0; i < 4; i++) await h.CreateAsync(new { title = $"Extra {i}" });
+
+        await CheckPagedAsync(h, $"{Admin}/categories", 5);
+        await CheckPagedAsync(h, $"{Admin}/sources", 3);
+        await CheckPagedAsync(h, $"{Admin}/taxonomies", 3);
+        await CheckPagedAsync(h, $"{Admin}/taxonomies/Currencies/values", 3);
+        await CheckPagedAsync(h, $"{Admin}/articles/{id}/revisions", 5);
+        await CheckPagedAsync(h, $"{Admin}/articles", 5);
+        // categories come ordered by position, then name
+        var (_, cats) = await h.GetAsync($"{Admin}/categories?size=100");
+        Assert.Equal(["Cat 4", "Cat 3", "Cat 2", "Cat 1", "Cat 0"], cats.GetProperty("items").EnumerateArray().Select(c => Str(c, "name")).ToList());
+        Assert.Equal(HttpStatusCode.NotFound, (await h.GetAsync($"{Admin}/taxonomies/Nope/values")).Status);
+    }
+
+    [Fact]
+    public async Task TheCommentLists_AreAlsoPaged_AdminAndPublic()
+    {
+        await using var h = await StartAsync();
+        await h.PutAsync($"{Admin}/settings", new { autoApproveUsers = true });
+        await h.PublishedAsync("Discussed");
+        for (var i = 0; i < 5; i++) await h.PostAsync($"{Public}/articles/discussed/comments", new { body = $"c{i}" }, $"u{i};commands:execute");
+        await CheckPagedAsync(h, $"{Public}/articles/discussed/comments", 5);
+        await CheckPagedAsync(h, $"{Admin}/comments", 5);
+        await CheckPagedAsync(h, $"{Public}/articles", 1);
+    }
+}

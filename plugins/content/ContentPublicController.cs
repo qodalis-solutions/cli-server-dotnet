@@ -78,7 +78,7 @@ public sealed class ContentPublicController(ContentService content) : Controller
         var query = new ContentArticleQuery
         {
             CategoryId = category, Tag = tag, Language = language, Kind = kind, Q = q, From = Date(from, "from"), To = Date(to, "to"),
-            Terms = ContentAdminController.TaxonomyFilters(Request.Query), Sort = string.IsNullOrEmpty(sort) ? "-publishedAt" : sort, Page = Math.Max(page ?? 1, 1), Size = ContentAdminController.Size(size),
+            Terms = ContentAdminController.TaxonomyFilters(Request.Query), Sort = string.IsNullOrEmpty(sort) ? "-publishedAt" : sort, Page = ContentAdminController.Page(page), Size = ContentAdminController.Size(size),
         };
         var result = await content.ListPublicArticlesAsync(query, ct);
         return CachedJson(new { items = result.Items.Select(ContentViews.PublicSummary), total = result.Total });
@@ -111,7 +111,7 @@ public sealed class ContentPublicController(ContentService content) : Controller
     {
         // a signed-in caller also sees their own pending comments: such an answer is private
         var principal = HttpContext.GetCliPrincipal();
-        var result = await content.ListPublicCommentsAsync(slug, Math.Max(page ?? 1, 1), ContentAdminController.Size(size), principal, ct);
+        var result = await content.ListPublicCommentsAsync(slug, ContentAdminController.Page(page), ContentAdminController.Size(size), principal, ct);
         var body = JsonSerializer.Serialize(new { items = result.Items.Select(c => ContentViews.PublicComment(c)), total = result.Total }, Json);
         return Cached("application/json; charset=utf-8", body, isPrivate: principal != null);
     }

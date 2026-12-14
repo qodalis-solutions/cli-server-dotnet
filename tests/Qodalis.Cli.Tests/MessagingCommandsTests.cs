@@ -89,7 +89,7 @@ public sealed class MessagingCommandsTests
         var id = Str(sent.GetProperty("structuredContent"), "id");
         Assert.Equal("queued", Str(sent.GetProperty("structuredContent"), "status"));
         await h.Tick();
-        var log = await Mcp.CallAsync(h.Client, "messaging_log", new { status = "sent", limit = 5 });
+        var log = await Mcp.CallAsync(h.Client, "messaging_log", new { status = "sent", size = 5, page = 1 });
         Assert.Equal(id, Str(log.GetProperty("structuredContent").GetProperty("items")[0], "id"));
         var one = await Mcp.CallAsync(h.Client, "messaging_message", new { id });
         Assert.Equal("sent", Str(one.GetProperty("structuredContent"), "status"));

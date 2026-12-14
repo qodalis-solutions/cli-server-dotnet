@@ -79,6 +79,9 @@ public interface IMessagingStore
     /// <summary>Newest first.</summary>
     Task<IReadOnlyList<CaptureRecord>> ListCaptureAsync(int limit, CancellationToken ct = default);
 
+    /// <summary>A page of the capture inbox, newest first, and how many there are.</summary>
+    Task<(IReadOnlyList<CaptureRecord> Items, int Total)> ListCapturePageAsync(int skip, int take, CancellationToken ct = default);
+
     Task ClearCaptureAsync(CancellationToken ct = default);
 
     /// <summary>Deletes the captured messages older than <paramref name="before"/> (the cleanup job).</summary>

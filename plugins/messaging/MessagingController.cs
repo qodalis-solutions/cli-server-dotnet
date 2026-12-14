@@ -43,7 +43,14 @@ public sealed class MessagingController(MessagingService messaging) : Controller
     // ---------------------------------------------------------------- templates
 
     [HttpGet("templates")]
-    public async Task<IActionResult> Templates(CancellationToken ct) => Ok(new { items = await messaging.ListTemplatesAsync(Caller, ct) });
+    public async Task<IActionResult> Templates(CancellationToken ct)
+    {
+        var (page, size) = Paging();
+        return Ok(await messaging.ListTemplatesAsync(Caller, (page - 1) * size, size, ct));
+    }
+
+    /// <summary><c>page</c> and <c>size</c> of the request (400 outside their bounds).</summary>
+    private (int Page, int Size) Paging() => MessagingInputs.Paging(name => Request.Query[name].FirstOrDefault());
 
     [HttpPost("templates/preview")]
     public async Task<IActionResult> Preview([FromBody] JsonElement body, CancellationToken ct) => Ok(await messaging.PreviewAsync(Caller, body, ct));
@@ -73,7 +80,11 @@ public sealed class MessagingController(MessagingService messaging) : Controller
     // ---------------------------------------------------------------- providers
 
     [HttpGet("providers")]
-    public async Task<IActionResult> Providers(CancellationToken ct) => Ok(await messaging.ListProvidersAsync(Caller, ct));
+    public async Task<IActionResult> Providers(CancellationToken ct)
+    {
+        var (page, size) = Paging();
+        return Ok(await messaging.ListProvidersAsync(Caller, (page - 1) * size, size, ct));
+    }
 
     [HttpPost("providers")]
     public async Task<IActionResult> CreateProvider([FromBody] JsonElement body, CancellationToken ct) =>
@@ -100,8 +111,11 @@ public sealed class MessagingController(MessagingService messaging) : Controller
     // ---------------------------------------------------------------- suppressions and capture
 
     [HttpGet("suppressions")]
-    public async Task<IActionResult> Suppressions([FromQuery] string? channel, [FromQuery] string? q, [FromQuery] int page = 1, [FromQuery] int size = 50, CancellationToken ct = default) =>
-        Ok(await messaging.ListSuppressionsAsync(Caller, channel, q, page, size, ct));
+    public async Task<IActionResult> Suppressions([FromQuery] string? channel, [FromQuery] string? q, CancellationToken ct = default)
+    {
+        var (page, size) = Paging();
+        return Ok(await messaging.ListSuppressionsAsync(Caller, channel, q, (page - 1) * size, size, ct));
+    }
 
     [HttpPost("suppressions")]
     public async Task<IActionResult> AddSuppression([FromBody] JsonElement body, CancellationToken ct) =>
@@ -115,7 +129,11 @@ public sealed class MessagingController(MessagingService messaging) : Controller
     }
 
     [HttpGet("capture")]
-    public async Task<IActionResult> Capture(CancellationToken ct) => Ok(new { items = await messaging.ListCaptureAsync(Caller, ct) });
+    public async Task<IActionResult> Capture(CancellationToken ct)
+    {
+        var (page, size) = Paging();
+        return Ok(await messaging.ListCaptureAsync(Caller, (page - 1) * size, size, ct));
+    }
 
     [HttpDelete("capture")]
     public async Task<IActionResult> ClearCapture(CancellationToken ct)

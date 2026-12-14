@@ -76,7 +76,11 @@ public sealed class ProviderDto
 
 public sealed record ProviderTypeDto(string Type, string Title, IReadOnlyList<string> Channels, IReadOnlyList<ProviderSettingDefinition> Settings);
 
-public sealed record ProviderList(IReadOnlyList<ProviderDto> Items);
+public sealed record ProviderList(IReadOnlyList<ProviderDto> Items, int Total);
+
+public sealed record TemplatePage(IReadOnlyList<TemplateDto> Items, int Total);
+
+public sealed record CapturePage(IReadOnlyList<CaptureDto> Items, int Total);
 
 public sealed record SuppressionPage(IReadOnlyList<SuppressionRecord> Items, int Total);
 

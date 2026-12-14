@@ -16,13 +16,14 @@ public sealed partial class MessagingService
         UpdatedAt = t.IsDefault ? null : t.UpdatedAt, UpdatedBy = t.UpdatedBy, IsDefault = t.IsDefault,
     };
 
-    public async Task<IReadOnlyList<TemplateDto>> ListTemplatesAsync(MessagingCaller caller, CancellationToken ct = default)
+    public async Task<TemplatePage> ListTemplatesAsync(MessagingCaller caller, int skip, int take, CancellationToken ct = default)
     {
         Require(caller, MessagingPermissions.Manage);
         var all = new Dictionary<string, TemplateRecord>();
         foreach (var d in _defaults.Values) all[TemplateId(d.Key, d.Channel, d.Language)] = DefaultRecord(d);
         foreach (var o in await Store.ListTemplatesAsync(ct)) all[TemplateId(o.Key, o.Channel, o.Language)] = o;
-        return [.. all.Values.OrderBy(t => t.Key + t.Channel + t.Language, StringComparer.Ordinal).Select(TemplateView)];
+        var ordered = all.Values.OrderBy(t => t.Key + t.Channel + t.Language, StringComparer.Ordinal).ToList();
+        return new TemplatePage([.. ordered.Skip(skip).Take(take).Select(TemplateView)], ordered.Count);
     }
 
     public async Task<TemplateDto> GetTemplateAsync(MessagingCaller caller, string key, string channelRaw, string language, CancellationToken ct = default)
@@ -142,8 +143,7 @@ public sealed partial class MessagingService
         if (status != null && !MessageStatuses.All.Contains(status)) throw new MessagingException($"status must be one of: {string.Join(", ", MessageStatuses.All)}", 400, "status");
         var channel = One("channel");
         if (channel != null) CheckChannel(channel);
-        var size = Math.Clamp(int.TryParse(One("size"), out var s) && s > 0 ? s : 20, 1, 100);
-        var page = Math.Max(int.TryParse(One("page"), out var p) ? p : 1, 1);
+        var (page, size) = MessagingInputs.Paging(get);
         return new MessageQuery
         {
             Status = status, Channel = channel, To = One("to")?.ToLowerInvariant(), Template = One("template"), Tag = One("tag"),
@@ -230,13 +230,11 @@ public sealed partial class MessagingService
 
     // ---------------------------------------------------------------- suppressions
 
-    public async Task<SuppressionPage> ListSuppressionsAsync(MessagingCaller caller, string? channelRaw, string? q, int page, int size, CancellationToken ct = default)
+    public async Task<SuppressionPage> ListSuppressionsAsync(MessagingCaller caller, string? channelRaw, string? q, int skip, int take, CancellationToken ct = default)
     {
         Require(caller, MessagingPermissions.Admin);
-        size = Math.Clamp(size <= 0 ? 50 : size, 1, 200);
-        page = Math.Max(page, 1);
         var channel = string.IsNullOrEmpty(channelRaw) ? null : CheckChannel(channelRaw);
-        var (items, total) = await Store.ListSuppressionsAsync(channel, string.IsNullOrEmpty(q) ? null : q.ToLowerInvariant(), (page - 1) * size, size, ct);
+        var (items, total) = await Store.ListSuppressionsAsync(channel, string.IsNullOrEmpty(q) ? null : q.ToLowerInvariant(), skip, take, ct);
         return new SuppressionPage(items, total);
     }
 
@@ -288,13 +286,13 @@ public sealed partial class MessagingService
         };
     }
 
-    public async Task<ProviderList> ListProvidersAsync(MessagingCaller caller, CancellationToken ct = default)
+    public async Task<ProviderList> ListProvidersAsync(MessagingCaller caller, int skip, int take, CancellationToken ct = default)
     {
         Require(caller, MessagingPermissions.Admin);
         var stored = (await Store.ListProvidersAsync(ct)).ToDictionary(p => p.Id);
         var ids = _providers.Keys.Concat(stored.Keys).Distinct();
         var items = ids.Select(id => ProviderView(id, stored.GetValueOrDefault(id))).OrderBy(p => p.Priority).ThenBy(p => p.Id, StringComparer.Ordinal).ToList();
-        return new ProviderList(items);
+        return new ProviderList([.. items.Skip(skip).Take(take)], items.Count);
     }
 
     private static bool SameValue(JsonNode? a, JsonNode? b) => (a?.ToJsonString() ?? "") == (b?.ToJsonString() ?? "") || (a?.ToString() ?? "") == (b?.ToString() ?? "");
@@ -464,13 +462,13 @@ public sealed partial class MessagingService
 
     // ---------------------------------------------------------------- capture
 
-    public async Task<IReadOnlyList<CaptureDto>> ListCaptureAsync(MessagingCaller caller, CancellationToken ct = default)
+    public async Task<CapturePage> ListCaptureAsync(MessagingCaller caller, int skip, int take, CancellationToken ct = default)
     {
         Require(caller, MessagingPermissions.Read);
-        var items = await Store.ListCaptureAsync(200, ct);
+        var (items, total) = await Store.ListCapturePageAsync(skip, take, ct);
         var full = caller.Can(MessagingPermissions.Manage);
-        return [.. items.Select(c => new CaptureDto(c.Id, c.Channel, full ? c.To : [.. c.To.Select(MessagingIds.MaskAddress)], full ? c.Subject : null, full ? c.Text : null, full ? c.Html : null,
-            full ? c.Data : null, c.CreatedAt))];
+        return new CapturePage([.. items.Select(c => new CaptureDto(c.Id, c.Channel, full ? c.To : [.. c.To.Select(MessagingIds.MaskAddress)], full ? c.Subject : null, full ? c.Text : null, full ? c.Html : null,
+            full ? c.Data : null, c.CreatedAt))], total);
     }
 
     public async Task ClearCaptureAsync(MessagingCaller caller, CancellationToken ct = default)

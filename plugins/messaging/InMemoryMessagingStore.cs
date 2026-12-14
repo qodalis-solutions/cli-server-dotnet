@@ -268,6 +268,11 @@ public sealed class InMemoryMessagingStore : IMessagingStore
         return Task.CompletedTask;
     }
 
+    public Task<(IReadOnlyList<CaptureRecord> Items, int Total)> ListCapturePageAsync(int skip, int take, CancellationToken ct = default)
+    {
+        lock (_gate) return Task.FromResult<(IReadOnlyList<CaptureRecord>, int)>(([.. Enumerable.Reverse(_capture).Skip(skip).Take(take)], _capture.Count));
+    }
+
     public Task<IReadOnlyList<CaptureRecord>> ListCaptureAsync(int limit, CancellationToken ct = default)
     {
         lock (_gate) return Task.FromResult<IReadOnlyList<CaptureRecord>>([.. Enumerable.Reverse(_capture).Take(limit)]);
