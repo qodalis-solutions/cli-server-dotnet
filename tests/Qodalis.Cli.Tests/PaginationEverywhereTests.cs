@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Qodalis.Cli.Controllers;
 using Qodalis.Cli.Plugin.Admin.Controllers;
@@ -160,5 +161,60 @@ public class PaginationUsersTests : IAsyncLifetime
         Assert.Equal(1, (await Get("tokens?page=1&q=ci-3")).Item2.GetProperty("total").GetInt32());
         Assert.Equal(5, (await Get("tokens?page=1&user=root")).Item2.GetProperty("total").GetInt32());
         Assert.Equal(JsonValueKind.Array, (await Get("tokens")).Item2.ValueKind);
+    }
+}
+
+public class PaginationAuditTests : IDisposable
+{
+    private readonly Microsoft.Data.Sqlite.SqliteConnection _connection = new("Data Source=:memory:");
+
+    public PaginationAuditTests() => _connection.Open();
+
+    public void Dispose() => _connection.Dispose();
+
+    private static async Task SeedAsync(Qodalis.Cli.Abstractions.Audit.IAuditStore store)
+    {
+        for (var i = 0; i < 7; i++)
+            await store.LogAsync(new Qodalis.Cli.Abstractions.Audit.AuditEntry { Event = i % 2 == 0 ? "login" : "user_updated", Username = $"user{i}", Actor = "root", Details = $"entry number {i}", Timestamp = 1000 + i });
+    }
+
+    private static Func<string, Task<(int, JsonElement)>> Getter(Qodalis.Cli.Abstractions.Audit.IAuditStore store) => async query =>
+    {
+        var http = new DefaultHttpContext();
+        http.Request.QueryString = new QueryString(query.Contains('?') ? query[query.IndexOf('?')..] : "");
+        var controller = new Qodalis.Cli.Plugin.Audit.Controllers.CliAuditController(store) { ControllerContext = new ControllerContext { HttpContext = http } };
+        var qs = http.Request.Query;
+        string? S(string k) => qs.TryGetValue(k, out var v) ? v.ToString() : null;
+        return PagingChecks.Of(await controller.GetEntries(S("event"), S("username"), S("actor"), null, null, S("from"), S("to"), S("q")));
+    };
+
+    public static IEnumerable<object[]> Stores()
+    {
+        yield return [false];
+        yield return [true];
+    }
+
+    [Theory]
+    [MemberData(nameof(Stores))]
+    public async Task Audit_IsPaged_NewestFirst_WithQ_AndKeepsTheOldAnswerWithoutPage(bool ef)
+    {
+        Qodalis.Cli.Abstractions.Audit.IAuditStore store;
+        if (ef)
+        {
+            var options = new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<Qodalis.Cli.Plugin.Audit.EfCore.AuditStorageDbContext>().UseSqlite(_connection).Options;
+            store = new Qodalis.Cli.Plugin.Audit.EfCore.EfCoreAuditStore(new SqliteContextFactory<Qodalis.Cli.Plugin.Audit.EfCore.AuditStorageDbContext>(options, o => new Qodalis.Cli.Plugin.Audit.EfCore.AuditStorageDbContext(o)));
+        }
+        else store = new Qodalis.Cli.Plugin.Audit.InMemoryAuditStore();
+        await SeedAsync(store);
+        var get = Getter(store);
+
+        await PagingChecks.CheckAsync(get, "x?a=1", 7);
+        var (_, newest) = await get("x?page=1&size=2");
+        Assert.Equal("user6", newest.GetProperty("items")[0].GetProperty("username").GetString());
+        Assert.Equal(4, (await get("x?page=1&event=LOGIN")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(1, (await get("x?page=1&q=NUMBER%203")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(7, (await get("x?page=1&q=root")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(4, (await get("x?page=1&size=1&event=login&q=user")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(JsonValueKind.Array, PagingChecks.Of(await new Qodalis.Cli.Plugin.Audit.Controllers.CliAuditController(store).GetEntries(null, null, null, null, null)).Body.ValueKind);
     }
 }

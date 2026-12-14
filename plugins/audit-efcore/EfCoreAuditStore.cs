@@ -56,11 +56,8 @@ public class EfCoreAuditStore : IAuditStore
         await db.SaveChangesAsync();
     }
 
-    /// <inheritdoc />
-    public async Task<List<AuditEntry>> GetEntriesAsync(AuditQueryOptions? options = null)
+    private static IQueryable<AuditEntryEntity> Filtered(IQueryable<AuditEntryEntity> query, AuditQueryOptions? options)
     {
-        await using var db = await CreateDbContextAsync(CancellationToken.None);
-        IQueryable<AuditEntryEntity> query = db.Entries;
 
         if (!string.IsNullOrEmpty(options?.Event))
         {
@@ -91,6 +88,29 @@ public class EfCoreAuditStore : IAuditStore
             var toMs = to.ToUnixTimeMilliseconds();
             query = query.Where(e => e.Timestamp < toMs);
         }
+
+        if (!string.IsNullOrEmpty(options?.Q))
+        {
+            var needle = options.Q.ToLowerInvariant();
+            query = query.Where(e => e.Event.ToLower().Contains(needle) || e.Username.ToLower().Contains(needle)
+                || (e.Actor != null && e.Actor.ToLower().Contains(needle)) || (e.Details != null && e.Details.ToLower().Contains(needle)));
+        }
+
+        return query;
+    }
+
+    /// <inheritdoc />
+    public async Task<int> CountAsync(AuditQueryOptions? options = null)
+    {
+        await using var db = await CreateDbContextAsync(CancellationToken.None);
+        return await Filtered(db.Entries, options).CountAsync();
+    }
+
+    /// <inheritdoc />
+    public async Task<List<AuditEntry>> GetEntriesAsync(AuditQueryOptions? options = null)
+    {
+        await using var db = await CreateDbContextAsync(CancellationToken.None);
+        var query = Filtered(db.Entries, options);
 
         // Newest first; the key breaks timestamp ties in insertion order.
         query = query.OrderByDescending(e => e.Timestamp).ThenByDescending(e => e.Id);

@@ -84,6 +84,12 @@ public class InMemoryAuditStore : IAuditStore
                 query = query.Where(e => e.Timestamp < toMs);
             }
 
+            if (!string.IsNullOrEmpty(options?.Q))
+            {
+                var needle = options.Q;
+                query = query.Where(e => new[] { e.Event, e.Username, e.Actor, e.Details }.Any(v => v != null && v.Contains(needle, StringComparison.OrdinalIgnoreCase)));
+            }
+
             if (options?.Offset is int offset and > 0)
                 query = query.Skip(offset);
 
