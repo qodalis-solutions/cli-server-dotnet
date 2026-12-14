@@ -83,17 +83,59 @@ public abstract class MessagingDecisionsTests(bool sqlite)
         // it failed over to the second provider; now the order is swapped: it must stay with the second one
         var moved = await h.MessageAsync(id);
         Assert.Equal("secondary", Str(moved, "provider"));
-        await h.Store.UpdateMessageAsync(MessageFrom(await h.Store.GetMessageAsync(id) ?? throw new InvalidOperationException(), 0), null);
         h.Messaging.AddProvider(h.Secondary, 1); // secondary now first
         await h.Tick();
         Assert.Equal("secondary", Str(await h.MessageAsync(id), "provider"));
         Assert.Equal("sent", Str(await h.MessageAsync(id), "status"));
     }
 
-    private static MessageRecord MessageFrom(MessageRecord m, int index)
+    [Fact]
+    public async Task AMessageWhoseProviderIsGone_RestartsTheChainFromItsStart()
     {
-        m.ProviderIndex = index; // a stale index: the provider's id decides
-        return m;
+        await using var h = await StartAsync();
+        var (id, _) = await h.SendEmailAsync();
+        var m = await h.Store.GetMessageAsync(id) ?? throw new InvalidOperationException();
+        m.Provider = "removed-provider";
+        m.ProviderAttempts = 3;
+        await h.Store.UpdateMessageAsync(m, null);
+        await h.Tick();
+        var after = await h.MessageAsync(id);
+        Assert.Equal("sent", Str(after, "status"));
+        Assert.Equal("primary", Str(after, "provider"));
+    }
+
+    [Fact]
+    public async Task ASplitSend_NamesItsMessagesKeyAndKeyHashN_AndARepeatReturnsEveryId()
+    {
+        await using var h = await StartAsync();
+        var body = new { channel = "push", to = new[] { "t1", "t2", "t3" }, subject = "s", text = "x", idempotencyKey = "order-77" };
+        var (_, first) = await h.PostAsync($"{Admin}/send", body);
+        var (_, again) = await h.PostAsync($"{Admin}/send", body);
+        Assert.Equal(first.GetProperty("ids").GetRawText(), again.GetProperty("ids").GetRawText());
+        Assert.Equal(3, again.GetProperty("ids").GetArrayLength());
+        Assert.Equal("order-77#2", Str(await h.MessageAsync(first.GetProperty("ids")[1].GetString()!, $"a;{All}"), "idempotencyKey"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await h.PostAsync($"{Admin}/send", new { channel = "email", to = new[] { "a@example.com" }, subject = "s", text = "x", idempotencyKey = new string('k', 191) })).Status);
+        Assert.Equal(HttpStatusCode.Accepted, (await h.PostAsync($"{Admin}/send", new { channel = "email", to = new[] { "a@example.com" }, subject = "s", text = "x", idempotencyKey = new string('k', 190) })).Status);
+    }
+
+    [Fact]
+    public async Task TheProviderList_HasOnlyItems_AndFlagsAnUnverifiedCertificate()
+    {
+        await using var h = await StartAsync();
+        var (_, list) = await h.GetAsync($"{Admin}/providers", $"a;{All}");
+        Assert.Equal(["items"], list.EnumerateObject().Select(p => p.Name).ToList());
+        Assert.All(list.GetProperty("items").EnumerateArray(), p => Assert.False(p.TryGetProperty("certificateVerified", out _)));
+    }
+
+    [Fact]
+    public async Task ASmtpProviderWithoutCertificateChecks_IsFlagged()
+    {
+        await using var h = await MessagingTestHost.StartAsync(sqlite, null, c => c.AddMessagingSmtp());
+        var (status, created) = await h.PostAsync($"{Admin}/providers", new { id = "relay", type = "smtp", settings = new { host = "localhost", port = 2525, security = "none", from = "a@example.com", rejectUnauthorized = false } }, $"a;{All}");
+        Assert.Equal(HttpStatusCode.Created, status);
+        Assert.False(created.GetProperty("certificateVerified").GetBoolean());
+        var (_, list) = await h.GetAsync($"{Admin}/providers", $"a;{All}");
+        Assert.False(list.GetProperty("items").EnumerateArray().Single(p => Str(p, "id") == "relay").GetProperty("certificateVerified").GetBoolean());
     }
 
     [Fact]

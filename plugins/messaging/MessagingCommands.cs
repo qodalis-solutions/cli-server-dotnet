@@ -242,7 +242,7 @@ internal sealed class ListProviders : MessagingProcessor
     {
         var list = await Service.ListProvidersAsync(caller, ct);
         if (Flag(command, "json")) return Json(output, list);
-        output.Table(list.Items.Select(p => new object?[] { p.Id, p.Type ?? "", string.Join(", ", p.Channels ?? []), p.Priority, p.Enabled ? "enabled" : "disabled", p.ReadOnly ? "code" : "stored", p.Error ?? "" }).ToList(),
+        output.Table(list.Items.Select(p => new object?[] { p.Id, p.Type ?? "", string.Join(", ", p.Channels ?? []), p.Priority, p.Enabled ? "enabled" : "disabled", p.ReadOnly ? "code" : "stored", (p.CertificateVerified == false ? "(certificate not verified) " : "") + (p.Error ?? "") }).ToList(),
             [Col.Code("Id"), Col.Text("Type"), Col.Text("Channels"), Col.Number("Priority"), Col.Status("State", new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted }), Col.Text("Source"), Col.Text("Error")]);
         return 0;
     }

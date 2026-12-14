@@ -103,7 +103,6 @@ public sealed class MessageRecord
     public int Attempts { get; set; }
 
     /// <summary>Where in the failover chain the delivery is, and the attempts on that provider.</summary>
-    public int ProviderIndex { get; set; }
     public int ProviderAttempts { get; set; }
     public DateTimeOffset? NextAttemptAt { get; set; }
     public string? Error { get; set; }
@@ -116,7 +115,7 @@ public sealed class MessageRecord
         Id = Id, Channel = Channel, To = [.. To], UserId = UserId, Subject = Subject, Text = Text, Html = Html, Template = Template,
         Data = Data?.DeepClone() as JsonObject, Language = Language, Category = Category, Tags = [.. Tags], Priority = Priority, SendAt = SendAt,
         IdempotencyKey = IdempotencyKey, ProviderForced = ProviderForced, Provider = Provider, ProviderMessageId = ProviderMessageId, Status = Status,
-        Attempts = Attempts, ProviderIndex = ProviderIndex, ProviderAttempts = ProviderAttempts, NextAttemptAt = NextAttemptAt, Error = Error,
+        Attempts = Attempts, ProviderAttempts = ProviderAttempts, NextAttemptAt = NextAttemptAt, Error = Error,
         CreatedAt = CreatedAt, UpdatedAt = UpdatedAt, CreatedBy = CreatedBy,
     };
 }

@@ -97,7 +97,7 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         Id = e.Id, Channel = e.Channel, To = Strings(e.To), UserId = e.UserId, Subject = e.Subject, Text = e.Text, Html = e.Html, Template = e.Template, Data = Obj(e.Data),
         Language = e.Language, Category = e.Category, Tags = Strings(e.Tags), Priority = e.Priority, SendAt = At(e.SendAt), IdempotencyKey = e.IdempotencyKey,
         ProviderForced = e.ProviderForced, Provider = e.Provider, ProviderMessageId = e.ProviderMessageId, Status = e.Status, Attempts = e.Attempts,
-        ProviderIndex = e.ProviderIndex, ProviderAttempts = e.ProviderAttempts, NextAttemptAt = At(e.NextAttemptAt), Error = e.Error, CreatedAt = At(e.CreatedAt),
+        ProviderAttempts = e.ProviderAttempts, NextAttemptAt = At(e.NextAttemptAt), Error = e.Error, CreatedAt = At(e.CreatedAt),
         UpdatedAt = At(e.UpdatedAt), CreatedBy = e.CreatedBy,
     };
 
@@ -106,7 +106,7 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         e.Id = m.Id; e.Channel = m.Channel; e.To = JsonSerializer.Serialize(m.To, Json); e.UserId = m.UserId; e.Subject = m.Subject; e.Text = m.Text; e.Html = m.Html;
         e.Template = m.Template; e.Data = m.Data?.ToJsonString(); e.Language = m.Language; e.Category = m.Category; e.Tags = JsonSerializer.Serialize(m.Tags, Json);
         e.Priority = m.Priority; e.SendAt = Db(m.SendAt); e.IdempotencyKey = m.IdempotencyKey; e.ProviderForced = m.ProviderForced; e.Provider = m.Provider;
-        e.ProviderMessageId = m.ProviderMessageId; e.Status = m.Status; e.Attempts = m.Attempts; e.ProviderIndex = m.ProviderIndex; e.ProviderAttempts = m.ProviderAttempts;
+        e.ProviderMessageId = m.ProviderMessageId; e.Status = m.Status; e.Attempts = m.Attempts; e.ProviderAttempts = m.ProviderAttempts;
         e.NextAttemptAt = Db(m.NextAttemptAt); e.Error = m.Error is { Length: > 2000 } ? m.Error[..2000] : m.Error; e.CreatedAt = Db(m.CreatedAt); e.UpdatedAt = Db(m.UpdatedAt);
         e.CreatedBy = m.CreatedBy is { Length: > 256 } ? m.CreatedBy[..256] : m.CreatedBy;
     }

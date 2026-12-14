@@ -78,11 +78,15 @@ public sealed class ProviderDto
     public bool Webhook { get; set; }
     public bool Testable { get; set; }
     public string? Error { get; set; }
+
+    /// <summary>Only present, as <c>false</c>, for a provider that does not verify the server certificate.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CertificateVerified { get; set; }
 }
 
 public sealed record ProviderTypeDto(string Type, string Title, IReadOnlyList<string> Channels, IReadOnlyList<ProviderSettingDefinition> Settings);
 
-public sealed record ProviderList(IReadOnlyList<ProviderDto> Items, IReadOnlyList<ProviderTypeDto> Types);
+public sealed record ProviderList(IReadOnlyList<ProviderDto> Items);
 
 public sealed record SuppressionPage(IReadOnlyList<SuppressionRecord> Items, int Total);
 

@@ -185,7 +185,6 @@ public sealed partial class MessagingService
         Require(caller, MessagingPermissions.Manage);
         var m = await Store.GetMessageAsync(id, ct) ?? throw MessagingException.NotFound("message not found");
         if (m.Status != MessageStatuses.Failed) throw MessagingException.Conflict("only a failed message can be retried");
-        m.ProviderIndex = 0;
         m.Provider = null;
         m.ProviderAttempts = 0;
         m.NextAttemptAt = null;
@@ -279,6 +278,7 @@ public sealed partial class MessagingService
         {
             Id = id, Type = entry?.Provider.Type ?? record?.Type, Channels = entry?.Channels ?? record?.Channels, Settings = settings,
             Priority = entry?.Priority ?? record?.Priority ?? 100, Enabled = record?.Enabled ?? true, ReadOnly = entry?.ReadOnly ?? false,
+            CertificateVerified = settings["rejectUnauthorized"] is JsonValue ru && ((ru.TryGetValue<bool>(out var verify) && !verify) || (ru.TryGetValue<string>(out var vs) && vs == "false")) ? false : null,
             Webhook = entry?.Provider.HasWebhook ?? false, Testable = entry?.Provider.HasTest ?? false, Error = _providerErrors.GetValueOrDefault(id),
         };
     }
@@ -289,7 +289,7 @@ public sealed partial class MessagingService
         var stored = (await Store.ListProvidersAsync(ct)).ToDictionary(p => p.Id);
         var ids = _providers.Keys.Concat(stored.Keys).Distinct();
         var items = ids.Select(id => ProviderView(id, stored.GetValueOrDefault(id))).OrderBy(p => p.Priority).ThenBy(p => p.Id, StringComparer.Ordinal).ToList();
-        return new ProviderList(items, [.. ProviderTypes.Select(t => new ProviderTypeDto(t.Type, t.Title, t.Channels, t.Settings))]);
+        return new ProviderList(items);
     }
 
     private static bool SameValue(JsonNode? a, JsonNode? b) => (a?.ToJsonString() ?? "") == (b?.ToJsonString() ?? "") || (a?.ToString() ?? "") == (b?.ToString() ?? "");
@@ -355,6 +355,7 @@ public sealed partial class MessagingService
         try
         {
             var provider = type.Create(id, merged, _deps);
+            WarnIfUnverified(id, merged);
             _providers[id] = new ProviderEntry { Provider = provider, Priority = priority, ReadOnly = false, Channels = channels, Record = record };
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or JsonException or IOException)
