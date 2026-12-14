@@ -123,6 +123,8 @@ public static class CliBuilderJobExtensions
 
         var state = new JobsPluginState();
         builder.Services.AddSingleton(state);
+        // Announced in /capabilities (jobs.filters): stats and executions apply search, status, tag and group themselves
+        builder.Services.AddSingleton(CliJobsCapabilities.Default);
         builder.AddInstalledPlugin(typeof(CliJobsController).Assembly);
 
         // Register the jobs plugin controller assembly

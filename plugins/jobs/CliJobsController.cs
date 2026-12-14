@@ -225,12 +225,15 @@ public class CliJobsController : ControllerBase
         [FromQuery] int offset = 0,
         [FromQuery] string? status = null,
         [FromQuery] DateTime? since = null,
+        [FromQuery] string? search = null,
         CancellationToken ct = default)
     {
+        // `status` is the run's status; the words that only name a job state (active, paused, stopped, failing, scheduled) select jobs instead
+        var jobState = CliJobFilter.IsExclusiveJobState(status) ? status : null;
         var query = new JobExecutionQuery
         {
-            JobIds = await ResolveJobIdsAsync(job, group, tag, ct),
-            Status = status,
+            JobIds = await ResolveJobIdsAsync(job, group, tag, search, jobState, ct),
+            Status = jobState == null ? status : null,
             Since = since is { } s ? JobExecutionQuery.AsUtc(s) : null,
             Limit = Math.Clamp(limit, 1, 100),
             Offset = Math.Max(offset, 0),
@@ -282,6 +285,8 @@ public class CliJobsController : ControllerBase
         [FromQuery] string[]? job = null,
         [FromQuery] string? group = null,
         [FromQuery] string[]? tag = null,
+        [FromQuery] string? search = null,
+        [FromQuery] string? status = null,
         CancellationToken ct = default)
     {
         if (!TimeBuckets.TryParse(since, until, buckets, out var range, out var error))
@@ -290,7 +295,7 @@ public class CliJobsController : ControllerBase
         List<JobExecution> runs;
         try
         {
-            runs = await JobStatistics.CollectAsync(_jobs, await ResolveJobIdsAsync(job, group, tag, ct), range!, ct);
+            runs = await JobStatistics.CollectAsync(_jobs, await ResolveJobIdsAsync(job, group, tag, search, status, ct), range!, ct);
         }
         catch (NotSupportedException ex)
         {
@@ -301,26 +306,24 @@ public class CliJobsController : ControllerBase
     }
 
     /// <summary>
-    /// The jobs named in <paramref name="job"/> (repeated or comma-separated) and/or in <paramref name="group"/>
-    /// (case-insensitive) that have every <paramref name="tag"/> (repeated or comma-separated, case-insensitive):
-    /// null for every job, empty when the filters match none.
+    /// The jobs named in <paramref name="job"/> (repeated or comma-separated) that match the filters: in
+    /// <paramref name="group"/> (case-insensitive), with every <paramref name="tag"/> (repeated or comma-separated,
+    /// case-insensitive), containing <paramref name="search"/> in the id, name, description or group, and in the job
+    /// state <paramref name="jobState"/> (the Console's status filter). Null for every job, empty when the filters match none.
     /// </summary>
-    private async Task<List<string>?> ResolveJobIdsAsync(string[]? job, string? group, string[]? tag, CancellationToken ct)
+    private async Task<List<string>?> ResolveJobIdsAsync(string[]? job, string? group, string[]? tag, string? search, string? jobState, CancellationToken ct)
     {
         var jobIds = job?.SelectMany(j => j.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             .ToList();
         var tags = CliJobTags.FromQuery(tag).ToList();
-        var hasGroup = !string.IsNullOrWhiteSpace(group);
-        if (hasGroup || tags.Count > 0)
+        var filter = CliJobFilter.From(search, jobState, group, tags);
+        if (filter.Any)
         {
-            var matching = (await _jobs.GetJobsAsync(ct))
-                .Where(j => !hasGroup || string.Equals(j.Group, group!.Trim(), StringComparison.OrdinalIgnoreCase))
-                .Where(j => CliJobTags.HasAll(j.Tags, tags))
-                .Select(j => j.Id);
+            var matching = (await _jobs.GetJobsAsync(ct)).Where(filter.Matches).Select(j => j.Id);
             jobIds = jobIds is { Count: > 0 } ? jobIds.Intersect(matching).ToList() : matching.ToList();
         }
 
-        return jobIds is { Count: > 0 } || group != null || tags.Count > 0 ? jobIds : null;
+        return jobIds is { Count: > 0 } || filter.Any ? jobIds : null;
     }
 
     /// <summary>
