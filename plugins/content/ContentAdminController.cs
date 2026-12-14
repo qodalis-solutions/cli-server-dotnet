@@ -151,14 +151,16 @@ public sealed class ContentAdminController(ContentService content) : ControllerB
     [HttpGet("taxonomies")]
     public async Task<IActionResult> Taxonomies([FromQuery] int? page, [FromQuery] int? size, CancellationToken ct) =>
         Ok(PageOf([.. (await content.ListTaxonomiesAsync(Actor, ct)).OrderBy(t => t.Key, StringComparer.Ordinal)], page, size,
-            t => new { key = t.Key, valueCount = t.Values.Count, values = t.Values.Select(v => new { value = v.Value, count = v.Count }) }));
+            t => new { key = t.Key, valueCount = t.Values.Count, values = t.Values.OrderBy(v => v.Value, StringComparer.Ordinal).Take(100).Select(v => new { value = v.Value, count = v.Count }) }));
 
     /// <summary>The values of one taxonomy, paged (a taxonomy can have thousands).</summary>
     [HttpGet("taxonomies/{key}/values")]
     public async Task<IActionResult> TaxonomyValues(string key, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct)
     {
         var taxonomy = (await content.ListTaxonomiesAsync(Actor, ct)).FirstOrDefault(t => t.Key == key) ?? throw ContentException.NotFound("taxonomy not found");
-        return Ok(PageOf([.. taxonomy.Values.OrderBy(v => v.Value, StringComparer.Ordinal)], page, size, v => new { value = v.Value, count = v.Count }));
+        var (p, s) = (Page(page), Size(size));
+        var values = taxonomy.Values.OrderBy(v => v.Value, StringComparer.Ordinal).ToList();
+        return Ok(new { key = taxonomy.Key, items = values.Skip((p - 1) * s).Take(s).Select(v => new { value = v.Value, count = v.Count }).ToList(), total = values.Count });
     }
 
     // ---------------------------------------------------------------- sources

@@ -47,6 +47,24 @@ public abstract partial class ContentTests
         var (_, cats) = await h.GetAsync($"{Admin}/categories?size=100");
         Assert.Equal(["Cat 4", "Cat 3", "Cat 2", "Cat 1", "Cat 0"], cats.GetProperty("items").EnumerateArray().Select(c => Str(c, "name")).ToList());
         Assert.Equal(HttpStatusCode.NotFound, (await h.GetAsync($"{Admin}/taxonomies/Nope/values")).Status);
+        Assert.Equal("Currencies", Str((await h.GetAsync($"{Admin}/taxonomies/Currencies/values")).Body, "key"));
+    }
+
+    [Fact]
+    public async Task TheTaxonomyList_CapsTheInlineValuesAt100_AndTheValuesEndpointPagesTheRest()
+    {
+        await using var h = await StartAsync();
+        var values = Enumerable.Range(0, 130).Select(i => $"v{i:D3}").ToArray();
+        for (var i = 0; i < 130; i += 20)
+            await h.CreateAsync(new { title = $"Many {i}", terms = new Dictionary<string, string[]> { ["Big"] = values.Skip(i).Take(20).ToArray() } });
+        var (_, list) = await h.GetAsync($"{Admin}/taxonomies");
+        var big = list.GetProperty("items").EnumerateArray().Single(t => Str(t, "key") == "Big");
+        Assert.Equal(130, big.GetProperty("valueCount").GetInt32());
+        Assert.Equal(100, big.GetProperty("values").GetArrayLength());
+        var (_, rest) = await h.GetAsync($"{Admin}/taxonomies/Big/values?page=2&size=100");
+        Assert.Equal(130, rest.GetProperty("total").GetInt32());
+        Assert.Equal(30, rest.GetProperty("items").GetArrayLength());
+        Assert.Equal("v100", Str(rest.GetProperty("items")[0], "value"));
     }
 
     [Fact]
