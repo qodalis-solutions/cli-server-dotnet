@@ -15,4 +15,10 @@ public interface ICliJobRegistry
     /// <see cref="ArgumentException"/> for invalid options and <see cref="InvalidOperationException"/> when the id is taken.
     /// </summary>
     string Register(ICliJob job, CliJobOptions options);
+
+    /// <summary>
+    /// Removes a job registered at runtime: its timer is stopped, its running runs are cancelled and it leaves the registry and
+    /// every list (its history stays in the store). Returns <c>false</c> when no job has this id; the id can be registered again.
+    /// </summary>
+    bool Unregister(string id);
 }

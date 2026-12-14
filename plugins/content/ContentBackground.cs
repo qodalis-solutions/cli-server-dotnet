@@ -159,13 +159,13 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
         }
     }
 
-    /// <summary>A deleted source's job is stopped (a job cannot be unregistered); creating the source again resumes it.</summary>
+    /// <summary>A deleted source's job is unregistered (its history stays); creating the source again registers it anew.</summary>
     private async Task SourceDeletedAsync(string sourceId)
     {
         try
         {
-            using var scope = services.CreateScope();
-            if (scope.ServiceProvider.GetService<ICliJobManager>() is { } manager) await manager.StopAsync(ContentImportJob.JobId(sourceId), CancellationToken.None);
+            services.GetService<ICliJobRegistry>()?.Unregister(ContentImportJob.JobId(sourceId));
+            await Task.CompletedTask;
         }
         catch (Exception ex)
         {

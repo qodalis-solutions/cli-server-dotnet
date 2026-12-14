@@ -281,6 +281,21 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
     }
 
     /// <inheritdoc />
+    public bool Unregister(string id)
+    {
+        JobRegistration? reg;
+        lock (_jobs)
+        {
+            if (!_jobs.Remove(id, out reg)) return false;
+            reg.Status = JobStatus.Stopped;
+            StopTimer(reg);
+            CancelRuns(reg);
+        }
+        _ = PublishAsync("job:unregistered", new { jobId = id });
+        return true;
+    }
+
+    /// <inheritdoc />
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         _stopping = false;

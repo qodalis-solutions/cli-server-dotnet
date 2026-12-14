@@ -330,7 +330,7 @@ public abstract partial class ContentTests
     // ---------------------------------------------------------------- the jobs of the sources
 
     [Fact]
-    public async Task ADisabledSourcesJob_IsPaused_ResumedWhenEnabled_AndStoppedWhenTheSourceIsDeleted()
+    public async Task ADisabledSourcesJob_IsPaused_ResumedWhenEnabled_AndRemovedWhenTheSourceIsDeleted()
     {
         await using var h = await StartAsync(jobs: true);
         await h.PostAsync($"{Admin}/sources", Source("off", RssUrl, new { enabled = false }));
@@ -342,7 +342,11 @@ public abstract partial class ContentTests
         await h.PutAsync($"{Admin}/sources/off", Source("off", RssUrl, new { enabled = false }));
         await WaitAsync(async () => await Status() == "paused");
         await h.SendAsync(HttpMethod.Delete, $"{Admin}/sources/off");
-        await WaitAsync(async () => await Status() == "stopped");
+        // deleted: the job is unregistered (not just stopped), and creating the source again registers it anew
+        await WaitAsync(async () => (await h.GetAsync("/api/v1/qcli/jobs/content-import:off")).Status == HttpStatusCode.NotFound);
+        Assert.DoesNotContain("content-import:off", (await h.GetAsync("/api/v1/qcli/jobs")).Body.EnumerateArray().Select(j => Str(j, "id")));
+        await h.PostAsync($"{Admin}/sources", Source("off", RssUrl, new { enabled = true }));
+        await WaitAsync(async () => await Status() == "active");
     }
 
     private static async Task WaitAsync(Func<Task<bool>> condition)
