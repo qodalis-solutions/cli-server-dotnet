@@ -145,6 +145,8 @@ public sealed class SmtpProvider(string id, SmtpSettings settings) : ICliMessage
             return new ProviderException(command.Message, code is >= 500 and < 600, $"smtp_{code}");
         }
         if (ex is ProviderException pe) return pe;
+        // the server does not offer STARTTLS: a configuration problem on its side (or a downgrade attack), temporary, never a plain-text send
+        if (ex is NotSupportedException) return new ProviderException($"the SMTP server does not offer STARTTLS: {ex.Message}", false, "smtp_starttls");
         if (ex is AuthenticationException) return new ProviderException($"the SMTP login was refused: {ex.Message}", false, "smtp_auth");
         if (ex is FormatException or ParseException) return new ProviderException(ex.Message, true, "invalid_message");
         return new ProviderException(ex.Message, false, "network");

@@ -372,6 +372,8 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             (subject, text, html) = RenderParts(template, input.Data ?? []);
         }
         if (string.IsNullOrEmpty(text) && string.IsNullOrEmpty(html)) throw new MessagingException("text or html is required (or a template)", 400, "text");
+        // a line break in a subject would end the header (and open the way to injected ones): it becomes a space
+        if (subject != null) subject = Regex.Replace(subject, "[\r\n]+", " ");
         if (channel == MessageChannels.Email && string.IsNullOrEmpty(subject)) throw new MessagingException("subject is required for email", 400, "subject");
         if ((subject?.Length ?? 0) > 500) throw new MessagingException("subject is too long (500 characters)", 400, "subject");
         if ((text?.Length ?? 0) + (html?.Length ?? 0) > 1_000_000) throw new MessagingException("the message is too large", 400, "text");
@@ -425,7 +427,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         }
         // Push and chat go to devices and chats one by one: a dead token must not hold back the others. Email keeps one message for all.
         var parts = message.Channel is MessageChannels.Push or MessageChannels.Chat && kept.Count > 1 ? kept.Select(a => new List<string> { a }).ToList() : new List<List<string>> { kept };
-        var ids = new List<string>();
+        var batch = new List<(MessageRecord Message, MessageEventRecord First)>();
         foreach (var (recipients1, index) in parts.Select((r, i) => (r, i)))
         {
             var part = index == 0 ? message : message.Clone();
@@ -436,15 +438,21 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             }
             part.To = [.. recipients1];
             var note = index == 0 && dropped.Count > 0 ? $"dropped: {string.Join("; ", dropped)}" : null;
-            try
-            {
-                await Store.InsertMessageAsync(part, new MessageEventRecord(part.Id, MessageStatuses.Queued, now, note), ct);
-            }
-            catch (DuplicateIdempotencyKeyException) when (part.IdempotencyKey != null)
-            {
-                // a concurrent send with the same key won: its message(s) are the answer
-                return await RepeatAsync(input.IdempotencyKey!, now, ct) ?? throw MessagingException.Conflict("the idempotency key is in use");
-            }
+            batch.Add((part, new MessageEventRecord(part.Id, MessageStatuses.Queued, now, note)));
+        }
+        try
+        {
+            // all the parts in one transaction: a repeat of the send finds every one of them, or none
+            await Store.InsertMessagesAsync(batch, ct);
+        }
+        catch (DuplicateIdempotencyKeyException) when (input.IdempotencyKey != null)
+        {
+            // a concurrent send with the same key won: its message(s) are the answer
+            return await RepeatAsync(input.IdempotencyKey, now, ct) ?? throw MessagingException.Conflict("the idempotency key is in use");
+        }
+        var ids = new List<string>();
+        foreach (var (part, _) in batch)
+        {
             await AuditAsync("messaging.send", caller, $"messaging:message/{part.Id}", "Message queued", new() { ["id"] = part.Id });
             PublishStatus(part);
             ids.Add(part.Id);
@@ -559,6 +567,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         var at = Now;
         message.Status = status;
         message.UpdatedAt = at;
+        if (status != MessageStatuses.Queued) message.NextAttemptAt = null; // only a queued message waits for a time
         if (!await Store.UpdateMessageAsync(message, new MessageEventRecord(message.Id, status, at, detail), guard))
         {
             _logger?.LogWarning("messaging: {Id} was not moved to {Status}: it is no longer as expected (lease lost or changed meanwhile)", message.Id, status);
@@ -586,6 +595,25 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
                 : "every provider failed";
             await MoveAsync(message, MessageStatuses.Failed, message.Error, guard);
             return;
+        }
+        // suppressed since it was queued (a bounce, an unsubscribe): those recipients are dropped now
+        var stillOk = new List<string>();
+        foreach (var address in message.To)
+        {
+            var s = await Store.GetSuppressionAsync(message.Channel, address);
+            if (s == null || (s.Reason == SuppressionReasons.Unsubscribe && message.Category != MessageCategories.Marketing)) stillOk.Add(address);
+        }
+        string? suppressedNote = null;
+        if (stillOk.Count < message.To.Count)
+        {
+            suppressedNote = $"suppressed since it was queued: {string.Join(", ", message.To.Except(stillOk).Select(MessagingIds.MaskAddress))}";
+            if (stillOk.Count == 0)
+            {
+                message.Error = null;
+                await MoveAsync(message, MessageStatuses.Suppressed, suppressedNote, guard);
+                return;
+            }
+            message.To = stillOk;
         }
         var provider = chain[position].Provider;
         message.Provider = provider.Id;
@@ -617,6 +645,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         message.NextAttemptAt = null;
         // the lease may have ended while the provider worked: then another worker owns the row and this result is dropped
         var detail = $"{provider.Id} accepted it (attempt {message.ProviderAttempts})";
+        if (suppressedNote != null) detail += $"; {suppressedNote}";
         if (result.Unaccepted is { Count: > 0 } skipped) detail += $"; not accepted (will not be retried): {string.Join(", ", skipped)}";
         if (!await MoveAsync(message, result.Status, detail, guard)) return;
         foreach (var address in result.InvalidAddresses ?? [])
@@ -636,7 +665,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         var now = Now;
         if (message.ProviderAttempts <= BackoffSeconds.Length)
         {
-            var delay = pe.RetryAfterSeconds ?? BackoffSeconds[message.ProviderAttempts - 1];
+            var delay = Math.Min(pe.RetryAfterSeconds ?? BackoffSeconds[message.ProviderAttempts - 1], 7200); // a provider's Retry-After counts up to 2 hours
             message.NextAttemptAt = now.AddSeconds(delay);
             await MoveAsync(message, MessageStatuses.Queued, $"{providerId}: {pe.Message}; retry {message.ProviderAttempts} in {delay} s", guard);
             return;

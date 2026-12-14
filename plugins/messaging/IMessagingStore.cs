@@ -10,6 +10,9 @@ public interface IMessagingStore
     /// <summary>Saves a new message with its first event and its recipients (for the rate limit and the <c>to</c> filter), together.</summary>
     Task InsertMessageAsync(MessageRecord message, MessageEventRecord firstEvent, CancellationToken ct = default);
 
+    /// <summary>Saves several new messages with their first events in one transaction (a split push or chat): all of them or none. Throws <see cref="DuplicateIdempotencyKeyException"/> when a key is taken.</summary>
+    Task InsertMessagesAsync(IReadOnlyList<(MessageRecord Message, MessageEventRecord First)> messages, CancellationToken ct = default);
+
     Task<MessageRecord?> GetMessageAsync(string id, CancellationToken ct = default);
 
     /// <summary>The message with this idempotency key created at or after <paramref name="since"/>.</summary>

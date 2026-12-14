@@ -117,29 +117,37 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         MessageId = e.MessageId, Status = e.Status, At = Db(e.At), Detail = e.Detail is { Length: > 2000 } ? e.Detail[..2000] : e.Detail,
     };
 
-    public async Task InsertMessageAsync(MessageRecord message, MessageEventRecord firstEvent, CancellationToken ct = default)
+    public Task InsertMessageAsync(MessageRecord message, MessageEventRecord firstEvent, CancellationToken ct = default) => InsertMessagesAsync([(message, firstEvent)], ct);
+
+    public async Task InsertMessagesAsync(IReadOnlyList<(MessageRecord Message, MessageEventRecord First)> messages, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
         l.Db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
-        if (message.IdempotencyKey != null)
+        foreach (var (message, firstEvent) in messages)
         {
-            // the key is unique: one older than 24 hours no longer answers for it, so it makes way for this message
-            var cutoff = Db(message.CreatedAt - TimeSpan.FromHours(24));
-            await l.Db.Set<MessageEntity>().Where(m => m.IdempotencyKey == message.IdempotencyKey && m.CreatedAt < cutoff).ExecuteUpdateAsync(s => s.SetProperty(m => m.IdempotencyKey, (string?)null), ct);
+            if (message.IdempotencyKey != null)
+            {
+                // the key is unique: one older than 24 hours is released (its message keeps no key) so this message can use it
+                var cutoff = Db(message.CreatedAt - TimeSpan.FromHours(24));
+                await l.Db.Set<MessageEntity>().Where(m => m.IdempotencyKey == message.IdempotencyKey && m.CreatedAt < cutoff).ExecuteUpdateAsync(s => s.SetProperty(m => m.IdempotencyKey, (string?)null), ct);
+            }
+            var entity = new MessageEntity();
+            Fill(entity, message);
+            l.Db.Set<MessageEntity>().Add(entity);
+            foreach (var address in message.To.Select(a => a.ToLowerInvariant()).Distinct())
+                l.Db.Set<MessageRecipientEntity>().Add(new MessageRecipientEntity { MessageId = message.Id, Address = address, Channel = message.Channel, CreatedAt = Db(message.CreatedAt) });
+            l.Db.Set<MessageEventEntity>().Add(EventRow(firstEvent));
         }
-        var entity = new MessageEntity();
-        Fill(entity, message);
-        l.Db.Set<MessageEntity>().Add(entity);
-        foreach (var address in message.To.Select(a => a.ToLowerInvariant()).Distinct())
-            l.Db.Set<MessageRecipientEntity>().Add(new MessageRecipientEntity { MessageId = message.Id, Address = address, Channel = message.Channel, CreatedAt = Db(message.CreatedAt) });
-        l.Db.Set<MessageEventEntity>().Add(EventRow(firstEvent));
         try
         {
+            // one SaveChanges is one transaction
+            await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
             await l.Db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
         }
-        catch (DbUpdateException ex) when (message.IdempotencyKey != null && QcliEfStoreSchema.IsUniqueViolation(ex))
+        catch (DbUpdateException ex) when (messages.Any(m => m.Message.IdempotencyKey != null) && QcliEfStoreSchema.IsUniqueViolation(ex))
         {
-            throw new DuplicateIdempotencyKeyException(message.IdempotencyKey);
+            throw new DuplicateIdempotencyKeyException(messages.First(m => m.Message.IdempotencyKey != null).Message.IdempotencyKey!);
         }
     }
 

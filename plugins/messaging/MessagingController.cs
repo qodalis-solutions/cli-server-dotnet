@@ -144,8 +144,17 @@ public sealed class MessagingPublicController(MessagingService messaging) : Cont
     [HttpPost("webhooks/{providerId}")]
     public async Task<IActionResult> Webhook(string providerId, CancellationToken ct)
     {
-        using var reader = new StreamReader(Request.Body, System.Text.Encoding.UTF8);
-        var body = await reader.ReadToEndAsync(ct);
+        // the body is read as it streams and refused past 1 MB: nobody can make the server hold more
+        const int Max = 1_048_576;
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        int read;
+        while ((read = await Request.Body.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + read > Max) throw new MessagingException("the webhook body is larger than 1 MB", 413);
+            buffer.Write(chunk, 0, read);
+        }
+        var body = System.Text.Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
         var headers = Request.Headers.ToDictionary(h => h.Key.ToLowerInvariant(), h => string.Join(",", h.Value.ToArray()!), StringComparer.Ordinal);
         await messaging.HandleWebhookAsync(providerId, new ProviderWebhookRequest(headers, body), ct);
         return Ok(new { ok = true });
