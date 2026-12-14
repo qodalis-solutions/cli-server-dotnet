@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Plugin.Messaging;
 using Qodalis.Cli.Plugin.Messaging.Smtp;
 using static Qodalis.Cli.Tests.MessagingTestHost;
@@ -239,22 +240,22 @@ public abstract class MessagingReviewTests(bool sqlite)
     [Fact]
     public async Task AShutdown_StopsClaiming_ButLetsTheSendInFlightFinish()
     {
-        await using var h = await StartAsync(o => o.TickInterval = TimeSpan.FromMilliseconds(50));
+        await using var h = await StartAsync();
+        h.Messaging.Options.TickInterval = TimeSpan.FromMilliseconds(50); // only this background ticks (the host's was started without a tick)
         var slow = new SlowProvider("slow");
         h.Messaging.AddProvider(slow, 1);
-        var background = new MessagingBackground(h.Messaging, h.Host.Services, Microsoft.Extensions.Logging.Abstractions.NullLogger<MessagingBackground>.Instance);
-        await background.StartAsync(CancellationToken.None);
+        // the host's own background service (its loop reads the interval each round)
+        var background = h.Host.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().OfType<MessagingBackground>().Single();
         var (id, _) = await h.SendEmailAsync(new { provider = "slow" });
         h.Messaging.Wake();
         for (var i = 0; i < 100 && Volatile.Read(ref slow.Calls) == 0; i++) await Task.Delay(20);
         Assert.Equal(1, Volatile.Read(ref slow.Calls));
         var stopping = background.StopAsync(CancellationToken.None);
         await Task.Delay(300);
-        Assert.False(stopping.IsCompleted); // waiting for the send in flight, not cancelling it
+        Assert.False(stopping.IsCompleted, stopping.Exception?.ToString() ?? "completed without waiting"); // waiting for the send in flight, not cancelling it
         slow.Gate.SetResult();
         await stopping.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal("sent", Str(await h.MessageAsync(id), "status"));
-        background.Dispose();
     }
 
     [Fact]
