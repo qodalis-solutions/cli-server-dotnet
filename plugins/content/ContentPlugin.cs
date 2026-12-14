@@ -44,7 +44,7 @@ public sealed class ContentPluginEntry : ICliPluginEntry
         },
         new()
         {
-            Key = "maxAgeSeconds", Label = "Cache (seconds)", Description = "max-age of the public API's answers", Type = CliConfigEntryTypes.Number, Default = 60,
+            Key = "cacheSeconds", Label = "Cache (seconds)", Description = "max-age of the public API's answers", Type = CliConfigEntryTypes.Number, Default = 60,
             RequiresRestart = true, Validation = new CliConfigValidation { Min = 0, Max = 86400 },
         },
     ];
@@ -61,7 +61,7 @@ public sealed class ContentPluginEntry : ICliPluginEntry
             if (settings.Text("feedTitle") is { Length: > 0 } title) o.FeedTitle = title;
             if (settings.Text("feedDescription") is { Length: > 0 } description) o.FeedDescription = description;
             if (settings.Text("publicApiBaseUrl") is { Length: > 0 } apiUrl) o.PublicApiBaseUrl = apiUrl;
-            o.MaxAgeSeconds = (int)settings.Number("maxAgeSeconds", 60);
+            o.MaxAgeSeconds = (int)settings.Number("cacheSeconds", settings.Number("maxAgeSeconds", 60));
         });
     }
 }
