@@ -1,0 +1,204 @@
+using System.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Qodalis.Cli.Extensions;
+using Qodalis.Cli.Plugin.Content;
+using Qodalis.Cli.Plugin.Content.EfCore;
+using Qodalis.Cli.Plugin.Databases;
+using Qodalis.Cli.Tests.Helpers;
+using static Qodalis.Cli.Tests.ContentTestHost;
+
+namespace Qodalis.Cli.Tests;
+
+/// <summary>A host's own context (RateBell's): the content entities mapped into it, its migrations create the tables.</summary>
+public sealed class ContentHostDbContext(DbContextOptions<ContentHostDbContext> options) : DbContext(options)
+{
+    public DbSet<MigrationNote> Notes => Set<MigrationNote>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.ApplyQcliContent();
+}
+
+/// <summary>The EF Core store: the tables of the spec, a host's context, the databases plugin's <c>qcli-content</c> source.</summary>
+public sealed class ContentEfCoreTests : IAsyncLifetime
+{
+    private readonly string _file = Path.Combine(Path.GetTempPath(), $"qcli-content-ef-{Guid.NewGuid():N}.db");
+
+    private string ConnectionString => $"Data Source={_file}";
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public Task DisposeAsync()
+    {
+        SqliteConnection.ClearAllPools();
+        File.Delete(_file);
+        return Task.CompletedTask;
+    }
+
+    private List<string> Tables()
+    {
+        using var connection = new SqliteConnection(ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
+        using var reader = command.ExecuteReader();
+        var names = new List<string>();
+        while (reader.Read()) names.Add(reader.GetString(0));
+        return names;
+    }
+
+    private List<string> Columns(string table)
+    {
+        using var connection = new SqliteConnection(ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT name FROM pragma_table_info('{table}') ORDER BY cid";
+        using var reader = command.ExecuteReader();
+        var names = new List<string>();
+        while (reader.Read()) names.Add(reader.GetString(0));
+        return names;
+    }
+
+    private static readonly string[] SpecTables =
+    [
+        "QcliContentArticleCategories", "QcliContentArticles", "QcliContentCategories", "QcliContentComments", "QcliContentReports", "QcliContentRevisions",
+        "QcliContentSettings", "QcliContentSlugs", "QcliContentSources", "QcliContentTags", "QcliContentTerms",
+    ];
+
+    [Fact]
+    public async Task TheStoreCreatesTheTablesOfTheSpec_OnFirstUse()
+    {
+        await using var h = await ContentTestHost.StartAsync(sqlite: true);
+        await h.CreateAsync(new { title = "First" });
+        // the host's file is the test's own: look at the one the host made through the store's context
+        var store = Assert.IsType<EfCoreContentStore<ContentDbContext>>(h.Store);
+        Assert.NotNull(store);
+        await using var db = await h.Host.Services.GetRequiredService<IDbContextFactory<ContentDbContext>>().CreateDbContextAsync();
+        var tables = db.Model.GetEntityTypes().Select(e => e.GetTableName()).Order().ToList();
+        Assert.Equal(SpecTables, tables);
+        Assert.Equal(
+            new[] { "Id", "Kind", "Slug", "Title", "Excerpt", "Body", "SourceUrl", "SourceId", "CoverUrl", "Language", "Authors", "Status", "PublishAt", "PublishedAt", "CreatedAt",
+                "UpdatedAt", "CreatedBy", "UpdatedBy", "MetaTitle", "MetaDescription", "CanonicalUrl", "OgImageUrl", "CommentsMode", "CommentCount", "Revision" }.Order(StringComparer.Ordinal),
+            db.Model.FindEntityType(typeof(ContentArticleEntity))!.GetProperties().Select(p => p.GetColumnName()).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            new[] { "Id", "ArticleId", "ParentId", "AuthorUserId", "AuthorName", "AuthorEmail", "Body", "Status", "CreatedAt", "EditedAt", "Ip", "ReportCount" }.Order(StringComparer.Ordinal),
+            db.Model.FindEntityType(typeof(ContentCommentEntity))!.GetProperties().Select(p => p.GetColumnName()).Order(StringComparer.Ordinal));
+    }
+
+    private async Task<IHost> StartHostContextAsync(bool migrate = true)
+    {
+        var host = await new HostBuilder().ConfigureWebHost(web =>
+        {
+            web.UseTestServer();
+            web.ConfigureServices(services =>
+            {
+                // the host's context, scoped as AddDbContext does; its migrations (here EnsureCreated) create the tables
+                services.AddDbContext<ContentHostDbContext>(o => o.UseSqlite(ConnectionString));
+                services.AddControllers().AddCli(cli => cli.AddContent().AddContentEfCore<ContentHostDbContext>());
+            });
+            web.Configure(app =>
+            {
+                app.UseRouting();
+                app.UseEndpoints(e => e.MapControllers());
+                app.UseCli();
+            });
+        }).StartAsync();
+        if (migrate)
+        {
+            using var scope = host.Services.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<ContentHostDbContext>().Database.EnsureCreatedAsync();
+        }
+        return host;
+    }
+
+    [Fact]
+    public async Task AHostsOwnContext_HoldsTheTables_UnderTheNamesOfTheSpec()
+    {
+        using var host = await StartHostContextAsync();
+        Assert.Equal(new[] { "Notes" }.Concat(SpecTables).Order(StringComparer.Ordinal).ToList(), Tables());
+        Assert.Equal(["ArticleId", "Taxonomy", "Value"], Columns("QcliContentTerms").Order(StringComparer.Ordinal));
+        Assert.Equal(["Key", "Value"], Columns("QcliContentSettings").Order(StringComparer.Ordinal));
+        Assert.Equal(["CommentId", "CreatedAt", "Id", "Reason", "ReporterUserId"], Columns("QcliContentReports").Order(StringComparer.Ordinal));
+
+        var client = host.GetTestClient();
+        var created = await client.PostAsync($"{Admin}/articles", new StringContent("""{"title":"In the host","status":"published","tags":["x"],"terms":{"c":["EUR"]}}""", System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var list = await client.GetStringAsync($"{Public}/articles?tag=x&taxonomy.c=EUR");
+        Assert.Contains("In the host", list);
+
+        // what the store wrote is in the host's tables, with the old slug and the revision
+        using var scope = host.Services.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<ContentHostDbContext>();
+        Assert.Equal(1, await context.Set<ContentArticleEntity>().CountAsync());
+        Assert.Equal(1, await context.Set<ContentRevisionEntity>().CountAsync());
+        Assert.Equal(1, await context.Set<ContentTermEntity>().CountAsync());
+    }
+
+    [Fact]
+    public async Task TheHostsContextIsNotCreatedBehindItsBack()
+    {
+        using var host = await StartHostContextAsync(migrate: false);
+        // the store does not create tables in the host's database (its migrations do): the first call fails
+        var client = host.GetTestClient();
+        await Assert.ThrowsAnyAsync<Exception>(() => client.GetAsync($"{Admin}/stats"));
+        Assert.Empty(Tables());
+    }
+
+    [Fact]
+    public async Task TheDatabasesPlugin_CreatesTheTablesAsSourceQcliContent()
+    {
+        await using var h = await UsersTestHost.StartAsync(configureCli: cli =>
+        {
+            cli.AddContent();
+            cli.AddContentEfCore(o => o.UseSqlite(ConnectionString), o => o.EnsureCreated = false);
+            cli.AddDatabases(m => m.AddContentSchema("cli", db => db.ApplyMigrationsOnStartup()));
+        });
+        var databases = h.Host.Services.GetRequiredService<CliDatabases>();
+        var status = await databases.Require("cli").StatusAsync();
+        Assert.Equal(["qcli-content:1 applied"], status.Select(s => $"{s.Source}:{s.Id} {s.Status}"));
+        Assert.Equal(SpecTables, Tables().Where(t => t.StartsWith("QcliContent", StringComparison.Ordinal)).ToList());
+
+        // and the store works on them without creating anything itself
+        var content = h.Host.Services.GetRequiredService<ContentService>();
+        var article = await content.CreateArticleAsync(new ContentArticleInput { Title = "Migrated", Present = { "title" } }, ContentActor.System());
+        Assert.Equal("migrated", article.Slug);
+        Assert.Equal("migrated", (await h.Host.Services.GetRequiredService<IContentStore>().GetArticleBySlugAsync("migrated"))!.Slug);
+    }
+
+    [Fact]
+    public async Task TablePrefixAndSchemaOptions_NameTheTables()
+    {
+        await using var h = await UsersTestHost.StartAsync(configureCli: cli =>
+        {
+            cli.AddContent();
+            cli.AddContentEfCore(o => o.UseSqlite(ConnectionString), o => o.TablePrefix = "Blog");
+        });
+        var content = h.Host.Services.GetRequiredService<ContentService>();
+        await content.CreateArticleAsync(new ContentArticleInput { Title = "Prefixed", Present = { "title" } }, ContentActor.System());
+        Assert.Contains("BlogContentArticles", Tables());
+        Assert.DoesNotContain("QcliContentArticles", Tables());
+    }
+
+    [Fact]
+    public async Task TheStore_DoesNotLoseWhatItWrote_AcrossInstances_AndKeepsTheUniqueSourceUrl()
+    {
+        await using var h = await UsersTestHost.StartAsync(configureCli: cli =>
+        {
+            cli.AddContent();
+            cli.AddContentEfCore(o => o.UseSqlite(ConnectionString));
+        });
+        var content = h.Host.Services.GetRequiredService<ContentService>();
+        var article = await content.CreateArticleAsync(new ContentArticleInput { Kind = "link", Title = "Linked", SourceUrl = "https://x.example/a", Present = { "kind", "title", "sourceUrl" } }, ContentActor.System());
+        // two links, no source URL: several NULLs are fine; the same URL twice is refused by the database too
+        await content.CreateArticleAsync(new ContentArticleInput { Title = "One", Present = { "title" } }, ContentActor.System());
+        await content.CreateArticleAsync(new ContentArticleInput { Title = "Two", Present = { "title" } }, ContentActor.System());
+        var store = h.Host.Services.GetRequiredService<IContentStore>();
+        var duplicate = new ContentArticle { Id = "dup", Slug = "dup", Title = "Dup", Kind = "link", SourceUrl = "https://x.example/a", Status = "draft", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow };
+        await Assert.ThrowsAnyAsync<DbUpdateException>(() => store.SaveArticleAsync(duplicate, [], null, 5));
+        Assert.Equal(article.Id, (await store.GetArticleBySourceUrlAsync("https://x.example/a"))!.Id);
+    }
+}

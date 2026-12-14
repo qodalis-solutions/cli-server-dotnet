@@ -1107,6 +1107,8 @@ sign-out, expiry and revocation. The control messages `connected`, `disconnect` 
 | [`Qodalis.Cli.Plugin.Logs.Seq`](plugins/logs-seq) | Logs in Seq: persistent, shared by several services, the Console's log history | `cli.AddSeqLogs(...)` |
 | [`Qodalis.Cli.Plugin.Admin`](plugins/admin) | Qodalis Console at `/qcli/admin` and the `admin` command | `cli.AddAdmin(...)` + `app.UseQodalisAdmin()` |
 | [`Qodalis.Cli.Plugin.Weather`](plugins/weather) | Example plugin: `weather current`, `weather forecast`, the weather API (`/api/v1/qcli/weather`) and the Console's Weather page | `cli.AddWeather()` |
+| [`Qodalis.Cli.Plugin.Content`](plugins/content) | Articles and links with comments, moderation, a feed importer (RSS/Atom), public API, feeds and sitemap; Console page, terminal (`content`), MCP | `cli.AddContent(...)` |
+| [`Qodalis.Cli.Plugin.Content.EfCore`](plugins/content-efcore) | EF Core store for the content plugin (own context or `ApplyQcliContent()` in yours; `qcli-content` schema source) | `cli.AddContentEfCore(...)` |
 | [`Qodalis.Cli.Plugin.Docker`](plugins/docker) | Docker containers, images, compose stacks (create, update and deploy them with the `docker compose` CLI), volumes and networks of one or more hosts through the Docker Engine API: a Console page, the terminal (`docker`), MCP, a REST API and an interactive exec WebSocket; opt-in, hide / protect / read-only rules, audit | `cli.AddDocker(...)` |
 | [`plugins/aws`](plugins/aws) | AWS commands (S3, EC2, Lambda, CloudWatch, SNS, SQS, IAM, DynamoDB, ECS) | `cli.AddModule(new AwsModule())` |
 

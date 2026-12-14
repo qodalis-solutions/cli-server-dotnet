@@ -12,7 +12,6 @@ namespace Qodalis.Cli.Plugin.Content.EfCore;
 /// </summary>
 public sealed class ContentEfCorePluginEntry : ICliPluginEntry
 {
-    public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["content"] = "*" };
 
     public void Register(CliPluginContext context)
     {
