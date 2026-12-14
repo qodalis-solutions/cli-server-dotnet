@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Qodalis.Cli.Controllers;
 using Qodalis.Cli.Services;
 
 namespace Qodalis.Cli.Plugin.Admin.Controllers;
@@ -26,17 +27,14 @@ public class WsClientsController : ControllerBase
     [HttpGet]
     public IActionResult GetClients()
     {
-        var clients = _eventSocketManager.GetClients();
-        return Ok(new
-        {
-            clients = clients.Select(c => new
-            {
-                id = c.Id,
-                connectedAt = c.ConnectedAt,
-                remoteAddress = c.RemoteAddress,
-                type = c.Type,
-            }),
-            total = clients.Count,
-        });
+        var paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        if (bad != null) return bad;
+        var q = Request.Query["q"].ToString();
+        var clients = _eventSocketManager.GetClients().Where(c => CliListPage.Matches(q, c.Id, c.RemoteAddress, c.Type)).ToList();
+        var views = clients.Select(c => new { id = c.Id, connectedAt = c.ConnectedAt, remoteAddress = c.RemoteAddress, type = c.Type }).ToList();
+        // without a page the answer is what it always was
+        if (!paged) return Ok(new { clients = views, total = views.Count });
+        // newest connection first
+        return Ok(CliListPage.Of([.. views.OrderByDescending(v => v.connectedAt)], page, size));
     }
 }

@@ -159,6 +159,31 @@ public sealed class NotificationsApiTests : IAsyncLifetime
     private static CliNotificationInput Note(string key, string severity = "info", string? title = null, string? permission = null, string? link = null) =>
         NotificationServiceTests.Input(key, severity, title ?? $"About {key}", permission: permission, link: link);
 
+    // ---------------------------------------------------------------- paging
+
+    [Fact]
+    public async Task Notifications_AndCommands_ArePaged_AndKeepTheOldAnswerWithoutPage()
+    {
+        await using var h = await StartAsync();
+        for (var i = 0; i < 5; i++) h.Notifications.Notify(Note($"n{i}", i == 4 ? "error" : "info"));
+        async Task<(int, JsonElement)> Get(string url)
+        {
+            var res = await Send(h.Client, HttpMethod.Get, url);
+            return ((int)res.StatusCode, JsonSerializer.Deserialize<JsonElement>(await res.Content.ReadAsStringAsync()));
+        }
+        await PagingChecks.CheckAsync(Get, Url, 5);
+        Assert.Equal(1, (await Get($"{Url}?page=1&severity=error")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(5, (await Get($"{Url}?page=1")).Item2.GetProperty("unreadCount").GetInt32());
+        Assert.Equal(JsonValueKind.Object, (await Get(Url)).Item2.ValueKind);
+        Assert.True((await Get(Url)).Item2.TryGetProperty("items", out _));
+
+        var commands = (await Get("/api/v1/qcli/commands")).Item2.GetArrayLength();
+        await PagingChecks.CheckAsync(Get, "/api/v1/qcli/commands", commands);
+        Assert.True((await Get("/api/v1/qcli/commands?page=1&q=zzzz-no-such")).Item2.GetProperty("total").GetInt32() == 0);
+        var names = (await Get($"/api/v1/qcli/commands?page=1&size=100")).Item2.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("command").GetString()!).ToList();
+        Assert.Equal([.. names.Order(StringComparer.Ordinal)], names);
+    }
+
     // ---------------------------------------------------------------- open server
 
     [Fact]

@@ -60,8 +60,15 @@ public class FileSystemController : ControllerBase, IActionFilter
         _logger.LogDebug("Listing directory: {Path}", path);
         try
         {
+            var paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+            if (bad != null) return bad;
             var entries = await _provider.ListAsync(path, ct);
-            return Ok(new { Entries = entries });
+            // a text filter on the name applies with or without paging
+            if (Request.Query.TryGetValue("q", out var q) && q.ToString().Length > 0) entries = [.. entries.Where(e => CliListPage.Matches(q, e.Name))];
+            if (!paged) return Ok(new { Entries = entries });
+            // directories first, then by name
+            var ordered = entries.OrderBy(e => e.Type == "directory" ? 0 : 1).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            return Ok(CliListPage.Of(ordered, page, size));
         }
         catch (FileStorageNotFoundError ex)
         {

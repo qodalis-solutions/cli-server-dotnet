@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Qodalis.Cli.Controllers;
 using Qodalis.Cli.Plugin.Users.Models;
 using Qodalis.Cli.Plugin.Users.Services;
 
@@ -24,8 +25,20 @@ public class UsersController : UsersControllerBase
     /// <summary>List users (<c>?query=&amp;skip=&amp;take=</c>). Requires <c>users:read</c>.</summary>
     [HttpGet]
     [UsersPermission(UsersPermissions.UsersRead)]
-    public async Task<IActionResult> GetAll([FromQuery] string? query, [FromQuery] int? skip, [FromQuery] int? take) =>
-        JsonOk(await _users.ListUsersAsync(query, skip, take));
+    public async Task<IActionResult> GetAll([FromQuery] string? query, [FromQuery] int? skip, [FromQuery] int? take, [FromQuery] string? q, [FromQuery] string? group, [FromQuery] string? disabled)
+    {
+        if (!CliListPage.TryRead(Request.Query, out var page, out var size, out var bad))
+            return bad ?? JsonOk(await _users.ListUsersAsync(query, skip, take));
+        // paged: `q` over login and email, `group`, `disabled`; ordered by login
+        if (!string.IsNullOrEmpty(disabled) && disabled != "true" && disabled != "false") throw UsersApiException.BadRequest("disabled must be true or false");
+        var all = (await _users.ListUsersAsync(null, null, null))
+            .Where(u => CliListPage.Matches(q ?? query, u.Name, u.Email)
+                && (string.IsNullOrEmpty(group) || u.Groups.Contains(group, StringComparer.OrdinalIgnoreCase))
+                && (string.IsNullOrEmpty(disabled) || u.Disabled == (disabled == "true")))
+            .OrderBy(u => u.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        var result = CliListPage.Of(all, page, size);
+        return JsonOk(new { items = result.Items, total = result.Total });
+    }
 
     /// <summary>Get a user by id or name. Requires <c>users:read</c> or self.</summary>
     [HttpGet("{idOrName}")]
