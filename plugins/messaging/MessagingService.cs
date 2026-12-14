@@ -230,6 +230,46 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         await Store.RequeueStuckAsync(Now - StuckAfter, Now, ct);
     }
 
+    /// <summary>The ids of the providers in use (code and stored).</summary>
+    internal IReadOnlyCollection<string> ProviderIds => [.. _providers.Keys];
+
+    private DateTimeOffset _lastReload = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// Several processes can share one database: the stored providers are read again every minute, so a provider another process added, changed
+    /// or removed is seen here too (the process that made the change applies it at once).
+    /// </summary>
+    internal async Task ReloadProvidersIfDueAsync(CancellationToken ct)
+    {
+        var now = Now;
+        if (now - _lastReload < TimeSpan.FromMinutes(1)) return;
+        _lastReload = now;
+        var stored = (await Store.ListProvidersAsync(ct)).ToDictionary(p => p.Id);
+        foreach (var (id, entry) in _providers.ToArray())
+            if (!entry.ReadOnly && !stored.ContainsKey(id))
+            {
+                _providers.TryRemove(id, out _);
+                _providerErrors.TryRemove(id, out _);
+            }
+        foreach (var record in stored.Values)
+        {
+            if (_providers.TryGetValue(record.Id, out var known) && (known.ReadOnly || SameRecord(known.Record, record))) continue;
+            try
+            {
+                Instantiate(record);
+                _providerErrors.TryRemove(record.Id, out _);
+            }
+            catch (Exception ex)
+            {
+                _providers.TryRemove(record.Id, out _);
+                _providerErrors[record.Id] = ex.Message;
+            }
+        }
+    }
+
+    private static bool SameRecord(ProviderRecord? a, ProviderRecord b) =>
+        a != null && a.Type == b.Type && a.Priority == b.Priority && a.Enabled == b.Enabled && a.Channels.SequenceEqual(b.Channels) && a.Settings.ToJsonString() == b.Settings.ToJsonString();
+
     private async Task StartStoredAsync(CancellationToken ct)
     {
         foreach (var record in await Store.ListProvidersAsync(ct))
@@ -498,6 +538,14 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
     {
         // outside the delivery loop: a long send never holds the requeue back
         await RequeueStuckIfDueAsync(ct);
+        try
+        {
+            await ReloadProvidersIfDueAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger?.LogWarning("messaging: the providers were not reloaded: {Message}", ex.Message);
+        }
         if (!await _tickGate.WaitAsync(0, ct))
         {
             _again = true;

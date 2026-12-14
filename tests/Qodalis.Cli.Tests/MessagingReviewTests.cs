@@ -153,6 +153,29 @@ public abstract class MessagingReviewTests(bool sqlite)
     }
 
     [Fact]
+    public async Task TwoProcessesOnOneDatabase_SeeTheSameProviders_WithinAMinute()
+    {
+        if (!sqlite) return; // two processes share a database only with a real one
+        await using var a = await StartAsync();
+        await using var b = await MessagingTestHost.StartAsync(true, sharedDb: a.DbPath);
+        Assert.Equal(HttpStatusCode.Created, (await a.PostAsync($"{Admin}/providers", new { id = "shared-cap", type = "capture", channels = new[] { "sms" }, priority = 3, enabled = true }, $"a;{All}")).Status);
+        Assert.DoesNotContain(b.Messaging.ProviderIds, id => id == "shared-cap"); // b has not looked yet
+        b.Time.Advance(TimeSpan.FromMinutes(2));
+        await b.Tick();
+        Assert.Contains("shared-cap", b.Messaging.ProviderIds);
+        // a change and a removal in a reach b as well
+        await a.PutAsync($"{Admin}/providers/shared-cap", new { priority = 4 }, $"a;{All}");
+        b.Time.Advance(TimeSpan.FromMinutes(2));
+        await b.Tick();
+        var (_, listed) = await b.GetAsync($"{Admin}/providers", $"a;{All}");
+        Assert.Equal(4, listed.GetProperty("items").EnumerateArray().Single(p => Str(p, "id") == "shared-cap").GetProperty("priority").GetInt32());
+        await a.SendAsync(HttpMethod.Delete, $"{Admin}/providers/shared-cap", configure: r => r.Headers.Add("X-Test-User", $"a;{All}"));
+        b.Time.Advance(TimeSpan.FromMinutes(2));
+        await b.Tick();
+        Assert.DoesNotContain("shared-cap", b.Messaging.ProviderIds);
+    }
+
+    [Fact]
     public async Task AnUnreadableSecret_ListsWithAnError_NeverFails_AndAnEncryptedValueIsRefused()
     {
         await using var h = await StartAsync();
@@ -296,7 +319,7 @@ public abstract class MessagingReviewTests(bool sqlite)
         h.Messaging.Wake();
         for (var i = 0; i < 100 && Volatile.Read(ref slow.Calls) == 0; i++) await Task.Delay(20);
         Assert.Equal(1, Volatile.Read(ref slow.Calls));
-        var stopping = background.StopAsync(CancellationToken.None);
+        var stopping = h.Host.StopAsync(); // a normal host stop runs the hosted service's drain
         await Task.Delay(300);
         Assert.False(stopping.IsCompleted, stopping.Exception?.ToString() ?? "completed without waiting"); // waiting for the send in flight, not cancelling it
         slow.Gate.SetResult();
