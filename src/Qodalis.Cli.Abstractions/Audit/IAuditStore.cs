@@ -32,6 +32,36 @@ public interface IAuditStore
         }
     }
 
+    /// <summary>
+    /// Counts over the whole range <c>[From, To)</c> of <paramref name="options"/> (its <c>Limit</c> and <c>Offset</c> are ignored): the total, the entries
+    /// per time bucket (<paramref name="buckets"/> buckets of <paramref name="bucketMs"/> milliseconds from <c>From</c>) and per event.
+    /// The default reads the log in chunks; a database store overrides it with queries.
+    /// </summary>
+    async Task<AuditStatistics> GetStatisticsAsync(AuditQueryOptions options, double bucketMs, int buckets)
+    {
+        var from = options.From!.Value.ToUnixTimeMilliseconds();
+        var counts = new int[buckets];
+        var events = new Dictionary<string, int>();
+        var total = 0;
+        for (var offset = 0; ; offset += 1000)
+        {
+            var chunk = await GetEntriesAsync(new AuditQueryOptions
+            {
+                Event = options.Event, Username = options.Username, Actor = options.Actor, From = options.From, To = options.To, Q = options.Q,
+                Limit = 1000, Offset = offset,
+            });
+            foreach (var e in chunk)
+            {
+                total++;
+                events[e.Event] = events.GetValueOrDefault(e.Event) + 1;
+                var index = (int)Math.Floor((e.Timestamp - from) / bucketMs);
+                if (index >= 0 && index < buckets) counts[index]++;
+            }
+            if (chunk.Count < 1000) break;
+        }
+        return new AuditStatistics(total, counts, [.. events.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal).Select(p => new AuditEventCount(p.Key, p.Value))]);
+    }
+
     Task ClearAsync();
 
     /// <summary>

@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Qodalis.Cli.Abstractions.Audit;
+using Qodalis.Cli.Abstractions.Insights;
 using Qodalis.Cli.Controllers;
 using Qodalis.Cli.Security;
 
@@ -82,6 +83,31 @@ public class CliAuditController : ControllerBase
             Offset = offset,
             Q = NullIfEmpty(q),
         }));
+    }
+
+    /// <summary>
+    /// Counts over the whole range, not a page: <c>{ total, buckets: [{ start, end, count }], byEvent: [{ event, count }] }</c> for the same
+    /// filters as the list (<c>event</c>, <c>username</c>, <c>q</c>) and a time range (<c>from</c>, <c>to</c>, <c>buckets</c>; the last 24 hours in 24 buckets by default).
+    /// </summary>
+    [HttpGet("stats")]
+    public async Task<IActionResult> GetStats([FromQuery(Name = "event")] string? @event, [FromQuery] string? username, [FromQuery] string? q,
+        [FromQuery] string? from = null, [FromQuery] string? to = null, [FromQuery] string? buckets = null)
+    {
+        if (!TryParseTime(from, out var f)) return BadRequest(new { error = "from must be an ISO 8601 time or epoch milliseconds" });
+        if (!TryParseTime(to, out var t)) return BadRequest(new { error = "to must be an ISO 8601 time or epoch milliseconds" });
+        if (!string.IsNullOrWhiteSpace(buckets) && !(int.TryParse(buckets, NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count is >= 1 and <= TimeBuckets.MaxCount))
+            return BadRequest(new { error = $"buckets must be a whole number from 1 to {TimeBuckets.MaxCount}", field = "buckets" });
+        var end = t ?? DateTimeOffset.UtcNow;
+        var start = f ?? end - TimeBuckets.DefaultSpan;
+        if (end <= start) return BadRequest(new { error = "to must be after from" });
+        var range = new TimeBuckets(start.UtcDateTime, end.UtcDateTime, string.IsNullOrWhiteSpace(buckets) ? TimeBuckets.DefaultCount : int.Parse(buckets, CultureInfo.InvariantCulture));
+        var stats = await _store.GetStatisticsAsync(new AuditQueryOptions { Event = NullIfEmpty(@event), Username = NullIfEmpty(username), Q = NullIfEmpty(q), From = start, To = end }, range.BucketMs, range.Count);
+        return Ok(new
+        {
+            total = stats.Total,
+            buckets = Enumerable.Range(0, range.Count).Select(i => new { start = TimeBuckets.Format(range.StartOf(i)), end = TimeBuckets.Format(i + 1 == range.Count ? range.Until : range.StartOf(i + 1)), count = stats.Counts[i] }),
+            byEvent = stats.ByEvent.Select(e => new { @event = e.Event, count = e.Count }),
+        });
     }
 
     /// <summary>Clears the log, then records who cleared it (<c>audit_cleared</c>).</summary>
