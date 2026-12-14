@@ -148,18 +148,27 @@ public sealed class ContentAdminController(ContentService content) : ControllerB
         return NoContent();
     }
 
+    /// <summary>A case-insensitive <c>q</c> filter ordered prefix matches first, then the others, each by name (ordinal).</summary>
+    private static List<T> Searched<T>(IEnumerable<T> all, string? q, Func<T, string> name)
+    {
+        q = q?.Trim();
+        if (string.IsNullOrEmpty(q)) return [.. all.OrderBy(name, StringComparer.Ordinal)];
+        return [.. all.Where(x => name(x).Contains(q, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(x => name(x).StartsWith(q, StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(name, StringComparer.Ordinal)];
+    }
+
     [HttpGet("taxonomies")]
-    public async Task<IActionResult> Taxonomies([FromQuery] int? page, [FromQuery] int? size, CancellationToken ct) =>
-        Ok(PageOf([.. (await content.ListTaxonomiesAsync(Actor, ct)).OrderBy(t => t.Key, StringComparer.Ordinal)], page, size,
+    public async Task<IActionResult> Taxonomies([FromQuery] int? page, [FromQuery] int? size, [FromQuery] string? q, CancellationToken ct) =>
+        Ok(PageOf(Searched(await content.ListTaxonomiesAsync(Actor, ct), q, t => t.Key), page, size,
             t => new { key = t.Key, valueCount = t.Values.Count, values = t.Values.OrderBy(v => v.Value, StringComparer.Ordinal).Take(100).Select(v => new { value = v.Value, count = v.Count }) }));
 
-    /// <summary>The values of one taxonomy, paged (a taxonomy can have thousands).</summary>
+    /// <summary>The values of one taxonomy, paged (a taxonomy can have thousands); <c>q</c> filters them, prefix matches first.</summary>
     [HttpGet("taxonomies/{key}/values")]
-    public async Task<IActionResult> TaxonomyValues(string key, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct)
+    public async Task<IActionResult> TaxonomyValues(string key, [FromQuery] int? page, [FromQuery] int? size, [FromQuery] string? q, CancellationToken ct)
     {
         var taxonomy = (await content.ListTaxonomiesAsync(Actor, ct)).FirstOrDefault(t => t.Key == key) ?? throw ContentException.NotFound("taxonomy not found");
         var (p, s) = (Page(page), Size(size));
-        var values = taxonomy.Values.OrderBy(v => v.Value, StringComparer.Ordinal).ToList();
+        var values = Searched(taxonomy.Values, q, v => v.Value);
         return Ok(new { key = taxonomy.Key, items = values.Skip((p - 1) * s).Take(s).Select(v => new { value = v.Value, count = v.Count }).ToList(), total = values.Count });
     }
 
