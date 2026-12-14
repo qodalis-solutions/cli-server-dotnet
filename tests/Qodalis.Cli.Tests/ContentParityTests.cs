@@ -281,4 +281,44 @@ public abstract partial class ContentTests
         await using var ok = await ContentTestHost.StartAsync(sqlite, cli: c => c.AddPublicRoute("/api/qcli/mine/public"));
         Assert.NotNull(ok);
     }
+
+    // ---------------------------------------------------------------- second review
+
+    [Fact]
+    public async Task UnknownSorts_AreRefused_OnAdminAndPublicLists()
+    {
+        await using var h = await StartAsync();
+        Assert.Equal(HttpStatusCode.BadRequest, (await h.GetAsync($"{Admin}/articles?sort=-title")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await h.GetAsync($"{Admin}/articles?sort=title")).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await h.GetAsync($"{Public}/articles?sort=bogus")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await h.GetAsync($"{Public}/articles?sort=title")).Status);
+    }
+
+    [Fact]
+    public async Task TheGuestRateLimit_MustBeAtLeastOne()
+    {
+        await using var h = await StartAsync();
+        var (status, body) = await h.PutAsync($"{Admin}/settings", new { guestRateLimitPerHour = 0 });
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("guestRateLimitPerHour", Str(body, "field"));
+        Assert.Equal(HttpStatusCode.OK, (await h.PutAsync($"{Admin}/settings", new { guestRateLimitPerHour = 1 })).Status);
+    }
+
+    [Fact]
+    public async Task ChangesTakeTheIdOnly_ASlugIsA404()
+    {
+        await using var h = await StartAsync();
+        var created = await h.CreateAsync(new { title = "Slug Target", body = "x" });
+        var slug = Str(created, "slug");
+        Assert.Equal(HttpStatusCode.NotFound, (await h.PutAsync($"{Admin}/articles/{slug}", new { title = "Changed" })).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await h.SendAsync(HttpMethod.Delete, $"{Admin}/articles/{slug}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await h.PutAsync($"{Admin}/articles/{Str(created, "id")}", new { title = "Changed" })).Status);
+    }
+
+    [Fact]
+    public async Task APermissionOverlappingAPublicRoute_IsRefused_InEitherOrder()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() => ContentTestHost.StartAsync(sqlite, cli: c => c.AddPublicRoute("/api/qcli/other/area").AddRoutePermission("/api/qcli/other/area/sub", "x:read")));
+        await Assert.ThrowsAsync<ArgumentException>(() => ContentTestHost.StartAsync(sqlite, cli: c => c.AddPublicRoute("/api/qcli/other/area/sub").AddRoutePermission("/api/qcli/other/area", "x:read")));
+    }
 }
