@@ -1,0 +1,117 @@
+using System.Net;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Extensions;
+using Qodalis.Cli.Plugin.Content;
+using Qodalis.Cli.Plugin.Content.EfCore;
+using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Cli.Plugin.Messaging;
+using Qodalis.Cli.Plugin.Messaging.EfCore;
+using Qodalis.Cli.Tests;
+
+namespace Qodalis.Cli.Tests.RealDatabases;
+
+/// <summary>A fact that runs only when its connection string is in the environment (a throwaway database of the right kind).</summary>
+public sealed class RealDbFactAttribute : FactAttribute
+{
+    public RealDbFactAttribute(string environmentVariable)
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(environmentVariable))) Skip = $"set {environmentVariable} to a throwaway database to run this";
+    }
+}
+
+/// <summary>
+/// The content and messaging stores on real servers: PostgreSQL 17 (<c>QCLI_TEST_PG</c>), MySQL 8 (<c>QCLI_TEST_MYSQL</c>) and SQL Server 2022
+/// (<c>QCLI_TEST_MSSQL</c>), each a connection string. Every run uses its own table prefix. Without the variables the tests are skipped.
+/// </summary>
+public class RealDatabaseTests
+{
+    private static string Prefix() => "T" + Guid.NewGuid().ToString("N")[..8];
+
+    private static Action<DbContextOptionsBuilder> Use(string kind, string connection) => kind switch
+    {
+        "pg" => o => o.UseNpgsql(connection),
+        "mysql" => o => o.UseMySQL(connection),
+        _ => o => o.UseSqlServer(connection),
+    };
+
+    private static string Connection(string variable) => Environment.GetEnvironmentVariable(variable)!;
+
+    private static async Task ContentAsync(string kind, string variable)
+    {
+        var prefix = Prefix();
+        await using var h = await Qodalis.Cli.Tests.ContentTestHost.StartAsync(sqlite: false, cli: c => c.AddContentEfCore(Use(kind, Connection(variable)), o => o.TablePrefix = prefix));
+        const string Admin = Qodalis.Cli.Tests.ContentTestHost.Admin;
+        // the tables and every index exist (index creation failures are errors now, not silence)
+        var one = await h.CreateAsync(new { title = "One", kind = "link", sourceUrl = "https://x.example/Path" });
+        var two = await h.CreateAsync(new { title = "Two", kind = "link", sourceUrl = "https://x.example/path" });
+        Assert.NotEqual(Qodalis.Cli.Tests.ContentTestHost.Str(one, "id"), Qodalis.Cli.Tests.ContentTestHost.Str(two, "id")); // /Path and /path are different links
+        Assert.Equal(HttpStatusCode.Conflict, (await h.PostAsync($"{Admin}/articles", new { title = "Dup", kind = "link", sourceUrl = "https://x.example/Path" })).Status);
+        await using (var db = await h.Host.Services.GetRequiredService<IDbContextFactory<ContentDbContext>>().CreateDbContextAsync())
+            Assert.Empty(await QcliEfStoreSchema.EnsureIndexesAsync(db));
+
+        // the longest values the spec allows are stored
+        var long700 = "https://example.com/" + new string('a', 700 - 20);
+        var big = await h.PostAsync($"{Admin}/articles", new { title = new string((char)116, 500), kind = "link", sourceUrl = long700, coverUrl = long700 });
+        Assert.True(big.Status == HttpStatusCode.Created, big.Body.GetRawText());
+
+        // concurrent writers: one wins, the rest are conflicts, never errors
+        var id = Qodalis.Cli.Tests.ContentTestHost.Str(await h.CreateAsync(new { title = "Race", body = "start" }), "id");
+        var puts = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => h.PutAsync($"{Admin}/articles/{id}", new { body = $"edit {i}", revision = 1 })));
+        Assert.True(puts.Count(p => p.Status == HttpStatusCode.OK) <= 1); // a deadlock between writers is a conflict too, so possibly none
+        Assert.All(puts.Where(p => p.Status != HttpStatusCode.OK), p => Assert.Equal(HttpStatusCode.Conflict, p.Status));
+
+        // atomic reports
+        await h.PutAsync($"{Admin}/settings", new { reportThreshold = 100 });
+        await h.PublishedAsync("Post");
+        var comment = Qodalis.Cli.Tests.ContentTestHost.Str((await h.PostAsync($"{Qodalis.Cli.Tests.ContentTestHost.Public}/articles/post/comments", new { body = "hello" }, "mod;comments:moderate")).Body, "id");
+        var reports = await Task.WhenAll(Enumerable.Range(0, 10).Select(i => h.PostAsync($"{Qodalis.Cli.Tests.ContentTestHost.Public}/comments/{comment}/report", new { reason = "rude" }, $"u{i};commands:execute")));
+        Assert.All(reports, r => Assert.Equal(HttpStatusCode.NoContent, r.Status));
+        Assert.Equal(10, (await h.GetAsync($"{Admin}/comments?status=approved")).Body.GetProperty("items").EnumerateArray().Single(c => Qodalis.Cli.Tests.ContentTestHost.Str(c, "id") == comment).GetProperty("reportCount").GetInt32());
+
+        // tags are lowercase and found in any case
+        await h.CreateAsync(new { title = "Tagged", tags = new[] { "Rates" }, terms = new Dictionary<string, string[]> { ["Currencies"] = ["EUR"] } });
+        Assert.Equal(1, (await h.GetAsync($"{Admin}/articles?tag=RATES")).Body.GetProperty("total").GetInt32());
+        Assert.Equal(1, (await h.GetAsync($"{Admin}/articles?taxonomy.currencies=eur")).Body.GetProperty("total").GetInt32());
+    }
+
+    private static async Task MessagingAsync(string kind, string variable)
+    {
+        var prefix = Prefix();
+        await using var h = await Qodalis.Cli.Tests.MessagingTestHost.StartAsync(sqlite: false, cli: c => c.AddMessagingEfCore(Use(kind, Connection(variable)), o => o.TablePrefix = prefix));
+        var (id, status) = await h.SendEmailAsync(new { idempotencyKey = "k1", tags = new[] { "a" } });
+        Assert.Equal("queued", status);
+        Assert.Equal((id, status), await h.SendEmailAsync(new { idempotencyKey = "k1" }));
+        Assert.Equal(1, await h.Tick());
+        Assert.Equal("sent", Qodalis.Cli.Tests.MessagingTestHost.Str(await h.MessageAsync(id), "status"));
+        // claims are conditional updates: one winner
+        var (second, _) = await h.SendEmailAsync(to: "b@example.com");
+        var claims = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => h.Store.ClaimAsync(second, h.Time.GetUtcNow())));
+        Assert.Equal(1, claims.Count(c => c));
+        await using var db = await h.Host.Services.GetRequiredService<IDbContextFactory<MessagingDbContext>>().CreateDbContextAsync();
+        Assert.Empty(await QcliEfStoreSchema.EnsureIndexesAsync(db));
+        // a case-sensitive address column: suppressions of Ana@x and ana@x are one (addresses are lowercased) and the list works
+        await h.PostAsync($"{Qodalis.Cli.Tests.MessagingTestHost.Admin}/suppressions", new { channel = "email", address = "Ana@Example.com" }, $"a;{Qodalis.Cli.Tests.MessagingTestHost.All}");
+        Assert.Equal("suppressed", Qodalis.Cli.Tests.MessagingTestHost.Str((await h.PostAsync($"{Qodalis.Cli.Tests.MessagingTestHost.Admin}/send", new { channel = "email", to = new[] { "ana@example.com" }, subject = "s", text = "x" })).Body, "status"));
+        h.Time.Advance(TimeSpan.FromDays(100));
+        await h.Messaging.CleanupAsync();
+    }
+
+    [RealDbFact("QCLI_TEST_PG")]
+    public Task Content_OnPostgres() => ContentAsync("pg", "QCLI_TEST_PG");
+
+    [RealDbFact("QCLI_TEST_MYSQL")]
+    public Task Content_OnMySql() => ContentAsync("mysql", "QCLI_TEST_MYSQL");
+
+    [RealDbFact("QCLI_TEST_MSSQL")]
+    public Task Content_OnSqlServer() => ContentAsync("mssql", "QCLI_TEST_MSSQL");
+
+    [RealDbFact("QCLI_TEST_PG")]
+    public Task Messaging_OnPostgres() => MessagingAsync("pg", "QCLI_TEST_PG");
+
+    [RealDbFact("QCLI_TEST_MYSQL")]
+    public Task Messaging_OnMySql() => MessagingAsync("mysql", "QCLI_TEST_MYSQL");
+
+    [RealDbFact("QCLI_TEST_MSSQL")]
+    public Task Messaging_OnSqlServer() => MessagingAsync("mssql", "QCLI_TEST_MSSQL");
+}

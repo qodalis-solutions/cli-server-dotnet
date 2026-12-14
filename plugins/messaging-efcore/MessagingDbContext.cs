@@ -24,6 +24,27 @@ public static class MessagingModelBuilderExtensions
     public const string Messages = "Messages", Events = "MessageEvents", Recipients = "MessageRecipients", Templates = "MessageTemplates", Suppressions = "MessageSuppressions",
         Providers = "MessageProviders", Capture = "MessageCapture";
 
+    /// <summary>The collation for the provider the model is built for, found from the annotations its conventions set (SQL Server, MySQL); <c>null</c> elsewhere.</summary>
+    public static string? DetectCollation(ModelBuilder modelBuilder)
+    {
+        var names = modelBuilder.Model.GetAnnotations().Select(a => a.Name).ToList();
+        if (names.Any(n => n.StartsWith("SqlServer:", StringComparison.OrdinalIgnoreCase))) return "Latin1_General_100_BIN2";
+        if (names.Any(n => n.StartsWith("MySql:", StringComparison.OrdinalIgnoreCase) || n.StartsWith("MySQL:", StringComparison.OrdinalIgnoreCase))) return "utf8mb4_bin";
+        return null;
+    }
+
+    /// <summary>Compares a column case-sensitively; MySQL's EF providers need their own calls (Oracle's ignores <c>UseCollation</c>).</summary>
+    internal static void CaseSensitive(Microsoft.EntityFrameworkCore.Metadata.Builders.PropertyBuilder<string> property, int length, string? collation)
+    {
+        if (collation == null) return;
+        property.UseCollation(collation);
+        if (!collation.StartsWith("utf8", StringComparison.OrdinalIgnoreCase)) return;
+        var oracle = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(x => x.GetName().Name == "MySql.EntityFrameworkCore")
+            ?.GetType("MySql.EntityFrameworkCore.Extensions.MySQLPropertyBuilderExtensions");
+        foreach (var (name, value) in new[] { ("ForMySQLHasCharset", "utf8mb4"), ("ForMySQLHasCollation", collation) })
+            oracle?.GetMethod(name, [typeof(Microsoft.EntityFrameworkCore.Metadata.Builders.PropertyBuilder), typeof(string)])?.Invoke(null, [property, value]);
+    }
+
     /// <summary>The base names of every table.</summary>
     public static readonly IReadOnlyList<string> TableBaseNames = [Messages, Events, Recipients, Templates, Suppressions, Providers, Capture];
 
@@ -46,6 +67,7 @@ public static class MessagingModelBuilderExtensions
     /// <param name="caseSensitiveCollation">The collation of the key and address columns, compared case-sensitively (see <see cref="CaseSensitiveCollationFor"/>).</param>
     public static ModelBuilder ApplyQcliMessaging(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null, string? caseSensitiveCollation = null)
     {
+        caseSensitiveCollation ??= DetectCollation(modelBuilder);
         string Name(string baseName) => table?.Invoke(baseName) ?? "Qcli" + baseName;
 
         modelBuilder.Entity<MessageEntity>(e =>
@@ -101,7 +123,7 @@ public static class MessagingModelBuilderExtensions
             e.Property(t => t.Language).HasMaxLength(35);
             e.Property(t => t.Subject).HasMaxLength(500);
             e.Property(t => t.UpdatedBy).HasMaxLength(256);
-            if (caseSensitiveCollation != null) e.Property(t => t.Key).UseCollation(caseSensitiveCollation);
+            CaseSensitive(e.Property(t => t.Key), 200, caseSensitiveCollation);
         });
         modelBuilder.Entity<MessageSuppressionEntity>(e =>
         {
@@ -111,7 +133,7 @@ public static class MessagingModelBuilderExtensions
             e.Property(s => s.Address).HasMaxLength(320);
             e.Property(s => s.Reason).HasMaxLength(16);
             e.Property(s => s.Detail).HasMaxLength(500);
-            if (caseSensitiveCollation != null) e.Property(s => s.Address).UseCollation(caseSensitiveCollation);
+            CaseSensitive(e.Property(s => s.Address), 320, caseSensitiveCollation);
         });
         modelBuilder.Entity<MessageProviderEntity>(e =>
         {

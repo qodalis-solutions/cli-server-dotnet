@@ -333,7 +333,7 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         return Conflict();
     }
 
-    /// <summary>Whether the database refused a row for a unique index or a primary key, on any provider (SQLSTATE 23505, MySQL 1062, SQL Server 2601/2627, SQLite 19).</summary>
+    /// <summary>Whether the database refused a write for a unique index, a primary key or a deadlock with a concurrent writer, on any provider: the caller's answer is a 409.</summary>
     internal static bool IsKeyViolation(Exception error)
     {
         for (var e = error; e != null; e = e.InnerException)
@@ -343,8 +343,8 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
                 || text.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase) || text.Contains("PRIMARY KEY constraint", StringComparison.OrdinalIgnoreCase)
                 || text.Contains("unique index", StringComparison.OrdinalIgnoreCase) || text.Contains("23505")) return true;
             var number = e.GetType().GetProperty("Number")?.GetValue(e) as int?;
-            if (number is 1062 or 2601 or 2627) return true;
-            if (e.GetType().GetProperty("SqlState")?.GetValue(e) as string == "23505") return true;
+            if (number is 1062 or 2601 or 2627 or 1213 or 1205) return true; // duplicate keys, and the deadlock a concurrent writer caused (MySQL 1213, SQL Server 1205)
+            if (e.GetType().GetProperty("SqlState")?.GetValue(e) as string is "23505" or "40001" or "40P01") return true; // unique violation, serialization failure, deadlock
         }
         return false;
     }
