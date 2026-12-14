@@ -125,7 +125,7 @@ public sealed partial class MessagingService
         {
             Channel = MessagingInputs.Text(body, "channel"), To = to, Template = MessagingInputs.Text(body, "key") ?? "", Language = MessagingInputs.Text(body, "language"),
             Data = MessagingInputs.Object(body, "data") ?? [], Tags = ["test"], Priority = MessagePriorities.High,
-        }, caller, ct);
+        }, MessagingCaller.System, ct);
     }
 
     // ---------------------------------------------------------------- messages

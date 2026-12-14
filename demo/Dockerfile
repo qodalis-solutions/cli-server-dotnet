@@ -16,6 +16,11 @@ COPY plugins/public-api/Qodalis.Cli.Plugin.PublicApi.csproj plugins/public-api/
 COPY plugins/docs/Qodalis.Cli.Plugin.Docs.csproj plugins/docs/
 COPY plugins/portal/Qodalis.Cli.Plugin.Portal.csproj plugins/portal/
 COPY plugins/content/Qodalis.Cli.Plugin.Content.csproj plugins/content/
+COPY plugins/messaging/Qodalis.Cli.Plugin.Messaging.csproj plugins/messaging/
+COPY plugins/messaging-smtp/Qodalis.Cli.Plugin.Messaging.Smtp.csproj plugins/messaging-smtp/
+COPY plugins/messaging-resend/Qodalis.Cli.Plugin.Messaging.Resend.csproj plugins/messaging-resend/
+COPY plugins/messaging-fcm/Qodalis.Cli.Plugin.Messaging.Fcm.csproj plugins/messaging-fcm/
+COPY plugins/messaging-telegram/Qodalis.Cli.Plugin.Messaging.Telegram.csproj plugins/messaging-telegram/
 COPY plugins/data-explorer-sql/Qodalis.Cli.Plugin.DataExplorer.Sql.csproj plugins/data-explorer-sql/
 COPY plugins/data-explorer-mongo/Qodalis.Cli.Plugin.DataExplorer.Mongo.csproj plugins/data-explorer-mongo/
 COPY plugins/data-explorer-postgres/Qodalis.Cli.Plugin.DataExplorer.Postgres.csproj plugins/data-explorer-postgres/

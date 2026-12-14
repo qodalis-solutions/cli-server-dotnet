@@ -24,11 +24,12 @@ internal sealed class MessagingCleanupJob(MessagingService service) : ICliJob
 /// </summary>
 internal sealed class MessagingBackground(MessagingService service, IServiceProvider services, ILogger<MessagingBackground> logger) : IHostedService, IDisposable
 {
-    private readonly CancellationTokenSource _stop = new();
+    private CancellationTokenSource? _stop;
     private Task? _loop;
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        _stop = new CancellationTokenSource();
         try
         {
             await service.StartAsync(cancellationToken);
@@ -97,7 +98,7 @@ internal sealed class MessagingBackground(MessagingService service, IServiceProv
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        await _stop.CancelAsync();
+        if (_stop != null) await _stop.CancelAsync();
         if (_loop != null)
         {
             try
@@ -110,5 +111,5 @@ internal sealed class MessagingBackground(MessagingService service, IServiceProv
         }
     }
 
-    public void Dispose() => _stop.Dispose();
+    public void Dispose() => _stop?.Dispose();
 }

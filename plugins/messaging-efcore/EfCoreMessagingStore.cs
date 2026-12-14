@@ -130,7 +130,7 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         Fill(entity, message);
         l.Db.Set<MessageEntity>().Add(entity);
         foreach (var address in message.To.Select(a => a.ToLowerInvariant()).Distinct())
-            l.Db.Set<MessageRecipientEntity>().Add(new MessageRecipientEntity { MessageId = message.Id, Address = address, Channel = message.Channel });
+            l.Db.Set<MessageRecipientEntity>().Add(new MessageRecipientEntity { MessageId = message.Id, Address = address, Channel = message.Channel, CreatedAt = Db(message.CreatedAt) });
         l.Db.Set<MessageEventEntity>().Add(EventRow(firstEvent));
         await l.Db.SaveChangesAsync(ct);
     }
