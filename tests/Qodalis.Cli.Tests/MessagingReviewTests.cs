@@ -259,6 +259,56 @@ public abstract class MessagingReviewTests(bool sqlite)
     }
 
     [Fact]
+    public async Task ALineBreakInASubject_BecomesASpace()
+    {
+        await using var h = await StartAsync();
+        var (id, _) = await h.SendEmailAsync(new { subject = "Hello\r\nBcc: evil@example.com" });
+        Assert.Equal("Hello Bcc: evil@example.com", Str(await h.MessageAsync(id, $"a;{All}"), "subject"));
+    }
+
+    [Fact]
+    public async Task ARetryAfter_IsCappedAtTwoHours_AndAFailedMessageHasNoNextAttempt()
+    {
+        await using var h = await StartAsync();
+        h.Primary.Outcomes.Enqueue(new ProviderException("slow down", false, "http_429", 86_400));
+        var (id, _) = await h.SendEmailAsync();
+        await h.Tick();
+        var next = DateTimeOffset.Parse(Str(await h.MessageAsync(id, $"a;{All}"), "nextAttemptAt"));
+        Assert.Equal(h.Time.GetUtcNow().AddHours(2), next);
+        h.Time.Advance(TimeSpan.FromHours(3));
+        h.Primary.Outcomes.Enqueue(new ProviderException("gone", true, "x"));
+        await h.Tick();
+        var failed = await h.MessageAsync(id, $"a;{All}");
+        Assert.Equal("failed", Str(failed, "status"));
+        Assert.Equal(JsonValueKind.Null, failed.GetProperty("nextAttemptAt").ValueKind);
+    }
+
+    [Fact]
+    public async Task ASuppressionAddedAfterQueueing_IsHonouredAtDelivery()
+    {
+        await using var h = await StartAsync();
+        var (id, _) = await h.SendEmailAsync(to: "late@example.com");
+        await h.Store.AddSuppressionAsync(new SuppressionRecord { Channel = "email", Address = "late@example.com", Reason = "bounce", CreatedAt = h.Time.GetUtcNow() });
+        await h.Tick();
+        Assert.Equal("suppressed", Str(await h.MessageAsync(id), "status"));
+        Assert.Empty(h.Primary.Sent);
+    }
+
+    [Fact]
+    public async Task ASplitSend_IsAllOrNothing_AndAWebhookBodyOver1MBIsRefused()
+    {
+        await using var h = await StartAsync();
+        // a part's key is taken: nothing of the send is stored
+        await h.Store.InsertMessageAsync(new MessageRecord { Id = "01TAKEN", Channel = "push", To = ["x"], Text = "t", IdempotencyKey = "k#2", Category = "transactional", Priority = "normal", Status = "sent", CreatedAt = h.Time.GetUtcNow(), UpdatedAt = h.Time.GetUtcNow() },
+            new MessageEventRecord("01TAKEN", "sent", h.Time.GetUtcNow(), null));
+        var (status, _) = await h.PostAsync($"{Admin}/send", new { channel = "push", to = new[] { "a", "b", "c" }, text = "x", idempotencyKey = "k" });
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Null(await h.Store.FindByIdempotencyKeyAsync("k", h.Time.GetUtcNow().AddDays(-1)));
+        var big = await h.SendAsync(HttpMethod.Post, $"{Public}/webhooks/primary", new string('x', 1_048_577));
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, big.StatusCode);
+    }
+
+    [Fact]
     public async Task TheWakeSemaphore_DoesNotAccumulate()
     {
         await using var h = await StartAsync();

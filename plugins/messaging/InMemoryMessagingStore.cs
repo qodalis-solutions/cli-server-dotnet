@@ -23,6 +23,22 @@ public sealed class InMemoryMessagingStore : IMessagingStore
         return Task.CompletedTask;
     }
 
+    public Task InsertMessagesAsync(IReadOnlyList<(MessageRecord Message, MessageEventRecord First)> messages, CancellationToken ct = default)
+    {
+        lock (_gate)
+        {
+            foreach (var (m, _) in messages)
+                if (m.IdempotencyKey != null && _messages.Values.Any(x => x.IdempotencyKey == m.IdempotencyKey && x.CreatedAt >= m.CreatedAt - TimeSpan.FromHours(24)))
+                    throw new DuplicateIdempotencyKeyException(m.IdempotencyKey);
+            foreach (var (m, first) in messages)
+            {
+                _messages[m.Id] = m.Clone();
+                _events.Add(first);
+            }
+        }
+        return Task.CompletedTask;
+    }
+
     public Task<MessageRecord?> GetMessageAsync(string id, CancellationToken ct = default)
     {
         lock (_gate) return Task.FromResult(_messages.TryGetValue(id, out var m) ? m.Clone() : null);

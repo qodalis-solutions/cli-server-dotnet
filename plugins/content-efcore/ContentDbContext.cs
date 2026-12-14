@@ -29,7 +29,7 @@ public static class ContentModelBuilderExtensions
     /// <summary>A binary (case-sensitive) collation for slugs and URLs on SQL Server and MySQL/MariaDB; <c>null</c> for providers that compare case-sensitively already.</summary>
     public static string? CaseSensitiveCollationFor(string? providerName) => providerName switch
     {
-        not null when providerName.Contains("SqlServer", StringComparison.OrdinalIgnoreCase) => "Latin1_General_100_BIN2",
+        not null when providerName.Contains("SqlServer", StringComparison.OrdinalIgnoreCase) => "Latin1_General_100_BIN2_UTF8",
         not null when providerName.Contains("MySql", StringComparison.OrdinalIgnoreCase) => "utf8mb4_bin",
         _ => null,
     };
@@ -38,7 +38,7 @@ public static class ContentModelBuilderExtensions
     public static string? DetectCollation(ModelBuilder modelBuilder)
     {
         var names = modelBuilder.Model.GetAnnotations().Select(a => a.Name).ToList();
-        if (names.Any(n => n.StartsWith("SqlServer:", StringComparison.OrdinalIgnoreCase))) return "Latin1_General_100_BIN2";
+        if (names.Any(n => n.StartsWith("SqlServer:", StringComparison.OrdinalIgnoreCase))) return "Latin1_General_100_BIN2_UTF8";
         if (names.Any(n => n.StartsWith("MySql:", StringComparison.OrdinalIgnoreCase) || n.StartsWith("MySQL:", StringComparison.OrdinalIgnoreCase))) return "utf8mb4_bin";
         return null;
     }

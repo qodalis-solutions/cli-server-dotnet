@@ -263,6 +263,7 @@ public class MessagingProviderTests
         public Func<string, string?> Reject { get; set; } = _ => null;
         public string? DataReply { get; set; }
         public string? MailReply { get; set; }
+        public TimeSpan DataDelay { get; set; }
         public bool RequireAuth { get; set; }
         public string? AuthSeen { get; private set; }
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -310,6 +311,12 @@ public class MessagingProviderTests
                     await writer.WriteLineAsync("354 go");
                     var data = new StringBuilder();
                     while (await reader.ReadLineAsync() is { } l && l != ".") data.AppendLine(l);
+                    if (DataDelay > TimeSpan.Zero)
+                    {
+                        // a slow server: it accepts the message only if the sender is still there when it answers
+                        await Task.Delay(DataDelay);
+                        if (client.Client.Poll(1000, SelectMode.SelectRead) && client.Client.Available == 0) break;
+                    }
                     Messages.Add(data.ToString());
                     await writer.WriteLineAsync(DataReply ?? "250 queued as 42");
                 }
@@ -386,6 +393,40 @@ public class MessagingProviderTests
         var policy = await Assert.ThrowsAsync<ProviderException>(() => Smtp(server).SendAsync(Email("policy@example.com")));
         Assert.True(policy.Permanent);
         Assert.Null(policy.InvalidAddresses);
+    }
+
+    [Fact]
+    public async Task Smtp_ASendPastItsDeadline_IsAborted_SoTheRetryDoesNotDeliverTwice()
+    {
+        await using var server = new FakeSmtp { DataDelay = TimeSpan.FromSeconds(2) };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(600));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Smtp(server).SendAsync(Email("ok@example.com"), deadline.Token));
+        server.DataDelay = TimeSpan.Zero;
+        await Smtp(server).SendAsync(Email("ok@example.com")); // the retry
+        await Task.Delay(2500); // the slow answer of the first connection comes after the sender left
+        Assert.Single(server.Messages);
+    }
+
+    [Fact]
+    public async Task Smtp_StartTlsNotOffered_IsTemporary_AndNothingIsSentInTheClear()
+    {
+        await using var server = new FakeSmtp();
+        var provider = new SmtpProviderType().Create("smtp", new JsonObject { ["host"] = "127.0.0.1", ["port"] = server.Port, ["security"] = "starttls", ["from"] = "a@example.com" }, Deps(new RecordingHandler((_, _) => new HttpResponseMessage())));
+        var error = await Assert.ThrowsAsync<ProviderException>(() => provider.SendAsync(Email("ok@example.com")));
+        Assert.False(error.Permanent);
+        Assert.Empty(server.Messages);
+    }
+
+    [Fact]
+    public async Task Smtp_ListUnsubscribe_IsTheUrlInAngleBrackets_Unencoded()
+    {
+        await using var server = new FakeSmtp();
+        var mail = Email("ok@example.com");
+        mail.Headers = new Dictionary<string, string> { ["List-Unsubscribe"] = "<https://x.example/api/qcli/messaging/unsubscribe?t=abc.def>", ["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click" };
+        await Smtp(server).SendAsync(mail);
+        var raw = server.Messages.Single().Replace("\r\n ", " ").Replace("\n ", " ");
+        Assert.Contains("List-Unsubscribe: <https://x.example/api/qcli/messaging/unsubscribe?t=abc.def>", raw);
+        Assert.Contains("List-Unsubscribe-Post: List-Unsubscribe=One-Click", raw);
     }
 
     [Fact]
