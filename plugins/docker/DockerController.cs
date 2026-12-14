@@ -249,7 +249,7 @@ public sealed class DockerController(DockerService docker) : ControllerBase
     public async Task<IActionResult> Volumes()
     {
         var all = await docker.VolumesAsync(HostName, Ct);
-        return PageOf(all.Host, all.Volumes, v => Matches(v.Name, v.Driver, v.Labels.GetValueOrDefault("com.docker.compose.project")), out _) ?? Json(all);
+        return PageOf(all.Host, all.Volumes, v => Matches(v.Name, v.Driver, v.Stack), out _) ?? Json(all);
     }
 
     [HttpGet("volumes/{name}")]
@@ -259,7 +259,7 @@ public sealed class DockerController(DockerService docker) : ControllerBase
     public async Task<IActionResult> Networks()
     {
         var all = await docker.NetworksAsync(HostName, Ct);
-        return PageOf(all.Host, all.Networks, n => Matches(n.Name, n.Id, n.Driver), out _) ?? Json(all);
+        return PageOf(all.Host, all.Networks, n => Matches([n.Name, n.Id, n.Driver, n.Stack, .. n.Subnets]), out _) ?? Json(all);
     }
 
     [HttpGet("networks/{id}")]
