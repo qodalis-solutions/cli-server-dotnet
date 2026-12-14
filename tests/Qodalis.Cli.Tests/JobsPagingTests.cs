@@ -1,0 +1,75 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Cli.Extensions;
+using Qodalis.Cli.Plugin.Jobs;
+
+namespace Qodalis.Cli.Tests;
+
+/// <summary>The jobs list and the log lines of a run take page/size (+ filters) and answer { items, total }; without page they answer as before.</summary>
+public class JobsPagingTests
+{
+    private const string Jobs = "/api/v1/qcli/jobs";
+
+    private sealed class ChattyJob : ICliJob
+    {
+        public Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken)
+        {
+            for (var i = 0; i < 4; i++) context.Logger.Info($"info {i}");
+            for (var i = 0; i < 3; i++) context.Logger.Warning($"warn {i}");
+            return Task.CompletedTask;
+        }
+    }
+
+    private static Task<McpPlainHost> StartAsync() => McpPlainHost.StartAsync(cli =>
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            var n = i;
+            cli.AddJob(new McpNoopJob(), o => { o.Id = $"job-{n}"; o.Name = $"Job {(char)('E' - n)}"; o.Group = n < 2 ? "banks" : "system"; o.Interval = TimeSpan.FromHours(1); o.Tags = n % 2 == 0 ? ["even"] : ["odd"]; });
+        }
+        cli.AddJob(new ChattyJob(), o => { o.Id = "chatty"; o.Name = "Chatty"; o.Interval = TimeSpan.FromHours(1); });
+    });
+
+    private static Func<string, Task<(int, JsonElement)>> Getter(HttpClient client) => async url =>
+    {
+        var res = await client.GetAsync(url);
+        return ((int)res.StatusCode, await res.Content.ReadFromJsonAsync<JsonElement>());
+    };
+
+    [Fact]
+    public async Task Jobs_ArePaged_ByName_WithFilters_AndKeepTheOldAnswerWithoutPage()
+    {
+        await using var h = await StartAsync();
+        var get = Getter(h.Client);
+        await PagingChecks.CheckAsync(get, Jobs, 6);
+        var (_, plain) = await get(Jobs);
+        Assert.Equal(JsonValueKind.Array, plain.ValueKind);
+        var (_, names) = await get($"{Jobs}?page=1&size=100");
+        Assert.Equal(["Chatty", "Job A", "Job B", "Job C", "Job D", "Job E"], names.GetProperty("items").EnumerateArray().Select(j => j.GetProperty("name").GetString()).ToList());
+        Assert.Equal(2, (await get($"{Jobs}?page=1&group=banks")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(3, (await get($"{Jobs}?page=1&tag=even")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(1, (await get($"{Jobs}?page=1&q=chat")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(400, (await get($"{Jobs}?page=1&status=bogus")).Item1);
+        Assert.Equal(1, (await get($"{Jobs}?page=1&q=job&tag=even&group=banks")).Item2.GetProperty("total").GetInt32());
+    }
+
+    [Fact]
+    public async Task TheLogLinesOfARun_ArePaged_OldestFirst_FilteredByLevel_AndKeepTheOldAnswerWithoutPage()
+    {
+        await using var h = await StartAsync();
+        (await h.Client.PostAsync($"{Jobs}/chatty/trigger", null)).EnsureSuccessStatusCode();
+        await JobTestWaits.IdleAsync((CliJobScheduler)h.Host.Services.GetRequiredService<ICliJobScheduler>());
+        var get = Getter(h.Client);
+        var (_, history) = await get($"{Jobs}/chatty/history");
+        var execId = history.GetProperty("items")[0].GetProperty("id").GetString();
+        var url = $"{Jobs}/chatty/history/{execId}";
+        await PagingChecks.CheckAsync(get, url, 7);
+        var (_, plain) = await get(url);
+        Assert.Equal(7, plain.GetProperty("logs").GetArrayLength());
+        var (_, first) = await get($"{url}?page=1&size=2");
+        Assert.Equal("info 0", first.GetProperty("items")[0].GetProperty("message").GetString());
+        Assert.Equal(3, (await get($"{url}?page=1&level=WARNING")).Item2.GetProperty("total").GetInt32());
+    }
+}
