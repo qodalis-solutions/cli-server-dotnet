@@ -129,7 +129,7 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
         Register(registry, new ContentImportJob(service, importer, source.Id), new CliJobOptions
         {
             Id = ContentImportJob.JobId(source.Id), Name = $"Content: import {source.Name}", Description = $"Fetches {source.FeedUrl}", Group = "content",
-            Tags = ["content"], Interval = TimeSpan.FromMinutes(source.IntervalMinutes), MaxRetries = 0,
+            Tags = ["content", "import"], Interval = TimeSpan.FromMinutes(source.IntervalMinutes), MaxRetries = 0,
         });
 
     private async Task SourceChangedAsync(ICliJobRegistry registry, ContentSource source)

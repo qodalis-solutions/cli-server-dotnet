@@ -215,7 +215,7 @@ public abstract partial class ContentTests
         var (_, jobs) = await h.GetAsync("/api/v1/qcli/jobs");
         var job = jobs.EnumerateArray().Single(j => Str(j, "id") == "content-import:coded");
         Assert.Equal(3_600_000, job.GetProperty("interval").GetInt64());
-        Assert.Equal(["content"], Strings(job.GetProperty("tags")));
+        Assert.Equal(["content", "import"], Strings(job.GetProperty("tags")));
 
         // a source made later is scheduled at once, and an interval change reaches its job
         await h.PostAsync($"{Admin}/sources", Source("later", AtomUrl, new { intervalMinutes = 15 }));
