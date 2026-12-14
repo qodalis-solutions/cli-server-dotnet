@@ -50,7 +50,16 @@ public static class ContentModelBuilderExtensions
     internal static void CaseSensitive(Microsoft.EntityFrameworkCore.Metadata.Builders.PropertyBuilder<string> property, int length, string? collation)
     {
         if (collation == null) return;
-        if (collation.StartsWith("utf8", StringComparison.OrdinalIgnoreCase)) property.HasColumnType($"varchar({length}) CHARACTER SET utf8mb4 COLLATE {collation}");
+        if (collation.StartsWith("utf8", StringComparison.OrdinalIgnoreCase))
+        {
+            // Pomelo honours UseCollation; Oracle's MySql.EntityFrameworkCore ignores it and has its own ForMySQLHasCharset/ForMySQLHasCollation (called by name: the
+            // package is the host's choice, not a dependency of this one)
+            property.UseCollation(collation);
+            var oracle = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(x => x.GetName().Name == "MySql.EntityFrameworkCore")
+                ?.GetType("MySql.EntityFrameworkCore.Extensions.MySQLPropertyBuilderExtensions");
+            foreach (var (name, value) in new[] { ("ForMySQLHasCharset", "utf8mb4"), ("ForMySQLHasCollation", collation) })
+                oracle?.GetMethod(name, [typeof(Microsoft.EntityFrameworkCore.Metadata.Builders.PropertyBuilder), typeof(string)])?.Invoke(null, [property, value]);
+        }
         else property.UseCollation(collation);
     }
 
