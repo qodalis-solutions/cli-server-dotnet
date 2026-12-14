@@ -34,7 +34,11 @@ public sealed class SendInput
     public string? Provider { get; set; }
 }
 
-public sealed record SendResult(string Id, string Status);
+public sealed record SendResult(string Id, string Status, IReadOnlyList<string>? Ids = null)
+{
+    /// <summary>Every message made: push and chat messages with several recipients are one per recipient.</summary>
+    public IReadOnlyList<string> Ids { get; init; } = Ids ?? [Id];
+}
 
 /// <summary>The public face of the plugin for other plugins and the host (<c>services.GetRequiredService&lt;ICliMessaging&gt;()</c>).</summary>
 public interface ICliMessaging

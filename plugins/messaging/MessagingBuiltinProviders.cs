@@ -108,14 +108,14 @@ internal sealed class WebhookProviderType : MessageProviderType
 
     public override IReadOnlyList<ProviderSettingDefinition> Settings { get; } =
     [
-        new() { Key = "url", Label = "URL", Required = true, Description = "Receives a JSON POST per message" },
+        new() { Key = "url", Label = "URL", Required = true, Description = "Receives a JSON POST per message", Endpoint = true },
         new() { Key = "secret", Label = "Secret", Secret = true, Description = "Signs the body: X-Qcli-Signature: sha256=<hex HMAC>" },
     ];
 
     public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
     {
         var url = (settings["url"]?.GetValue<string>() ?? "").Trim();
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) throw new ArgumentException("the url setting must be an http or https URL");
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) throw new ArgumentException("the url setting must be an http or https URL", "url");
         return new WebhookProvider(id, url, settings["secret"]?.GetValue<string>() ?? "", deps);
     }
 }

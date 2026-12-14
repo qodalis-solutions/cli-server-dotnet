@@ -175,14 +175,14 @@ public sealed class ResendProviderType : MessageProviderType
         new() { Key = "apiKey", Label = "API key", Required = true, Secret = true },
         new() { Key = "from", Label = "From", Required = true, Description = "Ana <ana@example.com>, a verified domain" },
         new() { Key = "webhookSecret", Label = "Webhook signing secret", Secret = true, Description = "whsec_...; the webhook URL is /api/qcli/messaging/webhooks/<provider id>" },
-        new() { Key = "baseUrl", Label = "API URL", Default = "https://api.resend.com" },
+        new() { Key = "baseUrl", Label = "API URL", Default = "https://api.resend.com", Endpoint = true },
     ];
 
     public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
     {
         string Get(string key) => settings[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : "";
-        if (Get("apiKey").Length == 0) throw new ArgumentException("apiKey is required");
-        if (Get("from").Length == 0) throw new ArgumentException("from is required");
+        if (Get("apiKey").Length == 0) throw new ArgumentException("apiKey is required", "apiKey");
+        if (Get("from").Length == 0) throw new ArgumentException("from is required", "from");
         var baseUrl = Get("baseUrl").Length > 0 ? Get("baseUrl") : "https://api.resend.com";
         return new ResendProvider(id, new ResendSettings(Get("apiKey"), Get("from"), Get("webhookSecret") is { Length: > 0 } w ? w : null, baseUrl.TrimEnd('/')), deps);
     }

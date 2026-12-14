@@ -135,7 +135,7 @@ public sealed partial class MessagingService
         Id = m.Id, Channel = m.Channel, To = full ? m.To : [.. m.To.Select(MessagingIds.MaskAddress)], UserId = m.UserId, Subject = full ? m.Subject : null,
         Text = full ? m.Text : null, Html = full ? m.Html : null, Template = m.Template, Data = full ? m.Data : null, Language = m.Language, Category = m.Category,
         Tags = m.Tags, Priority = m.Priority, SendAt = m.SendAt, IdempotencyKey = m.IdempotencyKey, Provider = m.Provider, ProviderMessageId = m.ProviderMessageId,
-        Status = m.Status, Attempts = m.Attempts, NextAttemptAt = m.NextAttemptAt, Error = m.Error, CreatedAt = m.CreatedAt, UpdatedAt = m.UpdatedAt, CreatedBy = m.CreatedBy,
+        Status = m.Status, Attempts = m.Attempts, NextAttemptAt = m.NextAttemptAt, Error = full ? m.Error : null, CreatedAt = m.CreatedAt, UpdatedAt = m.UpdatedAt, CreatedBy = m.CreatedBy,
     };
 
     /// <summary>Reads the log filters: <c>status</c>, <c>channel</c>, <c>to</c>, <c>template</c>, <c>tag</c>, <c>since</c>, <c>until</c>, <c>page</c>, <c>size</c>.</summary>
@@ -186,6 +186,7 @@ public sealed partial class MessagingService
         var m = await Store.GetMessageAsync(id, ct) ?? throw MessagingException.NotFound("message not found");
         if (m.Status != MessageStatuses.Failed) throw MessagingException.Conflict("only a failed message can be retried");
         m.ProviderIndex = 0;
+        m.Provider = null;
         m.ProviderAttempts = 0;
         m.NextAttemptAt = null;
         m.Error = null;
@@ -201,7 +202,7 @@ public sealed partial class MessagingService
         var m = await Store.GetMessageAsync(id, ct) ?? throw MessagingException.NotFound("message not found");
         if (m.Status != MessageStatuses.Queued) throw MessagingException.Conflict("only a queued message can be cancelled");
         // Claim it so the worker cannot take it meanwhile
-        if (!await Store.ClaimAsync(id, Now, ct)) throw MessagingException.Conflict("only a queued message can be cancelled");
+        if (!await Store.ClaimAsync(id, Now, onlyDue: false, ct)) throw MessagingException.Conflict("only a queued message can be cancelled");
         m.Status = MessageStatuses.Sending;
         await MoveAsync(m, MessageStatuses.Cancelled, $"cancelled by {caller.Name ?? "system"}");
         await AuditAsync("messaging.cancel", caller, $"messaging:message/{id}", "Message cancelled", new() { ["id"] = id });
@@ -217,7 +218,12 @@ public sealed partial class MessagingService
     }
 
     /// <summary>The daily cleanup: delivered, sent, failed and other final messages older than <c>RetentionDays</c>; the count.</summary>
-    public Task<int> CleanupAsync(CancellationToken ct = default) => Store.DeleteOlderThanAsync(Now - TimeSpan.FromDays(Options.RetentionDays), ct);
+    public async Task<int> CleanupAsync(CancellationToken ct = default)
+    {
+        var before = Now - TimeSpan.FromDays(Options.RetentionDays);
+        await Store.DeleteCaptureOlderThanAsync(before, ct);
+        return await Store.DeleteOlderThanAsync(before, ct);
+    }
 
     // ---------------------------------------------------------------- suppressions
 
@@ -286,7 +292,9 @@ public sealed partial class MessagingService
         return new ProviderList(items, [.. ProviderTypes.Select(t => new ProviderTypeDto(t.Type, t.Title, t.Channels, t.Settings))]);
     }
 
-    private static readonly Regex ProviderIdPattern = new(@"^[a-z0-9][a-z0-9._-]{0,63}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static bool SameValue(JsonNode? a, JsonNode? b) => (a?.ToJsonString() ?? "") == (b?.ToJsonString() ?? "") || (a?.ToString() ?? "") == (b?.ToString() ?? "");
+
+    private static readonly Regex ProviderIdPattern = new(@"^[A-Za-z0-9._-]{1,64}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private async Task<ProviderDto> SaveProviderAsync(MessagingCaller caller, string id, JsonElement body, bool creating, CancellationToken ct)
     {
@@ -304,6 +312,21 @@ public sealed partial class MessagingService
         var incoming = MessagingInputs.Object(body, "settings") ?? [];
         var secrets = SecretKeys(type.Type);
         var merged = stored != null && stored.Type == type.Type ? OpenSettings(stored.Type, stored.Settings) : [];
+        // Changing where a provider connects (host, port, url, ...) needs its secrets sent again: a stored secret never goes to a new address
+        if (stored != null && stored.Type == type.Type)
+        {
+            var moved = type.Settings.Where(d => d.Endpoint && incoming.ContainsKey(d.Key) && !SameValue(merged[d.Key], incoming[d.Key])).ToList();
+            if (moved.Count > 0)
+            {
+                var needed = type.Settings.Where(d => d.Secret).ToList();
+                foreach (var def in needed)
+                {
+                    var sent = incoming[def.Key] is JsonValue sv && sv.TryGetValue<string>(out var st) && !string.IsNullOrEmpty(st) && !st.StartsWith(MessagingIds.SecretMask, StringComparison.Ordinal);
+                    if (!sent && merged[def.Key] != null) throw new MessagingException($"secrets required: send {def.Key} again when you change {moved[0].Key}", 400, def.Key);
+                }
+                foreach (var def in needed) merged.Remove(def.Key);
+            }
+        }
         foreach (var def in type.Settings)
         {
             if (!incoming.ContainsKey(def.Key)) continue;
@@ -336,7 +359,9 @@ public sealed partial class MessagingService
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or JsonException or IOException)
         {
-            throw new MessagingException(ex.Message, 400, "settings");
+            // never the exception's text: it could carry what a file held. Only the field is named
+            var field = ex is ArgumentException { ParamName: { Length: > 0 } name } ? name : "settings";
+            throw new MessagingException($"invalid settings: {field}", 400, field);
         }
         await Store.SaveProviderAsync(record, ct);
         _providerErrors.TryRemove(id, out _);
@@ -410,6 +435,13 @@ public sealed partial class MessagingService
             if (evt.Status == "event")
             {
                 await Store.UpdateMessageAsync(message, new MessageEventRecord(message.Id, message.Status, Now, $"{providerId}: {evt.Detail ?? "event"}"), ct);
+                continue;
+            }
+            // a bounce or complaint is about one address: it moves the message and suppresses only when that address is the message's only recipient
+            if (evt.Status is MessageStatuses.Bounced or MessageStatuses.Complained
+                && !(message.To.Count == 1 && (evt.Address == null || string.Equals(evt.Address, message.To[0], StringComparison.OrdinalIgnoreCase))))
+            {
+                await Store.UpdateMessageAsync(message, new MessageEventRecord(message.Id, message.Status, Now, $"{providerId}: {evt.Status} for one of {message.To.Count} recipients ({evt.Detail ?? evt.Status})"), ct);
                 continue;
             }
             if (!allowed.TryGetValue(evt.Status, out var from) || !from.Contains(message.Status)) continue;

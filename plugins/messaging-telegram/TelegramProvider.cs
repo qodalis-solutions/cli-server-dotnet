@@ -123,7 +123,7 @@ public sealed class TelegramProviderType : MessageProviderType
     public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
     {
         var token = (settings["botToken"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "").Trim();
-        if (token.Length == 0) throw new ArgumentException("botToken is required");
+        if (token.Length == 0) throw new ArgumentException("botToken is required", "botToken");
         return new TelegramProvider(id, token, deps);
     }
 }

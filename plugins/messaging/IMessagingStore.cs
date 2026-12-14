@@ -19,7 +19,7 @@ public interface IMessagingStore
     Task<IReadOnlyList<MessageRecord>> ListDueAsync(DateTimeOffset now, int limit, CancellationToken ct = default);
 
     /// <summary>Moves a queued message to <c>sending</c> (<c>UPDATE … WHERE Status = 'queued'</c>); false when another worker (or a cancel) got there first.</summary>
-    Task<bool> ClaimAsync(string id, DateTimeOffset now, CancellationToken ct = default);
+    Task<bool> ClaimAsync(string id, DateTimeOffset now, bool onlyDue = true, CancellationToken ct = default);
 
     /// <summary>Replaces the mutable fields and appends the event (when given), together.</summary>
     Task UpdateMessageAsync(MessageRecord message, MessageEventRecord? evt, CancellationToken ct = default);
@@ -74,4 +74,7 @@ public interface IMessagingStore
     Task<IReadOnlyList<CaptureRecord>> ListCaptureAsync(int limit, CancellationToken ct = default);
 
     Task ClearCaptureAsync(CancellationToken ct = default);
+
+    /// <summary>Deletes the captured messages older than <paramref name="before"/> (the cleanup job).</summary>
+    Task DeleteCaptureOlderThanAsync(DateTimeOffset before, CancellationToken ct = default);
 }

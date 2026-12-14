@@ -369,6 +369,19 @@ public class MessagingProviderTests
     }
 
     [Fact]
+    public async Task Smtp_A4xxReject_IsTemporaryForThatAddress_NeverSuppressed()
+    {
+        await using var server = new FakeSmtp { Reject = a => a.StartsWith("busy") ? "450 4.2.1 mailbox busy" : null };
+        var partial = await Smtp(server).SendAsync(Email("good@example.com", "busy@example.com"));
+        Assert.Null(partial.InvalidAddresses); // not invalid: it may work later
+        Assert.Single(server.Messages);
+        await using var all = new FakeSmtp { Reject = _ => "450 4.2.1 mailbox busy" };
+        var error = await Assert.ThrowsAsync<ProviderException>(() => Smtp(all).SendAsync(Email("busy@example.com")));
+        Assert.False(error.Permanent);
+        Assert.Null(error.InvalidAddresses);
+    }
+
+    [Fact]
     public async Task Smtp_A4xx_IsTemporary()
     {
         await using var server = new FakeSmtp { DataReply = "451 4.3.0 try again later" };

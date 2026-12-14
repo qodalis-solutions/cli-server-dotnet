@@ -81,6 +81,10 @@ public sealed class FcmProvider(string id, ServiceAccount account, ProviderDeps 
             {
                 throw new ProviderException($"Google sign-in is unreachable: {ex.Message}", false, "network");
             }
+            catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new ProviderException("Google sign-in did not answer in time", false, "network");
+            }
             using (response)
             {
                 var status = (int)response.StatusCode;
@@ -134,6 +138,10 @@ public sealed class FcmProvider(string id, ServiceAccount account, ProviderDeps 
         catch (HttpRequestException ex)
         {
             throw new ProviderException($"FCM is unreachable: {ex.Message}", false, "network");
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new ProviderException("FCM did not answer in time", false, "network");
         }
         using (response)
         {
@@ -203,6 +211,18 @@ public sealed class FcmProviderType : MessageProviderType
         new() { Key = "serviceAccount", Label = "Service account", Type = "text", Required = true, Secret = true, Description = "The JSON of the service account key, or the path of its file" },
     ];
 
-    public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps) =>
-        new FcmProvider(id, FcmProvider.ReadServiceAccount(settings["serviceAccount"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : ""), deps);
+    public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
+    {
+        // Settings reach here from the API: the key is JSON text, never a path (a path would read a file of the server on a caller's word). Code reads a file with FcmProvider.ReadServiceAccount.
+        var text = (settings["serviceAccount"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "").Trim();
+        if (!text.StartsWith('{')) throw new ArgumentException("the service account must be the JSON of the key", "serviceAccount");
+        try
+        {
+            return new FcmProvider(id, FcmProvider.ReadServiceAccount(text), deps);
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or FormatException)
+        {
+            throw new ArgumentException("the service account is not valid", "serviceAccount");
+        }
+    }
 }

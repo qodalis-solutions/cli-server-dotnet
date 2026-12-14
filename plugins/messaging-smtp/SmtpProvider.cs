@@ -38,7 +38,14 @@ internal sealed class RecordingSmtpClient : SmtpClient
 {
     public List<string> Rejected { get; } = [];
 
-    protected override void OnRecipientNotAccepted(MimeMessage message, MailboxAddress mailbox, SmtpResponse response) => Rejected.Add(mailbox.Address);
+    /// <summary>The 5xx refusals (the address does not exist): suppressed. A 4xx one (mailbox busy, greylisting) is temporary for that address and not recorded as invalid.</summary>
+    public List<string> TemporaryRejected { get; } = [];
+
+    protected override void OnRecipientNotAccepted(MimeMessage message, MailboxAddress mailbox, SmtpResponse response)
+    {
+        if ((int)response.StatusCode >= 500) Rejected.Add(mailbox.Address);
+        else TemporaryRejected.Add(mailbox.Address);
+    }
 }
 
 /// <summary>Sends email through an SMTP server with MailKit.</summary>
@@ -88,6 +95,9 @@ public sealed class SmtpProvider(string id, SmtpSettings settings) : ICliMessage
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // every recipient refused with a 4xx: nothing is invalid, the message is retried
+            if (ex is SmtpCommandException && opened?.TemporaryRejected is { Count: > 0 } && (opened.Rejected.Count == 0))
+                throw new ProviderException(ex.Message, false, "smtp_4xx");
             var error = ToProviderError(ex, m.To);
             // every recipient refused: the addresses the server named are the invalid ones
             if (error.Permanent && error.InvalidAddresses == null && opened?.Rejected is { Count: > 0 } named && ex is SmtpCommandException)
@@ -131,30 +141,31 @@ public sealed class SmtpProviderType : MessageProviderType
 
     public override IReadOnlyList<ProviderSettingDefinition> Settings { get; } =
     [
-        new() { Key = "host", Label = "Host", Required = true },
-        new() { Key = "port", Label = "Port", Type = "number", Default = 587 },
-        new() { Key = "security", Label = "Security", Default = "starttls", Description = "none, starttls or tls (implicit TLS, port 465)" },
+        new() { Key = "host", Label = "Host", Required = true, Endpoint = true },
+        new() { Key = "port", Label = "Port", Type = "number", Default = 587, Endpoint = true },
+        new() { Key = "security", Label = "Security", Default = "starttls", Description = "none, starttls or tls (implicit TLS, port 465)", Endpoint = true },
         new() { Key = "user", Label = "User" },
         new() { Key = "password", Label = "Password", Secret = true },
         new() { Key = "from", Label = "From", Required = true, Description = "Ana <ana@example.com>" },
+        new() { Key = "rejectUnauthorized", Label = "Verify the server certificate", Type = "boolean", Default = true, Description = "Turn off only for a server with a self-signed certificate" },
     ];
 
     public override ICliMessageProvider Create(string id, JsonObject settings, ProviderDeps deps)
     {
         string Get(string key) => settings[key] is JsonValue v ? (v.TryGetValue<string>(out var s) ? s : v.ToString()).Trim() : "";
-        if (Get("host").Length == 0) throw new ArgumentException("host is required");
-        if (Get("from").Length == 0) throw new ArgumentException("from is required");
-        if (!int.TryParse(Get("port").Length == 0 ? "587" : Get("port"), out var port) || port is < 1 or > 65535) throw new ArgumentException("port must be 1-65535");
+        if (Get("host").Length == 0) throw new ArgumentException("host is required", "host");
+        if (Get("from").Length == 0) throw new ArgumentException("from is required", "from");
+        if (!int.TryParse(Get("port").Length == 0 ? "587" : Get("port"), out var port) || port is < 1 or > 65535) throw new ArgumentException("port must be 1-65535", "port");
         var security = Get("security").Length == 0 ? "starttls" : Get("security").ToLowerInvariant();
-        if (security is not ("none" or "starttls" or "tls")) throw new ArgumentException("security must be none, starttls or tls");
+        if (security is not ("none" or "starttls" or "tls")) throw new ArgumentException("security must be none, starttls or tls", "security");
         try
         {
             MailboxAddress.Parse(Get("from"));
         }
         catch (ParseException)
         {
-            throw new ArgumentException("from is not a valid address");
+            throw new ArgumentException("from is not a valid address", "from");
         }
-        return new SmtpProvider(id, new SmtpSettings(Get("host"), port, security, Get("user").Length > 0 ? Get("user") : null, Get("password").Length > 0 ? Get("password") : null, Get("from")));
+        return new SmtpProvider(id, new SmtpSettings(Get("host"), port, security, Get("user").Length > 0 ? Get("user") : null, Get("password").Length > 0 ? Get("password") : null, Get("from")) { AcceptAnyCertificate = settings["rejectUnauthorized"] is JsonValue ru && ((ru.TryGetValue<bool>(out var b) && !b) || (ru.TryGetValue<string>(out var rs) && rs == "false")) });
     }
 }

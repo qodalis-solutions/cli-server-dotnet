@@ -122,9 +122,17 @@ public abstract class MessagingTemplatesApiTests(bool sqlite)
         var stored = await h.Store.ListProvidersAsync();
         Assert.DoesNotContain("s3cret", stored.Single(p => p.Id == "hook").Settings.ToJsonString()); // encrypted at rest
 
-        var (_, updated) = await h.PutAsync($"{Admin}/providers/hook", new { priority = 1, settings = new { url = "https://hooks.example.com/y", secret = "" } }, "adm;messaging:admin");
+        // an empty secret keeps the stored one while the endpoint stays; a new endpoint needs the secret again
+        var (_, updated) = await h.PutAsync($"{Admin}/providers/hook", new { priority = 1, settings = new { url = "https://hooks.example.com/x", secret = "" } }, "adm;messaging:admin");
         Assert.Equal(1, updated.GetProperty("priority").GetInt32());
-        Assert.Equal("https://hooks.example.com/y", Str(updated.GetProperty("settings"), "url"));
+        var moved = await h.PutAsync($"{Admin}/providers/hook", new { settings = new { url = "https://hooks.example.com/y" } }, "adm;messaging:admin");
+        Assert.Equal(HttpStatusCode.BadRequest, moved.Status);
+        Assert.Contains("secrets required", Str(moved.Body, "error"));
+        Assert.Equal("https://hooks.example.com/x", Str((await h.GetAsync($"{Admin}/providers", "adm;messaging:admin")).Body.GetProperty("items").EnumerateArray().Single(p => Str(p, "id") == "hook").GetProperty("settings"), "url"));
+        var resent = await h.PutAsync($"{Admin}/providers/hook", new { settings = new { url = "https://hooks.example.com/y", secret = "n3w-s3cret" } }, "adm;messaging:admin");
+        Assert.Equal(HttpStatusCode.OK, resent.Status);
+        Assert.Equal("https://hooks.example.com/y", Str(resent.Body.GetProperty("settings"), "url"));
+        Assert.Equal("••••", Str(resent.Body.GetProperty("settings"), "secret")); // under 12 characters: no tail
 
         Assert.Equal(HttpStatusCode.Conflict, (await h.PostAsync($"{Admin}/providers", new { id = "hook", type = "capture" }, "adm;messaging:admin")).Status);
         Assert.Equal("type", Str((await h.PostAsync($"{Admin}/providers", new { id = "z", type = "nope" }, "adm;messaging:admin")).Body, "field"));
