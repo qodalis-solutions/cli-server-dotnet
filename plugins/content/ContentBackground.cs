@@ -65,7 +65,7 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
         {
             Register(registry, new ContentPublishScheduledJob(service), new CliJobOptions
             {
-                Id = ContentPublishScheduledJob.JobId, Name = ContentPublishScheduledJob.JobId, Description = "Publishes the scheduled articles that are due",
+                Id = ContentPublishScheduledJob.JobId, Name = "Content: publish scheduled articles", Description = "Publishes the scheduled articles that are due",
                 Group = "content", Tags = ["content"], Interval = service.Options.PublishPollInterval, MaxRetries = 0,
             });
             try
@@ -128,8 +128,8 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
     private void RegisterSource(ICliJobRegistry registry, ContentSource source) =>
         Register(registry, new ContentImportJob(service, importer, source.Id), new CliJobOptions
         {
-            Id = ContentImportJob.JobId(source.Id), Name = $"Import {source.Name}", Description = $"Fetches {source.FeedUrl}", Group = "content",
-            Tags = ["content", "import"], Interval = TimeSpan.FromMinutes(source.IntervalMinutes), MaxRetries = 0,
+            Id = ContentImportJob.JobId(source.Id), Name = $"Content: import {source.Name}", Description = $"Fetches {source.FeedUrl}", Group = "content",
+            Tags = ["content"], Interval = TimeSpan.FromMinutes(source.IntervalMinutes), MaxRetries = 0,
         });
 
     private async Task SourceChangedAsync(ICliJobRegistry registry, ContentSource source)
@@ -144,7 +144,7 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
             if (registered)
                 await manager.UpdateAsync(id, o =>
                 {
-                    o.Name = $"Import {source.Name}";
+                    o.Name = $"Content: import {source.Name}";
                     o.Description = $"Fetches {source.FeedUrl}";
                     o.Interval = TimeSpan.FromMinutes(source.IntervalMinutes);
                 }, CancellationToken.None);

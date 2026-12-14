@@ -184,7 +184,7 @@ public abstract partial class ContentTests(bool sqlite)
         var article = await h.CreateAsync(new { title = "One", body = "first", tags = new[] { "A", " b " } });
         var id = Str(article, "id");
         Assert.Equal(1, article.GetProperty("revision").GetInt32());
-        Assert.Equal(["A", "b"], Strings(article.GetProperty("tags")).Order(StringComparer.Ordinal).ToList());
+        Assert.Equal(["a", "b"], Strings(article.GetProperty("tags")).Order(StringComparer.Ordinal).ToList());
 
         var (_, two) = await h.PutAsync($"{Admin}/articles/{id}", new { title = "Two", body = "second", revision = 1 });
         Assert.Equal(2, two.GetProperty("revision").GetInt32());
@@ -266,7 +266,7 @@ public abstract partial class ContentTests(bool sqlite)
         await h.PublishedAsync("Euro", new { tags = new[] { "Rates", "rates", " ECB " }, terms = new Dictionary<string, string[]> { ["currencies"] = ["EUR", "EUR"], ["countries"] = ["MD"] } });
         await h.PublishedAsync("Dollar", new { tags = new[] { "rates" }, terms = new Dictionary<string, string[]> { ["currencies"] = ["USD", "EUR"] } });
         var (_, euro) = await h.GetAsync($"{Admin}/articles/euro");
-        Assert.Equal(["ECB", "Rates"], Strings(euro.GetProperty("tags")).Order(StringComparer.Ordinal).ToList());
+        Assert.Equal(["ecb", "rates"], Strings(euro.GetProperty("tags")).Order(StringComparer.Ordinal).ToList());
         Assert.Equal(["EUR"], Strings(euro.GetProperty("terms").GetProperty("currencies")));
 
         var (_, taxonomies) = await h.GetAsync($"{Admin}/taxonomies");

@@ -5,6 +5,9 @@ namespace Qodalis.Cli.Plugin.Content;
 /// or a database (<c>Qodalis.Cli.Plugin.Content.EfCore</c>). Implementations are singletons and thread-safe. The rules
 /// (slugs, statuses, revisions, comment moderation) live in <see cref="ContentService"/>; a store only keeps and finds.
 /// </summary>
+/// <summary>The effect of a stored report: the comment's report count, and whether it went back to pending.</summary>
+public sealed record ContentReportOutcome(int ReportCount, bool MovedToPending);
+
 public interface IContentStore
 {
     // Articles
@@ -87,8 +90,15 @@ public interface IContentStore
     /// <summary>The comments (any status) from a hashed IP since a time: the guest rate limit.</summary>
     Task<int> CountCommentsByIpSinceAsync(string ipHash, DateTimeOffset since, CancellationToken ct = default);
 
-    /// <summary>Stores the report unless its reporter (<see cref="ContentReport.ReporterKey"/>) already reported the comment; returns whether it was stored.</summary>
-    Task<bool> AddReportAsync(ContentReport report, CancellationToken ct = default);
+    /// <summary>
+    /// Stores the report unless its reporter (<see cref="ContentReport.ReporterKey"/>) already reported the comment (then <c>null</c>), counts it
+    /// on the comment and, when the comment is approved and now has <paramref name="threshold"/> reports, sets it <c>pending</c>. The count
+    /// and the status change are single atomic updates: concurrent reports lose nothing.
+    /// </summary>
+    Task<ContentReportOutcome?> AddReportAsync(ContentReport report, int threshold, CancellationToken ct = default);
+
+    /// <summary>Sets a comment's status in one conditional update (clearing its report count when <paramref name="clearReports"/>); <c>false</c> when it is missing or has that status already.</summary>
+    Task<bool> SetCommentStatusAsync(string id, string status, bool clearReports, CancellationToken ct = default);
 
     /// <summary>The reports of a reporter key (user id or hashed IP) since a time: the report rate limit.</summary>
     Task<int> CountReportsByKeySinceAsync(string reporterKey, DateTimeOffset since, CancellationToken ct = default);

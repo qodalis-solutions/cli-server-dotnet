@@ -84,6 +84,26 @@ public static class CliRoutePolicy
 
     public static bool IsCliPath(string path) => CliPrefixes.Any(p => IsUnder(path, p));
 
+    /// <summary>The first path segments the server itself uses (<c>/api/v1/qcli/execute</c>, <c>/api/qcli/fs</c>, …): a plugin's public route can never be under them.</summary>
+    private static readonly string[] CoreSegments =
+    [
+        "execute", "fs", "data-explorer", "mcp", "jobs", "audit", "config", "users", "admin", "auth", "sessions", "version", "versions", "capabilities", "commands",
+        "health", "status", "plugins", "logs", "console", "dashboard", "server", "link", "tokens", "notifications", "updates", "events", "shell", "ws", "databases",
+        "docker", "portal", "docs", "public-api", "filesystem", "marketplace",
+    ];
+
+    /// <summary>
+    /// Whether a plugin may declare <paramref name="normalizedPath"/> as a public route: it has a plugin segment under a CLI prefix
+    /// (not the prefix itself) and that segment is not one the server uses.
+    /// </summary>
+    public static bool IsPluginOwnedPath(string normalizedPath)
+    {
+        var prefix = CliPrefixes.FirstOrDefault(p => IsUnder(normalizedPath, p));
+        if (prefix == null || normalizedPath.Length <= prefix.Length + 1) return false;
+        var first = normalizedPath[(prefix.Length + 1)..].Split('/')[0];
+        return first.Length > 0 && !CoreSegments.Contains(first, StringComparer.OrdinalIgnoreCase);
+    }
+
     public static CliRouteRule Resolve(string method, string? rawPath) => Resolve(method, rawPath, null);
 
     /// <summary>

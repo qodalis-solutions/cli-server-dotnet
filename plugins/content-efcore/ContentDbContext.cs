@@ -34,6 +34,26 @@ public static class ContentModelBuilderExtensions
         _ => null,
     };
 
+    /// <summary>The collation for the provider the model is built for, found from the annotations its conventions set (SQL Server, MySQL); <c>null</c> elsewhere.</summary>
+    public static string? DetectCollation(ModelBuilder modelBuilder)
+    {
+        var names = modelBuilder.Model.GetAnnotations().Select(a => a.Name).ToList();
+        if (names.Any(n => n.StartsWith("SqlServer:", StringComparison.OrdinalIgnoreCase))) return "Latin1_General_100_BIN2";
+        if (names.Any(n => n.StartsWith("MySql:", StringComparison.OrdinalIgnoreCase) || n.StartsWith("MySQL:", StringComparison.OrdinalIgnoreCase))) return "utf8mb4_bin";
+        return null;
+    }
+
+    /// <summary>
+    /// Compares a column case-sensitively. MySQL's EF providers ignore <c>UseCollation</c>, so there the column type carries the character set and a
+    /// binary collation; elsewhere the collation is set on the property.
+    /// </summary>
+    internal static void CaseSensitive(Microsoft.EntityFrameworkCore.Metadata.Builders.PropertyBuilder<string> property, int length, string? collation)
+    {
+        if (collation == null) return;
+        if (collation.StartsWith("utf8", StringComparison.OrdinalIgnoreCase)) property.HasColumnType($"varchar({length}) CHARACTER SET utf8mb4 COLLATE {collation}");
+        else property.UseCollation(collation);
+    }
+
     /// <summary>The base names of every table.</summary>
     public static readonly IReadOnlyList<string> TableBaseNames =
         [Articles, Slugs, Categories, ArticleCategories, Tags, Terms, Revisions, Sources, Comments, Reports, Settings];
@@ -53,6 +73,7 @@ public static class ContentModelBuilderExtensions
     public static ModelBuilder ApplyQcliContent(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null, string? caseSensitiveCollation = null)
     {
         string Name(string baseName) => table?.Invoke(baseName) ?? "Qcli" + baseName;
+        caseSensitiveCollation ??= DetectCollation(modelBuilder);
 
         modelBuilder.Entity<ContentArticleEntity>(e =>
         {
@@ -67,24 +88,21 @@ public static class ContentModelBuilderExtensions
             e.Property(a => a.Id).HasMaxLength(64);
             e.Property(a => a.Kind).HasMaxLength(16);
             e.Property(a => a.Slug).HasMaxLength(200);
-            if (caseSensitiveCollation != null)
-            {
-                e.Property(a => a.Slug).UseCollation(caseSensitiveCollation);
-                e.Property(a => a.SourceUrl).UseCollation(caseSensitiveCollation);
-            }
-            e.Property(a => a.Title).HasMaxLength(300);
+            CaseSensitive(e.Property(a => a.Slug), 200, caseSensitiveCollation);
+            CaseSensitive(e.Property(a => a.SourceUrl), 700, caseSensitiveCollation);
+            e.Property(a => a.Title).HasMaxLength(500);
             e.Property(a => a.Excerpt).HasMaxLength(2000);
-            e.Property(a => a.SourceUrl).HasMaxLength(850);
+            e.Property(a => a.SourceUrl).HasMaxLength(700);
             e.Property(a => a.SourceId).HasMaxLength(64);
-            e.Property(a => a.CoverUrl).HasMaxLength(2000);
+            e.Property(a => a.CoverUrl).HasMaxLength(700);
             e.Property(a => a.Language).HasMaxLength(35);
             e.Property(a => a.Status).HasMaxLength(16);
             e.Property(a => a.CreatedBy).HasMaxLength(256);
             e.Property(a => a.UpdatedBy).HasMaxLength(256);
             e.Property(a => a.MetaTitle).HasMaxLength(300);
             e.Property(a => a.MetaDescription).HasMaxLength(1000);
-            e.Property(a => a.CanonicalUrl).HasMaxLength(2000);
-            e.Property(a => a.OgImageUrl).HasMaxLength(2000);
+            e.Property(a => a.CanonicalUrl).HasMaxLength(700);
+            e.Property(a => a.OgImageUrl).HasMaxLength(700);
             e.Property(a => a.CommentsMode).HasMaxLength(16);
             // the optimistic concurrency of an update: UPDATE ... WHERE Id = @id AND Revision = @loaded
             e.Property(a => a.Revision).IsConcurrencyToken();
@@ -95,7 +113,7 @@ public static class ContentModelBuilderExtensions
             e.HasKey(s => s.Slug);
             e.HasIndex(s => s.ArticleId);
             e.Property(s => s.Slug).HasMaxLength(200);
-            if (caseSensitiveCollation != null) e.Property(s => s.Slug).UseCollation(caseSensitiveCollation);
+            CaseSensitive(e.Property(s => s.Slug), 200, caseSensitiveCollation);
             e.Property(s => s.ArticleId).HasMaxLength(64);
         });
         modelBuilder.Entity<ContentCategoryEntity>(e =>
@@ -123,7 +141,6 @@ public static class ContentModelBuilderExtensions
             e.HasIndex(t => t.Tag);
             e.Property(t => t.ArticleId).HasMaxLength(64);
             e.Property(t => t.Tag).HasMaxLength(100);
-            if (caseSensitiveCollation != null) e.Property(t => t.Tag).UseCollation(caseSensitiveCollation);
         });
         modelBuilder.Entity<ContentTermEntity>(e =>
         {
@@ -133,11 +150,6 @@ public static class ContentModelBuilderExtensions
             e.Property(t => t.ArticleId).HasMaxLength(64);
             e.Property(t => t.Taxonomy).HasMaxLength(50);
             e.Property(t => t.Value).HasMaxLength(200);
-            if (caseSensitiveCollation != null)
-            {
-                e.Property(t => t.Taxonomy).UseCollation(caseSensitiveCollation);
-                e.Property(t => t.Value).UseCollation(caseSensitiveCollation);
-            }
         });
         modelBuilder.Entity<ContentRevisionEntity>(e =>
         {

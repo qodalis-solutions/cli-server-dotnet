@@ -197,13 +197,15 @@ public abstract partial class ContentTests
         Assert.Equal("name", Str((await h.PostAsync($"{Admin}/sources", new { feedUrl = RssUrl })).Body, "field"));
         Assert.Equal(HttpStatusCode.Conflict, (await h.PostAsync($"{Admin}/sources", new { id = "coded", name = "Again", feedUrl = RssUrl })).Status);
         Assert.Equal("intervalMinutes", Str((await h.PostAsync($"{Admin}/sources", new { name = "X", feedUrl = RssUrl, intervalMinutes = 0 })).Body, "field"));
-        // a source without an id gets one from its name; disabled sources stay in the list
+        // a source without an id gets an uppercase ULID (names may repeat); disabled sources stay in the list
         var (_, made) = await h.PostAsync($"{Admin}/sources", new { name = "Central Bank", feedUrl = RssUrl, enabled = false });
-        Assert.Equal("central-bank", Str(made, "id"));
+        Assert.Matches("^[0-9A-HJKMNP-TV-Z]{26}$", Str(made, "id"));
+        var (_, same) = await h.PostAsync($"{Admin}/sources", new { name = "Central Bank", feedUrl = RssUrl });
+        Assert.NotEqual(Str(made, "id"), Str(same, "id"));
         Assert.False(made.GetProperty("enabled").GetBoolean());
         Assert.Equal(60, made.GetProperty("intervalMinutes").GetInt32());
         Assert.Equal(300, made.GetProperty("summaryLength").GetInt32());
-        Assert.Equal(HttpStatusCode.NoContent, (await h.SendAsync(HttpMethod.Delete, $"{Admin}/sources/central-bank")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await h.SendAsync(HttpMethod.Delete, $"{Admin}/sources/{Str(made, "id")}")).StatusCode);
     }
 
     [Fact]
@@ -213,7 +215,7 @@ public abstract partial class ContentTests
         var (_, jobs) = await h.GetAsync("/api/v1/qcli/jobs");
         var job = jobs.EnumerateArray().Single(j => Str(j, "id") == "content-import:coded");
         Assert.Equal(3_600_000, job.GetProperty("interval").GetInt64());
-        Assert.Equal(["content", "import"], Strings(job.GetProperty("tags")));
+        Assert.Equal(["content"], Strings(job.GetProperty("tags")));
 
         // a source made later is scheduled at once, and an interval change reaches its job
         await h.PostAsync($"{Admin}/sources", Source("later", AtomUrl, new { intervalMinutes = 15 }));
@@ -241,7 +243,7 @@ public abstract partial class ContentTests
             o.AddSource("coded", "Coded", RssUrl);
             o.PublishPollInterval = TimeSpan.FromMilliseconds(50);
         });
-        for (var i = 0; i < 100 && (await ArticlesAsync(h)).Count == 0; i++) await Task.Delay(50);
+        for (var i = 0; i < 100 && (await ArticlesAsync(h)).Count < 3; i++) await Task.Delay(50);
         Assert.Equal(3, (await ArticlesAsync(h)).Count);
     }
 

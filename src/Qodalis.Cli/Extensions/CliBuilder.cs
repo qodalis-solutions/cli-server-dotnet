@@ -259,12 +259,18 @@ public partial class CliBuilder
     /// when the users plugin is mounted. Same rule as <see cref="AddRoutePermission"/> otherwise.
     /// </summary>
     /// <param name="path">A path under a CLI prefix, e.g. <c>/api/qcli/content/public</c>.</param>
-    /// <exception cref="ArgumentException">The path is not under a CLI prefix.</exception>
+    /// <exception cref="ArgumentException">The path is not under a CLI prefix, is a core path of the server (execute, fs, data-explorer, mcp, jobs, audit, config, users, admin, …) or overlaps a route another plugin declared.</exception>
     public CliBuilder AddPublicRoute(string path)
     {
         var normalized = (path ?? string.Empty).TrimEnd('/').ToLowerInvariant();
         if (!normalized.StartsWith('/') || !CliRoutePolicy.IsCliPath(normalized) || normalized.StartsWith("/ws/", StringComparison.Ordinal))
             throw new ArgumentException($"invalid public route: {path}", nameof(path));
+        // a public route belongs to the plugin that declares it: never a CLI core path, never one that overlaps another plugin's route
+        if (!CliRoutePolicy.IsPluginOwnedPath(normalized))
+            throw new ArgumentException($"a public route must be under a plugin's own path, not the server's ({path})", nameof(path));
+        if (ServerOptions.RoutePermissions.Any(r => r.Path != normalized && (r.Path.StartsWith(normalized + "/", StringComparison.Ordinal) || normalized.StartsWith(r.Path + "/", StringComparison.Ordinal))
+                || (r.Path == normalized && !r.Public)))
+            throw new ArgumentException($"the public route {path} overlaps a route another plugin declared", nameof(path));
         if (ServerOptions.RoutePermissions.All(r => r.Path != normalized))
             ServerOptions.RoutePermissions.Add(new CliRoutePermission(normalized, string.Empty, null, Public: true));
         return this;

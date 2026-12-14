@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Net.Http.Headers;
 using Qodalis.Cli.Security;
 
@@ -30,13 +31,27 @@ public sealed class ContentReportInput
 [ApiController]
 [Route(Prefix)]
 [ContentErrors]
-public sealed class ContentPublicController(ContentService content) : ControllerBase
+[ContentJson]
+public sealed class ContentPublicController(ContentService content) : ControllerBase, IActionFilter
 {
     public const string Prefix = "/api/qcli/content/public";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     // ---------------------------------------------------------------- caching
+
+    /// <summary>What a public write answers is never cached (a comment's author, its status).</summary>
+    [NonAction]
+    public void OnActionExecuting(ActionExecutingContext context)
+    {
+        if (!HttpMethods.IsGet(context.HttpContext.Request.Method) && !HttpMethods.IsHead(context.HttpContext.Request.Method))
+            context.HttpContext.Response.Headers.CacheControl = "no-store";
+    }
+
+    [NonAction]
+    public void OnActionExecuted(ActionExecutedContext context)
+    {
+    }
 
     private IActionResult Cached(string contentType, string body, bool isPrivate = false)
     {
@@ -54,7 +69,7 @@ public sealed class ContentPublicController(ContentService content) : Controller
 
     // ---------------------------------------------------------------- articles
 
-    [HttpGet("articles")]
+    [AcceptVerbs("GET", "HEAD", Route = "articles")]
     public async Task<IActionResult> Articles([FromQuery] string? category, [FromQuery] string? tag, [FromQuery] string? language, [FromQuery] string? kind,
         [FromQuery] string? q, [FromQuery] string? from, [FromQuery] string? to, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct)
     {
@@ -62,7 +77,7 @@ public sealed class ContentPublicController(ContentService content) : Controller
         var query = new ContentArticleQuery
         {
             CategoryId = category, Tag = tag, Language = language, Kind = kind, Q = q, From = Date(from, "from"), To = Date(to, "to"),
-            Terms = ContentAdminController.TaxonomyFilters(Request.Query), Sort = "-publishedAt", Page = Math.Max(page ?? 1, 1), Size = Math.Clamp(size ?? 20, 1, 100),
+            Terms = ContentAdminController.TaxonomyFilters(Request.Query), Sort = "-publishedAt", Page = Math.Max(page ?? 1, 1), Size = ContentAdminController.Size(size),
         };
         var result = await content.ListPublicArticlesAsync(query, ct);
         return CachedJson(new { items = result.Items.Select(ContentViews.PublicSummary), total = result.Total });
@@ -75,13 +90,14 @@ public sealed class ContentPublicController(ContentService content) : Controller
         throw ContentException.BadRequest($"{field} must be an ISO 8601 date", field);
     }
 
-    [HttpGet("articles/{slug}")]
+    [AcceptVerbs("GET", "HEAD", Route = "articles/{slug}")]
     public async Task<IActionResult> Article(string slug, CancellationToken ct)
     {
         var (article, redirectTo) = await content.GetPublicArticleAsync(slug, ct);
         if (redirectTo != null)
         {
             Response.Headers.Location = $"{Request.PathBase}{Prefix}/articles/{Uri.EscapeDataString(redirectTo)}";
+            Response.Headers.CacheControl = $"public, max-age={content.Options.MaxAgeSeconds}";
             return StatusCode(StatusCodes.Status301MovedPermanently);
         }
         return article == null ? throw ContentException.NotFound("article not found") : CachedJson(ContentViews.PublicArticle(article));
@@ -89,12 +105,12 @@ public sealed class ContentPublicController(ContentService content) : Controller
 
     // ---------------------------------------------------------------- comments
 
-    [HttpGet("articles/{slug}/comments")]
+    [AcceptVerbs("GET", "HEAD", Route = "articles/{slug}/comments")]
     public async Task<IActionResult> Comments(string slug, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct)
     {
         // a signed-in caller also sees their own pending comments: such an answer is private
         var principal = HttpContext.GetCliPrincipal();
-        var result = await content.ListPublicCommentsAsync(slug, Math.Max(page ?? 1, 1), Math.Clamp(size ?? 20, 1, 100), principal, ct);
+        var result = await content.ListPublicCommentsAsync(slug, Math.Max(page ?? 1, 1), ContentAdminController.Size(size), principal, ct);
         var body = JsonSerializer.Serialize(new { items = result.Items.Select(c => ContentViews.PublicComment(c)), total = result.Total }, Json);
         return Cached("application/json; charset=utf-8", body, isPrivate: principal != null);
     }
@@ -139,16 +155,24 @@ public sealed class ContentPublicController(ContentService content) : Controller
     private async Task<IReadOnlyList<ContentArticle>> NewestAsync(string? language, string? category, int count, CancellationToken ct) =>
         (await content.ListPublicArticlesAsync(new ContentArticleQuery { Language = language, CategoryId = category, Sort = "-publishedAt", Size = count }, ct)).Items;
 
-    [HttpGet("feed.xml")]
-    public async Task<IActionResult> Rss([FromQuery] string? language, [FromQuery] string? category, CancellationToken ct) =>
-        Cached("application/rss+xml; charset=utf-8", ContentFeeds.Rss(content.Options.FeedTitle, SiteUrl(), await NewestAsync(language, category, 50, ct), ArticleUrl));
+    /// <summary>The feed's own absolute URL: <c>publicApiBaseUrl</c> when set, else the request's.</summary>
+    private string FeedUrl(string file) =>
+        (string.IsNullOrWhiteSpace(content.Options.PublicApiBaseUrl) ? $"{Request.Scheme}://{Request.Host}{Request.PathBase}" : content.Options.PublicApiBaseUrl.TrimEnd('/')) + $"{Prefix}/{file}";
 
-    [HttpGet("atom.xml")]
+    private async Task<Dictionary<string, string>> CategoryNamesAsync(CancellationToken ct) =>
+        (await content.Store.ListCategoriesAsync(ct)).ToDictionary(c => c.Category.Id, c => c.Category.Name);
+
+    [AcceptVerbs("GET", "HEAD", Route = "feed.xml")]
+    public async Task<IActionResult> Rss([FromQuery] string? language, [FromQuery] string? category, CancellationToken ct) =>
+        Cached("application/rss+xml; charset=utf-8", ContentFeeds.Rss(content.Options.FeedTitle, content.Options.FeedDescription ?? content.Options.FeedTitle, SiteUrl(), FeedUrl("feed.xml"),
+            await NewestAsync(language, category, 50, ct), ArticleUrl, await CategoryNamesAsync(ct)));
+
+    [AcceptVerbs("GET", "HEAD", Route = "atom.xml")]
     public async Task<IActionResult> Atom([FromQuery] string? language, [FromQuery] string? category, CancellationToken ct) =>
         Cached("application/atom+xml; charset=utf-8",
-            ContentFeeds.Atom(content.Options.FeedTitle, SiteUrl(), $"{Request.Scheme}://{Request.Host}{Request.PathBase}{Prefix}/atom.xml", await NewestAsync(language, category, 50, ct), ArticleUrl));
+            ContentFeeds.Atom(content.Options.FeedTitle, SiteUrl(), FeedUrl("atom.xml"), await NewestAsync(language, category, 50, ct), ArticleUrl, await CategoryNamesAsync(ct)));
 
-    [HttpGet("sitemap.xml")]
+    [AcceptVerbs("GET", "HEAD", Route = "sitemap.xml")]
     public async Task<IActionResult> Sitemap(CancellationToken ct)
     {
         var all = new List<ContentArticle>();

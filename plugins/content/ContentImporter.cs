@@ -18,6 +18,12 @@ public sealed record ContentFeedItem(string? Title, string? Link, string? Summar
 /// </summary>
 public sealed partial class ContentImporter : IDisposable
 {
+    static ContentImporter()
+    {
+        // feeds in windows-1251, iso-8859-x, shift_jis, ...: the XML declaration names them, the code pages must be available to read them
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+    }
+
     private const long MaxFeedBytes = 8 * 1024 * 1024;
     private const int MaxRedirects = 5;
     private static readonly string UserAgent = "QodalisCLI-Content/" + (typeof(ContentImporter).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0] ?? "1.0");
@@ -32,7 +38,8 @@ public sealed partial class ContentImporter : IDisposable
         _http = new Lazy<HttpClient>(() =>
         {
             var handler = service.Options.FeedHandler?.Invoke() ?? DefaultHandler(service.Options);
-            var client = new HttpClient(handler, disposeHandler: true) { Timeout = service.Options.FetchTimeout };
+            // the whole download is bounded by FetchTimeout in DownloadAsync (headers and body); the client itself never times out
+            var client = new HttpClient(handler, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
             client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
             client.DefaultRequestHeaders.Accept.ParseAdd("application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5");
             return client;
@@ -45,7 +52,7 @@ public sealed partial class ContentImporter : IDisposable
     /// </summary>
     private static SocketsHttpHandler DefaultHandler(ContentOptions options)
     {
-        var handler = new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All, AllowAutoRedirect = false };
+        var handler = new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All, AllowAutoRedirect = false, UseProxy = false };
         if (!options.AllowPrivateFeedHosts)
         {
             handler.ConnectCallback = async (context, ct) =>
@@ -84,6 +91,19 @@ public sealed partial class ContentImporter : IDisposable
     public static bool IsPublicAddress(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+        {
+            // IPv6 forms that carry an IPv4 address are judged by it; ranges that are never public are refused
+            var v6 = address.GetAddressBytes();
+            static bool Prefix(byte[] bytes, params byte[] prefix) => bytes.Take(prefix.Length).SequenceEqual(prefix);
+            if (Prefix(v6, 0x20, 0x01, 0x0d, 0xb8) || Prefix(v6, 0x01, 0x00, 0, 0, 0, 0, 0, 0)) return false; // documentation 2001:db8::/32, discard 100::/64
+            if (Prefix(v6, 0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0)) return IsPublicAddress(new IPAddress(v6[12..])); // NAT64 64:ff9b::/96
+            if (Prefix(v6, 0x00, 0x64, 0xff, 0x9b, 0x00, 0x01)) return IsPublicAddress(new IPAddress(v6[12..])); // local-use NAT64 64:ff9b:1::/48
+            if (Prefix(v6, 0x20, 0x02)) return IsPublicAddress(new IPAddress(v6[2..6])); // 6to4 2002::/16
+            if (Prefix(v6, 0x20, 0x01, 0x00, 0x00)) return IsPublicAddress(new IPAddress(v6[12..].Select(x => (byte)~x).ToArray())); // Teredo 2001::/32: the client address is inverted
+            if (v6.Take(12).All(x => x == 0) && !address.Equals(IPAddress.IPv6Loopback) && !address.Equals(IPAddress.IPv6Any)) return IsPublicAddress(new IPAddress(v6[12..])); // IPv4-compatible ::a.b.c.d
+            if (v6.Take(8).All(x => x == 0) && v6[8] == 0xff && v6[9] == 0xff && v6[10] == 0 && v6[11] == 0) return IsPublicAddress(new IPAddress(v6[12..])); // ::ffff:0:a.b.c.d
+        }
         if (IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) || address.Equals(IPAddress.None)) return false;
         var b = address.GetAddressBytes();
         if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
@@ -137,14 +157,29 @@ public sealed partial class ContentImporter : IDisposable
             foreach (var item in items)
             {
                 ct.ThrowIfCancellationRequested();
-                if (!IsHttp(item.Link) || await store.GetArticleBySourceUrlAsync(item.Link!, ct) != null)
+                // one bad item never fails the run: an over-long link is skipped, an over-long image dropped, a title cut
+                var link = ContentService.NoNul(item.Link);
+                if (!IsHttp(link) || link!.Length > ContentService.MaxUrl)
                 {
                     skipped++;
                     continue;
                 }
-                var cover = source.AllowImages && IsHttp(item.ImageUrl) ? item.ImageUrl : null;
-                await _service.AddImportedAsync(source, item.Title, item.Link!, Summarize(item.Summary, source.SummaryLength), cover, item.Date ?? _service.Now, ct);
-                added++;
+                try
+                {
+                    if (await store.GetArticleBySourceUrlAsync(link, ct) != null)
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    var image = ContentService.NoNul(item.ImageUrl);
+                    var cover = source.AllowImages && IsHttp(image) && image!.Length <= ContentService.MaxUrl ? image : null;
+                    await _service.AddImportedAsync(source, item.Title, link, Summarize(item.Summary, source.SummaryLength), cover, item.Date ?? _service.Now, ct);
+                    added++;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    skipped++; // a race on the same link or a value the store refuses: the item is left out
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -169,7 +204,23 @@ public sealed partial class ContentImporter : IDisposable
         return new FetchResultDto(fetched, added, skipped, error);
     }
 
-    private async Task<IReadOnlyList<ContentFeedItem>> DownloadAsync(Uri uri, CancellationToken ct)
+    private async Task<IReadOnlyList<ContentFeedItem>> DownloadAsync(Uri uri, CancellationToken callerToken)
+    {
+        // one deadline for every hop, the headers and the body: a server that sends a byte a minute cannot hold the run
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(callerToken);
+        deadline.CancelAfter(_service.Options.FetchTimeout);
+        var ct = deadline.Token;
+        try
+        {
+            return await DownloadCoreAsync(uri, ct);
+        }
+        catch (OperationCanceledException) when (!callerToken.IsCancellationRequested)
+        {
+            throw new TaskCanceledException();
+        }
+    }
+
+    private async Task<IReadOnlyList<ContentFeedItem>> DownloadCoreAsync(Uri uri, CancellationToken ct)
     {
         for (var hop = 0; ; hop++)
         {
@@ -195,11 +246,9 @@ public sealed partial class ContentImporter : IDisposable
                 if (buffer.Length > MaxFeedBytes) throw new InvalidOperationException("the feed is larger than 8 MB");
             }
             buffer.Position = 0;
-            using var reader = new StreamReader(buffer, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            var text = await reader.ReadToEndAsync(ct);
             try
             {
-                return Parse(text);
+                return Parse(buffer);
             }
             catch (InvalidOperationException)
             {
@@ -214,14 +263,21 @@ public sealed partial class ContentImporter : IDisposable
 
     /// <summary>The items of an RSS 2.0 or Atom 1.0 document.</summary>
     /// <exception cref="InvalidOperationException">The text is not an RSS or Atom feed.</exception>
-    public static IReadOnlyList<ContentFeedItem> Parse(string xml)
+    public static IReadOnlyList<ContentFeedItem> Parse(string xml) =>
+        Read(XmlReader.Create(new StringReader(xml.TrimStart('﻿', ' ', '\r', '\n', '\t')), ReaderSettings));
+
+    /// <summary>The items of a feed read from bytes: the XML declaration's encoding (or the BOM) decides how they are decoded.</summary>
+    public static IReadOnlyList<ContentFeedItem> Parse(Stream xml) => Read(XmlReader.Create(xml, ReaderSettings));
+
+    // A DOCTYPE is ignored (never processed, nothing is fetched or expanded); characters XML does not allow are let through and stripped from the text
+    private static XmlReaderSettings ReaderSettings => new() { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, MaxCharactersFromEntities = 0, CheckCharacters = false };
+
+    private static IReadOnlyList<ContentFeedItem> Read(XmlReader reader)
     {
         XDocument document;
         try
         {
-            using var reader = XmlReader.Create(new StringReader(xml.TrimStart('﻿', ' ', '\r', '\n', '\t')),
-                new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersFromEntities = 0 });
-            document = XDocument.Load(reader);
+            using (reader) document = XDocument.Load(reader);
         }
         catch (XmlException)
         {
@@ -232,8 +288,14 @@ public sealed partial class ContentImporter : IDisposable
         return [.. document.Descendants().Where(e => e.Name.LocalName is "item" or "entry").Select(ReadItem)];
     }
 
+    [GeneratedRegex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\uFFFE\\uFFFF]", RegexOptions.CultureInvariant)]
+    private static partial Regex InvalidXmlChars();
+
+    /// <summary>Text without the characters XML 1.0 does not allow (feeds in the wild carry them; they break our own XML output).</summary>
+    internal static string StripInvalidXml(string value) => InvalidXmlChars().Replace(value, "");
+
     private static string? Text(XElement item, string name) =>
-        item.Elements().FirstOrDefault(e => e.Name.LocalName == name && !string.IsNullOrWhiteSpace(e.Value))?.Value.Trim();
+        item.Elements().FirstOrDefault(e => e.Name.LocalName == name && !string.IsNullOrWhiteSpace(e.Value))?.Value.Trim() is { } text ? StripInvalidXml(text) : null;
 
     private static ContentFeedItem ReadItem(XElement item)
     {
