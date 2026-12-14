@@ -38,6 +38,9 @@ public static class CliListPage
         return true;
     }
 
+    /// <summary>The query of the request (empty when a controller is used without an HTTP context, as unit tests do).</summary>
+    public static IQueryCollection QueryOf(ControllerBase controller) => controller.ControllerContext?.HttpContext?.Request.Query ?? QueryCollection.Empty;
+
     /// <summary>One page of an ordered list as <c>{ items, total }</c>.</summary>
     public static CliPagedResult<T> Of<T>(IReadOnlyList<T> all, int page, int size) =>
         new([.. all.Skip((page - 1) * size).Take(size)], all.Count);
@@ -45,6 +48,9 @@ public static class CliListPage
     /// <summary>Case-insensitive text filter: true when <paramref name="q"/> is empty or any value contains it.</summary>
     public static bool Matches(string? q, params string?[] values) =>
         string.IsNullOrWhiteSpace(q) || values.Any(v => v != null && v.Contains(q.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The sort key of a name: lower-cased, compared by ordinal, so every server orders the same ("order_items" before "orders").</summary>
+    public static string Key(string? name) => (name ?? "").ToLowerInvariant();
 
     private static IActionResult Bad(string error, string field) => new BadRequestObjectResult(new { error, field });
 }

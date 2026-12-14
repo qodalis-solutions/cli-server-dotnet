@@ -93,7 +93,7 @@ public class SessionsController : UsersControllerBase
     [UsersPermission(UsersPermissions.SessionsRead)]
     public async Task<IActionResult> GetAll([FromQuery] string? user, [FromQuery] string? q)
     {
-        var paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
         var currentId = Auth.Session?.Id;
         var sessions = await _sessionStore.GetActiveSessionsAsync();

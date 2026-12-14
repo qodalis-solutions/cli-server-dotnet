@@ -174,7 +174,7 @@ public sealed class DockerController(DockerService docker) : ControllerBase
     /// </summary>
     private IActionResult? PageOf<T>(string host, List<T> rows, Func<T, bool> matches, out bool paged)
     {
-        paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
         if (!paged) return null;
         var result = CliListPage.Of(rows.Where(matches).ToList(), page, size);
@@ -186,7 +186,7 @@ public sealed class DockerController(DockerService docker) : ControllerBase
     [HttpGet("events")]
     public async Task<IActionResult> Events()
     {
-        var paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
         var type = Str("type");
         if (!paged)

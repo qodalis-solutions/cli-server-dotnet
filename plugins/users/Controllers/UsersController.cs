@@ -27,7 +27,7 @@ public class UsersController : UsersControllerBase
     [UsersPermission(UsersPermissions.UsersRead)]
     public async Task<IActionResult> GetAll([FromQuery] string? query, [FromQuery] int? skip, [FromQuery] int? take, [FromQuery] string? q, [FromQuery] string? group, [FromQuery] string? disabled)
     {
-        if (!CliListPage.TryRead(Request.Query, out var page, out var size, out var bad))
+        if (!CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad))
             return bad ?? JsonOk(await _users.ListUsersAsync(query, skip, take));
         // paged: `q` over login and email, `group`, `disabled`; ordered by login
         if (!string.IsNullOrEmpty(disabled) && disabled != "true" && disabled != "false") throw UsersApiException.BadRequest("disabled must be true or false");
@@ -35,7 +35,7 @@ public class UsersController : UsersControllerBase
             .Where(u => CliListPage.Matches(q ?? query, u.Name, u.Email)
                 && (string.IsNullOrEmpty(group) || u.Groups.Contains(group, StringComparer.OrdinalIgnoreCase))
                 && (string.IsNullOrEmpty(disabled) || u.Disabled == (disabled == "true")))
-            .OrderBy(u => u.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            .OrderBy(u => CliListPage.Key(u.Name), StringComparer.Ordinal).ToList();
         var result = CliListPage.Of(all, page, size);
         return JsonOk(new { items = result.Items, total = result.Total });
     }

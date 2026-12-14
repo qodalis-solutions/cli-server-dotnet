@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Qodalis.Cli.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Qodalis.Cli.Security;
 
@@ -41,8 +42,20 @@ public class CliDatabasesController(CliDatabases databases) : ControllerBase
     [HttpGet("{db}/migrations")]
     public async Task<IActionResult> Migrations(string db, CancellationToken ct)
     {
+        var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
+        if (bad != null) return bad;
         var runner = databases.Require(db);
-        return Ok(new { name = runner.Name, dialect = runner.Dialect, sources = runner.SourceNames, migrations = await runner.StatusAsync(ct) });
+        var migrations = await runner.StatusAsync(ct);
+        if (!paged) return Ok(new { name = runner.Name, dialect = runner.Dialect, sources = runner.SourceNames, migrations });
+        // paged: `status` (applied, pending, changed, missing, failed) and `q` over id and name, by migration id
+        var status = CliListPage.QueryOf(this)["status"].ToString();
+        if (status.Length > 0 && status is not (CliMigrationStatus.Applied or CliMigrationStatus.Pending or CliMigrationStatus.Changed or CliMigrationStatus.Missing or CliMigrationStatus.Failed))
+            throw new CliMigrationException("status must be applied, pending, changed, missing or failed", 400);
+        var q = CliListPage.QueryOf(this)["q"].ToString();
+        var found = migrations.Where(m => (status.Length == 0 || m.Status == status) && CliListPage.Matches(q, m.Id, m.Name))
+            .OrderBy(m => m.Id, StringComparer.Ordinal).ToList();
+        var result = CliListPage.Of(found, page, size);
+        return Ok(new { name = runner.Name, dialect = runner.Dialect, sources = runner.SourceNames, items = result.Items, total = result.Total });
     }
 
     /// <summary>Run history, newest first.</summary>

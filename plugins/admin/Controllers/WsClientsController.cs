@@ -27,9 +27,9 @@ public class WsClientsController : ControllerBase
     [HttpGet]
     public IActionResult GetClients()
     {
-        var paged = CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+        var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
-        var q = Request.Query["q"].ToString();
+        var q = CliListPage.QueryOf(this)["q"].ToString();
         var clients = _eventSocketManager.GetClients().Where(c => CliListPage.Matches(q, c.Id, c.RemoteAddress, c.Type)).ToList();
         var views = clients.Select(c => new { id = c.Id, connectedAt = c.ConnectedAt, remoteAddress = c.RemoteAddress, type = c.Type }).ToList();
         // without a page the answer is what it always was

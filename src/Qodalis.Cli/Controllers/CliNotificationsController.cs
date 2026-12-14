@@ -40,7 +40,7 @@ public class CliNotificationsController(CliNotificationService notifications, Cl
             max = n;
         }
         Response.Headers.CacheControl = "no-store";
-        if (!CliListPage.TryRead(Request.Query, out var page, out var size, out var bad))
+        if (!CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad))
             return bad ?? Ok(notifications.List(Viewer, unread is "true" or "1", string.IsNullOrEmpty(severity) ? null : severity, max));
         // newest first, a page at a time; unreadCount is of everything the viewer can see
         var all = notifications.List(Viewer, unread is "true" or "1", string.IsNullOrEmpty(severity) ? null : severity);
