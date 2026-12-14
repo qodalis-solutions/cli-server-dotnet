@@ -46,6 +46,9 @@ public static class QcliEfStoreSchema
         {
             // Another instance of the server may have created them meanwhile
             if ((await MissingTablesAsync(db, cancellationToken)).Count > 0) throw;
+            // The tables exist but the statement failed part way (an index the database refuses): the indexes are made one by one,
+            // and one that cannot be made is an error, not something to leave out
+            await EnsureIndexesAsync(db, cancellationToken);
         }
     }
 

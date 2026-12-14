@@ -13,6 +13,7 @@ namespace Qodalis.Cli.Plugin.Messaging;
 [ApiController]
 [Route(Prefix)]
 [MessagingErrors]
+[MessagingJson]
 public sealed class MessagingController(MessagingService messaging) : ControllerBase
 {
     public const string Prefix = "/api/v1/qcli/messaging";
@@ -128,6 +129,7 @@ public sealed class MessagingController(MessagingService messaging) : Controller
 [ApiController]
 [Route(Prefix)]
 [MessagingErrors]
+[MessagingJson]
 public sealed class MessagingPublicController(MessagingService messaging) : ControllerBase
 {
     public const string Prefix = "/api/qcli/messaging";

@@ -294,12 +294,23 @@ public sealed class ContentArticleInput
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
 
+    /// <summary>Drops NUL characters from every text (a database column cannot hold them).</summary>
+    public void StripNul()
+    {
+        static string? N(string? v) => ContentService.NoNul(v);
+        Kind = N(Kind); Title = N(Title); Slug = N(Slug); Excerpt = N(Excerpt); Body = N(Body); SourceUrl = N(SourceUrl); CoverUrl = N(CoverUrl); Language = N(Language);
+        Status = N(Status); MetaTitle = N(MetaTitle); MetaDescription = N(MetaDescription); CanonicalUrl = N(CanonicalUrl); OgImageUrl = N(OgImageUrl); CommentsMode = N(CommentsMode);
+        Authors = Authors?.Select(a => N(a)!).ToList(); Categories = Categories?.Select(a => N(a)!).ToList(); Tags = Tags?.Select(a => N(a)!).ToList();
+        Terms = Terms?.ToDictionary(t => N(t.Key)!, t => t.Value.Select(v => N(v)!).ToList());
+    }
+
     /// <summary>Reads a JSON object, remembering which properties it has.</summary>
     public static ContentArticleInput FromJson(JsonElement element)
     {
         var input = element.Deserialize<ContentArticleInput>(Json) ?? new ContentArticleInput();
         if (element.ValueKind == JsonValueKind.Object)
             foreach (var property in element.EnumerateObject()) input.Present.Add(property.Name);
+        input.StripNul();
         return input;
     }
 

@@ -34,6 +34,16 @@ public sealed class ContentPluginEntry : ICliPluginEntry
         },
         new()
         {
+            Key = "feedDescription", Label = "Feed description", Description = "The RSS channel description; empty: the feed title", Type = CliConfigEntryTypes.String, Default = "",
+            RequiresRestart = true, Validation = new CliConfigValidation { Max = 500 },
+        },
+        new()
+        {
+            Key = "publicApiBaseUrl", Label = "Public API URL", Description = "https://api.example.com: the feeds' self links start with it; empty: taken from the request",
+            Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 500 },
+        },
+        new()
+        {
             Key = "maxAgeSeconds", Label = "Cache (seconds)", Description = "max-age of the public API's answers", Type = CliConfigEntryTypes.Number, Default = 60,
             RequiresRestart = true, Validation = new CliConfigValidation { Min = 0, Max = 86400 },
         },
@@ -49,6 +59,8 @@ public sealed class ContentPluginEntry : ICliPluginEntry
         {
             if (settings.Text("publicBaseUrl") is { Length: > 0 } url) o.PublicBaseUrlValue = url;
             if (settings.Text("feedTitle") is { Length: > 0 } title) o.FeedTitle = title;
+            if (settings.Text("feedDescription") is { Length: > 0 } description) o.FeedDescription = description;
+            if (settings.Text("publicApiBaseUrl") is { Length: > 0 } apiUrl) o.PublicApiBaseUrl = apiUrl;
             o.MaxAgeSeconds = (int)settings.Number("maxAgeSeconds", 60);
         });
     }

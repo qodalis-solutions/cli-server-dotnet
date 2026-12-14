@@ -22,6 +22,7 @@ public sealed class ContentBulkRequest
 [ApiController]
 [Route(Prefix)]
 [ContentErrors]
+[ContentJson]
 public sealed class ContentAdminController(ContentService content) : ControllerBase
 {
     public const string Prefix = "/api/v1/qcli/content";
@@ -32,7 +33,8 @@ public sealed class ContentAdminController(ContentService content) : ControllerB
 
     private static int Page(int? page) => Math.Max(page ?? 1, 1);
 
-    private static int Size(int? size) => Math.Clamp(size ?? 20, 1, 100);
+    internal static int Size(int? size) =>
+        size is null ? 20 : size is >= 1 and <= 100 ? size.Value : throw ContentException.BadRequest("size is 1-100", "size");
 
     // ---------------------------------------------------------------- articles
 

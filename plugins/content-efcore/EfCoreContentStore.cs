@@ -212,7 +212,9 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         foreach (var (taxonomy, value) in query.Terms)
         {
             var (tax, val) = (taxonomy, value);
-            q = q.Where(a => db.Set<ContentTermEntity>().Any(t => t.ArticleId == a.Id && t.Taxonomy == tax && t.Value == val));
+            tax = tax.ToLowerInvariant();
+            val = val.ToLowerInvariant();
+            q = q.Where(a => db.Set<ContentTermEntity>().Any(t => t.ArticleId == a.Id && t.Taxonomy.ToLower() == tax && t.Value.ToLower() == val));
         }
         if (!string.IsNullOrWhiteSpace(query.Q))
         {
@@ -303,6 +305,11 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         {
             throw Conflict();
         }
+        catch (DbUpdateException ex)
+        {
+            // a unique key or the revision's primary key lost a race: another request wrote first
+            throw await ConflictFromAsync(ex, article, ct) ?? (Exception)ex;
+        }
 
         if (revision != null)
         {
@@ -313,6 +320,33 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
                 await db.SaveChangesAsync(ct);
             }
         }
+    }
+
+    /// <summary>Maps a unique or primary key violation to the 409 it stands for (the slug, the source URL, or the revision); <c>null</c> for any other error.</summary>
+    private async Task<ContentException?> ConflictFromAsync(DbUpdateException error, ContentArticle article, CancellationToken ct)
+    {
+        if (!IsKeyViolation(error)) return null;
+        await using var l = await OpenAsync(ct);
+        if (await l.Db.Set<ContentArticleEntity>().AnyAsync(a => a.Slug == article.Slug && a.Id != article.Id, ct)) return ContentException.Conflict("slug is taken", "slug");
+        if (article.SourceUrl != null && await l.Db.Set<ContentArticleEntity>().AnyAsync(a => a.SourceUrl == article.SourceUrl && a.Id != article.Id, ct))
+            return ContentException.Conflict("an article with this sourceUrl exists", "sourceUrl");
+        return Conflict();
+    }
+
+    /// <summary>Whether the database refused a row for a unique index or a primary key, on any provider (SQLSTATE 23505, MySQL 1062, SQL Server 2601/2627, SQLite 19).</summary>
+    internal static bool IsKeyViolation(Exception error)
+    {
+        for (var e = error; e != null; e = e.InnerException)
+        {
+            var text = e.Message;
+            if (text.Contains("UNIQUE constraint", StringComparison.OrdinalIgnoreCase) || text.Contains("duplicate key", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase) || text.Contains("PRIMARY KEY constraint", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("unique index", StringComparison.OrdinalIgnoreCase) || text.Contains("23505")) return true;
+            var number = e.GetType().GetProperty("Number")?.GetValue(e) as int?;
+            if (number is 1062 or 2601 or 2627) return true;
+            if (e.GetType().GetProperty("SqlState")?.GetValue(e) as string == "23505") return true;
+        }
+        return false;
     }
 
     private static ContentException Conflict() => ContentException.Conflict("the article was changed meanwhile: reload it", "revision");
@@ -549,10 +583,11 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         return await l.Db.Set<ContentCommentEntity>().CountAsync(c => c.Ip == ipHash && c.CreatedAt >= cutoff, ct);
     }
 
-    public async Task<bool> AddReportAsync(ContentReport report, CancellationToken ct = default)
+    public async Task<ContentReportOutcome?> AddReportAsync(ContentReport report, int threshold, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
-        if (await l.Db.Set<ContentReportEntity>().AnyAsync(r => r.CommentId == report.CommentId && r.ReporterKey == report.ReporterKey, ct)) return false;
+        if (await l.Db.Set<ContentReportEntity>().AnyAsync(r => r.CommentId == report.CommentId && r.ReporterKey == report.ReporterKey, ct)) return null;
+        l.Db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
         l.Db.Set<ContentReportEntity>().Add(new ContentReportEntity
         {
             Id = report.Id, CommentId = report.CommentId, Reason = report.Reason, ReporterUserId = report.ReporterUserId, ReporterKey = report.ReporterKey, CreatedAt = Db(report.CreatedAt),
@@ -565,10 +600,26 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         {
             // the same reporter, at the same moment: the unique index decided
             await using var again = await OpenAsync(ct);
-            if (await again.Db.Set<ContentReportEntity>().AnyAsync(r => r.CommentId == report.CommentId && r.ReporterKey == report.ReporterKey, ct)) return false;
+            if (await again.Db.Set<ContentReportEntity>().AnyAsync(r => r.CommentId == report.CommentId && r.ReporterKey == report.ReporterKey, ct)) return null;
             throw;
         }
-        return true;
+        var id = report.CommentId;
+        // the count and the status change are single UPDATEs: a concurrent report or moderation loses nothing
+        await using var u = await OpenAsync(ct);
+        await u.Db.Set<ContentCommentEntity>().Where(c => c.Id == id).ExecuteUpdateAsync(s => s.SetProperty(c => c.ReportCount, c => c.ReportCount + 1), ct);
+        var moved = await u.Db.Set<ContentCommentEntity>().Where(c => c.Id == id && c.Status == ContentCommentStatuses.Approved && c.ReportCount >= threshold)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, ContentCommentStatuses.Pending), ct) > 0;
+        var count = await u.Db.Set<ContentCommentEntity>().Where(c => c.Id == id).Select(c => c.ReportCount).FirstOrDefaultAsync(ct);
+        return new ContentReportOutcome(count, moved);
+    }
+
+    public async Task<bool> SetCommentStatusAsync(string id, string status, bool clearReports, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var q = l.Db.Set<ContentCommentEntity>().Where(c => c.Id == id && c.Status != status);
+        return clearReports
+            ? await q.ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, status).SetProperty(c => c.ReportCount, 0), ct) > 0
+            : await q.ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, status), ct) > 0;
     }
 
     public async Task<int> CountReportsByKeySinceAsync(string reporterKey, DateTimeOffset since, CancellationToken ct = default)

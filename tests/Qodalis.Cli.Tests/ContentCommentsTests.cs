@@ -282,6 +282,7 @@ public abstract partial class ContentTests
         var id = Str((await Say(h, "post", "please review", Alice)).Body, "id");
         var notification = notifications.Get($"content.comment.pending:{id}");
         Assert.NotNull(notification);
+        Assert.NotNull(notification);
         Assert.Equal("content.comment.pending", notification!.Kind);
         Assert.Equal("comments:moderate", notification.RequiredPermission);
         Assert.Contains("please review", notification.Message);

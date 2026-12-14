@@ -107,7 +107,7 @@ public sealed class MessagingTestHost : IAsyncDisposable
             web.UseTestServer();
             web.ConfigureServices(services =>
             {
-                services.AddControllers().AddCli(c =>
+                services.AddControllers().AddJsonOptions(j => j.JsonSerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull).AddCli(c =>
                 {
                     c.Services.AddSingleton<TimeProvider>(time);
                     if (audit) c.AddAudit();

@@ -87,9 +87,11 @@ public sealed class ContentTestHost : IAsyncDisposable
             web.UseTestServer();
             web.ConfigureServices(services =>
             {
-                services.AddControllers().AddCli(c =>
+                services.AddControllers().AddJsonOptions(j => j.JsonSerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull).AddCli(c =>
                 {
                     c.Services.AddSingleton<TimeProvider>(time);
+                    // the notifications file would otherwise live in the test output folder and fill up across runs (500 items, all with the fake clock's time)
+                    c.ConfigureNotifications(n => n.Persist = false);
                     if (audit) c.AddAudit();
                     if (jobs) c.ConfigureJobs(_ => { });
                     cli?.Invoke(c);

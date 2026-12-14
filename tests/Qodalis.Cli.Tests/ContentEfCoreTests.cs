@@ -198,7 +198,9 @@ public sealed class ContentEfCoreTests : IAsyncLifetime
         await content.CreateArticleAsync(new ContentArticleInput { Title = "Two", Present = { "title" } }, ContentActor.System());
         var store = h.Host.Services.GetRequiredService<IContentStore>();
         var duplicate = new ContentArticle { Id = "dup", Slug = "dup", Title = "Dup", Kind = "link", SourceUrl = "https://x.example/a", Status = "draft", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow };
-        await Assert.ThrowsAnyAsync<DbUpdateException>(() => store.SaveArticleAsync(duplicate, [], null, 5));
+        // the database refuses it, and the store reports the race as the 409 it stands for
+        var conflict = await Assert.ThrowsAsync<ContentException>(() => store.SaveArticleAsync(duplicate, [], null, 5));
+        Assert.Equal((409, "sourceUrl"), (conflict.Status, conflict.Field));
         Assert.Equal(article.Id, (await store.GetArticleBySourceUrlAsync("https://x.example/a"))!.Id);
     }
 }

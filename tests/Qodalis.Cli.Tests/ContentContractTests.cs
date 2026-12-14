@@ -105,13 +105,14 @@ public abstract partial class ContentTests
     }
 
     [Fact]
-    public async Task Tags_DeduplicateIgnoringCase_KeepingTheFirstCase_AndFilterIgnoringCase()
+    public async Task Tags_AreLowercased_Deduplicated_AndTermsKeepTheFirstSpelling_AndFiltersIgnoreCase()
     {
         await using var h = await StartAsync();
         var a = await h.CreateAsync(new { title = "T", tags = new[] { "Rates", "rates", "RATES" }, terms = new Dictionary<string, string[]> { ["c"] = ["Eur", "EUR", "eur"] } });
-        Assert.Equal(["Rates"], Strings(a.GetProperty("tags")));
+        Assert.Equal(["rates"], Strings(a.GetProperty("tags")));
         Assert.Equal(["Eur"], Strings(a.GetProperty("terms").GetProperty("c")));
         Assert.Equal(1, (await h.GetAsync($"{Admin}/articles?tag=rATES")).Body.GetProperty("total").GetInt32());
+        Assert.Equal(1, (await h.GetAsync($"{Admin}/articles?taxonomy.C=eUR")).Body.GetProperty("total").GetInt32());
     }
 
     [Fact]

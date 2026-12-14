@@ -12,6 +12,15 @@ public sealed class ContentOptions
     /// <summary>The title of the RSS and Atom feeds (default <c>Articles</c>).</summary>
     public string FeedTitle { get; set; } = "Articles";
 
+    /// <summary>The description of the RSS feed (default: the feed title).</summary>
+    public string? FeedDescription { get; set; }
+
+    /// <summary>
+    /// The public URL of the API (<c>https://api.example.com</c>, behind a proxy for example): the feeds' <c>self</c> links are
+    /// <c>&lt;it&gt;/api/qcli/content/public/feed.xml</c>. Empty: taken from the request.
+    /// </summary>
+    public string? PublicApiBaseUrl { get; set; }
+
     /// <summary><c>Cache-Control: public, max-age=</c> of the public API (default 60).</summary>
     public int MaxAgeSeconds { get; set; } = 60;
 

@@ -63,7 +63,7 @@ public sealed class InMemoryContentStore : IContentStore
             if (!string.IsNullOrEmpty(query.Tag)) items = items.Where(a => a.Tags.Contains(query.Tag.Trim(), StringComparer.OrdinalIgnoreCase));
             if (!string.IsNullOrEmpty(query.SourceId)) items = items.Where(a => a.SourceId == query.SourceId);
             foreach (var (taxonomy, value) in query.Terms)
-                items = items.Where(a => a.Terms.TryGetValue(taxonomy, out var values) && values.Contains(value, StringComparer.Ordinal));
+                items = items.Where(a => a.Terms.Any(t => string.Equals(t.Key, taxonomy, StringComparison.OrdinalIgnoreCase) && t.Value.Contains(value, StringComparer.OrdinalIgnoreCase)));
             if (!string.IsNullOrWhiteSpace(query.Q))
             {
                 var q = query.Q.Trim();
@@ -287,12 +287,27 @@ public sealed class InMemoryContentStore : IContentStore
         lock (_gate) return Task.FromResult(_comments.Values.Count(c => c.Ip == ipHash && c.CreatedAt >= since));
     }
 
-    public Task<bool> AddReportAsync(ContentReport report, CancellationToken ct = default)
+    public Task<ContentReportOutcome?> AddReportAsync(ContentReport report, int threshold, CancellationToken ct = default)
     {
         lock (_gate)
         {
-            if (_reports.Any(r => r.CommentId == report.CommentId && r.ReporterKey == report.ReporterKey)) return Task.FromResult(false);
+            if (_reports.Any(r => r.CommentId == report.CommentId && r.ReporterKey == report.ReporterKey)) return Task.FromResult<ContentReportOutcome?>(null);
+            if (!_comments.TryGetValue(report.CommentId, out var comment)) return Task.FromResult<ContentReportOutcome?>(null);
             _reports.Add(new ContentReport { Id = report.Id, CommentId = report.CommentId, Reason = report.Reason, ReporterUserId = report.ReporterUserId, ReporterKey = report.ReporterKey, CreatedAt = report.CreatedAt });
+            comment.ReportCount++;
+            var moved = comment.Status == ContentCommentStatuses.Approved && comment.ReportCount >= threshold;
+            if (moved) comment.Status = ContentCommentStatuses.Pending;
+            return Task.FromResult<ContentReportOutcome?>(new ContentReportOutcome(comment.ReportCount, moved));
+        }
+    }
+
+    public Task<bool> SetCommentStatusAsync(string id, string status, bool clearReports, CancellationToken ct = default)
+    {
+        lock (_gate)
+        {
+            if (!_comments.TryGetValue(id, out var comment) || comment.Status == status) return Task.FromResult(false);
+            comment.Status = status;
+            if (clearReports) comment.ReportCount = 0;
             return Task.FromResult(true);
         }
     }

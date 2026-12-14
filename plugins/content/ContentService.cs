@@ -16,7 +16,7 @@ namespace Qodalis.Cli.Plugin.Content;
 public sealed partial class ContentService
 {
     private static readonly Regex LanguagePattern = new("^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$", RegexOptions.CultureInvariant);
-    private static readonly Regex TaxonomyPattern = new("^[A-Za-z0-9_.-]{1,50}$", RegexOptions.CultureInvariant);
+    private static readonly Regex TaxonomyPattern = new("^[A-Za-z0-9_-]{1,50}$", RegexOptions.CultureInvariant);
     private static readonly Regex SourceIdPattern = new("^[A-Za-z0-9_-]{1,64}$", RegexOptions.CultureInvariant);
     private static readonly JsonSerializerOptions SnapshotJson = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.Never };
 
@@ -126,7 +126,7 @@ public sealed partial class ContentService
         if (!creating && input.Revision is { } expected && expected != existing!.Revision && !restoring)
             throw ContentException.Conflict($"the article is at revision {existing.Revision}, not {expected}: reload it", "revision");
 
-        var article = existing?.Clone() ?? new ContentArticle { Id = NewId(), CreatedAt = now, CreatedBy = Cut(actor.Name, 256) };
+        var article = existing?.Clone() ?? new ContentArticle { Id = NewId(), CreatedAt = now, CreatedBy = Who(actor) };
         var previousStatus = existing?.Status;
         var retired = new List<string>();
         var settings = await GetSettingsCoreAsync(ct);
@@ -144,7 +144,7 @@ public sealed partial class ContentService
         {
             var title = input.Title?.Trim() ?? "";
             if (title.Length == 0 && (creating || input.Has("title"))) throw ContentException.BadRequest("title is required", "title");
-            if (title.Length > 300) throw ContentException.BadRequest("title is at most 300 characters", "title");
+            if (title.Length > 500) throw ContentException.BadRequest("title is at most 500 characters", "title");
             article.Title = title;
         }
         if (input.Has("excerpt")) article.Excerpt = Limit(input.Excerpt, 2000, "excerpt");
@@ -158,9 +158,11 @@ public sealed partial class ContentService
         if (input.Has("language"))
         {
             var language = input.Language?.Trim();
+            if (language is { Length: > 35 }) throw ContentException.BadRequest("language is at most 35 characters", "language");
             if (!string.IsNullOrEmpty(language) && !LanguagePattern.IsMatch(language)) throw ContentException.BadRequest("language must be a BCP-47 tag such as en or pt-BR", "language");
-            article.Language = string.IsNullOrEmpty(language) ? null : language;
+            article.Language = string.IsNullOrEmpty(language) ? (creating ? "en" : null) : language;
         }
+        else if (creating) article.Language = "en";
         if (input.Has("authors")) article.Authors = [.. (input.Authors ?? []).Select(a => a?.Trim() ?? "").Where(a => a.Length > 0).Distinct()];
         if (article.Authors.Any(a => a.Length > 200)) throw ContentException.BadRequest("an author is at most 200 characters", "authors");
         if (input.Has("commentsMode") || creating)
@@ -225,11 +227,11 @@ public sealed partial class ContentService
         ApplyStatusRules(article, previousStatus, now, actor);
 
         article.UpdatedAt = now;
-        article.UpdatedBy = Cut(actor.Name, 256);
+        article.UpdatedBy = Who(actor);
         article.Revision = creating ? 1 : article.Revision + 1;
         var revision = new ContentRevision
         {
-            ArticleId = article.Id, Revision = article.Revision, Snapshot = Snapshot(article), CreatedAt = now, CreatedBy = Cut(actor.Name, 256),
+            ArticleId = article.Id, Revision = article.Revision, Snapshot = Snapshot(article), CreatedAt = now, CreatedBy = Who(actor),
         };
         await Store.SaveArticleAsync(article, retired, revision, Options.KeepRevisions, existing?.Revision, ct);
 
@@ -257,6 +259,15 @@ public sealed partial class ContentService
         if (article.Status == ContentStatuses.Published && article.PublishedAt == null) article.PublishedAt = now;
     }
 
+    /// <summary>The longest <c>sourceUrl</c>, <c>coverUrl</c>, <c>canonicalUrl</c> and <c>ogImageUrl</c>: the column size, so the unique index on the source URL fits every database's key limit.</summary>
+    internal const int MaxUrl = 700;
+
+    /// <summary>Removes NUL characters (a database column cannot hold them).</summary>
+    internal static string? NoNul(string? value) => value != null && value.Contains('\0') ? value.Replace("\0", "") : value;
+
+    /// <summary>The login of the actor for <c>createdBy</c>/<c>updatedBy</c>, cut to the column; null for an anonymous caller (an unprotected server).</summary>
+    private static string? Who(ContentActor actor) => actor.UserId == null && actor.Name == "anonymous" ? null : Cut(actor.Name, 256);
+
     private static string? Cut(string? value, int max) => value != null && value.Length > max ? value[..max] : value;
 
     private static string? Limit(string? value, int max, string field, bool trim = true)
@@ -272,14 +283,14 @@ public sealed partial class ContentService
     {
         var text = value?.Trim();
         if (string.IsNullOrEmpty(text)) return null;
-        if (text.Length > 2000) throw ContentException.BadRequest($"{field} is at most 2000 characters", field);
+        if (text.Length > MaxUrl) throw ContentException.BadRequest($"{field} is at most {MaxUrl} characters", field);
         if (Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https") return text;
         if (allowRelative && text.StartsWith('/') && !text.StartsWith("//", StringComparison.Ordinal)) return text;
         throw ContentException.BadRequest($"{field} must be an http(s) URL", field);
     }
 
     internal static List<string> NormalizeTags(IEnumerable<string>? tags) =>
-        [.. (tags ?? []).Select(t => t?.Trim() ?? "").Where(t => t.Length > 0).Select(t => t.Length > 100 ? t[..100] : t).Distinct(StringComparer.OrdinalIgnoreCase).Take(100)];
+        [.. (tags ?? []).Select(t => t?.Trim() ?? "").Where(t => t.Length > 0).Select(t => (t.Length > 100 ? t[..100] : t).ToLowerInvariant()).Distinct(StringComparer.Ordinal).Take(100)];
 
     internal static Dictionary<string, List<string>> NormalizeTerms(Dictionary<string, List<string>>? terms)
     {
@@ -287,7 +298,7 @@ public sealed partial class ContentService
         foreach (var (key, values) in terms ?? [])
         {
             var taxonomy = key?.Trim() ?? "";
-            if (!TaxonomyPattern.IsMatch(taxonomy)) throw ContentException.BadRequest("a taxonomy key is 1-50 characters of letters, digits, _, . and -", "terms");
+            if (!TaxonomyPattern.IsMatch(taxonomy)) throw ContentException.BadRequest("a taxonomy key is 1-50 characters of letters, digits, _ and -", "terms");
             var list = (values ?? []).Select(v => v?.Trim() ?? "").Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (list.Any(v => v.Length > 200)) throw ContentException.BadRequest("a term is at most 200 characters", "terms");
             if (list.Count > 0) result[taxonomy] = list;
@@ -337,6 +348,8 @@ public sealed partial class ContentService
     /// <summary>Applies <paramref name="action"/> (<c>publish</c>, <c>hide</c>, <c>archive</c>, <c>draft</c>, <c>delete</c>) to the articles that exist; returns how many it changed.</summary>
     public async Task<int> BulkArticlesAsync(IReadOnlyList<string> ids, string action, ContentActor actor, CancellationToken ct = default)
     {
+        Require(actor, action == "delete" ? ContentPermissions.Admin : action == "publish" ? ContentPermissions.Publish : ContentPermissions.Write);
+        if (!ids.Any(i => !string.IsNullOrWhiteSpace(i))) throw ContentException.BadRequest("ids is required", "ids");
         var status = action switch
         {
             "publish" => ContentStatuses.Published,
@@ -346,7 +359,6 @@ public sealed partial class ContentService
             "delete" => null,
             _ => throw ContentException.BadRequest("action must be publish, hide, archive, draft or delete", "action"),
         };
-        Require(actor, action == "delete" ? ContentPermissions.Admin : action == "publish" ? ContentPermissions.Publish : ContentPermissions.Write);
         var updated = 0;
         foreach (var id in ids.Where(i => !string.IsNullOrWhiteSpace(i)).Distinct())
         {
@@ -375,7 +387,8 @@ public sealed partial class ContentService
         var actor = $"importer:{source.Id}";
         var settings = await GetSettingsCoreAsync(ct);
         var cleanTitle = string.IsNullOrWhiteSpace(title) ? url : title.Trim();
-        if (cleanTitle.Length > 300) cleanTitle = cleanTitle[..299] + "…";
+        cleanTitle = NoNul(cleanTitle)!;
+        if (cleanTitle.Length > 500) cleanTitle = cleanTitle[..499] + "…";
         var categories = new List<string>();
         foreach (var id in source.Categories)
             if (await Store.GetCategoryAsync(id, ct) is { } category && !categories.Contains(category.Id)) categories.Add(category.Id);
@@ -499,6 +512,7 @@ public sealed partial class ContentService
             }
         }
         if (Has("position") && body.TryGetProperty("position", out var position) && position.ValueKind == JsonValueKind.Number && position.TryGetInt32(out var pos)) category.Position = pos;
+        else if (existing == null) category.Position = (await Store.ListCategoriesAsync(ct)).Select(c => c.Category.Position).DefaultIfEmpty(-1).Max() + 1;
 
         var explicitSlug = Text("slug")?.Trim();
         async Task<bool> Taken(string slug) => await Store.GetCategoryBySlugAsync(slug, ct) is { } c && c.Id != category.Id;
@@ -577,7 +591,7 @@ public sealed partial class ContentService
         if (existing == null)
         {
             var newId = routeId ?? Text("id")?.Trim();
-            if (string.IsNullOrEmpty(newId)) newId = ContentSlugs.Slugify(name);
+            if (string.IsNullOrEmpty(newId)) newId = NewId();
             if (!SourceIdPattern.IsMatch(newId)) throw ContentException.BadRequest("id is 1-64 characters of letters, digits, - and _", "id");
             source.Id = newId;
         }
@@ -589,7 +603,7 @@ public sealed partial class ContentService
         source.RequireApproval = Flag("requireApproval", existing?.RequireApproval ?? true);
         source.AllowImages = Flag("allowImages", existing?.AllowImages ?? false);
         source.SummaryLength = Number("summaryLength", existing?.SummaryLength ?? 300);
-        if (source.SummaryLength is < 20 or > 5000) throw ContentException.BadRequest("summaryLength is 20-5000", "summaryLength");
+        if (source.SummaryLength is < 20 or > 2000) throw ContentException.BadRequest("summaryLength is 20-2000", "summaryLength");
         source.IntervalMinutes = Number("intervalMinutes", existing?.IntervalMinutes ?? 60);
         if (source.IntervalMinutes is < 1 or > 10080) throw ContentException.BadRequest("intervalMinutes is 1-10080", "intervalMinutes");
         var language = body.TryGetProperty("language", out _) ? Text("language")?.Trim() : existing?.Language;
