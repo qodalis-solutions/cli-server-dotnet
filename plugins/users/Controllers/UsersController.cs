@@ -40,6 +40,11 @@ public class UsersController : UsersControllerBase
         return JsonOk(new { items = result.Items, total = result.Total });
     }
 
+    /// <summary>The numbers of the users page: users, groups and live sessions. Requires <c>users:read</c>.</summary>
+    [HttpGet("stats")]
+    [UsersPermission(UsersPermissions.UsersRead)]
+    public async Task<IActionResult> GetStats() => JsonOk(await _users.GetStatsAsync());
+
     /// <summary>Get a user by id or name. Requires <c>users:read</c> or self.</summary>
     [HttpGet("{idOrName}")]
     public async Task<IActionResult> Get([FromRoute] string idOrName) =>

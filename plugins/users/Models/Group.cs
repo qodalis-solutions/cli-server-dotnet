@@ -34,6 +34,11 @@ public class Group
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public long CreatedAt { get; set; }
 
+    /// <summary>How many users belong to the group; set in the group list only.</summary>
+    [JsonPropertyName("memberCount")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MemberCount { get; set; }
+
     [JsonPropertyName("updatedAt")]
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public long UpdatedAt { get; set; }
