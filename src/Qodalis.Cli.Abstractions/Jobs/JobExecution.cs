@@ -68,8 +68,16 @@ public static class JobExecutionStatusNames
     public static bool TryParse(string? value, out JobExecutionStatus status)
     {
         status = default;
-        if (string.IsNullOrWhiteSpace(value) || int.TryParse(value, out _)) return false;
-        return Enum.TryParse(value.Trim().Replace("_", ""), true, out status);
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        // by name only: Enum.TryParse would also read numbers and comma lists ("failed,completed")
+        var wanted = value.Trim().Replace("_", "");
+        foreach (var name in Enum.GetNames<JobExecutionStatus>())
+            if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))
+            {
+                status = Enum.Parse<JobExecutionStatus>(name);
+                return true;
+            }
+        return false;
     }
 }
 
