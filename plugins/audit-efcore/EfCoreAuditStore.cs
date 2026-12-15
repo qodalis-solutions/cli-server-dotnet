@@ -115,13 +115,13 @@ public class EfCoreAuditStore : IAuditStore
         var total = await query.CountAsync();
         // per event, in the database
         var byEvent = await query.GroupBy(e => e.Event).Select(g => new { Event = g.Key, Count = g.Count() }).ToListAsync();
-        // per bucket and event: one GROUP BY on the bucket index (an integer division); only the groups leave the database
-        var grouped = await query.GroupBy(e => new { Bucket = (e.Timestamp - from) / bucketMs, e.Event }).Select(g => new { g.Key.Bucket, g.Key.Event, Count = g.Count() }).ToListAsync();
+        // per bucket and event: one GROUP BY on the bucket index (the start of the bucket as the offset minus its remainder: no division in SQL, which MySQL does in decimals); only the groups leave the database
+        var grouped = await query.GroupBy(e => new { Start = (e.Timestamp - from) - (e.Timestamp - from) % bucketMs, e.Event }).Select(g => new { g.Key.Start, g.Key.Event, Count = g.Count() }).ToListAsync();
         var counts = new int[buckets];
         var perBucket = new Dictionary<string, int>[buckets];
         foreach (var g in grouped)
         {
-            var index = (int)Math.Min(g.Bucket, buckets - 1); // the last bucket also takes what is left of the range
+            var index = (int)Math.Min(g.Start / bucketMs, buckets - 1); // the last bucket also takes what is left of the range
             if (index < 0) continue;
             counts[index] += g.Count;
             var inBucket = perBucket[index] ??= [];
