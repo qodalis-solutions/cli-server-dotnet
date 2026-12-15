@@ -316,6 +316,20 @@ public sealed partial class DockerExpectedRestTests
         }
         var text = DockerHarness.NormalizeEndpoint(entry.ToJsonString(), h.Engine.Endpoint, h.ComposeRoot);
         var expected = JsonNode.Parse(File.ReadAllText(Path.Combine(ExpectedDir, $"{name}.json")));
-        Assert.True(J.Same(expected, JsonNode.Parse(text)), $"{name}\nexpected {expected!.ToJsonString()}\nactual   {text}");
+        var actual = JsonNode.Parse(text);
+        if (s.WaitOperation)
+        {
+            // The 202 answer shows the operation while it runs: its message is whichever step it reached when the
+            // answer was written ("pulling ..." or already "creating ..." on a busy runner). The finished operation
+            // below is compared in full.
+            StripRunningMessage(expected);
+            StripRunningMessage(actual);
+        }
+        Assert.True(J.Same(expected, actual), $"{name}\nexpected {expected!.ToJsonString()}\nactual   {text}");
+    }
+
+    private static void StripRunningMessage(JsonNode? entry)
+    {
+        if (entry?["body"]?["operation"] is JsonObject op && op["state"]?.ToString() == "running") op.Remove("message");
     }
 }
