@@ -107,6 +107,8 @@ public class CliAuditController : ControllerBase
             total = stats.Total,
             buckets = Enumerable.Range(0, range.Count).Select(i => new { start = TimeBuckets.Format(range.StartOf(i)), end = TimeBuckets.Format(i + 1 == range.Count ? range.Until : range.StartOf(i + 1)), count = stats.Counts[i] }),
             byEvent = stats.ByEvent.Select(e => new { @event = e.Event, count = e.Count }),
+            byActor = stats.ByActor.Select(a => new { actor = a.Actor, count = a.Count }),
+            actors = stats.Actors,
         });
     }
 
