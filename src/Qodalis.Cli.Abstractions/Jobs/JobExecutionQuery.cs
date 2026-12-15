@@ -47,7 +47,7 @@ public class JobExecutionQuery
             var narrowed = Since != null || Until != null || Statuses is { Count: > 0 };
             var (items, count) = await listJob(jobId, narrowed ? int.MaxValue : Offset + Limit, Status);
             var matching = items.Where(e => (Since is not { } since || e.StartedAt >= AsUtc(since)) && (Until is not { } until || e.StartedAt < AsUtc(until))
-                && (Statuses is not { Count: > 0 } || Statuses.Any(x => string.Equals(x, e.Status.ToString(), StringComparison.OrdinalIgnoreCase)))).ToList();
+                && (Statuses is not { Count: > 0 } || Statuses.Any(x => JobExecutionStatusNames.TryParse(x, out var st) && st == e.Status))).ToList();
             all.AddRange(matching);
             total += narrowed ? matching.Count : count;
         }

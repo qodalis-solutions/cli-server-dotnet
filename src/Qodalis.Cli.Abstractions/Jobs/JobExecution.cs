@@ -57,6 +57,22 @@ public class JobExecution
     public Dictionary<string, object?> Properties { get; set; } = [];
 }
 
+/// <summary>How a run status is written on the wire (<c>running</c>, <c>completed</c>, <c>failed</c>, <c>cancelled</c>, <c>timed_out</c>) and read back.</summary>
+public static class JobExecutionStatusNames
+{
+    /// <summary>The wire value of a status: its lower-cased name, <c>timed_out</c> for <see cref="JobExecutionStatus.TimedOut"/>.</summary>
+    public static string ToWire(this JobExecutionStatus status) =>
+        status == JobExecutionStatus.TimedOut ? "timed_out" : status.ToString().ToLowerInvariant();
+
+    /// <summary>Reads a status given as the wire value or as the enum name, so <c>timed_out</c> and <c>timedout</c> both mean <see cref="JobExecutionStatus.TimedOut"/>.</summary>
+    public static bool TryParse(string? value, out JobExecutionStatus status)
+    {
+        status = default;
+        if (string.IsNullOrWhiteSpace(value) || int.TryParse(value, out _)) return false;
+        return Enum.TryParse(value.Trim().Replace("_", ""), true, out status);
+    }
+}
+
 /// <summary>
 /// The status of a job execution.
 /// </summary>

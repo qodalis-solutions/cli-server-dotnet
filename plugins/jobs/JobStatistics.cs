@@ -28,7 +28,7 @@ public static class JobStatistics
     public static string Outcome(JobExecution execution) => Outcome(StatusName(execution));
 
     /// <summary>The status as the API writes it, e.g. <c>completed</c>.</summary>
-    public static string StatusName(JobExecution execution) => execution.Status.ToString().ToLowerInvariant();
+    public static string StatusName(JobExecution execution) => execution.Status.ToWire();
 
     /// <summary>
     /// Every run of <paramref name="jobIds"/> (null for every job) started in <c>[Since, Until)</c> of

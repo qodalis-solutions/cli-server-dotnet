@@ -242,7 +242,7 @@ public class EfCoreJobStorageProvider : ICliJobStorageProvider
 
         var query = db.Executions.Where(e => e.JobId == jobId);
 
-        if (statusFilter != null && Enum.TryParse<JobExecutionStatus>(statusFilter, true, out var status))
+        if (statusFilter != null && JobExecutionStatusNames.TryParse(statusFilter, out var status))
         {
             var statusStr = status.ToString();
             query = query.Where(e => e.Status == statusStr);
@@ -265,14 +265,14 @@ public class EfCoreJobStorageProvider : ICliJobStorageProvider
             var jobIds = query.JobIds.ToList();
             matches = matches.Where(e => jobIds.Contains(e.JobId));
         }
-        if (query.Status != null && Enum.TryParse<JobExecutionStatus>(query.Status, true, out var status))
+        if (query.Status != null && JobExecutionStatusNames.TryParse(query.Status, out var status))
         {
             var statusStr = status.ToString();
             matches = matches.Where(e => e.Status == statusStr);
         }
         if (query.Statuses is { Count: > 0 })
         {
-            var names = query.Statuses.Select(x => Enum.TryParse<JobExecutionStatus>(x, true, out var st) ? st.ToString() : null).Where(x => x != null).ToList();
+            var names = query.Statuses.Select(x => JobExecutionStatusNames.TryParse(x, out var st) ? st.ToString() : null).Where(x => x != null).ToList();
             matches = matches.Where(e => names.Contains(e.Status));
         }
         if (query.Since is { } since)

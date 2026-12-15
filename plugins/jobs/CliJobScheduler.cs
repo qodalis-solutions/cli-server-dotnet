@@ -897,7 +897,7 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
             execution.Logs = logger.Entries.ToList();
             execution.Properties = new Dictionary<string, object?>(context.Properties);
             reg.LastRunAt = execution.StartedAt;
-            reg.LastRunStatus = execution.Status.ToString().ToLowerInvariant();
+            reg.LastRunStatus = execution.Status.ToWire();
             reg.LastRunDuration = execution.Duration;
 
             await SaveFinishedAsync(execution, context.Discarded);

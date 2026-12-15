@@ -38,7 +38,7 @@ public class InMemoryJobStorageProvider : ICliJobStorageProvider
         lock (_lock)
         {
             var query = _executions.Where(e => e.JobId == jobId);
-            if (statusFilter != null && Enum.TryParse<JobExecutionStatus>(statusFilter, true, out var status))
+            if (statusFilter != null && JobExecutionStatusNames.TryParse(statusFilter, out var status))
                 query = query.Where(e => e.Status == status);
 
             var items = query.OrderByDescending(e => e.StartedAt).ToList();
@@ -57,10 +57,10 @@ public class InMemoryJobStorageProvider : ICliJobStorageProvider
             IEnumerable<JobExecution> matches = _executions;
             if (query.JobIds != null)
                 matches = matches.Where(e => query.JobIds.Contains(e.JobId));
-            if (query.Status != null && Enum.TryParse<JobExecutionStatus>(query.Status, true, out var status))
+            if (query.Status != null && JobExecutionStatusNames.TryParse(query.Status, out var status))
                 matches = matches.Where(e => e.Status == status);
             if (query.Statuses is { Count: > 0 })
-                matches = matches.Where(e => query.Statuses.Any(x => string.Equals(x, e.Status.ToString(), StringComparison.OrdinalIgnoreCase)));
+                matches = matches.Where(e => query.Statuses.Any(x => JobExecutionStatusNames.TryParse(x, out var st) && st == e.Status));
             if (query.Since != null)
                 matches = matches.Where(e => e.StartedAt >= JobExecutionQuery.AsUtc(query.Since.Value));
             if (query.Until != null)
