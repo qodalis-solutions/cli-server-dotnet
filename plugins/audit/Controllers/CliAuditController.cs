@@ -105,10 +105,12 @@ public class CliAuditController : ControllerBase
         return Ok(new
         {
             total = stats.Total,
-            buckets = Enumerable.Range(0, range.Count).Select(i => new { start = TimeBuckets.Format(range.StartOf(i)), end = TimeBuckets.Format(i + 1 == range.Count ? range.Until : range.StartOf(i + 1)), count = stats.Counts[i] }),
+            buckets = Enumerable.Range(0, range.Count).Select(i => new { start = TimeBuckets.Format(range.StartOf(i)), end = TimeBuckets.Format(i + 1 == range.Count ? range.Until : range.StartOf(i + 1)), count = stats.Counts[i], byEvent = stats.BucketEvents[i].Select(e => new { @event = e.Event, count = e.Count }) }),
             byEvent = stats.ByEvent.Select(e => new { @event = e.Event, count = e.Count }),
             byActor = stats.ByActor.Select(a => new { actor = a.Actor, count = a.Count }),
             actors = stats.Actors,
+            oldest = stats.Oldest,
+            newest = stats.Newest,
         });
     }
 

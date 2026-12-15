@@ -43,6 +43,8 @@ public interface IAuditStore
         var counts = new int[buckets];
         var events = new Dictionary<string, int>();
         var actors = new Dictionary<string, int>();
+        var perBucket = new Dictionary<string, int>[buckets];
+        long? oldest = null, newest = null;
         var total = 0;
         for (var offset = 0; ; offset += 1000)
         {
@@ -57,12 +59,21 @@ public interface IAuditStore
                 events[e.Event] = events.GetValueOrDefault(e.Event) + 1;
                 if (!string.IsNullOrEmpty(e.Actor)) actors[e.Actor] = actors.GetValueOrDefault(e.Actor) + 1;
                 var index = (int)Math.Floor((e.Timestamp - from) / bucketMs);
-                if (index >= 0 && index < buckets) counts[index]++;
+                if (index >= 0 && index < buckets)
+                {
+                    counts[index]++;
+                    var inBucket = perBucket[index] ??= [];
+                    inBucket[e.Event] = inBucket.GetValueOrDefault(e.Event) + 1;
+                }
+                oldest = oldest is { } o && o <= e.Timestamp ? o : e.Timestamp;
+                newest = newest is { } n && n >= e.Timestamp ? n : e.Timestamp;
             }
             if (chunk.Count < 1000) break;
         }
         return new AuditStatistics(total, counts, [.. events.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal).Select(p => new AuditEventCount(p.Key, p.Value))],
-            [.. actors.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal).Take(AuditStatistics.MaxActors).Select(p => new AuditActorCount(p.Key, p.Value))], actors.Count);
+            [.. actors.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal).Take(AuditStatistics.MaxActors).Select(p => new AuditActorCount(p.Key, p.Value))], actors.Count,
+            [.. perBucket.Select(b => b == null ? [] : b.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal).Select(p => new AuditEventCount(p.Key, p.Value)).ToList())],
+            oldest, newest);
     }
 
     Task ClearAsync();
