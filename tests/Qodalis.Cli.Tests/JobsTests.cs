@@ -736,7 +736,7 @@ public class CliJobsControllerTests : IDisposable
         Assert.Contains("\"total\":0", Json(await _controller.GetExecutions(job: [_jobIds["slow"]], ct: CancellationToken.None)));
         Assert.Contains("\"total\":0", Json(await _controller.GetExecutions(status: "failed", ct: CancellationToken.None)));
         Assert.Contains("\"calls\":1", Json(await _controller.GetExecutions(limit: 1, offset: 1, ct: CancellationToken.None)));
-        Assert.Contains("\"total\":0", Json(await _controller.GetExecutions(since: DateTime.UtcNow.AddMinutes(1), ct: CancellationToken.None)));
+        Assert.Contains("\"total\":0", Json(await _controller.GetExecutions(since: DateTime.UtcNow.AddMinutes(1).ToString("O"), ct: CancellationToken.None)));
         // No job in the group: nothing, not every job
         Assert.Contains("\"total\":0", Json(await _controller.GetExecutions(group: "none", ct: CancellationToken.None)));
 

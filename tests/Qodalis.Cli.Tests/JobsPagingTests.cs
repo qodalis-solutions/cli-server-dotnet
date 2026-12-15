@@ -90,7 +90,8 @@ public class JobsPagingTests
         Assert.Equal(0, all.GetProperty("byStatus").GetProperty("failing").GetInt32());
         Assert.Equal(new Dictionary<string, int> { ["even"] = 3, ["odd"] = 2 }, Counts(all.GetProperty("tags"), "tag"));
         Assert.Equal(new Dictionary<string, int> { ["system"] = 3, ["banks"] = 2 }, Counts(all.GetProperty("groups"), "group"));
-        Assert.Equal("system", all.GetProperty("groups")[0].GetProperty("group").GetString()); // the most jobs first
+        Assert.Equal(["banks", "system"], all.GetProperty("groups").EnumerateArray().Select(g => g.GetProperty("group").GetString()).ToList()); // by name
+        Assert.Equal(["even", "odd"], all.GetProperty("tags").EnumerateArray().Select(g => g.GetProperty("tag").GetString()).ToList());
 
         var banks = (await get($"{Jobs}/facets?group=banks")).Item2;
         Assert.Equal(2, banks.GetProperty("total").GetInt32());
@@ -217,5 +218,34 @@ public class JobsPagingTests
         Assert.Equal("timed_out", (await get($"{Jobs}/job-1/history/slow-1")).Item2.GetProperty("status").GetString());
         // the history clear filter
         Assert.Equal(1, (await (await h.Client.DeleteAsync($"{Jobs}/job-1/history?status=timed_out")).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("deleted").GetInt32());
+    }
+
+    [Fact]
+    public async Task Executions_RefuseATimeThatIsNotIso_AndHistoryDeleteRefusesAnUnreadableStatus()
+    {
+        await using var h = await StartAsync();
+        var get = Getter(h.Client);
+        foreach (var field in new[] { "since", "until" })
+        {
+            var (status, body) = await get($"{Jobs}/executions?page=1&{field}=yesterday");
+            Assert.Equal(400, status);
+            Assert.Equal(field, body.GetProperty("field").GetString());
+        }
+        Assert.Equal(200, (await get($"{Jobs}/executions?page=1&since=2026-01-01T00:00:00Z&until=2027-01-01")).Item1);
+
+        // a run that must survive: an unreadable status never means "every run"
+        (await h.Client.PostAsync($"{Jobs}/chatty/trigger", null)).EnsureSuccessStatusCode();
+        await JobTestWaits.IdleAsync((CliJobScheduler)h.Host.Services.GetRequiredService<ICliJobScheduler>());
+        foreach (var bad in new[] { "bogus", "failed,completed", "1" })
+        {
+            var res = await h.Client.DeleteAsync($"{Jobs}/chatty/history?status={Uri.EscapeDataString(bad)}");
+            Assert.Equal(400, (int)res.StatusCode);
+        }
+        var repeated = await h.Client.DeleteAsync($"{Jobs}/chatty/history?status=failed&status=completed");
+        Assert.Equal(400, (int)repeated.StatusCode);
+        Assert.Equal(1, (await get($"{Jobs}/chatty/history")).Item2.GetProperty("total").GetInt32());
+        // a readable one (either spelling of the timed-out status) still deletes
+        Assert.Equal(200, (int)(await h.Client.DeleteAsync($"{Jobs}/chatty/history?status=timedout")).StatusCode);
+        Assert.Equal(1, (await (await h.Client.DeleteAsync($"{Jobs}/chatty/history?status=completed")).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("deleted").GetInt32());
     }
 }

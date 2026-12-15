@@ -154,6 +154,8 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
                 return McpToolResult.Ok($"Run deleted: {executionId}");
             }
             var status = McpSchema.GetString(args, "status");
+            if (!string.IsNullOrWhiteSpace(status) && !JobExecutionStatusNames.TryParse(status, out _))
+                return McpToolResult.Error($"status must be one of: {string.Join(", ", Enum.GetNames<JobExecutionStatus>().Select(n => Enum.Parse<JobExecutionStatus>(n).ToWire()))}");
             var deleted = await jobs.DeleteExecutionsAsync(jobId!, string.IsNullOrWhiteSpace(status) ? null : status, ct);
             await events.RunsDeletedAsync(jobId!, deleted);
             return McpToolResult.Ok($"Deleted {deleted} run(s) of {jobId}");

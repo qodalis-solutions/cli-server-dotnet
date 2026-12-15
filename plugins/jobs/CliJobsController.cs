@@ -57,6 +57,15 @@ public class CliJobsController : ControllerBase
         return Ok(new { items = result.Items.Select(MapJobDto), total = result.Total });
     }
 
+    private static bool TryReadTime(string? raw, out DateTime? time)
+    {
+        time = null;
+        if (string.IsNullOrWhiteSpace(raw)) return true;
+        if (!DateTimeOffset.TryParse(raw.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed)) return false;
+        time = parsed.UtcDateTime;
+        return true;
+    }
+
     /// <summary>A run status as it is written on the wire in <c>byStatus</c> and <c>runStatus</c>: <c>timed_out</c> for <c>TimedOut</c>, the lower-cased name otherwise.</summary>
     private static string RunStatusName(string name) => Enum.Parse<JobExecutionStatus>(name).ToWire();
 
@@ -84,10 +93,10 @@ public class CliJobsController : ControllerBase
         foreach (var state in new[] { "active", "running", "paused", "stopped", "failing" }) byStatus[state] = With(state, group, tags).Count;
         var tagCounts = With(status, group, []).SelectMany(j => (j.Tags ?? []).Distinct(StringComparer.OrdinalIgnoreCase))
             .GroupBy(t => t, StringComparer.OrdinalIgnoreCase).Select(g => new { tag = g.Key, count = g.Count() })
-            .OrderByDescending(t => t.count).ThenBy(t => t.tag, StringComparer.Ordinal).ToList();
+            .OrderBy(t => CliListPage.Key(t.tag), StringComparer.Ordinal).ThenBy(t => t.tag, StringComparer.Ordinal).ToList();
         var groupCounts = With(status, null, tags).Where(j => !string.IsNullOrWhiteSpace(j.Group))
             .GroupBy(j => j.Group!, StringComparer.OrdinalIgnoreCase).Select(g => new { group = g.Key, count = g.Count() })
-            .OrderByDescending(g => g.count).ThenBy(g => g.group, StringComparer.Ordinal).ToList();
+            .OrderBy(g => CliListPage.Key(g.group), StringComparer.Ordinal).ThenBy(g => g.group, StringComparer.Ordinal).ToList();
         return Ok(new { total = With(status, group, tags).Count, byStatus, tags = tagCounts, groups = groupCounts });
     }
 
@@ -270,14 +279,17 @@ public class CliJobsController : ControllerBase
         [FromQuery] int limit = 20,
         [FromQuery] int offset = 0,
         [FromQuery] string? status = null,
-        [FromQuery] DateTime? since = null,
+        [FromQuery] string? since = null,
         [FromQuery] string? search = null,
         [FromQuery] string? q = null,
-        [FromQuery] DateTime? until = null,
+        [FromQuery] string? until = null,
         [FromQuery] string[]? runStatus = null,
         [FromQuery] string? jobState = null,
         CancellationToken ct = default)
     {
+        // a time that is not ISO 8601 is refused, not ignored
+        if (!TryReadTime(since, out var sinceTime)) return BadRequest(new { error = "since must be an ISO 8601 date", code = "INVALID_QUERY", field = "since" });
+        if (!TryReadTime(until, out var untilTime)) return BadRequest(new { error = "until must be an ISO 8601 date", code = "INVALID_QUERY", field = "until" });
         // paged (`page`, `size`): { items, total } newest first; without `page`, `limit` and `offset` as before
         var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
@@ -307,8 +319,8 @@ public class CliJobsController : ControllerBase
             JobIds = jobIds,
             Status = statusState == null ? status : null,
             Statuses = runStatuses.Count > 0 ? runStatuses : null,
-            Since = since is { } s ? JobExecutionQuery.AsUtc(s) : null,
-            Until = until is { } u ? JobExecutionQuery.AsUtc(u) : null,
+            Since = sinceTime is { } s ? JobExecutionQuery.AsUtc(s) : null,
+            Until = untilTime is { } u ? JobExecutionQuery.AsUtc(u) : null,
             Limit = Math.Clamp(limit, 1, 100),
             Offset = Math.Max(offset, 0),
         };
@@ -495,6 +507,9 @@ public class CliJobsController : ControllerBase
         if (await _jobs.GetJobAsync(id, ct) == null)
             return JobNotFound();
 
+        // an unreadable status is refused, never read as "every run"
+        if (CliListPage.QueryOf(this)["status"].Count > 1 || (!string.IsNullOrWhiteSpace(status) && !JobExecutionStatusNames.TryParse(status, out _)))
+            return BadRequest(new { error = $"status must be a single run status: {string.Join(", ", Enum.GetNames<JobExecutionStatus>().Select(RunStatusName))}", code = "INVALID_QUERY", field = "status" });
         try
         {
             var deleted = await _jobs.DeleteExecutionsAsync(id, string.IsNullOrWhiteSpace(status) ? null : status, ct);
