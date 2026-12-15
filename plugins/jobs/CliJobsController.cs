@@ -57,6 +57,9 @@ public class CliJobsController : ControllerBase
         return Ok(new { items = result.Items.Select(MapJobDto), total = result.Total });
     }
 
+    /// <summary>A run status as it is written on the wire in <c>byStatus</c> and <c>runStatus</c>: <c>timed_out</c> for <c>TimedOut</c>, the lower-cased name otherwise.</summary>
+    private static string RunStatusName(string name) => Enum.Parse<JobExecutionStatus>(name).ToWire();
+
     /// <summary>
     /// Counts for the filters of the jobs page, so no page loads every job: <c>{ total, byStatus, tags, groups }</c>. It takes the filters of the list
     /// (<c>q</c> or <c>search</c>, <c>status</c>, <c>tag</c>, <c>group</c>); each count ignores the filter it counts (the status counts ignore <c>status</c>,
@@ -239,7 +242,7 @@ public class CliJobsController : ControllerBase
                 id = e.Id,
                 jobId = e.JobId,
                 jobName = e.JobName,
-                status = e.Status.ToString().ToLowerInvariant(),
+                status = e.Status.ToWire(),
                 startedAt = e.StartedAt,
                 completedAt = e.CompletedAt,
                 duration = e.Duration,
@@ -283,19 +286,21 @@ public class CliJobsController : ControllerBase
             offset = (page - 1) * size;
         }
         search = string.IsNullOrEmpty(q) ? search : q;
-        // paged: `status` is the job state and `runStatus` (repeatable) the run statuses; without `page` `status` is the run status or a job state word
-        var runStatuses = (runStatus ?? []).SelectMany(r => r.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToList();
-        foreach (var rs in runStatuses)
-            if (!Enum.TryParse<JobExecutionStatus>(rs, true, out _) || int.TryParse(rs, out _))
-                return BadRequest(new { error = $"runStatus must be one of: {string.Join(", ", Enum.GetNames<JobExecutionStatus>().Select(n => n.ToLowerInvariant()))}", field = "runStatus" });
-        if (paged && !string.IsNullOrEmpty(status) && !CliJobFilter.IsJobState(status))
-            return BadRequest(new { error = "status must be one of: all, active, running, paused, stopped, failing", field = "status" });
+        // `runStatus` (repeatable or comma-separated) are run statuses, on the wire `running`, `completed`, `failed`, `cancelled` and `timed_out` (`timedout` is accepted too)
+        var runStatuses = new List<string>();
+        foreach (var raw in (runStatus ?? []).SelectMany(r => r.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
+        {
+            string? known = JobExecutionStatusNames.TryParse(raw, out var parsed) ? parsed.ToString() : null;
+            if (known == null)
+                return BadRequest(new { error = $"runStatus must be one of: {string.Join(", ", Enum.GetNames<JobExecutionStatus>().Select(RunStatusName))}", code = "INVALID_QUERY", field = "runStatus" });
+            runStatuses.Add(known);
+        }
         // `status` is the run's status; the words that only name a job state (all, active, paused, stopped, failing; `running` stays a run status) select jobs instead
-        var jobState = paged ? status : CliJobFilter.IsExclusiveJobState(status) ? status : null;
+        var jobState = CliJobFilter.IsExclusiveJobState(status) ? status : null;
         var query = new JobExecutionQuery
         {
             JobIds = await ResolveJobIdsAsync(job, group, tag, search, jobState, ct),
-            Status = paged ? null : jobState == null ? status : null,
+            Status = jobState == null ? status : null,
             Statuses = runStatuses.Count > 0 ? runStatuses : null,
             Since = since is { } s ? JobExecutionQuery.AsUtc(s) : null,
             Until = until is { } u ? JobExecutionQuery.AsUtc(u) : null,
@@ -318,7 +323,7 @@ public class CliJobsController : ControllerBase
                 id = e.Id,
                 jobId = e.JobId,
                 jobName = e.JobName,
-                status = e.Status.ToString().ToLowerInvariant(),
+                status = e.Status.ToWire(),
                 startedAt = e.StartedAt,
                 completedAt = e.CompletedAt,
                 duration = e.Duration,
@@ -329,12 +334,12 @@ public class CliJobsController : ControllerBase
             }).ToList();
         if (paged)
         {
-            // how many runs each status has under the same filters except `runStatus` (the job-state `status` still applies)
+            // how many runs each status has under the same filters except `runStatus` (and a run status given as `status`); a job state still applies
             var byStatus = new Dictionary<string, int>();
             foreach (var name in Enum.GetNames<JobExecutionStatus>())
             {
                 var counted = query.JobIds is { Count: 0 } ? 0 : (await _jobs.QueryExecutionsAsync(new JobExecutionQuery { JobIds = query.JobIds, Status = name, Since = query.Since, Until = query.Until, Limit = 1 }, ct)).Total;
-                byStatus[name.ToLowerInvariant()] = counted;
+                byStatus[RunStatusName(name)] = counted;
             }
             return Ok(new { items = rows, total, byStatus });
         }
@@ -428,7 +433,7 @@ public class CliJobsController : ControllerBase
             id = execution.Id,
             jobId = execution.JobId,
             jobName = execution.JobName,
-            status = execution.Status.ToString().ToLowerInvariant(),
+            status = execution.Status.ToWire(),
             startedAt = execution.StartedAt,
             completedAt = execution.CompletedAt,
             duration = execution.Duration,

@@ -89,7 +89,7 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
                 {
                     ["id"] = McpSchema.Property("string", "Job id or unique job name (see jobs_list)"),
                     ["executionId"] = McpSchema.Property("string", "Delete only this run (see jobs_history)"),
-                    ["status"] = McpSchema.Property("string", "Delete only the runs with this status: completed, failed, cancelled or timedout"),
+                    ["status"] = McpSchema.Property("string", "Delete only the runs with this status: completed, failed, cancelled or timed_out"),
                 }, "id"),
                 RequiredPermissions = [CliRoutePolicy.JobsManage],
                 Annotations = McpToolAnnotations.Destructive,
@@ -236,7 +236,7 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
         var executions = items.Select(e => new
         {
             id = e.Id,
-            status = e.Status.ToString().ToLowerInvariant(),
+            status = e.Status.ToWire(),
             startedAt = e.StartedAt,
             completedAt = e.CompletedAt,
             duration = e.Duration,

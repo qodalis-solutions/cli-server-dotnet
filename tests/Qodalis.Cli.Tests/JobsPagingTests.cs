@@ -144,7 +144,7 @@ public class JobsPagingTests
         Assert.Equal(0, failedOnly.GetProperty("total").GetInt32());
         Assert.Equal(7, failedOnly.GetProperty("byStatus").GetProperty("completed").GetInt32());
         Assert.Equal(0, failedOnly.GetProperty("byStatus").GetProperty("failed").GetInt32());
-        Assert.Equal(["running", "completed", "failed", "cancelled", "timedout"], failedOnly.GetProperty("byStatus").EnumerateObject().Select(p => p.Name).ToList());
+        Assert.Equal(["running", "completed", "failed", "cancelled", "timed_out"], failedOnly.GetProperty("byStatus").EnumerateObject().Select(p => p.Name).ToList());
         Assert.Equal(7, (await get($"{url}?page=1&runStatus=failed&runStatus=Completed")).Item2.GetProperty("total").GetInt32());
         Assert.Equal(7, (await get($"{url}?page=1&runStatus=failed,completed")).Item2.GetProperty("total").GetInt32());
         Assert.Equal(3, (await get($"{url}?page=1&job=job-1&runStatus=failed")).Item2.GetProperty("byStatus").GetProperty("completed").GetInt32());
@@ -154,7 +154,13 @@ public class JobsPagingTests
         var pausedJobs = (await get($"{url}?page=1&status=paused")).Item2;
         Assert.Equal(3, pausedJobs.GetProperty("total").GetInt32());
         Assert.Equal(3, pausedJobs.GetProperty("byStatus").GetProperty("completed").GetInt32());
-        Assert.Equal(400, (await get($"{url}?page=1&status=completed")).Item1);
+        // a bare run status in `status` still works (as before); a job state in it selects the jobs
+        Assert.Equal(7, (await get($"{url}?page=1&status=completed")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(0, (await get($"{url}?page=1&status=failed")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(7, (await get($"{url}?page=1&status=failed")).Item2.GetProperty("byStatus").GetProperty("completed").GetInt32());
+        // timed_out and timedout both name the run status
+        Assert.Equal(0, (await get($"{url}?page=1&runStatus=timed_out")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(0, (await get($"{url}?page=1&runStatus=TimedOut&runStatus=cancelled")).Item2.GetProperty("total").GetInt32());
         (await h.Client.PostAsync($"{Jobs}/job-1/resume", null)).EnsureSuccessStatusCode();
         Assert.False((await get($"{url}?limit=5")).Item2.TryGetProperty("byStatus", out _));
         // a time window: from the 3rd newest start (included) to the newest start (excluded)
@@ -167,5 +173,32 @@ public class JobsPagingTests
         Assert.Equal(2, old.GetProperty("items").GetArrayLength());
         Assert.Equal(1, old.GetProperty("offset").GetInt32());
         Assert.Equal(7, old.GetProperty("total").GetInt32());
+    }
+
+    [Fact]
+    public async Task ATimedOutRun_IsWrittenAsTimedOut_EverywhereAndBothSpellingsAreAccepted()
+    {
+        await using var h = await StartAsync();
+        var store = h.Host.Services.GetRequiredService<ICliJobStorageProvider>();
+        await store.SaveExecutionAsync(new JobExecution { Id = "slow-1", JobId = "job-1", JobName = "Job D", Status = JobExecutionStatus.TimedOut, StartedAt = DateTime.UtcNow, CompletedAt = DateTime.UtcNow, Duration = 5 });
+        var get = Getter(h.Client);
+
+        Assert.Equal("timed_out", JobExecutionStatus.TimedOut.ToWire());
+        Assert.True(JobExecutionStatusNames.TryParse("timed_out", out var a) && a == JobExecutionStatus.TimedOut);
+        Assert.True(JobExecutionStatusNames.TryParse("TimedOut", out var b) && b == JobExecutionStatus.TimedOut);
+        Assert.False(JobExecutionStatusNames.TryParse("bogus", out _));
+
+        var (_, page) = await get($"{Jobs}/executions?page=1&runStatus=timed_out");
+        Assert.Equal(1, page.GetProperty("total").GetInt32());
+        Assert.Equal("timed_out", page.GetProperty("items")[0].GetProperty("status").GetString());
+        Assert.Equal(1, (await get($"{Jobs}/executions?page=1&runStatus=timedout")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(1, (await get($"{Jobs}/executions?page=1&status=timed_out")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(1, (await get($"{Jobs}/executions?status=timedout")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(1, (await get($"{Jobs}/executions?page=1")).Item2.GetProperty("byStatus").GetProperty("timed_out").GetInt32());
+        Assert.False((await get($"{Jobs}/executions?page=1")).Item2.GetProperty("byStatus").TryGetProperty("timedout", out _));
+        Assert.Equal(1, (await get($"{Jobs}/job-1/history?status=timed_out")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal("timed_out", (await get($"{Jobs}/job-1/history/slow-1")).Item2.GetProperty("status").GetString());
+        // the history clear filter
+        Assert.Equal(1, (await (await h.Client.DeleteAsync($"{Jobs}/job-1/history?status=timed_out")).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("deleted").GetInt32());
     }
 }

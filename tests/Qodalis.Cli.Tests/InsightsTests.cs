@@ -196,7 +196,7 @@ public class JobStatsTests
         Assert.Equal(5, recent.Count);
         Assert.Equal("running", recent[0].GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, recent[0].GetProperty("duration").ValueKind);
-        Assert.Equal("timedout", recent[2].GetProperty("status").GetString());
+        Assert.Equal("timed_out", recent[2].GetProperty("status").GetString());
         Assert.Equal("2026-11-04T00:30:00.000Z", recent[4].GetProperty("startedAt").GetString());
         Assert.Equal(runs[4].Id, recent[0].GetProperty("id").GetString());
         Assert.Equal(runs[0].Id, recent[4].GetProperty("id").GetString());
