@@ -149,6 +149,21 @@ public class JobsPagingTests
         Assert.Equal(7, (await get($"{url}?page=1&runStatus=failed,completed")).Item2.GetProperty("total").GetInt32());
         Assert.Equal(3, (await get($"{url}?page=1&job=job-1&runStatus=failed")).Item2.GetProperty("byStatus").GetProperty("completed").GetInt32());
         Assert.Equal(400, (await get($"{url}?page=1&runStatus=bogus")).Item1);
+        // `jobState` is always the job's state: it never means a run status
+        Assert.Equal(400, (await get($"{url}?page=1&jobState=completed")).Item1);
+        Assert.Equal(400, (await get($"{url}?page=1&jobState=timed_out")).Item1);
+        Assert.Equal(7, (await get($"{url}?page=1&jobState=active")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(7, (await get($"{url}?page=1&jobState=all")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(0, (await get($"{url}?page=1&jobState=paused")).Item2.GetProperty("total").GetInt32());
+        (await h.Client.PostAsync($"{Jobs}/job-1/pause", null)).EnsureSuccessStatusCode();
+        var pausedState = (await get($"{url}?page=1&jobState=paused")).Item2;
+        Assert.Equal(3, pausedState.GetProperty("total").GetInt32());
+        Assert.Equal(3, pausedState.GetProperty("byStatus").GetProperty("completed").GetInt32()); // byStatus honours jobState
+        Assert.Equal(4, (await get($"{url}?page=1&jobState=active")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(3, (await get($"{url}?page=1&jobState=paused&status=paused")).Item2.GetProperty("total").GetInt32()); // both must match
+        Assert.Equal(0, (await get($"{url}?page=1&jobState=paused&status=active")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(3, (await get($"{url}?page=1&jobState=paused&runStatus=completed")).Item2.GetProperty("total").GetInt32());
+        (await h.Client.PostAsync($"{Jobs}/job-1/resume", null)).EnsureSuccessStatusCode();
         // `status` is the job state: paused jobs have no runs here, so nothing matches and nothing is counted
         (await h.Client.PostAsync($"{Jobs}/job-1/pause", null)).EnsureSuccessStatusCode();
         var pausedJobs = (await get($"{url}?page=1&status=paused")).Item2;
