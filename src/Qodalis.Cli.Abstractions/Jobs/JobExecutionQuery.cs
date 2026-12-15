@@ -14,6 +14,9 @@ public class JobExecutionQuery
     /// <summary>Only executions started at or after this time (UTC; see <see cref="AsUtc"/>); null for any.</summary>
     public DateTime? Since { get; set; }
 
+    /// <summary>Only executions started before this time (UTC; see <see cref="AsUtc"/>); null for any.</summary>
+    public DateTime? Until { get; set; }
+
     /// <summary>Maximum number of executions to return.</summary>
     public int Limit { get; set; } = 20;
 
@@ -38,10 +41,10 @@ public class JobExecutionQuery
         var total = 0;
         foreach (var jobId in jobIds.Distinct())
         {
-            var (items, count) = await listJob(jobId, Since == null ? Offset + Limit : int.MaxValue, Status);
-            var matching = Since is not { } since ? items : items.Where(e => e.StartedAt >= AsUtc(since)).ToList();
+            var (items, count) = await listJob(jobId, Since == null && Until == null ? Offset + Limit : int.MaxValue, Status);
+            var matching = items.Where(e => (Since is not { } since || e.StartedAt >= AsUtc(since)) && (Until is not { } until || e.StartedAt < AsUtc(until))).ToList();
             all.AddRange(matching);
-            total += Since == null ? count : matching.Count;
+            total += Since == null && Until == null ? count : matching.Count;
         }
 
         return ([.. all.OrderByDescending(e => e.StartedAt).Skip(Offset).Take(Limit)], total);
