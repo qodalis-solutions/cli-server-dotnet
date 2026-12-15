@@ -347,10 +347,11 @@ public class UsersService
     // Groups
     // =========================================================================
 
-    /// <summary>The groups with the number of their members.</summary>
-    public async Task<List<Group>> ListGroupsAsync()
+    /// <summary>The groups; with <paramref name="withCounts"/> each carries the number of its members (otherwise no member counting happens).</summary>
+    public async Task<List<Group>> ListGroupsAsync(bool withCounts = true)
     {
         var groups = await _groupStore.GetGroupsAsync();
+        if (!withCounts) return groups;
         var members = await _userStore.CountMembersAsync();
         foreach (var g in groups) g.MemberCount = members.GetValueOrDefault(g.Name.ToLowerInvariant());
         return groups;
