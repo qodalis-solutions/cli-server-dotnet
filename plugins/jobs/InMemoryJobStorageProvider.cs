@@ -59,6 +59,8 @@ public class InMemoryJobStorageProvider : ICliJobStorageProvider
                 matches = matches.Where(e => query.JobIds.Contains(e.JobId));
             if (query.Status != null && Enum.TryParse<JobExecutionStatus>(query.Status, true, out var status))
                 matches = matches.Where(e => e.Status == status);
+            if (query.Statuses is { Count: > 0 })
+                matches = matches.Where(e => query.Statuses.Any(x => string.Equals(x, e.Status.ToString(), StringComparison.OrdinalIgnoreCase)));
             if (query.Since != null)
                 matches = matches.Where(e => e.StartedAt >= JobExecutionQuery.AsUtc(query.Since.Value));
             if (query.Until != null)

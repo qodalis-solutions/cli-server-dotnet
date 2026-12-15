@@ -11,6 +11,9 @@ public class JobExecutionQuery
     /// <summary>Only executions with this status (e.g. <c>failed</c>), case-insensitive; null for any.</summary>
     public string? Status { get; set; }
 
+    /// <summary>Only executions with one of these statuses (case-insensitive); null or empty for any. Combines with <see cref="Status"/>.</summary>
+    public IReadOnlyCollection<string>? Statuses { get; set; }
+
     /// <summary>Only executions started at or after this time (UTC; see <see cref="AsUtc"/>); null for any.</summary>
     public DateTime? Since { get; set; }
 
@@ -41,10 +44,12 @@ public class JobExecutionQuery
         var total = 0;
         foreach (var jobId in jobIds.Distinct())
         {
-            var (items, count) = await listJob(jobId, Since == null && Until == null ? Offset + Limit : int.MaxValue, Status);
-            var matching = items.Where(e => (Since is not { } since || e.StartedAt >= AsUtc(since)) && (Until is not { } until || e.StartedAt < AsUtc(until))).ToList();
+            var narrowed = Since != null || Until != null || Statuses is { Count: > 0 };
+            var (items, count) = await listJob(jobId, narrowed ? int.MaxValue : Offset + Limit, Status);
+            var matching = items.Where(e => (Since is not { } since || e.StartedAt >= AsUtc(since)) && (Until is not { } until || e.StartedAt < AsUtc(until))
+                && (Statuses is not { Count: > 0 } || Statuses.Any(x => string.Equals(x, e.Status.ToString(), StringComparison.OrdinalIgnoreCase)))).ToList();
             all.AddRange(matching);
-            total += Since == null && Until == null ? count : matching.Count;
+            total += narrowed ? matching.Count : count;
         }
 
         return ([.. all.OrderByDescending(e => e.StartedAt).Skip(Offset).Take(Limit)], total);
