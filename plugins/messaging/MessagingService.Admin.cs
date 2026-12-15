@@ -361,6 +361,7 @@ public sealed partial class MessagingService
         {
             var provider = type.Create(id, merged, _deps);
             WarnIfUnverified(id, merged);
+            MarkLocalChange(id);
             _providers[id] = new ProviderEntry { Provider = provider, Priority = priority, ReadOnly = false, Channels = channels, Record = record };
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or JsonException or IOException)
@@ -370,6 +371,7 @@ public sealed partial class MessagingService
             throw new MessagingException($"invalid settings: {field}", 400, field);
         }
         await Store.SaveProviderAsync(record, ct);
+        MarkLocalChange(id); // after the write too: a reload that read the store before it must not undo it
         _providerErrors.TryRemove(id, out _);
         await AuditAsync(creating ? "messaging.provider.create" : "messaging.provider.update", caller, $"messaging:provider/{id}",
             $"Provider {(creating ? "created" : "updated")}: {id} ({type.Type})", new() { ["id"] = id, ["type"] = type.Type, ["enabled"] = enabled });
@@ -386,7 +388,9 @@ public sealed partial class MessagingService
     {
         Require(caller, MessagingPermissions.Admin);
         if (_providers.TryGetValue(id, out var entry) && entry.ReadOnly) throw MessagingException.Conflict("this provider is registered in code and cannot be deleted here");
+        MarkLocalChange(id);
         if (!await Store.DeleteProviderAsync(id, ct)) throw MessagingException.NotFound("provider not found");
+        MarkLocalChange(id);
         _providers.TryRemove(id, out _);
         _providerErrors.TryRemove(id, out _);
         await AuditAsync("messaging.provider.delete", caller, $"messaging:provider/{id}", $"Provider deleted: {id}", new() { ["id"] = id });

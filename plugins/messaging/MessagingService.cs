@@ -241,31 +241,55 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
     /// </summary>
     internal async Task ReloadProvidersIfDueAsync(CancellationToken ct, bool force = false)
     {
-        var now = Now;
-        if (!force && now - _lastReload < TimeSpan.FromMinutes(1)) return;
-        _lastReload = now;
-        var stored = (await Store.ListProvidersAsync(ct)).ToDictionary(p => p.Id);
-        foreach (var (id, entry) in _providers.ToArray())
-            if (!entry.ReadOnly && !stored.ContainsKey(id))
-            {
-                _providers.TryRemove(id, out _);
-                _providerErrors.TryRemove(id, out _);
-            }
-        foreach (var record in stored.Values)
+        if (!force && Now - _lastReload < TimeSpan.FromMinutes(1)) return;
+        var seen = Volatile.Read(ref _reloads);
+        await _reloadGate.WaitAsync(ct);
+        try
         {
-            if (_providers.TryGetValue(record.Id, out var known) && (known.ReadOnly || SameRecord(known.Record, record))) continue;
-            try
+            // reloads run one at a time; one that finished while this call waited is the answer for it too
+            if (Volatile.Read(ref _reloads) != seen) return;
+            if (!force && Now - _lastReload < TimeSpan.FromMinutes(1)) return;
+            _lastReload = Now;
+            // a provider this process created, changed or deleted after the snapshot was read is newer than the snapshot: left alone
+            var startedAt = Interlocked.Read(ref _localVersion);
+            var stored = (await Store.ListProvidersAsync(ct)).ToDictionary(p => p.Id);
+            bool ChangedLocally(string id) => _localChanges.TryGetValue(id, out var v) && v > startedAt;
+            foreach (var (id, entry) in _providers.ToArray())
+                if (!entry.ReadOnly && !stored.ContainsKey(id) && !ChangedLocally(id))
+                {
+                    _providers.TryRemove(id, out _);
+                    _providerErrors.TryRemove(id, out _);
+                }
+            foreach (var record in stored.Values)
             {
-                Instantiate(record);
-                _providerErrors.TryRemove(record.Id, out _);
+                if (ChangedLocally(record.Id)) continue;
+                if (_providers.TryGetValue(record.Id, out var known) && (known.ReadOnly || SameRecord(known.Record, record))) continue;
+                try
+                {
+                    Instantiate(record);
+                    _providerErrors.TryRemove(record.Id, out _);
+                }
+                catch (Exception ex)
+                {
+                    _providers.TryRemove(record.Id, out _);
+                    _providerErrors[record.Id] = ex.Message;
+                }
             }
-            catch (Exception ex)
-            {
-                _providers.TryRemove(record.Id, out _);
-                _providerErrors[record.Id] = ex.Message;
-            }
+            Interlocked.Increment(ref _reloads);
+        }
+        finally
+        {
+            _reloadGate.Release();
         }
     }
+
+    private readonly SemaphoreSlim _reloadGate = new(1, 1);
+    private long _reloads;
+    private long _localVersion;
+    private readonly ConcurrentDictionary<string, long> _localChanges = new();
+
+    /// <summary>Notes that this process created, changed or deleted a provider now, so a reload that began earlier does not undo it.</summary>
+    private void MarkLocalChange(string id) => _localChanges[id] = Interlocked.Increment(ref _localVersion);
 
     private static bool SameRecord(ProviderRecord? a, ProviderRecord b) =>
         a != null && a.Type == b.Type && a.Priority == b.Priority && a.Enabled == b.Enabled && a.Channels.SequenceEqual(b.Channels) && a.Settings.ToJsonString() == b.Settings.ToJsonString();

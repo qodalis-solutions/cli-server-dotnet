@@ -201,6 +201,30 @@ public abstract class MessagingReviewTests(bool sqlite)
     }
 
     [Fact]
+    public async Task ReloadsRunOneAtATime_AndNeverUndoAProviderCreatedOrDeletedHere()
+    {
+        await using var h = await StartAsync();
+        // forced reloads in parallel are serialized (and share each other's result) without a failure
+        await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => h.Messaging.ReloadProvidersIfDueAsync(CancellationToken.None, force: true)));
+        for (var i = 0; i < 20; i++)
+        {
+            var id = $"race-{i}";
+            // a reload that reads the store while this process creates a provider must not drop it
+            var reloads = Task.WhenAll(Enumerable.Range(0, 4).Select(_ => h.Messaging.ReloadProvidersIfDueAsync(CancellationToken.None, force: true)));
+            var created = await h.PostAsync($"{Admin}/providers", new { id, type = "capture", channels = new[] { "sms" }, priority = 5, enabled = true }, $"a;{All}");
+            await reloads;
+            Assert.Equal(HttpStatusCode.Created, created.Status);
+            Assert.Contains(id, h.Messaging.ProviderIds);
+            // nor bring back one deleted here
+            var reloadsAgain = Task.WhenAll(Enumerable.Range(0, 4).Select(_ => h.Messaging.ReloadProvidersIfDueAsync(CancellationToken.None, force: true)));
+            var deleted = await h.SendAsync(HttpMethod.Delete, $"{Admin}/providers/{id}", configure: r => r.Headers.Add("X-Test-User", $"a;{All}"));
+            await reloadsAgain;
+            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            Assert.DoesNotContain(id, h.Messaging.ProviderIds);
+        }
+    }
+
+    [Fact]
     public async Task AnUnreadableSecret_ListsWithAnError_NeverFails_AndAnEncryptedValueIsRefused()
     {
         await using var h = await StartAsync();
