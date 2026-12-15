@@ -244,12 +244,8 @@ public class ControllerTests
 
         using var cts = new CancellationTokenSource();
 
-        // Cancel after a short delay to interrupt the slow processor mid-stream
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(80);
-            cts.Cancel();
-        });
+        // Cancel right after the second chunk: some output, not all 10 chunks
+        slowProcessor.AfterChunk = emitted => { if (emitted == 2) cts.Cancel(); };
 
         // ExecuteStream should complete without throwing (OperationCanceledException is caught internally)
         await controller.ExecuteStream(new CliProcessCommand { Command = "slow-stream" }, cts.Token);
@@ -275,12 +271,8 @@ public class ControllerTests
 
         using var cts = new CancellationTokenSource();
 
-        // Cancel after 80 ms — enough time for at least 1 chunk (50 ms apart) but not all 10
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(80);
-            cts.Cancel();
-        });
+        // Cancel right after the second chunk: some output, not all 10 chunks
+        slowProcessor.AfterChunk = emitted => { if (emitted == 2) cts.Cancel(); };
 
         await controller.ExecuteStream(new CliProcessCommand { Command = "slow-stream" }, cts.Token);
 

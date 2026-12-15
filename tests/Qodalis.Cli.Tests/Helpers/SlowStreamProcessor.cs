@@ -32,6 +32,12 @@ public class SlowStreamProcessor : CliCommandProcessor, ICliStreamCommandProcess
     /// </summary>
     public int TotalChunks { get; set; } = 10;
 
+    /// <summary>
+    /// Called with the number of chunks emitted so far, right after each chunk: lets a test cancel at an exact
+    /// point instead of after a delay (a timer can fire late on a busy CI runner, after every chunk was sent).
+    /// </summary>
+    public Action<int>? AfterChunk { get; set; }
+
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default)
         => Task.FromResult("non-streaming fallback");
 
@@ -48,6 +54,7 @@ public class SlowStreamProcessor : CliCommandProcessor, ICliStreamCommandProcess
             cancellationToken.ThrowIfCancellationRequested();
             await emit(new { type = "text", value = $"chunk{i + 1}" });
             ChunksEmitted++;
+            AfterChunk?.Invoke(ChunksEmitted);
             await Task.Delay(ChunkDelayMs, cancellationToken);
         }
 
