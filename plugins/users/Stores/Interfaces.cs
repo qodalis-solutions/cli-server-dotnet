@@ -30,7 +30,6 @@ public interface IUserStore
         return users.ToList();
     }
 
-    /// <summary>Finds a user by id, or by name (case-insensitive).</summary>
     /// <summary>
     /// Counts the users for the statistics page (<paramref name="now"/> in epoch milliseconds). The default reads every user;
     /// a database store overrides it with count queries.
@@ -53,6 +52,7 @@ public interface IUserStore
         return counts;
     }
 
+    /// <summary>Finds a user by id, or by name (case-insensitive).</summary>
     Task<User?> GetUserAsync(string idOrName);
 
     Task<User> CreateUserAsync(CreateUserDto data);
