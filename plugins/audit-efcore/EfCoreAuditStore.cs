@@ -107,34 +107,36 @@ public class EfCoreAuditStore : IAuditStore
     }
 
     /// <inheritdoc />
-    public async Task<AuditStatistics> GetStatisticsAsync(AuditQueryOptions options, double bucketMs, int buckets)
+    public async Task<AuditStatistics> GetStatisticsAsync(AuditQueryOptions options, long bucketMs, int buckets)
     {
         await using var db = await CreateDbContextAsync(CancellationToken.None);
         var query = Filtered(db.Entries, options).AsNoTracking();
-        var total = await query.CountAsync();
-        // per event in the database
-        var byEvent = await query.GroupBy(e => e.Event).Select(g => new { Event = g.Key, Count = g.Count() }).ToListAsync();
-        // per actor in the database: the top 20 and how many there are
-        var withActor = query.Where(e => e.Actor != null && e.Actor != "");
-        var actorCount = await withActor.Select(e => e.Actor).Distinct().CountAsync();
-        var byActor = await withActor.GroupBy(e => e.Actor!).Select(g => new { Actor = g.Key, Count = g.Count() }).ToListAsync();
-        // per bucket: only the timestamps leave the database
         var from = options.From!.Value.ToUnixTimeMilliseconds();
+        var total = await query.CountAsync();
+        // per event, in the database
+        var byEvent = await query.GroupBy(e => e.Event).Select(g => new { Event = g.Key, Count = g.Count() }).ToListAsync();
+        // per bucket and event: one GROUP BY on the bucket index (an integer division); only the groups leave the database
+        var grouped = await query.GroupBy(e => new { Bucket = (e.Timestamp - from) / bucketMs, e.Event }).Select(g => new { g.Key.Bucket, g.Key.Event, Count = g.Count() }).ToListAsync();
         var counts = new int[buckets];
         var perBucket = new Dictionary<string, int>[buckets];
-        foreach (var row in await query.Select(e => new { e.Timestamp, e.Event }).ToListAsync())
+        foreach (var g in grouped)
         {
-            var index = (int)Math.Floor((row.Timestamp - from) / bucketMs);
-            if (index < 0 || index >= buckets) continue;
-            counts[index]++;
+            var index = (int)Math.Min(g.Bucket, buckets - 1); // the last bucket also takes what is left of the range
+            if (index < 0) continue;
+            counts[index] += g.Count;
             var inBucket = perBucket[index] ??= [];
-            inBucket[row.Event] = inBucket.GetValueOrDefault(row.Event) + 1;
+            inBucket[g.Event] = inBucket.GetValueOrDefault(g.Event) + g.Count;
         }
         // the first and last matching entry
         long? oldest = total == 0 ? null : await query.MinAsync(e => e.Timestamp);
         long? newest = total == 0 ? null : await query.MaxAsync(e => e.Timestamp);
+        // per actor: the top ones are chosen in the database, and how many there are
+        var withActor = query.Where(e => e.Actor != null && e.Actor != "");
+        var actorCount = await withActor.Select(e => e.Actor).Distinct().CountAsync();
+        var topActors = await withActor.GroupBy(e => e.Actor!).Select(g => new { Actor = g.Key, Count = g.Count() })
+            .OrderByDescending(a => a.Count).ThenBy(a => a.Actor).Take(AuditStatistics.MaxActors).ToListAsync();
         return new AuditStatistics(total, counts, [.. byEvent.OrderByDescending(e => e.Count).ThenBy(e => e.Event, StringComparer.Ordinal).Select(e => new AuditEventCount(e.Event, e.Count))],
-            [.. byActor.OrderByDescending(a => a.Count).ThenBy(a => a.Actor, StringComparer.Ordinal).Take(AuditStatistics.MaxActors).Select(a => new AuditActorCount(a.Actor, a.Count))], actorCount,
+            [.. topActors.OrderByDescending(a => a.Count).ThenBy(a => a.Actor, StringComparer.Ordinal).Select(a => new AuditActorCount(a.Actor, a.Count))], actorCount,
             [.. perBucket.Select(b => b == null ? [] : b.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal).Select(p => new AuditEventCount(p.Key, p.Value)).ToList())],
             oldest, newest);
     }

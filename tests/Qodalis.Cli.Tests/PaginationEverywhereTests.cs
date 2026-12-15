@@ -316,7 +316,7 @@ public class PaginationAuditTests : IDisposable
             var qs = new QueryString("?" + query);
             http.Request.QueryString = qs;
             string? S(string k) => http.Request.Query.TryGetValue(k, out var v) ? v.ToString() : null;
-            var (status, body) = PagingChecks.Of(await controller.GetStats(S("event"), S("username"), S("q"), S("from"), S("to"), S("buckets")));
+            var (status, body) = PagingChecks.Of(await controller.GetStats(S("event"), S("username"), S("actor"), S("q"), S("from"), S("to"), S("buckets")));
             Assert.Equal(200, status);
             return body;
         }
@@ -348,6 +348,8 @@ public class PaginationAuditTests : IDisposable
         var none = await Stats("from=5000&to=6000&buckets=2");
         Assert.Equal(JsonValueKind.Null, none.GetProperty("oldest").ValueKind);
         Assert.Equal(JsonValueKind.Null, none.GetProperty("newest").ValueKind);
+        Assert.Equal(7, (await Stats("from=1000&to=1007&actor=ROOT")).GetProperty("total").GetInt32());
+        Assert.Equal(0, (await Stats("from=1000&to=1007&actor=nobody")).GetProperty("total").GetInt32());
         // the filters of the list narrow it; a narrower range leaves entries out
         Assert.Equal(4, (await Stats("from=1000&to=1007&event=login")).GetProperty("total").GetInt32());
         Assert.Equal(1, (await Stats("from=1000&to=1007&q=NUMBER%203")).GetProperty("total").GetInt32());

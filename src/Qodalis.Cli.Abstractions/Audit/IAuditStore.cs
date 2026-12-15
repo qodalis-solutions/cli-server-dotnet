@@ -12,7 +12,7 @@ public interface IAuditStore
 
     /// <summary>Returns entries newest first, filtered by <paramref name="options"/>.</summary>
     Task<List<AuditEntry>> GetEntriesAsync(AuditQueryOptions? options = null);
-    /// <summary>Deletes every entry.</summary>
+
     /// <summary>
     /// How many entries match the filters (<c>Limit</c> and <c>Offset</c> are ignored). The default reads the log in chunks;
     /// a database store overrides it with a count query.
@@ -34,10 +34,10 @@ public interface IAuditStore
 
     /// <summary>
     /// Counts over the whole range <c>[From, To)</c> of <paramref name="options"/> (its <c>Limit</c> and <c>Offset</c> are ignored): the total, the entries
-    /// per time bucket (<paramref name="buckets"/> buckets of <paramref name="bucketMs"/> milliseconds from <c>From</c>) and per event.
+    /// per time bucket (<paramref name="buckets"/> buckets of <paramref name="bucketMs"/> whole milliseconds from <c>From</c>; the last one also takes what is left of the range) and per event.
     /// The default reads the log in chunks; a database store overrides it with queries.
     /// </summary>
-    async Task<AuditStatistics> GetStatisticsAsync(AuditQueryOptions options, double bucketMs, int buckets)
+    async Task<AuditStatistics> GetStatisticsAsync(AuditQueryOptions options, long bucketMs, int buckets)
     {
         var from = options.From!.Value.ToUnixTimeMilliseconds();
         var counts = new int[buckets];
@@ -58,8 +58,8 @@ public interface IAuditStore
                 total++;
                 events[e.Event] = events.GetValueOrDefault(e.Event) + 1;
                 if (!string.IsNullOrEmpty(e.Actor)) actors[e.Actor] = actors.GetValueOrDefault(e.Actor) + 1;
-                var index = (int)Math.Floor((e.Timestamp - from) / bucketMs);
-                if (index >= 0 && index < buckets)
+                var index = (int)Math.Min((e.Timestamp - from) / bucketMs, buckets - 1);
+                if (e.Timestamp >= from)
                 {
                     counts[index]++;
                     var inBucket = perBucket[index] ??= [];
@@ -76,6 +76,7 @@ public interface IAuditStore
             oldest, newest);
     }
 
+    /// <summary>Deletes every entry.</summary>
     Task ClearAsync();
 
     /// <summary>
