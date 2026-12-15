@@ -58,7 +58,7 @@ public class JobFiltersTests
     {
         await using var h = await StartAsync();
         var caps = await GetAsync(h.Client, "/api/v1/qcli/capabilities");
-        Assert.Equal(["search", "status", "tag", "group"], caps.GetProperty("jobs").GetProperty("filters").EnumerateArray().Select(f => f.GetString()).ToList());
+        Assert.Equal(["search", "status", "tag", "group", "runStatus", "jobState"], caps.GetProperty("jobs").GetProperty("filters").EnumerateArray().Select(f => f.GetString()).ToList());
     }
 
     [Fact]
