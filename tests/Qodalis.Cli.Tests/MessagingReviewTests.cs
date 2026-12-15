@@ -176,6 +176,31 @@ public abstract class MessagingReviewTests(bool sqlite)
     }
 
     [Fact]
+    public async Task ASendForcedToAnUnknownProvider_ReloadsTheStoredProvidersOnce_BeforeFailing()
+    {
+        if (!sqlite) return; // two processes share a database only with a real one
+        await using var a = await StartAsync();
+        await using var b = await MessagingTestHost.StartAsync(true, sharedDb: a.DbPath);
+        await b.Tick(); // b has just read the providers: its next scheduled reload is a minute away
+        Assert.Equal(HttpStatusCode.Created, (await a.PostAsync($"{Admin}/providers", new { id = "late-cap", type = "capture", channels = new[] { "sms" }, priority = 3, enabled = true }, $"a;{All}")).Status);
+        Assert.DoesNotContain("late-cap", b.Messaging.ProviderIds);
+
+        var (status, sent) = await b.PostAsync($"{Admin}/send", new { channel = "sms", to = new[] { "+40700000001" }, text = "hi", provider = "late-cap" }, $"a;{All}");
+        Assert.Equal(HttpStatusCode.Accepted, status);
+        await b.Tick();
+        var (_, message) = await b.GetAsync($"{Admin}/messages/{Str(sent, "id")}", $"a;{All}");
+        Assert.Equal("delivered", Str(message, "status")); // delivered at once, without waiting the minute
+        Assert.Contains("late-cap", b.Messaging.ProviderIds);
+
+        // still unknown after the reload: a permanent failure as before
+        var (_, nope) = await b.PostAsync($"{Admin}/send", new { channel = "sms", to = new[] { "+40700000002" }, text = "hi", provider = "never-there" }, $"a;{All}");
+        await b.Tick();
+        var (_, failed) = await b.GetAsync($"{Admin}/messages/{Str(nope, "id")}", $"a;{All}");
+        Assert.Equal("failed", Str(failed, "status"));
+        Assert.Contains("never-there", Str(failed, "error"));
+    }
+
+    [Fact]
     public async Task AnUnreadableSecret_ListsWithAnError_NeverFails_AndAnEncryptedValueIsRefused()
     {
         await using var h = await StartAsync();
