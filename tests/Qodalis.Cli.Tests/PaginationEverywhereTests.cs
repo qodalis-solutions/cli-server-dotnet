@@ -339,6 +339,15 @@ public class PaginationAuditTests : IDisposable
         Assert.Equal(20, more.GetProperty("byActor").GetArrayLength()); // the top 20
         Assert.Equal(7, more.GetProperty("byActor")[0].GetProperty("count").GetInt32());
         Assert.True(more.GetProperty("byActor")[19].GetProperty("count").GetInt32() >= 1);
+        Assert.Equal(1000, all.GetProperty("oldest").GetInt64());
+        Assert.Equal(1006, all.GetProperty("newest").GetInt64());
+        // each bucket splits its count by event
+        foreach (var bucket in all.GetProperty("buckets").EnumerateArray())
+            Assert.Equal(bucket.GetProperty("count").GetInt32(), bucket.GetProperty("byEvent").EnumerateArray().Sum(e => e.GetProperty("count").GetInt32()));
+        Assert.Contains(all.GetProperty("buckets")[0].GetProperty("byEvent").EnumerateArray(), e => e.GetProperty("event").GetString() == "login");
+        var none = await Stats("from=5000&to=6000&buckets=2");
+        Assert.Equal(JsonValueKind.Null, none.GetProperty("oldest").ValueKind);
+        Assert.Equal(JsonValueKind.Null, none.GetProperty("newest").ValueKind);
         // the filters of the list narrow it; a narrower range leaves entries out
         Assert.Equal(4, (await Stats("from=1000&to=1007&event=login")).GetProperty("total").GetInt32());
         Assert.Equal(1, (await Stats("from=1000&to=1007&q=NUMBER%203")).GetProperty("total").GetInt32());

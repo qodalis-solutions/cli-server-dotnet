@@ -6,7 +6,11 @@ namespace Qodalis.Cli.Abstractions.Audit;
 /// <param name="ByEvent">The entries per event, the most frequent first.</param>
 /// <param name="ByActor">The entries per actor (who did it), the most active first, at most <see cref="MaxActors"/>; entries without an actor are left out.</param>
 /// <param name="Actors">How many distinct actors the entries have.</param>
-public sealed record AuditStatistics(int Total, int[] Counts, List<AuditEventCount> ByEvent, List<AuditActorCount> ByActor, int Actors)
+/// <param name="BucketEvents">The entries per event inside each bucket (one list per bucket, the most frequent first).</param>
+/// <param name="Oldest">The timestamp (epoch milliseconds) of the first matching entry; null when none match.</param>
+/// <param name="Newest">The timestamp (epoch milliseconds) of the last matching entry; null when none match.</param>
+public sealed record AuditStatistics(int Total, int[] Counts, List<AuditEventCount> ByEvent, List<AuditActorCount> ByActor, int Actors,
+    List<AuditEventCount>[] BucketEvents, long? Oldest, long? Newest)
 {
     /// <summary>The most actors <see cref="ByActor"/> lists.</summary>
     public const int MaxActors = 20;

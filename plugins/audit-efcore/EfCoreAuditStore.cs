@@ -121,13 +121,22 @@ public class EfCoreAuditStore : IAuditStore
         // per bucket: only the timestamps leave the database
         var from = options.From!.Value.ToUnixTimeMilliseconds();
         var counts = new int[buckets];
-        foreach (var t in await query.Select(e => e.Timestamp).ToListAsync())
+        var perBucket = new Dictionary<string, int>[buckets];
+        foreach (var row in await query.Select(e => new { e.Timestamp, e.Event }).ToListAsync())
         {
-            var index = (int)Math.Floor((t - from) / bucketMs);
-            if (index >= 0 && index < buckets) counts[index]++;
+            var index = (int)Math.Floor((row.Timestamp - from) / bucketMs);
+            if (index < 0 || index >= buckets) continue;
+            counts[index]++;
+            var inBucket = perBucket[index] ??= [];
+            inBucket[row.Event] = inBucket.GetValueOrDefault(row.Event) + 1;
         }
+        // the first and last matching entry
+        long? oldest = total == 0 ? null : await query.MinAsync(e => e.Timestamp);
+        long? newest = total == 0 ? null : await query.MaxAsync(e => e.Timestamp);
         return new AuditStatistics(total, counts, [.. byEvent.OrderByDescending(e => e.Count).ThenBy(e => e.Event, StringComparer.Ordinal).Select(e => new AuditEventCount(e.Event, e.Count))],
-            [.. byActor.OrderByDescending(a => a.Count).ThenBy(a => a.Actor, StringComparer.Ordinal).Take(AuditStatistics.MaxActors).Select(a => new AuditActorCount(a.Actor, a.Count))], actorCount);
+            [.. byActor.OrderByDescending(a => a.Count).ThenBy(a => a.Actor, StringComparer.Ordinal).Take(AuditStatistics.MaxActors).Select(a => new AuditActorCount(a.Actor, a.Count))], actorCount,
+            [.. perBucket.Select(b => b == null ? [] : b.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal).Select(p => new AuditEventCount(p.Key, p.Value)).ToList())],
+            oldest, newest);
     }
 
     /// <inheritdoc />
