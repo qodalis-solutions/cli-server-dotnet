@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Messaging.Fcm</RootNamespace>
-    <Version>1.0.0-beta.42</Version>
+    <Version>1.0.0-beta.43</Version>
     <Description>Firebase Cloud Messaging (push) provider for the Qodalis CLI Server messaging plugin</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
