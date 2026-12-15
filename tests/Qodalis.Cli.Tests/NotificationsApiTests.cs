@@ -180,6 +180,17 @@ public sealed class NotificationsApiTests : IAsyncLifetime
         var commands = (await Get("/api/v1/qcli/commands")).Item2.GetArrayLength();
         await PagingChecks.CheckAsync(Get, "/api/v1/qcli/commands", commands);
         Assert.True((await Get("/api/v1/qcli/commands?page=1&q=zzzz-no-such")).Item2.GetProperty("total").GetInt32() == 0);
+        // `q` also matches the module a command belongs to and the permissions it requires
+        var all = (await Get("/api/v1/qcli/commands")).Item2.EnumerateArray().ToList();
+        var withModule = all.First(c => c.TryGetProperty("module", out var m) && m.ValueKind == JsonValueKind.String);
+        var module = withModule.GetProperty("module").GetString()!;
+        Assert.Contains(withModule.GetProperty("command").GetString(), (await Get($"/api/v1/qcli/commands?page=1&size=100&q={Uri.EscapeDataString(module.ToUpperInvariant())}")).Item2.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("command").GetString()));
+        var withPermission = all.FirstOrDefault(c => c.TryGetProperty("requiredPermissions", out var r) && r.GetArrayLength() > 0);
+        if (withPermission.ValueKind == JsonValueKind.Object)
+        {
+            var permission = withPermission.GetProperty("requiredPermissions")[0].GetString()!;
+            Assert.Contains(withPermission.GetProperty("command").GetString(), (await Get($"/api/v1/qcli/commands?page=1&size=100&q={Uri.EscapeDataString(permission)}")).Item2.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("command").GetString()));
+        }
         var names = (await Get($"/api/v1/qcli/commands?page=1&size=100")).Item2.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("command").GetString()!).ToList();
         Assert.Equal([.. names.Order(StringComparer.Ordinal)], names);
     }
