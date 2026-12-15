@@ -160,8 +160,10 @@ public class JobsPagingTests
         Assert.Equal(3, pausedState.GetProperty("total").GetInt32());
         Assert.Equal(3, pausedState.GetProperty("byStatus").GetProperty("completed").GetInt32()); // byStatus honours jobState
         Assert.Equal(4, (await get($"{url}?page=1&jobState=active")).Item2.GetProperty("total").GetInt32());
-        Assert.Equal(3, (await get($"{url}?page=1&jobState=paused&status=paused")).Item2.GetProperty("total").GetInt32()); // both must match
-        Assert.Equal(0, (await get($"{url}?page=1&jobState=paused&status=active")).Item2.GetProperty("total").GetInt32());
+        // with `jobState`, `status` is read only as a run status: a job-state word in it is no job filter
+        Assert.Equal(3, (await get($"{url}?page=1&jobState=paused&status=active")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(3, (await get($"{url}?page=1&jobState=paused&status=completed")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(0, (await get($"{url}?page=1&jobState=paused&status=failed")).Item2.GetProperty("total").GetInt32());
         Assert.Equal(3, (await get($"{url}?page=1&jobState=paused&runStatus=completed")).Item2.GetProperty("total").GetInt32());
         (await h.Client.PostAsync($"{Jobs}/job-1/resume", null)).EnsureSuccessStatusCode();
         // `status` is the job state: paused jobs have no runs here, so nothing matches and nothing is counted

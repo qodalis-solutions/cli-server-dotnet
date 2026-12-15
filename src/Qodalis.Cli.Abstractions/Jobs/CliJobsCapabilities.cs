@@ -9,5 +9,5 @@ namespace Qodalis.Cli.Abstractions.Jobs;
 public sealed record CliJobsCapabilities(IReadOnlyList<string> Filters)
 {
     /// <summary>The filters of the jobs plugin.</summary>
-    public static readonly CliJobsCapabilities Default = new(["search", "status", "tag", "group"]);
+    public static readonly CliJobsCapabilities Default = new(["search", "status", "tag", "group", "runStatus", "jobState"]);
 }

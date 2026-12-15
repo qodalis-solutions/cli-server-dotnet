@@ -297,16 +297,11 @@ public class CliJobsController : ControllerBase
             runStatuses.Add(known);
         }
         // `status` is the run's status; the words that only name a job state (all, active, paused, stopped, failing; `running` stays a run status) select jobs instead
-        var statusState = CliJobFilter.IsExclusiveJobState(status) ? status : null;
-        // `jobState` is always the job's state (never a run status); with a state word in `status` too, a job must match both
+        // `jobState` is always the job's state (never a run status); when it is present `status` is read only as a run status
+        var statusState = string.IsNullOrEmpty(jobState) && CliJobFilter.IsExclusiveJobState(status) ? status : null;
         if (!string.IsNullOrEmpty(jobState) && !CliJobFilter.IsJobState(jobState))
             return BadRequest(new { error = "jobState must be one of: all, active, running, paused, stopped, failing", code = "INVALID_QUERY", field = "jobState" });
-        var jobIds = await ResolveJobIdsAsync(job, group, tag, search, statusState, ct);
-        if (!string.IsNullOrEmpty(jobState))
-        {
-            var byState = await ResolveJobIdsAsync(job, group, tag, search, jobState, ct);
-            jobIds = jobIds == null ? byState : byState == null ? jobIds : [.. jobIds.Intersect(byState)];
-        }
+        var jobIds = await ResolveJobIdsAsync(job, group, tag, search, string.IsNullOrEmpty(jobState) ? statusState : jobState, ct);
         var query = new JobExecutionQuery
         {
             JobIds = jobIds,
