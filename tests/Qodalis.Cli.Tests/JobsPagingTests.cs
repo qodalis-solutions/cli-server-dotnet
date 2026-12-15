@@ -138,8 +138,25 @@ public class JobsPagingTests
 
         Assert.Equal(3, (await get($"{url}?page=1&job=job-1")).Item2.GetProperty("total").GetInt32());
         Assert.Equal(4, (await get($"{url}?page=1&q=chat")).Item2.GetProperty("total").GetInt32());
-        Assert.Equal(7, (await get($"{url}?page=1&status=completed")).Item2.GetProperty("total").GetInt32());
-        Assert.Equal(0, (await get($"{url}?page=1&status=failed")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(7, (await get($"{url}?page=1&runStatus=completed")).Item2.GetProperty("total").GetInt32());
+        // `runStatus` (repeatable) filters the runs; `byStatus` counts under the same filters except `runStatus`
+        var failedOnly = (await get($"{url}?page=1&runStatus=failed")).Item2;
+        Assert.Equal(0, failedOnly.GetProperty("total").GetInt32());
+        Assert.Equal(7, failedOnly.GetProperty("byStatus").GetProperty("completed").GetInt32());
+        Assert.Equal(0, failedOnly.GetProperty("byStatus").GetProperty("failed").GetInt32());
+        Assert.Equal(["running", "completed", "failed", "cancelled", "timedout"], failedOnly.GetProperty("byStatus").EnumerateObject().Select(p => p.Name).ToList());
+        Assert.Equal(7, (await get($"{url}?page=1&runStatus=failed&runStatus=Completed")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(7, (await get($"{url}?page=1&runStatus=failed,completed")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(3, (await get($"{url}?page=1&job=job-1&runStatus=failed")).Item2.GetProperty("byStatus").GetProperty("completed").GetInt32());
+        Assert.Equal(400, (await get($"{url}?page=1&runStatus=bogus")).Item1);
+        // `status` is the job state: paused jobs have no runs here, so nothing matches and nothing is counted
+        (await h.Client.PostAsync($"{Jobs}/job-1/pause", null)).EnsureSuccessStatusCode();
+        var pausedJobs = (await get($"{url}?page=1&status=paused")).Item2;
+        Assert.Equal(3, pausedJobs.GetProperty("total").GetInt32());
+        Assert.Equal(3, pausedJobs.GetProperty("byStatus").GetProperty("completed").GetInt32());
+        Assert.Equal(400, (await get($"{url}?page=1&status=completed")).Item1);
+        (await h.Client.PostAsync($"{Jobs}/job-1/resume", null)).EnsureSuccessStatusCode();
+        Assert.False((await get($"{url}?limit=5")).Item2.TryGetProperty("byStatus", out _));
         // a time window: from the 3rd newest start (included) to the newest start (excluded)
         var since = starts[2].ToString("O");
         var until = starts[0].ToString("O");

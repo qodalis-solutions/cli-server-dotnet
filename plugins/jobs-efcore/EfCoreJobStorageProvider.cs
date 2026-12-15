@@ -270,6 +270,11 @@ public class EfCoreJobStorageProvider : ICliJobStorageProvider
             var statusStr = status.ToString();
             matches = matches.Where(e => e.Status == statusStr);
         }
+        if (query.Statuses is { Count: > 0 })
+        {
+            var names = query.Statuses.Select(x => Enum.TryParse<JobExecutionStatus>(x, true, out var st) ? st.ToString() : null).Where(x => x != null).ToList();
+            matches = matches.Where(e => names.Contains(e.Status));
+        }
         if (query.Since is { } since)
         {
             var utc = JobExecutionQuery.AsUtc(since);
