@@ -239,10 +239,10 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
     /// Several processes can share one database: the stored providers are read again every minute, so a provider another process added, changed
     /// or removed is seen here too (the process that made the change applies it at once).
     /// </summary>
-    internal async Task ReloadProvidersIfDueAsync(CancellationToken ct)
+    internal async Task ReloadProvidersIfDueAsync(CancellationToken ct, bool force = false)
     {
         var now = Now;
-        if (now - _lastReload < TimeSpan.FromMinutes(1)) return;
+        if (!force && now - _lastReload < TimeSpan.FromMinutes(1)) return;
         _lastReload = now;
         var stored = (await Store.ListProvidersAsync(ct)).ToDictionary(p => p.Id);
         foreach (var (id, entry) in _providers.ToArray())
@@ -646,6 +646,18 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
 
     private async Task DeliverAsync(MessageRecord message, WriteGuard guard)
     {
+        // a send forced to a provider this process does not know reloads the stored providers once before deciding (one created on another process is usable at once)
+        if (message.ProviderForced != null && !_providers.ContainsKey(message.ProviderForced))
+        {
+            try
+            {
+                await ReloadProvidersIfDueAsync(CancellationToken.None, force: true);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger?.LogWarning("messaging: the providers were not reloaded: {Message}", ex.Message);
+            }
+        }
         var chain = ChainFor(message);
         // the message names its current provider by id, so reordering the providers does not move what is in flight
         // (a provider that is gone restarts the chain from its start)
