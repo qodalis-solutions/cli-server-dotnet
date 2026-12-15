@@ -90,7 +90,7 @@ public class CliAuditController : ControllerBase
     /// filters as the list (<c>event</c>, <c>username</c>, <c>q</c>) and a time range (<c>from</c>, <c>to</c>, <c>buckets</c>; the last 24 hours in 24 buckets by default).
     /// </summary>
     [HttpGet("stats")]
-    public async Task<IActionResult> GetStats([FromQuery(Name = "event")] string? @event, [FromQuery] string? username, [FromQuery] string? q,
+    public async Task<IActionResult> GetStats([FromQuery(Name = "event")] string? @event, [FromQuery] string? username, [FromQuery] string? actor, [FromQuery] string? q,
         [FromQuery] string? from = null, [FromQuery] string? to = null, [FromQuery] string? buckets = null)
     {
         if (!TryParseTime(from, out var f)) return BadRequest(new { error = "from must be an ISO 8601 time or epoch milliseconds" });
@@ -100,12 +100,17 @@ public class CliAuditController : ControllerBase
         var end = t ?? DateTimeOffset.UtcNow;
         var start = f ?? end - TimeBuckets.DefaultSpan;
         if (end <= start) return BadRequest(new { error = "to must be after from" });
-        var range = new TimeBuckets(start.UtcDateTime, end.UtcDateTime, string.IsNullOrWhiteSpace(buckets) ? TimeBuckets.DefaultCount : int.Parse(buckets, CultureInfo.InvariantCulture));
-        var stats = await _store.GetStatisticsAsync(new AuditQueryOptions { Event = NullIfEmpty(@event), Username = NullIfEmpty(username), Q = NullIfEmpty(q), From = start, To = end }, range.BucketMs, range.Count);
+        var spanMs = (long)(end - start).TotalMilliseconds;
+        var wanted = string.IsNullOrWhiteSpace(buckets) ? TimeBuckets.DefaultCount : int.Parse(buckets, CultureInfo.InvariantCulture);
+        // whole-millisecond buckets (so the database can count them with an integer division); never more buckets than milliseconds
+        var bucketCount = (int)Math.Max(1, Math.Min(wanted, spanMs));
+        var width = Math.Max(1, spanMs / bucketCount);
+        var fromMs = start.ToUnixTimeMilliseconds();
+        var stats = await _store.GetStatisticsAsync(new AuditQueryOptions { Event = NullIfEmpty(@event), Username = NullIfEmpty(username), Actor = NullIfEmpty(actor), Q = NullIfEmpty(q), From = start, To = end }, width, bucketCount);
         return Ok(new
         {
             total = stats.Total,
-            buckets = Enumerable.Range(0, range.Count).Select(i => new { start = TimeBuckets.Format(range.StartOf(i)), end = TimeBuckets.Format(i + 1 == range.Count ? range.Until : range.StartOf(i + 1)), count = stats.Counts[i], byEvent = stats.BucketEvents[i].Select(e => new { @event = e.Event, count = e.Count }) }),
+            buckets = Enumerable.Range(0, bucketCount).Select(i => new { start = TimeBuckets.Format(DateTimeOffset.FromUnixTimeMilliseconds(fromMs + i * width)), end = TimeBuckets.Format(i + 1 == bucketCount ? end : DateTimeOffset.FromUnixTimeMilliseconds(fromMs + (i + 1) * width)), count = stats.Counts[i], byEvent = stats.BucketEvents[i].Select(e => new { @event = e.Event, count = e.Count }) }),
             byEvent = stats.ByEvent.Select(e => new { @event = e.Event, count = e.Count }),
             byActor = stats.ByActor.Select(a => new { actor = a.Actor, count = a.Count }),
             actors = stats.Actors,

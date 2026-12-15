@@ -1,7 +1,9 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Extensions;
+using Qodalis.Cli.Plugin.Audit.EfCore;
 using Qodalis.Cli.Plugin.Content;
 using Qodalis.Cli.Plugin.Content.EfCore;
 using Qodalis.Cli.Plugin.Databases.EfCore;
@@ -114,6 +116,47 @@ public class RealDatabaseTests
         h.Time.Advance(TimeSpan.FromDays(100));
         await h.Messaging.CleanupAsync();
     }
+
+    /// <summary>The audit statistics: the bucket GROUP BY (an integer division of the timestamp), the per-event and per-actor counts, the first and last entry.</summary>
+    private static async Task AuditStatsAsync(string kind, string variable)
+    {
+        var prefix = Prefix();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddControllers().AddCli(cli => cli.AddEfCoreAuditStore(Use(kind, Connection(variable)), o => o.TablePrefix = prefix));
+        await using var sp = services.BuildServiceProvider();
+        var store = sp.GetRequiredService<IAuditStore>();
+        var ev = prefix + "_login";
+        // 10 entries a second apart from t = 1_000_000 ms: 6 by "root", 4 by "ana"; every other one is a "<prefix>_other"
+        for (var i = 0; i < 10; i++)
+            await store.LogAsync(new AuditEntry { Event = i % 2 == 0 ? ev : prefix + "_other", Username = "u" + i, Actor = i < 6 ? "root" : "ana", Timestamp = 1_000_000 + i * 1000L });
+        var from = DateTimeOffset.FromUnixTimeMilliseconds(1_000_000);
+        var options = new AuditQueryOptions { From = from, To = from.AddMilliseconds(10_000), Q = prefix.ToLowerInvariant() };
+        // the entries carry the prefix in their event: the filter picks this run's rows
+        var stats = await store.GetStatisticsAsync(options, 2500, 4);
+        Assert.Equal(10, stats.Total);
+        Assert.Equal([3, 2, 3, 2], stats.Counts); // [0,2.5s): 0,1,2  [2.5,5): 3,4  [5,7.5): 5,6,7  [7.5,10): 8,9
+        Assert.Equal(1_000_000, stats.Oldest);
+        Assert.Equal(1_009_000, stats.Newest);
+        Assert.Equal(2, stats.Actors);
+        Assert.Equal(("root", 6), (stats.ByActor[0].Actor, stats.ByActor[0].Count));
+        Assert.Equal(5, stats.ByEvent.Single(e => e.Event == ev).Count);
+        Assert.Equal(2, stats.BucketEvents[0].Single(e => e.Event == ev).Count);
+        Assert.Equal(1, stats.BucketEvents[0].Single(e => e.Event == prefix + "_other").Count);
+        // the last bucket takes what is left of the range (a width that does not divide it)
+        var uneven = await store.GetStatisticsAsync(options, 3000, 3);
+        Assert.Equal([3, 3, 4], uneven.Counts);
+        Assert.Equal(10, await store.CountAsync(options));
+    }
+
+    [RealDbFact("QCLI_TEST_PG")]
+    public Task AuditStats_OnPostgres() => AuditStatsAsync("pg", "QCLI_TEST_PG");
+
+    [RealDbFact("QCLI_TEST_MYSQL")]
+    public Task AuditStats_OnMySql() => AuditStatsAsync("mysql", "QCLI_TEST_MYSQL");
+
+    [RealDbFact("QCLI_TEST_MSSQL")]
+    public Task AuditStats_OnSqlServer() => AuditStatsAsync("mssql", "QCLI_TEST_MSSQL");
 
     [RealDbFact("QCLI_TEST_PG")]
     public Task Content_OnPostgres() => ContentAsync("pg", "QCLI_TEST_PG");
