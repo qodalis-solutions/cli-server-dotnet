@@ -275,6 +275,7 @@ public class CliJobsController : ControllerBase
         [FromQuery] string? q = null,
         [FromQuery] DateTime? until = null,
         [FromQuery] string[]? runStatus = null,
+        [FromQuery] string? jobState = null,
         CancellationToken ct = default)
     {
         // paged (`page`, `size`): { items, total } newest first; without `page`, `limit` and `offset` as before
@@ -296,11 +297,20 @@ public class CliJobsController : ControllerBase
             runStatuses.Add(known);
         }
         // `status` is the run's status; the words that only name a job state (all, active, paused, stopped, failing; `running` stays a run status) select jobs instead
-        var jobState = CliJobFilter.IsExclusiveJobState(status) ? status : null;
+        var statusState = CliJobFilter.IsExclusiveJobState(status) ? status : null;
+        // `jobState` is always the job's state (never a run status); with a state word in `status` too, a job must match both
+        if (!string.IsNullOrEmpty(jobState) && !CliJobFilter.IsJobState(jobState))
+            return BadRequest(new { error = "jobState must be one of: all, active, running, paused, stopped, failing", code = "INVALID_QUERY", field = "jobState" });
+        var jobIds = await ResolveJobIdsAsync(job, group, tag, search, statusState, ct);
+        if (!string.IsNullOrEmpty(jobState))
+        {
+            var byState = await ResolveJobIdsAsync(job, group, tag, search, jobState, ct);
+            jobIds = jobIds == null ? byState : byState == null ? jobIds : [.. jobIds.Intersect(byState)];
+        }
         var query = new JobExecutionQuery
         {
-            JobIds = await ResolveJobIdsAsync(job, group, tag, search, jobState, ct),
-            Status = jobState == null ? status : null,
+            JobIds = jobIds,
+            Status = statusState == null ? status : null,
             Statuses = runStatuses.Count > 0 ? runStatuses : null,
             Since = since is { } s ? JobExecutionQuery.AsUtc(s) : null,
             Until = until is { } u ? JobExecutionQuery.AsUtc(u) : null,
