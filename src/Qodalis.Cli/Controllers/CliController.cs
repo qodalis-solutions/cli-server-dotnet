@@ -117,7 +117,7 @@ public class CliController : ControllerBase
         var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
         if (CliListPage.QueryOf(this).TryGetValue("q", out var q) && q.ToString().Length > 0)
-            descriptors = [.. descriptors.Where(d => CliListPage.Matches(q, [d.Command, d.Description, .. d.Aliases ?? []]))];
+            descriptors = [.. descriptors.Where(d => CliListPage.Matches(q, [d.Command, d.Description, d.Module, .. d.Aliases ?? [], .. d.RequiredPermissions ?? []]))];
         // without a page the answer is the array as before (the web CLI's plugins read it)
         if (!paged) return Ok(descriptors);
         return Ok(CliListPage.Of([.. descriptors.OrderBy(d => d.Command, StringComparer.Ordinal)], page, size));
