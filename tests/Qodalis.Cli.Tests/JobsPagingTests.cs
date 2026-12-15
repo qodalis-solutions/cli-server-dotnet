@@ -109,4 +109,46 @@ public class JobsPagingTests
         Assert.Equal(1, (await get($"{Jobs}/facets?q=chat")).Item2.GetProperty("total").GetInt32());
         Assert.Equal(400, (await get($"{Jobs}/facets?status=bogus")).Item1);
     }
+
+    [Fact]
+    public async Task Executions_ArePaged_NewestFirst_WithFilters_AndKeepLimitOffsetWithoutPage()
+    {
+        await using var h = await StartAsync();
+        var scheduler = (CliJobScheduler)h.Host.Services.GetRequiredService<ICliJobScheduler>();
+        for (var i = 0; i < 4; i++)
+        {
+            (await h.Client.PostAsync($"{Jobs}/chatty/trigger", null)).EnsureSuccessStatusCode();
+            await JobTestWaits.IdleAsync(scheduler);
+        }
+        for (var i = 0; i < 3; i++)
+        {
+            (await h.Client.PostAsync($"{Jobs}/job-1/trigger", null)).EnsureSuccessStatusCode();
+            await JobTestWaits.IdleAsync(scheduler);
+        }
+        var get = Getter(h.Client);
+        var url = $"{Jobs}/executions";
+        await PagingChecks.CheckAsync(get, url + "?x=1", 7);
+
+        var (_, all) = await get($"{url}?page=1&size=100");
+        var starts = all.GetProperty("items").EnumerateArray().Select(e => e.GetProperty("startedAt").GetDateTime()).ToList();
+        Assert.Equal([.. starts.OrderByDescending(t => t)], starts); // newest first
+        Assert.True(all.GetProperty("items")[0].TryGetProperty("jobId", out _));
+        Assert.True(all.GetProperty("items")[0].TryGetProperty("jobName", out _));
+        Assert.False(all.TryGetProperty("limit", out _));
+
+        Assert.Equal(3, (await get($"{url}?page=1&job=job-1")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(4, (await get($"{url}?page=1&q=chat")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(7, (await get($"{url}?page=1&status=completed")).Item2.GetProperty("total").GetInt32());
+        Assert.Equal(0, (await get($"{url}?page=1&status=failed")).Item2.GetProperty("total").GetInt32());
+        // a time window: from the 3rd newest start (included) to the newest start (excluded)
+        var since = starts[2].ToString("O");
+        var until = starts[0].ToString("O");
+        Assert.Equal(starts.Count(t => t >= starts[2] && t < starts[0]), (await get($"{url}?page=1&since={Uri.EscapeDataString(since)}&until={Uri.EscapeDataString(until)}")).Item2.GetProperty("total").GetInt32());
+
+        // without `page` the answer keeps limit and offset
+        var (_, old) = await get($"{url}?limit=2&offset=1");
+        Assert.Equal(2, old.GetProperty("items").GetArrayLength());
+        Assert.Equal(1, old.GetProperty("offset").GetInt32());
+        Assert.Equal(7, old.GetProperty("total").GetInt32());
+    }
 }

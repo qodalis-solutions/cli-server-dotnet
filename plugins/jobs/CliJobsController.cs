@@ -269,8 +269,19 @@ public class CliJobsController : ControllerBase
         [FromQuery] string? status = null,
         [FromQuery] DateTime? since = null,
         [FromQuery] string? search = null,
+        [FromQuery] string? q = null,
+        [FromQuery] DateTime? until = null,
         CancellationToken ct = default)
     {
+        // paged (`page`, `size`): { items, total } newest first; without `page`, `limit` and `offset` as before
+        var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
+        if (bad != null) return bad;
+        if (paged)
+        {
+            limit = size;
+            offset = (page - 1) * size;
+        }
+        search = string.IsNullOrEmpty(q) ? search : q;
         // `status` is the run's status; the words that only name a job state (all, active, paused, stopped, failing; `running` stays a run status) select jobs instead
         var jobState = CliJobFilter.IsExclusiveJobState(status) ? status : null;
         var query = new JobExecutionQuery
@@ -278,6 +289,7 @@ public class CliJobsController : ControllerBase
             JobIds = await ResolveJobIdsAsync(job, group, tag, search, jobState, ct),
             Status = jobState == null ? status : null,
             Since = since is { } s ? JobExecutionQuery.AsUtc(s) : null,
+            Until = until is { } u ? JobExecutionQuery.AsUtc(u) : null,
             Limit = Math.Clamp(limit, 1, 100),
             Offset = Math.Max(offset, 0),
         };
@@ -292,9 +304,7 @@ public class CliJobsController : ControllerBase
             return StatusCode(501, new { error = ex.Message, code = "NOT_SUPPORTED" });
         }
 
-        return Ok(new
-        {
-            items = items.Select(e => new
+        var rows = items.Select(e => new
             {
                 id = e.Id,
                 jobId = e.JobId,
@@ -307,11 +317,8 @@ public class CliJobsController : ControllerBase
                 retryAttempt = e.RetryAttempt,
                 logCount = e.LogEntryCount,
                 properties = e.Properties,
-            }),
-            total,
-            limit = query.Limit,
-            offset = query.Offset,
-        });
+            }).ToList();
+        return paged ? Ok(new { items = rows, total }) : Ok(new { items = rows, total, limit = query.Limit, offset = query.Offset });
     }
 
     /// <summary>

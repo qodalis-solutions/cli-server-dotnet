@@ -61,6 +61,8 @@ public class InMemoryJobStorageProvider : ICliJobStorageProvider
                 matches = matches.Where(e => e.Status == status);
             if (query.Since != null)
                 matches = matches.Where(e => e.StartedAt >= JobExecutionQuery.AsUtc(query.Since.Value));
+            if (query.Until != null)
+                matches = matches.Where(e => e.StartedAt < JobExecutionQuery.AsUtc(query.Until.Value));
 
             var items = matches.OrderByDescending(e => e.StartedAt).ToList();
             IReadOnlyList<JobExecution> page = items.Skip(query.Offset).Take(query.Limit).Select(Copy).ToList();

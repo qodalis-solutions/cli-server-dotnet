@@ -275,6 +275,11 @@ public class EfCoreJobStorageProvider : ICliJobStorageProvider
             var utc = JobExecutionQuery.AsUtc(since);
             matches = matches.Where(e => e.StartedAt >= utc);
         }
+        if (query.Until is { } until)
+        {
+            var utc = JobExecutionQuery.AsUtc(until);
+            matches = matches.Where(e => e.StartedAt < utc);
+        }
 
         var total = await matches.CountAsync(cancellationToken);
         return (await PageAsync(matches, query.Offset, query.Limit, query.IncludeLogs, cancellationToken), total);
