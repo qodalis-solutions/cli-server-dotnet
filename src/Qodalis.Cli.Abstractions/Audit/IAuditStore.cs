@@ -42,6 +42,7 @@ public interface IAuditStore
         var from = options.From!.Value.ToUnixTimeMilliseconds();
         var counts = new int[buckets];
         var events = new Dictionary<string, int>();
+        var actors = new Dictionary<string, int>();
         var total = 0;
         for (var offset = 0; ; offset += 1000)
         {
@@ -54,12 +55,14 @@ public interface IAuditStore
             {
                 total++;
                 events[e.Event] = events.GetValueOrDefault(e.Event) + 1;
+                if (!string.IsNullOrEmpty(e.Actor)) actors[e.Actor] = actors.GetValueOrDefault(e.Actor) + 1;
                 var index = (int)Math.Floor((e.Timestamp - from) / bucketMs);
                 if (index >= 0 && index < buckets) counts[index]++;
             }
             if (chunk.Count < 1000) break;
         }
-        return new AuditStatistics(total, counts, [.. events.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal).Select(p => new AuditEventCount(p.Key, p.Value))]);
+        return new AuditStatistics(total, counts, [.. events.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal).Select(p => new AuditEventCount(p.Key, p.Value))],
+            [.. actors.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal).Take(AuditStatistics.MaxActors).Select(p => new AuditActorCount(p.Key, p.Value))], actors.Count);
     }
 
     Task ClearAsync();

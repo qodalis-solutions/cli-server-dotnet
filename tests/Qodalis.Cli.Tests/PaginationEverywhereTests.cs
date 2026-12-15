@@ -328,6 +328,17 @@ public class PaginationAuditTests : IDisposable
         Assert.Equal("bulk", all.GetProperty("byEvent")[0].GetProperty("event").GetString());
         Assert.Equal(1100, all.GetProperty("byEvent")[0].GetProperty("count").GetInt32());
         Assert.Equal(4, all.GetProperty("byEvent").EnumerateArray().Single(e => e.GetProperty("event").GetString() == "login").GetProperty("count").GetInt32());
+        // 7 entries by "root" and 1100 "bulk" ones without an actor; 30 more by 25 other actors
+        Assert.Equal(1, all.GetProperty("actors").GetInt32());
+        Assert.Equal("root", all.GetProperty("byActor")[0].GetProperty("actor").GetString());
+        Assert.Equal(7, all.GetProperty("byActor")[0].GetProperty("count").GetInt32());
+        for (var i = 0; i < 25; i++)
+            for (var n = 0; n <= i % 3; n++) await store.LogAsync(new Qodalis.Cli.Abstractions.Audit.AuditEntry { Event = "act", Username = "x", Actor = $"actor{i:00}", Timestamp = 1000 });
+        var more = await Stats("from=1000&to=1007&buckets=7");
+        Assert.Equal(26, more.GetProperty("actors").GetInt32());
+        Assert.Equal(20, more.GetProperty("byActor").GetArrayLength()); // the top 20
+        Assert.Equal(7, more.GetProperty("byActor")[0].GetProperty("count").GetInt32());
+        Assert.True(more.GetProperty("byActor")[19].GetProperty("count").GetInt32() >= 1);
         // the filters of the list narrow it; a narrower range leaves entries out
         Assert.Equal(4, (await Stats("from=1000&to=1007&event=login")).GetProperty("total").GetInt32());
         Assert.Equal(1, (await Stats("from=1000&to=1007&q=NUMBER%203")).GetProperty("total").GetInt32());
