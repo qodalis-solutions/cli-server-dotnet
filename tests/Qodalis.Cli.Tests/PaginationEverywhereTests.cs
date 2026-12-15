@@ -208,6 +208,23 @@ public class UsersStatsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Groups_CarryMemberCountOnlyWithUsersRead()
+    {
+        await _h.PostAsync("groups", _root, new { name = "staff", permissions = new string[0] });
+        var plain = await _h.UserWithPermissionsAsync(_root, "plain"); // no users:read
+
+        var all = (await ReadJsonAsync(await _h.GetAsync("groups", plain))).EnumerateArray().ToList();
+        Assert.Equal(4, all.Count); // admin, users, staff, plain-group
+        Assert.All(all, g => Assert.False(g.TryGetProperty("memberCount", out _)));
+        var paged = await ReadJsonAsync(await _h.GetAsync("groups?page=1&size=100", plain));
+        Assert.Equal(4, paged.GetProperty("total").GetInt32());
+        Assert.All(paged.GetProperty("items").EnumerateArray(), g => Assert.False(g.TryGetProperty("memberCount", out _)));
+
+        Assert.All((await ReadJsonAsync(await _h.GetAsync("groups", _root))).EnumerateArray(), g => Assert.True(g.TryGetProperty("memberCount", out _)));
+        Assert.All((await ReadJsonAsync(await _h.GetAsync("groups?page=1&size=100", _root))).GetProperty("items").EnumerateArray(), g => Assert.True(g.TryGetProperty("memberCount", out _)));
+    }
+
+    [Fact]
     public async Task Stats_CountOnlyUnexpiredSessions_AndTheTimeWindows()
     {
         await _h.LoginAsync("root", "root");

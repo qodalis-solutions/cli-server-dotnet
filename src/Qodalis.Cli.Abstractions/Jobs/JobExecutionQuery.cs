@@ -12,12 +12,14 @@ public class JobExecutionQuery
     public string? Status { get; set; }
 
     /// <summary>Only executions with one of these statuses (case-insensitive); null or empty for any. Combines with <see cref="Status"/>.</summary>
+    /// <remarks>A custom storage implementing <c>QueryExecutionsAsync</c> must honour this, or paged <c>/jobs/executions</c> results and <c>byStatus</c> are unfiltered.</remarks>
     public IReadOnlyCollection<string>? Statuses { get; set; }
 
     /// <summary>Only executions started at or after this time (UTC; see <see cref="AsUtc"/>); null for any.</summary>
     public DateTime? Since { get; set; }
 
     /// <summary>Only executions started before this time (UTC; see <see cref="AsUtc"/>); null for any.</summary>
+    /// <remarks>A custom storage implementing <c>QueryExecutionsAsync</c> must honour this, or paged <c>/jobs/executions</c> results and <c>byStatus</c> are unfiltered.</remarks>
     public DateTime? Until { get; set; }
 
     /// <summary>Maximum number of executions to return.</summary>

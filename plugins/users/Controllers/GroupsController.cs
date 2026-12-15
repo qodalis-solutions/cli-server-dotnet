@@ -18,13 +18,14 @@ public class GroupsController : UsersControllerBase
         _users = users;
     }
 
-    /// <summary>List all groups. Any authenticated user.</summary>
+    /// <summary>List all groups. Any authenticated user; <c>memberCount</c> only with <c>users:read</c>.</summary>
     [HttpGet]
     public async Task<IActionResult> GetAll([FromQuery] string? q)
     {
-        if (!CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad)) return bad ?? JsonOk(await _users.ListGroupsAsync());
+        var withCounts = Auth.Can(UsersPermissions.UsersRead);
+        if (!CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad)) return bad ?? JsonOk(await _users.ListGroupsAsync(withCounts));
         // paged: `q` over name and description; by name
-        var all = (await _users.ListGroupsAsync()).Where(g => CliListPage.Matches(q, g.Name, g.Description)).OrderBy(g => CliListPage.Key(g.Name), StringComparer.Ordinal).ToList();
+        var all = (await _users.ListGroupsAsync(withCounts)).Where(g => CliListPage.Matches(q, g.Name, g.Description)).OrderBy(g => CliListPage.Key(g.Name), StringComparer.Ordinal).ToList();
         var result = CliListPage.Of(all, page, size);
         return JsonOk(new { items = result.Items, total = result.Total });
     }
