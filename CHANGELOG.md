@@ -3,6 +3,10 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## Unreleased
+
+- **Content: own comments and error codes on the public API** (spec web-cli `docs/superpowers/specs/2026-12-16-content-public-comments-design.md`). Every public comment (list items, the `POST` and `PATCH` answers) gains `mine` (the caller is signed in and the author; false for guests) and `editableUntil` (`createdAt + editWindowMinutes` for `mine` comments, else null; null too when `editWindowMinutes` is 0). Every error answer of the plugin (public and admin) gains `code`, a stable snake_case string (`article_not_found`, `comments_unavailable`, `comments_closed`, `sign_in_required`, `comment_body_invalid`, `author_name_invalid`, `author_email_invalid`, `parent_invalid`, `comment_rate_limited`, `comment_not_found`, `not_comment_author`, `edit_window_over`, `report_reason_invalid`, `report_rate_limited`; otherwise `invalid`, `not_found`, `forbidden`, `conflict`, `too_many_requests`). Reporting a comment as a guest is now 401 `sign_in_required` when `allowGuests` is off.
+
 ## 1.0.0-beta.44
 
 - **Console 1.0.0-beta.41**: the admin plugin serves it (the content Sources form edits the new import options; source badges on the article lists).

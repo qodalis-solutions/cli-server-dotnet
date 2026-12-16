@@ -142,7 +142,7 @@ public abstract partial class ContentTests
         Assert.Equal(ids[0], Str(queue.GetProperty("items")[0], "id"));
 
         // a guest by IP: the same comment twice counts once; the hourly limit covers reports as well
-        await Settings(h, new { guestRateLimitPerHour = 2 });
+        await Settings(h, new { guestRateLimitPerHour = 2, allowGuests = true });
         Assert.Equal(HttpStatusCode.NoContent, (await h.PostAsync($"{Public}/comments/{ids[1]}/report", new { reason = "g1" })).Status);
         Assert.Equal(HttpStatusCode.NoContent, (await h.PostAsync($"{Public}/comments/{ids[1]}/report", new { reason = "g1 again" })).Status);
         Assert.Equal(1, (await h.GetAsync($"{Admin}/comments?status=approved&sort=reported")).Body.GetProperty("items").EnumerateArray().Count(c => c.GetProperty("reportCount").GetInt32() > 0 && Str(c, "id") == ids[1]));

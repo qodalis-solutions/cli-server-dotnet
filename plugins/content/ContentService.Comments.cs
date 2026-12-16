@@ -63,7 +63,7 @@ public sealed partial class ContentService
     private async Task<ContentArticle> PublicArticleAsync(string slugOrId, CancellationToken ct)
     {
         var article = await Store.GetArticleBySlugAsync(slugOrId, ct);
-        if (article is not { Status: ContentStatuses.Published } || article.PublishedAt > Now) throw ContentException.NotFound("article not found");
+        if (article is not { Status: ContentStatuses.Published } || article.PublishedAt > Now) throw ContentException.NotFound("article not found", "article_not_found");
         return article;
     }
 
@@ -127,7 +127,7 @@ public sealed partial class ContentService
     public async Task<ContentPage<ContentComment>> ListPublicCommentsAsync(string slug, int page, int size, CliPrincipal? principal = null, CancellationToken ct = default)
     {
         var article = await PublicArticleAsync(slug, ct);
-        if (article.CommentsMode == ContentCommentsModes.Hidden) throw ContentException.NotFound("comments are not available");
+        if (article.CommentsMode == ContentCommentsModes.Hidden) throw ContentException.NotFound("comments are not available", "comments_unavailable");
         return await Store.QueryApprovedCommentsAsync(article.Id, page, size, principal?.UserId, ct);
     }
 
@@ -138,12 +138,12 @@ public sealed partial class ContentService
     public async Task<ContentComment> AddCommentAsync(string slug, ContentCommentInput input, CliPrincipal? principal, string? ip, CancellationToken ct = default)
     {
         var article = await PublicArticleAsync(slug, ct);
-        if (article.CommentsMode == ContentCommentsModes.Hidden) throw ContentException.NotFound("comments are not available");
-        if (article.CommentsMode == ContentCommentsModes.Closed) throw ContentException.Forbidden("comments are closed");
+        if (article.CommentsMode == ContentCommentsModes.Hidden) throw ContentException.NotFound("comments are not available", "comments_unavailable");
+        if (article.CommentsMode == ContentCommentsModes.Closed) throw ContentException.Forbidden("comments are closed", "comments_closed");
         var settings = await GetSettingsCoreAsync(ct);
 
         var body = input.Body ?? "";
-        if (string.IsNullOrWhiteSpace(body) || body.Length > 5000) throw ContentException.BadRequest("body is 1-5000 characters", "body");
+        if (string.IsNullOrWhiteSpace(body) || body.Length > 5000) throw ContentException.BadRequest("body is 1-5000 characters", "body", "comment_body_invalid");
 
         string authorName;
         string? authorEmail = null;
@@ -153,13 +153,13 @@ public sealed partial class ContentService
         }
         else
         {
-            if (!settings.AllowGuests) throw new ContentException(401, "sign in to comment");
+            if (!settings.AllowGuests) throw ContentException.SignIn("sign in to comment");
             authorName = input.AuthorName?.Trim() ?? "";
-            if (authorName.Length is 0 or > 80) throw ContentException.BadRequest("authorName is 1-80 characters", "authorName");
+            if (authorName.Length is 0 or > 80) throw ContentException.BadRequest("authorName is 1-80 characters", "authorName", "author_name_invalid");
             var email = input.AuthorEmail?.Trim();
             if (!string.IsNullOrEmpty(email))
             {
-                if (email.Length > 320 || !EmailPattern().IsMatch(email)) throw ContentException.BadRequest("authorEmail is not a valid email address", "authorEmail");
+                if (email.Length > 320 || !EmailPattern().IsMatch(email)) throw ContentException.BadRequest("authorEmail is not a valid email address", "authorEmail", "author_email_invalid");
                 authorEmail = email;
             }
         }
@@ -169,7 +169,7 @@ public sealed partial class ContentService
         {
             var parent = await Store.GetCommentAsync(input.ParentId.Trim(), ct);
             if (parent == null || parent.ArticleId != article.Id || parent.ParentId != null || parent.Status is ContentCommentStatuses.Deleted or ContentCommentStatuses.Spam)
-                throw ContentException.BadRequest("parentId must be a top-level comment of this article", "parentId");
+                throw ContentException.BadRequest("parentId must be a top-level comment of this article", "parentId", "parent_invalid");
             parentId = parent.Id;
         }
 
@@ -178,7 +178,7 @@ public sealed partial class ContentService
         var spam = !string.IsNullOrWhiteSpace(input.Website);
         if (!spam && principal == null && settings.GuestRateLimitPerHour > 0
             && await Store.CountCommentsByIpSinceAsync(ipHash, now.AddHours(-1), ct) >= settings.GuestRateLimitPerHour)
-            throw ContentException.TooMany("too many comments: try again later");
+            throw ContentException.TooMany("too many comments: try again later", "comment_rate_limited");
 
         var trusted = principal != null && (principal.Can(ContentPermissions.ModerateComments) || settings.AutoApproveUsers);
         var status = spam ? ContentCommentStatuses.Spam
@@ -229,14 +229,17 @@ public sealed partial class ContentService
 
     private static string NotificationKey(string commentId) => $"{PendingNotificationKind}:{commentId}";
 
+    /// <summary>The minutes an author may change or delete a comment (0: never).</summary>
+    public async Task<int> EditWindowMinutesAsync(CancellationToken ct = default) => (await GetSettingsCoreAsync(ct)).EditWindowMinutes;
+
     private async Task<ContentComment> OwnCommentAsync(string id, CliPrincipal? principal, CancellationToken ct)
     {
-        if (principal == null) throw new ContentException(401, "sign in to change a comment");
+        if (principal == null) throw ContentException.SignIn("sign in to change a comment");
         var comment = await Store.GetCommentAsync(id, ct);
-        if (comment is null or { Status: ContentCommentStatuses.Deleted or ContentCommentStatuses.Spam }) throw ContentException.NotFound("comment not found");
-        if (comment.AuthorUserId != principal.UserId) throw ContentException.Forbidden("only the author can change a comment");
+        if (comment is null or { Status: ContentCommentStatuses.Deleted or ContentCommentStatuses.Spam }) throw ContentException.NotFound("comment not found", "comment_not_found");
+        if (comment.AuthorUserId != principal.UserId) throw ContentException.Forbidden("only the author can change a comment", "not_comment_author");
         var settings = await GetSettingsCoreAsync(ct);
-        if (Now - comment.CreatedAt > TimeSpan.FromMinutes(settings.EditWindowMinutes)) throw ContentException.Forbidden("the time to change this comment is over");
+        if (Now - comment.CreatedAt > TimeSpan.FromMinutes(settings.EditWindowMinutes)) throw ContentException.Forbidden("the time to change this comment is over", "edit_window_over");
         return comment;
     }
 
@@ -244,7 +247,7 @@ public sealed partial class ContentService
     public async Task<ContentComment> EditCommentAsync(string id, string? body, CliPrincipal? principal, CancellationToken ct = default)
     {
         var comment = await OwnCommentAsync(id, principal, ct);
-        if (string.IsNullOrWhiteSpace(body) || body.Length > 5000) throw ContentException.BadRequest("body is 1-5000 characters", "body");
+        if (string.IsNullOrWhiteSpace(body) || body.Length > 5000) throw ContentException.BadRequest("body is 1-5000 characters", "body", "comment_body_invalid");
         var settings = await GetSettingsCoreAsync(ct);
         comment.Body = body;
         comment.EditedAt = Now;
@@ -274,14 +277,15 @@ public sealed partial class ContentService
         // only an approved comment of a public article can be reported: anything else does not exist for the reporter
         var article = comment == null ? null : await Store.GetArticleAsync(comment.ArticleId, ct);
         var visible = comment is { Status: ContentCommentStatuses.Approved } && article is { Status: ContentStatuses.Published } && article.PublishedAt <= Now;
-        if (!visible) throw ContentException.NotFound("comment not found");
+        if (!visible) throw ContentException.NotFound("comment not found", "comment_not_found");
+        if (principal == null && !(await GetSettingsCoreAsync(ct)).AllowGuests) throw ContentException.SignIn("sign in to report a comment");
         var text = reason?.Trim() ?? "";
-        if (text.Length is 0 or > 500) throw ContentException.BadRequest("reason is 1-500 characters", "reason");
+        if (text.Length is 0 or > 500) throw ContentException.BadRequest("reason is 1-500 characters", "reason", "report_reason_invalid");
         var settings = await GetSettingsCoreAsync(ct);
         // one report per reporter: a user by id, a guest by hashed IP; guests are rate-limited like guest comments
         var key = principal != null ? $"user:{principal.UserId}" : $"ip:{await HashIpAsync(ip, ct)}";
         if (principal == null && settings.GuestRateLimitPerHour > 0 && await Store.CountReportsByKeySinceAsync(key, Now.AddHours(-1), ct) >= settings.GuestRateLimitPerHour)
-            throw ContentException.TooMany("too many reports: try again later");
+            throw ContentException.TooMany("too many reports: try again later", "report_rate_limited");
         var outcome = await Store.AddReportAsync(new ContentReport { Id = NewId(), CommentId = comment!.Id, Reason = text, ReporterUserId = principal?.UserId, ReporterKey = key, CreatedAt = Now }, settings.ReportThreshold, ct);
         if (outcome == null) return; // the same reporter again: nothing changes
         if (outcome.MovedToPending)
