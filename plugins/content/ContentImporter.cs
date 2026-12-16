@@ -180,12 +180,13 @@ public sealed partial class ContentImporter : IDisposable
         {
             gate.Release();
         }
-        if (error == null && failed > 0) error = $"the import hook failed for {failed} item(s): {firstFailure}";
+        // a hook failure is not a failure of the fetch: the item is skipped and the source's last error tells
+        var lastError = error ?? (failed > 0 ? $"{failed} item(s) failed in the import hook: {firstFailure}" : null);
         // the source may have changed meanwhile: only the two fields of the run are written to the fresh copy
         if (await _service.Store.GetSourceAsync(source.Id, CancellationToken.None) is { } fresh)
         {
             fresh.LastFetchedAt = _service.Now;
-            fresh.LastError = error;
+            fresh.LastError = lastError;
             await _service.Store.SaveSourceAsync(fresh, CancellationToken.None);
         }
         return new FetchResultDto(fetched, added, skipped, error);
@@ -312,7 +313,7 @@ public sealed partial class ContentImporter : IDisposable
         }
         var summary = Text(item, "summary") ?? Text(item, "description") ?? Text(item, "encoded") ?? Text(item, "content");
         // no enclosure or media image: the first usable <img> of the item's HTML
-        image ??= FirstImage(Text(item, "description")) ?? FirstImage(Text(item, "encoded")) ?? FirstImage(Text(item, "content")) ?? FirstImage(Text(item, "summary"));
+        if (image == null && new[] { "description", "encoded", "content", "summary" }.Select(n => Text(item, n)).FirstOrDefault(h => h != null && ImgSrc().IsMatch(h)) is { } html) image = FirstImage(html);
         var date = Text(item, "pubDate") ?? Text(item, "published") ?? Text(item, "date") ?? Text(item, "updated");
         return new ContentFeedItem(Text(item, "title"), link, summary, ParseDate(date), image?.Trim());
     }
@@ -320,16 +321,14 @@ public sealed partial class ContentImporter : IDisposable
     [GeneratedRegex("<img\\b[^>]*?\\ssrc\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ImgSrc();
 
-    /// <summary>The first <c>&lt;img src&gt;</c> of an HTML fragment whose URL is absolute http(s) and at most 700 characters.</summary>
+    /// <summary>The URL of the first <c>&lt;img src&gt;</c> of an HTML fragment when it is absolute http(s) and at most 700 characters; otherwise null (later images are not tried).</summary>
     internal static string? FirstImage(string? html)
     {
         if (string.IsNullOrEmpty(html)) return null;
-        foreach (Match m in ImgSrc().Matches(html))
-        {
-            var src = WebUtility.HtmlDecode(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Trim();
-            if (src.Length <= ContentService.MaxUrl && IsHttp(src)) return src;
-        }
-        return null;
+        // only the first image counts: a relative or over-long one means no cover
+        if (ImgSrc().Match(html) is not { Success: true } m) return null;
+        var src = WebUtility.HtmlDecode(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Trim();
+        return src.Length <= ContentService.MaxUrl && IsHttp(src) ? src : null;
     }
 
     private static bool LooksLikeImage(string url) =>

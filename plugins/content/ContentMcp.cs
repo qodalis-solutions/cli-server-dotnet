@@ -65,7 +65,7 @@ public sealed class ContentMcpToolProvider(ContentService content) : IMcpToolPro
                         SourceId = McpSchema.GetString(args, "source"), Q = McpSchema.GetString(args, "q"),
                         Page = (int)Math.Max(McpSchema.GetInt64(args, "page") ?? 1, 1), Size = (int)Math.Clamp(McpSchema.GetInt64(args, "size") ?? 20, 1, 100),
                     }, actor, ct);
-                    return Result(new { items = result.Items.Select(ContentViews.Summary), total = result.Total });
+                    return Result(new { items = result.Items.Select(a => ContentViews.Summary(a)), total = result.Total });
                 }),
             },
             new()
