@@ -129,7 +129,7 @@ public sealed class ContentPublicController(ContentService content) : Controller
     public async Task<IActionResult> Comments(string slug, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct)
     {
         // a signed-in caller also sees their own pending comments: such an answer is private
-        var principal = HttpContext.GetCliPrincipal();
+        var principal = await content.ResolveCallerAsync(HttpContext, ct);
         var result = await content.ListPublicCommentsAsync(slug, ContentAdminController.Page(page), ContentAdminController.Size(size), principal, ct);
         var window = await content.EditWindowMinutesAsync(ct);
         var body = JsonSerializer.Serialize(new { items = result.Items.Select(c => ContentViews.PublicComment(c, null, principal, window)), total = result.Total }, Json);
@@ -139,15 +139,16 @@ public sealed class ContentPublicController(ContentService content) : Controller
     [HttpPost("articles/{slug}/comments")]
     public async Task<IActionResult> AddComment(string slug, [FromBody] ContentCommentInput input, CancellationToken ct)
     {
-        var comment = await content.AddCommentAsync(slug, input, HttpContext.GetCliPrincipal(), HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
+        var caller = await content.ResolveCallerAsync(HttpContext, ct);
+        var comment = await content.AddCommentAsync(slug, input, caller, HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
         // a spam comment looks like a pending one to its author
-        return StatusCode(StatusCodes.Status201Created, ContentViews.PublicComment(comment, comment.Status == ContentCommentStatuses.Spam ? ContentCommentStatuses.Pending : null, HttpContext.GetCliPrincipal(), await content.EditWindowMinutesAsync(ct)));
+        return StatusCode(StatusCodes.Status201Created, ContentViews.PublicComment(comment, comment.Status == ContentCommentStatuses.Spam ? ContentCommentStatuses.Pending : null, caller, await content.EditWindowMinutesAsync(ct)));
     }
 
     [HttpPatch("comments/{id}")]
     public async Task<IActionResult> EditComment(string id, [FromBody] ContentCommentEdit input, CancellationToken ct)
     {
-        var principal = HttpContext.GetCliPrincipal();
+        var principal = await content.ResolveCallerAsync(HttpContext, ct);
         var comment = await content.EditCommentAsync(id, input.Body, principal, ct);
         return Ok(ContentViews.PublicComment(comment, null, principal, await content.EditWindowMinutesAsync(ct)));
     }
@@ -155,14 +156,14 @@ public sealed class ContentPublicController(ContentService content) : Controller
     [HttpDelete("comments/{id}")]
     public async Task<IActionResult> DeleteComment(string id, CancellationToken ct)
     {
-        await content.DeleteOwnCommentAsync(id, HttpContext.GetCliPrincipal(), ct);
+        await content.DeleteOwnCommentAsync(id, await content.ResolveCallerAsync(HttpContext, ct), ct);
         return NoContent();
     }
 
     [HttpPost("comments/{id}/report")]
     public async Task<IActionResult> Report(string id, [FromBody] ContentReportInput input, CancellationToken ct)
     {
-        await content.ReportCommentAsync(id, input.Reason, HttpContext.GetCliPrincipal(), HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
+        await content.ReportCommentAsync(id, input.Reason, await content.ResolveCallerAsync(HttpContext, ct), HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
         return NoContent();
     }
 

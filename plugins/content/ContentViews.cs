@@ -238,7 +238,7 @@ public static class ContentViews
         Reports = [.. reports.Select(r => new ReportDto(r.Reason, r.CreatedAt))],
     };
 
-    public static PublicCommentDto PublicComment(ContentComment c, string? status = null, Qodalis.Cli.Security.CliPrincipal? caller = null, int editWindowMinutes = 0)
+    public static PublicCommentDto PublicComment(ContentComment c, string? status = null, ContentCaller? caller = null, int editWindowMinutes = 0)
     {
         var mine = caller != null && c.AuthorUserId != null && c.AuthorUserId == caller.UserId;
         return new()

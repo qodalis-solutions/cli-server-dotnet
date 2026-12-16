@@ -1,4 +1,16 @@
+using Microsoft.AspNetCore.Http;
+using Qodalis.Cli.Security;
+
 namespace Qodalis.Cli.Plugin.Content;
+
+/// <summary>A site user who comments, as the host's commenter hook identifies them.</summary>
+public sealed record ContentCommenter(string UserId, string Name);
+
+/// <summary>Who calls a public comment route: a commenter from the hook, or the CLI principal (without the hook).</summary>
+public sealed record ContentCaller(string UserId, string UserName, CliPrincipal? Principal = null)
+{
+    public static ContentCaller? Of(CliPrincipal? principal) => principal == null ? null : new(principal.UserId, principal.UserName, principal);
+}
 
 /// <summary>The options of the content plugin (<c>cli.AddContent(c =&gt; c.PublicBaseUrl(...).AddSource(...))</c>).</summary>
 public sealed class ContentOptions
@@ -61,6 +73,19 @@ public sealed class ContentOptions
     public ContentOptions OnImport(Func<ContentImportContext, CancellationToken, ValueTask> hook)
     {
         OnImportHook = hook ?? throw new ArgumentNullException(nameof(hook));
+        return this;
+    }
+
+    /// <summary>The commenter hook: who is calling the public comment routes (null: signed out). Set: the CLI principal is not consulted there.</summary>
+    public Func<HttpContext, CancellationToken, ValueTask<ContentCommenter?>>? CommenterHook { get; set; }
+
+    /// <summary>
+    /// Registers the commenter hook (one; a later call replaces it). The public comment routes (list, post, edit, delete, report) then identify the
+    /// caller only through it: <c>UserId</c> is the author id, <c>Name</c> the public author name (cut to 80 characters). Null means signed out.
+    /// </summary>
+    public ContentOptions Commenter(Func<HttpContext, CancellationToken, ValueTask<ContentCommenter?>> hook)
+    {
+        CommenterHook = hook ?? throw new ArgumentNullException(nameof(hook));
         return this;
     }
 
