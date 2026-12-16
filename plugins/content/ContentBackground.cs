@@ -131,7 +131,7 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
         Register(registry, new ContentImportJob(service, importer, source.Id), new CliJobOptions
         {
             Id = ContentImportJob.JobId(source.Id), Name = $"Content: import {source.Name}", Description = $"Fetches {source.FeedUrl}", Group = "content",
-            Tags = ["content", "import"], Interval = TimeSpan.FromMinutes(source.IntervalMinutes), MaxRetries = 0,
+            Tags = ["content", "import"], Interval = TimeSpan.FromMinutes(source.IntervalMinutes), MaxRetries = 0, RunOnStart = service.Options.ImportOnStart,
         });
 
     private async Task SourceChangedAsync(ICliJobRegistry registry, ContentSource source)
@@ -181,9 +181,12 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
         using var timer = new PeriodicTimer(service.Options.PublishPollInterval);
         try
         {
-            // the first run is one period after the start: an import at once would race whatever the host does right after starting
-            while (await timer.WaitForNextTickAsync(ct))
+            // the first run is one period after the start (an import at once would race whatever the host does right after starting),
+            // unless ImportOnStart asks for it
+            var first = service.Options.ImportOnStart;
+            while (first || await timer.WaitForNextTickAsync(ct))
             {
+                first = false;
                 try
                 {
                     await service.PublishDueAsync(ct);
