@@ -3,6 +3,10 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## Unreleased
+
+- **Content: import on start, `Vary` on comment answers** (spec web-cli `docs/superpowers/specs/2026-12-16-content-import-on-start-design.md`). `ContentOptions.ImportOnStart` (default `false`; `RunImportOnStart()`): the `content-import:<id>` jobs are registered with run-on-start, and the timer loop (without the jobs plugin) runs its first tick at once; only in the process with `Background` true. The public comment list sends `Vary: Authorization, Cookie` on every answer, so a cache never reuses an anonymous answer for a signed-in caller.
+
 ## 1.0.0-beta.46
 
 - **Content: the commenter hook** (spec web-cli `docs/superpowers/specs/2026-12-16-content-commenter-design.md`). `ContentOptions.Commenter(Func<HttpContext, CancellationToken, ValueTask<ContentCommenter?>>)` with `public sealed record ContentCommenter(string UserId, string Name)`: when set, the public comment routes (list, post, edit, delete, report) identify the caller only through it (`UserId` is the author id for `mine`, edit/delete ownership and report de-duplication; `Name` is the stored `authorName`, trimmed and cut to 80; an empty id or name answers 400 `invalid`). Null means signed out (guest rules); the CLI principal is not consulted on those routes, so site users need not be CLI users. A throwing hook answers 500 `internal_error` (logged), never anonymous access. Answers for a non-null commenter are `Cache-Control: private, no-store`. Moderation (admin API) is unchanged; without the hook nothing changes.

@@ -275,7 +275,9 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
         {
             var reg = Register(job, options);
             // Registered after start: StartAsync will not see it, so it is scheduled here
-            if (_running && !_stopping && reg.Status == JobStatus.Active) StartTimer(reg);
+            // (an interval job with RunOnStart that never ran is due now, as in StartAsync)
+            if (_running && !_stopping && reg.Status == JobStatus.Active)
+                StartTimer(reg, runNow: reg.Options.Schedule == null && reg.Options.Interval != null && reg.Options.RunOnStart && reg.LastRunAt == null);
             return reg.Id;
         }
     }

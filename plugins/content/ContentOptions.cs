@@ -66,6 +66,19 @@ public sealed class ContentOptions
     /// </summary>
     public bool Background { get; set; } = true;
 
+    /// <summary>
+    /// Runs each enabled source's import once shortly after start (default <c>false</c>) instead of waiting a full interval: the import jobs are
+    /// registered with run-on-start, the timer loop (without the jobs plugin) runs at once. Only in the process with <see cref="Background"/>.
+    /// </summary>
+    public bool ImportOnStart { get; set; }
+
+    /// <summary>Sets <see cref="ImportOnStart"/>.</summary>
+    public ContentOptions RunImportOnStart(bool enabled = true)
+    {
+        ImportOnStart = enabled;
+        return this;
+    }
+
     /// <summary>The import hook: runs for every new item before it is saved.</summary>
     public Func<ContentImportContext, CancellationToken, ValueTask>? OnImportHook { get; set; }
 

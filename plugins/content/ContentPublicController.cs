@@ -129,6 +129,8 @@ public sealed class ContentPublicController(ContentService content) : Controller
     public async Task<IActionResult> Comments(string slug, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct)
     {
         // a signed-in caller also sees their own pending comments: such an answer is private
+        // the answer depends on who asks, so no cache may reuse an anonymous one for a signed-in caller
+        Response.Headers.Vary = "Authorization, Cookie";
         var principal = await content.ResolveCallerAsync(HttpContext, ct);
         var result = await content.ListPublicCommentsAsync(slug, ContentAdminController.Page(page), ContentAdminController.Size(size), principal, ct);
         var window = await content.EditWindowMinutesAsync(ct);
