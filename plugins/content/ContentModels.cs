@@ -155,6 +155,43 @@ public sealed class ContentSource
     public int IntervalMinutes { get; set; } = 60;
     public DateTimeOffset? LastFetchedAt { get; set; }
     public string? LastError { get; set; }
+
+    /// <summary>An item whose link contains any entry (case-insensitive substring) is skipped. At most 20 entries of 1-200 characters.</summary>
+    public List<string> ExcludeUrlPatterns { get; set; } = [];
+
+    /// <summary>Items dated more than this many days before now are skipped (1-3650); null: no limit.</summary>
+    public int? MaxAgeDays { get; set; }
+
+    /// <summary>Display label, at most 32 characters.</summary>
+    public string? ShortName { get; set; }
+
+    /// <summary><c>#rrggbb</c>.</summary>
+    public string? Color { get; set; }
+
+    /// <summary>Absolute http(s) URL of the publication, at most 300 characters.</summary>
+    public string? Website { get; set; }
+
+    /// <summary>Sources with the same group are language variants of one publication (same pattern as source ids, at most 64).</summary>
+    public string? Group { get; set; }
+}
+
+/// <summary>The import hook's view of a new item (<see cref="ContentOptions.OnImport"/>): the hook may change <see cref="Terms"/> and <see cref="Categories"/>, or set <see cref="Skip"/>.</summary>
+public sealed class ContentImportContext
+{
+    public required ContentSource Source { get; init; }
+    public required string Title { get; init; }
+    public string? Excerpt { get; init; }
+    public required string SourceUrl { get; init; }
+    public string? Language { get; init; }
+
+    /// <summary>Taxonomy key to values, prefilled with the source's terms.</summary>
+    public Dictionary<string, List<string>> Terms { get; init; } = [];
+
+    /// <summary>Category ids, prefilled with the source's categories.</summary>
+    public List<string> Categories { get; init; } = [];
+
+    /// <summary>Set to true to drop the item.</summary>
+    public bool Skip { get; set; }
 }
 
 /// <summary>A comment.</summary>
@@ -206,6 +243,24 @@ public sealed class ContentArticleQuery
     public string? Tag { get; set; }
     public string? SourceId { get; set; }
 
+    /// <summary>
+    /// Language fallback (<c>languageFallback</c>): when set, <see cref="Language"/> is not used and an article matches when its source is in
+    /// this set, or when its source is not in <see cref="KnownSourceIds"/> (no source, or a deleted one) and its language equals <see cref="Language"/>.
+    /// </summary>
+    public IReadOnlyCollection<string>? AllowedSourceIds { get; set; }
+
+    /// <summary>Every existing source id (used with <see cref="AllowedSourceIds"/>).</summary>
+    public IReadOnlyCollection<string>? KnownSourceIds { get; set; }
+
+    /// <summary>Several values per taxonomy key (OR within a key); used together with <see cref="Terms"/>.</summary>
+    public Dictionary<string, List<string>> TermValues { get; set; } = [];
+
+    /// <summary>Public list only: the language used when a source has none in <see cref="Language"/> (resolved to <see cref="AllowedSourceIds"/> by the service).</summary>
+    public string? LanguageFallback { get; set; }
+
+    /// <summary>With true an article matches when it matches any taxonomy key (OR across keys); default all.</summary>
+    public bool MatchAny { get; set; }
+
     /// <summary>A case-insensitive substring of the title, excerpt or body.</summary>
     public string? Q { get; set; }
 
@@ -223,6 +278,15 @@ public sealed class ContentArticleQuery
 
     public int Page { get; set; } = 1;
     public int Size { get; set; } = 20;
+
+    /// <summary>The taxonomy filters of <see cref="Terms"/> and <see cref="TermValues"/> together: key to values (a key in both has the values of both).</summary>
+    public static Dictionary<string, List<string>> TermFilters(ContentArticleQuery query)
+    {
+        var filters = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in query.Terms) (filters.TryGetValue(key, out var l) ? l : filters[key] = []).Add(value);
+        foreach (var (key, values) in query.TermValues) (filters.TryGetValue(key, out var l) ? l : filters[key] = []).AddRange(values);
+        return filters;
+    }
 }
 
 /// <summary>Filters of the admin comment list.</summary>
@@ -316,6 +380,9 @@ public sealed class ContentArticleInput
 
     public bool Has(string name) => Present.Contains(name);
 }
+
+/// <summary>The import hook threw for an item: that item fails, the rest of the fetch goes on.</summary>
+public sealed class ContentImportHookException(string message, Exception inner) : Exception(message, inner);
 
 /// <summary>A validation or state error with the HTTP status the API answers: <c>{ "error": "...", "field": "..." }</c>.</summary>
 public sealed class ContentException(int status, string message, string? field = null) : Exception(message)

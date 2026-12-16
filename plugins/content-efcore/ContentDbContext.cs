@@ -176,6 +176,10 @@ public static class ContentModelBuilderExtensions
             e.Property(s => s.FeedUrl).HasMaxLength(2000);
             e.Property(s => s.Language).HasMaxLength(35);
             e.Property(s => s.LastError).HasMaxLength(2000);
+            e.Property(s => s.ShortName).HasMaxLength(32);
+            e.Property(s => s.Color).HasMaxLength(7);
+            e.Property(s => s.Website).HasMaxLength(300);
+            e.Property(s => s.Group).HasColumnName("GroupKey").HasMaxLength(64);
         });
         modelBuilder.Entity<ContentCommentEntity>(e =>
         {

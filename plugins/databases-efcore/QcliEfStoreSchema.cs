@@ -103,6 +103,54 @@ public static class QcliEfStoreSchema
         return created;
     }
 
+    /// <summary>
+    /// Adds the model's columns that the existing table of <paramref name="table"/> lacks (a store that grew new columns after a release; tables
+    /// created now already have them). Each column is checked by name first, so it runs on every start and does nothing once they exist.
+    /// </summary>
+    /// <param name="db">The store's context (its connection and transaction are used).</param>
+    /// <param name="table">The entity's table name.</param>
+    /// <param name="columns">The columns to check; none: every column of the table.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    /// <returns>The names of the columns it added.</returns>
+    public static async Task<IReadOnlyList<string>> EnsureColumnsAsync(DbContext db, string table, IReadOnlyCollection<string> columns, CancellationToken cancellationToken = default)
+    {
+        var added = new List<string>();
+        if (!db.Database.IsRelational()) return added;
+        var model = db.GetService<IDesignTimeModel>().Model.GetRelationalModel();
+        var create = db.GetService<IMigrationsModelDiffer>().GetDifferences(null, model).OfType<CreateTableOperation>().FirstOrDefault(t => t.Name == table);
+        if (create == null) return added;
+        var missing = new List<AddColumnOperation>();
+        await WithSessionAsync(db, cancellationToken, async session =>
+        {
+            if (!await CliSqlSchema.TableExistsAsync(session, table, create.Schema)) return;
+            foreach (var column in create.Columns.Where(c => columns.Count == 0 || columns.Contains(c.Name)))
+                if (!await CliSqlSchema.ColumnExistsAsync(session, table, column.Name, create.Schema)) missing.Add(column);
+        });
+        foreach (var column in missing)
+        {
+            var operation = new AddColumnOperation
+            {
+                Schema = create.Schema, Table = table, Name = column.Name, ClrType = column.ClrType, ColumnType = column.ColumnType, IsUnicode = column.IsUnicode,
+                MaxLength = column.MaxLength, Precision = column.Precision, Scale = column.Scale, IsFixedLength = column.IsFixedLength, IsNullable = column.IsNullable,
+                DefaultValue = column.DefaultValue, DefaultValueSql = column.DefaultValueSql, Collation = column.Collation,
+            };
+            try
+            {
+                var commands = db.GetService<IMigrationsSqlGenerator>().Generate([operation], db.Model);
+                await db.GetService<IMigrationCommandExecutor>().ExecuteNonQueryAsync(commands, db.GetService<IRelationalConnection>(), cancellationToken);
+                added.Add(column.Name);
+            }
+            catch (DbException)
+            {
+                // Another instance of the server may have added it meanwhile
+                var exists = false;
+                await WithSessionAsync(db, cancellationToken, async session => exists = await CliSqlSchema.ColumnExistsAsync(session, table, column.Name, create.Schema));
+                if (!exists) throw;
+            }
+        }
+        return added;
+    }
+
     private static async Task<bool> IndexExistsAsync(DbContext db, CreateIndexOperation index, CancellationToken ct)
     {
         var exists = false;
@@ -272,6 +320,21 @@ public static class QcliEfStoreSchema
             },
             .. upgrades,
         ]);
+
+    /// <summary>A migration that adds the columns of <typeparamref name="TContext"/>'s table of <paramref name="entity"/> that the table lacks (<see cref="EnsureColumnsAsync"/>).</summary>
+    public static CliMigration ColumnUpgrade<TContext>(string id, string description, Type entity, params string[] columns) where TContext : DbContext =>
+        new()
+        {
+            Id = id,
+            Name = description,
+            Transaction = false,
+            Up = CliMigrationStep.FromCode(async session =>
+            {
+                await using var lease = await CliEfCoreContexts.CreateAsync<TContext>(session);
+                if (lease.Context.Model.FindEntityType(entity)?.GetTableName() is { } table)
+                    await EnsureColumnsAsync(lease.Context, table, columns, session.CancellationToken);
+            }),
+        };
 
     /// <summary>
     /// A migration that creates the indexes of <typeparamref name="TContext"/>'s model that the tables do not have

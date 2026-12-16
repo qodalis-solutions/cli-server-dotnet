@@ -48,6 +48,29 @@ public sealed class ContentOptions
     /// <summary>The scheduled-publish job's period (default one minute).</summary>
     public TimeSpan PublishPollInterval { get; set; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// Runs the content plugin's background work (the <c>content-publish-scheduled</c> and <c>content-import:*</c> jobs, or the timer without the
+    /// jobs plugin) in this process (default <c>true</c>). With <c>false</c> another process with the same store runs them; "fetch now" still works here.
+    /// </summary>
+    public bool Background { get; set; } = true;
+
+    /// <summary>The import hook: runs for every new item before it is saved.</summary>
+    public Func<ContentImportContext, CancellationToken, ValueTask>? OnImportHook { get; set; }
+
+    /// <summary>Registers the import hook (one; a later call replaces it): change <c>Terms</c> or <c>Categories</c> of the context, or set <c>Skip</c>.</summary>
+    public ContentOptions OnImport(Func<ContentImportContext, CancellationToken, ValueTask> hook)
+    {
+        OnImportHook = hook ?? throw new ArgumentNullException(nameof(hook));
+        return this;
+    }
+
+    /// <summary>Sets <see cref="Background"/>.</summary>
+    public ContentOptions RunBackground(bool enabled)
+    {
+        Background = enabled;
+        return this;
+    }
+
     /// <summary>Sets <see cref="PublicBaseUrlValue"/>.</summary>
     public ContentOptions PublicBaseUrl(string url)
     {

@@ -115,8 +115,8 @@ public sealed partial class ContentImporter : IDisposable
     {
         var gate = _locks.GetOrAdd(source.Id, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct);
-        int fetched = 0, added = 0, skipped = 0;
-        string? error = null;
+        int fetched = 0, added = 0, skipped = 0, failed = 0;
+        string? error = null, firstFailure = null;
         try
         {
             if (!Uri.TryCreate(source.FeedUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
@@ -134,6 +134,14 @@ public sealed partial class ContentImporter : IDisposable
                     skipped++;
                     continue;
                 }
+                var now = _service.Now;
+                // the source's filters apply before the dedupe, and a skipped item is not stored (no tombstone)
+                if (source.ExcludeUrlPatterns.Any(p => p.Length > 0 && link.Contains(p, StringComparison.OrdinalIgnoreCase))
+                    || (source.MaxAgeDays is { } days && item.Date is { } dated && dated < now - TimeSpan.FromDays(days)))
+                {
+                    skipped++;
+                    continue;
+                }
                 try
                 {
                     if (await store.GetArticleBySourceUrlAsync(link, ct) != null)
@@ -143,8 +151,16 @@ public sealed partial class ContentImporter : IDisposable
                     }
                     var image = ContentService.NoNul(item.ImageUrl);
                     var cover = source.AllowImages && IsHttp(image) && image!.Length <= ContentService.MaxUrl ? image : null;
-                    await _service.AddImportedAsync(source, item.Title, link, Summarize(item.Summary, source.SummaryLength), cover, item.Date ?? _service.Now, ct);
-                    added++;
+                    // a feed that dates an item in the future never sorts it first
+                    var date = item.Date is { } d && d < now ? d : now;
+                    if (await _service.AddImportedAsync(source, item.Title, link, Summarize(item.Summary, source.SummaryLength), cover, date, ct) != null) added++;
+                    else skipped++;
+                }
+                catch (ContentImportHookException ex)
+                {
+                    skipped++;
+                    failed++;
+                    firstFailure ??= ex.Message;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -164,6 +180,7 @@ public sealed partial class ContentImporter : IDisposable
         {
             gate.Release();
         }
+        if (error == null && failed > 0) error = $"the import hook failed for {failed} item(s): {firstFailure}";
         // the source may have changed meanwhile: only the two fields of the run are written to the fresh copy
         if (await _service.Store.GetSourceAsync(source.Id, CancellationToken.None) is { } fresh)
         {
@@ -294,8 +311,25 @@ public sealed partial class ContentImporter : IDisposable
             else if (name == "thumbnail") image ??= url;
         }
         var summary = Text(item, "summary") ?? Text(item, "description") ?? Text(item, "encoded") ?? Text(item, "content");
+        // no enclosure or media image: the first usable <img> of the item's HTML
+        image ??= FirstImage(Text(item, "description")) ?? FirstImage(Text(item, "encoded")) ?? FirstImage(Text(item, "content")) ?? FirstImage(Text(item, "summary"));
         var date = Text(item, "pubDate") ?? Text(item, "published") ?? Text(item, "date") ?? Text(item, "updated");
         return new ContentFeedItem(Text(item, "title"), link, summary, ParseDate(date), image?.Trim());
+    }
+
+    [GeneratedRegex("<img\\b[^>]*?\\ssrc\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ImgSrc();
+
+    /// <summary>The first <c>&lt;img src&gt;</c> of an HTML fragment whose URL is absolute http(s) and at most 700 characters.</summary>
+    internal static string? FirstImage(string? html)
+    {
+        if (string.IsNullOrEmpty(html)) return null;
+        foreach (Match m in ImgSrc().Matches(html))
+        {
+            var src = WebUtility.HtmlDecode(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Trim();
+            if (src.Length <= ContentService.MaxUrl && IsHttp(src)) return src;
+        }
+        return null;
     }
 
     private static bool LooksLikeImage(string url) =>

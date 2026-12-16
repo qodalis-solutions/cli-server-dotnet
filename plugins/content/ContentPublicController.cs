@@ -71,17 +71,35 @@ public sealed class ContentPublicController(ContentService content) : Controller
 
     [AcceptVerbs("GET", "HEAD", Route = "articles")]
     public async Task<IActionResult> Articles([FromQuery] string? category, [FromQuery] string? tag, [FromQuery] string? language, [FromQuery] string? kind,
-        [FromQuery] string? q, [FromQuery] string? from, [FromQuery] string? to, [FromQuery] int? page, [FromQuery] int? size, [FromQuery] string? sort, CancellationToken ct)
+        [FromQuery] string? q, [FromQuery] string? from, [FromQuery] string? to, [FromQuery] int? page, [FromQuery] int? size, [FromQuery] string? sort, [FromQuery] string? match,
+        [FromQuery] string? languageFallback, CancellationToken ct)
     {
+        if (!string.IsNullOrEmpty(match) && match is not ("any" or "all")) throw ContentException.BadRequest("match is any or all", "match");
         if (!string.IsNullOrEmpty(sort) && !ContentAdminController.Sorts.Contains(sort)) throw ContentException.BadRequest($"sort is one of {string.Join(", ", ContentAdminController.Sorts)}", "sort");
         if (!string.IsNullOrEmpty(kind) && !ContentKinds.All.Contains(kind)) throw ContentException.BadRequest("unknown kind", "kind");
         var query = new ContentArticleQuery
         {
             CategoryId = category, Tag = tag, Language = language, Kind = kind, Q = q, From = Date(from, "from"), To = Date(to, "to"),
-            Terms = ContentAdminController.TaxonomyFilters(Request.Query), Sort = string.IsNullOrEmpty(sort) ? "-publishedAt" : sort, Page = ContentAdminController.Page(page), Size = ContentAdminController.Size(size),
+            TermValues = TaxonomyValues(Request.Query), MatchAny = match == "any", LanguageFallback = languageFallback,
+            Sort = string.IsNullOrEmpty(sort) ? "-publishedAt" : sort, Page = ContentAdminController.Page(page), Size = ContentAdminController.Size(size),
         };
         var result = await content.ListPublicArticlesAsync(query, ct);
-        return CachedJson(new { items = result.Items.Select(ContentViews.PublicSummary), total = result.Total });
+        var sources = await content.SourcesOfAsync(result.Items, ct);
+        return CachedJson(new { items = result.Items.Select(a => ContentViews.PublicSummary(a, a.SourceId != null ? sources.GetValueOrDefault(a.SourceId) : null)), total = result.Total });
+    }
+
+    /// <summary>The <c>taxonomy.&lt;key&gt;=A,B</c> parameters: several values per key, comma separated (repeated parameters add up).</summary>
+    private static Dictionary<string, List<string>> TaxonomyValues(IQueryCollection query)
+    {
+        var result = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in query.Where(p => p.Key.StartsWith("taxonomy.", StringComparison.OrdinalIgnoreCase) && p.Key.Length > "taxonomy.".Length))
+        {
+            var values = p.Value.SelectMany(v => (v ?? "").Split(',')).Select(v => v.Trim()).Where(v => v.Length > 0).ToList();
+            if (values.Count == 0) continue;
+            var key = p.Key["taxonomy.".Length..];
+            if (result.TryGetValue(key, out var list)) list.AddRange(values); else result[key] = values;
+        }
+        return result;
     }
 
     private static DateTimeOffset? Date(string? value, string field)
@@ -101,7 +119,8 @@ public sealed class ContentPublicController(ContentService content) : Controller
             Response.Headers.CacheControl = $"public, max-age={content.Options.MaxAgeSeconds}";
             return StatusCode(StatusCodes.Status301MovedPermanently);
         }
-        return article == null ? throw ContentException.NotFound("article not found") : CachedJson(ContentViews.PublicArticle(article));
+        return article == null ? throw ContentException.NotFound("article not found") 
+            : CachedJson(ContentViews.PublicArticle(article, article.SourceId == null ? null : await content.Store.GetSourceAsync(article.SourceId, ct)));
     }
 
     // ---------------------------------------------------------------- comments

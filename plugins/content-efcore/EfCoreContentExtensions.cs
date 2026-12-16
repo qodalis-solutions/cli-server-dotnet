@@ -58,5 +58,6 @@ public static class EfCoreContentExtensions
     /// <see cref="AddContentEfCore(CliBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreContentStoreOptions}?)"/> too.
     /// </summary>
     public static CliDatabasesBuilder AddContentSchema(this CliDatabasesBuilder builder, string database, Action<CliMigrationDatabaseOptions>? configure = null) =>
-        builder.AddEfCoreStore<ContentDbContext>(database, "qcli-content", "content articles, comments, sources and settings tables", configure);
+        builder.AddEfCoreStore<ContentDbContext>(database, "qcli-content", "content articles, comments, sources and settings tables", configure,
+            QcliEfStoreSchema.ColumnUpgrade<ContentDbContext>("2", "content sources: import options and display fields", typeof(ContentSourceEntity), EfCoreContentStore<ContentDbContext>.SourceColumns));
 }

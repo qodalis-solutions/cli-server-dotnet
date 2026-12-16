@@ -58,12 +58,24 @@ public sealed class InMemoryContentStore : IContentStore
             if (query.PublicOnly) items = items.Where(a => a.Status == ContentStatuses.Published && a.PublishedAt <= query.Now);
             if (!string.IsNullOrEmpty(query.Status)) items = items.Where(a => a.Status == query.Status);
             if (!string.IsNullOrEmpty(query.Kind)) items = items.Where(a => a.Kind == query.Kind);
-            if (!string.IsNullOrEmpty(query.Language)) items = items.Where(a => string.Equals(a.Language, query.Language, StringComparison.OrdinalIgnoreCase));
+            if (query.AllowedSourceIds != null)
+            {
+                var allowed = query.AllowedSourceIds;
+                var known = query.KnownSourceIds ?? [];
+                items = items.Where(a => a.SourceId != null && allowed.Contains(a.SourceId)
+                    || (a.SourceId == null || !known.Contains(a.SourceId)) && string.Equals(a.Language, query.Language, StringComparison.OrdinalIgnoreCase));
+            }
+            else if (!string.IsNullOrEmpty(query.Language)) items = items.Where(a => string.Equals(a.Language, query.Language, StringComparison.OrdinalIgnoreCase));
             if (!string.IsNullOrEmpty(query.CategoryId)) items = items.Where(a => a.Categories.Contains(query.CategoryId));
             if (!string.IsNullOrEmpty(query.Tag)) items = items.Where(a => a.Tags.Contains(query.Tag.Trim(), StringComparer.OrdinalIgnoreCase));
             if (!string.IsNullOrEmpty(query.SourceId)) items = items.Where(a => a.SourceId == query.SourceId);
-            foreach (var (taxonomy, value) in query.Terms)
-                items = items.Where(a => a.Terms.Any(t => string.Equals(t.Key, taxonomy, StringComparison.OrdinalIgnoreCase) && t.Value.Contains(value, StringComparer.OrdinalIgnoreCase)));
+            var filters = ContentArticleQuery.TermFilters(query);
+            if (filters.Count > 0)
+            {
+                bool TermHas(ContentArticle a, KeyValuePair<string, List<string>> f) =>
+                    a.Terms.Any(t => string.Equals(t.Key, f.Key, StringComparison.OrdinalIgnoreCase) && f.Value.Any(v => t.Value.Contains(v, StringComparer.OrdinalIgnoreCase)));
+                items = query.MatchAny ? items.Where(a => filters.Any(f => TermHas(a, f))) : items.Where(a => filters.All(f => TermHas(a, f)));
+            }
             if (!string.IsNullOrWhiteSpace(query.Q))
             {
                 var q = query.Q.Trim();
@@ -207,6 +219,7 @@ public sealed class InMemoryContentStore : IContentStore
         Id = s.Id, Name = s.Name, FeedUrl = s.FeedUrl, Enabled = s.Enabled, RequireApproval = s.RequireApproval, SummaryLength = s.SummaryLength,
         AllowImages = s.AllowImages, Language = s.Language, Terms = s.Terms.ToDictionary(t => t.Key, t => new List<string>(t.Value)),
         Categories = [.. s.Categories], IntervalMinutes = s.IntervalMinutes, LastFetchedAt = s.LastFetchedAt, LastError = s.LastError,
+        ExcludeUrlPatterns = [.. s.ExcludeUrlPatterns], MaxAgeDays = s.MaxAgeDays, ShortName = s.ShortName, Color = s.Color, Website = s.Website, Group = s.Group,
     };
 
     public Task<IReadOnlyList<ContentSource>> ListSourcesAsync(CancellationToken ct = default)

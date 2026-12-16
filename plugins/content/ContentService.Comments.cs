@@ -87,7 +87,40 @@ public sealed partial class ContentService
         query.Size = Math.Clamp(query.Size, 1, 100);
         if (!query.Sort.Contains("publishedAt") && !query.Sort.Contains("title")) query.Sort = "-publishedAt";
         await ResolveCategorySlugAsync(query, ct);
+        if (!string.IsNullOrEmpty(query.LanguageFallback) && !string.IsNullOrEmpty(query.Language))
+        {
+            var sources = await Store.ListSourcesAsync(ct);
+            query.AllowedSourceIds = LanguageSources(sources, query.Language, query.LanguageFallback);
+            query.KnownSourceIds = [.. sources.Select(s => s.Id)];
+        }
         return await Store.QueryArticlesAsync(query, ct);
+    }
+
+    /// <summary>
+    /// The sources whose articles a language filter shows: sources are grouped by <c>Group</c> (one without is its own group); a group
+    /// uses its sources of <paramref name="language"/>, else those of <paramref name="fallback"/>, else its first source by id.
+    /// </summary>
+    internal static HashSet<string> LanguageSources(IEnumerable<ContentSource> sources, string language, string fallback)
+    {
+        bool Is(ContentSource s, string l) => string.Equals(s.Language, l, StringComparison.OrdinalIgnoreCase);
+        var allowed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var group in sources.GroupBy(s => s.Group ?? "\u0000" + s.Id, StringComparer.Ordinal))
+        {
+            var members = group.OrderBy(s => s.Id, StringComparer.Ordinal).ToList();
+            var chosen = members.Where(s => Is(s, language)).ToList();
+            if (chosen.Count == 0) chosen = [.. members.Where(s => Is(s, fallback))];
+            if (chosen.Count == 0) chosen = [members[0]];
+            foreach (var s in chosen) allowed.Add(s.Id);
+        }
+        return allowed;
+    }
+
+    /// <summary>The sources of the articles, by id (an article of a deleted source has none).</summary>
+    public async Task<IReadOnlyDictionary<string, ContentSource>> SourcesOfAsync(IEnumerable<ContentArticle> articles, CancellationToken ct = default)
+    {
+        var ids = articles.Select(a => a.SourceId).Where(i => i != null).Distinct().ToHashSet();
+        if (ids.Count == 0) return new Dictionary<string, ContentSource>();
+        return (await Store.ListSourcesAsync(ct)).Where(s => ids.Contains(s.Id)).ToDictionary(s => s.Id);
     }
 
     /// <summary>The approved comments of a published article (and the caller's own pending ones when signed in); a hidden-comments article answers 404.</summary>
