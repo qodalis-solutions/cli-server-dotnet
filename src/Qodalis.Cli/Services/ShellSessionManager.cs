@@ -280,7 +280,7 @@ public class ShellSessionManager : IShellSessionManager
             {
                 try
                 {
-                    await processExitTask.WaitAsync(TimeSpan.FromSeconds(2));
+                    await processExitTask.WaitAsync(ExitAfterOutputEndTimeout);
                 }
                 catch { }
             }
@@ -290,7 +290,13 @@ public class ShellSessionManager : IShellSessionManager
             {
                 try
                 {
-                    await outputTask.WaitAsync(TimeSpan.FromSeconds(2));
+                    await outputTask.WaitAsync(OutputDrainTimeout);
+                }
+                catch (TimeoutException)
+                {
+                    _logger.LogDebug(
+                        "Shell output did not reach end of stream within {Timeout} of the process exit; a background child probably holds the pipe open",
+                        OutputDrainTimeout);
                 }
                 catch { }
 
@@ -566,6 +572,18 @@ public class ShellSessionManager : IShellSessionManager
         catch (OperationCanceledException) { }
         catch (IOException) { }
     }
+
+    /// <summary>
+    /// How long to wait for the stdout pipe to reach end of stream after the shell exited. Once the
+    /// last writer is gone the reader finishes on its own, so this bound only matters when a
+    /// background child keeps the pipe open. It must be generous: the reads run on the thread pool,
+    /// and a short bound (it was 2 s) can expire on a loaded host before the reader has even been
+    /// scheduled, so the exit message and close frame overtook the output of a quick one-shot command.
+    /// </summary>
+    internal static readonly TimeSpan OutputDrainTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long to wait for the process to exit after its output ended (same reasoning as <see cref="OutputDrainTimeout"/>).</summary>
+    internal static readonly TimeSpan ExitAfterOutputEndTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>Largest client message accepted on the shell socket; bigger ones are dropped.</summary>
     internal const int MaxInputMessageBytes = 1024 * 1024;
