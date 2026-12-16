@@ -34,7 +34,7 @@ public abstract partial class ContentTests
         });
         var (_, list) = await h.GetAsync($"{Public}/articles");
         var summary = list.GetProperty("items")[0];
-        Assert.Equal(["authors", "categories", "commentCount", "coverUrl", "excerpt", "id", "kind", "language", "publishedAt", "slug", "sourceUrl", "tags", "terms", "title"],
+        Assert.Equal(["authors", "categories", "commentCount", "coverUrl", "excerpt", "id", "kind", "language", "publishedAt", "slug", "source", "sourceUrl", "tags", "terms", "title"],
             summary.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToList());
         Assert.False(summary.TryGetProperty("body", out _));
 

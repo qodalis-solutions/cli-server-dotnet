@@ -62,6 +62,9 @@ public class PublicArticleSummaryDto
     public List<string> Tags { get; set; } = [];
     public Dictionary<string, List<string>> Terms { get; set; } = [];
     public List<string> Authors { get; set; } = [];
+
+    /// <summary>The source of an imported article; null when it has none or the source was deleted.</summary>
+    public PublicSourceDto? Source { get; set; }
 }
 
 /// <summary><c>PublicArticle</c>: a public summary with the body and the SEO fields.</summary>
@@ -102,7 +105,16 @@ public sealed class SourceDto
     public int IntervalMinutes { get; set; }
     public DateTimeOffset? LastFetchedAt { get; set; }
     public string? LastError { get; set; }
+    public List<string> ExcludeUrlPatterns { get; set; } = [];
+    public int? MaxAgeDays { get; set; }
+    public string? ShortName { get; set; }
+    public string? Color { get; set; }
+    public string? Website { get; set; }
+    public string? Group { get; set; }
 }
+
+/// <summary>The public identity of an article's source.</summary>
+public sealed record PublicSourceDto(string Id, string Name, string? ShortName, string? Color, string? Website);
 
 public sealed record ReportDto(string Reason, DateTimeOffset CreatedAt);
 
@@ -173,11 +185,19 @@ public static class ContentViews
         return dto;
     }
 
-    public static PublicArticleSummaryDto PublicSummary(ContentArticle a) => FillPublic(new PublicArticleSummaryDto(), a);
+    public static PublicSourceDto? PublicSource(ContentSource? s) => s == null ? null : new PublicSourceDto(s.Id, s.Name, s.ShortName, s.Color, s.Website);
 
-    public static PublicArticleDto PublicArticle(ContentArticle a)
+    public static PublicArticleSummaryDto PublicSummary(ContentArticle a, ContentSource? source = null)
+    {
+        var dto = FillPublic(new PublicArticleSummaryDto(), a);
+        dto.Source = PublicSource(source);
+        return dto;
+    }
+
+    public static PublicArticleDto PublicArticle(ContentArticle a, ContentSource? source = null)
     {
         var dto = FillPublic(new PublicArticleDto(), a);
+        dto.Source = PublicSource(source);
         dto.Body = a.Body; dto.MetaTitle = a.MetaTitle; dto.MetaDescription = a.MetaDescription; dto.CanonicalUrl = a.CanonicalUrl;
         dto.OgImageUrl = a.OgImageUrl; dto.CommentsMode = a.CommentsMode;
         return dto;
@@ -192,7 +212,8 @@ public static class ContentViews
     {
         Id = s.Id, Name = s.Name, FeedUrl = s.FeedUrl, Enabled = s.Enabled, RequireApproval = s.RequireApproval, SummaryLength = s.SummaryLength,
         AllowImages = s.AllowImages, Language = s.Language, Terms = Terms(s.Terms), Categories = [.. s.Categories], IntervalMinutes = s.IntervalMinutes,
-        LastFetchedAt = s.LastFetchedAt, LastError = s.LastError,
+        LastFetchedAt = s.LastFetchedAt, LastError = s.LastError, ExcludeUrlPatterns = [.. s.ExcludeUrlPatterns], MaxAgeDays = s.MaxAgeDays,
+        ShortName = s.ShortName, Color = s.Color, Website = s.Website, Group = s.Group,
     };
 
     public static AdminCommentDto AdminComment(ContentComment c, string? articleTitle, IEnumerable<ContentReport> reports) => new()

@@ -106,6 +106,17 @@ public class ContentSourceEntity
     public int IntervalMinutes { get; set; }
     public DateTime? LastFetchedAt { get; set; }
     public string? LastError { get; set; }
+
+    /// <summary>JSON: an array of URL substrings; null reads as none.</summary>
+    public string? ExcludeUrlPatterns { get; set; }
+
+    public int? MaxAgeDays { get; set; }
+    public string? ShortName { get; set; }
+    public string? Color { get; set; }
+    public string? Website { get; set; }
+
+    /// <summary>Column <c>GroupKey</c> (GROUP is an SQL keyword).</summary>
+    public string? Group { get; set; }
 }
 
 /// <summary>A row of <c>QcliContentComments</c>.</summary>

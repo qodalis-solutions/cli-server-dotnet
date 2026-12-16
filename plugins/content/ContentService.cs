@@ -381,7 +381,8 @@ public sealed partial class ContentService
     }
 
     /// <summary>Adds the link article of a feed item (the importer): published, or a draft when the source needs approval.</summary>
-    internal async Task<ContentArticle> AddImportedAsync(ContentSource source, string? title, string url, string? excerpt, string? coverUrl, DateTimeOffset publishedAt, CancellationToken ct)
+    /// <returns>The new article, or <c>null</c> when the import hook skipped the item.</returns>
+    internal async Task<ContentArticle?> AddImportedAsync(ContentSource source, string? title, string url, string? excerpt, string? coverUrl, DateTimeOffset publishedAt, CancellationToken ct)
     {
         var now = Now;
         var actor = $"importer:{source.Id}";
@@ -392,13 +393,36 @@ public sealed partial class ContentService
         var categories = new List<string>();
         foreach (var id in source.Categories)
             if (await Store.GetCategoryAsync(id, ct) is { } category && !categories.Contains(category.Id)) categories.Add(category.Id);
+        var terms = source.Terms.ToDictionary(t => t.Key, t => new List<string>(t.Value));
+        if (Options.OnImportHook is { } hook)
+        {
+            var context = new ContentImportContext
+            {
+                Source = source, Title = cleanTitle, Excerpt = string.IsNullOrEmpty(excerpt) ? null : excerpt, SourceUrl = url, Language = source.Language,
+                Terms = terms, Categories = categories,
+            };
+            try
+            {
+                await hook(context, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger?.LogWarning(ex, "content: the import hook failed for {Url} of source {Id}", url, source.Id);
+                throw new ContentImportHookException(ex.Message, ex);
+            }
+            if (context.Skip) return null;
+            terms = NormalizeTerms(context.Terms);
+            var hooked = new List<string>();
+            foreach (var id in context.Categories.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()).Distinct())
+                if (await Store.GetCategoryAsync(id, ct) is { } known) hooked.Add(known.Id);
+            categories = hooked;
+        }
         var article = new ContentArticle
         {
             Id = NewId(), Kind = ContentKinds.Link, Title = cleanTitle, Excerpt = string.IsNullOrEmpty(excerpt) ? null : excerpt, SourceUrl = url, SourceId = source.Id,
             CoverUrl = coverUrl, Language = source.Language, Status = source.RequireApproval ? ContentStatuses.Draft : ContentStatuses.Published,
             PublishedAt = publishedAt.ToUniversalTime(), CreatedAt = now, UpdatedAt = now, CreatedBy = actor, UpdatedBy = actor,
-            CommentsMode = settings.DefaultCommentsMode, Revision = 1, Categories = categories,
-            Terms = source.Terms.ToDictionary(t => t.Key, t => new List<string>(t.Value)),
+            CommentsMode = settings.DefaultCommentsMode, Revision = 1, Categories = categories, Terms = terms,
         };
         var baseSlug = ContentSlugs.Slugify(cleanTitle);
         article.Slug = await UniqueSlugAsync(baseSlug.Length > 0 ? baseSlug : "link", article.Id, ct);
@@ -615,8 +639,61 @@ public sealed partial class ContentService
         source.Categories = body.TryGetProperty("categories", out var categories) && categories.ValueKind == JsonValueKind.Array
             ? [.. categories.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.String).Select(c => c.GetString()!.Trim()).Where(c => c.Length > 0).Distinct()]
             : existing?.Categories ?? [];
+        source.ExcludeUrlPatterns = existing?.ExcludeUrlPatterns ?? [];
+        source.MaxAgeDays = existing?.MaxAgeDays;
+        (source.ShortName, source.Color, source.Website, source.Group) = (existing?.ShortName, existing?.Color, existing?.Website, existing?.Group);
+        if (body.TryGetProperty("excludeUrlPatterns", out var patterns))
+        {
+            if (patterns.ValueKind == JsonValueKind.Null) source.ExcludeUrlPatterns = [];
+            else if (patterns.ValueKind != JsonValueKind.Array || patterns.EnumerateArray().Any(p => p.ValueKind != JsonValueKind.String))
+                throw ContentException.BadRequest("excludeUrlPatterns must be a list of texts", "excludeUrlPatterns");
+            else source.ExcludeUrlPatterns = [.. patterns.EnumerateArray().Select(p => p.GetString()!)];
+        }
+        if (body.TryGetProperty("maxAgeDays", out var maxAge))
+        {
+            if (maxAge.ValueKind == JsonValueKind.Null) source.MaxAgeDays = null;
+            else if (maxAge.ValueKind == JsonValueKind.Number && maxAge.TryGetInt32(out var days)) source.MaxAgeDays = days;
+            else throw ContentException.BadRequest("maxAgeDays must be a number from 1 to 3650 or null", "maxAgeDays");
+        }
+        foreach (var field in new[] { "shortName", "color", "website", "group" })
+        {
+            if (!body.TryGetProperty(field, out var p)) continue;
+            if (p.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)) throw ContentException.BadRequest($"{field} must be a text or null", field);
+            var value = p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+            switch (field)
+            {
+                case "shortName": source.ShortName = value; break;
+                case "color": source.Color = value; break;
+                case "website": source.Website = value; break;
+                default: source.Group = value; break;
+            }
+        }
+        ValidateImportFields(source);
         return source;
     }
+
+    private static readonly Regex ColorPattern = new("^#[0-9A-Fa-f]{6}$", RegexOptions.CultureInvariant);
+
+    /// <summary>Normalizes and validates the source's import and display fields (<c>excludeUrlPatterns</c>, <c>maxAgeDays</c>, <c>shortName</c>, <c>color</c>, <c>website</c>, <c>group</c>).</summary>
+    internal static void ValidateImportFields(ContentSource source)
+    {
+        var patterns = (source.ExcludeUrlPatterns ?? []).Select(p => NoNul(p)?.Trim() ?? "").ToList();
+        if (patterns.Count > 20) throw ContentException.BadRequest("excludeUrlPatterns has at most 20 entries", "excludeUrlPatterns");
+        if (patterns.Any(p => p.Length is 0 or > 200)) throw ContentException.BadRequest("an excludeUrlPatterns entry is 1-200 characters", "excludeUrlPatterns");
+        source.ExcludeUrlPatterns = patterns;
+        if (source.MaxAgeDays is < 1 or > 3650) throw ContentException.BadRequest("maxAgeDays is 1-3650 (or null for no limit)", "maxAgeDays");
+        source.ShortName = Blank(NoNul(source.ShortName));
+        if (source.ShortName is { Length: > 32 }) throw ContentException.BadRequest("shortName is at most 32 characters", "shortName");
+        source.Color = Blank(NoNul(source.Color));
+        if (source.Color != null && !ColorPattern.IsMatch(source.Color)) throw ContentException.BadRequest("color must be #rrggbb", "color");
+        source.Website = Blank(NoNul(source.Website));
+        if (source.Website != null && (source.Website.Length > 300 || !Uri.TryCreate(source.Website, UriKind.Absolute, out var site) || site.Scheme is not ("http" or "https")))
+            throw ContentException.BadRequest("website must be an absolute http(s) URL of at most 300 characters", "website");
+        source.Group = Blank(NoNul(source.Group));
+        if (source.Group != null && !SourceIdPattern.IsMatch(source.Group)) throw ContentException.BadRequest("group is 1-64 characters of letters, digits, - and _", "group");
+    }
+
+    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     /// <summary>Fetches a source's feed now, inline (<c>content:sources</c>), whatever the jobs plugin does.</summary>
     public async Task<FetchResultDto> FetchSourceAsync(string id, ContentActor actor, CancellationToken ct = default)
@@ -658,7 +735,17 @@ public sealed partial class ContentService
                 RequireApproval = code.RequireApproval, SummaryLength = code.SummaryLength, AllowImages = code.AllowImages, Language = code.Language,
                 Terms = NormalizeTerms(code.Terms), Categories = [.. code.Categories], IntervalMinutes = Math.Max(1, code.IntervalMinutes),
                 LastFetchedAt = existing?.LastFetchedAt, LastError = existing?.LastError,
+                ExcludeUrlPatterns = [.. code.ExcludeUrlPatterns], MaxAgeDays = code.MaxAgeDays, ShortName = code.ShortName, Color = code.Color, Website = code.Website, Group = code.Group,
             };
+            try
+            {
+                ValidateImportFields(source);
+            }
+            catch (ContentException ex)
+            {
+                _logger?.LogWarning("content: source {Id} ignored: {Message}", code.Id, ex.Message);
+                continue;
+            }
             await Store.SaveSourceAsync(source, ct);
         }
     }

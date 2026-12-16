@@ -60,6 +60,8 @@ internal sealed class ContentBackground(ContentService service, ContentImporter 
         {
             logger.LogWarning("content: the sources of the code were not stored: {Message}", ex.Message);
         }
+        // another process with the same store runs the jobs and the timer
+        if (!service.Options.Background) return;
         var registry = services.GetService<ICliJobRegistry>();
         if (registry != null)
         {

@@ -53,6 +53,9 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         }
     }
 
+    /// <summary>The source columns added after the first release: tables of an earlier version get them when the store creates its schema.</summary>
+    public static readonly string[] SourceColumns = ["ExcludeUrlPatterns", "MaxAgeDays", "ShortName", "Color", "Website", "GroupKey"];
+
     private async Task<Lease> OpenAsync(CancellationToken ct)
     {
         Lease lease;
@@ -74,6 +77,7 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
                 if (!_initialized)
                 {
                     await QcliEfStoreSchema.EnsureAsync(lease.Db, _renames, ct);
+                    await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, lease.Db.Model.FindEntityType(typeof(ContentSourceEntity))!.GetTableName()!, SourceColumns, ct);
                     _initialized = true;
                 }
             }
@@ -193,7 +197,15 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         }
         if (!string.IsNullOrEmpty(query.Status)) q = q.Where(a => a.Status == query.Status);
         if (!string.IsNullOrEmpty(query.Kind)) q = q.Where(a => a.Kind == query.Kind);
-        if (!string.IsNullOrEmpty(query.Language))
+        if (query.AllowedSourceIds != null)
+        {
+            var language = (query.Language ?? "").ToLower();
+            var allowed = query.AllowedSourceIds.ToList();
+            var known = (query.KnownSourceIds ?? []).ToList();
+            q = q.Where(a => (a.SourceId != null && allowed.Contains(a.SourceId))
+                || ((a.SourceId == null || !known.Contains(a.SourceId)) && a.Language != null && a.Language.ToLower() == language));
+        }
+        else if (!string.IsNullOrEmpty(query.Language))
         {
             var language = query.Language.ToLower();
             q = q.Where(a => a.Language != null && a.Language.ToLower() == language);
@@ -209,12 +221,25 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
             q = q.Where(a => db.Set<ContentTagEntity>().Any(t => t.ArticleId == a.Id && t.Tag.ToLower() == tag));
         }
         if (!string.IsNullOrEmpty(query.SourceId)) q = q.Where(a => a.SourceId == query.SourceId);
-        foreach (var (taxonomy, value) in query.Terms)
+        var filters = ContentArticleQuery.TermFilters(query);
+        var termPredicates = new List<System.Linq.Expressions.Expression<Func<ContentArticleEntity, bool>>>();
+        foreach (var (taxonomy, values) in filters)
         {
-            var (tax, val) = (taxonomy, value);
-            tax = tax.ToLowerInvariant();
-            val = val.ToLowerInvariant();
-            q = q.Where(a => db.Set<ContentTermEntity>().Any(t => t.ArticleId == a.Id && t.Taxonomy.ToLower() == tax && t.Value.ToLower() == val));
+            var tax = taxonomy.ToLowerInvariant();
+            var vals = values.Select(v => v.ToLowerInvariant()).Distinct().ToList();
+            termPredicates.Add(a => db.Set<ContentTermEntity>().Any(t => t.ArticleId == a.Id && t.Taxonomy.ToLower() == tax && vals.Contains(t.Value.ToLower())));
+        }
+        if (termPredicates.Count > 0)
+        {
+            if (!query.MatchAny)
+                foreach (var predicate in termPredicates) q = q.Where(predicate);
+            else
+            {
+                // OR across the keys: one expression, each key's test with the article parameter replaced
+                var parameter = termPredicates[0].Parameters[0];
+                var body = termPredicates.Select(p => new ParameterReplacer(p.Parameters[0], parameter).Visit(p.Body)!).Aggregate(System.Linq.Expressions.Expression.OrElse);
+                q = q.Where(System.Linq.Expressions.Expression.Lambda<Func<ContentArticleEntity, bool>>(body, parameter));
+            }
         }
         if (!string.IsNullOrWhiteSpace(query.Q))
         {
@@ -509,7 +534,8 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
     {
         Id = e.Id, Name = e.Name, FeedUrl = e.FeedUrl, Enabled = e.Enabled, RequireApproval = e.RequireApproval, SummaryLength = e.SummaryLength,
         AllowImages = e.AllowImages, Language = e.Language, Terms = Terms(e.Terms), Categories = Strings(e.Categories), IntervalMinutes = e.IntervalMinutes,
-        LastFetchedAt = At(e.LastFetchedAt), LastError = e.LastError,
+        LastFetchedAt = At(e.LastFetchedAt), LastError = e.LastError, ExcludeUrlPatterns = Strings(e.ExcludeUrlPatterns), MaxAgeDays = e.MaxAgeDays,
+        ShortName = e.ShortName, Color = e.Color, Website = e.Website, Group = e.Group,
     };
 
     public async Task<IReadOnlyList<ContentSource>> ListSourcesAsync(CancellationToken ct = default)
@@ -537,6 +563,8 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         row.Terms = JsonSerializer.Serialize(source.Terms, Json); row.Categories = JsonSerializer.Serialize(source.Categories, Json);
         row.IntervalMinutes = source.IntervalMinutes; row.LastFetchedAt = Db(source.LastFetchedAt);
         row.LastError = source.LastError is { Length: > 2000 } error ? error[..2000] : source.LastError;
+        row.ExcludeUrlPatterns = source.ExcludeUrlPatterns.Count == 0 ? null : JsonSerializer.Serialize(source.ExcludeUrlPatterns, Json);
+        row.MaxAgeDays = source.MaxAgeDays; row.ShortName = source.ShortName; row.Color = source.Color; row.Website = source.Website; row.Group = source.Group;
         await l.Db.SaveChangesAsync(ct);
     }
 
@@ -710,4 +738,9 @@ public sealed class EfCoreContentStore<TContext> : IContentStore where TContext 
         await using var l = await OpenAsync(ct);
         return await l.Db.Set<ContentCommentEntity>().CountAsync(c => c.Status == ContentCommentStatuses.Pending, ct);
     }
+}
+
+internal sealed class ParameterReplacer(System.Linq.Expressions.ParameterExpression from, System.Linq.Expressions.ParameterExpression to) : System.Linq.Expressions.ExpressionVisitor
+{
+    protected override System.Linq.Expressions.Expression VisitParameter(System.Linq.Expressions.ParameterExpression node) => node == from ? to : base.VisitParameter(node);
 }

@@ -3,6 +3,10 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## Unreleased
+
+- **Content: import options, source display and language fallback** (spec web-cli `docs/superpowers/specs/2026-12-16-content-import-options-design.md`). Sources (admin API, code `AddSource`, both stores) gain `excludeUrlPatterns` (max 20 entries of 1-200 characters, case-insensitive substring of the item's link), `maxAgeDays` (1-3650 or null), `shortName` (32), `color` (`#rrggbb`), `website` (absolute http(s), 300) and `group` (source-id pattern, 64); the EF Core store adds nullable columns `ExcludeUrlPatterns`, `MaxAgeDays`, `ShortName`, `Color`, `Website`, `GroupKey` to `QcliContentSources` (the standalone context and migration `2` of the `qcli-content` source add them to existing tables; hosts with their own migrations generate them). Importer: `publishedAt` is at most now, `maxAgeDays` and the exclude patterns apply before the dedupe (no tombstone), the first absolute http(s) `<img src>` (max 700 characters) of the description or content is the cover when `allowImages` is on, and `ContentOptions.OnImport(Func<ContentImportContext, CancellationToken, ValueTask>)` runs for every new item (`Terms`, `Categories` mutable, `Skip`); a throwing hook fails that item only and is reported in the source's last error. `ContentOptions.Background = false` registers no `content-*` jobs and starts no timer (fetch now still runs inline; code sources are still upserted). Public API: `source` (`id`, `name`, `shortName`, `color`, `website`; null without one) on article summaries and articles, `taxonomy.<key>=A,B` (OR within a key), `match=any|all` (400 otherwise) and `languageFallback=<lang>` (one source set per `group`: the language's sources, else the fallback's, else the first by id).
+
 ## 1.0.0-beta.43
 
 - **Console 1.0.0-beta.40**: the admin plugin serves it (Content and Messaging pages, paging on every list, Save disabled while a form is invalid).

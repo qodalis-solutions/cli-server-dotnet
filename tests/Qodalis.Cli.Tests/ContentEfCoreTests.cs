@@ -89,6 +89,31 @@ public sealed class ContentEfCoreTests : IAsyncLifetime
             db.Model.FindEntityType(typeof(ContentCommentEntity))!.GetProperties().Select(p => p.GetColumnName()).Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public async Task EnsureColumns_AddsTheSourceColumns_ATableOfAnEarlierVersionLacks()
+    {
+        await using var h = await ContentTestHost.StartAsync(sqlite: true);
+        await h.PostAsync($"{Admin}/sources", new { id = "s", name = "S", feedUrl = RssUrl, shortName = "S1", excludeUrlPatterns = new[] { "/x/" } });
+        await using var db = await h.Host.Services.GetRequiredService<IDbContextFactory<ContentDbContext>>().CreateDbContextAsync();
+        var columns = EfCoreContentStore<ContentDbContext>.SourceColumns;
+        // an earlier version's table has none of them
+        foreach (var column in columns) await db.Database.ExecuteSqlRawAsync($"ALTER TABLE QcliContentSources DROP COLUMN {column}");
+        Assert.DoesNotContain("GroupKey", await SourceColumnsAsync(db));
+
+        var added = await Qodalis.Cli.Plugin.Databases.EfCore.QcliEfStoreSchema.EnsureColumnsAsync(db, "QcliContentSources", columns);
+        Assert.Equal(columns.Order(), added.Order());
+        Assert.All(columns, c => Assert.Contains(c, SourceColumnsAsync(db).Result));
+        // again: nothing to add
+        Assert.Empty(await Qodalis.Cli.Plugin.Databases.EfCore.QcliEfStoreSchema.EnsureColumnsAsync(db, "QcliContentSources", columns));
+        // and the store reads the old row with the defaults
+        var source = await h.Store.GetSourceAsync("s");
+        Assert.Empty(source!.ExcludeUrlPatterns);
+        Assert.Null(source.ShortName);
+    }
+
+    private static async Task<List<string>> SourceColumnsAsync(DbContext db) =>
+        await db.Database.SqlQueryRaw<string>("SELECT name AS Value FROM pragma_table_info('QcliContentSources')").ToListAsync();
+
     private async Task<IHost> StartHostContextAsync(bool migrate = true)
     {
         var host = await new HostBuilder().ConfigureWebHost(web =>
@@ -159,7 +184,7 @@ public sealed class ContentEfCoreTests : IAsyncLifetime
         });
         var databases = h.Host.Services.GetRequiredService<CliDatabases>();
         var status = await databases.Require("cli").StatusAsync();
-        Assert.Equal(["qcli-content:1 applied"], status.Select(s => $"{s.Source}:{s.Id} {s.Status}"));
+        Assert.Equal(["qcli-content:1 applied", "qcli-content:2 applied"], status.Select(s => $"{s.Source}:{s.Id} {s.Status}"));
         Assert.Equal(SpecTables, Tables().Where(t => t.StartsWith("QcliContent", StringComparison.Ordinal)).ToList());
 
         // and the store works on them without creating anything itself
