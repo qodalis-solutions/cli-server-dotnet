@@ -384,17 +384,25 @@ public sealed class ContentArticleInput
 /// <summary>The import hook threw for an item: that item fails, the rest of the fetch goes on.</summary>
 public sealed class ContentImportHookException(string message, Exception inner) : Exception(message, inner);
 
-/// <summary>A validation or state error with the HTTP status the API answers: <c>{ "error": "...", "field": "..." }</c>.</summary>
-public sealed class ContentException(int status, string message, string? field = null) : Exception(message)
+/// <summary>
+/// A validation or state error with the HTTP status the API answers: <c>{ "error": "...", "code": "...", "field": "..." }</c>.
+/// <c>code</c> is a stable snake_case string; without an explicit one it follows the status (<c>invalid</c>, <c>not_found</c>, ...).
+/// </summary>
+public sealed class ContentException(int status, string message, string? field = null, string? code = null) : Exception(message)
 {
     public int Status { get; } = status;
     public string? Field { get; } = field;
+    public string Code { get; } = code ?? status switch
+    {
+        400 => "invalid", 401 => "sign_in_required", 404 => "not_found", 403 => "forbidden", 409 => "conflict", 429 => "too_many_requests", _ => "invalid",
+    };
 
-    public static ContentException BadRequest(string message, string? field = null) => new(400, message, field);
-    public static ContentException NotFound(string message) => new(404, message);
+    public static ContentException BadRequest(string message, string? field = null, string? code = null) => new(400, message, field, code);
+    public static ContentException NotFound(string message, string? code = null) => new(404, message, null, code);
     public static ContentException Conflict(string message, string? field = null) => new(409, message, field);
-    public static ContentException Forbidden(string message) => new(403, message);
-    public static ContentException TooMany(string message) => new(429, message);
+    public static ContentException Forbidden(string message, string? code = null) => new(403, message, null, code);
+    public static ContentException TooMany(string message, string? code = null) => new(429, message, null, code);
+    public static ContentException SignIn(string message) => new(401, message, null, "sign_in_required");
 }
 
 /// <summary>Who does a change: the request's CLI user, the server (jobs) or an importer.</summary>

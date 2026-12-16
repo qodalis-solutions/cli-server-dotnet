@@ -147,6 +147,12 @@ public sealed class PublicCommentDto
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? EditedAt { get; set; }
     public string Status { get; set; } = "";
+
+    /// <summary>Whether the caller is signed in and the comment's author.</summary>
+    public bool Mine { get; set; }
+
+    /// <summary>For the caller's own comments: <c>createdAt + editWindowMinutes</c>; null otherwise or when editing is off.</summary>
+    public DateTimeOffset? EditableUntil { get; set; }
 }
 
 public sealed record FetchResultDto(int Fetched, int Added, int Skipped, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error = null);
@@ -232,8 +238,13 @@ public static class ContentViews
         Reports = [.. reports.Select(r => new ReportDto(r.Reason, r.CreatedAt))],
     };
 
-    public static PublicCommentDto PublicComment(ContentComment c, string? status = null) => new()
+    public static PublicCommentDto PublicComment(ContentComment c, string? status = null, Qodalis.Cli.Security.CliPrincipal? caller = null, int editWindowMinutes = 0)
     {
-        Id = c.Id, ParentId = c.ParentId, AuthorName = c.AuthorName, Body = c.Body, CreatedAt = c.CreatedAt, EditedAt = c.EditedAt, Status = status ?? c.Status,
-    };
+        var mine = caller != null && c.AuthorUserId != null && c.AuthorUserId == caller.UserId;
+        return new()
+        {
+            Id = c.Id, ParentId = c.ParentId, AuthorName = c.AuthorName, Body = c.Body, CreatedAt = c.CreatedAt, EditedAt = c.EditedAt, Status = status ?? c.Status,
+            Mine = mine, EditableUntil = mine && editWindowMinutes > 0 ? c.CreatedAt.AddMinutes(editWindowMinutes) : null,
+        };
+    }
 }
