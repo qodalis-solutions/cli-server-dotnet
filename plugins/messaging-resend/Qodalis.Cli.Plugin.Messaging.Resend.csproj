@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Messaging.Resend</RootNamespace>
-    <Version>1.0.0-beta.44</Version>
+    <Version>1.0.0-beta.45</Version>
     <Description>Resend email provider for the Qodalis CLI Server messaging plugin, with delivery webhooks</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
