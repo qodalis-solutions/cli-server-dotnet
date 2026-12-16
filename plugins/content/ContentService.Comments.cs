@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Notifications;
@@ -124,7 +125,7 @@ public sealed partial class ContentService
     }
 
     /// <summary>The approved comments of a published article (and the caller's own pending ones when signed in); a hidden-comments article answers 404.</summary>
-    public async Task<ContentPage<ContentComment>> ListPublicCommentsAsync(string slug, int page, int size, CliPrincipal? principal = null, CancellationToken ct = default)
+    public async Task<ContentPage<ContentComment>> ListPublicCommentsAsync(string slug, int page, int size, ContentCaller? principal = null, CancellationToken ct = default)
     {
         var article = await PublicArticleAsync(slug, ct);
         if (article.CommentsMode == ContentCommentsModes.Hidden) throw ContentException.NotFound("comments are not available", "comments_unavailable");
@@ -135,7 +136,7 @@ public sealed partial class ContentService
     /// Adds a comment: signed-in users, or guests when <c>allowGuests</c>. A filled honeypot is answered like a comment
     /// but stored as spam. Returns the comment and the status to show its author.
     /// </summary>
-    public async Task<ContentComment> AddCommentAsync(string slug, ContentCommentInput input, CliPrincipal? principal, string? ip, CancellationToken ct = default)
+    public async Task<ContentComment> AddCommentAsync(string slug, ContentCommentInput input, ContentCaller? principal, string? ip, CancellationToken ct = default)
     {
         var article = await PublicArticleAsync(slug, ct);
         if (article.CommentsMode == ContentCommentsModes.Hidden) throw ContentException.NotFound("comments are not available", "comments_unavailable");
@@ -180,7 +181,7 @@ public sealed partial class ContentService
             && await Store.CountCommentsByIpSinceAsync(ipHash, now.AddHours(-1), ct) >= settings.GuestRateLimitPerHour)
             throw ContentException.TooMany("too many comments: try again later", "comment_rate_limited");
 
-        var trusted = principal != null && (principal.Can(ContentPermissions.ModerateComments) || settings.AutoApproveUsers);
+        var trusted = principal != null && ((principal.Principal?.Can(ContentPermissions.ModerateComments) ?? false) || settings.AutoApproveUsers);
         var status = spam ? ContentCommentStatuses.Spam
             : trusted && !NeedsReview(body, settings) ? ContentCommentStatuses.Approved
             : ContentCommentStatuses.Pending;
@@ -232,7 +233,7 @@ public sealed partial class ContentService
     /// <summary>The minutes an author may change or delete a comment (0: never).</summary>
     public async Task<int> EditWindowMinutesAsync(CancellationToken ct = default) => (await GetSettingsCoreAsync(ct)).EditWindowMinutes;
 
-    private async Task<ContentComment> OwnCommentAsync(string id, CliPrincipal? principal, CancellationToken ct)
+    private async Task<ContentComment> OwnCommentAsync(string id, ContentCaller? principal, CancellationToken ct)
     {
         if (principal == null) throw ContentException.SignIn("sign in to change a comment");
         var comment = await Store.GetCommentAsync(id, ct);
@@ -244,7 +245,7 @@ public sealed partial class ContentService
     }
 
     /// <summary>The author changes the text within <c>editWindowMinutes</c>; text that trips the filters goes back to <c>pending</c>.</summary>
-    public async Task<ContentComment> EditCommentAsync(string id, string? body, CliPrincipal? principal, CancellationToken ct = default)
+    public async Task<ContentComment> EditCommentAsync(string id, string? body, ContentCaller? principal, CancellationToken ct = default)
     {
         var comment = await OwnCommentAsync(id, principal, ct);
         if (string.IsNullOrWhiteSpace(body) || body.Length > 5000) throw ContentException.BadRequest("body is 1-5000 characters", "body", "comment_body_invalid");
@@ -259,7 +260,7 @@ public sealed partial class ContentService
     }
 
     /// <summary>The author deletes it within the edit window: it is kept as <c>deleted</c> (for counts and the audit).</summary>
-    public async Task DeleteOwnCommentAsync(string id, CliPrincipal? principal, CancellationToken ct = default)
+    public async Task DeleteOwnCommentAsync(string id, ContentCaller? principal, CancellationToken ct = default)
     {
         var comment = await OwnCommentAsync(id, principal, ct);
         comment.Status = ContentCommentStatuses.Deleted;
@@ -271,7 +272,7 @@ public sealed partial class ContentService
     }
 
     /// <summary>A report of a comment the caller can see: an approved one, or their own. At <c>reportThreshold</c> reports it returns to <c>pending</c>.</summary>
-    public async Task ReportCommentAsync(string id, string? reason, CliPrincipal? principal, string? ip = null, CancellationToken ct = default)
+    public async Task ReportCommentAsync(string id, string? reason, ContentCaller? principal, string? ip = null, CancellationToken ct = default)
     {
         var comment = await Store.GetCommentAsync(id, ct);
         // only an approved comment of a public article can be reported: anything else does not exist for the reporter
@@ -341,5 +342,33 @@ public sealed partial class ContentService
         }
         foreach (var articleId in articles) await Store.RecountCommentsAsync(articleId, ct);
         return updated;
+    }
+
+    /// <summary>
+    /// Who calls a public comment route: with the commenter hook only what it answers (null: signed out; a throwing hook is a logged 500, never
+    /// anonymous access), else the CLI principal.
+    /// </summary>
+    public async Task<ContentCaller?> ResolveCallerAsync(HttpContext http, CancellationToken ct)
+    {
+        if (Options.CommenterHook is not { } hook) return ContentCaller.Of(http.GetCliPrincipal());
+        ContentCommenter? commenter;
+        try
+        {
+            commenter = await hook(http, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError(ex, "content: the commenter hook failed");
+            throw new ContentException(500, "the commenter could not be identified", null, "internal_error");
+        }
+        if (commenter == null) return null;
+        var name = commenter.Name?.Trim() ?? "";
+        if (name.Length > 80) name = name[..80].TrimEnd();
+        if (string.IsNullOrWhiteSpace(commenter.UserId) || name.Length == 0) throw ContentException.BadRequest("the commenter needs an id and a name", null, "invalid");
+        return new ContentCaller(commenter.UserId, name);
     }
 }

@@ -3,6 +3,10 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## Unreleased
+
+- **Content: the commenter hook** (spec web-cli `docs/superpowers/specs/2026-12-16-content-commenter-design.md`). `ContentOptions.Commenter(Func<HttpContext, CancellationToken, ValueTask<ContentCommenter?>>)` with `public sealed record ContentCommenter(string UserId, string Name)`: when set, the public comment routes (list, post, edit, delete, report) identify the caller only through it (`UserId` is the author id for `mine`, edit/delete ownership and report de-duplication; `Name` is the stored `authorName`, trimmed and cut to 80; an empty id or name answers 400 `invalid`). Null means signed out (guest rules); the CLI principal is not consulted on those routes, so site users need not be CLI users. A throwing hook answers 500 `internal_error` (logged), never anonymous access. Answers for a non-null commenter are `Cache-Control: private, no-store`. Moderation (admin API) is unchanged; without the hook nothing changes.
+
 ## 1.0.0-beta.45
 
 - **Content: own comments and error codes on the public API** (spec web-cli `docs/superpowers/specs/2026-12-16-content-public-comments-design.md`). Every public comment (list items, the `POST` and `PATCH` answers) gains `mine` (the caller is signed in and the author; false for guests) and `editableUntil` (`createdAt + editWindowMinutes` for `mine` comments, else null; null too when `editWindowMinutes` is 0). Every error answer of the plugin (public and admin) gains `code`, a stable snake_case string (`article_not_found`, `comments_unavailable`, `comments_closed`, `sign_in_required`, `comment_body_invalid`, `author_name_invalid`, `author_email_invalid`, `parent_invalid`, `comment_rate_limited`, `comment_not_found`, `not_comment_author`, `edit_window_over`, `report_reason_invalid`, `report_rate_limited`; otherwise `invalid`, `not_found`, `forbidden`, `conflict`, `too_many_requests`). Reporting a comment as a guest is now 401 `sign_in_required` when `allowGuests` is off.
