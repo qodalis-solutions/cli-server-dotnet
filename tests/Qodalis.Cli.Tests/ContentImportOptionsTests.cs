@@ -78,13 +78,16 @@ public abstract partial class ContentTests
             Item("Abs", "https://x.example/1", html: "<p>Hi</p><img alt='x' src=\"https://img.example/a.jpg\"><img src=\"https://img.example/b.jpg\">"),
             Item("Relative", "https://x.example/2", html: "<img src=\"/local/a.jpg\">"),
             Item("Long", "https://x.example/3", html: $"<img src=\"{tooLong}\">"),
-            Item("Plain", "https://x.example/4", html: "<p>none</p>"));
+            Item("Plain", "https://x.example/4", html: "<p>none</p>"),
+            Item("RelFirst", "https://x.example/5", html: "<img src=\"/a.jpg\"><img src=\"https://img.example/later.jpg\">"));
         await AddSourceAsync(h, "one", FeedUrl, new { allowImages = true });
         await FetchAsync(h, "one");
         Assert.Equal("https://img.example/a.jpg", Str(await ArticleByTitleAsync(h, "Abs"), "coverUrl"));
         Assert.Equal(JsonValueKind.Null, (await ArticleByTitleAsync(h, "Relative")).GetProperty("coverUrl").ValueKind);
         Assert.Equal(JsonValueKind.Null, (await ArticleByTitleAsync(h, "Long")).GetProperty("coverUrl").ValueKind);
         Assert.Equal(JsonValueKind.Null, (await ArticleByTitleAsync(h, "Plain")).GetProperty("coverUrl").ValueKind);
+        // only the first image counts
+        Assert.Equal(JsonValueKind.Null, (await ArticleByTitleAsync(h, "RelFirst")).GetProperty("coverUrl").ValueKind);
 
         // without allowImages the fallback is not used either
         Assert.Equal(HttpStatusCode.OK, (await h.PutAsync($"{Admin}/sources/one", new { allowImages = false })).Status);
@@ -113,8 +116,9 @@ public abstract partial class ContentTests
         await AddSourceAsync(h, "ecb", FeedUrl);
         var result = await FetchAsync(h, "ecb");
         Assert.Equal((3, 1, 2), (result.GetProperty("fetched").GetInt32(), result.GetProperty("added").GetInt32(), result.GetProperty("skipped").GetInt32()));
-        Assert.Contains("hook broke", Str(result, "error"));
-        Assert.Contains("hook broke", Str((await h.GetAsync($"{Admin}/sources/ecb")).Body, "lastError"));
+        // the fetch does not fail; the source's last error tells
+        Assert.False(result.TryGetProperty("error", out _));
+        Assert.Equal("1 item(s) failed in the import hook: hook broke", Str((await h.GetAsync($"{Admin}/sources/ecb")).Body, "lastError"));
 
         var keep = await ArticleByTitleAsync(h, "Keep");
         var terms = keep.GetProperty("terms");
@@ -241,6 +245,11 @@ public abstract partial class ContentTests
         Assert.True(!items.Single(a => Str(a, "title") == "Own").TryGetProperty("source", out var none) || none.ValueKind == JsonValueKind.Null);
         var single = (await h.GetAsync($"{Public}/articles/{Str(imported, "slug")}")).Body;
         Assert.Equal("one", Str(single.GetProperty("source"), "id"));
+
+        // the admin list and article carry it too
+        var admin = (await h.GetAsync($"{Admin}/articles?size=100")).Body.GetProperty("items").EnumerateArray().Single(a => Str(a, "title") == "Imported");
+        Assert.Equal(("one", "ONE"), (Str(admin.GetProperty("source"), "id"), Str(admin.GetProperty("source"), "shortName")));
+        Assert.Equal("#112233", Str((await h.GetAsync($"{Admin}/articles/{Str(admin, "id")}")).Body.GetProperty("source"), "color"));
 
         // a deleted source: no block
         Assert.Equal(HttpStatusCode.NoContent, (await h.SendAsync(HttpMethod.Delete, $"{Admin}/sources/one")).StatusCode);

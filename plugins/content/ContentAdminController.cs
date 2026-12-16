@@ -59,7 +59,8 @@ public sealed class ContentAdminController(ContentService content) : ControllerB
             Terms = TaxonomyFilters(Request.Query), Sort = string.IsNullOrEmpty(sort) ? "-updatedAt" : sort, Page = Page(page), Size = Size(size),
         };
         var result = await content.ListArticlesAsync(query, Actor, ct);
-        return Ok(new { items = result.Items.Select(ContentViews.Summary), total = result.Total });
+        var sources = await content.SourcesOfAsync(result.Items, ct);
+        return Ok(new { items = result.Items.Select(a => ContentViews.Summary(a, a.SourceId != null ? sources.GetValueOrDefault(a.SourceId) : null)), total = result.Total });
     }
 
     /// <summary>The <c>taxonomy.&lt;key&gt;=&lt;value&gt;</c> parameters.</summary>
@@ -71,7 +72,7 @@ public sealed class ContentAdminController(ContentService content) : ControllerB
     public async Task<IActionResult> CreateArticle([FromBody] JsonElement body, CancellationToken ct)
     {
         var article = await content.CreateArticleAsync(ReadInput(body), Actor, ct);
-        return Created($"{Prefix}/articles/{article.Id}", ContentViews.Article(article));
+        return Created($"{Prefix}/articles/{article.Id}", ContentViews.Article(article, null, await SourceOfAsync(article, ct)));
     }
 
     private static ContentArticleInput ReadInput(JsonElement body)
@@ -91,12 +92,12 @@ public sealed class ContentAdminController(ContentService content) : ControllerB
     public async Task<IActionResult> GetArticle(string id, CancellationToken ct)
     {
         var (article, from) = await content.GetArticleAsync(id, Actor, ct);
-        return Ok(ContentViews.Article(article, from));
+        return Ok(ContentViews.Article(article, from, await SourceOfAsync(article, ct)));
     }
 
     [HttpPut("articles/{id}")]
     public async Task<IActionResult> UpdateArticle(string id, [FromBody] JsonElement body, CancellationToken ct) =>
-        Ok(ContentViews.Article(await content.UpdateArticleAsync(id, ReadInput(body), Actor, ct)));
+        await ArticleResultAsync(await content.UpdateArticleAsync(id, ReadInput(body), Actor, ct), ct);
 
     [HttpDelete("articles/{id}")]
     public async Task<IActionResult> DeleteArticle(string id, CancellationToken ct)
@@ -122,7 +123,13 @@ public sealed class ContentAdminController(ContentService content) : ControllerB
 
     [HttpPost("articles/{id}/revisions/{rev:int}/restore")]
     public async Task<IActionResult> Restore(string id, int rev, CancellationToken ct) =>
-        Ok(ContentViews.Article(await content.RestoreRevisionAsync(id, rev, Actor, ct)));
+        await ArticleResultAsync(await content.RestoreRevisionAsync(id, rev, Actor, ct), ct);
+
+    private async Task<ContentSource?> SourceOfAsync(ContentArticle article, CancellationToken ct) =>
+        article.SourceId == null ? null : await content.Store.GetSourceAsync(article.SourceId, ct);
+
+    private async Task<IActionResult> ArticleResultAsync(ContentArticle article, CancellationToken ct) =>
+        Ok(ContentViews.Article(article, null, await SourceOfAsync(article, ct)));
 
     // ---------------------------------------------------------------- categories, taxonomies
 

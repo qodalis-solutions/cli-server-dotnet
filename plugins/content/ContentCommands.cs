@@ -136,7 +136,7 @@ internal sealed class ListArticles : ContentProcessor
             Status = Text(command, "status"), SourceId = Text(command, "source"), Q = Text(command, "q"), Sort = "-updatedAt",
             Page = page.Skip / Math.Max(page.Take, 1) + 1, Size = Math.Min(page.Take, 100),
         }, actor, ct);
-        if (Flag(command, "json")) return Json(output, new { items = result.Items.Select(ContentViews.Summary), total = result.Total });
+        if (Flag(command, "json")) return Json(output, new { items = result.Items.Select(a => ContentViews.Summary(a)), total = result.Total });
         output.Table(result.Items.Select(a => new object?[] { a.Id, a.Title, a.Kind, a.Status, a.Language ?? "", a.PublishedAt, a.CommentCount }).ToList(),
             [Col.Code("Id"), Col.Text("Title"), Col.Text("Kind"), Col.Status("Status", StatusTones), Col.Text("Language"), Col.DateTime("Published"), Col.Number("Comments")],
             new CliTableOptions { Total = result.Total, Page = page });

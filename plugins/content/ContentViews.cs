@@ -22,6 +22,9 @@ public class ArticleSummaryDto
     public List<string> Categories { get; set; } = [];
     public List<string> Tags { get; set; } = [];
     public Dictionary<string, List<string>> Terms { get; set; } = [];
+
+    /// <summary>The source of an imported article; null when it has none or the source was deleted.</summary>
+    public PublicSourceDto? Source { get; set; }
 }
 
 /// <summary><c>Article</c>: a summary and the rest.</summary>
@@ -153,7 +156,12 @@ public sealed record RevisionInfoDto(int Revision, DateTimeOffset CreatedAt, str
 /// <summary>Maps the stored shapes to the API's.</summary>
 public static class ContentViews
 {
-    public static ArticleSummaryDto Summary(ContentArticle a) => Fill(new ArticleSummaryDto(), a);
+    public static ArticleSummaryDto Summary(ContentArticle a, ContentSource? source = null)
+    {
+        var dto = Fill(new ArticleSummaryDto(), a);
+        dto.Source = PublicSource(source);
+        return dto;
+    }
 
     private static T Fill<T>(T dto, ContentArticle a) where T : ArticleSummaryDto
     {
@@ -167,9 +175,10 @@ public static class ContentViews
     private static Dictionary<string, List<string>> Terms(Dictionary<string, List<string>> terms) =>
         terms.ToDictionary(t => t.Key, t => new List<string>(t.Value));
 
-    public static ArticleDto Article(ContentArticle a, string? redirectedFrom = null)
+    public static ArticleDto Article(ContentArticle a, string? redirectedFrom = null, ContentSource? source = null)
     {
         var dto = Fill(new ArticleDto(), a);
+        dto.Source = PublicSource(source);
         dto.Body = a.Body; dto.Authors = [.. a.Authors]; dto.MetaTitle = a.MetaTitle; dto.MetaDescription = a.MetaDescription;
         dto.CanonicalUrl = a.CanonicalUrl; dto.OgImageUrl = a.OgImageUrl; dto.CommentsMode = a.CommentsMode; dto.Revision = a.Revision;
         dto.CreatedAt = a.CreatedAt; dto.CreatedBy = a.CreatedBy; dto.UpdatedBy = a.UpdatedBy; dto.OldSlugs = [.. a.OldSlugs];
