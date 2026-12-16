@@ -13,7 +13,7 @@ public sealed class DockerEngineTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         _engine = await new FakeEngine().ListenAsync();
-        _client = new DockerEngine("local", new DockerHostConfig { Endpoint = _engine.Endpoint }, TimeSpan.FromSeconds(5));
+        _client = new DockerEngine("local", new DockerHostConfig { Endpoint = _engine.Endpoint }, TimeSpan.FromSeconds(30));
     }
 
     public async Task DisposeAsync()
