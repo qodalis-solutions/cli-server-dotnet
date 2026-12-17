@@ -3,6 +3,10 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## Unreleased
+
+- **Content: one article per address** (spec web-cli `docs/superpowers/specs/2026-12-17-content-url-identity-design.md`). `ContentUrls.Canonical(url)` (exported for hosts): scheme `https`, lower-case host, default port dropped, runs of `/` in the path collapsed, empty path `/`, query kept, fragment dropped; non-http(s) values unchanged. The importer stores `sourceUrl` canonical and skips an item whose canonical address, original address or http/https twin is already an article's `sourceUrl` (any status), so articles stored before are still matched; admin create/update stores it canonical and the 409 uniqueness check compares canonical forms. No migration rewrites stored rows.
+
 ## 1.0.0-beta.47
 
 - **Content: import on start, `Vary` on comment answers** (spec web-cli `docs/superpowers/specs/2026-12-16-content-import-on-start-design.md`). `ContentOptions.ImportOnStart` (default `false`; `RunImportOnStart()`): the `content-import:<id>` jobs are registered with run-on-start, and the timer loop (without the jobs plugin) runs its first tick at once; only in the process with `Background` true. The public comment list sends `Vary: Authorization, Cookie` on every answer, so a cache never reuses an anonymous answer for a signed-in caller.

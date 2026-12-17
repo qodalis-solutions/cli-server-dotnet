@@ -184,7 +184,8 @@ public sealed partial class ContentService
         }
         if (article.SourceUrl != null)
         {
-            var other = await Store.GetArticleBySourceUrlAsync(article.SourceUrl, ct);
+            article.SourceUrl = ContentUrls.Canonical(article.SourceUrl);
+            var other = await FindBySourceUrlAsync(article.SourceUrl, article.Id, ct);
             if (other != null && other.Id != article.Id) throw ContentException.Conflict("an article with this sourceUrl exists", "sourceUrl");
         }
 
@@ -382,6 +383,14 @@ public sealed partial class ContentService
 
     /// <summary>Adds the link article of a feed item (the importer): published, or a draft when the source needs approval.</summary>
     /// <returns>The new article, or <c>null</c> when the import hook skipped the item.</returns>
+    /// <summary>The article (other than <paramref name="exceptId"/>) stored under the address, its canonical form or an http/https twin: articles stored before canonical addresses still match.</summary>
+    internal async Task<ContentArticle?> FindBySourceUrlAsync(string url, string? exceptId, CancellationToken ct)
+    {
+        foreach (var candidate in ContentUrls.Variants(url))
+            if (await Store.GetArticleBySourceUrlAsync(candidate, ct) is { } found && found.Id != exceptId) return found;
+        return null;
+    }
+
     internal async Task<ContentArticle?> AddImportedAsync(ContentSource source, string? title, string url, string? excerpt, string? coverUrl, DateTimeOffset publishedAt, CancellationToken ct)
     {
         var now = Now;
@@ -419,7 +428,7 @@ public sealed partial class ContentService
         }
         var article = new ContentArticle
         {
-            Id = NewId(), Kind = ContentKinds.Link, Title = cleanTitle, Excerpt = string.IsNullOrEmpty(excerpt) ? null : excerpt, SourceUrl = url, SourceId = source.Id,
+            Id = NewId(), Kind = ContentKinds.Link, Title = cleanTitle, Excerpt = string.IsNullOrEmpty(excerpt) ? null : excerpt, SourceUrl = ContentUrls.Canonical(url), SourceId = source.Id,
             CoverUrl = coverUrl, Language = source.Language, Status = source.RequireApproval ? ContentStatuses.Draft : ContentStatuses.Published,
             PublishedAt = publishedAt.ToUniversalTime(), CreatedAt = now, UpdatedAt = now, CreatedBy = actor, UpdatedBy = actor,
             CommentsMode = settings.DefaultCommentsMode, Revision = 1, Categories = categories, Terms = terms,

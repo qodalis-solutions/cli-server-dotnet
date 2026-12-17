@@ -123,7 +123,6 @@ public sealed partial class ContentImporter : IDisposable
                 throw new InvalidOperationException("the feed URL must be http or https");
             var items = await DownloadAsync(uri, ct);
             fetched = items.Count;
-            var store = _service.Store;
             foreach (var item in items)
             {
                 ct.ThrowIfCancellationRequested();
@@ -144,7 +143,7 @@ public sealed partial class ContentImporter : IDisposable
                 }
                 try
                 {
-                    if (await store.GetArticleBySourceUrlAsync(link, ct) != null)
+                    if (await _service.FindBySourceUrlAsync(link, null, ct) != null)
                     {
                         skipped++;
                         continue;
