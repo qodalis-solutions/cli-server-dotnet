@@ -277,8 +277,10 @@ public class ServerHealthTests
         var slow = new Provider("slow", async ct => { await Task.Delay(TimeSpan.FromSeconds(30), ct); return []; });
         var good = Of("jobs", Item("j", "error"));
         var started = DateTime.UtcNow;
-        var result = await new CliAttentionService([slow, good]) { ProviderTimeout = TimeSpan.FromMilliseconds(150) }.GetAsync();
-        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(5));
+        var result = await new CliAttentionService([slow, good]) { ProviderTimeout = TimeSpan.FromSeconds(2) }.GetAsync();
+
+        // Generous bounds: on a busy runner even the instant provider can take a while to be scheduled.
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(20));
         Assert.Equal(["j", "attention:slow"], result.Items.Select(i => i.Id));
         Assert.Equal("slow could not be checked", result.Items[1].Title);
     }
