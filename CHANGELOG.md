@@ -3,7 +3,7 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
-## Unreleased
+## 1.0.0-beta.48
 
 - **Content: one article per address** (spec web-cli `docs/superpowers/specs/2026-12-17-content-url-identity-design.md`). `ContentUrls.Canonical(url)` (exported for hosts): scheme `https`, lower-case host, default port dropped, runs of `/` in the path collapsed, empty path `/`, query kept, fragment dropped; non-http(s) values unchanged. The importer stores `sourceUrl` canonical and skips an item whose canonical address, original address or http/https twin is already an article's `sourceUrl` (any status), so articles stored before are still matched; admin create/update stores it canonical and the 409 uniqueness check compares canonical forms. No migration rewrites stored rows.
 
