@@ -392,6 +392,15 @@ public class ServerHealthTests
     }
 
     [Fact]
+    public async Task Jobs_ReadsAtMost5000Runs_OnALargeExecutionTable()
+    {
+        var now = DateTime.UtcNow;
+        var runs = Enumerable.Range(0, 12_000).Select(_ => Run("busy", JobExecutionStatus.Failed, now.AddMinutes(-1))).ToList();
+        var items = await JobsProvider(runs, ("busy", "Busy")).GetAsync(CancellationToken.None);
+        Assert.Equal(5000, Assert.Single(items).Count);
+    }
+
+    [Fact]
     public async Task Jobs_NothingFailing_NoItems() =>
         Assert.Empty(await JobsProvider([Run("a", JobExecutionStatus.Completed, DateTime.UtcNow.AddHours(-1))], ("a", "A")).GetAsync(CancellationToken.None));
 

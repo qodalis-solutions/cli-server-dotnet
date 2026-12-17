@@ -32,10 +32,12 @@ public static class JobStatistics
 
     /// <summary>
     /// Every run of <paramref name="jobIds"/> (null for every job) started in <c>[Since, Until)</c> of
-    /// <paramref name="range"/>, newest first, paging through the manager's query until it is exhausted.
+    /// <paramref name="range"/>, newest first, paging through the manager's query until it is exhausted, or until
+    /// <paramref name="maxRuns"/> rows were read (the newest; null reads them all).
     /// </summary>
     public static async Task<List<JobExecution>> CollectAsync(
-        ICliJobManager jobs, IReadOnlyCollection<string>? jobIds, TimeBuckets range, CancellationToken cancellationToken)
+        ICliJobManager jobs, IReadOnlyCollection<string>? jobIds, TimeBuckets range, CancellationToken cancellationToken,
+        int? maxRuns = null)
     {
         var runs = new List<JobExecution>();
         if (jobIds is { Count: 0 }) return runs;
@@ -44,11 +46,13 @@ public static class JobStatistics
         var offset = 0;
         while (true)
         {
+            var limit = maxRuns is { } max ? Math.Min(PageSize, max - offset) : PageSize;
+            if (limit <= 0) break;
             var (items, total) = await jobs.QueryExecutionsAsync(new JobExecutionQuery
             {
                 JobIds = jobIds,
                 Since = range.Since,
-                Limit = PageSize,
+                Limit = limit,
                 Offset = offset,
             }, cancellationToken);
             if (items.Count == 0) break;

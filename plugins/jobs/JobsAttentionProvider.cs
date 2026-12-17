@@ -14,6 +14,9 @@ internal sealed class JobsAttentionProvider(IServiceProvider services) : ICliAtt
     /// <summary>Jobs listed, as in the Console.</summary>
     internal const int MaxJobs = 5;
 
+    /// <summary>Runs read at most (the newest), as the Node and Python servers: a large execution table is never loaded whole.</summary>
+    internal const int MaxRuns = 5000;
+
     public string Source => "jobs";
 
     public async Task<IReadOnlyList<CliAttentionItem>> GetAsync(CancellationToken cancellationToken)
@@ -28,7 +31,7 @@ internal sealed class JobsAttentionProvider(IServiceProvider services) : ICliAtt
         List<JobExecution> runs;
         try
         {
-            runs = await JobStatistics.CollectAsync(jobs, null, range, cancellationToken);
+            runs = await JobStatistics.CollectAsync(jobs, null, range, cancellationToken, MaxRuns);
         }
         catch (NotSupportedException)
         {
