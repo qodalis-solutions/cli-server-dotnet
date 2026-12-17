@@ -75,7 +75,7 @@ public static class CliRoutePolicy
 
     private static readonly string[] AdminPrefixes =
     [
-        "/api/v1/qcli/status", "/api/v1/qcli/plugins", "/api/v1/qcli/config", "/api/v1/qcli/logs",
+        "/api/v1/qcli/status", "/api/v1/qcli/attention", "/api/v1/qcli/plugins", "/api/v1/qcli/config", "/api/v1/qcli/logs",
         "/api/v1/qcli/ws/clients", "/api/v1/qcli/auth/me", "/api/v1/qcli/console",
         "/api/v1/qcli/dashboard",
     ];
@@ -88,7 +88,7 @@ public static class CliRoutePolicy
     private static readonly string[] CoreSegments =
     [
         "execute", "fs", "data-explorer", "mcp", "jobs", "audit", "config", "users", "admin", "auth", "sessions", "version", "versions", "capabilities", "commands",
-        "health", "status", "plugins", "logs", "console", "dashboard", "server", "link", "tokens", "notifications", "updates", "events", "shell", "ws", "databases",
+        "health", "status", "attention", "plugins", "logs", "console", "dashboard", "server", "link", "tokens", "notifications", "updates", "events", "shell", "ws", "databases",
         "docker", "portal", "docs", "public-api", "filesystem", "marketplace",
     ];
 

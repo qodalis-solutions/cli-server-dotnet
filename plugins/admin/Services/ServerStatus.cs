@@ -3,11 +3,25 @@ using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Cli.Health;
 using Qodalis.Cli.Models;
 using Qodalis.Cli.Plugin.FileSystem;
 using Qodalis.Cli.Services;
 
 namespace Qodalis.Cli.Plugin.Admin.Services;
+
+/// <summary>The host application (<c>app</c> of the status): <see cref="StartedAt"/> is the process start, as the status's own <c>startedAt</c>.</summary>
+public sealed class AppSnapshot
+{
+    [JsonPropertyName("name")]
+    public string? Name { get; init; }
+    [JsonPropertyName("version")]
+    public string? Version { get; init; }
+    [JsonPropertyName("builtAt")]
+    public string? BuiltAt { get; init; }
+    [JsonPropertyName("startedAt")]
+    public required string StartedAt { get; init; }
+}
 
 /// <summary>The server status (<c>GET /api/v1/qcli/status</c> and <c>admin status</c>).</summary>
 public sealed class StatusSnapshot
@@ -31,6 +45,9 @@ public sealed class StatusSnapshot
     public bool? MemoryLimited { get; init; }
     [JsonPropertyName("startedAt")]
     public required string StartedAt { get; init; }
+    /// <summary>The host application: name, version and build time (<c>SetAppInfo</c>, <c>QCLI_APP_VERSION</c>, <c>QCLI_APP_BUILT_AT</c>), null when unset, and the process start.</summary>
+    [JsonPropertyName("app")]
+    public AppSnapshot App { get; init; } = new() { StartedAt = "" };
     [JsonPropertyName("platform")]
     public required string Platform { get; init; }
     [JsonPropertyName("platformVersion")]
@@ -79,8 +96,10 @@ public sealed class ServerStatus(ICliEventSocketManager eventSocketManager, ICli
         using var process = Process.GetCurrentProcess();
         var started = process.StartTime.ToUniversalTime();
         var system = SystemMemory.Read(services.GetService<SystemMemoryReaders>());
+        var app = services.GetService<CliAppInfo>() ?? CliAppInfo.FromEnvironment();
         return new StatusSnapshot
         {
+            App = new AppSnapshot { Name = app.Name, Version = app.Version, BuiltAt = app.BuiltAt, StartedAt = started.ToString("o") },
             UptimeSeconds = (long)(DateTime.UtcNow - started).TotalSeconds,
             MemoryUsageMb = Math.Round(process.WorkingSet64 / (1024.0 * 1024.0), 2),
             SystemMemoryTotalMb = system.TotalMb,
