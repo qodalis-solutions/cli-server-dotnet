@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 
+using Qodalis.Cli.Abstractions.Health;
 using Qodalis.Cli.Abstractions.Insights;
 using Qodalis.Cli.Abstractions.Jobs;
 using Qodalis.Cli.Plugin.Admin.Services;
@@ -36,6 +37,32 @@ public class StatusController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> GetStatus(CancellationToken cancellationToken = default) =>
         Ok(await _status.SnapshotAsync(cancellationToken));
+
+    /// <summary>
+    /// The outside services the host reports on (<c>ICliServiceHealth</c>), failing first, then by name:
+    /// <c>{ items: [{ id, name, description, state, lastOkAt, lastFailureAt, lastError, failuresInRow, checks24h, failures24h }] }</c>.
+    /// </summary>
+    [HttpGet("services")]
+    public IActionResult GetServices()
+    {
+        var items = _serviceProvider.GetService<ICliServiceHealth>()?.GetAll() ?? [];
+        return Ok(new
+        {
+            items = items.Select(s => new
+            {
+                id = s.Id,
+                name = s.Name,
+                description = s.Description,
+                state = s.State,
+                lastOkAt = s.LastOkAt is { } ok ? TimeBuckets.Format(ok) : null,
+                lastFailureAt = s.LastFailureAt is { } f ? TimeBuckets.Format(f) : null,
+                lastError = s.LastError,
+                failuresInRow = s.FailuresInRow,
+                checks24h = s.Checks24h,
+                failures24h = s.Failures24h,
+            }),
+        });
+    }
 
     /// <summary>
     /// The status sampled every 15 seconds over the last <paramref name="minutes"/> minutes (default 60, 1..1440),

@@ -129,6 +129,12 @@ public static class MvcBuilderExtensions
         builder.Services.AddSingleton<CliMcpServer>();
         // One event bus per server; the events WebSocket subscribes to it (a host may register its own bus first)
         builder.Services.TryAddSingleton<ICliEventBus, CliEventBus>();
+        // Outside services the host reports on and "needs attention": the built-in contributor lists the failing services
+        builder.Services.TryAddSingleton<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(sp =>
+            new Qodalis.Cli.Health.CliServiceHealth(sp.GetService<TimeProvider>()));
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Qodalis.Cli.Abstractions.Health.ICliAttentionProvider, Qodalis.Cli.Health.ServiceHealthAttentionProvider>());
+        builder.Services.TryAddSingleton<Qodalis.Cli.Health.CliAttentionService>();
+        builder.Services.TryAddSingleton(_ => Qodalis.Cli.Health.CliAppInfo.FromEnvironment());
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddSingleton<ICliEventSocketManager, CliEventSocketManager>();
         builder.Services.AddSingleton<ICliLogSocketManager, CliLogSocketManager>();

@@ -159,7 +159,13 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
                 output.Text(body.ToJsonString(Json));
                 return 0;
             }
-            output.KeyValue(
+            var entries = new List<KeyValuePair<string, object?>>();
+            if (status.App.Name != null || status.App.Version != null)
+            {
+                entries.Add(Entry("App", $"{status.App.Name ?? "app"}{(status.App.Version != null ? $" {status.App.Version}" : "")}"));
+                if (status.App.BuiltAt != null) entries.Add(Entry("Built", new CliTyped(status.App.BuiltAt, CliColumnTypes.DateTime)));
+            }
+            entries.AddRange(
             [
                 Entry("Server", server == null ? "unknown" : $"{server.Id}{(server.Version != null ? $" {server.Version}" : "")}"),
                 Entry("Platform", $"{status.Platform} {status.PlatformVersion} ({status.Os})"),
@@ -172,6 +178,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
                 Entry("Jobs", CliTyped.Number(status.RegisteredJobs)),
                 Entry("Features", CliTyped.Tags(status.EnabledFeatures)),
             ]);
+            output.KeyValue(entries);
             output.Actions(
             [
                 new CliAction { Label = "History", Command = "admin status --history" },

@@ -170,6 +170,7 @@ public class AdminAuthMiddleware
         {
             "/api/v1/qcli/auth/me",
             "/api/v1/qcli/status",
+            "/api/v1/qcli/attention",
             "/api/v1/qcli/plugins",
             "/api/v1/qcli/config",
             "/api/v1/qcli/logs",

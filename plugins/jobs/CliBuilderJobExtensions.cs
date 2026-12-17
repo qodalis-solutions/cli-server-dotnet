@@ -185,6 +185,9 @@ public static class CliBuilderJobExtensions
         // What the API, MCP tools and Console work on (replaceable with SetJobManager)
         builder.Services.AddScoped<ICliJobManager, SchedulerJobManager>();
 
+        // Failing jobs in "needs attention" (GET /api/v1/qcli/attention)
+        builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Health.ICliAttentionProvider, JobsAttentionProvider>();
+
         // MCP tools (jobs_*), listed when the MCP endpoint is enabled
         builder.Services.AddMcpToolProvider<JobsMcpToolProvider>();
 

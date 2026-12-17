@@ -63,6 +63,7 @@ public static class CliBuilderAdminExtensions
         // The admin command (status, plugins, clients, logs): admin:access, logs:read for logs; the module describes it
         builder.AddModule(new AdminModule());
         builder.AddProcessor<CliAdminCommandProcessor>();
+        builder.AddProcessor<AttentionCommandProcessor>();
 
         // Module registry — will be resolved after all modules are registered
         builder.Services.AddSingleton<ModuleRegistry>(sp =>
