@@ -6,14 +6,15 @@ namespace Qodalis.Cli.Tests;
 /// <summary>Import on start (jobs with run-on-start, or the timer's first tick at once) and <c>Vary</c> on the public comment list.</summary>
 public abstract partial class ContentTests
 {
-    private static async Task<int> WaitForArticlesAsync(ContentTestHost h, int seconds)
+    private static async Task<int> WaitForArticlesAsync(ContentTestHost h, int seconds, int expected = 1)
     {
         var until = DateTime.UtcNow.AddSeconds(seconds);
         var count = 0;
         while (DateTime.UtcNow < until)
         {
             count = (await ArticlesAsync(h)).Count;
-            if (count > 0) break;
+            // the import stores its items one by one: wait for all of them, not the first
+            if (count >= expected) break;
             await Task.Delay(100);
         }
         return count;
@@ -25,7 +26,7 @@ public abstract partial class ContentTests
     public async Task ImportOnStart_True_ImportsAtOnce_WithAndWithoutTheJobsPlugin(bool jobs)
     {
         await using var h = await StartAsync(jobs: jobs, options: o => o.AddSource("code", "Code", RssUrl).RunImportOnStart());
-        Assert.Equal(3, await WaitForArticlesAsync(h, 10));
+        Assert.Equal(3, await WaitForArticlesAsync(h, 10, expected: 3));
     }
 
     [Theory]
