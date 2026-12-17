@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Content.EfCore</RootNamespace>
-    <Version>1.0.0-beta.47</Version>
+    <Version>1.0.0-beta.48</Version>
     <Description>Entity Framework Core store for the Qodalis CLI Server content plugin: its own DbContext, or the entities mapped into the host's DbContext (modelBuilder.ApplyQcliContent()) and created by the host's migrations</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
