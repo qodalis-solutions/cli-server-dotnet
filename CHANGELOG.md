@@ -3,8 +3,9 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
-## Unreleased
+## 1.0.0-beta.49
 
+- **Console 1.0.0-beta.42**: the admin plugin serves it (app info, outside services and the needs-attention items on the Overview).
 - **Server health: app version, outside services, needs attention** (spec web-cli `docs/superpowers/specs/2026-12-17-server-health-design.md`). `cli.SetAppInfo(name, version, builtAt?)` (`QCLI_APP_VERSION` and `QCLI_APP_BUILT_AT` fill what is not set): `GET /api/v1/qcli/status` gains `app: { name, version, builtAt, startedAt }`, the `status` command prints it. `ICliServiceHealth` (Abstractions, in DI: `Register`, `ReportOk`, `ReportFailure`, `GetAll`; per service state, last OK/failure, last error cut to 500 characters, failures in a row, checks and failures of the last 24 hours) served at `GET /api/v1/qcli/status/services`. `ICliAttentionProvider` / `CliAttentionItem` (Abstractions, any number in DI) aggregated at `GET /api/v1/qcli/attention` (`{ items, generatedAt }`, errors first then newest first, a throwing or over 5 s provider becomes one "could not be checked" warning, cached 30 s) and by the new `attention` command; built-in contributors: one error per failing service, and the jobs plugin's failed runs of the last 24 hours (one warning per job). Both routes and the command need `admin:access`.
 
 ## 1.0.0-beta.48
