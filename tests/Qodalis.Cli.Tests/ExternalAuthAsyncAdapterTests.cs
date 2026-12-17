@@ -160,7 +160,13 @@ public class ExternalAuthAsyncAdapterTests
         var socket = await ShellTestClient.ConnectAsync(h.Host, "/ws/v1/qcli/shell", r => r.Headers["X-Test-User"] = "alice");
         await ShellTestClient.ExpectReadyAsync(socket);
         var before = Volatile.Read(ref users.Calls);
-        await Task.Delay(600);
+        // Wait for a re-check instead of a fixed delay: a slow runner may need longer than three 200 ms intervals.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (Volatile.Read(ref users.Calls) <= before && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50);
+        }
+
         Assert.Equal(System.Net.WebSockets.WebSocketState.Open, socket.State);
         Assert.True(Volatile.Read(ref users.Calls) > before, "the re-check should call the async adapter");
 
