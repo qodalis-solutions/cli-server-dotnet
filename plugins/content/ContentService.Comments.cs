@@ -230,7 +230,6 @@ public sealed partial class ContentService
 
     private static string NotificationKey(string commentId) => $"{PendingNotificationKind}:{commentId}";
 
-    /// <summary>The minutes an author may change or delete a comment (0: never).</summary>
     /// <summary>
     /// The pictures of these comments' authors (user id to URL) from one call of the avatars hook; empty without a hook, without author ids, or when the hook
     /// throws (logged: pictures are decoration, the comments must still show).
@@ -259,6 +258,7 @@ public sealed partial class ContentService
         return found;
     }
 
+    /// <summary>The minutes an author may change or delete a comment (0: never).</summary>
     public async Task<int> EditWindowMinutesAsync(CancellationToken ct = default) => (await GetSettingsCoreAsync(ct)).EditWindowMinutes;
 
     private async Task<ContentComment> OwnCommentAsync(string id, ContentCaller? principal, CancellationToken ct)
