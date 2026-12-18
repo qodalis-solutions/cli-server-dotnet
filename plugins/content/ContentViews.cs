@@ -129,6 +129,7 @@ public sealed class AdminCommentDto
     public string? ParentId { get; set; }
     public string? AuthorUserId { get; set; }
     public string AuthorName { get; set; } = "";
+    public string? AuthorAvatarUrl { get; set; }
     public string? AuthorEmail { get; set; }
     public string Body { get; set; } = "";
     public string Status { get; set; } = "";
@@ -143,6 +144,9 @@ public sealed class PublicCommentDto
     public string Id { get; set; } = "";
     public string? ParentId { get; set; }
     public string AuthorName { get; set; } = "";
+
+    /// <summary>The author's picture from the host's avatars hook; null for guests, without the hook or when it has no answer.</summary>
+    public string? AuthorAvatarUrl { get; set; }
     public string Body { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? EditedAt { get; set; }
@@ -231,19 +235,22 @@ public static class ContentViews
         ShortName = s.ShortName, Color = s.Color, Website = s.Website, Group = s.Group,
     };
 
-    public static AdminCommentDto AdminComment(ContentComment c, string? articleTitle, IEnumerable<ContentReport> reports) => new()
+    private static string? AvatarOf(ContentComment c, IReadOnlyDictionary<string, string>? avatars) =>
+        c.AuthorUserId != null && avatars != null && avatars.TryGetValue(c.AuthorUserId, out var url) ? url : null;
+
+    public static AdminCommentDto AdminComment(ContentComment c, string? articleTitle, IEnumerable<ContentReport> reports, IReadOnlyDictionary<string, string>? avatars = null) => new()
     {
         Id = c.Id, ArticleId = c.ArticleId, ArticleTitle = articleTitle, ParentId = c.ParentId, AuthorUserId = c.AuthorUserId, AuthorName = c.AuthorName,
-        AuthorEmail = c.AuthorEmail, Body = c.Body, Status = c.Status, CreatedAt = c.CreatedAt, EditedAt = c.EditedAt, ReportCount = c.ReportCount,
+        AuthorAvatarUrl = AvatarOf(c, avatars), AuthorEmail = c.AuthorEmail, Body = c.Body, Status = c.Status, CreatedAt = c.CreatedAt, EditedAt = c.EditedAt, ReportCount = c.ReportCount,
         Reports = [.. reports.Select(r => new ReportDto(r.Reason, r.CreatedAt))],
     };
 
-    public static PublicCommentDto PublicComment(ContentComment c, string? status = null, ContentCaller? caller = null, int editWindowMinutes = 0)
+    public static PublicCommentDto PublicComment(ContentComment c, string? status = null, ContentCaller? caller = null, int editWindowMinutes = 0, IReadOnlyDictionary<string, string>? avatars = null)
     {
         var mine = caller != null && c.AuthorUserId != null && c.AuthorUserId == caller.UserId;
         return new()
         {
-            Id = c.Id, ParentId = c.ParentId, AuthorName = c.AuthorName, Body = c.Body, CreatedAt = c.CreatedAt, EditedAt = c.EditedAt, Status = status ?? c.Status,
+            Id = c.Id, ParentId = c.ParentId, AuthorName = c.AuthorName, AuthorAvatarUrl = AvatarOf(c, avatars), Body = c.Body, CreatedAt = c.CreatedAt, EditedAt = c.EditedAt, Status = status ?? c.Status,
             Mine = mine, EditableUntil = mine && editWindowMinutes > 0 ? c.CreatedAt.AddMinutes(editWindowMinutes) : null,
         };
     }

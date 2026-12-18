@@ -3,6 +3,10 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## Unreleased
+
+- **Content**: comments carry the author's picture, `authorAvatarUrl` on the public and admin comment answers, resolved by an optional host hook `ContentOptions.AuthorAvatars((userIds, ct) => id to URL)` called once per list with the page's distinct author ids (a throwing hook is logged and the comments are answered without pictures).
+
 ## 1.0.0-beta.49
 
 - **Console 1.0.0-beta.42**: the admin plugin serves it (app info, outside services and the needs-attention items on the Overview).
