@@ -134,7 +134,8 @@ public sealed class ContentPublicController(ContentService content) : Controller
         var principal = await content.ResolveCallerAsync(HttpContext, ct);
         var result = await content.ListPublicCommentsAsync(slug, ContentAdminController.Page(page), ContentAdminController.Size(size), principal, ct);
         var window = await content.EditWindowMinutesAsync(ct);
-        var body = JsonSerializer.Serialize(new { items = result.Items.Select(c => ContentViews.PublicComment(c, null, principal, window)), total = result.Total }, Json);
+        var avatars = await content.ResolveAuthorAvatarsAsync(result.Items, ct);
+        var body = JsonSerializer.Serialize(new { items = result.Items.Select(c => ContentViews.PublicComment(c, null, principal, window, avatars)), total = result.Total }, Json);
         return Cached("application/json; charset=utf-8", body, isPrivate: principal != null);
     }
 
@@ -144,7 +145,7 @@ public sealed class ContentPublicController(ContentService content) : Controller
         var caller = await content.ResolveCallerAsync(HttpContext, ct);
         var comment = await content.AddCommentAsync(slug, input, caller, HttpContext.Connection.RemoteIpAddress?.ToString(), ct);
         // a spam comment looks like a pending one to its author
-        return StatusCode(StatusCodes.Status201Created, ContentViews.PublicComment(comment, comment.Status == ContentCommentStatuses.Spam ? ContentCommentStatuses.Pending : null, caller, await content.EditWindowMinutesAsync(ct)));
+        return StatusCode(StatusCodes.Status201Created, ContentViews.PublicComment(comment, comment.Status == ContentCommentStatuses.Spam ? ContentCommentStatuses.Pending : null, caller, await content.EditWindowMinutesAsync(ct), await content.ResolveAuthorAvatarsAsync([comment], ct)));
     }
 
     [HttpPatch("comments/{id}")]
@@ -152,7 +153,7 @@ public sealed class ContentPublicController(ContentService content) : Controller
     {
         var principal = await content.ResolveCallerAsync(HttpContext, ct);
         var comment = await content.EditCommentAsync(id, input.Body, principal, ct);
-        return Ok(ContentViews.PublicComment(comment, null, principal, await content.EditWindowMinutesAsync(ct)));
+        return Ok(ContentViews.PublicComment(comment, null, principal, await content.EditWindowMinutesAsync(ct), await content.ResolveAuthorAvatarsAsync([comment], ct)));
     }
 
     [HttpDelete("comments/{id}")]

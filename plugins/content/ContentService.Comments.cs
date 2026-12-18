@@ -231,6 +231,34 @@ public sealed partial class ContentService
     private static string NotificationKey(string commentId) => $"{PendingNotificationKind}:{commentId}";
 
     /// <summary>The minutes an author may change or delete a comment (0: never).</summary>
+    /// <summary>
+    /// The pictures of these comments' authors (user id to URL) from one call of the avatars hook; empty without a hook, without author ids, or when the hook
+    /// throws (logged: pictures are decoration, the comments must still show).
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, string>> ResolveAuthorAvatarsAsync(IEnumerable<ContentComment> comments, CancellationToken ct = default)
+    {
+        var found = new Dictionary<string, string>();
+        if (Options.AuthorAvatarsHook is not { } hook) return found;
+        var ids = comments.Select(c => c.AuthorUserId).Where(id => !string.IsNullOrEmpty(id)).Select(id => id!).Distinct().ToList();
+        if (ids.Count == 0) return found;
+        try
+        {
+            var answer = await hook(ids, ct);
+            if (answer != null)
+                foreach (var (id, url) in answer)
+                    if (!string.IsNullOrWhiteSpace(url)) found[id] = url.Trim();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "content: the author avatars hook failed");
+        }
+        return found;
+    }
+
     public async Task<int> EditWindowMinutesAsync(CancellationToken ct = default) => (await GetSettingsCoreAsync(ct)).EditWindowMinutes;
 
     private async Task<ContentComment> OwnCommentAsync(string id, ContentCaller? principal, CancellationToken ct)
@@ -313,7 +341,8 @@ public sealed partial class ContentService
         var titles = new Dictionary<string, string?>();
         foreach (var articleId in page.Items.Select(c => c.ArticleId).Distinct())
             titles[articleId] = (await Store.GetArticleAsync(articleId, ct))?.Title;
-        return ([.. page.Items.Select(c => ContentViews.AdminComment(c, titles.GetValueOrDefault(c.ArticleId), reports[c.Id]))], page.Total);
+        var avatars = await ResolveAuthorAvatarsAsync(page.Items, ct);
+        return ([.. page.Items.Select(c => ContentViews.AdminComment(c, titles.GetValueOrDefault(c.ArticleId), reports[c.Id], avatars))], page.Total);
     }
 
     /// <summary>Sets the status of the comments that exist (<c>approve</c>, <c>spam</c>, <c>delete</c>, <c>pending</c>); returns how many changed.</summary>

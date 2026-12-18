@@ -102,6 +102,21 @@ public sealed class ContentOptions
         return this;
     }
 
+    /// <summary>The author avatars hook: author user ids of one page of comments to avatar URLs (null or missing: none).</summary>
+    public Func<IReadOnlyCollection<string>, CancellationToken, ValueTask<IReadOnlyDictionary<string, string?>>>? AuthorAvatarsHook { get; set; }
+
+    /// <summary>
+    /// Registers the author avatars hook (one; a later call replaces it): given the distinct author user ids of one page of comments, it answers
+    /// id to avatar URL (absolute, or relative to the API host; null or missing: none). Called once per list (the public comments of an article,
+    /// the admin comment list), never per comment and not when the page has no author ids. Pictures are decoration: a throwing hook is logged and
+    /// the comments are answered without pictures (<c>authorAvatarUrl</c> null).
+    /// </summary>
+    public ContentOptions AuthorAvatars(Func<IReadOnlyCollection<string>, CancellationToken, ValueTask<IReadOnlyDictionary<string, string?>>> hook)
+    {
+        AuthorAvatarsHook = hook ?? throw new ArgumentNullException(nameof(hook));
+        return this;
+    }
+
     /// <summary>Sets <see cref="Background"/>.</summary>
     public ContentOptions RunBackground(bool enabled)
     {
