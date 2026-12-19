@@ -163,6 +163,24 @@ public sealed class ReportsSchedulesTests
     }
 
     [Fact]
+    public async Task MessagingDelivery_ShowsCurrencyStats_AndTheDateInTheSchedulesTimeZone()
+    {
+        await using var h = await StartAsync();
+        h.Time.SetUtcNow(new DateTimeOffset(2026, 12, 14, 22, 30, 0, TimeSpan.Zero));
+        var money = SalesJson.Replace("\"id\":\"sales\"", "\"id\":\"money\"").Replace("{\"key\":\"n\",\"type\":\"integer\",\"label\":\"Orders\"}", "{\"key\":\"n\",\"type\":\"number\",\"format\":\"currency\",\"currency\":\"EUR\",\"label\":\"Orders\"}");
+        var (made, madeBody) = await h.PostAsync(Api, money, Admin);
+        Assert.True(made == HttpStatusCode.Created, madeBody.ToString());
+        var (_, created) = await h.PostAsync($"{Api}/money/schedules", Schedule(new { kind = "messaging", channel = "email", to = new[] { "ana@example.com" } }), Admin);
+        var id = created.GetProperty("id").GetString();
+        Assert.Equal(HttpStatusCode.OK, (await h.PostAsync($"{Api}/money/schedules/{id}/run-now", null, Admin)).Status);
+        await h.Inner.Tick();
+        var sent = Assert.Single(h.Email.Sent);
+        Assert.Contains("Orders: 12.00 EUR", sent.Text);
+        // 22:30 UTC is already the 15th in Europe/Chisinau
+        Assert.Contains("2026-12-15", sent.Subject);
+    }
+
+    [Fact]
     public async Task MessagingDelivery_AttachesTheFiles_WhenAskedAndTheProviderCan()
     {
         await using var h = await StartAsync(attachments: true);

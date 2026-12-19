@@ -30,7 +30,7 @@ public class MessagingTemplateTests
             Assert.True(c["position"]!.GetValue<int>() == error.Position, $"{name}: position {error.Position}, expected {c["position"]}");
             return;
         }
-        Assert.Equal(c["expected"]!.GetValue<string>(), MessagingTemplate.Render(template, c["data"], html));
+        Assert.Equal(c["expected"]!.GetValue<string>(), MessagingTemplate.Render(template, c["data"], html, c["timeZone"]?.GetValue<string>()));
     }
 
     [Fact]

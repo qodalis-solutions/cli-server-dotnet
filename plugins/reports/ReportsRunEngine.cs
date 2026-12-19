@@ -384,7 +384,7 @@ public static partial class ReportsRunEngine
                 if (b.Type != "text") continue;
                 try
                 {
-                    texts[b.Id] = ReportsTemplate.Render(b.Markdown ?? "", textData);
+                    texts[b.Id] = ReportsTemplate.Render(b.Markdown ?? "", textData, false, timeZone);
                 }
                 catch (Exception e)
                 {

@@ -159,7 +159,7 @@ public sealed partial class MessagingTemplate
     private readonly record struct Scope(JsonNode? Item);
 
     /// <summary>Renders <paramref name="template"/> with <paramref name="data"/>; <paramref name="html"/> escapes <c>{{ }}</c> output.</summary>
-    public static string Render(string template, JsonNode? data, bool html = false) => Compile(template).Render(data, html);
+    public static string Render(string template, JsonNode? data, bool html = false, string? timeZone = null) => Compile(template).Render(data, html, timeZone);
 
     /// <summary>Limits of one template: nesting depth, loop iterations per render, output size.</summary>
     public const int MaxDepth = 20, MaxIterations = 10_000, MaxOutput = 1_048_576;
@@ -167,12 +167,27 @@ public sealed partial class MessagingTemplate
     private sealed class Budget
     {
         public int Iterations;
+        public TimeZoneInfo Zone = TimeZoneInfo.Utc;
     }
 
-    public string Render(JsonNode? data, bool html = false)
+    /// <summary>The zone the <c>date</c> filter shows: an IANA id; null, empty or unknown is UTC.</summary>
+    private static TimeZoneInfo ZoneOf(string? id)
+    {
+        if (string.IsNullOrEmpty(id)) return TimeZoneInfo.Utc;
+        try
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById(id);
+        }
+        catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException)
+        {
+            return TimeZoneInfo.Utc;
+        }
+    }
+
+    public string Render(JsonNode? data, bool html = false, string? timeZone = null)
     {
         var output = new StringBuilder();
-        Run(_nodes, data as JsonObject ?? [], [], html, output, new Budget());
+        Run(_nodes, data as JsonObject ?? [], [], html, output, new Budget { Zone = ZoneOf(timeZone) });
         return output.ToString();
     }
 
@@ -239,7 +254,7 @@ public sealed partial class MessagingTemplate
     private static string FormatNumber(JsonNode? v, int decimals) =>
         TryNumber(v, out var n) ? Math.Round(n, decimals, MidpointRounding.AwayFromZero).ToString("F" + decimals, CultureInfo.InvariantCulture) : Stringify(v);
 
-    private static string FormatDate(JsonNode? v, string format)
+    private static string FormatDate(JsonNode? v, string format, TimeZoneInfo zone)
     {
         DateTimeOffset date;
         if (v is JsonValue value && value.TryGetValue<string>(out var s))
@@ -248,7 +263,7 @@ public sealed partial class MessagingTemplate
         }
         else if (v is JsonValue number && number.TryGetValue<long>(out var ms)) date = DateTimeOffset.FromUnixTimeMilliseconds(ms);
         else return Stringify(v);
-        date = date.ToUniversalTime();
+        date = TimeZoneInfo.ConvertTime(date, zone);
         return Regex.Replace(format, "yyyy|MM|dd|HH|mm|ss", t => t.Value switch
         {
             "yyyy" => date.Year.ToString("D4", CultureInfo.InvariantCulture),
@@ -286,7 +301,7 @@ public sealed partial class MessagingTemplate
                     var text = v.Filter switch
                     {
                         "number" => FormatNumber(value, int.Parse(v.Arg!, CultureInfo.InvariantCulture)),
-                        "date" => FormatDate(value, v.Arg!),
+                        "date" => FormatDate(value, v.Arg!, budget.Zone),
                         "upper" => Stringify(value).ToUpperInvariant(),
                         "lower" => Stringify(value).ToLowerInvariant(),
                         _ => Stringify(value),

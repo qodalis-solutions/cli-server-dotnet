@@ -26,6 +26,9 @@ public sealed class SendInput
     public string? Template { get; set; }
     public JsonObject? Data { get; set; }
     public string? Language { get; set; }
+
+    /// <summary>IANA zone the templates' <c>date</c> filter shows (default UTC).</summary>
+    public string? TimeZone { get; set; }
     public string? Category { get; set; }
     public List<string>? Tags { get; set; }
     public string? Priority { get; set; }

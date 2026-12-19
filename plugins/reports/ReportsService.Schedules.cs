@@ -235,18 +235,20 @@ public sealed partial class ReportsService
         foreach (var b in def.Blocks.Where(b => b.Type == "stat"))
         {
             run.Stats.TryGetValue(b.Id, out var st);
-            stats.Add(new JsonObject { ["label"] = b.Label ?? b.Title ?? b.Id, ["value"] = st?.Value == null ? "–" : ReportsFormat.Value(st.Value, b.Format) });
+            // formatted with the column's format and currency (a currency stat shows its currency), in the run's time zone
+            var column = b.Dataset != null && run.Datasets.TryGetValue(b.Dataset, out var ds) ? ds.Columns.FirstOrDefault(c => c.Key == b.Value) : null;
+            stats.Add(new JsonObject { ["label"] = b.Label ?? b.Title ?? b.Id, ["value"] = st?.Value == null ? "–" : ReportsFormat.Value(st.Value, b.Format, column, run.TimeZone) });
         }
         var data = new JsonObject
         {
             ["report"] = new JsonObject { ["id"] = def.Id, ["title"] = def.Title },
-            ["run"] = new JsonObject { ["id"] = run.Id, ["date"] = run.StartedAt[..10], ["startedAt"] = run.StartedAt, ["status"] = run.Status, ["timeZone"] = run.TimeZone },
+            ["run"] = new JsonObject { ["id"] = run.Id, ["date"] = ReportsTime.FileStamp(DateTimeOffset.Parse(run.StartedAt, null, System.Globalization.DateTimeStyles.AssumeUniversal).ToUnixTimeMilliseconds(), run.TimeZone)[..10], ["startedAt"] = run.StartedAt, ["status"] = run.Status, ["timeZone"] = run.TimeZone },
             ["stats"] = stats,
             ["files"] = new JsonArray(files.Select(f => (JsonNode)new JsonObject { ["format"] = f.Format, ["name"] = f.Name, ["size"] = f.Size, ["url"] = attach || !linkable ? "" : f.Url }).ToArray()),
             ["attached"] = attach,
         };
         var attachments = attach ? files.Select(f => new AttachmentInput { Name = f.Name, ContentType = f.ContentType.Split(';')[0], Content = f.Bytes }).ToList() : null;
-        SendInput Make() => new() { Channel = d.Channel, Template = DeliveryTemplate, Data = (JsonObject)data.DeepClone(), Attachments = attachments };
+        SendInput Make() => new() { Channel = d.Channel, Template = DeliveryTemplate, Data = (JsonObject)data.DeepClone(), Attachments = attachments, TimeZone = run.TimeZone };
         var addresses = (d.To ?? []).Where(t => !t.StartsWith("user:", StringComparison.Ordinal)).ToList();
         var users = (d.To ?? []).Where(t => t.StartsWith("user:", StringComparison.Ordinal)).Select(t => t[5..]).ToList();
         if (addresses.Count > 0)
