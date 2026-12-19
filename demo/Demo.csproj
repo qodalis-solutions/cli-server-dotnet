@@ -38,6 +38,8 @@
         <ProjectReference Include="../plugins/portal/Qodalis.Cli.Plugin.Portal.csproj" />
         <ProjectReference Include="../plugins/content/Qodalis.Cli.Plugin.Content.csproj" />
         <ProjectReference Include="../plugins/reports/Qodalis.Cli.Plugin.Reports.csproj" />
+        <ProjectReference Include="../plugins/reports-xlsx/Qodalis.Cli.Plugin.Reports.Xlsx.csproj" />
+        <ProjectReference Include="../plugins/reports-pdf/Qodalis.Cli.Plugin.Reports.Pdf.csproj" />
         <ProjectReference Include="../plugins/messaging/Qodalis.Cli.Plugin.Messaging.csproj" />
         <ProjectReference Include="../plugins/messaging-smtp/Qodalis.Cli.Plugin.Messaging.Smtp.csproj" />
         <ProjectReference Include="../plugins/messaging-resend/Qodalis.Cli.Plugin.Messaging.Resend.csproj" />
