@@ -16,6 +16,7 @@ COPY plugins/public-api/Qodalis.Cli.Plugin.PublicApi.csproj plugins/public-api/
 COPY plugins/docs/Qodalis.Cli.Plugin.Docs.csproj plugins/docs/
 COPY plugins/portal/Qodalis.Cli.Plugin.Portal.csproj plugins/portal/
 COPY plugins/content/Qodalis.Cli.Plugin.Content.csproj plugins/content/
+COPY plugins/reports/Qodalis.Cli.Plugin.Reports.csproj plugins/reports/
 COPY plugins/messaging/Qodalis.Cli.Plugin.Messaging.csproj plugins/messaging/
 COPY plugins/messaging-smtp/Qodalis.Cli.Plugin.Messaging.Smtp.csproj plugins/messaging-smtp/
 COPY plugins/messaging-resend/Qodalis.Cli.Plugin.Messaging.Resend.csproj plugins/messaging-resend/
