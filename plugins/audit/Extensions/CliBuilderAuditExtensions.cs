@@ -34,6 +34,8 @@ public static class CliBuilderAuditExtensions
             // The Console's Audit page, when the package carries its build
             builder.AddConsoleModule(CliConsoleModules.Audit, typeof(CliAuditController).Assembly);
             builder.Services.TryAddSingleton<IAuditStore, InMemoryAuditStore>();
+            // The reports plugin, when mounted, adds the audit report
+            builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Reports.ICliReportContributor, AuditReports>();
         }
 
         PublishRecordedEntries(builder.Services);

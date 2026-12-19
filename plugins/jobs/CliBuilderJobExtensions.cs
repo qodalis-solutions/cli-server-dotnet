@@ -182,6 +182,9 @@ public static class CliBuilderJobExtensions
         builder.Services.AddSingleton<ICliJobRegistry>(sp => sp.GetRequiredService<CliJobScheduler>());
         builder.Services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<CliJobScheduler>());
 
+        // The reports plugin, when mounted, adds the jobs reports
+        builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Reports.ICliReportContributor, JobsReports>();
+
         // What the API, MCP tools and Console work on (replaceable with SetJobManager)
         builder.Services.AddScoped<ICliJobManager, SchedulerJobManager>();
 
