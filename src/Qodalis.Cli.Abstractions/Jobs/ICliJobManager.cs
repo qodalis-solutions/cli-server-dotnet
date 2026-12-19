@@ -140,6 +140,9 @@ public class CliJobInfo
     /// <summary>Gets or sets the cron expression, when the job runs on one.</summary>
     public string? Schedule { get; set; }
 
+    /// <summary>Gets or sets the IANA time zone the cron expression is evaluated in; <c>null</c> for UTC and for jobs without a cron expression.</summary>
+    public string? TimeZone { get; set; }
+
     /// <summary>Gets or sets the interval, when the job runs on one.</summary>
     public TimeSpan? Interval { get; set; }
 

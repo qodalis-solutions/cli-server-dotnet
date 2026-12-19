@@ -209,11 +209,21 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
         return deleted;
     }
 
+    /// <summary>True for an IANA time zone name the runtime knows.</summary>
+    public static bool IsValidTimeZone(string? timeZone) =>
+        !string.IsNullOrWhiteSpace(timeZone) && TimeZoneInfo.TryFindSystemTimeZoneById(timeZone.Trim(), out _);
+
+    /// <summary>The zone a cron job's schedule is evaluated in: its <see cref="CliJobOptions.TimeZone"/>, UTC without one.</summary>
+    private static TimeZoneInfo ZoneOf(CliJobOptions options) =>
+        options.TimeZone is { Length: > 0 } id && TimeZoneInfo.TryFindSystemTimeZoneById(id.Trim(), out var zone) ? zone : TimeZoneInfo.Utc;
+
     internal JobRegistration Register(ICliJob job, CliJobOptions options)
     {
         var name = options.Name ?? job.GetType().Name;
         options.Name ??= name;
         options.Description ??= name;
+        if (options.TimeZone != null && !IsValidTimeZone(options.TimeZone))
+            throw new ArgumentException($"Job '{name}': TimeZone must be an IANA time zone such as Europe/Chisinau", nameof(options));
         if (options.MaxConcurrentRuns < 1)
             throw new ArgumentOutOfRangeException(nameof(options), options.MaxConcurrentRuns,
                 $"Job '{name}': MaxConcurrentRuns must be at least 1");
@@ -342,7 +352,7 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
     private static bool IsDueOnStart(JobRegistration reg, DateTime now)
     {
         if (reg.Options.Schedule == null || reg.LastRunAt is not { } last) return true;
-        var missed = CronExpression.Parse(reg.Options.Schedule).GetNextOccurrence(JobExecutionQuery.AsUtc(last));
+        var missed = CronExpression.Parse(reg.Options.Schedule).GetNextOccurrence(JobExecutionQuery.AsUtc(last), ZoneOf(reg.Options));
         return missed != null && missed.Value <= now;
     }
 
@@ -523,7 +533,14 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
         var reg = GetRegistration(jobId);
         var maxConcurrentRuns = reg.Options.MaxConcurrentRuns;
         var tags = reg.Options.Tags;
+        var timeZone = reg.Options.TimeZone;
         update(reg.Options);
+        if (reg.Options.TimeZone != null && !IsValidTimeZone(reg.Options.TimeZone))
+        {
+            var invalid = reg.Options.TimeZone;
+            reg.Options.TimeZone = timeZone;
+            throw new ArgumentException($"Invalid time zone '{invalid}' (an IANA name such as Europe/Chisinau)", nameof(CliJobOptions.TimeZone));
+        }
         try
         {
             reg.Options.Tags = CliJobTags.Normalize(reg.Options.Tags);
@@ -592,9 +609,10 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
     private void ScheduleCron(JobRegistration reg, CronExpression cron, DateTime after, int generation)
     {
         var now = Now;
-        var next = cron.GetNextOccurrence(after);
+        var zone = ZoneOf(reg.Options);
+        var next = cron.GetNextOccurrence(after, zone);
         if (next != null && next.Value <= now)
-            next = cron.GetNextOccurrence(now);
+            next = cron.GetNextOccurrence(now, zone);
         if (next == null)
         {
             reg.NextRunAt = null;

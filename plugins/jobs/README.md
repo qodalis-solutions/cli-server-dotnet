@@ -89,6 +89,7 @@ To run a job from your own code (e.g. when something happened), resolve `ICliJob
 | `Group` | `string?` | `null` | Logical grouping |
 | `Tags` | `IReadOnlyList<string>` | `[]` | Free-form labels to filter jobs by (`country:ro`, `bank`): each 1-64 characters without commas, at most 20, trimmed, duplicates (ignoring case) dropped (`CliJobTags`). Job info always carries `tags`; a custom `ICliJobManager` fills `CliJobInfo.Tags` |
 | `Schedule` | `string?` | `null` | Cron expression (5-field) |
+| `TimeZone` | `string?` | `null` | IANA time zone the cron `Schedule` is evaluated in (`Europe/Chisinau`; see [Time zone of a cron schedule](#time-zone-of-a-cron-schedule)); `null`: UTC |
 | `Interval` | `TimeSpan?` | `null` | Fixed interval between runs; across restarts the next run is the last run plus the interval |
 | `RunOnStart` | `bool` | `false` | Run when the scheduler starts unless the job ran recently (active jobs only; see [Run on start](#run-on-start)) |
 | `Enabled` | `bool` | `true` | Whether the job starts active. `false` keeps it stopped whatever state was saved; otherwise a saved pause or stop (made from the API) is kept across restarts |
@@ -96,6 +97,10 @@ To run a job from your own code (e.g. when something happened), resolve `ICliJob
 | `Timeout` | `TimeSpan?` | `null` | Max execution duration |
 | `OverlapPolicy` | `JobOverlapPolicy` | `Skip` | What a due run does when `MaxConcurrentRuns` runs are going: `Skip`, `Queue`, or `Cancel` |
 | `MaxConcurrentRuns` | `int` | `1` | How many runs of the job may go at the same time (at least 1) |
+
+## Time zone of a cron schedule
+
+`TimeZone` (an IANA name such as `Europe/Chisinau`) in the job options is the zone the `Schedule` cron is evaluated in, across daylight saving changes: `0 9 * * *` with `America/New_York` runs at 09:00 New York time all year. Default: UTC, as before. It applies to the next run, the missed-run check at start, `UpdateOptionsAsync` and validation (registering or updating a job with an unknown zone throws an `ArgumentException`); job info (`GET /jobs`) shows `timeZone` for a cron job, and `PUT /jobs/{id} { "timeZone": "Europe/Chisinau" }` sets it like `schedule` (an unknown zone answers `400 INVALID_TIME_ZONE`; `null` goes back to UTC). Interval jobs ignore it. It is part of the registered options, like the schedule: nothing about the zone is stored, so a change made through the API lasts until the process restarts.
 
 ## Concurrent runs
 
@@ -224,7 +229,7 @@ All endpoints are mounted at `/api/v1/qcli/jobs`.
 | POST | `/{id}/resume` | Resume a paused job |
 | POST | `/{id}/stop` | Stop job: cancel every running run, drop a queued one, disable the schedule |
 | POST | `/{id}/cancel` | Cancel every running run and drop a queued one (`409 JOB_NOT_RUNNING` when idle) |
-| PUT | `/{id}` | Update job options: `description`, `group`, `tags` (replaces them, `null` clears, invalid tags are `400 INVALID_VALUE`), `schedule`, `interval`, `maxRetries`, `retryDelay`, `retryStrategy`, `timeout`, `overlapPolicy`, `maxConcurrentRuns` (an integer >= 1: below 1 is `400 INVALID_VALUE`, a non-integer is `400` too) |
+| PUT | `/{id}` | Update job options: `description`, `group`, `tags` (replaces them, `null` clears, invalid tags are `400 INVALID_VALUE`), `schedule`, `timeZone` (an unknown zone is `400 INVALID_TIME_ZONE`, `null` goes back to UTC), `interval`, `maxRetries`, `retryDelay`, `retryStrategy`, `timeout`, `overlapPolicy`, `maxConcurrentRuns` (an integer >= 1: below 1 is `400 INVALID_VALUE`, a non-integer is `400` too) |
 | GET | `/{id}/history` | Paginated execution history |
 | GET | `/{id}/history/{execId}` | Execution detail with logs |
 | DELETE | `/{id}/history/{execId}` | Delete a finished run and its logs (`404 EXECUTION_NOT_FOUND`, `409 EXECUTION_RUNNING`) |

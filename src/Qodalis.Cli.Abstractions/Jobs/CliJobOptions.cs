@@ -32,6 +32,13 @@ public class CliJobOptions
     public string? Schedule { get; set; }
 
     /// <summary>
+    /// Gets or sets the IANA time zone (<c>Europe/Chisinau</c>) the cron <see cref="Schedule"/> is evaluated in, across daylight
+    /// saving changes: <c>0 9 * * *</c> with <c>America/New_York</c> runs at 09:00 New York time all year. Applies to the next run,
+    /// the missed-run check on start, updates and validation. Default <c>null</c>: UTC, as before. Not used by interval jobs.
+    /// </summary>
+    public string? TimeZone { get; set; }
+
+    /// <summary>
     /// Gets or sets the interval between job executions. Across restarts the rhythm is kept: the next run is the
     /// last run plus the interval (right away when that has passed).
     /// </summary>
