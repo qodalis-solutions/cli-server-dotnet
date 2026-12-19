@@ -193,7 +193,7 @@ public sealed partial class ReportsService
         if (run.Status == "failed")
         {
             await Finish(run, "failed");
-            throw new InvalidOperationException($"the run failed: {run.Datasets.Values.FirstOrDefault(d => d.Error != null)?.Error?.Message ?? "no dataset ran"}");
+            throw new ReportException(500, "run_failed", $"the run failed: {run.Datasets.Values.FirstOrDefault(d => d.Error != null)?.Error?.Message ?? "no dataset ran"}");
         }
         var files = new List<DeliveredFile>();
         foreach (var format in s.Formats)
@@ -206,10 +206,10 @@ public sealed partial class ReportsService
         {
             await DeliverAsync(run, files, s, def, ct);
         }
-        catch
+        catch (Exception ex)
         {
             await Finish(run, "delivery_failed");
-            throw;
+            throw new ReportException(502, "delivery_failed", $"the run was stored but its delivery failed: {ex.Message}");
         }
         await Finish(run, run.Status);
         return run;
