@@ -190,6 +190,8 @@ public static class MvcBuilderExtensions
         builder.Services.AddSingleton<IDataExplorerRegistry>(sp => sp.GetRequiredService<DataExplorerRegistry>());
 
         builder.Services.AddSingleton<IDataExplorerExecutorService, DataExplorerExecutorService>();
+        // For plugins: exists from the start (also with no source) and reads the sources when called
+        builder.Services.AddSingleton<ICliDataExplorerService, DataExplorerService>();
 
         return builder;
     }

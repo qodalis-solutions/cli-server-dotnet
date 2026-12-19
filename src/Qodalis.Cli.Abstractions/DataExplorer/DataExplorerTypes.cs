@@ -9,6 +9,10 @@ namespace Qodalis.Cli.Abstractions.DataExplorer;
 [JsonConverter(typeof(CamelCaseEnumConverter))]
 public enum DataExplorerLanguage { Sql, Json, Shell, Graphql, Redis, Elasticsearch }
 
+/// <summary>The SQL dialect of a <c>sql</c> source (what a query builder or report compiles to).</summary>
+[JsonConverter(typeof(CamelCaseEnumConverter))]
+public enum DataExplorerDialect { Postgres, Mssql, Mysql, Sqlite }
+
 /// <summary>
 /// The output format for data explorer query results.
 /// </summary>
@@ -64,6 +68,9 @@ public class DataExplorerProviderOptions
 
     /// <summary>Gets or sets the query language used by this provider.</summary>
     public DataExplorerLanguage Language { get; set; } = DataExplorerLanguage.Sql;
+
+    /// <summary>Gets or sets the SQL dialect, for <c>sql</c> sources whose database is known (set by the PostgreSQL, SQL Server, MySQL and SQLite plugins).</summary>
+    public DataExplorerDialect? Dialect { get; set; }
 
     /// <summary>Gets or sets the default output format for query results.</summary>
     public DataExplorerOutputFormat DefaultOutputFormat { get; set; } = DataExplorerOutputFormat.Table;
@@ -124,6 +131,9 @@ public class DataExplorerProviderOptions
     /// <see cref="DataExplorerResult.ExecutedQuery"/> then shows the query that ran. Default <c>true</c>.
     /// </summary>
     public bool FixNameCase { get; set; } = true;
+
+    /// <summary>A shallow copy (the lists are shared): used to tighten the options of a single run.</summary>
+    public DataExplorerProviderOptions Clone() => (DataExplorerProviderOptions)MemberwiseClone();
 }
 
 /// <summary>
@@ -162,6 +172,19 @@ public static class DataExplorerErrorCodes
 
     /// <summary>No source has that name.</summary>
     public const string UnknownSource = "unknown_source";
+
+    /// <summary>The query uses a <c>@name</c> parameter that was not given (HTTP 400).</summary>
+    public const string MissingParameter = "missing_parameter";
+}
+
+/// <summary>
+/// Thrown by a provider (or the parameter binding) for a failure with a stable code (<see cref="DataExplorerErrorCodes"/>):
+/// the executor puts it in <see cref="DataExplorerResult.ErrorCode"/>.
+/// </summary>
+public class DataExplorerException(string message, string code) : Exception(message)
+{
+    /// <summary>The error code (<see cref="DataExplorerErrorCodes"/>).</summary>
+    public string Code { get; } = code;
 }
 
 /// <summary>
@@ -242,7 +265,8 @@ public class DataExplorerResult
 
     /// <summary>
     /// Why the server refused the query, when it did (see <see cref="DataExplorerErrorCodes"/>): <c>forbidden</c>
-    /// (403), <c>rate_limited</c> (429), <c>read_only</c>, <c>object_not_allowed</c>, <c>masked_column</c>, <c>unknown_source</c>.
+    /// (403), <c>rate_limited</c> (429), <c>read_only</c>, <c>object_not_allowed</c>, <c>masked_column</c>, <c>unknown_source</c>,
+    /// <c>missing_parameter</c>.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ErrorCode { get; set; }
@@ -276,6 +300,10 @@ public class DataExplorerSourceInfo
 
     /// <summary>Gets or sets the query language.</summary>
     public DataExplorerLanguage Language { get; set; }
+
+    /// <summary>Gets or sets the SQL dialect, when the source's plugin says it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DataExplorerDialect? Dialect { get; set; }
 
     /// <summary>Gets or sets the default output format.</summary>
     public DataExplorerOutputFormat DefaultOutputFormat { get; set; }

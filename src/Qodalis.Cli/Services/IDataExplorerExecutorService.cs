@@ -32,4 +32,16 @@ public interface IDataExplorerExecutorService
         DataExplorerExecuteRequest request,
         DataExplorerCaller? caller,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Like <see cref="ExecuteAsync(DataExplorerExecuteRequest, DataExplorerCaller?, CancellationToken)"/> with what a
+    /// trusted caller (a plugin, through <c>ICliDataExplorerService</c>) adds: <paramref name="run"/> can only make the
+    /// run stricter than the source's own rules. A cancelled <paramref name="cancellationToken"/> answers
+    /// <c>Query cancelled</c> in the result.
+    /// </summary>
+    Task<DataExplorerResult> ExecuteAsync(
+        DataExplorerExecuteRequest request,
+        DataExplorerCaller? caller,
+        DataExplorerRunOptions run,
+        CancellationToken cancellationToken = default);
 }

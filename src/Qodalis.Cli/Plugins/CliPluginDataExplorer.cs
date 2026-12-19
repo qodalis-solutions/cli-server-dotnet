@@ -16,6 +16,10 @@ public sealed class CliDataExplorerSourceSpec
     public required string Description { get; init; }
 
     public DataExplorerLanguage Language { get; init; } = DataExplorerLanguage.Sql;
+
+    /// <summary>The SQL dialect of a <c>sql</c> source whose database is known (what a query builder or report compiles to).</summary>
+    public DataExplorerDialect? Dialect { get; init; }
+
     public DataExplorerOutputFormat OutputFormat { get; init; } = DataExplorerOutputFormat.Table;
 
     /// <summary>The settings besides name, description, readOnly, timeoutMs and maxRows (the connection, ...).</summary>
@@ -65,6 +69,7 @@ public static class CliPluginDataExplorerExtensions
                 Name = settings.Text("name") is { Length: > 0 } name ? name : spec.Name,
                 Description = settings.Text("description") is { Length: > 0 } text ? text : spec.Description,
                 Language = spec.Language,
+                Dialect = spec.Dialect,
                 DefaultOutputFormat = spec.OutputFormat,
                 ReadOnly = settings.Flag("readOnly", true),
                 Timeout = (int)settings.Number("timeoutMs", 30000),

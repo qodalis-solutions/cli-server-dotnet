@@ -27,6 +27,7 @@ public sealed class PostgresPluginEntry : ICliPluginEntry
         Name = "postgres",
         Description = "PostgreSQL database",
         Language = DataExplorerLanguage.Sql,
+        Dialect = DataExplorerDialect.Postgres,
         OutputFormat = DataExplorerOutputFormat.Table,
         Connection =
         [

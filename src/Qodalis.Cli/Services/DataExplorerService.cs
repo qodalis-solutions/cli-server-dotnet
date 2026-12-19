@@ -1,0 +1,63 @@
+using Qodalis.Cli.Abstractions.DataExplorer;
+
+namespace Qodalis.Cli.Services;
+
+/// <summary>
+/// The <see cref="ICliDataExplorerService"/> plugins get from DI: the sources, their schemas and a read-only
+/// <see cref="ExecuteAsync"/> through the API's executor (<see cref="IDataExplorerExecutorService"/>).
+/// </summary>
+public sealed class DataExplorerService(IDataExplorerRegistry registry, IDataExplorerExecutorService executor) : ICliDataExplorerService
+{
+    /// <summary>The permission the API asks for besides a source's own (an open server has no caller permissions to check).</summary>
+    public const string QueryPermission = "data:query";
+
+    /// <inheritdoc />
+    public IReadOnlyList<CliDataExplorerSource> Sources() => registry.GetSources().Select(s => new CliDataExplorerSource
+    {
+        Name = s.Name,
+        Language = s.Language,
+        Dialect = s.Dialect,
+        ReadOnly = true,
+        Description = s.Description,
+    }).ToList();
+
+    /// <inheritdoc />
+    public async Task<DataExplorerSchemaResult> SchemaAsync(string name, CancellationToken cancellationToken = default)
+    {
+        var entry = registry.Get(name) ?? throw new InvalidOperationException($"Unknown data source: '{name}'");
+        var schema = await entry.Provider.GetSchemaAsync(entry.Options, cancellationToken)
+            ?? throw new InvalidOperationException($"Data source '{name}' has no schema support");
+        return DataExplorerPolicy.FilterSchema(schema, entry.Options);
+    }
+
+    /// <inheritdoc />
+    public async Task<DataExplorerResult> ExecuteAsync(CliDataExplorerRequest request, CancellationToken cancellationToken = default)
+    {
+        var run = new DataExplorerRunOptions
+        {
+            ReadOnly = true,
+            MaxRows = request.MaxRows,
+            TimeoutMs = request.TimeoutMs,
+            Trusted = request.Caller == null,
+            Origin = request.Origin,
+        };
+        try
+        {
+            return await executor.ExecuteAsync(
+                new DataExplorerExecuteRequest { Source = request.Source, Query = request.Query, Parameters = request.Parameters },
+                request.Caller, run, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return new DataExplorerResult { Success = false, Source = request.Source, Error = "Query cancelled" };
+        }
+    }
+
+    /// <inheritdoc />
+    public bool CanQuery(DataExplorerCaller caller, string source)
+    {
+        if (registry.Get(source) is not { } entry) return false;
+        if (caller.HasPermission != null && !caller.HasPermission(QueryPermission)) return false;
+        return DataExplorerPolicy.MissingPermissions(entry.Options.RequiredPermissions, caller).Count == 0;
+    }
+}

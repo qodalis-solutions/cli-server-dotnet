@@ -9,6 +9,31 @@ using Qodalis.Cli.Security;
 namespace Qodalis.Cli.Services;
 
 /// <summary>
+/// What a trusted caller (a plugin, through <c>ICliDataExplorerService</c>) adds to a request: it can only make the run
+/// stricter than the source's own rules, never looser. Kept apart from the request, which the API takes from a client.
+/// </summary>
+public sealed class DataExplorerRunOptions
+{
+    /// <summary>Refuse writes whatever the source's own <c>ReadOnly</c> (the source's read-only transaction applies too).</summary>
+    public bool ReadOnly { get; init; }
+
+    /// <summary>At most this many rows (lowers the source's <c>MaxRows</c>).</summary>
+    public int? MaxRows { get; init; }
+
+    /// <summary>Gives up after this many milliseconds (lowers the source's <c>Timeout</c>).</summary>
+    public int? TimeoutMs { get; init; }
+
+    /// <summary>
+    /// Trusted code with no caller (a plugin's own access): not rate-limited, so it neither shares the anonymous bucket
+    /// with API callers nor starves on it. Set by the data explorer service only, never from an API request.
+    /// </summary>
+    public bool Trusted { get; init; }
+
+    /// <summary>Who runs it: <c>origin</c> in the audit entry's properties.</summary>
+    public string? Origin { get; init; }
+}
+
+/// <summary>
 /// Service for executing data explorer queries against registered providers: the source's permissions, rate limit,
 /// read-only rules, allowed objects and masked columns first, then the provider with a timeout, then the row limit,
 /// the masked-columns check of the result, column masking and the audit entry (event <c>data_query</c>).
@@ -59,9 +84,17 @@ public class DataExplorerExecutorService : IDataExplorerExecutorService
         ExecuteAsync(request, null, cancellationToken);
 
     /// <inheritdoc />
+    public Task<DataExplorerResult> ExecuteAsync(
+        DataExplorerExecuteRequest request,
+        DataExplorerCaller? caller,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(request, caller, new DataExplorerRunOptions(), cancellationToken);
+
+    /// <inheritdoc />
     public async Task<DataExplorerResult> ExecuteAsync(
         DataExplorerExecuteRequest request,
         DataExplorerCaller? caller,
+        DataExplorerRunOptions run,
         CancellationToken cancellationToken = default)
     {
         var entry = _registry.Get(request.Source);
@@ -78,18 +111,32 @@ public class DataExplorerExecutorService : IDataExplorerExecutorService
         }
 
         var (provider, options) = entry.Value;
+        // A trusted caller's limits only tighten the source's own
+        if (run.ReadOnly && !options.ReadOnly)
+        {
+            options = options.Clone();
+            options.ReadOnly = true;
+        }
+        if (run.MaxRows is > 0 and var maxRows && (options.MaxRows <= 0 || maxRows < options.MaxRows))
+        {
+            options = ReferenceEquals(options, entry.Value.Options) ? options.Clone() : options;
+            options.MaxRows = maxRows;
+        }
+        var timeout = options.Timeout;
+        if (run.TimeoutMs is > 0 and var runTimeout && runTimeout < timeout) timeout = runTimeout;
+        var origin = run.Origin;
 
         var missing = DataExplorerPolicy.MissingPermissions(options.RequiredPermissions, caller);
         if (missing.Count > 0)
         {
             return await RefuseAsync(request, options, caller,
-                $"forbidden: missing permission {string.Join(", ", missing)}", DataExplorerErrorCodes.Forbidden);
+                $"forbidden: missing permission {string.Join(", ", missing)}", DataExplorerErrorCodes.Forbidden, origin);
         }
-        if (!_rateLimiter.TryAcquire(options, caller))
+        if (!run.Trusted && !_rateLimiter.TryAcquire(options, caller))
         {
             var limit = options.RateLimit!;
             return await RefuseAsync(request, options, caller,
-                $"Too many queries: at most {limit.MaxQueries} per {limit.WindowSeconds} s", DataExplorerErrorCodes.RateLimited);
+                $"Too many queries: at most {limit.MaxQueries} per {limit.WindowSeconds} s", DataExplorerErrorCodes.RateLimited, origin);
         }
         var query = request.Query;
         var sw = Stopwatch.StartNew();
@@ -99,15 +146,15 @@ public class DataExplorerExecutorService : IDataExplorerExecutorService
             if (options.ReadOnly && !provider.ReadOnlyQueries &&
                 DataExplorerPolicy.ReadOnlyError(options.Language, query) is { } readOnlyError)
             {
-                return await RefuseAsync(request, options, caller, readOnlyError, DataExplorerErrorCodes.ReadOnly);
+                return await RefuseAsync(request, options, caller, readOnlyError, DataExplorerErrorCodes.ReadOnly, origin);
             }
             if (DataExplorerPolicy.ObjectsError(options, query) is { } objectsError)
             {
-                return await RefuseAsync(request, options, caller, objectsError, DataExplorerErrorCodes.ObjectNotAllowed);
+                return await RefuseAsync(request, options, caller, objectsError, DataExplorerErrorCodes.ObjectNotAllowed, origin);
             }
             if (DataExplorerPolicy.MaskedColumnError(options, query) is { } maskedError)
             {
-                return await RefuseAsync(request, options, caller, maskedError, DataExplorerErrorCodes.MaskedColumn);
+                return await RefuseAsync(request, options, caller, maskedError, DataExplorerErrorCodes.MaskedColumn, origin);
             }
 
             var context = new DataExplorerExecutionContext
@@ -120,11 +167,12 @@ public class DataExplorerExecutorService : IDataExplorerExecutorService
             try
             {
                 using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeoutCts.CancelAfter(options.Timeout);
+                timeoutCts.CancelAfter(timeout);
 
                 _logger.LogInformation("Executing data explorer query on source '{Source}': {Query}", request.Source, query);
 
-                result = await provider.ExecuteAsync(context, timeoutCts.Token);
+                // Most drivers ignore the token: the run is given up on when it fires
+                result = await RaceAsync(provider.ExecuteAsync(context, timeoutCts.Token), timeoutCts.Token);
 
                 sw.Stop();
                 result.ExecutionTime = sw.ElapsedMilliseconds;
@@ -163,8 +211,18 @@ public class DataExplorerExecutorService : IDataExplorerExecutorService
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 sw.Stop();
-                _logger.LogWarning("Data explorer query timed out on source '{Source}' after {Timeout}ms", request.Source, options.Timeout);
-                result = Failure(request.Source, options, $"Query timed out after {options.Timeout}ms", sw.ElapsedMilliseconds);
+                _logger.LogWarning("Data explorer query timed out on source '{Source}' after {Timeout}ms", request.Source, timeout);
+                result = Failure(request.Source, options, $"Query timed out after {timeout}ms", sw.ElapsedMilliseconds);
+            }
+            catch (OperationCanceledException)
+            {
+                sw.Stop();
+                result = Failure(request.Source, options, "Query cancelled", sw.ElapsedMilliseconds);
+            }
+            catch (DataExplorerException ex)
+            {
+                sw.Stop();
+                result = Failure(request.Source, options, ex.Message, sw.ElapsedMilliseconds, ex.Code);
             }
             catch (Exception ex)
             {
@@ -187,8 +245,22 @@ public class DataExplorerExecutorService : IDataExplorerExecutorService
             break;
         }
 
-        await AuditAsync(request, options, caller, result, sw.ElapsedMilliseconds);
+        await AuditAsync(request, options, caller, result, sw.ElapsedMilliseconds, origin);
         return result;
+    }
+
+    /// <summary>Waits for <paramref name="task"/> or for <paramref name="token"/>, whichever comes first (the abandoned task's outcome is observed and dropped).</summary>
+    private static async Task<T> RaceAsync<T>(Task<T> task, CancellationToken token)
+    {
+        if (task.IsCompleted) return await task;
+        var cancelled = new TaskCompletionSource();
+        await using (token.Register(() => cancelled.TrySetResult()))
+        {
+            if (await Task.WhenAny(task, cancelled.Task) == task) return await task;
+        }
+        _ = task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        token.ThrowIfCancellationRequested();
+        return await task;
     }
 
     /// <summary>The source's schema as its callers see it, or null when the provider cannot give one.</summary>
@@ -215,11 +287,12 @@ public class DataExplorerExecutorService : IDataExplorerExecutorService
     DataExplorerProviderOptions options,
     DataExplorerCaller? caller,
     string error,
-    string errorCode)
+    string errorCode,
+    string? origin = null)
     {
         _logger.LogWarning("Data explorer query refused on source '{Source}' ({Code}): {Error}", request.Source, errorCode, error);
         var result = Failure(request.Source, options, error, 0, errorCode);
-        await AuditAsync(request, options, caller, result, 0);
+        await AuditAsync(request, options, caller, result, 0, origin);
         return result;
     }
 
@@ -248,7 +321,8 @@ public class DataExplorerExecutorService : IDataExplorerExecutorService
         DataExplorerProviderOptions options,
         DataExplorerCaller? caller,
         DataExplorerResult result,
-        long durationMs)
+        long durationMs,
+        string? origin = null)
     {
         if (!options.Audit) return;
         try
@@ -267,6 +341,7 @@ public class DataExplorerExecutorService : IDataExplorerExecutorService
                 ["rowCount"] = result.RowCount,
                 ["durationMs"] = durationMs,
             };
+            if (origin != null) properties["origin"] = origin;
             if (result.Error != null) properties["error"] = result.Error;
             if (result.ExecutedQuery != null) properties["executedQuery"] = Truncate(result.ExecutedQuery);
 

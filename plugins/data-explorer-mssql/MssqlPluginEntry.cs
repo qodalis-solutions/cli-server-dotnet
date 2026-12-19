@@ -27,6 +27,7 @@ public sealed class MssqlPluginEntry : ICliPluginEntry
         Name = "mssql",
         Description = "SQL Server database",
         Language = DataExplorerLanguage.Sql,
+        Dialect = DataExplorerDialect.Mssql,
         OutputFormat = DataExplorerOutputFormat.Table,
         Connection =
         [

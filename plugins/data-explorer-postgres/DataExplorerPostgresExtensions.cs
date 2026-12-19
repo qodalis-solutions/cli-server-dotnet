@@ -17,6 +17,10 @@ public static class DataExplorerPostgresExtensions
     /// <returns>The CLI builder for chaining.</returns>
     public static CliBuilder AddDataExplorerPostgres(this CliBuilder builder, string connectionString, Action<DataExplorerProviderOptions> configure)
     {
-        return builder.AddDataExplorerProvider(new PostgresDataExplorerProvider(connectionString), configure);
+        return builder.AddDataExplorerProvider(new PostgresDataExplorerProvider(connectionString), o =>
+        {
+            o.Dialect = DataExplorerDialect.Postgres;
+            configure(o);
+        });
     }
 }
