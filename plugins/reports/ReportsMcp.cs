@@ -36,8 +36,7 @@ public sealed class ReportsMcpToolProvider(ReportsService service) : IMcpToolPro
             catch (ReportException ex)
             {
                 var body = JsonSerializer.SerializeToNode(ex.ToBody(), ReportsJson.Options) as JsonObject ?? [];
-                var where = body["path"] is JsonValue p && p.TryGetValue<string>(out var path) && path.Length > 0 ? $", path: {path}" : "";
-                return new McpToolResult { Text = $"{ex.Message} (code: {ex.Code}{where})", Structured = body, IsError = true };
+                return new McpToolResult { Text = ReportsProcessor.ErrorOf(ex), Structured = body, IsError = true };
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             {

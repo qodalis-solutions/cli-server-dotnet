@@ -20,7 +20,7 @@ public sealed class ReportsCommands : ReportsProcessor
         Processors = [new ListReports(service, services), new ShowReport(service, services), new RunReport(service, services), new ExportReport(service, services),
             new ListRuns(service, services), new ListSchedules(service, services), new ScheduleGroup(service, services),
             new CreateReport(service, services), new EditReport(service, services), new SetReport(service, services),
-            new ReportsGroup(service, services, "params", "Parameters of a report: add, rm", "Usage: reports params add <id> --key k --type t | reports params rm <id> <key>", new ParamsAdd(service, services), new ParamsRemove(service, services)),
+            new ReportsGroup(service, services, "params", "Parameters of a report: add, rm", "Usage: reports params add <id> --param-def key:type[:default] | reports params rm <id> <key>", new ParamsAdd(service, services), new ParamsRemove(service, services)),
             new ReportsGroup(service, services, "datasets", "Datasets of a report: add, edit, rm", "Usage: reports datasets add|edit|rm <id> ...", new DatasetsAdd(service, services), new DatasetsEdit(service, services), new DatasetsRemove(service, services)),
             new ReportsGroup(service, services, "blocks", "Blocks of a report: add, edit, rm, move", "Usage: reports blocks add|edit|rm|move <id> ...", new BlocksAdd(service, services), new BlocksEdit(service, services), new BlocksRemove(service, services), new BlocksMove(service, services)),
             new ImportReport(service, services), new DefinitionReport(service, services), new DuplicateReport(service, services), new RemoveReport(service, services), new PreviewReport(service, services)];
@@ -57,15 +57,19 @@ public abstract class ReportsProcessor : CliCommandProcessor, ICliOutputCommandP
         }
         catch (Exception ex) when (ex is ReportException or ArgumentException or InvalidOperationException)
         {
-            output.Error($"Error: {ex.Message}");
+            output.Error($"Error: {ErrorOf(ex)}");
             return 1;
         }
         catch (WizardCancelled)
         {
-            output.Info("Cancelled; nothing was saved.");
-            return 0;
+            output.Info("Cancelled.");
+            return 1;
         }
     }
+
+    /// <summary>The message of a failed command; a definition error leads with its path (<c>blocks[0].value: the column does not exist</c>).</summary>
+    internal static string ErrorOf(Exception ex) =>
+        ex is ReportException { Extra: var extra } && extra.TryGetValue("path", out var path) && path?.ToString() is { Length: > 0 } where ? $"{where}: {ex.Message}" : ex.Message;
 
     protected static bool Flag(CliProcessCommand command, string name) =>
         command.Args.TryGetValue(name, out var v) && v switch { bool b => b, string s => s == "true", JsonElement { ValueKind: JsonValueKind.True } => true, _ => false };

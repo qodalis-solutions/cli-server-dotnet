@@ -187,7 +187,7 @@ public sealed class ReportsWizardTests
         var explorer = new FakeExplorer();
         await using var h = await HostAsync(explorer);
         var script = Ask(
-            ("Report id", "by-day"), ("Title", "By day"), ("Category", NoneValue), ("Description", "Orders per day"), ("Permission needed", NoneValue),
+            ("Report id", "byday"), ("Title", "By day"), ("Category", NoneValue), ("Description", "Orders per day"), ("Permission needed", NoneValue),
             ("Add one?", "done"),
             ("Add one?", "add"), ("Provider", "data-explorer"), ("Source of data-explorer", "main"), ("Dataset id", "orders"), ("How do you want to read", "builder"),
             ("Table", "orders"), ("Columns of orders", new[] { "placed_at", "total" }), ("What to do with placed_at?", "day"), ("What to do with total?", "sum"),
@@ -195,10 +195,10 @@ public sealed class ReportsWizardTests
             ("Sort by", "placed_at"), ("Direction", "desc"), ("Row limit", "100"),
             ("Add another dataset?", "done"),
             ("table-orders", "accept"), ("chart-orders", "skip"), ("Add another block?", "done"),
-            ("Create the report by-day?", true));
+            ("Create the report byday?", true));
         var r = await Terminal(h, "reports create", script);
         Assert.Equal(0, r.ExitCode);
-        Assert.Contains("Created the report by-day", r.Text);
+        Assert.Contains("Created the report byday", r.Text);
         // the preview compiled the model and ran it
         Assert.Contains("SUM(", explorer.Requests[0].Query, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("2026-12-10", r.Text);
@@ -212,7 +212,7 @@ public sealed class ReportsWizardTests
         Assert.Equal(["=", "!=", "<", "<=", ">", ">=", "in", "notIn", "contains", "startsWith", "endsWith", "isNull", "isNotNull", "between", "inRange"], script.OptionValues("Operator"));
         Assert.Equal(["total", "placed_at"], script.OptionValues("Sort by").Where(v => v != NoneValue).Order(StringComparer.Ordinal).Reverse().ToArray());
 
-        var model = (await Show(h, "by-day")).GetProperty("datasets")[0].GetProperty("source").GetProperty("model");
+        var model = (await Show(h, "byday")).GetProperty("datasets")[0].GetProperty("source").GetProperty("model");
         Assert.Equal("orders", model.GetProperty("from").GetProperty("table").GetString());
         Assert.Equal("day", model.GetProperty("columns")[0].GetProperty("bucket").GetString());
         Assert.Equal("sum", model.GetProperty("columns")[1].GetProperty("aggregate").GetString());
@@ -254,8 +254,8 @@ public sealed class ReportsWizardTests
         As(h);
         var r = await OutputCommands.StreamAsync(h.Client, Registry(h), "reports create", script.Answer);
         Assert.True(script.Problems.Count == 0, string.Join("\n", script.Problems));
-        Assert.Equal(0, r.ExitCode);
-        Assert.Contains("Cancelled", r.Text);
+        Assert.Equal(1, r.ExitCode);
+        Assert.Equal("Cancelled.", r.Text.Trim());
         Assert.Equal(HttpStatusCode.NotFound, (await h.GetAsync($"{Api}/gone", Admin)).Status);
     }
 
@@ -286,7 +286,7 @@ public sealed class ReportsWizardTests
         await using var h = await HostAsync();
         await Seed(h);
         var discard = Ask(("What do you want to change?", "details"), ("Title", "Nope"), ("Category", NoneValue), ("Description", ""), ("Permission needed", NoneValue), ("What do you want to change?", "discard"));
-        Assert.Contains("Discarded", (await Terminal(h, "reports edit mine", discard)).Text);
+        Assert.Contains("Nothing saved.", (await Terminal(h, "reports edit mine", discard)).Text);
         Assert.Equal("Mine", (await Show(h, "mine")).GetProperty("title").GetString());
 
         var concurrent = false;
@@ -350,37 +350,118 @@ public sealed class ReportsWizardTests
     // ------------------------------------------------------------ the flags of scripts
 
     [Fact]
-    public async Task Create_FlagsOnly_BuildsAFullReport()
+    public async Task Create_FlagsOnly_GroupedDatasetsAndBlocks_BuildAFullReport()
     {
-        await using var h = await HostAsync();
-        var (code, text) = await Run(h, "reports create --id flag-rep --title \"Flag report\" --category Ops --description \"All flags\" --required-permission reports:run --param-def range:dateRange:last-7-days --param-def status:enum:open:open=Open|closed=Closed --dataset d:code:app.stats --block table:d:Stats --block chart:line:d:day:n:Orders --block stat:d:n:sum:Total --block text:Hello --yes");
+        var explorer = new FakeExplorer();
+        await using var h = await HostAsync(explorer);
+        var (code, text) = await Run(h, "reports create --id flag-rep --title \"Flag report\" --category Ops --description \"All flags\" --required-permission reports:run --icon chart"
+            + " --param-def range:dateRange:last-7-days --param-def \"status*:enum:open\" --param-options status=open=Open,closed=Closed --param-def min:number:1"
+            + " --dataset stats --provider code --source app.stats"
+            + " --dataset byday --provider data-explorer --source main --table orders --column placed_at:day:day --column total:sum:total --where \"total >= @min\" --where \"id in 1,2,3\" --order day:desc --limit 50"
+            + " --dataset raw --provider data-explorer --source main --query \"SELECT day, total FROM orders\" --map min=min"
+            + " --block t --type table --on stats --block-title Stats --width 6"
+            + " --block c --type chart --on byday --kind bar --x day --y total:sum --y total:avg --bucket day --stacked"
+            + " --block s --type stat --on raw --value total --aggregate sum --label Total --format currency"
+            + " --yes");
         Assert.True(code == 0, text);
         Assert.Contains("Created the report flag-rep", text);
+        Assert.Contains("2026-12-10", text); // the previews of the explorer datasets
         var def = await Show(h, "flag-rep");
-        Assert.Equal("Ops", def.GetProperty("category").GetString());
-        Assert.Equal("reports:run", def.GetProperty("requiredPermission").GetString());
-        Assert.Equal(["range", "status"], def.GetProperty("parameters").EnumerateArray().Select(p => p.GetProperty("key").GetString()!).ToArray());
-        Assert.Equal("closed", def.GetProperty("parameters")[1].GetProperty("options")[1].GetProperty("value").GetString());
-        Assert.Equal("open", def.GetProperty("parameters")[1].GetProperty("default").GetString());
+        Assert.Equal(("Ops", "reports:run", "chart"), (def.GetProperty("category").GetString(), def.GetProperty("requiredPermission").GetString(), def.GetProperty("icon").GetString()));
+        Assert.Equal(["range", "status", "min"], def.GetProperty("parameters").EnumerateArray().Select(p => p.GetProperty("key").GetString()!).ToArray());
+        var status = def.GetProperty("parameters")[1];
+        Assert.True(status.GetProperty("required").GetBoolean());
+        Assert.Equal("closed", status.GetProperty("options")[1].GetProperty("value").GetString());
+        Assert.Equal("Closed", status.GetProperty("options")[1].GetProperty("label").GetString());
+        Assert.Equal("open", status.GetProperty("default").GetString());
+        Assert.Equal(1, def.GetProperty("parameters")[2].GetProperty("default").GetInt32());
+
+        var datasets = def.GetProperty("datasets");
+        Assert.Equal(["stats", "byday", "raw"], datasets.EnumerateArray().Select(d => d.GetProperty("id").GetString()!).ToArray());
+        Assert.Equal(("code", "app.stats"), (datasets[0].GetProperty("source").GetProperty("provider").GetString(), datasets[0].GetProperty("source").GetProperty("source").GetString()));
+        var model = datasets[1].GetProperty("source").GetProperty("model");
+        Assert.Equal("orders", model.GetProperty("from").GetProperty("table").GetString());
+        Assert.Equal(("day", "day"), (model.GetProperty("columns")[0].GetProperty("bucket").GetString(), model.GetProperty("columns")[0].GetProperty("as").GetString()));
+        Assert.Equal("sum", model.GetProperty("columns")[1].GetProperty("aggregate").GetString());
+        Assert.Equal("min", model.GetProperty("where")[0].GetProperty("value").GetProperty("param").GetString());
+        Assert.Equal([1, 2, 3], model.GetProperty("where")[1].GetProperty("value").EnumerateArray().Select(v => v.GetInt32()).ToArray());
+        Assert.True(model.GetProperty("orderBy")[0].GetProperty("desc").GetBoolean());
+        Assert.Equal(50, model.GetProperty("limit").GetInt32());
+        Assert.Equal("SELECT day, total FROM orders", datasets[2].GetProperty("source").GetProperty("query").GetString());
+        Assert.Equal("min", datasets[2].GetProperty("params").GetProperty("min").GetString());
+
         var blocks = def.GetProperty("blocks");
-        Assert.Equal(["table", "chart", "stat", "text"], blocks.EnumerateArray().Select(b => b.GetProperty("type").GetString()!).ToArray());
-        Assert.Equal("Orders", blocks[1].GetProperty("title").GetString());
-        Assert.Equal("Hello", blocks[3].GetProperty("markdown").GetString());
+        Assert.Equal(["t", "c", "s"], blocks.EnumerateArray().Select(b => b.GetProperty("id").GetString()!).ToArray());
+        Assert.Equal(("table", "stats", "Stats", 6), (blocks[0].GetProperty("type").GetString(), blocks[0].GetProperty("dataset").GetString(), blocks[0].GetProperty("title").GetString(), blocks[0].GetProperty("width").GetInt32()));
+        var chart = blocks[1].GetProperty("chart");
+        Assert.Equal(("bar", "day", "day"), (chart.GetProperty("kind").GetString(), chart.GetProperty("x").GetString(), chart.GetProperty("bucket").GetString()));
+        Assert.Equal(["sum", "avg"], chart.GetProperty("series").EnumerateArray().Select(x => x.GetProperty("aggregate").GetString()!).ToArray());
+        Assert.True(chart.GetProperty("stacked").GetBoolean());
+        Assert.Equal(("raw", "total", "sum", "Total", "currency"), (blocks[2].GetProperty("dataset").GetString(), blocks[2].GetProperty("value").GetString(), blocks[2].GetProperty("aggregate").GetString(), blocks[2].GetProperty("label").GetString(), blocks[2].GetProperty("format").GetString()));
         Assert.Equal("completed", (await h.PostAsync($"{Api}/flag-rep/run", null, Admin)).Body.GetProperty("status").GetString());
     }
 
     [Fact]
-    public async Task Create_FlagsOnly_AutoBlocks_AndTheDataExplorerBuilderThroughAJsonModel()
+    public async Task Create_FlagOrderMatters_AFlagBelongsToTheDatasetOrBlockBeforeIt()
     {
         var explorer = new FakeExplorer();
         await using var h = await HostAsync(explorer);
-        var model = "{\"from\":{\"table\":\"orders\"},\"columns\":[{\"column\":\"placed_at\",\"bucket\":\"day\",\"as\":\"day\"},{\"column\":\"total\",\"aggregate\":\"sum\",\"as\":\"total\"}]}";
-        var (code, text) = await Run(h, $"reports create --id auto --title Auto --dataset 'orders:data-explorer:main:{model}' --block auto --no-preview --yes");
+        // swap the two datasets' flags: each takes the flags that follow its own --dataset
+        var (code, text) = await Run(h, "reports create --id ordered --title Ordered --no-preview"
+            + " --dataset first --provider code --source app.stats"
+            + " --dataset second --provider data-explorer --source main --query \"SELECT 1\""
+            + " --block a --type table --on first --block b --type text --markdown Hello --yes");
         Assert.True(code == 0, text);
-        Assert.Contains("Created the report auto", text);
+        var def = await Show(h, "ordered");
+        Assert.Equal(("code", "data-explorer"), (def.GetProperty("datasets")[0].GetProperty("source").GetProperty("provider").GetString(), def.GetProperty("datasets")[1].GetProperty("source").GetProperty("provider").GetString()));
+        Assert.Equal(["table", "text"], def.GetProperty("blocks").EnumerateArray().Select(b => b.GetProperty("type").GetString()!).ToArray());
+        Assert.Equal("Hello", def.GetProperty("blocks")[1].GetProperty("markdown").GetString());
+
+        // flags written before a --dataset belong to the group before it: the second dataset is left with no provider
+        var (swapped, swappedText) = await Run(h, "reports create --id swapped --title Swapped --no-preview --no-blocks"
+            + " --dataset first --provider code --source app.stats"
+            + " --provider data-explorer --source main --query \"SELECT 1\" --dataset second --yes");
+        Assert.Equal(1, swapped);
+        Assert.Contains("needs an answer", swappedText);
+        Assert.Equal(HttpStatusCode.NotFound, (await h.GetAsync($"{Api}/swapped", Admin)).Status);
+
+        // the grouping itself: what comes before the first start flag stays apart, the rest goes to the start before it
+        var flags = Flags.Of(("title", "T"), ("dataset", "a"), ("column", "x"), ("dataset", "b"), ("column", "y"), ("column", "z"), ("limit", "5"));
+        var (before, groups) = flags.Group("dataset");
+        Assert.Equal(["T"], before.All("title"));
+        Assert.Equal(["a", "b"], groups.Select(g => g.Id).ToArray());
+        Assert.Equal(["x"], groups[0].Flags.All("column"));
+        Assert.Equal(["y", "z"], groups[1].Flags.All("column"));
+        Assert.Equal("5", groups[1].Flags.Get("limit"));
+        Assert.False(groups[0].Flags.Has("limit"));
+    }
+
+    [Fact]
+    public void Flags_ScanTheRawLineInOrder_ASwitchNeverSwallowsTheNextWord()
+    {
+        var command = new Qodalis.Cli.Abstractions.CliProcessCommand { RawCommand = "reports blocks add mine --no-preview --block a --y n:sum,m --y k --width=6 --compare total --markdown \"two words\"" };
+        var f = Flags.From(command);
+        Assert.Equal(["a"], f.All("block"));
+        Assert.Equal(["n:sum", "m", "k"], f.List("y"));
+        Assert.Equal("6", f.Get("width"));
+        Assert.Equal("true", f.Get("compare"));
+        Assert.Equal("two words", f.Get("markdown"));
+        Assert.Equal(["no-preview", "block", "y", "y", "width", "compare", "markdown"], f.Items.Select(i => i.Name).ToArray());
+    }
+
+    [Fact]
+    public async Task Create_FlagsOnly_TheSuggestedBlocksAreAdded_UnlessNoBlocks()
+    {
+        var explorer = new FakeExplorer();
+        await using var h = await HostAsync(explorer);
+        var (code, text) = await Run(h, "reports create --id auto --title Auto --dataset orders --provider data-explorer --source main --table orders --column placed_at:day:day --column total:sum:total --no-preview --yes");
+        Assert.True(code == 0, text);
         var def = await Show(h, "auto");
         Assert.Equal("orders", def.GetProperty("datasets")[0].GetProperty("source").GetProperty("model").GetProperty("from").GetProperty("table").GetString());
         Assert.Equal(["table", "chart"], def.GetProperty("blocks").EnumerateArray().Select(b => b.GetProperty("type").GetString()!).ToArray());
+        var (none, noneText) = await Run(h, "reports create --id none --title None --dataset orders --provider data-explorer --source main --query \"SELECT day, total FROM orders\" --no-preview --no-blocks --yes");
+        Assert.True(none == 0, noneText);
+        Assert.Equal(0, (await Show(h, "none")).GetProperty("blocks").GetArrayLength());
     }
 
     [Fact]
@@ -403,10 +484,11 @@ public sealed class ReportsWizardTests
         var v2 = await OutputCommands.StreamAsync(h.Client, Registry(h), "reports create --id nothing", interactive: false);
         Assert.Equal(1, v2.ExitCode);
         Assert.Equal("This command needs an answer (Title). Run it in an interactive terminal, or pass --title", v2.Text.Trim());
+        // the edit menu is terminal-only: without one a usage error points to the scriptable forms
         var (edit, editText) = await Run(h, "reports edit sales");
         Assert.Equal(1, edit);
-        Assert.Contains("needs an answer", editText);
-        var (noSource, sourceText) = await Run(h, "reports create --id x --title T --dataset d:data-explorer:main --yes");
+        Assert.Equal("Error: reports edit needs an interactive terminal; script it with reports set, params, datasets and blocks", editText.Trim());
+        var (noSource, sourceText) = await Run(h, "reports create --id x --title T --dataset d --provider data-explorer --source main --yes");
         Assert.Equal(1, noSource);
         Assert.Contains("Error:", sourceText);
     }
@@ -457,29 +539,46 @@ public sealed class ReportsWizardTests
         Assert.Equal(("Mine, set", "Finance", "Described", 2), (def.GetProperty("title").GetString(), def.GetProperty("category").GetString(), def.GetProperty("description").GetString(), def.GetProperty("version").GetInt32()));
         Assert.Equal(1, (await Run(h, "reports set mine")).ExitCode);
 
-        await Ok(h, "reports params add mine --key min --type number --default 5 --required");
+        await Ok(h, "reports params add mine --param-def \"min*:number:5\"");
         var p = (await Show(h, "mine")).GetProperty("parameters")[1];
         Assert.Equal((5, true), (p.GetProperty("default").GetInt32(), p.GetProperty("required").GetBoolean()));
-        var (dup, dupText) = await Run(h, "reports params add mine --key min --type number");
+        var (dup, dupText) = await Run(h, "reports params add mine --param-def min:number");
         Assert.Equal(1, dup);
         Assert.Contains("duplicate parameter", dupText);
         await Ok(h, "reports params rm mine min");
         Assert.Equal(1, (await Show(h, "mine")).GetProperty("parameters").GetArrayLength());
         Assert.Equal(1, (await Run(h, "reports params rm mine ghost")).ExitCode);
+        var (noParam, noParamText) = await Run(h, "reports params add mine");
+        Assert.Equal(1, noParam);
+        Assert.Contains("--param-def is required", noParamText);
+        var (badType, badTypeText) = await Run(h, "reports params add mine --param-def x:nope");
+        Assert.Equal(1, badType);
+        Assert.Contains("the type is one of", badTypeText);
+        var (noOptions, noOptionsText) = await Run(h, "reports params add mine --param-def kind:enum");
+        Assert.Equal(1, noOptions);
+        Assert.Contains("--param-options", noOptionsText);
 
-        await Ok(h, "reports datasets add mine --provider code --source app.stats --id second --no-preview");
+        await Ok(h, "reports datasets add mine --dataset second --provider code --source app.stats --no-preview");
         Assert.Equal(["d", "second"], (await Show(h, "mine")).GetProperty("datasets").EnumerateArray().Select(d => d.GetProperty("id").GetString()!).ToArray());
-        await Ok(h, "reports blocks add mine --type table --dataset second --title Second --width 6 --id second-table");
-        await Ok(h, "reports blocks add mine --type chart --dataset d --kind bar --x day --series n:avg --id by-day --title \"By day\"");
-        await Ok(h, "reports blocks edit mine second-table --title \"Second table\" --width 4");
+        await Ok(h, "reports blocks add mine --block second-table --type table --on second --block-title Second --width 6");
+        await Ok(h, "reports blocks add mine --block byday --type chart --on d --kind bar --x day --y n:avg --block-title \"By day\"");
+        await Ok(h, "reports blocks edit mine second-table --block-title \"Second table\" --width 4");
         var blocks = (await Show(h, "mine")).GetProperty("blocks");
-        Assert.Equal(["total", "t", "second-table", "by-day"], blocks.EnumerateArray().Select(b => b.GetProperty("id").GetString()!).ToArray());
+        Assert.Equal(["total", "t", "second-table", "byday"], blocks.EnumerateArray().Select(b => b.GetProperty("id").GetString()!).ToArray());
         Assert.Equal(("Second table", 4), (blocks[2].GetProperty("title").GetString(), blocks[2].GetProperty("width").GetInt32()));
         Assert.Equal("avg", blocks[3].GetProperty("chart").GetProperty("series")[0].GetProperty("aggregate").GetString());
 
-        await Ok(h, "reports blocks move mine by-day --to 1");
-        Assert.Equal("by-day", (await Show(h, "mine")).GetProperty("blocks")[0].GetProperty("id").GetString());
-        Assert.Equal(1, (await Run(h, "reports blocks move mine by-day --to 9")).ExitCode);
+        await Ok(h, "reports blocks move mine byday --to 1");
+        Assert.Equal("byday", (await Show(h, "mine")).GetProperty("blocks")[0].GetProperty("id").GetString());
+        // a position past the end puts the block last; --before and --after name a block
+        await Ok(h, "reports blocks move mine byday --to 9");
+        Assert.Equal("byday", (await Show(h, "mine")).GetProperty("blocks").EnumerateArray().Last().GetProperty("id").GetString());
+        await Ok(h, "reports blocks move mine byday --before second-table");
+        Assert.Equal(["total", "t", "byday", "second-table"], (await Show(h, "mine")).GetProperty("blocks").EnumerateArray().Select(b => b.GetProperty("id").GetString()!).ToArray());
+        await Ok(h, "reports blocks move mine total --after second-table");
+        Assert.Equal("total", (await Show(h, "mine")).GetProperty("blocks").EnumerateArray().Last().GetProperty("id").GetString());
+        Assert.Equal(1, (await Run(h, "reports blocks move mine total")).ExitCode);
+        Assert.Equal(1, (await Run(h, "reports blocks move mine total --before ghost")).ExitCode);
         // a dataset that blocks show cannot go: the validation names the path
         var (inUse, inUseText) = await Run(h, "reports datasets rm mine second");
         Assert.Equal(1, inUse);
@@ -497,16 +596,16 @@ public sealed class ReportsWizardTests
         var explorer = new FakeExplorer();
         await using var h = await HostAsync(explorer);
         await Seed(h);
-        await Ok(h, "reports params add mine --key min --type number --default 1");
-        var (code, text) = await Run(h, "reports datasets add mine --provider data-explorer --source main --id orders --table orders --column placed_at:day:day --column total:sum:total --where \"total >= @min\" --where \"id in 1,2,3\" --order day:desc --limit 50");
+        await Ok(h, "reports params add mine --param-def min:number:1");
+        var (code, text) = await Run(h, "reports datasets add mine --dataset orders --provider data-explorer --source main --table orders --column placed_at:day:day --column total:sum:total --where \"total >= @min\" --where \"id in 1,2,3\" --order day:desc --limit 50");
         Assert.True(code == 0, text);
         Assert.Contains("Updated the report mine", text);
         Assert.Contains("2026-12-10", text); // the preview
         // the filter names a parameter the report does not have: the validation says so
-        var (bad, badText) = await Run(h, "reports datasets add mine --provider data-explorer --source main --id bad --table orders --column total --where \"total > @ghost\" --no-preview");
+        var (bad, badText) = await Run(h, "reports datasets add mine --dataset bad --provider data-explorer --source main --table orders --column total --where \"total > @ghost\" --no-preview");
         Assert.Equal(1, bad);
         Assert.Contains("ghost", badText);
-        await Ok(h, "reports datasets add mine --provider data-explorer --source main --id orders2 --table orders --column placed_at:day:day --column total:sum:total --where \"total >= @min\" --where \"id in 1,2,3\" --order day:desc --limit 50 --no-preview");
+        await Ok(h, "reports datasets add mine --dataset orders2 --provider data-explorer --source main --table orders --column placed_at:day:day --column total:sum:total --where \"total >= @min\" --where \"id in 1,2,3\" --order day:desc --limit 50 --no-preview");
         var model = (await Show(h, "mine")).GetProperty("datasets").EnumerateArray().Last().GetProperty("source").GetProperty("model");
         Assert.Equal("min", model.GetProperty("where")[0].GetProperty("value").GetProperty("param").GetString());
         Assert.Equal([1, 2, 3], model.GetProperty("where")[1].GetProperty("value").EnumerateArray().Select(v => v.GetInt32()).ToArray());
@@ -519,10 +618,10 @@ public sealed class ReportsWizardTests
         Assert.Equal(2, edited.GetProperty("columns").GetArrayLength());
         Assert.Equal(2, edited.GetProperty("where").GetArrayLength());
 
-        var (queryCode, _) = await Run(h, "reports datasets add mine --provider data-explorer --source docs --id docs --query \"{}\" --no-preview");
+        var (queryCode, _) = await Run(h, "reports datasets add mine --dataset docs --provider data-explorer --source docs --query \"{}\" --no-preview");
         Assert.Equal(0, queryCode);
         Assert.Equal("{}", (await Show(h, "mine")).GetProperty("datasets").EnumerateArray().Last().GetProperty("source").GetProperty("query").GetString());
-        var (noQuery, noQueryText) = await Run(h, "reports datasets add mine --provider data-explorer --source docs --id docs2 --no-preview");
+        var (noQuery, noQueryText) = await Run(h, "reports datasets add mine --dataset docs2 --provider data-explorer --source docs --no-preview");
         Assert.Equal(1, noQuery);
         Assert.Contains("--query", noQueryText);
     }
@@ -564,31 +663,58 @@ public sealed class ReportsWizardTests
         Assert.Equal(HttpStatusCode.OK, (await h.GetAsync($"{Api}/mine", Admin)).Status);
     }
 
-    private sealed class FakeHttp(string body, string expectedUrl) : IHttpClientFactory
+    /// <summary>Answers every request with <paramref name="answer"/>; records the urls.</summary>
+    private sealed class StubHttp(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> answer) : IHttpClientFactory
     {
-        public string Body { get; } = body;
-        public string ExpectedUrl { get; } = expectedUrl;
         public List<string> Urls { get; } = [];
+
+        public Task<HttpResponseMessage> Answer(HttpRequestMessage request, CancellationToken ct) => answer(request, ct);
+
+        public static StubHttp Json(string body, string expectedUrl) => new((request, _) => Task.FromResult(request.RequestUri!.ToString() == expectedUrl
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json"), RequestMessage = request }
+            : new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = request }));
 
         public HttpClient CreateClient(string name) => new(new Handler(this));
 
-        private sealed class Handler(FakeHttp owner) : HttpMessageHandler
+        private sealed class Handler(StubHttp owner) : HttpMessageHandler
         {
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             {
                 owner.Urls.Add(request.RequestUri!.ToString());
-                return Task.FromResult(request.RequestUri!.ToString() == owner.ExpectedUrl
-                    ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(owner.Body, Encoding.UTF8, "application/json"), RequestMessage = request }
-                    : new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = request });
+                return owner.Answer(request, cancellationToken);
             }
         }
     }
 
+    /// <summary>Resolves a few names (a literal address is itself) so no test needs a network.</summary>
+    private sealed class FakeResolver : IReportsHostResolver
+    {
+        private static readonly Dictionary<string, string[]> Hosts = new()
+        {
+            ["example.com"] = ["93.184.216.34"],
+            ["intranet.example.com"] = ["192.168.1.5"],
+            ["mixed.example.com"] = ["93.184.216.34", "10.0.0.7"],
+            ["v6.example.com"] = ["fd00::1"],
+            ["mapped.example.com"] = ["::ffff:127.0.0.1"],
+            ["empty.example.com"] = [],
+        };
+
+        public Task<IPAddress[]> ResolveAsync(string host, CancellationToken ct) =>
+            Task.FromResult(IPAddress.TryParse(host, out var ip) ? [ip] : Hosts[host].Select(IPAddress.Parse).ToArray());
+    }
+
+    private static Task<ReportsTestHost> ImportHostAsync(StubHttp http, ReportsImportLimits? limits = null) => HostAsync(services: s =>
+    {
+        s.AddSingleton<IHttpClientFactory>(http);
+        s.AddSingleton<IReportsHostResolver>(new FakeResolver());
+        if (limits != null) s.AddSingleton(limits);
+    });
+
     [Fact]
     public async Task Import_Json_Url_AndOverwrite_HttpsOnly()
     {
-        var http = new FakeHttp(MineJson.Replace("\"id\":\"mine\"", "\"id\":\"imported\""), "https://example.com/r.json");
-        await using var h = await HostAsync(services: s => s.AddSingleton<IHttpClientFactory>(http));
+        var http = StubHttp.Json(MineJson.Replace("\"id\":\"mine\"", "\"id\":\"imported\""), "https://example.com/r.json");
+        await using var h = await ImportHostAsync(http);
         var one = MineJson.Replace("\n", "").Replace("\"id\":\"mine\"", "\"id\":\"inline\"");
         var (code, text) = await Run(h, $"reports import --json '{one}'");
         Assert.True(code == 0, text);
@@ -602,16 +728,180 @@ public sealed class ReportsWizardTests
         await Ok(h, "reports import --url https://example.com/r.json");
         Assert.Equal(["https://example.com/r.json"], http.Urls);
         Assert.Equal("imported", (await Show(h, "imported")).GetProperty("id").GetString());
-        var (plain, plainText) = await Run(h, "reports import --url http://example.com/r.json");
-        Assert.Equal(1, plain);
-        Assert.Contains("https", plainText);
-        Assert.Equal(1, (await Run(h, "reports import --url https://127.0.0.1/r.json")).ExitCode);
         Assert.Equal(1, (await Run(h, "reports import --url https://example.com/missing.json")).ExitCode);
-        Assert.Equal(1, http.Urls.Count(u => u.EndsWith("r.json")));
         var (none, noneText) = await Run(h, "reports import");
         Assert.Equal(1, none);
         Assert.Contains("--json", noneText);
         Assert.Equal(1, (await Run(h, "reports import --json '{\"id\":\"BAD ID\",\"title\":\"x\"}'")).ExitCode);
+    }
+
+    [Theory]
+    [InlineData("http://example.com/r.json", "https")]
+    [InlineData("ftp://example.com/r.json", "https")]
+    [InlineData("not a url", "not a URL")]
+    [InlineData("https://localhost/r.json", "local or private")]
+    [InlineData("https://LocalHost/r.json", "local or private")]
+    [InlineData("https://printer.local/r.json", "local or private")]
+    [InlineData("https://db.internal/r.json", "local or private")]
+    [InlineData("https://127.0.0.1/r.json", "local or private")]
+    [InlineData("https://10.1.2.3/r.json", "local or private")]
+    [InlineData("https://172.20.0.1/r.json", "local or private")]
+    [InlineData("https://192.168.0.10/r.json", "local or private")]
+    [InlineData("https://169.254.169.254/latest", "local or private")]
+    [InlineData("https://[::1]/r.json", "local or private")]
+    [InlineData("https://[fd00::1]/r.json", "local or private")]
+    [InlineData("https://intranet.example.com/r.json", "local or private")] // a public name that resolves to a private address
+    [InlineData("https://mixed.example.com/r.json", "local or private")] // one private address among the public ones is enough
+    [InlineData("https://v6.example.com/r.json", "local or private")]
+    [InlineData("https://mapped.example.com/r.json", "local or private")] // ::ffff:127.0.0.1
+    [InlineData("https://empty.example.com/r.json", "cannot be resolved")]
+    public async Task Import_Url_Refusals_NeverTouchTheNetwork(string url, string reason)
+    {
+        var http = StubHttp.Json("{}", "https://example.com/r.json");
+        await using var h = await ImportHostAsync(http);
+        var (code, text) = await Run(h, $"reports import --url \"{url}\"");
+        Assert.Equal(1, code);
+        Assert.StartsWith("Error:", text.Trim());
+        Assert.Contains(reason, text);
+        Assert.Empty(http.Urls);
+    }
+
+    [Fact]
+    public async Task Import_Url_RedirectsAreRefused_AndTheSizeAndTimeAreLimited()
+    {
+        var big = new string('x', 1_000_001);
+        var http = new StubHttp(async (request, ct) => request.RequestUri!.AbsolutePath switch
+        {
+            "/redirect" => new HttpResponseMessage(HttpStatusCode.Found) { RequestMessage = request, Headers = { Location = new Uri("https://intranet.example.com/secret") } },
+            "/followed" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}"), RequestMessage = new HttpRequestMessage(HttpMethod.Get, "https://example.com/other") },
+            "/big" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(big), RequestMessage = request },
+            "/streamed" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(big))), RequestMessage = request },
+            "/slow" => await Slow(ct),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = request },
+        });
+        await using var h = await ImportHostAsync(http, new ReportsImportLimits(TimeSpan.FromMilliseconds(300), 1_000_000));
+
+        var (redirect, redirectText) = await Run(h, "reports import --url https://example.com/redirect");
+        Assert.Equal(1, redirect);
+        Assert.Contains("redirect", redirectText);
+        Assert.Equal(["https://example.com/redirect"], http.Urls); // the target was never asked
+        var (followed, followedText) = await Run(h, "reports import --url https://example.com/followed");
+        Assert.Equal(1, followed);
+        Assert.Contains("redirect", followedText);
+        foreach (var path in new[] { "big", "streamed" })
+        {
+            var (code, text) = await Run(h, $"reports import --url https://example.com/{path}");
+            Assert.Equal(1, code);
+            Assert.Contains("larger than 1 MB", text);
+        }
+        var (slow, slowText) = await Run(h, "reports import --url https://example.com/slow");
+        Assert.Equal(1, slow);
+        Assert.Contains("did not answer within 1 seconds", slowText);
+
+        static async Task<HttpResponseMessage> Slow(CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException();
+        }
+    }
+
+    [Fact]
+    public void Import_Url_TheDefaultLimitsAreFifteenSecondsAndOneMegabyte()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(15), ReportsImportLimits.Default.Timeout);
+        Assert.Equal(1_000_000, ReportsImportLimits.Default.MaxBytes);
+    }
+
+    // ------------------------------------------------------------ files, errors
+
+    /// <summary>A file storage with a few files (the filesystem plugin's contract; only reading is used).</summary>
+    private sealed class FakeStorage(Dictionary<string, string> files) : Qodalis.Cli.Plugin.FileSystem.IFileStorageProvider
+    {
+        public string Name => "fake";
+        public Task<string> ReadFileAsync(string path, CancellationToken ct = default) => Task.FromResult(files[path]);
+        public Task<bool> ExistsAsync(string path, CancellationToken ct = default) => Task.FromResult(files.ContainsKey(path));
+        public Task<List<Qodalis.Cli.Plugin.FileSystem.FileEntry>> ListAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task WriteFileAsync(string path, string content, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task WriteFileAsync(string path, byte[] content, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<Qodalis.Cli.Plugin.FileSystem.FileStat> StatAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task MkdirAsync(string path, bool recursive = false, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task RemoveAsync(string path, bool recursive = false, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task CopyAsync(string src, string dest, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task MoveAsync(string src, string dest, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<Stream> GetDownloadStreamAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task UploadFileAsync(string path, byte[] content, CancellationToken ct = default) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task ReadFile_GoesThroughTheServersFileStorage_AndIsRefusedWithoutOne()
+    {
+        var storage = new FakeStorage(new() { ["/reports/q.sql"] = "SELECT day, total FROM orders\n" });
+        var withStorage = new ServiceCollection().AddSingleton<Qodalis.Cli.Plugin.FileSystem.IFileStorageProvider>(storage).BuildServiceProvider();
+        Assert.Equal("SELECT day, total FROM orders\n", await Wizard.ReadStoredFileAsync(withStorage, "/reports/q.sql", "query-file", default));
+        var missing = await Assert.ThrowsAsync<ReportException>(() => Wizard.ReadStoredFileAsync(withStorage, "/nope.sql", "query-file", default));
+        Assert.Contains("does not exist", missing.Message);
+
+        var without = new ServiceCollection().BuildServiceProvider();
+        var refused = await Assert.ThrowsAsync<ReportException>(() => Wizard.ReadStoredFileAsync(without, "/reports/q.sql", "query-file", default));
+        Assert.Contains("no file storage", refused.Message);
+        Assert.Contains("--query-file", refused.Message);
+    }
+
+    [Fact]
+    public async Task QueryFile_DefinitionFile_AndImportFile_ReadTheFileStorage_NotTheDisk()
+    {
+        var explorer = new FakeExplorer();
+        await using var h = await HostAsync(explorer);
+        await Seed(h);
+        var storage = h.Inner.Host.Services.GetRequiredService<Qodalis.Cli.Plugin.FileSystem.IFileStorageProvider>();
+        await storage.MkdirAsync("/reports");
+        await storage.WriteFileAsync("/reports/q.sql", "SELECT day, total\nFROM orders\n");
+        await storage.WriteFileAsync("/reports/def.json", MineJson.Replace("\"id\":\"mine\"", "\"id\":\"from-file\""));
+        await storage.WriteFileAsync("/reports/imp.json", MineJson.Replace("\"id\":\"mine\"", "\"id\":\"imp-file\""));
+        await Ok(h, "reports datasets add mine --dataset fromfile --provider data-explorer --source main --query-file /reports/q.sql --no-preview");
+        Assert.Equal("SELECT day, total\nFROM orders", (await Show(h, "mine")).GetProperty("datasets").EnumerateArray().Last().GetProperty("source").GetProperty("query").GetString());
+        await Ok(h, "reports create --definition-file /reports/def.json --yes");
+        Assert.Equal("from-file", (await Show(h, "from-file")).GetProperty("id").GetString());
+        await Ok(h, "reports import --file /reports/imp.json");
+        Assert.Equal("imp-file", (await Show(h, "imp-file")).GetProperty("id").GetString());
+
+        var (missing, missingText) = await Run(h, "reports datasets add mine --dataset again --provider data-explorer --source main --query-file /reports/none.sql --no-preview");
+        Assert.Equal(1, missing);
+        Assert.Contains("does not exist in the file storage", missingText);
+        // a path of the disk that the storage does not have is not read, whatever the old path whitelist said
+        var onDisk = Path.GetTempFileName();
+        await File.WriteAllTextAsync(onDisk, "SELECT 1");
+        try
+        {
+            Assert.Equal(1, (await Run(h, $"reports datasets add mine --dataset disk --provider data-explorer --source main --query-file {onDisk} --no-preview")).ExitCode);
+        }
+        finally
+        {
+            File.Delete(onDisk);
+        }
+    }
+
+    [Fact]
+    public async Task ADefinitionError_IsErrorPathMessage_AndAPromptCancelledIsCancelled()
+    {
+        await using var h = await HostAsync();
+        var bad = MineJson.Replace("\n", "").Replace("\"id\":\"mine\"", "\"id\":\"bad\"").Replace("\"value\":\"n\"", "\"value\":\"nope\"");
+        var (code, text) = await Run(h, $"reports create --json '{bad}' --yes");
+        Assert.Equal(1, code);
+        var errors = text.Split('\n').Where(l => l.StartsWith("Error:")).ToArray();
+        Assert.Single(errors);
+        Assert.Matches(@"^Error: blocks\[0\]\.value: .*nope", errors[0]);
+        // an error with no path is just Error: <message>
+        var (taken, takenText) = await Run(h, "reports duplicate sales --id sales");
+        Assert.Equal(1, taken);
+        Assert.StartsWith("Error: ", takenText.Trim());
+        Assert.DoesNotContain("(code", takenText);
+
+        var script = Ask(("Report id", "x"), ("Title", null));
+        As(h);
+        var cancelled = await OutputCommands.StreamAsync(h.Client, Registry(h), "reports create", script.Answer);
+        Assert.Equal(1, cancelled.ExitCode);
+        Assert.Equal("Cancelled.", cancelled.Text.Trim());
     }
 
     [Fact]
@@ -658,7 +948,7 @@ public sealed class ReportsWizardTests
         Assert.Contains("--cron", text);
         var (bad, badText) = await Run(h, "reports schedules add mine --name Daily --cron nope");
         Assert.Equal(1, bad);
-        Assert.Contains("Error: cron needs five fields", badText);
+        Assert.Contains("Error: cron: cron needs five fields", badText); // a definition error leads with its path
         var (zone, zoneText) = await Run(h, "reports schedules add mine --name Daily --cron \"0 8 * * *\" --tz Mars/Base");
         Assert.Equal(1, zone);
         Assert.Contains("unknown time zone", zoneText);
@@ -681,7 +971,7 @@ public sealed class ReportsWizardTests
         // a source the caller may not use cannot be put in a report
         var explorer = new FakeExplorer();
         await using var h2 = await HostAsync(explorer);
-        var (denied, deniedText) = await Run(h2, "reports create --id d --title D --dataset d:data-explorer:main:\"SELECT 1\" --no-preview --yes", $"w;commands:execute,reports:read,reports:write");
+        var (denied, deniedText) = await Run(h2, "reports create --id d --title D --dataset d --provider data-explorer --source main --query \"SELECT 1\" --no-preview --yes", $"w;commands:execute,reports:read,reports:write");
         Assert.Equal(1, denied);
         Assert.Contains("Error:", deniedText);
         Assert.Contains("main", deniedText);
