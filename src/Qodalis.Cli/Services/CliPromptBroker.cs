@@ -65,14 +65,31 @@ public sealed class CliPromptStream : IDisposable
     /// <summary>The signed-in caller who may answer (null: not signed in).</summary>
     public string? OwnerId { get; }
 
-    /// <summary>Waits for the answer to <paramref name="promptId"/>; cancelled on timeout or abort.</summary>
-    public async Task<CliPromptAnswer> WaitAsync(string promptId, TimeSpan timeout, CancellationToken cancellationToken)
+    /// <summary>
+    /// Makes <paramref name="promptId"/> answerable. Call it before the prompt is sent to the client: a fast client may answer
+    /// before <see cref="WaitAsync"/> starts, and that answer must not be refused as an unknown prompt.
+    /// </summary>
+    public void Prepare(string promptId)
     {
-        var pending = new TaskCompletionSource<CliPromptAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_gate)
         {
             _pendingId = promptId;
-            _pending = pending;
+            _pending = new TaskCompletionSource<CliPromptAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    /// <summary>Waits for the answer to <paramref name="promptId"/> (see <see cref="Prepare"/>); cancelled on timeout or abort.</summary>
+    public async Task<CliPromptAnswer> WaitAsync(string promptId, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        TaskCompletionSource<CliPromptAnswer> pending;
+        lock (_gate)
+        {
+            if (_pending == null || !string.Equals(_pendingId, promptId, StringComparison.Ordinal))
+            {
+                _pendingId = promptId;
+                _pending = new TaskCompletionSource<CliPromptAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            pending = _pending;
         }
         try
         {
