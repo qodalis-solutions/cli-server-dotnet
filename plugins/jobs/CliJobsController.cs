@@ -175,6 +175,9 @@ public class CliJobsController : ControllerBase
             return BadRequest(new { error = "Cannot provide both schedule and interval", code = "SCHEDULE_CONFLICT" });
         if (request.MaxConcurrentRuns is < 1)
             return BadRequest(new { error = "maxConcurrentRuns must be an integer of at least 1", code = "INVALID_VALUE" });
+        if (request.TimeZone.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null) &&
+            (request.TimeZone.ValueKind != JsonValueKind.String || !CliJobScheduler.IsValidTimeZone(request.TimeZone.GetString())))
+            return BadRequest(new { error = "Invalid time zone (an IANA name such as Europe/Chisinau)", code = "INVALID_TIME_ZONE" });
         IReadOnlyList<string>? tags = null;
         if (request.Tags.ValueKind != JsonValueKind.Undefined)
         {
@@ -197,6 +200,8 @@ public class CliJobsController : ControllerBase
                     if (request.Description != null) options.Description = request.Description;
                     if (request.Group != null) options.Group = request.Group;
                     if (tags != null) options.Tags = tags;
+                    if (request.TimeZone.ValueKind == JsonValueKind.Null) options.TimeZone = null;
+                    else if (request.TimeZone.ValueKind == JsonValueKind.String) options.TimeZone = request.TimeZone.GetString();
                     if (request.Schedule != null) { options.Schedule = request.Schedule; options.Interval = null; }
                     if (request.Interval != null) { options.Interval = IntervalParser.Parse(request.Interval); options.Schedule = null; }
                     if (request.MaxRetries.HasValue) options.MaxRetries = request.MaxRetries.Value;
@@ -214,6 +219,10 @@ public class CliJobsController : ControllerBase
         catch (ArgumentOutOfRangeException ex) when (ex.ParamName == nameof(CliJobOptions.MaxConcurrentRuns))
         {
             return BadRequest(new { error = "maxConcurrentRuns must be an integer of at least 1", code = "INVALID_VALUE" });
+        }
+        catch (ArgumentException ex) when (ex.ParamName == nameof(CliJobOptions.TimeZone))
+        {
+            return BadRequest(new { error = "Invalid time zone (an IANA name such as Europe/Chisinau)", code = "INVALID_TIME_ZONE" });
         }
         catch (ArgumentException ex)
         {
@@ -579,6 +588,7 @@ public class CliJobsController : ControllerBase
         tags = j.Tags,
         status = j.Status.ToString().ToLowerInvariant(),
         schedule = j.Schedule,
+        timeZone = j.TimeZone,
         interval = (long?)j.Interval?.TotalMilliseconds,
         enabled = j.Status != JobStatus.Stopped,
         maxRetries = j.MaxRetries,
@@ -649,6 +659,11 @@ public class UpdateJobRequest
     public JsonElement Tags { get; set; }
     /// <summary>Cron expression for scheduling (mutually exclusive with <see cref="Interval"/>).</summary>
     public string? Schedule { get; set; }
+    /// <summary>
+    /// The IANA time zone the cron <see cref="Schedule"/> runs in (<c>"Europe/Chisinau"</c>), <c>null</c> to go back to UTC; left out, it is kept.
+    /// An unknown zone is 400 <c>INVALID_TIME_ZONE</c>.
+    /// </summary>
+    public JsonElement TimeZone { get; set; }
     /// <summary>Interval string (e.g., "30s", "5m") for periodic execution (mutually exclusive with <see cref="Schedule"/>).</summary>
     public string? Interval { get; set; }
     /// <summary>Maximum number of retry attempts on failure.</summary>

@@ -115,6 +115,7 @@ public sealed class SchedulerJobManager : ICliJobManager
             Tags = [.. r.Options.Tags],
             Status = r.Status,
             Schedule = r.Options.Schedule,
+            TimeZone = r.Options.Schedule != null ? r.Options.TimeZone : null,
             Interval = r.Options.Interval,
             MaxRetries = r.Options.MaxRetries,
             RetryDelay = r.Options.RetryDelay,
