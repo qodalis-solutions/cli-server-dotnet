@@ -423,7 +423,7 @@ public sealed class ReportHandlerContext
     public CancellationToken Signal { get; init; }
     public int MaxRows { get; init; }
     public string TimeZone { get; init; } = "UTC";
-    public IReadOnlyDictionary<string, object?>? Services { get; init; }
+    public IServiceProvider? Services { get; init; }
 }
 
 /// <summary>What a handler or an executor answers: rows as arrays (with <see cref="Columns"/>) or as objects (columns from the first object's keys).</summary>
