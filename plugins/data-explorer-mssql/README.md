@@ -53,6 +53,8 @@ Its settings (config provider `data-explorer-mssql` unless noted; code options a
 
 Reports its `dialect` (`mssql`) in the data explorer's source list (`DataExplorerProviderOptions.Dialect`).
 
+Named parameters: `@name` in a query is bound from the request's `parameters` (kept as `@name` and passed by name; an array becomes `@ids_0, @ids_1, ...`). An array expands to a list for `IN (@ids)`, an empty one to `NULL`; a missing name fails with `ErrorCode = "missing_parameter"`; `@@` stays. Without parameters the query runs as written.
+
 ## License
 
 MIT

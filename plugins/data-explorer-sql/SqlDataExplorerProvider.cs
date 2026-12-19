@@ -109,9 +109,28 @@ public class SqlDataExplorerProvider : IDataExplorerProvider
         await using var command = connection.CreateCommand();
         command.CommandText = context.Query;
 
-        foreach (var param in context.Parameters)
+        // `@name` parameters: an array expands to a list (`@ids_0, @ids_1, ...`), a missing name fails with `missing_parameter`
+        // (`:name` and `$name` keep working: their values are added as given); a query without parameters runs as written
+        if (DataExplorerParameterBinder.HasParameters(context.Parameters))
         {
-            command.Parameters.AddWithValue($"@{param.Key}", param.Value);
+            var bound = DataExplorerParameterBinder.Bind(context.Query, context.Parameters!, SqlParameterStyle.Named);
+            command.CommandText = bound.Sql;
+            var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var (name, value) in context.Parameters)
+            {
+                if (DataExplorerParameterBinder.Normalize(value) is not List<object?>) values[name] = value;
+            }
+            foreach (var (name, value) in bound.NamedValues) values[name] = value;
+            foreach (var (name, value) in values)
+            {
+                command.Parameters.AddWithValue($"@{name}", ToSqliteValue(value));
+            }
+            foreach (var (name, value) in context.Parameters)
+            {
+                if (DataExplorerParameterBinder.Normalize(value) is List<object?>) continue;
+                command.Parameters.AddWithValue($":{name}", ToSqliteValue(value));
+                command.Parameters.AddWithValue($"${name}", ToSqliteValue(value));
+            }
         }
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -141,4 +160,14 @@ public class SqlDataExplorerProvider : IDataExplorerProvider
 
         return result;
     }
+
+    /// <summary>SQLite binds numbers, text, blobs and null: dates as ISO 8601 text, decimals as floating point.</summary>
+    private static object ToSqliteValue(object? value) => DataExplorerParameterBinder.Normalize(value) switch
+    {
+        null => DBNull.Value,
+        DateTime date => date.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+        DateTimeOffset date => date.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+        decimal number => (double)number,
+        var other => other,
+    };
 }

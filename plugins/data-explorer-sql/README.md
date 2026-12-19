@@ -51,6 +51,8 @@ Its settings (config provider `data-explorer-sql` unless noted; code options are
 
 Reports its `dialect` (`sqlite`) in the data explorer's source list (`DataExplorerProviderOptions.Dialect`).
 
+Named parameters: `@name` in a query is bound from the request's `parameters` (an array expands to `@ids_0, @ids_1, ...`, an empty one to `NULL`; a missing name fails with `ErrorCode = "missing_parameter"`). `:name` and `$name` work too; without parameters the query runs as written.
+
 ## License
 
 MIT

@@ -173,7 +173,7 @@ public static class DataExplorerErrorCodes
     /// <summary>No source has that name.</summary>
     public const string UnknownSource = "unknown_source";
 
-    /// <summary>The query uses a <c>@name</c> parameter that was not given (HTTP 400).</summary>
+    /// <summary>The query uses a <c>@name</c> parameter that was not given (a failed result, like <c>read_only</c>).</summary>
     public const string MissingParameter = "missing_parameter";
 }
 

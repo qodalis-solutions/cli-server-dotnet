@@ -53,6 +53,8 @@ Its settings (config provider `data-explorer-mysql` unless noted; code options a
 
 Reports its `dialect` (`mysql`) in the data explorer's source list (`DataExplorerProviderOptions.Dialect`).
 
+Named parameters: `@name` in a query is bound from the request's `parameters` (sent as `?`, values repeated per occurrence). An array expands to a list for `IN (@ids)`, an empty one to `NULL`; a missing name fails with `ErrorCode = "missing_parameter"`; `@@` stays. Without parameters the query runs as written.
+
 ## License
 
 MIT

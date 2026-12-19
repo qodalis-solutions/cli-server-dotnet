@@ -144,9 +144,16 @@ public class MssqlDataExplorerProvider : IDataExplorerProvider
         command.Transaction = transaction;
         command.CommandText = context.Query;
 
-        foreach (var param in context.Parameters)
+        // `@name` parameters stay and are passed by name (an array becomes `@ids_0, @ids_1, ...`, a missing name fails with
+        // `missing_parameter`, `@@` stays); a query without parameters runs as written
+        if (DataExplorerParameterBinder.HasParameters(context.Parameters))
         {
-            command.Parameters.AddWithValue($"@{param.Key}", param.Value);
+            var bound = DataExplorerParameterBinder.Bind(context.Query, context.Parameters!, SqlParameterStyle.Named);
+            command.CommandText = bound.Sql;
+            foreach (var (name, value) in bound.NamedValues)
+            {
+                command.Parameters.AddWithValue($"@{name}", value ?? DBNull.Value);
+            }
         }
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);

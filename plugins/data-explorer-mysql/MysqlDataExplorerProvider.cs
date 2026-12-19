@@ -146,9 +146,16 @@ public class MysqlDataExplorerProvider : IDataExplorerProvider
         command.Transaction = transaction;
         command.CommandText = context.Query;
 
-        foreach (var param in context.Parameters)
+        // `@name` parameters sent as `?` (the value repeated per occurrence, an array expanded to a list, a missing name
+        // fails with `missing_parameter`, `@@` stays); a query without parameters runs as written
+        if (DataExplorerParameterBinder.HasParameters(context.Parameters))
         {
-            command.Parameters.AddWithValue($"@{param.Key}", param.Value);
+            var bound = DataExplorerParameterBinder.Bind(context.Query, context.Parameters!, SqlParameterStyle.Question);
+            command.CommandText = bound.Sql;
+            foreach (var value in bound.Values)
+            {
+                command.Parameters.Add(new MySqlParameter { Value = value ?? DBNull.Value });
+            }
         }
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
