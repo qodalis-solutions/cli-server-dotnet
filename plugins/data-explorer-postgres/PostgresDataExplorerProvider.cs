@@ -1,4 +1,5 @@
 using Npgsql;
+using NpgsqlTypes;
 using Qodalis.Cli.Abstractions.DataExplorer;
 
 namespace Qodalis.Cli.Plugin.DataExplorer.Postgres;
@@ -142,24 +143,35 @@ public class PostgresDataExplorerProvider : IDataExplorerProvider
         // A read-only query (in a transaction) is one batch command: Npgsql refuses a second statement in it, and
         // PostgreSQL parses it as one prepared statement (extended protocol), so only one statement runs. A command
         // would split the text at its semicolons and run each statement.
+        // `@name` parameters sent as `$1, $2, ...` (the same name reuses its number, an array expands to a list, a missing
+        // name fails with `missing_parameter`, `@@` stays); a query without parameters runs as written
+        var query = context.Query;
+        IReadOnlyList<object?> values = [];
+        if (DataExplorerParameterBinder.HasParameters(context.Parameters))
+        {
+            var bound = DataExplorerParameterBinder.Bind(query, context.Parameters!, SqlParameterStyle.Dollar);
+            query = bound.Sql;
+            values = bound.Values;
+        }
+
         await using var batch = new NpgsqlBatch(connection, transaction);
         await using var command = connection.CreateCommand();
         NpgsqlParameterCollection parameters;
         if (transaction != null)
         {
-            var single = new NpgsqlBatchCommand(context.Query);
+            var single = new NpgsqlBatchCommand(query);
             batch.BatchCommands.Add(single);
             parameters = single.Parameters;
         }
         else
         {
-            command.CommandText = context.Query;
+            command.CommandText = query;
             parameters = command.Parameters;
         }
 
-        foreach (var param in context.Parameters)
+        foreach (var value in values)
         {
-            parameters.AddWithValue($"@{param.Key}", param.Value);
+            parameters.Add(ToParameter(value));
         }
 
         await using var reader = transaction != null
@@ -189,4 +201,15 @@ public class PostgresDataExplorerProvider : IDataExplorerProvider
         result.Rows = rows;
         result.RowCount = rows.Count;
     }
+
+    /// <summary>
+    /// A positional parameter. Text goes untyped (<c>unknown</c>) so PostgreSQL reads it as the column or operator needs it
+    /// (a date as text compared with a <c>timestamptz</c>), as it does for the Node server's driver.
+    /// </summary>
+    private static NpgsqlParameter ToParameter(object? value) => value switch
+    {
+        null => new NpgsqlParameter { Value = DBNull.Value },
+        string text => new NpgsqlParameter { Value = text, NpgsqlDbType = NpgsqlDbType.Unknown },
+        _ => new NpgsqlParameter { Value = value },
+    };
 }

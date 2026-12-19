@@ -53,6 +53,8 @@ Its settings (config provider `data-explorer-postgres` unless noted; code option
 
 Reports its `dialect` (`postgres`) in the data explorer's source list (`DataExplorerProviderOptions.Dialect`).
 
+Named parameters: `@name` in a query is bound from the request's `parameters` (sent as `$1, $2, ...`; text goes untyped so PostgreSQL reads it as the column needs, a date as text for a `timestamptz`). An array expands to a list for `IN (@ids)`, an empty one to `NULL`; a missing name fails with `ErrorCode = "missing_parameter"`; `@@` stays. Without parameters the query runs as written.
+
 ## License
 
 MIT

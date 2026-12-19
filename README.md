@@ -1182,6 +1182,8 @@ cli.AddDataExplorerPostgres(connectionString, o =>
 });
 ```
 
+A SQL query can use named parameters: `Query = "SELECT * FROM orders WHERE region IN (@regions) AND placed >= @from"`, `Parameters = { regions: ["north", "south"], from: "2026-12-01" }`. `@name` outside strings, quoted names and comments is bound as a value (never pasted into the text); an array expands to a list (an empty one to `NULL`); a name without a value fails with `ErrorCode = "missing_parameter"`. The PostgreSQL, SQL Server, MySQL and SQLite sources bind them through `DataExplorerParameterBinder.Bind(query, parameters, style)` (`SqlParameterStyle.Dollar` for `$1`, `Question` for `?`, `Named` for `@name`; `@@x` is left alone), which a custom SQL provider can use too; a query sent without parameters runs as written.
+
 #### The data explorer service for plugins
 
 A plugin queries the sources through `ICliDataExplorerService` (`Qodalis.Cli.Abstractions.DataExplorer`, resolved from DI, e.g. `sp.GetRequiredService<ICliDataExplorerService>()` in a plugin's own service registration). It exists from the start, also with no source, and reads the sources when called, so a plugin checks `Sources().Count`, not the service's presence.
