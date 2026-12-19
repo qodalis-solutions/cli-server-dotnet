@@ -9,6 +9,8 @@ using Qodalis.Cli.Plugin.Content.EfCore;
 using Qodalis.Cli.Plugin.Databases.EfCore;
 using Qodalis.Cli.Plugin.Messaging;
 using Qodalis.Cli.Plugin.Messaging.EfCore;
+using Qodalis.Cli.Plugin.Reports;
+using Qodalis.Cli.Plugin.Reports.EfCore;
 using Qodalis.Cli.Tests;
 
 namespace Qodalis.Cli.Tests.RealDatabases;
@@ -23,7 +25,7 @@ public sealed class RealDbFactAttribute : FactAttribute
 }
 
 /// <summary>
-/// The content and messaging stores on real servers: PostgreSQL 17 (<c>QCLI_TEST_PG</c>), MySQL 8 (<c>QCLI_TEST_MYSQL</c>) and SQL Server 2022
+/// The content, messaging, audit and reports stores on real servers: PostgreSQL 17 (<c>QCLI_TEST_PG</c>), MySQL 8 (<c>QCLI_TEST_MYSQL</c>) and SQL Server 2022
 /// (<c>QCLI_TEST_MSSQL</c>), each a connection string. Every run uses its own table prefix. Without the variables the tests are skipped.
 /// </summary>
 public class RealDatabaseTests
@@ -167,6 +169,27 @@ public class RealDatabaseTests
     [RealDbFact("QCLI_TEST_MSSQL")]
     public Task AuditStats_OnSqlServer() => AuditStatsAsync("mssql", "QCLI_TEST_MSSQL");
 
+    /// <summary>The reports store's contract (shared with the in-memory and SQLite runs), each case on its own tables (a prefix per case; the throwaway database keeps them, as the other tests do).</summary>
+    private static async Task ReportsAsync(string kind, string variable)
+    {
+        foreach (var name in ReportsStoreContract.Cases.Keys)
+        {
+            var prefix = Prefix();
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddControllers().AddCli(cli => cli.AddReportsEfCore(Use(kind, Connection(variable)), o => o.TablePrefix = prefix));
+            await using var sp = services.BuildServiceProvider();
+            try
+            {
+                await ReportsStoreContract.RunAsync(name, sp.GetRequiredService<IReportsStore>());
+            }
+            catch (Exception ex)
+            {
+                throw new Exception($"reports contract case {name} on {kind}: {ex.Message}", ex);
+            }
+        }
+    }
+
     [RealDbFact("QCLI_TEST_PG")]
     public Task Content_OnPostgres() => ContentAsync("pg", "QCLI_TEST_PG");
 
@@ -184,4 +207,13 @@ public class RealDatabaseTests
 
     [RealDbFact("QCLI_TEST_MSSQL")]
     public Task Messaging_OnSqlServer() => MessagingAsync("mssql", "QCLI_TEST_MSSQL");
+
+    [RealDbFact("QCLI_TEST_PG")]
+    public Task Reports_OnPostgres() => ReportsAsync("pg", "QCLI_TEST_PG");
+
+    [RealDbFact("QCLI_TEST_MYSQL")]
+    public Task Reports_OnMySql() => ReportsAsync("mysql", "QCLI_TEST_MYSQL");
+
+    [RealDbFact("QCLI_TEST_MSSQL")]
+    public Task Reports_OnSqlServer() => ReportsAsync("mssql", "QCLI_TEST_MSSQL");
 }
