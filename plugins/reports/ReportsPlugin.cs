@@ -1,0 +1,161 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Qodalis.Cli.Abstractions;
+using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Cli.Extensions;
+using Qodalis.Cli.Mcp;
+using Qodalis.Cli.Models;
+using Qodalis.Cli.Plugin.Reports;
+using Qodalis.Cli.Plugins;
+
+[assembly: CliPlugin(typeof(Qodalis.Cli.Plugin.Reports.ReportsPluginEntry), Id = "reports", Order = 70)]
+
+namespace Qodalis.Cli.Plugin.Reports;
+
+/// <summary>
+/// The reports plugin from the Console (or <c>cli.AddPlugin&lt;ReportsPluginEntry&gt;()</c>): reports on data providers, runs, exports, signed
+/// links, schedules and delivery. Kept in memory unless <c>Qodalis.Cli.Plugin.Reports.EfCore</c> sets a store. Uses the jobs plugin
+/// (schedules), the messaging plugin (delivery), the data explorer (the <c>data-explorer</c> provider) and the audit plugin when they are there.
+/// </summary>
+public sealed class ReportsPluginEntry : ICliPluginEntry
+{
+    public IReadOnlyList<string>? Provides => ["reports"];
+
+    public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["jobs"] = "*", ["messaging"] = "*", ["data-explorer"] = "*", ["audit"] = "*" };
+
+    /// <summary>Its settings (code options of the same keys are their defaults).</summary>
+    public static IReadOnlyList<CliConfigSettingDefinition> Settings =>
+    [
+        new()
+        {
+            Key = "database", Label = "Database", Description = "The name of a database of the databases plugin that keeps reports, runs and schedules; empty: memory, or the store package set in code",
+            Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 64 },
+        },
+        new()
+        {
+            Key = "maxRows", Label = "Rows per dataset", Description = "A dataset is cut at this many rows", Type = CliConfigEntryTypes.Number, Default = 50000,
+            Validation = new CliConfigValidation { Min = 1, Max = 1000000 },
+        },
+        new()
+        {
+            Key = "timeoutSeconds", Label = "Run timeout (seconds)", Description = "A run's datasets stop after this long", Type = CliConfigEntryTypes.Number, Default = 60,
+            Validation = new CliConfigValidation { Min = 1, Max = 3600 },
+        },
+        new()
+        {
+            Key = "runRetentionDays", Label = "Run retention (days)", Description = "Stored runs and their files are deleted after this many days", Type = CliConfigEntryTypes.Number, Default = 30,
+            Validation = new CliConfigValidation { Min = 1, Max = 3650 },
+        },
+        new()
+        {
+            Key = "filesDir", Label = "Files folder", Description = "Where export files are kept; empty: <data dir>/reports/files", Type = CliConfigEntryTypes.String, Default = "",
+            RequiresRestart = true, Validation = new CliConfigValidation { Max = 500 },
+        },
+        new()
+        {
+            Key = "linkSecret", Label = "Link secret", Description = "Signs download links; empty: generated once and kept in the plugin's state folder",
+            Type = CliConfigEntryTypes.Secret, RequiresRestart = true,
+        },
+        new()
+        {
+            Key = "publicBaseUrl", Label = "Public base URL", Description = "https://example.com: download links start with it; empty: the address of the request that makes the link",
+            Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 500 },
+        },
+    ];
+
+    public void Register(CliPluginContext context)
+    {
+        var settings = context.BootSettings(new CliPluginSettingsOptions
+        {
+            Title = "Reports", Description = "Reports on data providers: runs, exports, signed links, schedules and delivery", Settings = [.. Settings],
+        });
+        context.Builder.AddReports(o =>
+        {
+            o.DataDir = context.ServerDataDir;
+            o.StateDir = context.DataDir;
+            if (settings.Text("filesDir") is { Length: > 0 } files) o.FilesDir = files;
+            if (settings.Text("linkSecret") is { Length: > 0 } secret) o.LinkSecret = secret;
+            if (settings.Text("publicBaseUrl") is { Length: > 0 } url) o.PublicBaseUrl = url;
+            var (maxRows, timeout, days) = (o.MaxRows, o.TimeoutSeconds, o.RunRetentionDays);
+            o.LiveSettings = () => new ReportsSettings
+            {
+                MaxRows = (int)settings.Number("maxRows", maxRows), TimeoutSeconds = (int)settings.Number("timeoutSeconds", timeout), RunRetentionDays = (int)settings.Number("runRetentionDays", days),
+            };
+        });
+    }
+}
+
+/// <summary>The Console's Reports page (<c>@qodalis/console-module-reports</c>), in the Insights group.</summary>
+public static class ReportsConsolePage
+{
+    public static readonly CliConsoleModule Module = new()
+    {
+        Id = "reports",
+        Title = "Reports",
+        Icon = "📊",
+        Group = "insights",
+        Order = 10,
+        Permission = ReportsPermissions.Read,
+        Widgets = [],
+    };
+}
+
+internal sealed class ReportsCapabilities(ReportsService service) : ICliCapabilitiesContributor
+{
+    public IReadOnlyDictionary<string, object?> GetCapabilities() => service.Capabilities();
+}
+
+/// <summary>Registers the reports plugin.</summary>
+public static class CliBuilderReportsExtensions
+{
+    /// <summary>
+    /// Adds the reports plugin: the admin API (<c>/api/v1/qcli/reports</c>), the signed file route (<c>/api/qcli/reports/files</c>, anonymous),
+    /// the <c>reports</c> commands, the MCP tools, the permissions, the schedule jobs and the Console's Reports page when the package carries its
+    /// build. Reports are kept in memory unless a store package (<c>AddReportsEfCore</c>) sets one, in either order. Once per builder.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// cli.AddReports(r =&gt; r.AddDataSource("app.stats", (p, ctx) =&gt; Task.FromResult(ExecutedDataset.Of(["day", "n"], rows))).UseDelivery&lt;MyDelivery&gt;());
+    /// </code>
+    /// </example>
+    public static CliBuilder AddReports(this CliBuilder builder, Action<ReportsOptions>? configure = null)
+    {
+        if (builder.Services.Any(d => d.ServiceType == typeof(ReportsService))) return builder;
+        var options = new ReportsOptions();
+        configure?.Invoke(options);
+
+        var assembly = typeof(ReportsService).Assembly;
+        builder.AddInstalledPlugin(assembly);
+        builder.AddPermissionsOnce("reports", p => p.Group("Reports")
+            .Add(ReportsPermissions.Read, "See reports, their runs and definitions, and favorite them")
+            .Add(ReportsPermissions.Run, "Run reports and download their exports (reads the data sources with the plugin's access)")
+            .Add(ReportsPermissions.Write, "Create, edit, import and delete reports, preview and compile queries")
+            .Add(ReportsPermissions.Schedule, "Schedule reports and send them to people")
+            .Add(ReportsPermissions.Admin, "Handler data sources in reports, report settings"));
+        // any signed-in caller with reports:read reaches the API; the service checks run, write, schedule and admin per action
+        builder.AddRoutePermission(ReportsController.Prefix, ReportsPermissions.Read, ReportsPermissions.Read);
+        builder.AddPublicRoute(ReportsService.FilesPrefix);
+
+        builder.Services.AddSingleton(options);
+        builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.TryAddSingleton<IReportsStore, InMemoryReportsStore>();
+        builder.Services.AddSingleton<ReportsService>();
+        builder.Services.AddSingleton<ICliReports>(sp => sp.GetRequiredService<ReportsService>());
+        builder.Services.AddSingleton<ICliCapabilitiesContributor, ReportsCapabilities>();
+        builder.Services.AddHostedService<ReportsBackground>();
+        builder.AddProcessor<ReportsCommands>();
+        builder.Services.AddMcpToolProvider<ReportsMcpToolProvider>();
+        builder.AddApplicationPart(assembly);
+        // The Console's Reports page, when the package carries its build (the module may not be built yet)
+        builder.AddConsoleModule(ReportsConsolePage.Module, assembly);
+        return builder;
+    }
+
+    /// <summary>Uses <typeparamref name="T"/> (constructed through DI, singleton) as the reports store, before or after <see cref="AddReports"/>.</summary>
+    public static CliBuilder SetReportsStore<T>(this CliBuilder builder) where T : class, IReportsStore
+    {
+        builder.Services.RemoveAll<IReportsStore>();
+        builder.Services.AddSingleton<IReportsStore, T>();
+        return builder;
+    }
+}
