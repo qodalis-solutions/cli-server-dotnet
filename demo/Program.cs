@@ -7,6 +7,7 @@ using Qodalis.Cli.Processors;
 using Qodalis.Cli.Plugin.Weather;
 using Qodalis.Cli.Plugin.FileSystem;
 using Qodalis.Cli.Plugin.Jobs;
+using Qodalis.Cli.Plugin.Reports;
 using Qodalis.Cli.Demo.Jobs;
 using Qodalis.Cli.Plugin.Admin.Extensions;
 using Qodalis.Cli.Plugin.DataExplorer.Sql;
