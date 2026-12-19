@@ -276,7 +276,7 @@ public sealed class HtmlReportExporter : ReportExporterBase
                 var ds = def.Datasets.FirstOrDefault(d => d.Id == b.Dataset);
                 run.Datasets.TryGetValue(b.Dataset!, out var result);
                 var col = result?.Columns.FirstOrDefault(c => c.Key == b.Value) ?? ds?.Columns?.FirstOrDefault(c => c.Key == b.Value);
-                var value = s?.Value != null ? ReportsFormat.Value(s.Value, b.Format, col, tz) : "–";
+                var value = ReportsFormat.Stat(s?.Value, b, result, col, tz);
                 var change = s?.Change != null ? $"<div class=\"change {(s.Change >= 0 ? "up" : "down")}\">{Esc(Percent(s.Change.Value))} vs previous period</div>" : "";
                 var err = result?.Error != null ? $"<div class=\"err\">{Esc(result.Error.Message)}</div>" : "";
                 return $"<section class=\"block stat\" {span}>{title}<div class=\"muted\">{Esc(b.Label ?? b.Value ?? "")}</div><div class=\"value\">{Esc(value)}</div>{change}{err}</section>";

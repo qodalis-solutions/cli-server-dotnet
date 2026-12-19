@@ -167,11 +167,39 @@ public static class ReportsValidation
     /// Validates a definition (shape, ids, references between parameters, datasets and blocks, chart options, builder
     /// models) and returns it with <c>origin</c> ("ui") and <c>version</c> (1) defaulted. Throws <c>invalid_definition</c> with the <c>path</c> of the fault.
     /// </summary>
+    /// <summary>
+    /// Definitions of the first shape (<c>source: { kind: "handler", handler }</c> or <c>{ kind: "query"|"builder", source, query|model }</c>) become
+    /// <c>{ provider, source, query?, model? }</c> when saved, imported or read.
+    /// </summary>
+    internal static void UpgradeSources(JsonObject def)
+    {
+        if (def["datasets"] is not JsonArray datasets) return;
+        foreach (var ds in datasets)
+        {
+            if (ds?["source"] is not JsonObject src || src["kind"] is not JsonValue kv || !kv.TryGetValue<string>(out var kind)) continue;
+            var upgraded = new JsonObject();
+            if (kind == "handler")
+            {
+                upgraded["provider"] = "code";
+                upgraded["source"] = src["handler"]?.DeepClone();
+            }
+            else
+            {
+                upgraded["provider"] = "data-explorer";
+                upgraded["source"] = src["source"]?.DeepClone();
+                if (src["query"] != null) upgraded["query"] = src["query"]!.DeepClone();
+                if (src["model"] != null) upgraded["model"] = src["model"]!.DeepClone();
+            }
+            ds["source"] = upgraded;
+        }
+    }
+
     public static ReportDefinition Validate(JsonNode? input)
     {
         // values set in code hold CLR numbers: read everything as parsed JSON, like a definition from the wire
         input = input == null ? null : JsonNode.Parse(input.ToJsonString());
         if (input is not JsonObject def) throw Bad("the definition must be an object", "");
+        UpgradeSources(def);
         var id = Str(def["id"], "id", 64)!;
         if (!ReportsModel.IdPattern().IsMatch(id)) throw Bad("the id must match ^[a-z0-9][a-z0-9._-]{0,63}$", "id");
         if (ReservedIds.Contains(id)) throw Bad($"\"{id}\" is reserved (it is a path of the reports API)", "id");
