@@ -363,6 +363,12 @@ builder.Services
         cli.AddContent(c => c.PublicBaseUrl("http://localhost:8046/blog"));
 
         // ---------------------------------------------------------------
+        // Reports: runs, exports, signed links and schedules (in memory here; see Qodalis.Cli.Plugin.Reports.EfCore)
+        // ---------------------------------------------------------------
+        // The jobs, audit and users plugins ship their own reports; add yours with AddReport and AddDataSource, or write them in the Console.
+        cli.AddReports();
+
+        // ---------------------------------------------------------------
         // Messaging: email, SMS, push and chat through providers (in memory here; see Qodalis.Cli.Plugin.Messaging.EfCore)
         // ---------------------------------------------------------------
         // `capture` keeps every message in the Console's Messaging page instead of sending it; add a real provider there
