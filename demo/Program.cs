@@ -8,6 +8,8 @@ using Qodalis.Cli.Plugin.Weather;
 using Qodalis.Cli.Plugin.FileSystem;
 using Qodalis.Cli.Plugin.Jobs;
 using Qodalis.Cli.Plugin.Reports;
+using Qodalis.Cli.Plugin.Reports.Pdf;
+using Qodalis.Cli.Plugin.Reports.Xlsx;
 using Qodalis.Cli.Demo.Jobs;
 using Qodalis.Cli.Plugin.Admin.Extensions;
 using Qodalis.Cli.Plugin.DataExplorer.Sql;
@@ -40,6 +42,14 @@ using Microsoft.EntityFrameworkCore;
 // using Qodalis.Cli.Plugin.Jobs.EfCore;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Sample data for the reports plugin (customers and orders in demo.db, the `demo-sqlite` data explorer source)
+DemoSalesData.Seed("demo.db");
+
+// The demo's own address (the custom REST data provider of the reports reads the demo's /demo/data/signups list from it)
+var demoBaseUrl = (Environment.GetEnvironmentVariable("ASPNETCORE_URLS") ?? "http://localhost:8046")
+    .Split(';', StringSplitOptions.RemoveEmptyEntries)[0].Replace("://+", "://localhost").Replace("://*", "://localhost").Replace("://0.0.0.0", "://localhost");
+builder.Services.AddHttpClient("reports-rest", c => c.BaseAddress = new Uri(demoBaseUrl));
 
 // CORS and WebSocket origins are restricted to the local dev front-ends
 // (configured below with cli.SetAllowedOrigins; extra origins via QCLI_ALLOWED_ORIGINS, comma-separated).
@@ -159,6 +169,7 @@ builder.Services
             options.Name = "demo-sqlite";
             options.Description = "Demo SQLite database";
             options.Language = DataExplorerLanguage.Sql;
+            options.Dialect = DataExplorerDialect.Sqlite; // the reports plugin's visual query builder needs the dialect
             options.DefaultOutputFormat = DataExplorerOutputFormat.Table;
             options.Templates =
             [
@@ -366,8 +377,26 @@ builder.Services
         // ---------------------------------------------------------------
         // Reports: runs, exports, signed links and schedules (in memory here; see Qodalis.Cli.Plugin.Reports.EfCore)
         // ---------------------------------------------------------------
-        // The jobs, audit and users plugins ship their own reports; add yours with AddReport and AddDataSource, or write them in the Console.
-        cli.AddReports();
+        // Two code reports on the seeded SQLite tables (demo.sales, demo.orders: stats with previous-period compare, weekly bars, a
+        // donut, a table, a text block), and demo.signups on a custom data provider (RestJsonProvider, the docs' "writing your own
+        // provider" sample, reading the demo's own /demo/data/signups list). Exports: CSV, JSON, HTML, SVG, XLSX, PDF and PNG
+        // (PDF and PNG need Chromium: the demo image has none; set QCLI_DEMO_CHROMIUM to a Chromium binary). Schedules are jobs of
+        // the jobs plugin; admins also build reports in the Console (visual or SQL).
+        var restSources = new Dictionary<string, RestSource>
+        {
+            ["signups"] = new("Sign-ups API", "/demo/data/signups", "data.items",
+                [("day", "date"), ("signups", "integer")],
+                new() { ["from"] = "range_from", ["to"] = "range_to" },
+                [new ReportParameter { Key = "range", Label = "Period", Type = "dateRange" }]),
+        };
+        // a provider registered in DI is found by the plugin (the AddDataProvider form needs the IHttpClientFactory at configuration time)
+        cli.Services.AddSingleton<IReportDataProvider>(sp => new RestJsonProvider(sp.GetRequiredService<IHttpClientFactory>(), restSources));
+        cli.AddReports(r =>
+        {
+            foreach (var report in DemoReports.All()) r.AddReport(report);
+        });
+        cli.AddReportsXlsx();
+        cli.AddReportsPdf(o => o.ChromiumPath = Environment.GetEnvironmentVariable("QCLI_DEMO_CHROMIUM") ?? "");
 
         // ---------------------------------------------------------------
         // Messaging: email, SMS, push and chat through providers (in memory here; see Qodalis.Cli.Plugin.Messaging.EfCore)
@@ -412,6 +441,16 @@ app.MapGet("/v1/demo/time", () => new { utc = DateTimeOffset.UtcNow })
     .WithGroupName("public")
     .WithTags("Demo")
     .WithSummary("The server's time (UTC)");
+// The custom REST data provider's endpoint: a static list of daily sign-ups (deterministic), filtered by from and to (ISO instants)
+app.MapGet("/demo/data/signups", (string? from, string? to) =>
+{
+    var today = DateTime.UtcNow.Date;
+    var items = Enumerable.Range(0, 120).Select(i => today.AddDays(i - 119))
+        .Where(d => (from is null || d >= DateTime.Parse(from, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal))
+                    && (to is null || d < DateTime.Parse(to, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal)))
+        .Select(d => new { day = d.ToString("yyyy-MM-dd"), signups = 3 + (int)d.DayOfWeek * 2 + d.DayOfYear % 5 });
+    return new { data = new { items } };
+}).ExcludeFromDescription();
 app.UseCli();
 
 var lifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
