@@ -100,7 +100,8 @@ public sealed class ReportsCommandsTests
         await using var h = await StartAsync(o => o.PublicBaseUrl = "https://reports.example.com");
         var provider = h.Inner.Host.Services.GetServices<IMcpToolProvider>().OfType<ReportsMcpToolProvider>().Single();
         var context = Context(h, All);
-        var tools = await provider.GetToolsAsync(context, CancellationToken.None);
+        // the authoring and schedule tools are in ReportsMcpTests
+        var tools = (await provider.GetToolsAsync(context, CancellationToken.None)).Where(t => t.Name is "reports_export" or "reports_get" or "reports_list" or "reports_run").ToList();
         Assert.Equal(["reports_export", "reports_get", "reports_list", "reports_run"], tools.Select(t => t.Name).Order().ToArray());
         Assert.All(tools, t => Assert.True(t.Annotations?.ReadOnlyHint));
         McpToolDefinition Tool(string name) => tools.Single(t => t.Name == name);
