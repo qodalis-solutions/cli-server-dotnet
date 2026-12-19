@@ -171,6 +171,14 @@ public class CliJobInfo
     /// </summary>
     public IReadOnlyList<string> RunningExecutionIds { get; set; } = [];
 
+    /// <summary>
+    /// Gets or sets how many runs hold a concurrency slot now: every executing attempt, plus runs between attempts (in a
+    /// retry delay, or saving the last attempt) and runs that took their slot but have not started their first attempt.
+    /// A queued run is not counted. A job starts a run only while this is below <see cref="MaxConcurrentRuns"/>. When a
+    /// manager leaves it 0, the API reports the count of <see cref="RunningExecutionIds"/>.
+    /// </summary>
+    public int ActiveRuns { get; set; }
+
     /// <summary>Gets or sets whether a run is queued, waiting for a free slot.</summary>
     public bool Queued { get; set; }
 

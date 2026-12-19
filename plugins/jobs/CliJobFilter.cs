@@ -66,7 +66,7 @@ internal sealed class CliJobFilter
         return status switch
         {
             "active" => state is "active" or "scheduled" or "running",
-            "running" => state == "running" || job.CurrentExecutionId != null || job.RunningExecutionIds.Count > 0,
+            "running" => state == "running" || job.CurrentExecutionId != null || job.RunningExecutionIds.Count > 0 || job.ActiveRuns > 0,
             "failing" => job.LastRunStatus != null && JobStatistics.Outcome(job.LastRunStatus) == "failed",
             _ => state == status,
         };

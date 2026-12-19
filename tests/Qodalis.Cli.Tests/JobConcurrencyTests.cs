@@ -890,4 +890,68 @@ public class JobConcurrencyTests : IDisposable
         Assert.Equal("e1", dto.GetProperty("runningExecutionIds")[0].GetString());
         Assert.False(dto.GetProperty("queued").GetBoolean());
     }
+
+    // --- activeRuns ---
+
+    [Fact]
+    public async Task ActiveRuns_CountsARunInItsRetryDelay_AndTheRunningFilterMatchesIt()
+    {
+        var job = new GatedJob(failFirst: true);
+        var reg = Register(job, new CliJobOptions
+        {
+            MaxRetries = 1,
+            RetryDelay = TimeSpan.FromMinutes(1),
+            RetryStrategy = JobRetryStrategy.Fixed,
+            OverlapPolicy = JobOverlapPolicy.Skip,
+            MaxConcurrentRuns = 1,
+        });
+        await _scheduler.StartAsync(CancellationToken.None);
+
+        await _scheduler.TriggerAsync(reg.Id);
+        await Until.TrueAsync(() => _time.ArmedTimers == 1, "the run waits for its retry");
+        await Until.TrueAsync(() => reg.RunningExecutionIds.Count == 0, "the failed attempt left the running ones");
+
+        var info = SchedulerJobManager.ToInfo(reg);
+        Assert.Empty(info.RunningExecutionIds);
+        Assert.Equal(1, info.ActiveRuns);
+        Assert.Equal(1, reg.ActiveRuns);
+        Assert.True(CliJobFilter.From(null, "running", null, []).Matches(info));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _scheduler.TriggerAsync(reg.Id));
+        Assert.Equal(1, Json(CliJobsController.MapJobDto(info)).GetProperty("activeRuns").GetInt32());
+
+        job.Release();
+        _time.Advance(TimeSpan.FromMinutes(1));
+        await _scheduler.WhenIdleAsync(reg.Id);
+        var idle = SchedulerJobManager.ToInfo(reg);
+        Assert.Equal(0, idle.ActiveRuns);
+        Assert.False(CliJobFilter.From(null, "running", null, []).Matches(idle));
+    }
+
+    [Fact]
+    public async Task ActiveRuns_IsOneDuringARunningAttempt_AndTheDtoCarriesIt()
+    {
+        var job = new GatedJob();
+        var reg = Register(job, new CliJobOptions());
+        await _scheduler.StartAsync(CancellationToken.None);
+
+        await _scheduler.TriggerAsync(reg.Id);
+        await Until.TrueAsync(() => reg.RunningExecutionIds.Count == 1, "the run executes");
+
+        var info = SchedulerJobManager.ToInfo(reg);
+        Assert.Equal(1, info.ActiveRuns);
+        Assert.Equal(1, Json(CliJobsController.MapJobDto(info)).GetProperty("activeRuns").GetInt32());
+
+        job.Release();
+        await _scheduler.WhenIdleAsync(reg.Id);
+        Assert.Equal(0, SchedulerJobManager.ToInfo(reg).ActiveRuns);
+    }
+
+    [Fact]
+    public void ActiveRuns_ADtoFromAManagerThatLeavesItZero_CountsTheRunningIds()
+    {
+        var info = new CliJobInfo { Id = "x", Name = "x", ActiveRuns = 0, RunningExecutionIds = ["e1"], CurrentExecutionId = "e1" };
+        var dto = Json(CliJobsController.MapJobDto(info));
+        Assert.Equal(1, dto.GetProperty("activeRuns").GetInt32());
+        Assert.Equal(0, Json(CliJobsController.MapJobDto(new CliJobInfo { Id = "y", Name = "y" })).GetProperty("activeRuns").GetInt32());
+    }
 }

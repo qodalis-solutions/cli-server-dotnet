@@ -39,6 +39,18 @@ public class JobRegistration
     }
 
     /// <summary>
+    /// The runs holding a concurrency slot now: executing attempts, runs between attempts (retry delays, saving the last
+    /// attempt) and runs not yet in their first attempt. A queued run is not counted.
+    /// </summary>
+    public int ActiveRuns
+    {
+        get
+        {
+            lock (Gate) return Runs.Count;
+        }
+    }
+
+    /// <summary>
     /// Whether a run waits for a free slot (<see cref="JobOverlapPolicy.Queue"/>, or <see cref="JobOverlapPolicy.Cancel"/>
     /// until the cancelled run ended).
     /// </summary>

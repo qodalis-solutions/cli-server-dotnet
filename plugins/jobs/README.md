@@ -121,7 +121,10 @@ real timeout ends `timedout` (`job:timed_out`).
 
 Job info (`GET /jobs`, `GET /jobs/{id}`, `jobs_list`, `jobs_get`, `CliJobInfo`) carries `tags`, `maxConcurrentRuns`,
 `runningExecutionIds` (the attempts executing now, oldest first; empty when idle; a run waiting for its retry keeps
-its slot but has no entry), `currentExecutionId` (the newest executing attempt, or null) and `queued` (a run waits for
+its slot but has no entry), `activeRuns` (the runs holding a concurrency slot now: executing attempts, runs between
+attempts, in a retry delay or saving their last attempt, and runs not yet in their first attempt; a queued run is not
+counted; a job starts a run only while `activeRuns < maxConcurrentRuns`, so `activeRuns > 0` with no running id is a
+busy job, and the `running` status filter matches it), `currentExecutionId` (the newest executing attempt, or null) and `queued` (a run waits for
 a slot).
 
 ## Run on start
@@ -303,10 +306,10 @@ cli.SetJobManager<MyJobManager>();   // scoped: it may use the request's service
 
 Implement `GetJobsAsync`, `TriggerAsync`, `PauseAsync`, `ResumeAsync`, `GetExecutionsAsync` and
 `GetExecutionAsync` (`QueryExecutionsAsync` defaults to merging `GetExecutionsAsync` per job). Map
-`MaxConcurrentRuns`, `RunningExecutionIds` and `Queued` on `CliJobInfo` when your jobs have them, and implement
+`MaxConcurrentRuns`, `RunningExecutionIds`, `ActiveRuns` (runs holding a slot, including those between attempts) and `Queued` on `CliJobInfo` when your jobs have them, and implement
 `TriggerWithOutcomeAsync` to report a queued trigger (the default calls `TriggerAsync` and reports a started run); the defaults (1, empty,
-false) suit a manager without the option, and with `RunningExecutionIds` empty the API reports `CurrentExecutionId`
-as the one running run. `StopAsync`, `CancelAsync` and `UpdateAsync` default to `NotSupportedException` (501); set
+0, false) suit a manager without the option, and with `RunningExecutionIds` empty the API reports `CurrentExecutionId`
+as the one running run, and with `ActiveRuns` 0 it reports at least the count of running ids. `StopAsync`, `CancelAsync` and `UpdateAsync` default to `NotSupportedException` (501); set
 `CliJobInfo.Actions` so clients hide what a job does not offer. Throw `KeyNotFoundException` for an unknown job
 (404) and `InvalidOperationException` when the job's state refuses the action (409).
 
