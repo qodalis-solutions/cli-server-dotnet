@@ -93,6 +93,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Cli.Plugin.Reports.
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Cli.Plugin.Reports.Pdf", "..\plugins\reports-pdf\Qodalis.Cli.Plugin.Reports.Pdf.csproj", "{B7F926B8-DE5B-4165-8E3C-5FC51201A560}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Cli.Plugin.Reports.EfCore", "..\plugins\reports-efcore\Qodalis.Cli.Plugin.Reports.EfCore.csproj", "{FFA813A3-0F0B-48A4-BB95-8B27CAA1EA27}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -643,6 +645,18 @@ Global
 		{B7F926B8-DE5B-4165-8E3C-5FC51201A560}.Release|x64.Build.0 = Release|Any CPU
 		{B7F926B8-DE5B-4165-8E3C-5FC51201A560}.Release|x86.ActiveCfg = Release|Any CPU
 		{B7F926B8-DE5B-4165-8E3C-5FC51201A560}.Release|x86.Build.0 = Release|Any CPU
+		{FFA813A3-0F0B-48A4-BB95-8B27CAA1EA27}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FFA813A3-0F0B-48A4-BB95-8B27CAA1EA27}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FFA813A3-0F0B-48A4-BB95-8B27CAA1EA27}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{FFA813A3-0F0B-48A4-BB95-8B27CAA1EA27}.Debug|x64.Build.0 = Debug|Any CPU
+		{FFA813A3-0F0B-48A4-BB95-8B27CAA1EA27}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{FFA813A3-0F0B-48A4-BB95-8B27CAA1EA27}.Debug|x86.Build.0 = Debug|Any CPU
+		{FFA813A3-0F0B-48A4-BB95-8B27CAA1EA27}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FFA813A3-0F0B-48A4-BB95-8B27CAA1EA27}.Release|Any CPU.Build.0 = Release|Any CPU
+		{FFA813A3-0F0B-48A4-BB95-8B27CAA1EA27}.Release|x64.ActiveCfg = Release|Any CPU
+		{FFA813A3-0F0B-48A4-BB95-8B27CAA1EA27}.Release|x64.Build.0 = Release|Any CPU
+		{FFA813A3-0F0B-48A4-BB95-8B27CAA1EA27}.Release|x86.ActiveCfg = Release|Any CPU
+		{FFA813A3-0F0B-48A4-BB95-8B27CAA1EA27}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

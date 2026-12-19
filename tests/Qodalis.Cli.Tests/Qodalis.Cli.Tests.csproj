@@ -72,6 +72,7 @@
     <ProjectReference Include="..\..\plugins\reports\Qodalis.Cli.Plugin.Reports.csproj" />
     <ProjectReference Include="..\..\plugins\reports-xlsx\Qodalis.Cli.Plugin.Reports.Xlsx.csproj" />
     <ProjectReference Include="..\..\plugins\reports-pdf\Qodalis.Cli.Plugin.Reports.Pdf.csproj" />
+    <ProjectReference Include="..\..\plugins\reports-efcore\Qodalis.Cli.Plugin.Reports.EfCore.csproj" />
     <ProjectReference Include="..\..\plugins\messaging\Qodalis.Cli.Plugin.Messaging.csproj" />
     <ProjectReference Include="..\..\plugins\messaging-efcore\Qodalis.Cli.Plugin.Messaging.EfCore.csproj" />
     <ProjectReference Include="..\..\plugins\messaging-smtp\Qodalis.Cli.Plugin.Messaging.Smtp.csproj" />
