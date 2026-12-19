@@ -28,6 +28,11 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Qodalis.Cli\Qodalis.Cli.csproj" />
+    <!-- Delivering a scheduled run uses ICliMessaging when the messaging plugin is mounted -->
+    <ProjectReference Include="..\messaging\Qodalis.Cli.Plugin.Messaging.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Cronos" Version="0.11.1" />
   </ItemGroup>
   <ItemGroup>
     <!-- The package's icon on the Console's plugins page (CliInstalledPlugin.Icon) -->
