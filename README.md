@@ -994,7 +994,7 @@ Details: [plugins/users/README.md](plugins/users/README.md#external-auth-adapter
 |---|---|---|
 | GET | `/api/qcli/versions` | Version discovery (supported and preferred versions) |
 | GET | `/api/v1/qcli/version` | Server version |
-| GET | `/api/v1/qcli/capabilities` | OS, shell and enabled features |
+| GET | `/api/v1/qcli/capabilities` | OS, shell and enabled features, plus the blocks plugins add (`cli.AddCapabilities("reports", () => new { Formats = [...] })`, or an `ICliCapabilitiesContributor` in DI; read on every request, the server's own fields win) |
 | GET | `/api/v1/qcli/commands` | Registered commands |
 | GET | `/api/v1/qcli/commands/stats` | Executions per root command since start (count, failures, mean duration, last times) |
 | POST | `/api/v1/qcli/execute` | Execute a command |
@@ -1223,7 +1223,7 @@ builder.Services.AddControllers().AddCli(cli => cli
         Title = "Billing",
         Titles = new Dictionary<string, string> { ["de"] = "Abrechnung" },
         Icon = "💳",
-        Group = "data",                          // overview, operations, data, access, system; account: the account menu
+        Group = "data",                          // overview, operations, data, insights, access, system; account: the account menu
         Permission = "billing:read",
         Entry = "/billing/admin/extension.js",   // served by your plugin, same origin
         Styles = ["/billing/admin/extension.css"],

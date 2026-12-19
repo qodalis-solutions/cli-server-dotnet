@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Abstractions;
@@ -55,8 +57,32 @@ public class CliServerInfoService : ICliServerInfoService
             return new CliServerCapabilities { Shell = true, Os = os, ShellPath = shellPath, Version = ServerVersion };
         }
 
-        var enabled = _options.EnableShell;
-        if (!string.IsNullOrWhiteSpace(_options.Shell.Shell)) shellPath = _options.Shell.Shell;
+        var capabilities = BuildCapabilities(os, shellPath);
+        return WithPluginFields(capabilities);
+    }
+
+    /// <summary>
+    /// The server's capabilities plus the fields plugins add (<see cref="ICliCapabilitiesContributor"/>, read now): the server's own fields win.
+    /// Without any extra field the typed <see cref="CliServerCapabilities"/> itself.
+    /// </summary>
+    private object WithPluginFields(CliServerCapabilities capabilities)
+    {
+        var extra = new Dictionary<string, object?>();
+        foreach (var contributor in _services?.GetServices<ICliCapabilitiesContributor>() ?? [])
+            foreach (var (name, value) in contributor.GetCapabilities()) extra[name] = value;
+        if (extra.Count == 0) return capabilities;
+        var merged = JsonSerializer.SerializeToNode(capabilities)!.AsObject();
+        foreach (var (name, value) in extra)
+            if (!merged.ContainsKey(name)) merged[name] = value == null ? null : JsonSerializer.SerializeToNode(value, value.GetType(), JsonSerializerOptions.Web);
+        return merged;
+    }
+
+    private CliServerCapabilities BuildCapabilities(string os, string shellPath)
+    {
+        var options = _options!;
+
+        var enabled = options.EnableShell;
+        if (!string.IsNullOrWhiteSpace(options.Shell.Shell)) shellPath = options.Shell.Shell;
         return new CliServerCapabilities
         {
             Shell = enabled,
@@ -64,7 +90,7 @@ public class CliServerInfoService : ICliServerInfoService
             ShellPath = shellPath,
             Version = ServerVersion,
             ShellAuth = enabled
-                ? CliShellAccess.ResolveMode(_options.Shell, _services?.GetService<ICliAuthBridge>() != null)
+                ? CliShellAccess.ResolveMode(options.Shell, _services?.GetService<ICliAuthBridge>() != null)
                 : null,
             Jobs = _services?.GetService<CliJobsCapabilities>() is { } jobs ? new CliJobsCapability { Filters = [.. jobs.Filters] } : null,
         };
