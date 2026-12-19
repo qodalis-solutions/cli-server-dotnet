@@ -69,7 +69,13 @@ internal sealed class ReportsBackground(ReportsService service, IServiceProvider
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        _stop.Cancel();
+        try
+        {
+            _stop.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
         _subscription?.Dispose();
         if (_loop != null)
         {
