@@ -486,7 +486,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         {
             var template = await FindTemplateAsync(input.Template, channel, language, ct)
                 ?? throw new MessagingException($"unknown template: {input.Template} ({channel}, {language})", 400, "template");
-            (subject, text, html) = RenderParts(template, input.Data ?? []);
+            (subject, text, html) = RenderParts(template, input.Data ?? [], input.TimeZone);
         }
         if (string.IsNullOrEmpty(text) && string.IsNullOrEmpty(html)) throw new MessagingException("text or html is required (or a template)", 400, "text");
         // a line break in a subject would end the header (and open the way to injected ones): it becomes a space
@@ -584,14 +584,14 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         return new SendResult(ids[0], MessageStatuses.Queued, ids);
     }
 
-    private static (string? Subject, string? Text, string? Html) RenderParts(TemplateRecord t, JsonObject data)
+    private static (string? Subject, string? Text, string? Html) RenderParts(TemplateRecord t, JsonObject data, string? timeZone = null)
     {
         try
         {
             return (
-                string.IsNullOrEmpty(t.Subject) ? null : MessagingTemplate.Render(t.Subject, data),
-                string.IsNullOrEmpty(t.Text) ? null : MessagingTemplate.Render(t.Text, data),
-                string.IsNullOrEmpty(t.Html) ? null : MessagingTemplate.Render(t.Html, data, html: true));
+                string.IsNullOrEmpty(t.Subject) ? null : MessagingTemplate.Render(t.Subject, data, false, timeZone),
+                string.IsNullOrEmpty(t.Text) ? null : MessagingTemplate.Render(t.Text, data, false, timeZone),
+                string.IsNullOrEmpty(t.Html) ? null : MessagingTemplate.Render(t.Html, data, true, timeZone));
         }
         catch (TemplateSyntaxException ex)
         {

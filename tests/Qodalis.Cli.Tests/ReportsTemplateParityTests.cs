@@ -22,6 +22,18 @@ public class ReportsTemplateParityTests
     ];
 
     [Theory]
+    [InlineData("Europe/Chisinau")]
+    [InlineData("America/New_York")]
+    [InlineData("Not/AZone")]
+    [InlineData(null)]
+    public void BothRenderTheDateFilterInTheSameTimeZone(string? zone)
+    {
+        var data = System.Text.Json.Nodes.JsonNode.Parse("""{ "d": "2026-12-14T22:30:00Z" }""");
+        const string template = "{{ d | date:'yyyy-MM-dd HH:mm' }}";
+        Assert.Equal(MessagingTemplate.Render(template, data, false, zone), ReportsTemplate.Render(template, data, false, zone));
+    }
+
+    [Theory]
     [MemberData(nameof(Templates))]
     public void BothRenderTheSame(string template)
     {
