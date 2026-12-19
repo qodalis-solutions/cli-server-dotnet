@@ -30,7 +30,7 @@ internal abstract class ReportsAuthoringProcessor : ReportsProcessor
     protected static readonly CliCommandParameterDescriptor[] ParamFlags =
     [
         Flag("param-def", "A parameter, key:type[:default] (repeat the flag; key* is required; types: string number integer boolean date datetime dateRange enum multiEnum)"),
-        Flag("param-options", "Options of an enum parameter, key=a,b,c or key=a=Label,b=Label (repeat the flag)"),
+        Flag("param-options", "Options of an enum parameter, key=a,b=Label (comma-separated values, each optionally value=Label; repeat the flag per parameter)"),
     ];
 
     /// <summary>The flags of a dataset: <c>--dataset &lt;id&gt;</c> starts one and the flags after it belong to it (<c>create</c>, <c>datasets add</c>, <c>datasets edit</c>).</summary>
@@ -140,7 +140,7 @@ internal sealed class CreateReport : ReportsAuthoringProcessor
         Documentation = """
             Creates a report. In an interactive terminal it asks for everything it was not given (id, title, category, permission, parameters, datasets with a preview, blocks, a summary and a confirmation).
             In scripts every value is a flag and the confirmation is --yes. The order of the flags matters: --dataset <id> and --block <id> start a group and the flags after them belong to it.
-              --param-def key:type[:default] (repeat; key* is required)   --param-options key=a,b,c
+              --param-def key:type[:default] (repeat; key* is required)   --param-options key=a,b=Label
               --dataset <id> --provider p --source s (--query q | --query-file path | --table t --column c[:fn[:as]] --where "c op v|@param" --order c[:desc] --limit n) --map q=param
               --block <id> --type stat|table|chart|text --on <dataset> ... (stat: --value --aggregate --label --format; table: --columns --sort; chart: --kind --x --y --split --bucket; text: --markdown; all: --block-title --width)
               --no-blocks: no suggested blocks (without --block and a terminal the suggested blocks are added)

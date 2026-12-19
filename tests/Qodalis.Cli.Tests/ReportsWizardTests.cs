@@ -558,6 +558,12 @@ public sealed class ReportsWizardTests
         Assert.Equal(1, noOptions);
         Assert.Contains("--param-options", noOptionsText);
 
+        // --param-options key=a,b=Label: comma-separated values, each optionally value=Label (a bare value is its own label)
+        await Ok(h, "reports params add mine --param-def country:multiEnum --param-options country=MD,ro=Romania,DE");
+        var country = (await Show(h, "mine")).GetProperty("parameters").EnumerateArray().Single(p => p.GetProperty("key").GetString() == "country");
+        Assert.Equal(["MD:MD", "ro:Romania", "DE:DE"], country.GetProperty("options").EnumerateArray().Select(o => $"{o.GetProperty("value").GetString()}:{o.GetProperty("label").GetString()}").ToArray());
+        await Ok(h, "reports params rm mine country");
+
         await Ok(h, "reports datasets add mine --dataset second --provider code --source app.stats --no-preview");
         Assert.Equal(["d", "second"], (await Show(h, "mine")).GetProperty("datasets").EnumerateArray().Select(d => d.GetProperty("id").GetString()!).ToArray());
         await Ok(h, "reports blocks add mine --block second-table --type table --on second --block-title Second --width 6");

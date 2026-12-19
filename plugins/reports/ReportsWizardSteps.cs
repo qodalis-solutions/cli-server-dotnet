@@ -22,11 +22,12 @@ internal sealed partial class Wizard
 
     // ------------------------------------------------------------ parameters
 
+    /// <summary>The options text of every server: <c>a,b,c</c> or <c>a=Label A,b=Label B</c> (a value without a label is its own label).</summary>
     private static JsonArray OptionsOf(string text) => new(text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(o =>
     {
         var eq = o.IndexOf('=');
         var value = eq > 0 ? o[..eq].Trim() : o;
-        return (JsonNode)new JsonObject { ["value"] = value, ["label"] = eq > 0 ? o[(eq + 1)..].Trim() : Titleize(value) };
+        return (JsonNode)new JsonObject { ["value"] = value, ["label"] = eq > 0 ? o[(eq + 1)..].Trim() : value };
     }).ToArray());
 
     private static ReportException Usage(string message) => ReportException.Of("invalid_parameter", message);
