@@ -32,6 +32,9 @@ public sealed class SendInput
     public DateTimeOffset? SendAt { get; set; }
     public string? IdempotencyKey { get; set; }
     public string? Provider { get; set; }
+
+    /// <summary>Files to send along: up to 10, together up to <see cref="MessagingOptions.MaxAttachmentBytes"/>; the channel's provider must support them (<see cref="ICliMessaging.SupportsAttachments"/>).</summary>
+    public List<AttachmentInput>? Attachments { get; set; }
 }
 
 public sealed record SendResult(string Id, string Status, IReadOnlyList<string>? Ids = null)
@@ -44,6 +47,9 @@ public sealed record SendResult(string Id, string Status, IReadOnlyList<string>?
 public interface ICliMessaging
 {
     Task<SendResult> SendAsync(SendInput message, MessagingCaller? caller = null, CancellationToken ct = default);
+
+    /// <summary>True when a provider that would send on this channel (the named one, when given) supports attachments.</summary>
+    bool SupportsAttachments(string channel, string? provider = null);
 
     /// <summary>Adds a default template (an admin override wins).</summary>
     void RegisterTemplate(TemplateDefault template);
@@ -81,6 +87,9 @@ public sealed class MessagingOptions
 
     /// <summary>The server's public base URL (<c>https://api.example.com</c>): the unsubscribe links of marketing email start with it.</summary>
     public string? PublicUrl { get; set; }
+
+    /// <summary>The most decoded bytes of attachments one message takes (default 10485760, 10 MB); a send over it is refused with <c>attachments_too_large</c>.</summary>
+    public int MaxAttachmentBytes { get; set; } = MessageAttachmentLimits.DefaultMaxAttachmentBytes;
 
     /// <summary>Pause between ticks of the delivery worker (default 2 s; zero or less disables the timer: tests call <c>TickAsync</c>).</summary>
     public TimeSpan TickInterval { get; set; } = TimeSpan.FromSeconds(2);

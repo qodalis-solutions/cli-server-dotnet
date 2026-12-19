@@ -13,11 +13,13 @@ internal sealed class ConsoleProvider(string id, ProviderDeps deps) : ICliMessag
     public string Id => id;
     public string Type => "console";
     public IReadOnlyList<string> Channels => MessageChannels.All;
+    public bool SupportsAttachments => true;
 
     public Task<ProviderSendResult> SendAsync(OutboundMessage m, CancellationToken ct = default)
     {
         var text = m.Text ?? "";
-        deps.Logger?.LogInformation("messaging[{Id}]: {Channel} to {To}: {Subject} {Text}", id, m.Channel, string.Join(", ", m.To.Select(MessagingIds.MaskAddress)), m.Subject, text.Length > 200 ? text[..200] : text);
+        var files = m.Attachments is { Count: > 0 } ? $" [attachments: {string.Join(", ", m.Attachments.Select(a => $"{a.Name} ({a.Size} bytes)"))}]" : "";
+        deps.Logger?.LogInformation("messaging[{Id}]: {Channel} to {To}: {Subject} {Text}{Attachments}", id, m.Channel, string.Join(", ", m.To.Select(MessagingIds.MaskAddress)), m.Subject, text.Length > 200 ? text[..200] : text, files);
         return Task.FromResult(new ProviderSendResult($"console-{m.Id}", MessageStatuses.Delivered));
     }
 }
@@ -28,6 +30,7 @@ internal sealed class CaptureProvider(string id, ProviderDeps deps) : ICliMessag
     public string Id => id;
     public string Type => "capture";
     public IReadOnlyList<string> Channels => MessageChannels.All;
+    public bool SupportsAttachments => true;
 
     public async Task<ProviderSendResult> SendAsync(OutboundMessage m, CancellationToken ct = default)
     {
@@ -42,6 +45,7 @@ internal sealed class WebhookProvider(string id, string url, string secret, Prov
     public string Id => id;
     public string Type => "webhook";
     public IReadOnlyList<string> Channels { get; } = [MessageChannels.Chat];
+    public bool SupportsAttachments => true;
     public bool HasTest => true;
 
     internal const string Refused = "the webhook host is not allowed (a private, loopback or link-local address)";
@@ -73,10 +77,14 @@ internal sealed class WebhookProvider(string id, string url, string secret, Prov
         {
             ["id"] = m.Id, ["channel"] = m.Channel, ["to"] = new JsonArray([.. m.To.Select(t => (JsonNode?)t)]), ["subject"] = m.Subject, ["text"] = m.Text, ["html"] = m.Html,
             ["data"] = m.Data?.DeepClone(),
-        }.ToJsonString();
-        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        };
+        // The files go as base64 in the JSON
+        if (m.Attachments is { Count: > 0 })
+            body["attachments"] = new JsonArray([.. m.Attachments.Select(a => (JsonNode?)new JsonObject { ["name"] = a.Name, ["contentType"] = a.ContentType, ["size"] = a.Size, ["content"] = Convert.ToBase64String(a.Content) })]);
+        var payload = body.ToJsonString();
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
         if (secret.Length > 0)
-            request.Headers.TryAddWithoutValidation("X-Qcli-Signature", "sha256=" + Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(body))).ToLowerInvariant());
+            request.Headers.TryAddWithoutValidation("X-Qcli-Signature", "sha256=" + Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(payload))).ToLowerInvariant());
         HttpResponseMessage response;
         try
         {

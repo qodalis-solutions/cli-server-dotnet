@@ -28,6 +28,9 @@ public class MessageDto
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public string? CreatedBy { get; set; }
+
+    /// <summary>Name, type and size of the attachments (never the content).</summary>
+    public List<AttachmentInfo> Attachments { get; set; } = [];
 }
 
 public sealed record MessageEventDto(string Status, DateTimeOffset At, string? Detail);
@@ -65,6 +68,10 @@ public sealed class ProviderDto
     public int Priority { get; set; }
     public bool Enabled { get; set; }
     public bool ReadOnly { get; set; }
+
+    /// <summary>Whether the provider sends attachments.</summary>
+    public bool Attachments { get; set; }
+
     /// <summary>Only present when a stored secret cannot be decrypted (the provider is not used until it is entered again).</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Error { get; set; }
@@ -84,6 +91,6 @@ public sealed record CapturePage(IReadOnlyList<CaptureDto> Items, int Total);
 
 public sealed record SuppressionPage(IReadOnlyList<SuppressionRecord> Items, int Total);
 
-public sealed record CaptureDto(string Id, string Channel, IReadOnlyList<string> To, string? Subject, string? Text, string? Html, JsonObject? Data, DateTimeOffset CreatedAt);
+public sealed record CaptureDto(string Id, string Channel, IReadOnlyList<string> To, string? Subject, string? Text, string? Html, JsonObject? Data, IReadOnlyList<AttachmentInfo> Attachments, DateTimeOffset CreatedAt);
 
 public sealed record StatsDto(DateTimeOffset Since, IReadOnlyDictionary<string, int> ByStatus, IReadOnlyList<ProviderStats> ByProvider);

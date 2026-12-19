@@ -11,6 +11,9 @@ public sealed class InMemoryMessagingStore : IMessagingStore
     private readonly Dictionary<string, ProviderRecord> _providers = [];
     private readonly List<CaptureRecord> _capture = [];
 
+    /// <summary>The content of attachments by owner (a message or a capture item).</summary>
+    private readonly Dictionary<string, List<MessageAttachment>> _attachments = [];
+
     /// <summary>A key older than 24 hours is released: the old message keeps no key, so the new one can use it.</summary>
     private void Release(MessageRecord message)
     {
@@ -18,7 +21,7 @@ public sealed class InMemoryMessagingStore : IMessagingStore
         foreach (var old in _messages.Values.Where(m => m.IdempotencyKey == message.IdempotencyKey && m.CreatedAt < message.CreatedAt - TimeSpan.FromHours(24))) old.IdempotencyKey = null;
     }
 
-    public Task InsertMessageAsync(MessageRecord message, MessageEventRecord firstEvent, CancellationToken ct = default)
+    public Task InsertMessageAsync(MessageRecord message, MessageEventRecord firstEvent, IReadOnlyList<MessageAttachment>? attachments = null, CancellationToken ct = default)
     {
         lock (_gate)
         {
@@ -27,25 +30,32 @@ public sealed class InMemoryMessagingStore : IMessagingStore
                 throw new DuplicateIdempotencyKeyException(message.IdempotencyKey);
             _messages[message.Id] = message.Clone();
             _events.Add(firstEvent);
+            if (attachments is { Count: > 0 }) _attachments[message.Id] = [.. attachments];
         }
         return Task.CompletedTask;
     }
 
-    public Task InsertMessagesAsync(IReadOnlyList<(MessageRecord Message, MessageEventRecord First)> messages, CancellationToken ct = default)
+    public Task InsertMessagesAsync(IReadOnlyList<(MessageRecord Message, MessageEventRecord First, IReadOnlyList<MessageAttachment>? Attachments)> messages, CancellationToken ct = default)
     {
         lock (_gate)
         {
-            foreach (var (m, _) in messages) Release(m);
-            foreach (var (m, _) in messages)
+            foreach (var (m, _, _) in messages) Release(m);
+            foreach (var (m, _, _) in messages)
                 if (m.IdempotencyKey != null && _messages.Values.Any(x => x.IdempotencyKey == m.IdempotencyKey && x.CreatedAt >= m.CreatedAt - TimeSpan.FromHours(24)))
                     throw new DuplicateIdempotencyKeyException(m.IdempotencyKey);
-            foreach (var (m, first) in messages)
+            foreach (var (m, first, attachments) in messages)
             {
                 _messages[m.Id] = m.Clone();
                 _events.Add(first);
+                if (attachments is { Count: > 0 }) _attachments[m.Id] = [.. attachments];
             }
         }
         return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<MessageAttachment>> GetAttachmentsAsync(string ownerId, CancellationToken ct = default)
+    {
+        lock (_gate) return Task.FromResult<IReadOnlyList<MessageAttachment>>(_attachments.TryGetValue(ownerId, out var list) ? [.. list] : []);
     }
 
     public Task<MessageRecord?> GetMessageAsync(string id, CancellationToken ct = default)
@@ -170,7 +180,11 @@ public sealed class InMemoryMessagingStore : IMessagingStore
         lock (_gate)
         {
             var ids = _messages.Values.Where(m => m.UpdatedAt < before && m.Status is not (MessageStatuses.Queued or MessageStatuses.Sending)).Select(m => m.Id).ToList();
-            foreach (var id in ids) _messages.Remove(id);
+            foreach (var id in ids)
+            {
+                _messages.Remove(id);
+                _attachments.Remove(id);
+            }
             _events.RemoveAll(e => !_messages.ContainsKey(e.MessageId));
             return Task.FromResult(ids.Count);
         }
@@ -258,14 +272,24 @@ public sealed class InMemoryMessagingStore : IMessagingStore
         lock (_gate) return Task.FromResult(_providers.Remove(id));
     }
 
-    public Task AddCaptureAsync(CaptureRecord record, CancellationToken ct = default)
+    public Task AddCaptureAsync(CaptureRecord record, IReadOnlyList<MessageAttachment>? attachments = null, CancellationToken ct = default)
     {
         lock (_gate)
         {
             _capture.Add(record);
-            if (_capture.Count > 500) _capture.RemoveRange(0, _capture.Count - 500);
+            if (attachments is { Count: > 0 }) _attachments[record.Id] = [.. attachments];
+            if (_capture.Count > 500)
+            {
+                foreach (var old in _capture.Take(_capture.Count - 500)) _attachments.Remove(old.Id);
+                _capture.RemoveRange(0, _capture.Count - 500);
+            }
         }
         return Task.CompletedTask;
+    }
+
+    public Task<CaptureRecord?> GetCaptureAsync(string id, CancellationToken ct = default)
+    {
+        lock (_gate) return Task.FromResult(_capture.FirstOrDefault(c => c.Id == id));
     }
 
     public Task<(IReadOnlyList<CaptureRecord> Items, int Total)> ListCapturePageAsync(int skip, int take, CancellationToken ct = default)
@@ -280,13 +304,21 @@ public sealed class InMemoryMessagingStore : IMessagingStore
 
     public Task DeleteCaptureOlderThanAsync(DateTimeOffset before, CancellationToken ct = default)
     {
-        lock (_gate) _capture.RemoveAll(c => c.CreatedAt < before);
+        lock (_gate)
+        {
+            foreach (var c in _capture.Where(c => c.CreatedAt < before)) _attachments.Remove(c.Id);
+            _capture.RemoveAll(c => c.CreatedAt < before);
+        }
         return Task.CompletedTask;
     }
 
     public Task ClearCaptureAsync(CancellationToken ct = default)
     {
-        lock (_gate) _capture.Clear();
+        lock (_gate)
+        {
+            foreach (var c in _capture) _attachments.Remove(c.Id);
+            _capture.Clear();
+        }
         return Task.CompletedTask;
     }
 }

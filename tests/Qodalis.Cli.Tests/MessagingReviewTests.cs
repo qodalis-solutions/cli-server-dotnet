@@ -325,7 +325,7 @@ public abstract class MessagingReviewTests(bool sqlite)
         await using var h = await StartAsync(o => o.AddTemplate(new TemplateDefault("order.paid", "email", "Total {{ total }}", "en", "Order")), c => c.AddMessagingSmtp());
         var (_, providers) = await h.GetAsync($"{Admin}/providers", $"a;{All}");
         var provider = providers.GetProperty("items")[0];
-        Assert.All(provider.EnumerateObject().Select(p => p.Name), n => Assert.Contains(n, new[] { "id", "type", "channels", "settings", "priority", "enabled", "readOnly", "certificateVerified", "error" }));
+        Assert.All(provider.EnumerateObject().Select(p => p.Name), n => Assert.Contains(n, new[] { "id", "type", "channels", "settings", "priority", "enabled", "readOnly", "attachments", "certificateVerified", "error" }));
         var (_, templates) = await h.GetAsync($"{Admin}/templates", $"a;{All}");
         var t = templates.GetProperty("items")[0];
         Assert.All(t.EnumerateObject().Select(p => p.Name), n => Assert.Contains(n, new[] { "key", "language", "channel", "subject", "text", "html", "version", "updatedAt", "updatedBy", "isDefault" }));
@@ -335,7 +335,7 @@ public abstract class MessagingReviewTests(bool sqlite)
         await h.PostAsync($"{Admin}/send", new { channel = "sms", to = new[] { "+40700000000" }, text = "x" });
         await h.Tick();
         var (_, capture) = await h.GetAsync($"{Admin}/capture", $"a;{All}");
-        Assert.All(capture.GetProperty("items")[0].EnumerateObject().Select(p => p.Name), n => Assert.Contains(n, new[] { "id", "channel", "to", "subject", "text", "html", "data", "createdAt" }));
+        Assert.All(capture.GetProperty("items")[0].EnumerateObject().Select(p => p.Name), n => Assert.Contains(n, new[] { "id", "channel", "to", "subject", "text", "html", "data", "attachments", "createdAt" }));
     }
 
     [Fact]

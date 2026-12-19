@@ -47,9 +47,12 @@ public static class SuppressionReasons
     public static readonly string[] All = [Bounce, Complaint, Invalid, Manual, Unsubscribe];
 }
 
-/// <summary>An error the API answers with <see cref="Status"/> and <c>{ error, field?, position?, line?, column? }</c>.</summary>
-public sealed class MessagingException(string message, int status = 400, string? field = null, int? position = null, int? line = null, int? column = null) : Exception(message)
+/// <summary>An error the API answers with <see cref="Status"/> and <c>{ error, code?, field?, position?, line?, column? }</c>.</summary>
+public sealed class MessagingException(string message, int status = 400, string? field = null, int? position = null, int? line = null, int? column = null, string? code = null) : Exception(message)
 {
+    /// <summary>A machine-readable code the API adds to its answer (<c>attachments_too_large</c>, <c>attachments_unsupported</c>, …).</summary>
+    public string? Code { get; } = code;
+
     public int Status { get; } = status;
     public string? Field { get; } = field;
     public int? Position { get; } = position;
@@ -72,6 +75,42 @@ public sealed class ProviderException(string message, bool permanent, string? co
     public int? RetryAfterSeconds { get; } = retryAfterSeconds;
     public IReadOnlyList<string>? InvalidAddresses { get; } = invalidAddresses;
 }
+
+/// <summary>The most attachments one message takes.</summary>
+public static class MessageAttachmentLimits
+{
+    /// <summary>The most attachments one message takes (10).</summary>
+    public const int MaxAttachments = 10;
+
+    /// <summary>The default of <see cref="MessagingOptions.MaxAttachmentBytes"/>: 10 MB of decoded content in all.</summary>
+    public const int DefaultMaxAttachmentBytes = 10_485_760;
+}
+
+/// <summary>A file sent with a message: <see cref="Size"/> is the decoded byte count (computed by the service, never trusted from the caller).</summary>
+public sealed record MessageAttachment(string Name, string ContentType, byte[] Content)
+{
+    /// <summary>The decoded byte count.</summary>
+    public int Size => Content.Length;
+}
+
+/// <summary>What a caller passes in <see cref="SendInput.Attachments"/>: the content as base64 text (<see cref="ContentBase64"/>, what a JSON body carries) or bytes (<see cref="Content"/>).</summary>
+public sealed class AttachmentInput
+{
+    /// <summary>The file name: 1 to 200 characters, no path separators or control characters.</summary>
+    public string? Name { get; set; }
+
+    /// <summary>A media type (<c>application/pdf</c>); default <c>application/octet-stream</c>.</summary>
+    public string? ContentType { get; set; }
+
+    /// <summary>The content as base64 text.</summary>
+    public string? ContentBase64 { get; set; }
+
+    /// <summary>The content as bytes (used when <see cref="ContentBase64"/> is not set).</summary>
+    public byte[]? Content { get; set; }
+}
+
+/// <summary>What a message record keeps of an attachment (the content lives in the store's attachment content, not in the record).</summary>
+public sealed record AttachmentInfo(string Name, string ContentType, int Size);
 
 public sealed class MessageRecord
 {
@@ -100,6 +139,9 @@ public sealed class MessageRecord
     public string? Provider { get; set; }
     public string? ProviderMessageId { get; set; }
     public string Status { get; set; } = MessageStatuses.Queued;
+
+    /// <summary>Name, type and size of the attachments (their content is kept apart, for the retries).</summary>
+    public List<AttachmentInfo> Attachments { get; set; } = [];
     public int Attempts { get; set; }
 
     /// <summary>Where in the failover chain the delivery is, and the attempts on that provider.</summary>
@@ -119,7 +161,7 @@ public sealed class MessageRecord
         Id = Id, Channel = Channel, To = [.. To], UserId = UserId, Subject = Subject, Text = Text, Html = Html, Template = Template,
         Data = Data?.DeepClone() as JsonObject, Language = Language, Category = Category, Tags = [.. Tags], Priority = Priority, SendAt = SendAt,
         IdempotencyKey = IdempotencyKey, ProviderForced = ProviderForced, Provider = Provider, ProviderMessageId = ProviderMessageId, Status = Status,
-        Attempts = Attempts, ProviderAttempts = ProviderAttempts, NextAttemptAt = NextAttemptAt, Error = Error,
+        Attempts = Attempts, ProviderAttempts = ProviderAttempts, NextAttemptAt = NextAttemptAt, Error = Error, Attachments = [.. Attachments],
         CreatedAt = CreatedAt, UpdatedAt = UpdatedAt, CreatedBy = CreatedBy, ClaimToken = ClaimToken, LeaseUntil = LeaseUntil,
     };
 }
@@ -177,6 +219,9 @@ public sealed class CaptureRecord
     public string? Text { get; set; }
     public string? Html { get; set; }
     public JsonObject? Data { get; set; }
+
+    /// <summary>Name, type and size of the attachments; the content is fetched with <see cref="IMessagingStore.GetAttachmentsAsync"/> (by this record's id).</summary>
+    public List<AttachmentInfo> Attachments { get; set; } = [];
     public DateTimeOffset CreatedAt { get; set; }
 }
 
@@ -213,6 +258,9 @@ public sealed class OutboundMessage
 
     /// <summary>Headers a provider that sends mail should add (<c>List-Unsubscribe</c>, …).</summary>
     public Dictionary<string, string>? Headers { get; set; }
+
+    /// <summary>Files to send along: only given to a provider with <see cref="ICliMessageProvider.SupportsAttachments"/>.</summary>
+    public IReadOnlyList<MessageAttachment>? Attachments { get; set; }
 }
 
 public sealed record ProviderSendResult(string ProviderMessageId, string Status = "sent", IReadOnlyList<string>? InvalidAddresses = null, IReadOnlyList<string>? Unaccepted = null);
@@ -232,6 +280,9 @@ public interface ICliMessageProvider
     string Type { get; }
 
     IReadOnlyList<string> Channels { get; }
+
+    /// <summary>True when the provider sends <see cref="OutboundMessage.Attachments"/>; a message with attachments only goes to such providers.</summary>
+    bool SupportsAttachments => false;
 
     Task<ProviderSendResult> SendAsync(OutboundMessage message, CancellationToken ct = default);
 

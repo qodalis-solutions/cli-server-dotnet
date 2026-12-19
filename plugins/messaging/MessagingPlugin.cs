@@ -42,6 +42,12 @@ public sealed class MessagingPluginEntry : ICliPluginEntry
         },
         new()
         {
+            Key = "maxAttachmentBytes", Label = "Largest attachments (bytes)",
+            Description = "The most decoded bytes of attachments one message takes (10485760 = 10 MB); a send over it is refused with attachments_too_large",
+            Type = CliConfigEntryTypes.Number, Default = 10485760, RequiresRestart = true, Validation = new CliConfigValidation { Min = 1, Max = 104857600 },
+        },
+        new()
+        {
             Key = "devProvider", Label = "Development provider", Description = "console: log every message; capture: keep it in the capture inbox; empty: none (add providers in the Console or code)",
             Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 20 },
         },
@@ -56,6 +62,7 @@ public sealed class MessagingPluginEntry : ICliPluginEntry
             if (settings.Text("publicUrl") is { Length: > 0 } url) o.PublicUrl = url;
             o.PerRecipientPerHour = (int)settings.Number("perRecipientPerHour", 20);
             o.RetentionDays = (int)settings.Number("retentionDays", 90);
+            o.MaxAttachmentBytes = (int)settings.Number("maxAttachmentBytes", MessageAttachmentLimits.DefaultMaxAttachmentBytes);
             if (settings.Text("devProvider") is "console" or "capture") o.DevProvider = settings.Text("devProvider");
         });
     }

@@ -26,6 +26,9 @@ public class MessageEntity
     public int ProviderAttempts { get; set; }
     public DateTime? NextAttemptAt { get; set; }
     public string? Error { get; set; }
+
+    /// <summary>JSON: name, type and size of the attachments (the content is in <c>QcliMessageAttachments</c>).</summary>
+    public string? Attachments { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public string? CreatedBy { get; set; }
@@ -98,5 +101,20 @@ public class MessageCaptureEntity
     public string? Text { get; set; }
     public string? Html { get; set; }
     public string? Data { get; set; }
+
+    /// <summary>JSON: name, type and size of the attachments (the content is in <c>QcliMessageAttachments</c>).</summary>
+    public string? Attachments { get; set; }
     public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>A row of <c>QcliMessageAttachments</c>: the content of one attachment of a message or a capture item, deleted with its owner.</summary>
+public class MessageAttachmentEntity
+{
+    /// <summary>The id of the message or the capture item.</summary>
+    public string OwnerId { get; set; } = "";
+    public int Position { get; set; }
+    public string Name { get; set; } = "";
+    public string ContentType { get; set; } = "";
+    public int Size { get; set; }
+    public byte[] Content { get; set; } = [];
 }

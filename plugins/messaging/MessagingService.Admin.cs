@@ -132,7 +132,9 @@ public sealed partial class MessagingService
         Id = m.Id, Channel = m.Channel, To = full ? m.To : [.. m.To.Select(MessagingIds.MaskAddress)], UserId = m.UserId, Subject = full ? m.Subject : null,
         Text = full ? m.Text : null, Html = full ? m.Html : null, Template = m.Template, Data = full ? m.Data : null, Language = m.Language, Category = m.Category,
         Tags = m.Tags, Priority = m.Priority, SendAt = m.SendAt, IdempotencyKey = m.IdempotencyKey, Provider = m.Provider, ProviderMessageId = m.ProviderMessageId,
-        Status = m.Status, Attempts = m.Attempts, NextAttemptAt = m.NextAttemptAt, Error = full ? m.Error : null, CreatedAt = m.CreatedAt, UpdatedAt = m.UpdatedAt, CreatedBy = m.CreatedBy,
+        Status = m.Status, Attempts = m.Attempts, NextAttemptAt = m.NextAttemptAt, Error = full ? m.Error : null,
+        // Name, type and size only, never the content
+        Attachments = m.Attachments, CreatedAt = m.CreatedAt, UpdatedAt = m.UpdatedAt, CreatedBy = m.CreatedBy,
     };
 
     /// <summary>Reads the log filters: <c>status</c>, <c>channel</c>, <c>to</c>, <c>template</c>, <c>tag</c>, <c>since</c>, <c>until</c>, <c>page</c>, <c>size</c>.</summary>
@@ -175,7 +177,7 @@ public sealed partial class MessagingService
             Id = view.Id, Channel = view.Channel, To = view.To, UserId = view.UserId, Subject = view.Subject, Text = view.Text, Html = view.Html, Template = view.Template, Data = view.Data,
             Language = view.Language, Category = view.Category, Tags = view.Tags, Priority = view.Priority, SendAt = view.SendAt, IdempotencyKey = view.IdempotencyKey,
             Provider = view.Provider, ProviderMessageId = view.ProviderMessageId, Status = view.Status, Attempts = view.Attempts, NextAttemptAt = view.NextAttemptAt, Error = view.Error,
-            CreatedAt = view.CreatedAt, UpdatedAt = view.UpdatedAt, CreatedBy = view.CreatedBy,
+            Attachments = view.Attachments, CreatedAt = view.CreatedAt, UpdatedAt = view.UpdatedAt, CreatedBy = view.CreatedBy,
             Events = [.. (await Store.ListEventsAsync(m.Id, ct)).Select(e => new MessageEventDto(e.Status, e.At, full ? e.Detail : null))],
             Rendered = new RenderedDto(view.Subject, view.Text, view.Html),
         };
@@ -281,6 +283,7 @@ public sealed partial class MessagingService
         {
             Id = id, Type = entry?.Provider.Type ?? record?.Type, Channels = entry?.Channels ?? record?.Channels, Settings = settings,
             Priority = entry?.Priority ?? record?.Priority ?? 100, Enabled = record?.Enabled ?? true, ReadOnly = entry?.ReadOnly ?? false,
+            Attachments = entry?.Provider.SupportsAttachments == true,
             CertificateVerified = settings["rejectUnauthorized"] is JsonValue ru && ((ru.TryGetValue<bool>(out var verify) && !verify) || (ru.TryGetValue<string>(out var vs) && vs == "false")) ? false : null,
             Error = unreadable ? SecretUnreadable : null,
         };
@@ -472,7 +475,17 @@ public sealed partial class MessagingService
         var (items, total) = await Store.ListCapturePageAsync(skip, take, ct);
         var full = caller.Can(MessagingPermissions.Manage);
         return new CapturePage([.. items.Select(c => new CaptureDto(c.Id, c.Channel, full ? c.To : [.. c.To.Select(MessagingIds.MaskAddress)], full ? c.Subject : null, full ? c.Text : null, full ? c.Html : null,
-            full ? c.Data : null, c.CreatedAt))], total);
+            full ? c.Data : null, c.Attachments, c.CreatedAt))], total);
+    }
+
+    /// <summary>One attachment of a capture item (<c>messaging:manage</c>, like the bodies): its bytes and type.</summary>
+    public async Task<(string Name, string ContentType, byte[] Content)> GetCaptureAttachmentAsync(MessagingCaller caller, string id, int index, CancellationToken ct = default)
+    {
+        Require(caller, MessagingPermissions.Manage);
+        var item = await Store.GetCaptureAsync(id, ct);
+        var attachment = item != null && index >= 0 ? (await Store.GetAttachmentsAsync(id, ct)).ElementAtOrDefault(index) : null;
+        if (item == null || attachment == null) throw MessagingException.NotFound("not found");
+        return (attachment.Name, attachment.ContentType, attachment.Content);
     }
 
     public async Task ClearCaptureAsync(MessagingCaller caller, CancellationToken ct = default)

@@ -396,6 +396,59 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         return new SendResult(first.Id, first.Status, ids);
     }
 
+    /// <inheritdoc />
+    public bool SupportsAttachments(string channel, string? provider = null) =>
+        ChainFor(new MessageRecord { Channel = channel, ProviderForced = provider, Attachments = [new AttachmentInfo("", "", 0)] }).Count > 0;
+
+    /// <summary>The enabled providers of a channel (the named one only, when given).</summary>
+    private List<ProviderEntry> ProvidersFor(string channel, string? forced) =>
+        [.. _providers.Values.Where(p => (p.Record?.Enabled ?? true) && p.Channels.Contains(channel) && (forced == null || p.Provider.Id == forced))];
+
+    private static readonly Regex AttachmentNameForbidden = new(@"[\\/\u0000-\u001f\u007f]", RegexOptions.Compiled);
+    private static readonly Regex MediaTypePattern = new(@"^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*(\s*;[ -~]*)?$", RegexOptions.Compiled);
+    private static readonly Regex Base64Pattern = new(@"^[A-Za-z0-9+/]*={0,2}$", RegexOptions.Compiled);
+
+    private static MessagingException BadAttachment(string message, int n) =>
+        new($"attachments[{n}]: {message}", 400, "attachments", code: "invalid_attachment");
+
+    private static MessagingException TooLarge(int max) => new($"attachments: at most {max} bytes in all", 400, "attachments", code: "attachments_too_large");
+
+    /// <summary>Checks the attachments of a send and returns them with the size taken from the decoded bytes.</summary>
+    private List<MessageAttachment> NormalizeAttachments(List<AttachmentInput>? raw)
+    {
+        if (raw == null || raw.Count == 0) return [];
+        if (raw.Count > MessageAttachmentLimits.MaxAttachments)
+            throw new MessagingException($"attachments: at most {MessageAttachmentLimits.MaxAttachments}", 400, "attachments", code: "too_many_attachments");
+        var max = Options.MaxAttachmentBytes > 0 ? Options.MaxAttachmentBytes : MessageAttachmentLimits.DefaultMaxAttachmentBytes;
+        long total = 0;
+        var result = new List<MessageAttachment>(raw.Count);
+        for (var n = 0; n < raw.Count; n++)
+        {
+            var item = raw[n] ?? throw BadAttachment("must be an object", n);
+            // A name is shown and saved by receivers: a path or a control character would let a sender choose where it lands
+            var name = item.Name;
+            if (name == null || name.Length < 1 || name.Length > 200 || AttachmentNameForbidden.IsMatch(name) || name is "." or "..")
+                throw BadAttachment("name: 1 to 200 characters, no path separators or control characters", n);
+            var contentType = string.IsNullOrEmpty(item.ContentType) ? "application/octet-stream" : item.ContentType;
+            if (contentType.Length > 255 || !MediaTypePattern.IsMatch(contentType)) throw BadAttachment("contentType must be a media type such as application/pdf", n);
+            byte[] bytes;
+            if (item.ContentBase64 != null)
+            {
+                var b64 = Regex.Replace(item.ContentBase64, @"\s+", "");
+                if (b64.Length % 4 != 0 || !Base64Pattern.IsMatch(b64)) throw BadAttachment("content must be base64", n);
+                // Refused from the length alone, before decoding a huge text
+                if ((long)b64.Length * 3 / 4 - 2 > max - total) throw TooLarge(max);
+                bytes = Convert.FromBase64String(b64);
+            }
+            else if (item.Content != null) bytes = item.Content;
+            else throw BadAttachment("content must be base64 text or bytes", n);
+            total += bytes.Length;
+            if (total > max) throw TooLarge(max);
+            result.Add(new MessageAttachment(name, contentType.Trim(), bytes));
+        }
+        return result;
+    }
+
     public async Task<SendResult> SendAsync(SendInput input, MessagingCaller? callerOrNull = null, CancellationToken ct = default)
     {
         var caller = callerOrNull ?? MessagingCaller.System;
@@ -441,6 +494,11 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         if (channel == MessageChannels.Email && string.IsNullOrEmpty(subject)) throw new MessagingException("subject is required for email", 400, "subject");
         if ((subject?.Length ?? 0) > 500) throw new MessagingException("subject is too long (500 characters)", 400, "subject");
         if ((text?.Length ?? 0) + (html?.Length ?? 0) > 1_000_000) throw new MessagingException("the message is too large", 400, "text");
+        var attachments = NormalizeAttachments(input.Attachments);
+        // Providers exist for the channel but none sends files: the caller decides what to do (the reports plugin sends links)
+        if (attachments.Count > 0 && !SupportsAttachments(channel, input.Provider) && ProvidersFor(channel, input.Provider).Count > 0)
+            throw new MessagingException($"no {channel} provider{(input.Provider != null ? $" named {input.Provider}" : "")} supports attachments", 400, "attachments", code: "attachments_unsupported");
+        var attachmentInfo = attachments.Select(a => new AttachmentInfo(a.Name, a.ContentType, a.Size)).ToList();
 
         // Suppression and the rate limit, per recipient
         var dropped = new List<string>();
@@ -470,7 +528,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             Id = MessagingIds.NewUlid(now), Channel = channel, To = all, UserId = string.IsNullOrEmpty(input.UserId) ? null : input.UserId, Subject = subject, Text = text, Html = html,
             Template = string.IsNullOrEmpty(input.Template) ? null : input.Template, Data = input.Data, Language = string.IsNullOrEmpty(input.Template) ? null : language,
             Category = category, Tags = tags, Priority = priority, SendAt = input.SendAt?.ToUniversalTime(), IdempotencyKey = input.IdempotencyKey,
-            ProviderForced = input.Provider, Status = MessageStatuses.Queued, CreatedAt = now, UpdatedAt = now, CreatedBy = caller.Name,
+            ProviderForced = input.Provider, Status = MessageStatuses.Queued, Attachments = attachmentInfo, CreatedAt = now, UpdatedAt = now, CreatedBy = caller.Name,
         };
         if (kept.Count == 0)
         {
@@ -478,7 +536,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             message.Status = suppressedAny ? MessageStatuses.Suppressed : MessageStatuses.RateLimited;
             try
             {
-                await Store.InsertMessageAsync(message, new MessageEventRecord(message.Id, message.Status, now, string.Join("; ", dropped)), ct);
+                await Store.InsertMessageAsync(message, new MessageEventRecord(message.Id, message.Status, now, string.Join("; ", dropped)), ct: ct);
             }
             catch (DuplicateIdempotencyKeyException) when (message.IdempotencyKey != null)
             {
@@ -491,7 +549,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         }
         // Push and chat go to devices and chats one by one: a dead token must not hold back the others. Email keeps one message for all.
         var parts = message.Channel is MessageChannels.Push or MessageChannels.Chat && kept.Count > 1 ? kept.Select(a => new List<string> { a }).ToList() : new List<List<string>> { kept };
-        var batch = new List<(MessageRecord Message, MessageEventRecord First)>();
+        var batch = new List<(MessageRecord Message, MessageEventRecord First, IReadOnlyList<MessageAttachment>? Attachments)>();
         foreach (var (recipients1, index) in parts.Select((r, i) => (r, i)))
         {
             var part = index == 0 ? message : message.Clone();
@@ -502,7 +560,8 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             }
             part.To = [.. recipients1];
             var note = index == 0 && dropped.Count > 0 ? $"dropped: {string.Join("; ", dropped)}" : null;
-            batch.Add((part, new MessageEventRecord(part.Id, MessageStatuses.Queued, now, note)));
+            // the content is kept per message (a retry, even after a restart, sends it again) and goes with the message's retention
+            batch.Add((part, new MessageEventRecord(part.Id, MessageStatuses.Queued, now, note), attachments.Count > 0 ? attachments : null));
         }
         try
         {
@@ -515,7 +574,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             return await RepeatAsync(input.IdempotencyKey, now, ct) ?? throw MessagingException.Conflict("the idempotency key is in use");
         }
         var ids = new List<string>();
-        foreach (var (part, _) in batch)
+        foreach (var (part, _, _) in batch)
         {
             await AuditAsync("messaging.send", caller, $"messaging:message/{part.Id}", "Message queued", new() { ["id"] = part.Id });
             PublishStatus(part);
@@ -647,7 +706,8 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
 
     private List<ProviderEntry> ChainFor(MessageRecord message)
     {
-        var enabled = _providers.Values.Where(p => (p.Record?.Enabled ?? true) && p.Channels.Contains(message.Channel));
+        // A message with attachments goes only to providers that send them
+        var enabled = _providers.Values.Where(p => (p.Record?.Enabled ?? true) && p.Channels.Contains(message.Channel) && (message.Attachments.Count == 0 || p.Provider.SupportsAttachments));
         if (message.ProviderForced != null) return [.. enabled.Where(p => p.Provider.Id == message.ProviderForced)];
         return [.. enabled.OrderBy(p => p.Priority).ThenBy(p => p.Provider.Id, StringComparer.Ordinal)];
     }
@@ -694,7 +754,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         if (position >= chain.Count)
         {
             message.Error = chain.Count == 0
-                ? $"no provider for the {message.Channel} channel{(message.ProviderForced != null ? $" named {message.ProviderForced}" : "")}"
+                ? $"no provider for the {message.Channel} channel{(message.ProviderForced != null ? $" named {message.ProviderForced}" : "")}{(message.Attachments.Count > 0 ? " that supports attachments" : "")}"
                 : "every provider failed";
             await MoveAsync(message, MessageStatuses.Failed, message.Error, guard);
             return;
@@ -719,6 +779,18 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             message.To = stillOk;
         }
         var provider = chain[position].Provider;
+        // The content of the attachments is read from the store on every attempt: a retry never depends on memory
+        IReadOnlyList<MessageAttachment> attachments = [];
+        if (message.Attachments.Count > 0)
+        {
+            attachments = await Store.GetAttachmentsAsync(message.Id);
+            if (attachments.Count != message.Attachments.Count)
+            {
+                message.Error = "the attachments of this message are no longer stored";
+                await MoveAsync(message, MessageStatuses.Failed, message.Error, guard);
+                return;
+            }
+        }
         message.Provider = provider.Id;
         message.Attempts++;
         message.ProviderAttempts++;
@@ -726,6 +798,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         {
             Id = message.Id, Channel = message.Channel, To = message.To, Subject = message.Subject, Text = message.Text, Html = message.Html, Data = message.Data,
             Category = message.Category, Tags = message.Tags, Priority = message.Priority, Headers = HeadersFor(message),
+            Attachments = attachments.Count > 0 ? attachments : null,
         };
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(1, Options.SendDeadlineSeconds)));
         ProviderSendResult result;
@@ -863,6 +936,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
     private async Task CaptureAsync(OutboundMessage m) =>
         await Store.AddCaptureAsync(new CaptureRecord
         {
-            Id = MessagingIds.NewUlid(Now), MessageId = m.Id, Channel = m.Channel, To = m.To, Subject = m.Subject, Text = m.Text, Html = m.Html, Data = m.Data, CreatedAt = Now,
-        });
+            Id = MessagingIds.NewUlid(Now), MessageId = m.Id, Channel = m.Channel, To = m.To, Subject = m.Subject, Text = m.Text, Html = m.Html, Data = m.Data,
+            Attachments = [.. (m.Attachments ?? []).Select(a => new AttachmentInfo(a.Name, a.ContentType, a.Size))], CreatedAt = Now,
+        }, m.Attachments);
 }

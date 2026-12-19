@@ -68,6 +68,7 @@ public sealed class SmtpProvider(string id, SmtpSettings settings) : ICliMessage
     public string Id => id;
     public string Type => "smtp";
     public IReadOnlyList<string> Channels { get; } = [MessageChannels.Email];
+    public bool SupportsAttachments => true;
     public bool HasTest => true;
 
     private async Task<RecordingSmtpClient> ConnectAsync(CancellationToken ct)
@@ -99,7 +100,10 @@ public sealed class SmtpProvider(string id, SmtpSettings settings) : ICliMessage
         // the Message-Id carries the sender's domain, not the machine's name
         mime.MessageId = $"{Guid.NewGuid():N}@{(mime.From.Mailboxes.First().Domain is { Length: > 0 } domain ? domain : "localhost")}";
         if (m.Headers != null) foreach (var (name, value) in m.Headers) mime.Headers.Add(name, value);
-        mime.Body = new BodyBuilder { TextBody = m.Text, HtmlBody = m.Html }.ToMessageBody();
+        var body = new BodyBuilder { TextBody = m.Text, HtmlBody = m.Html };
+        foreach (var a in m.Attachments ?? [])
+            body.Attachments.Add(a.Name, a.Content, ContentType.Parse(a.ContentType));
+        mime.Body = body.ToMessageBody();
         RecordingSmtpClient? opened = null;
         // the provider timeout bounds the whole send, not each command
         using var overall = CancellationTokenSource.CreateLinkedTokenSource(ct);

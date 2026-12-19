@@ -67,6 +67,8 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
                 if (!_initialized)
                 {
                     await QcliEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>(), ct);
+                    // tables of an earlier release lack the attachments column (new tables have it)
+                    await EnsureAttachmentColumnsAsync(lease.Db, ct);
                     _initialized = true;
                 }
             }
@@ -83,6 +85,13 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         return lease;
     }
 
+    /// <summary>The columns tables of an earlier release lack: <c>Attachments</c> of the messages and the capture items.</summary>
+    internal static async Task EnsureAttachmentColumnsAsync(DbContext db, CancellationToken ct)
+    {
+        foreach (var entity in new[] { typeof(MessageEntity), typeof(MessageCaptureEntity) })
+            if (db.Model.FindEntityType(entity)?.GetTableName() is { } table) await QcliEfStoreSchema.EnsureColumnsAsync(db, table, ["Attachments"], ct);
+    }
+
     private static DateTime? Db(DateTimeOffset? value) => value?.UtcDateTime;
     private static DateTime Db(DateTimeOffset value) => value.UtcDateTime;
     private static DateTimeOffset? At(DateTime? value) => value is { } v ? new DateTimeOffset(DateTime.SpecifyKind(v, DateTimeKind.Utc)) : null;
@@ -97,7 +106,7 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         Id = e.Id, Channel = e.Channel, To = Strings(e.To), UserId = e.UserId, Subject = e.Subject, Text = e.Text, Html = e.Html, Template = e.Template, Data = Obj(e.Data),
         Language = e.Language, Category = e.Category, Tags = Strings(e.Tags), Priority = e.Priority, SendAt = At(e.SendAt), IdempotencyKey = e.IdempotencyKey,
         ProviderForced = e.ProviderForced, Provider = e.Provider, ProviderMessageId = e.ProviderMessageId, Status = e.Status, Attempts = e.Attempts,
-        ProviderAttempts = e.ProviderAttempts, NextAttemptAt = At(e.NextAttemptAt), Error = e.Error, CreatedAt = At(e.CreatedAt),
+        ProviderAttempts = e.ProviderAttempts, NextAttemptAt = At(e.NextAttemptAt), Error = e.Error, Attachments = Infos(e.Attachments), CreatedAt = At(e.CreatedAt),
         UpdatedAt = At(e.UpdatedAt), CreatedBy = e.CreatedBy, ClaimToken = e.ClaimToken, LeaseUntil = At(e.LeaseUntil),
     };
 
@@ -110,6 +119,19 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         e.NextAttemptAt = Db(m.NextAttemptAt); e.Error = m.Error is { Length: > 2000 } ? m.Error[..2000] : m.Error; e.CreatedAt = Db(m.CreatedAt); e.UpdatedAt = Db(m.UpdatedAt);
         e.CreatedBy = m.CreatedBy is { Length: > 256 } ? m.CreatedBy[..256] : m.CreatedBy;
         e.ClaimToken = m.ClaimToken; e.LeaseUntil = Db(m.LeaseUntil);
+        e.Attachments = m.Attachments.Count > 0 ? JsonSerializer.Serialize(m.Attachments, Json) : null;
+    }
+
+    private static List<AttachmentInfo> Infos(string? json) => string.IsNullOrEmpty(json) ? [] : JsonSerializer.Deserialize<List<AttachmentInfo>>(json, Json) ?? [];
+
+    private static IEnumerable<MessageAttachmentEntity> AttachmentRows(string ownerId, IReadOnlyList<MessageAttachment>? attachments) =>
+        (attachments ?? []).Select((a, position) => new MessageAttachmentEntity { OwnerId = ownerId, Position = position, Name = a.Name, ContentType = a.ContentType, Size = a.Size, Content = a.Content });
+
+    public async Task<IReadOnlyList<MessageAttachment>> GetAttachmentsAsync(string ownerId, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var rows = await l.Db.Set<MessageAttachmentEntity>().Where(a => a.OwnerId == ownerId).OrderBy(a => a.Position).ToListAsync(ct);
+        return [.. rows.Select(a => new MessageAttachment(a.Name, a.ContentType, a.Content))];
     }
 
     private static MessageEventEntity EventRow(MessageEventRecord e) => new()
@@ -117,13 +139,14 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         MessageId = e.MessageId, Status = e.Status, At = Db(e.At), Detail = e.Detail is { Length: > 2000 } ? e.Detail[..2000] : e.Detail,
     };
 
-    public Task InsertMessageAsync(MessageRecord message, MessageEventRecord firstEvent, CancellationToken ct = default) => InsertMessagesAsync([(message, firstEvent)], ct);
+    public Task InsertMessageAsync(MessageRecord message, MessageEventRecord firstEvent, IReadOnlyList<MessageAttachment>? attachments = null, CancellationToken ct = default) =>
+        InsertMessagesAsync([(message, firstEvent, attachments)], ct);
 
-    public async Task InsertMessagesAsync(IReadOnlyList<(MessageRecord Message, MessageEventRecord First)> messages, CancellationToken ct = default)
+    public async Task InsertMessagesAsync(IReadOnlyList<(MessageRecord Message, MessageEventRecord First, IReadOnlyList<MessageAttachment>? Attachments)> messages, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
         l.Db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
-        foreach (var (message, firstEvent) in messages)
+        foreach (var (message, firstEvent, attachments) in messages)
         {
             if (message.IdempotencyKey != null)
             {
@@ -137,6 +160,7 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
             foreach (var address in message.To.Select(a => a.ToLowerInvariant()).Distinct())
                 l.Db.Set<MessageRecipientEntity>().Add(new MessageRecipientEntity { MessageId = message.Id, Address = address, Channel = message.Channel, CreatedAt = Db(message.CreatedAt) });
             l.Db.Set<MessageEventEntity>().Add(EventRow(firstEvent));
+            l.Db.Set<MessageAttachmentEntity>().AddRange(AttachmentRows(message.Id, attachments));
         }
         try
         {
@@ -297,6 +321,7 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
             var part = chunk.ToList();
             await l.Db.Set<MessageEventEntity>().Where(e => part.Contains(e.MessageId)).ExecuteDeleteAsync(ct);
             await l.Db.Set<MessageRecipientEntity>().Where(r => part.Contains(r.MessageId)).ExecuteDeleteAsync(ct);
+            await l.Db.Set<MessageAttachmentEntity>().Where(a => part.Contains(a.OwnerId)).ExecuteDeleteAsync(ct);
             await l.Db.Set<MessageEntity>().Where(m => part.Contains(m.Id)).ExecuteDeleteAsync(ct);
         }
         return ids.Count;
@@ -426,18 +451,37 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         return await l.Db.Set<MessageProviderEntity>().Where(p => p.Id == id).ExecuteDeleteAsync(ct) > 0;
     }
 
-    public async Task AddCaptureAsync(CaptureRecord record, CancellationToken ct = default)
+    public async Task AddCaptureAsync(CaptureRecord record, IReadOnlyList<MessageAttachment>? attachments = null, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
         l.Db.Set<MessageCaptureEntity>().Add(new MessageCaptureEntity
         {
             Id = record.Id, MessageId = record.MessageId, Channel = record.Channel, To = JsonSerializer.Serialize(record.To, Json), Subject = record.Subject is { Length: > 500 } ? record.Subject[..500] : record.Subject,
-            Text = record.Text, Html = record.Html, Data = record.Data?.ToJsonString(), CreatedAt = Db(record.CreatedAt),
+            Text = record.Text, Html = record.Html, Data = record.Data?.ToJsonString(),
+            Attachments = record.Attachments.Count > 0 ? JsonSerializer.Serialize(record.Attachments, Json) : null, CreatedAt = Db(record.CreatedAt),
         });
+        l.Db.Set<MessageAttachmentEntity>().AddRange(AttachmentRows(record.Id, attachments));
         await l.Db.SaveChangesAsync(ct);
         // the inbox keeps the newest 500
         var stale = await l.Db.Set<MessageCaptureEntity>().OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id).Skip(500).Select(c => c.Id).ToListAsync(ct);
-        if (stale.Count > 0) await l.Db.Set<MessageCaptureEntity>().Where(c => stale.Contains(c.Id)).ExecuteDeleteAsync(ct);
+        if (stale.Count > 0)
+        {
+            await l.Db.Set<MessageAttachmentEntity>().Where(a => stale.Contains(a.OwnerId)).ExecuteDeleteAsync(ct);
+            await l.Db.Set<MessageCaptureEntity>().Where(c => stale.Contains(c.Id)).ExecuteDeleteAsync(ct);
+        }
+    }
+
+    private static CaptureRecord Map(MessageCaptureEntity c) => new()
+    {
+        Id = c.Id, MessageId = c.MessageId, Channel = c.Channel, To = Strings(c.To), Subject = c.Subject, Text = c.Text, Html = c.Html, Data = Obj(c.Data),
+        Attachments = Infos(c.Attachments), CreatedAt = At(c.CreatedAt),
+    };
+
+    public async Task<CaptureRecord?> GetCaptureAsync(string id, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var row = await l.Db.Set<MessageCaptureEntity>().FirstOrDefaultAsync(c => c.Id == id, ct);
+        return row == null ? null : Map(row);
     }
 
     public async Task<(IReadOnlyList<CaptureRecord> Items, int Total)> ListCapturePageAsync(int skip, int take, CancellationToken ct = default)
@@ -445,32 +489,28 @@ public sealed class EfCoreMessagingStore<TContext> : IMessagingStore where TCont
         await using var l = await OpenAsync(ct);
         var total = await l.Db.Set<MessageCaptureEntity>().CountAsync(ct);
         var rows = await l.Db.Set<MessageCaptureEntity>().OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id).Skip(skip).Take(take).ToListAsync(ct);
-        return ([.. rows.Select(c => new CaptureRecord
-        {
-            Id = c.Id, MessageId = c.MessageId, Channel = c.Channel, To = Strings(c.To), Subject = c.Subject, Text = c.Text, Html = c.Html, Data = Obj(c.Data), CreatedAt = At(c.CreatedAt),
-        })], total);
+        return ([.. rows.Select(Map)], total);
     }
 
     public async Task<IReadOnlyList<CaptureRecord>> ListCaptureAsync(int limit, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
         var rows = await l.Db.Set<MessageCaptureEntity>().OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id).Take(limit).ToListAsync(ct);
-        return [.. rows.Select(c => new CaptureRecord
-        {
-            Id = c.Id, MessageId = c.MessageId, Channel = c.Channel, To = Strings(c.To), Subject = c.Subject, Text = c.Text, Html = c.Html, Data = Obj(c.Data), CreatedAt = At(c.CreatedAt),
-        })];
+        return [.. rows.Select(Map)];
     }
 
     public async Task DeleteCaptureOlderThanAsync(DateTimeOffset before, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
         var cutoff = Db(before);
+        await l.Db.Set<MessageAttachmentEntity>().Where(a => l.Db.Set<MessageCaptureEntity>().Any(c => c.Id == a.OwnerId && c.CreatedAt < cutoff)).ExecuteDeleteAsync(ct);
         await l.Db.Set<MessageCaptureEntity>().Where(c => c.CreatedAt < cutoff).ExecuteDeleteAsync(ct);
     }
 
     public async Task ClearCaptureAsync(CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
+        await l.Db.Set<MessageAttachmentEntity>().Where(a => l.Db.Set<MessageCaptureEntity>().Any(c => c.Id == a.OwnerId)).ExecuteDeleteAsync(ct);
         await l.Db.Set<MessageCaptureEntity>().ExecuteDeleteAsync(ct);
     }
 }
