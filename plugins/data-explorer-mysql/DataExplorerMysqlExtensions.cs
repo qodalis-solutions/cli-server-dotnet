@@ -17,6 +17,10 @@ public static class DataExplorerMysqlExtensions
     /// <returns>The CLI builder for chaining.</returns>
     public static CliBuilder AddDataExplorerMysql(this CliBuilder builder, string connectionString, Action<DataExplorerProviderOptions> configure)
     {
-        return builder.AddDataExplorerProvider(new MysqlDataExplorerProvider(connectionString), configure);
+        return builder.AddDataExplorerProvider(new MysqlDataExplorerProvider(connectionString), o =>
+        {
+            o.Dialect = DataExplorerDialect.Mysql;
+            configure(o);
+        });
     }
 }

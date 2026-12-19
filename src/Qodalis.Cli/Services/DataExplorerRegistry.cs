@@ -101,6 +101,7 @@ public class DataExplorerRegistry : IDataExplorerRegistry
             Name = e.Options.Name,
             Description = e.Options.Description,
             Language = e.Options.Language,
+            Dialect = e.Options.Dialect,
             DefaultOutputFormat = e.Options.DefaultOutputFormat,
             Templates = e.Options.Templates,
             Parameters = e.Options.Parameters,

@@ -1162,7 +1162,7 @@ SQL Server runs the statements of a batch without a `;` between them, so the one
 | `RateLimit` | none | `new DataExplorerRateLimit { MaxQueries = 30, WindowSeconds = 60 }`: executes per caller (user id, or client address when anonymous) and source; more answer 429 |
 | `ExportPermissions` | none | Needed to export results (`json`/`csv` in the web CLI); `/sources` reports `canExport`. Advisory |
 
-`GET /sources` adds `readOnly` and `canExport` to each source. `AllowedObjects` and the read-only check are a convenience filter: give the source a database account that can only read what its users may see, since that account is the real boundary.
+`GET /sources` adds `readOnly`, `canExport` and, for SQL sources whose plugin says it, `dialect` (`postgres`, `mssql`, `mysql`, `sqlite`; `DataExplorerProviderOptions.Dialect`) to each source. `AllowedObjects` and the read-only check are a convenience filter: give the source a database account that can only read what its users may see, since that account is the real boundary.
 
 `AllowedObjects` reads the tables after `FROM` (every item of the list), `JOIN`, `INTO`, `UPDATE`, `TABLE`, `USING` and `DESCRIBE`, the collections of `$lookup`, `$graphLookup`, `$unionWith`, `$out` and `$merge`, and refuses Elasticsearch bodies that name an index (`_msearch`, `_mget`, terms lookups). The schema lists the tables of the default schema by name, so write patterns without a schema (`invoices`) unless the queries qualify the names; a pattern with a schema (`public.invoices`) matches only queries that name it so.
 
@@ -1181,6 +1181,29 @@ cli.AddDataExplorerPostgres(connectionString, o =>
     o.ExportPermissions = ["data:export"];
 });
 ```
+
+#### The data explorer service for plugins
+
+A plugin queries the sources through `ICliDataExplorerService` (`Qodalis.Cli.Abstractions.DataExplorer`, resolved from DI, e.g. `sp.GetRequiredService<ICliDataExplorerService>()` in a plugin's own service registration). It exists from the start, also with no source, and reads the sources when called, so a plugin checks `Sources().Count`, not the service's presence.
+
+```csharp
+var explorer = sp.GetRequiredService<ICliDataExplorerService>();
+explorer.Sources();                          // name, language, Dialect, ReadOnly (always true), description
+await explorer.SchemaAsync("shop");          // allowed tables, without dropped columns (throws InvalidOperationException: unknown source, no schema support)
+explorer.CanQuery(caller, "shop");           // the API's check: data:query and the source's RequiredPermissions
+var result = await explorer.ExecuteAsync(new CliDataExplorerRequest
+{
+    Source = "shop",
+    Query = "SELECT region, SUM(amount) AS total FROM sales WHERE sold_at >= @from GROUP BY region",
+    Parameters = new() { ["from"] = "2026-12-01" },
+    MaxRows = 500,                           // lowers the source's cap, never raises it
+    TimeoutMs = 10_000,                      // lowers the source's timeout; the CancellationToken aborts too
+    Caller = caller,                         // permissions, rate limit and audit; null = the plugin's own access (not rate-limited)
+    Origin = "reports",                      // "origin" in the audit entry's properties
+}, cancellationToken);
+```
+
+`ExecuteAsync` goes through the same executor as the API (permissions, rate limit, allowed objects, masked columns, row cap, audit) and is always read-only, whatever the source's own `ReadOnly`: a write answers `ErrorCode = "read_only"`. It never throws for a refused, failed or cancelled query (`Query cancelled`): see `Success`, `Error` and `ErrorCode`. A timeout or a cancel stops waiting for the driver.
 
 ## Console extensions
 

@@ -49,6 +49,8 @@ Its settings (config provider `data-explorer-sql` unless noted; code options are
 `name`, `description`, `filename` (relative to the plugin's data folder), `readOnly` (default true), `timeoutMs`, `maxRows`; order Source (70), after the data explorer entry; no source is added until it is configured. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
 [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
+Reports its `dialect` (`sqlite`) in the data explorer's source list (`DataExplorerProviderOptions.Dialect`).
+
 ## License
 
 MIT

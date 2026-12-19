@@ -17,6 +17,10 @@ public static class DataExplorerMssqlExtensions
     /// <returns>The CLI builder for chaining.</returns>
     public static CliBuilder AddDataExplorerMssql(this CliBuilder builder, string connectionString, Action<DataExplorerProviderOptions> configure)
     {
-        return builder.AddDataExplorerProvider(new MssqlDataExplorerProvider(connectionString), configure);
+        return builder.AddDataExplorerProvider(new MssqlDataExplorerProvider(connectionString), o =>
+        {
+            o.Dialect = DataExplorerDialect.Mssql;
+            configure(o);
+        });
     }
 }

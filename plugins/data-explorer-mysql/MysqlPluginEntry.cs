@@ -27,6 +27,7 @@ public sealed class MysqlPluginEntry : ICliPluginEntry
         Name = "mysql",
         Description = "MySQL database",
         Language = DataExplorerLanguage.Sql,
+        Dialect = DataExplorerDialect.Mysql,
         OutputFormat = DataExplorerOutputFormat.Table,
         Connection =
         [

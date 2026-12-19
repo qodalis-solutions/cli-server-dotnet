@@ -27,6 +27,7 @@ public sealed class SqlPluginEntry : ICliPluginEntry
         Name = "sql",
         Description = "SQLite database",
         Language = DataExplorerLanguage.Sql,
+        Dialect = DataExplorerDialect.Sqlite,
         OutputFormat = DataExplorerOutputFormat.Table,
         Connection =
         [

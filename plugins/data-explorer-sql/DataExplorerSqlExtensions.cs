@@ -17,6 +17,10 @@ public static class DataExplorerSqlExtensions
     /// <returns>The CLI builder for chaining.</returns>
     public static CliBuilder AddDataExplorerSql(this CliBuilder builder, string connectionString, Action<DataExplorerProviderOptions> configure)
     {
-        return builder.AddDataExplorerProvider(new SqlDataExplorerProvider(connectionString), configure);
+        return builder.AddDataExplorerProvider(new SqlDataExplorerProvider(connectionString), o =>
+        {
+            o.Dialect = DataExplorerDialect.Sqlite;
+            configure(o);
+        });
     }
 }
