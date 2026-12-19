@@ -64,6 +64,7 @@ public sealed class CliStreamingOutput : CliOutputBase, IDisposable
         if (prompt.Default != null) data["default"] = prompt.Default;
         if (prompt.Options != null) data["options"] = prompt.Options;
         if (prompt.Placeholder != null) data["placeholder"] = prompt.Placeholder;
+        _stream.Prepare(prompt.Id); // before the client can see the prompt, so a fast answer is never refused
         Enqueue(() => _send("prompt", data));
         await FlushAsync().ConfigureAwait(false);
         return await _stream.WaitAsync(prompt.Id, _promptTimeout, CancellationToken).ConfigureAwait(false);
