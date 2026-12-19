@@ -7,11 +7,14 @@ namespace Qodalis.Cli.Plugin.Messaging;
 /// </summary>
 public interface IMessagingStore
 {
-    /// <summary>Saves a new message with its first event and its recipients (for the rate limit and the <c>to</c> filter), together.</summary>
-    Task InsertMessageAsync(MessageRecord message, MessageEventRecord firstEvent, CancellationToken ct = default);
+    /// <summary>Saves a new message with its first event, its recipients (for the rate limit and the <c>to</c> filter) and the content of its attachments, together.</summary>
+    Task InsertMessageAsync(MessageRecord message, MessageEventRecord firstEvent, IReadOnlyList<MessageAttachment>? attachments = null, CancellationToken ct = default);
 
-    /// <summary>Saves several new messages with their first events in one transaction (a split push or chat): all of them or none. Throws <see cref="DuplicateIdempotencyKeyException"/> when a key is taken.</summary>
-    Task InsertMessagesAsync(IReadOnlyList<(MessageRecord Message, MessageEventRecord First)> messages, CancellationToken ct = default);
+    /// <summary>Saves several new messages with their first events and attachments in one transaction (a split push or chat): all of them or none. Throws <see cref="DuplicateIdempotencyKeyException"/> when a key is taken.</summary>
+    Task InsertMessagesAsync(IReadOnlyList<(MessageRecord Message, MessageEventRecord First, IReadOnlyList<MessageAttachment>? Attachments)> messages, CancellationToken ct = default);
+
+    /// <summary>The content of a message's (or a capture item's) attachments, in order; empty when it has none or they are gone.</summary>
+    Task<IReadOnlyList<MessageAttachment>> GetAttachmentsAsync(string ownerId, CancellationToken ct = default);
 
     Task<MessageRecord?> GetMessageAsync(string id, CancellationToken ct = default);
 
@@ -74,7 +77,10 @@ public interface IMessagingStore
 
     Task<bool> DeleteProviderAsync(string id, CancellationToken ct = default);
 
-    Task AddCaptureAsync(CaptureRecord record, CancellationToken ct = default);
+    /// <summary>Keeps a captured message with the content of its attachments (kept apart, deleted with the item).</summary>
+    Task AddCaptureAsync(CaptureRecord record, IReadOnlyList<MessageAttachment>? attachments = null, CancellationToken ct = default);
+
+    Task<CaptureRecord?> GetCaptureAsync(string id, CancellationToken ct = default);
 
     /// <summary>Newest first.</summary>
     Task<IReadOnlyList<CaptureRecord>> ListCaptureAsync(int limit, CancellationToken ct = default);

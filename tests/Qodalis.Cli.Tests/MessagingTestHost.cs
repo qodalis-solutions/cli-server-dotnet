@@ -31,6 +31,10 @@ public sealed class FakeProvider(string id, params string[] channels) : ICliMess
     public IReadOnlyList<string> Channels { get; } = channels.Length == 0 ? [MessageChannels.Email] : channels;
     public bool HasWebhook => Webhook != null;
 
+    /// <summary>Whether the provider takes attachments (<see cref="ICliMessageProvider.SupportsAttachments"/>).</summary>
+    public bool Attachments { get; set; }
+    public bool SupportsAttachments => Attachments;
+
     public Task<ProviderSendResult> SendAsync(OutboundMessage message, CancellationToken ct = default)
     {
         Sent.Add(message);

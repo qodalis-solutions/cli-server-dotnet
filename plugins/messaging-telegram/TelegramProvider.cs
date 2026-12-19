@@ -32,11 +32,15 @@ public sealed class TelegramProvider(string id, string botToken, ProviderDeps de
     public string Id => id;
     public string Type => "telegram";
     public IReadOnlyList<string> Channels { get; } = [MessageChannels.Chat];
+    public bool SupportsAttachments => true;
     public bool HasTest => true;
 
-    private async Task<(int Status, JsonObject Json)> CallAsync(string method, JsonObject body, CancellationToken ct)
+    private Task<(int Status, JsonObject Json)> CallAsync(string method, JsonObject body, CancellationToken ct) =>
+        CallAsync(method, new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+
+    private async Task<(int Status, JsonObject Json)> CallAsync(string method, HttpContent content, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/bot{botToken}/{method}") { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/bot{botToken}/{method}") { Content = content };
         try
         {
             using var response = await deps.Http.SendAsync(request, ct);
@@ -62,13 +66,9 @@ public sealed class TelegramProvider(string id, string botToken, ProviderDeps de
         }
     }
 
-    private async Task<string> SendOneAsync(OutboundMessage m, string chatId, CancellationToken ct)
+    /// <summary>Reads a Telegram answer into the id of the message it made, or throws the <see cref="ProviderException"/> the answer means.</summary>
+    private static string Result(int status, JsonObject json, string chatId)
     {
-        var parseMode = m.Data?["parseMode"] is JsonValue pm && pm.TryGetValue<string>(out var mode) && ParseModes.Contains(mode) ? mode : null;
-        var text = string.Join("\n", new[] { m.Subject, m.Text ?? "" }.Where(s => !string.IsNullOrEmpty(s)));
-        var body = new JsonObject { ["chat_id"] = chatId, ["text"] = text };
-        if (parseMode != null) body["parse_mode"] = parseMode;
-        var (status, json) = await CallAsync("sendMessage", body, ct);
         if (json["ok"]?.GetValue<bool>() == true && json["result"]?["message_id"] is { } messageId) return $"{chatId}:{messageId}";
         var description = json["description"]?.GetValue<string>() ?? "";
         var message = $"Telegram answered HTTP {status}{(description.Length > 0 ? $": {description}" : "")}";
@@ -79,6 +79,27 @@ public sealed class TelegramProvider(string id, string botToken, ProviderDeps de
         // 401 is the bot token: the next provider may work
         if (status == 401) throw new ProviderException(message, false, "unauthorized");
         throw new ProviderException(message, true, $"http_{status}");
+    }
+
+    private async Task<string> SendOneAsync(OutboundMessage m, string chatId, CancellationToken ct)
+    {
+        var parseMode = m.Data?["parseMode"] is JsonValue pm && pm.TryGetValue<string>(out var mode) && ParseModes.Contains(mode) ? mode : null;
+        var text = string.Join("\n", new[] { m.Subject, m.Text ?? "" }.Where(s => !string.IsNullOrEmpty(s)));
+        var body = new JsonObject { ["chat_id"] = chatId, ["text"] = text };
+        if (parseMode != null) body["parse_mode"] = parseMode;
+        var (status, json) = await CallAsync("sendMessage", body, ct);
+        var id = Result(status, json, chatId);
+        // The files follow the text, one `sendDocument` each (multipart); a failure is handled like the text's
+        foreach (var a in m.Attachments ?? [])
+        {
+            using var form = new MultipartFormDataContent { { new StringContent(chatId), "chat_id" } };
+            var file = new ByteArrayContent(a.Content);
+            file.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(a.ContentType);
+            form.Add(file, "document", a.Name);
+            var (sentStatus, sent) = await CallAsync("sendDocument", form, ct);
+            Result(sentStatus, sent, chatId);
+        }
+        return id;
     }
 
     public async Task<ProviderSendResult> SendAsync(OutboundMessage m, CancellationToken ct = default)

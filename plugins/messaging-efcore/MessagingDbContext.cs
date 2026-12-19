@@ -22,7 +22,7 @@ public class MessagingDbContext : DbContext
 public static class MessagingModelBuilderExtensions
 {
     public const string Messages = "Messages", Events = "MessageEvents", Recipients = "MessageRecipients", Templates = "MessageTemplates", Suppressions = "MessageSuppressions",
-        Providers = "MessageProviders", Capture = "MessageCapture";
+        Providers = "MessageProviders", Capture = "MessageCapture", Attachments = "MessageAttachments";
 
     /// <summary>The collation for the provider the model is built for, found from the annotations its conventions set (SQL Server, MySQL); <c>null</c> elsewhere.</summary>
     public static string? DetectCollation(ModelBuilder modelBuilder)
@@ -46,7 +46,7 @@ public static class MessagingModelBuilderExtensions
     }
 
     /// <summary>The base names of every table.</summary>
-    public static readonly IReadOnlyList<string> TableBaseNames = [Messages, Events, Recipients, Templates, Suppressions, Providers, Capture];
+    public static readonly IReadOnlyList<string> TableBaseNames = [Messages, Events, Recipients, Templates, Suppressions, Providers, Capture, Attachments];
 
     /// <summary>A binary (case-sensitive) collation for addresses and keys on SQL Server and MySQL/MariaDB; <c>null</c> where comparisons are case-sensitive already.</summary>
     public static string? CaseSensitiveCollationFor(string? providerName) => providerName switch
@@ -153,6 +153,14 @@ public static class MessagingModelBuilderExtensions
             e.Property(c => c.MessageId).HasMaxLength(64);
             e.Property(c => c.Channel).HasMaxLength(16);
             e.Property(c => c.Subject).HasMaxLength(500);
+        });
+        modelBuilder.Entity<MessageAttachmentEntity>(e =>
+        {
+            e.ToTable(Name(Attachments), schema);
+            e.HasKey(a => new { a.OwnerId, a.Position });
+            e.Property(a => a.OwnerId).HasMaxLength(64);
+            e.Property(a => a.Name).HasMaxLength(200);
+            e.Property(a => a.ContentType).HasMaxLength(255);
         });
         return modelBuilder;
     }

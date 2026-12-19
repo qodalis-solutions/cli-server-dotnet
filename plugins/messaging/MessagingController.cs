@@ -14,15 +14,38 @@ namespace Qodalis.Cli.Plugin.Messaging;
 [Route(Prefix)]
 [MessagingErrors]
 [MessagingJson]
+[RequestSizeLimit(1_000_000)]
 public sealed class MessagingController(MessagingService messaging) : ControllerBase
 {
     public const string Prefix = "/api/v1/qcli/messaging";
 
     private MessagingCaller Caller => MessagingCaller.Of(HttpContext.GetCliPrincipal());
 
+    /// <summary>The most a send body takes: attachments are base64 (10 MB by default) in the JSON; every other route keeps 1 MB.</summary>
+    public const long SendBodyLimit = 16 * 1024 * 1024;
+
+    /// <summary>
+    /// Sends a message (<c>attachments</c>: base64 <c>content</c>, up to the <c>maxAttachmentBytes</c> setting). The body is read here, after the
+    /// sign-in and permission checks (<see cref="CliAuthorizeBeforeBodyAttribute"/> runs before model binding), up to 16 MB, so a request that
+    /// is not allowed is refused before anything is buffered.
+    /// </summary>
     [HttpPost("send")]
-    public async Task<IActionResult> Send([FromBody] JsonElement body, CancellationToken ct) =>
-        StatusCode(StatusCodes.Status202Accepted, await messaging.SendAsync(body, Caller, ct));
+    [CliAuthorizeBeforeBody]
+    [RequestSizeLimit(SendBodyLimit)]
+    public async Task<IActionResult> Send(CancellationToken ct)
+    {
+        if (!Request.HasJsonContentType()) return StatusCode(StatusCodes.Status415UnsupportedMediaType, new { error = "the body must be application/json" });
+        JsonDocument body;
+        try
+        {
+            body = await JsonDocument.ParseAsync(Request.Body, cancellationToken: ct);
+        }
+        catch (JsonException)
+        {
+            throw new MessagingException("the body must be valid JSON");
+        }
+        using (body) return StatusCode(StatusCodes.Status202Accepted, await messaging.SendAsync(body.RootElement, Caller, ct));
+    }
 
     [HttpGet("messages")]
     public async Task<IActionResult> Messages(CancellationToken ct) =>
@@ -133,6 +156,16 @@ public sealed class MessagingController(MessagingService messaging) : Controller
     {
         var (page, size) = Paging();
         return Ok(await messaging.ListCaptureAsync(Caller, (page - 1) * size, size, ct));
+    }
+
+    /// <summary>One attachment of a capture item (<c>messaging:manage</c>): the bytes with their type, as a download.</summary>
+    [HttpGet("capture/{id}/attachments/{index}")]
+    public async Task<IActionResult> CaptureAttachment(string id, string index, CancellationToken ct)
+    {
+        var (name, contentType, content) = await messaging.GetCaptureAttachmentAsync(Caller, id, int.TryParse(index, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : -1, ct);
+        Response.Headers.ContentDisposition = $"attachment; filename*=UTF-8''{Uri.EscapeDataString(name)}";
+        Response.Headers.XContentTypeOptions = "nosniff";
+        return File(content, contentType);
     }
 
     [HttpDelete("capture")]

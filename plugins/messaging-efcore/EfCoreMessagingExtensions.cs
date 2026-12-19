@@ -58,5 +58,17 @@ public static class EfCoreMessagingExtensions
     /// <see cref="AddMessagingEfCore(CliBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreMessagingStoreOptions}?)"/> too.
     /// </summary>
     public static CliDatabasesBuilder AddMessagingSchema(this CliDatabasesBuilder builder, string database, Action<CliMigrationDatabaseOptions>? configure = null) =>
-        builder.AddEfCoreStore<MessagingDbContext>(database, "qcli-messaging", "messaging messages, templates, providers and suppressions tables", configure);
+        builder.AddEfCoreStore<MessagingDbContext>(database, "qcli-messaging", "messaging messages, templates, providers and suppressions tables", configure,
+            new CliMigration
+            {
+                Id = "2",
+                Name = "messaging attachments: their table and the Attachments columns",
+                Transaction = false,
+                Up = CliMigrationStep.FromCode(async session =>
+                {
+                    await using var lease = await CliEfCoreContexts.CreateAsync<MessagingDbContext>(session);
+                    await QcliEfStoreSchema.EnsureAsync(lease.Context, new Dictionary<string, string>(), session.CancellationToken);
+                    await EfCoreMessagingStore<MessagingDbContext>.EnsureAttachmentColumnsAsync(lease.Context, session.CancellationToken);
+                }),
+            });
 }

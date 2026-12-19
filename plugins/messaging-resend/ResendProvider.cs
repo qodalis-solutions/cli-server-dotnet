@@ -39,6 +39,7 @@ public sealed class ResendProvider(string id, ResendSettings settings, ProviderD
     public string Id => id;
     public string Type => "resend";
     public IReadOnlyList<string> Channels { get; } = [MessageChannels.Email];
+    public bool SupportsAttachments => true;
     public bool HasWebhook => true;
     public bool HasTest => true;
 
@@ -68,6 +69,8 @@ public sealed class ResendProvider(string id, ResendSettings settings, ProviderD
         {
             ["from"] = settings.From, ["to"] = new JsonArray([.. m.To.Select(t => (JsonNode?)t)]), ["subject"] = m.Subject, ["text"] = m.Text, ["html"] = m.Html,
         };
+        if (m.Attachments is { Count: > 0 })
+            body["attachments"] = new JsonArray([.. m.Attachments.Select(a => (JsonNode?)new JsonObject { ["filename"] = a.Name, ["content"] = Convert.ToBase64String(a.Content), ["content_type"] = a.ContentType })]);
         if (m.Headers is { Count: > 0 }) body["headers"] = new JsonObject(m.Headers.Select(h => KeyValuePair.Create(h.Key, (JsonNode?)h.Value)));
         if (m.Tags.Count > 0)
             body["tags"] = new JsonArray([.. m.Tags.Take(5).Select(t => (JsonNode?)new JsonObject

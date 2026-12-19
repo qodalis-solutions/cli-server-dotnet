@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,26 +29,48 @@ public sealed class CliAuthenticationGuardFilter : IAsyncActionFilter, IOrderedF
             return;
         }
 
-        var options = http.RequestServices.GetService<CliServerOptions>();
-        if (options?.RequireAuthentication == true)
+        if (CliAuthenticationGuard.Check(http) is { } refusal)
         {
-            var rule = CliRoutePolicy.Resolve(http.Request.Method, http.Request.Path.Value, options.RoutePermissions);
-            if (rule.IsCliRoute && !rule.IsPublic)
-            {
-                var principal = http.GetCliPrincipal();
-                if (principal == null)
-                {
-                    context.Result = new JsonResult(new { error = "unauthorized" }) { StatusCode = 401 };
-                    return;
-                }
-                if (rule.Permission != null && !principal.Can(rule.Permission))
-                {
-                    context.Result = new JsonResult(new { error = $"permission denied: {rule.Permission}" }) { StatusCode = 403 };
-                    return;
-                }
-            }
+            context.Result = refusal;
+            return;
         }
 
         await next();
+    }
+}
+
+/// <summary>
+/// The authentication and permission check of <see cref="CliAuthenticationGuardFilter"/> on its own: 401 without a signed-in
+/// user and 403 without the route's permission, when the server requires authentication.
+/// </summary>
+public static class CliAuthenticationGuard
+{
+    /// <summary>The refusal (401 or 403) for this request, or <c>null</c> when it may go on.</summary>
+    public static JsonResult? Check(HttpContext http)
+    {
+        var options = http.RequestServices.GetService<CliServerOptions>();
+        if (options?.RequireAuthentication != true) return null;
+        var rule = CliRoutePolicy.Resolve(http.Request.Method, http.Request.Path.Value, options.RoutePermissions);
+        if (!rule.IsCliRoute || rule.IsPublic) return null;
+        var principal = http.GetCliPrincipal();
+        if (principal == null) return new JsonResult(new { error = "unauthorized" }) { StatusCode = 401 };
+        if (rule.Permission != null && !principal.Can(rule.Permission))
+            return new JsonResult(new { error = $"permission denied: {rule.Permission}" }) { StatusCode = 403 };
+        return null;
+    }
+}
+
+/// <summary>
+/// Runs the <see cref="CliAuthenticationGuard"/> check as an authorization filter, that is before model binding: an action that
+/// takes a large body puts it on top, so a request that is not signed in is refused before its body is read.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Class)]
+public sealed class CliAuthorizeBeforeBodyAttribute : Attribute, IAsyncAuthorizationFilter
+{
+    /// <inheritdoc />
+    public Task OnAuthorizationAsync(AuthorizationFilterContext context)
+    {
+        if (CliAuthenticationGuard.Check(context.HttpContext) is { } refusal) context.Result = refusal;
+        return Task.CompletedTask;
     }
 }

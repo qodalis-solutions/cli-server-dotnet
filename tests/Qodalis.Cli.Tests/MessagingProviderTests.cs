@@ -253,7 +253,7 @@ public class MessagingProviderTests
     // ---------------------------------------------------------------- smtp
 
     /// <summary>A tiny in-process SMTP server: records the DATA of each message; <c>reject</c> decides a reply per RCPT address.</summary>
-    private sealed class FakeSmtp : IAsyncDisposable
+    internal sealed class FakeSmtp : IAsyncDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _stop = new();

@@ -113,8 +113,17 @@ public class RealDatabaseTests
         // a case-sensitive address column: suppressions of Ana@x and ana@x are one (addresses are lowercased) and the list works
         await h.PostAsync($"{Qodalis.Cli.Tests.MessagingTestHost.Admin}/suppressions", new { channel = "email", address = "Ana@Example.com" }, $"a;{Qodalis.Cli.Tests.MessagingTestHost.All}");
         Assert.Equal("suppressed", Qodalis.Cli.Tests.MessagingTestHost.Str((await h.PostAsync($"{Qodalis.Cli.Tests.MessagingTestHost.Admin}/send", new { channel = "email", to = new[] { "ana@example.com" }, subject = "s", text = "x" })).Body, "status"));
+        // attachments: binary content (every byte value) round-trips, the record lists name, type and size, and the content goes with the message
+        h.Primary.Attachments = true;
+        var binary = Enumerable.Range(0, 1024).Select(i => (byte)i).ToArray();
+        var withFile = await h.Messaging.SendAsync(new SendInput { Channel = "email", To = ["f@example.com"], Subject = "s", Text = "x", Attachments = [new AttachmentInput { Name = "a.bin", ContentType = "application/x-bin", Content = binary }] });
+        Assert.Equal(new AttachmentInfo("a.bin", "application/x-bin", 1024), Assert.Single((await h.Store.GetMessageAsync(withFile.Id))!.Attachments));
+        Assert.Equal(binary, Assert.Single(await h.Store.GetAttachmentsAsync(withFile.Id)).Content);
+        await h.Tick();
+        Assert.Equal(binary, h.Primary.Sent.Last().Attachments![0].Content);
         h.Time.Advance(TimeSpan.FromDays(100));
         await h.Messaging.CleanupAsync();
+        Assert.Empty(await h.Store.GetAttachmentsAsync(withFile.Id));
     }
 
     /// <summary>The audit statistics: the bucket GROUP BY (an integer division of the timestamp), the per-event and per-actor counts, the first and last entry.</summary>

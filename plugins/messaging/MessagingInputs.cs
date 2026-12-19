@@ -59,6 +59,32 @@ internal static class MessagingInputs
             Channel = Text(body, "channel"), To = List(body, "to"), UserId = Text(body, "userId"), Subject = Text(body, "subject"), Text = Text(body, "text"), Html = Text(body, "html"),
             Template = Text(body, "template"), Data = Object(body, "data"), Language = Text(body, "language"), Category = Text(body, "category"), Tags = List(body, "tags"),
             Priority = Text(body, "priority"), SendAt = Date(Text(body, "sendAt"), "sendAt"), IdempotencyKey = Text(body, "idempotencyKey"), Provider = Text(body, "provider"),
+            Attachments = Attachments(body),
         };
+    }
+
+    private static MessagingException BadAttachment(string message, int n) => new($"attachments[{n}]: {message}", 400, "attachments", code: "invalid_attachment");
+
+    /// <summary><c>attachments</c> of a send body: a list of <c>{ name, contentType?, content }</c> with base64 <c>content</c> (<c>size</c> is ignored); the service checks names, types, content and limits.</summary>
+    public static List<AttachmentInput>? Attachments(JsonElement body)
+    {
+        if (!body.TryGetProperty("attachments", out var p) || p.ValueKind == JsonValueKind.Null) return null;
+        if (p.ValueKind != JsonValueKind.Array) throw new MessagingException("attachments must be a list", 400, "attachments", code: "invalid_attachment");
+        var list = new List<AttachmentInput>();
+        var n = 0;
+        foreach (var item in p.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) throw BadAttachment("must be an object", n);
+            var input = new AttachmentInput();
+            if (item.TryGetProperty("name", out var name) && name.ValueKind != JsonValueKind.Null)
+                input.Name = name.ValueKind == JsonValueKind.String ? name.GetString() : throw BadAttachment("name: 1 to 200 characters, no path separators or control characters", n);
+            if (item.TryGetProperty("contentType", out var type) && type.ValueKind != JsonValueKind.Null)
+                input.ContentType = type.ValueKind == JsonValueKind.String ? type.GetString() : throw BadAttachment("contentType must be a media type such as application/pdf", n);
+            if (item.TryGetProperty("content", out var content) && content.ValueKind != JsonValueKind.Null)
+                input.ContentBase64 = content.ValueKind == JsonValueKind.String ? content.GetString() : throw BadAttachment("content must be base64 text or bytes", n);
+            list.Add(input);
+            n++;
+        }
+        return list;
     }
 }
