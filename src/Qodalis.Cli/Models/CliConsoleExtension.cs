@@ -16,7 +16,7 @@ public partial class CliConsoleExtension
     /// The navigation groups; any other value becomes <c>system</c>. <c>account</c> is listed in the Console's
     /// account menu (the signed-in user's menu) instead of the sidebar.
     /// </summary>
-    public static readonly IReadOnlyList<string> Groups = ["overview", "operations", "data", "access", "system", "account"];
+    public static readonly IReadOnlyList<string> Groups = ["overview", "operations", "data", "insights", "access", "system", "account"];
 
     /// <summary><c>^[a-z0-9][a-z0-9-]{0,39}$</c>, unique; also the page's path segment (<c>/x/&lt;id&gt;</c>).</summary>
     [JsonPropertyName("id")]
