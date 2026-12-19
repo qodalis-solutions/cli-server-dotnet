@@ -21,7 +21,7 @@ public sealed class ReportsPluginEntry : ICliPluginEntry
 {
     public IReadOnlyList<string>? Provides => ["reports"];
 
-    public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["jobs"] = "*", ["messaging"] = "*", ["data-explorer"] = "*", ["audit"] = "*" };
+    public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["jobs"] = "*", ["messaging"] = "*", ["audit"] = "*" };
 
     /// <summary>Its settings (code options of the same keys are their defaults).</summary>
     public static IReadOnlyList<CliConfigSettingDefinition> Settings =>

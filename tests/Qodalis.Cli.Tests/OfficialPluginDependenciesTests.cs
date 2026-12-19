@@ -110,6 +110,9 @@ public class OfficialPluginDependenciesTests
             $"data-explorer-sql: {source}",
             "portal: requires ; optional docs=*,public-api=*; capabilities ; provides ",
             "public-api: requires ; optional users=*; capabilities ; provides ",
+            "reports: requires ; optional jobs=*,messaging=*,audit=*; capabilities ; provides reports",
+            "reports-pdf: requires reports=*; optional ; capabilities ; provides ",
+            "reports-xlsx: requires reports=*; optional ; capabilities ; provides ",
             "users-efcore: requires users=before:*; optional ; capabilities ; provides ",
         ], declared);
     }
