@@ -28,11 +28,6 @@ public sealed class ReportsPluginEntry : ICliPluginEntry
     [
         new()
         {
-            Key = "database", Label = "Database", Description = "The name of a database of the databases plugin that keeps reports, runs and schedules; empty: memory, or the store package set in code",
-            Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 64 },
-        },
-        new()
-        {
             Key = "maxRows", Label = "Rows per dataset", Description = "A dataset is cut at this many rows", Type = CliConfigEntryTypes.Number, Default = 50000,
             Validation = new CliConfigValidation { Min = 1, Max = 1000000 },
         },
