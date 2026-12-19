@@ -22,42 +22,43 @@ internal abstract class ReportsAuthoringProcessor : ReportsProcessor
 
     protected static readonly CliCommandParameterDescriptor[] DetailFlags =
     [
-        Flag("title", "The title"), Flag("category", "The category"), Flag("description", "The description"),
+        Flag("title", "The title"), Flag("category", "The category (empty: none)"), Flag("description", "The description"), Flag("icon", "An icon name"),
         Flag("required-permission", "A permission needed to see and run the report: a name of the server's permission catalog (a name outside it is accepted only here; none clears it)"),
     ];
 
-    /// <summary>The flags of a dataset (<c>datasets add</c>, <c>datasets edit</c>).</summary>
-    protected static readonly CliCommandParameterDescriptor[] DatasetFlags =
+    /// <summary>The flags that define parameters (<c>create</c>, <c>params add</c>).</summary>
+    protected static readonly CliCommandParameterDescriptor[] ParamFlags =
     [
-        Flag("id", "The dataset id"), Flag("provider", "The data provider (data-explorer, code, ...)"), Flag("source", "A source of the provider"), Flag("kind", "builder, query or none (when the source allows both)"),
-        Flag("query", "The query in the source's language"), Flag("query-file", "A file with the query (a path the filesystem plugin allows)"),
-        Flag("table", "Builder: the table (schema.table)"), Flag("column", "Builder: a column, name[:function[:alias]] (a function is count, countDistinct, sum, avg, min, max or a bucket hour, day, week, month, quarter, year); repeat the flag"),
-        Flag("where", "Builder: a filter, \"column op value\" or \"column op @parameter\" (repeat the flag; op: = != < <= > >= in notIn contains startsWith endsWith isNull isNotNull between inRange)"),
-        Flag("order", "Builder: column[:desc] (repeat the flag)"), Flag("limit", "Builder: the row limit"), Flag("model", "Builder: the whole model as JSON"), NoPreviewFlag,
+        Flag("param-def", "A parameter, key:type[:default] (repeat the flag; key* is required; types: string number integer boolean date datetime dateRange enum multiEnum)"),
+        Flag("param-options", "Options of an enum parameter, key=a,b,c or key=a=Label,b=Label (repeat the flag)"),
     ];
 
-    /// <summary>The flags of a block (<c>blocks add</c>, <c>blocks edit</c>).</summary>
+    /// <summary>The flags of a dataset: <c>--dataset &lt;id&gt;</c> starts one and the flags after it belong to it (<c>create</c>, <c>datasets add</c>, <c>datasets edit</c>).</summary>
+    protected static readonly CliCommandParameterDescriptor[] DatasetFlags =
+    [
+        Flag("dataset", "Starts a dataset: its id (repeat the flag for more; the flags below belong to the dataset before them)"),
+        Flag("provider", "The data provider (data-explorer, code, ...)"), Flag("source", "A source of the provider"),
+        Flag("query", "The query in the source's language"), Flag("query-file", "A file with the query, read through the server's file storage"),
+        Flag("table", "Builder: the table (schema.table)"), Flag("column", "Builder: a column, name[:function[:alias]] (a function is count, countDistinct, sum, avg, min, max or a bucket hour, day, week, month, quarter, year); repeat the flag"),
+        Flag("where", "Builder: a filter, \"column op value\" or \"column op @parameter\" (repeat the flag; op: = != < <= > >= in notIn contains startsWith endsWith isNull isNotNull between inRange)"),
+        Flag("order", "Builder: column[:desc] (repeat the flag)"), Flag("limit", "Builder: the row limit"), Flag("map", "queryParam=reportParam (repeat the flag)"), NoPreviewFlag,
+    ];
+
+    /// <summary>The flags of a block: <c>--block &lt;id&gt;</c> starts one and the flags after it belong to it (<c>create</c>, <c>blocks add</c>, <c>blocks edit</c>).</summary>
     protected static readonly CliCommandParameterDescriptor[] BlockFlags =
     [
-        Flag("type", "stat, table, chart or text"), Flag("id", "The block id"), Flag("title", "The title"), Flag("width", "Width on the 12 column grid"), Flag("dataset", "The dataset the block shows"),
-        Flag("columns", "table: the columns to show, separated by commas (none: all)"), Flag("sort", "table: column[:desc]"),
-        Flag("value", "stat: the column"), Flag("aggregate", "stat: sum, avg, count, min, max, first or last"), Flag("label", "stat: the label"), Flag("format", "stat: the format"), Switch("compare", "stat: compare with the previous period"),
-        Flag("kind", "chart: line, area, bar, donut, scatter or combo"), Flag("x", "chart: the x column"), Flag("series", "chart: the series, column[:aggregate[:bar|line]], separated by commas"),
-        Flag("split-by", "chart: split the series by this column"), Flag("bucket", "chart: group dates by hour, day, week, month, quarter or year"), Switch("stacked", "chart: stack the series"), Switch("horizontal", "chart: horizontal bars"),
-        Flag("markdown", "text: the markdown"),
+        Flag("block", "Starts a block: its id (repeat the flag for more; the flags below belong to the block before them)"),
+        Flag("type", "stat, table, chart or text"), Flag("on", "The dataset of the block"),
+        Flag("kind", "chart: line, area, bar, donut, scatter or combo"), Flag("x", "chart: the X column"), Flag("y", "chart: series, column[:aggregate] (repeat the flag or separate with commas)"),
+        Flag("split", "chart: split the series by this column"), Flag("bucket", "chart: hour, day, week, month, quarter or year"), Flag("format", "stat, chart: the value format"),
+        Flag("value", "stat: the value column"), Flag("aggregate", "stat: sum, avg, count, min, max, first or last"), Flag("label", "stat: the label"), Switch("compare", "stat: compare with the previous period"),
+        Flag("columns", "table: the columns to show, comma separated"), Flag("sort", "table: column[:desc]"), Flag("markdown", "text: the markdown"),
+        Switch("stacked", "chart: stack the series"), Switch("horizontal", "chart: horizontal bars"), Switch("percent", "chart: percent of the total"), Flag("page-size", "table: rows per page"),
+        Flag("block-title", "The block title"), Flag("width", "Width in columns, 1 to 12"), Switch("no-blocks", "Do not add the suggested blocks"),
     ];
 
     protected Wizard Start(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct) =>
         new(Service, Services, output, caller, Flags.From(command), ct) { NoPreview = Flag(command, "no-preview") };
-
-    protected static string ItemId(CliProcessCommand command, int index) => CliValueHelpers.GetPositionals(command).ElementAtOrDefault(index) ?? "";
-
-    /// <summary>A positional word becomes the flag of the same step (<c>blocks rm sales total</c> is <c>--block total</c>).</summary>
-    protected static Wizard KeyedBy(Wizard w, CliProcessCommand command, int index, string flag)
-    {
-        if (ItemId(command, index) is { Length: > 0 } word && !w.F.Has(flag)) w.F.Add(flag, word);
-        return w;
-    }
 
     protected async Task<ReportDefinition> SaveAsync(ReportDefinition def, ReportsCaller caller, CancellationToken ct) =>
         await Service.UpdateReportAsync(def.Id, Wizard.Node(def), caller, ct);
@@ -74,6 +75,14 @@ internal abstract class ReportsAuthoringProcessor : ReportsProcessor
         }
     }
 
+    /// <summary>The positional words after the command (<c>&lt;id&gt; &lt;item&gt;</c>), or a usage error when fewer than <paramref name="count"/>.</summary>
+    protected static List<string> Words(CliProcessCommand command, int count, string usage)
+    {
+        var words = CliValueHelpers.GetPositionals(command).ToList();
+        if (words.Count < count) throw ReportException.Of("invalid_parameter", usage);
+        return words;
+    }
+
     protected static void WriteSummary(ICliOutput output, ReportDefinition def)
     {
         output.Heading("Summary", level: 2);
@@ -88,6 +97,8 @@ internal abstract class ReportsAuthoringProcessor : ReportsProcessor
         if (def.Blocks.Count > 0)
             output.Table(def.Blocks.Select(b => new object?[] { b.Id, b.Type, Wizard.Describe(b), b.Width?.ToString() ?? "" }).ToList(), [Col.Code("Block"), Col.Text("Type"), Col.Text("What"), Col.Text("Width")]);
     }
+
+    protected static string ErrorText(Exception ex) => ReportsProcessor.ErrorOf(ex);
 
     protected static void Saved(ICliOutput output, string verb, ReportDefinition saved)
     {
@@ -117,29 +128,28 @@ internal sealed class ReportsGroup : ReportsProcessor
 
 internal sealed class CreateReport : ReportsAuthoringProcessor
 {
+    private static readonly string[] DatasetFlagNames = ["provider", "source", "query", "query-file", "table", "column", "where", "order", "limit", "map"];
+
     public CreateReport(ReportsService service, IServiceProvider services) : base(service, services, "create", "Creates a report: a wizard in the web terminal, flags in scripts")
     {
         Parameters =
         [
-            Flag("id", "The report id (lower case letters, digits, . _ -)"), .. DetailFlags,
-            Flag("param-def", "A parameter, key:type[:default[:options]] (options: value[=Label] separated by |); repeat the flag"),
-            Flag("dataset", "A dataset, id:provider:source[:query] (the query, or a builder model as JSON when it starts with {); repeat the flag"),
-            Flag("block", "A block: auto, table:dataset[:title], stat:dataset:column:aggregate[:label], chart:kind:dataset:x:column[,column][:title], text:markdown; repeat the flag"),
-            Flag("json", "The whole definition as JSON (the flags above change it)"), Flag("definition-file", "A file with the definition as JSON"), NoPreviewFlag, YesFlag,
+            Flag("id", "The report id (lower case letters, digits, . _ -)"), .. DetailFlags, .. ParamFlags, .. DatasetFlags, .. BlockFlags,
+            Flag("json", "The whole definition as JSON (the flags above change it)"), Flag("definition-file", "A file with the definition as JSON, read through the server's file storage"), YesFlag,
         ];
         Documentation = """
             Creates a report. In an interactive terminal it asks for everything it was not given (id, title, category, permission, parameters, datasets with a preview, blocks, a summary and a confirmation).
-            In scripts every value is a flag and the confirmation is --yes. Flag grammar:
-              --param-def key:type[:default[:options]]     range:dateRange:last-30-days   status:enum:open:open=Open|closed=Closed
-              --dataset id:provider:source[:query]         orders:data-explorer:main:SELECT day, total FROM orders
-                                                           orders:data-explorer:main:{"from":{"table":"orders"},"columns":[{"column":"total","aggregate":"sum"}]}
-              --block table:dataset[:title] | stat:dataset:column:aggregate[:label] | chart:kind:dataset:x:col[,col][:title] | text:markdown | auto
+            In scripts every value is a flag and the confirmation is --yes. The order of the flags matters: --dataset <id> and --block <id> start a group and the flags after them belong to it.
+              --param-def key:type[:default] (repeat; key* is required)   --param-options key=a,b,c
+              --dataset <id> --provider p --source s (--query q | --query-file path | --table t --column c[:fn[:as]] --where "c op v|@param" --order c[:desc] --limit n) --map q=param
+              --block <id> --type stat|table|chart|text --on <dataset> ... (stat: --value --aggregate --label --format; table: --columns --sort; chart: --kind --x --y --split --bucket; text: --markdown; all: --block-title --width)
+              --no-blocks: no suggested blocks (without --block and a terminal the suggested blocks are added)
             Or give the whole definition with --json or --definition-file. The same permissions and validation as the API (reports:write and the rights to the sources).
             """;
         Examples =
         [
             new("reports create", "The wizard"),
-            new("reports create --id orders --title \"Orders\" --dataset d:data-explorer:main:\"SELECT * FROM orders\" --block table:d --yes", "Flags only"),
+            new("reports create --id orders --title Orders --dataset d --provider data-explorer --source main --query \"SELECT day, total FROM orders\" --block t --type table --on d --yes", "Flags only"),
         ];
     }
 
@@ -149,42 +159,23 @@ internal sealed class CreateReport : ReportsAuthoringProcessor
         var json = w.F.Get("json") ?? (w.F.Get("definition-file") is { } path ? await w.ReadFileAsync(path, "definition-file") : null);
         var def = json != null ? ParseDefinition(json) : new ReportDefinition();
         if (json != null) ApplyFlags(w, def);
-        else await DetailsAsync(w, def);
-
-        if (json == null)
+        else
         {
-            if (w.F.Has("param-def")) foreach (var spec in w.F.All("param-def")) def.Parameters.Add(await w.With(Wizard.ParamDefFlags(spec), quiet: true).ParameterAsync());
-            else if (w.Interactive) await w.AskParametersAsync(def.Parameters);
-
-            if (w.F.Has("dataset")) foreach (var spec in w.F.All("dataset")) await AddDatasetAsync(w.With(DatasetSpec(spec), quiet: true), def);
-            else if (w.Interactive) await AskDatasetsAsync(w, def);
-
-            if (w.F.Has("block")) foreach (var spec in w.F.All("block"))
-            {
-                if (spec == "auto") def.Blocks.AddRange(await w.SuggestBlocksAsync(def));
-                else def.Blocks.Add(await w.With(Wizard.BlockFlags(spec), quiet: true).BlockAsync(def, null));
-            }
-            else if (w.Interactive) await AskBlocksAsync(w, def);
+            await DetailsAsync(w, def);
+            await w.ParametersStepAsync(def.Parameters);
+            await DatasetsStepAsync(w, def);
+            await BlocksStepAsync(w, def);
         }
 
         WriteSummary(output, def);
         if (!await w.YesAsync($"Create the report {def.Id}?"))
         {
-            output.Info("Cancelled; nothing was saved.");
-            return 0;
+            output.Info("Not created.");
+            return 1;
         }
         Saved(output, "Created", await Service.CreateReportAsync(Wizard.Node(def), caller, ct));
         output.Text($"Run it with: reports run {def.Id}");
         return 0;
-    }
-
-    private static Flags DatasetSpec(string spec)
-    {
-        var p = spec.Split(':', 4);
-        if (p.Length < 3 || p.Any(x => x == "") && p.Length < 4) throw new ArgumentException($"--dataset needs id:provider:source[:query], got \"{spec}\"");
-        var f = Flags.Of(("id", p[0]), ("provider", p[1]), ("source", p[2]));
-        if (p.Length > 3 && p[3] != "") f.Add(p[3].TrimStart().StartsWith('{') ? "model" : "query", p[3]);
-        return f;
     }
 
     private static void ApplyFlags(Wizard w, ReportDefinition def)
@@ -193,6 +184,7 @@ internal sealed class CreateReport : ReportsAuthoringProcessor
         if (w.F.Get("title") is { } title) def.Title = title;
         if (w.F.Has("category")) def.Category = w.F.Get("category") is { Length: > 0 } c ? c : null;
         if (w.F.Has("description")) def.Description = w.F.Get("description") is { Length: > 0 } d ? d : null;
+        if (w.F.Has("icon")) def.Icon = w.F.Get("icon") is { Length: > 0 } i ? i : null;
         if (w.F.Has("required-permission")) def.RequiredPermission = w.F.Get("required-permission") is { Length: > 0 } p and not "none" ? p : null;
     }
 
@@ -208,11 +200,41 @@ internal sealed class CreateReport : ReportsAuthoringProcessor
         def.Category = await w.CategoryAsync(null) is { Length: > 0 } category ? category : null;
         def.Description = await w.TextAsync("description", "Description (optional)") is { Length: > 0 } description ? description : null;
         def.RequiredPermission = await w.PermissionAsync(null) is { Length: > 0 } permission ? permission : null;
+        if (w.F.Get("icon") is { Length: > 0 } icon) def.Icon = icon;
     }
 
-    private static async Task AddDatasetAsync(Wizard w, ReportDefinition def)
+    /// <summary>The datasets: one per <c>--dataset &lt;id&gt;</c> group (the flags before the first group make one more when they are dataset flags), else asked in a terminal.</summary>
+    internal static async Task DatasetsStepAsync(Wizard w, ReportDefinition def)
     {
-        if (await w.DatasetAsync(def) is { } ds) def.Datasets.Add(ds);
+        var (before, groups) = w.F.Group("dataset");
+        var specs = new List<(string Id, Flags Flags)>();
+        if (DatasetFlagNames.Any(n => before.Has(n))) specs.Add(("", before));
+        specs.AddRange(groups);
+        if (specs.Count > 0)
+        {
+            foreach (var (id, flags) in specs)
+                if (await w.With(flags).DatasetAsync(def, null, id) is { } ds) def.Datasets.Add(ds);
+            return;
+        }
+        if (w.Interactive) await AskDatasetsAsync(w, def);
+    }
+
+    /// <summary>The blocks: one per <c>--block &lt;id&gt;</c> group, else (<c>--no-blocks</c> aside) the suggested ones: added as they are in a script, reviewed in a terminal.</summary>
+    internal static async Task BlocksStepAsync(Wizard w, ReportDefinition def)
+    {
+        var (_, groups) = w.F.Group("block");
+        if (groups.Count > 0)
+        {
+            foreach (var (id, flags) in groups) def.Blocks.Add(await w.With(flags).BlockAsync(def, null, id));
+            return;
+        }
+        if (w.F.Has("no-blocks")) return;
+        if (!w.Interactive)
+        {
+            def.Blocks.AddRange(await w.SuggestBlocksAsync(def));
+            return;
+        }
+        await AskBlocksAsync(w, def);
     }
 
     private static async Task AskDatasetsAsync(Wizard w, ReportDefinition def)
@@ -222,7 +244,7 @@ internal sealed class CreateReport : ReportsAuthoringProcessor
             var choice = await w.Out.SelectAsync(def.Datasets.Count == 0 ? "A dataset is the data of the report. Add one?" : "Add another dataset?", [new("Add a dataset", "add"), new("Done", "done")], def.Datasets.Count == 0 ? "add" : "done");
             if (choice == null) throw new WizardCancelled();
             if (choice == "done") return;
-            await AddDatasetAsync(w.With(Flags.Of()), def);
+            if (await w.With(Flags.Of()).DatasetAsync(def) is { } ds) def.Datasets.Add(ds);
         }
     }
 
@@ -252,7 +274,7 @@ internal sealed class EditReport : ReportsAuthoringProcessor
     {
         TakesValue();
         Parameters = [NoPreviewFlag];
-        Documentation = "A menu in the web terminal (every change opens the same steps as reports create); the changes are saved together when you choose Save. In scripts use reports set, params, datasets and blocks.";
+        Documentation = "A menu in the web terminal (every change opens the same steps as reports create); the changes are saved together when you choose Save. It needs a terminal that can answer prompts: in scripts use reports set, params, datasets and blocks.";
     }
 
     private static readonly List<CliPromptOption> Menu =
@@ -265,15 +287,15 @@ internal sealed class EditReport : ReportsAuthoringProcessor
     {
         var id = Id(command, "name the report: reports edit <id>");
         var w = Start(command, output, caller, ct);
+        if (!w.Interactive) throw ReportException.Of("invalid_parameter", "reports edit needs an interactive terminal; script it with reports set, params, datasets and blocks");
         var def = await Service.GetReportAsync(id, caller, ct);
-        if (!w.Interactive) throw new CliPromptUnavailableException("What do you want to change? In scripts use reports set, params, datasets or blocks", null);
         var changed = false;
         while (true)
         {
             var choice = await output.SelectAsync($"Editing {def.Title} ({def.Id}). What do you want to change?", Menu, changed ? "save" : "details") ?? throw new WizardCancelled();
             if (choice == "discard")
             {
-                output.Info("Discarded; nothing was saved.");
+                output.Info("Nothing saved.");
                 return 0;
             }
             if (choice == "save")
@@ -286,7 +308,17 @@ internal sealed class EditReport : ReportsAuthoringProcessor
                 Saved(output, "Saved", await SaveAsync(def, caller, ct));
                 return 0;
             }
-            changed |= await ChangeAsync(w.With(Flags.Of()), def, choice);
+            try
+            {
+                changed |= await ChangeAsync(w.With(Flags.Of()), def, choice);
+            }
+            catch (WizardCancelled)
+            {
+            }
+            catch (Exception ex) when (ex is ReportException or ArgumentException)
+            {
+                output.Error($"Error: {ErrorText(ex)}");
+            }
         }
     }
 
@@ -374,7 +406,7 @@ internal sealed class EditReport : ReportsAuthoringProcessor
 
 internal sealed class SetReport : ReportsAuthoringProcessor
 {
-    public SetReport(ReportsService service, IServiceProvider services) : base(service, services, "set", "Changes the details of a report: title, category, description, required permission")
+    public SetReport(ReportsService service, IServiceProvider services) : base(service, services, "set", "Changes the details of a report: title, category, description, required permission, icon")
     {
         TakesValue();
         Parameters = DetailFlags;
@@ -383,14 +415,15 @@ internal sealed class SetReport : ReportsAuthoringProcessor
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
     {
-        var id = Id(command, "usage: reports set <id> [--title ...] [--category ...] [--description ...] [--required-permission ...]");
+        var id = Id(command, "usage: reports set <id> [--title ...] [--category ...] [--description ...] [--required-permission ...] [--icon ...]");
         var f = Flags.From(command);
-        if (!f.Any("title", "category", "description", "required-permission")) throw new ArgumentException("name what to change: --title, --category, --description or --required-permission");
+        if (!f.Any("title", "category", "description", "required-permission", "icon")) throw ReportException.Of("invalid_parameter", "nothing to change: pass --title, --category, --description, --required-permission or --icon");
         var def = await Service.GetReportAsync(id, caller, ct);
         string? Value(string name) => f.Get(name) is { Length: > 0 } v && v != "none" ? v : null;
         if (f.Has("title")) def.Title = f.Get("title")!;
         if (f.Has("category")) def.Category = Value("category");
         if (f.Has("description")) def.Description = f.Get("description") is { Length: > 0 } d ? d : null;
+        if (f.Has("icon")) def.Icon = f.Get("icon") is { Length: > 0 } i ? i : null;
         if (f.Has("required-permission")) def.RequiredPermission = Value("required-permission");
         Saved(output, "Updated", await SaveAsync(def, caller, ct));
         return 0;
@@ -401,23 +434,21 @@ internal sealed class SetReport : ReportsAuthoringProcessor
 
 internal sealed class ParamsAdd : ReportsAuthoringProcessor
 {
-    public ParamsAdd(ReportsService service, IServiceProvider services) : base(service, services, "add", "Adds a parameter to a report")
+    public ParamsAdd(ReportsService service, IServiceProvider services) : base(service, services, "add", "Adds parameters to a report")
     {
         TakesValue();
-        Parameters =
-        [
-            Flag("key", "The parameter key"), Flag("label", "The label"), Flag("type", "string, number, integer, boolean, date, datetime, dateRange, enum or multiEnum"),
-            Flag("default", "The default value (a preset such as last-30-days for a dateRange)"), Flag("options", "enum, multiEnum: value[=Label] separated by |"), Switch("required", "A value is required"), Flag("min", "number: the least"), Flag("max", "number: the most"),
-        ];
-        Examples = [new("reports params add sales --key range --type dateRange --default last-30-days"), new("reports params add sales --key status --type enum --options open=Open|closed=Closed --default open")];
+        Parameters = ParamFlags;
+        Examples = [new("reports params add sales --param-def range:dateRange:last-30-days"), new("reports params add sales --param-def status*:enum:open --param-options status=open=Open,closed=Closed")];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
     {
-        var id = Id(command, "usage: reports params add <id> --key k --type t [--default v]");
+        var id = Id(command, "usage: reports params add <id> --param-def key:type[:default]");
         var w = Start(command, output, caller, ct);
         var def = await Service.GetReportAsync(id, caller, ct);
-        def.Parameters.Add(await w.ParameterAsync());
+        var before = def.Parameters.Count;
+        await w.ParametersStepAsync(def.Parameters);
+        if (def.Parameters.Count == before) throw ReportException.Of("invalid_parameter", "--param-def is required (key:type[:default])");
         Saved(output, "Updated", await SaveAsync(def, caller, ct));
         return 0;
     }
@@ -425,19 +456,16 @@ internal sealed class ParamsAdd : ReportsAuthoringProcessor
 
 internal sealed class ParamsRemove : ReportsAuthoringProcessor
 {
-    public ParamsRemove(ReportsService service, IServiceProvider services) : base(service, services, "rm", "Removes a parameter from a report")
+    public ParamsRemove(ReportsService service, IServiceProvider services) : base(service, services, "rm", "Removes a parameter from a report: reports params rm <id> <key>")
     {
         TakesValue();
-        Parameters = [Flag("key", "The parameter key")];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
     {
-        var id = Id(command, "usage: reports params rm <id> <key>");
-        var w = KeyedBy(Start(command, output, caller, ct), command, 1, "key");
-        var def = await Service.GetReportAsync(id, caller, ct);
-        var key = (await w.SelectAsync("key", "Parameter to remove", def.Parameters.Select(p => new CliPromptOption(p.Key, p.Key)).ToList()))!;
-        if (def.Parameters.RemoveAll(p => p.Key == key) == 0) throw new ArgumentException($"the report has no parameter \"{key}\"");
+        var words = Words(command, 2, "usage: reports params rm <id> <key>");
+        var def = await Service.GetReportAsync(words[0], caller, ct);
+        if (def.Parameters.RemoveAll(p => p.Key == words[1]) == 0) throw ReportException.Of("not_found", $"the report has no parameter \"{words[1]}\"");
         Saved(output, "Updated", await SaveAsync(def, caller, ct));
         return 0;
     }
@@ -445,28 +473,27 @@ internal sealed class ParamsRemove : ReportsAuthoringProcessor
 
 internal sealed class DatasetsAdd : ReportsAuthoringProcessor
 {
-    public DatasetsAdd(ReportsService service, IServiceProvider services) : base(service, services, "add", "Adds a dataset to a report")
+    public DatasetsAdd(ReportsService service, IServiceProvider services) : base(service, services, "add", "Adds datasets to a report (a wizard; every step is a flag)")
     {
         TakesValue();
         Parameters = DatasetFlags;
         Examples =
         [
-            new("reports datasets add sales --provider data-explorer --source main --id orders --query \"SELECT day, total FROM orders\""),
-            new("reports datasets add sales --provider data-explorer --source main --id orders --table orders --column placed_at:day:day --column total:sum:total --where \"total > @min\" --order day --limit 100"),
+            new("reports datasets add sales --dataset orders --provider data-explorer --source main --query \"SELECT day, total FROM orders\""),
+            new("reports datasets add sales --dataset orders --provider data-explorer --source main --table orders --column placed_at:day:day --column total:sum:total --where \"total > @min\" --order day --limit 100"),
         ];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
     {
-        var id = Id(command, "usage: reports datasets add <id> --provider p --source s [--query q]");
+        var id = Id(command, "usage: reports datasets add <id> --dataset <dataset-id> --provider p --source s [--query q]");
         var w = Start(command, output, caller, ct);
         var def = await Service.GetReportAsync(id, caller, ct);
-        if (await w.DatasetAsync(def) is not { } ds)
-        {
-            output.Info("The dataset was not added.");
-            return 0;
-        }
-        def.Datasets.Add(ds);
+        var before = def.Datasets.Count;
+        var (flagsBefore, groups) = w.F.Group("dataset");
+        if (groups.Count > 0 || flagsBefore.Any("provider", "source", "query", "query-file", "table", "column", "where", "order", "limit", "map")) await CreateReport.DatasetsStepAsync(w, def);
+        else if (w.Interactive && await w.With(Flags.Of()).DatasetAsync(def) is { } ds) def.Datasets.Add(ds);
+        if (def.Datasets.Count == before) throw ReportException.Of("invalid_parameter", "--provider and --source are required (and --query, or --table with --column)");
         Saved(output, "Updated", await SaveAsync(def, caller, ct));
         return 0;
     }
@@ -474,23 +501,22 @@ internal sealed class DatasetsAdd : ReportsAuthoringProcessor
 
 internal sealed class DatasetsEdit : ReportsAuthoringProcessor
 {
-    public DatasetsEdit(ReportsService service, IServiceProvider services) : base(service, services, "edit", "Changes a dataset of a report (the flags you give replace its values)")
+    public DatasetsEdit(ReportsService service, IServiceProvider services) : base(service, services, "edit", "Changes a dataset: reports datasets edit <id> <dataset-id> [flags of datasets add] (the flags you give replace its values)")
     {
         TakesValue();
-        Parameters = [Flag("dataset", "The dataset id"), .. DatasetFlags];
+        Parameters = DatasetFlags.Where(f => f.Name != "dataset").ToArray();
         Examples = [new("reports datasets edit sales orders --query \"SELECT day, total FROM orders WHERE total > @min\"")];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
     {
-        var id = Id(command, "usage: reports datasets edit <id> <dataset> [flags]");
-        var w = KeyedBy(Start(command, output, caller, ct), command, 1, "dataset");
-        var def = await Service.GetReportAsync(id, caller, ct);
-        var name = (await w.SelectAsync("dataset", "Dataset to edit", def.Datasets.Select(d => new CliPromptOption(d.Id, d.Id)).ToList()))!;
-        var current = def.Datasets.FirstOrDefault(d => d.Id == name) ?? throw new ArgumentException($"the report has no dataset \"{name}\"");
+        var words = Words(command, 2, "usage: reports datasets edit <id> <dataset-id> [--provider ...] [--source ...] [--query ...]");
+        var w = Start(command, output, caller, ct);
+        var def = await Service.GetReportAsync(words[0], caller, ct);
+        var current = def.Datasets.FirstOrDefault(d => d.Id == words[1]) ?? throw ReportException.Of("not_found", $"the report has no dataset \"{words[1]}\"");
         if (!w.F.Has("provider")) w.F.Add("provider", current.Source.Provider);
         if (!w.F.Has("source")) w.F.Add("source", current.Source.Source);
-        w.Forget(name);
+        w.Forget(current.Id);
         if (await w.DatasetAsync(def, current) is not { } ds)
         {
             output.Info("The dataset was not changed.");
@@ -504,19 +530,16 @@ internal sealed class DatasetsEdit : ReportsAuthoringProcessor
 
 internal sealed class DatasetsRemove : ReportsAuthoringProcessor
 {
-    public DatasetsRemove(ReportsService service, IServiceProvider services) : base(service, services, "rm", "Removes a dataset from a report (the blocks that show it must go first)")
+    public DatasetsRemove(ReportsService service, IServiceProvider services) : base(service, services, "rm", "Removes a dataset (the blocks that show it must go first): reports datasets rm <id> <dataset-id>")
     {
         TakesValue();
-        Parameters = [Flag("dataset", "The dataset id")];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
     {
-        var id = Id(command, "usage: reports datasets rm <id> <dataset>");
-        var w = KeyedBy(Start(command, output, caller, ct), command, 1, "dataset");
-        var def = await Service.GetReportAsync(id, caller, ct);
-        var name = (await w.SelectAsync("dataset", "Dataset to remove", def.Datasets.Select(d => new CliPromptOption(d.Id, d.Id)).ToList()))!;
-        if (def.Datasets.RemoveAll(d => d.Id == name) == 0) throw new ArgumentException($"the report has no dataset \"{name}\"");
+        var words = Words(command, 2, "usage: reports datasets rm <id> <dataset-id>");
+        var def = await Service.GetReportAsync(words[0], caller, ct);
+        if (def.Datasets.RemoveAll(d => d.Id == words[1]) == 0) throw ReportException.Of("not_found", $"the report has no dataset \"{words[1]}\"");
         Saved(output, "Updated", await SaveAsync(def, caller, ct));
         return 0;
     }
@@ -524,48 +547,56 @@ internal sealed class DatasetsRemove : ReportsAuthoringProcessor
 
 internal sealed class BlocksAdd : ReportsAuthoringProcessor
 {
-    public BlocksAdd(ReportsService service, IServiceProvider services) : base(service, services, "add", "Adds a block (stat, table, chart or text) to a report")
+    public BlocksAdd(ReportsService service, IServiceProvider services) : base(service, services, "add", "Adds a block (stat, table, chart or text) to a report (a wizard; every step is a flag)")
     {
         TakesValue();
-        Parameters = BlockFlags;
+        Parameters = BlockFlags.Where(f => f.Name != "no-blocks").ToArray();
         Examples =
         [
-            new("reports blocks add sales --type table --dataset d --title Orders"),
-            new("reports blocks add sales --type stat --dataset d --value n --aggregate sum --label Orders"),
-            new("reports blocks add sales --type chart --dataset d --kind line --x day --series n:sum --bucket day"),
+            new("reports blocks add sales --block orders --type table --on d --block-title Orders"),
+            new("reports blocks add sales --block total --type stat --on d --value n --aggregate sum --label Orders"),
+            new("reports blocks add sales --block trend --type chart --on d --kind line --x day --y n:sum --bucket day"),
         ];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
     {
-        var id = Id(command, "usage: reports blocks add <id> --type table|stat|chart|text ...");
+        var id = Id(command, "usage: reports blocks add <id> --block <block-id> --type table --on <dataset>");
         var w = Start(command, output, caller, ct);
         var def = await Service.GetReportAsync(id, caller, ct);
-        def.Blocks.Add(await w.BlockAsync(def, null));
+        var (before, groups) = w.F.Group("block");
+        var scope = new Flags();
+        foreach (var (name, value) in Enumerate(before)) scope.Add(name, value);
+        if (groups.Count > 0) foreach (var (name, value) in Enumerate(groups[0].Flags)) scope.Add(name, value);
+        def.Blocks.Add(await w.With(scope).BlockAsync(def, null, groups.Count > 0 ? groups[0].Id : ""));
         Saved(output, "Updated", await SaveAsync(def, caller, ct));
         return 0;
     }
+
+    private static IEnumerable<(string Name, string Value)> Enumerate(Flags flags) => flags.Items;
 }
 
 internal sealed class BlocksEdit : ReportsAuthoringProcessor
 {
-    public BlocksEdit(ReportsService service, IServiceProvider services) : base(service, services, "edit", "Changes a block of a report (the flags you give replace its values)")
+    public BlocksEdit(ReportsService service, IServiceProvider services) : base(service, services, "edit", "Changes a block: reports blocks edit <id> <block-id> [flags of blocks add] (what the flags do not mention stays)")
     {
         TakesValue();
-        Parameters = [Flag("block", "The block id"), .. BlockFlags];
-        Examples = [new("reports blocks edit sales total --title \"All orders\" --width 4")];
+        Parameters = BlockFlags.Where(f => f.Name is not ("block" or "no-blocks")).ToArray();
+        Examples = [new("reports blocks edit sales total --block-title \"All orders\" --width 4")];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
     {
-        var id = Id(command, "usage: reports blocks edit <id> <block> [flags]");
-        var w = KeyedBy(Start(command, output, caller, ct), command, 1, "block");
-        var def = await Service.GetReportAsync(id, caller, ct);
-        var name = (await w.SelectAsync("block", "Block to edit", def.Blocks.Select(b => new CliPromptOption(b.Id, b.Id)).ToList()))!;
-        var current = def.Blocks.FirstOrDefault(b => b.Id == name) ?? throw new ArgumentException($"the report has no block \"{name}\"");
-        w.F.Add("id", name);
-        if (!w.F.Has("type")) w.F.Add("type", current.Type);
-        if (!w.F.Has("dataset") && current.Dataset != null) w.F.Add("dataset", current.Dataset);
+        var words = Words(command, 2, "usage: reports blocks edit <id> <block-id> [--type ...] [--on ...]");
+        var w = Start(command, output, caller, ct);
+        var def = await Service.GetReportAsync(words[0], caller, ct);
+        var current = def.Blocks.FirstOrDefault(b => b.Id == words[1]) ?? throw ReportException.Of("not_found", $"the report has no block \"{words[1]}\"");
+        // without prompts the flags change the block, so what they do not mention stays: the type and dataset default to the block's own
+        if (!w.Interactive)
+        {
+            if (!w.F.Has("type")) w.F.Add("type", current.Type);
+            if (!w.F.Has("on") && current.Dataset != null) w.F.Add("on", current.Dataset);
+        }
         def.Blocks[def.Blocks.IndexOf(current)] = await w.BlockAsync(def, current);
         Saved(output, "Updated", await SaveAsync(def, caller, ct));
         return 0;
@@ -574,19 +605,16 @@ internal sealed class BlocksEdit : ReportsAuthoringProcessor
 
 internal sealed class BlocksRemove : ReportsAuthoringProcessor
 {
-    public BlocksRemove(ReportsService service, IServiceProvider services) : base(service, services, "rm", "Removes a block from a report")
+    public BlocksRemove(ReportsService service, IServiceProvider services) : base(service, services, "rm", "Removes a block: reports blocks rm <id> <block-id>")
     {
         TakesValue();
-        Parameters = [Flag("block", "The block id")];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
     {
-        var id = Id(command, "usage: reports blocks rm <id> <block>");
-        var w = KeyedBy(Start(command, output, caller, ct), command, 1, "block");
-        var def = await Service.GetReportAsync(id, caller, ct);
-        var name = (await w.SelectAsync("block", "Block to remove", def.Blocks.Select(b => new CliPromptOption(b.Id, b.Id)).ToList()))!;
-        if (def.Blocks.RemoveAll(b => b.Id == name) == 0) throw new ArgumentException($"the report has no block \"{name}\"");
+        var words = Words(command, 2, "usage: reports blocks rm <id> <block-id>");
+        var def = await Service.GetReportAsync(words[0], caller, ct);
+        if (def.Blocks.RemoveAll(b => b.Id == words[1]) == 0) throw ReportException.Of("not_found", $"the report has no block \"{words[1]}\"");
         Saved(output, "Updated", await SaveAsync(def, caller, ct));
         return 0;
     }
@@ -594,25 +622,42 @@ internal sealed class BlocksRemove : ReportsAuthoringProcessor
 
 internal sealed class BlocksMove : ReportsAuthoringProcessor
 {
-    public BlocksMove(ReportsService service, IServiceProvider services) : base(service, services, "move", "Moves a block to a position (1 is the first)")
+    public BlocksMove(ReportsService service, IServiceProvider services) : base(service, services, "move", "Moves a block: reports blocks move <id> <block-id> --to <position, from 1> | --before <block> | --after <block>")
     {
         TakesValue();
-        Parameters = [Flag("block", "The block id"), Flag("to", "The position, 1 to the number of blocks")];
-        Examples = [new("reports blocks move sales total --to 1")];
+        Parameters = [Flag("to", "The new position, from 1"), Flag("before", "Place it before this block"), Flag("after", "Place it after this block")];
+        Examples = [new("reports blocks move sales total --to 1"), new("reports blocks move sales total --after trend")];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
     {
-        var id = Id(command, "usage: reports blocks move <id> <block> --to <position>");
-        var w = KeyedBy(Start(command, output, caller, ct), command, 1, "block");
-        var def = await Service.GetReportAsync(id, caller, ct);
-        var name = (await w.SelectAsync("block", "Block to move", def.Blocks.Select(b => new CliPromptOption(b.Id, b.Id)).ToList()))!;
-        var block = def.Blocks.FirstOrDefault(b => b.Id == name) ?? throw new ArgumentException($"the report has no block \"{name}\"");
-        var to = (await w.SelectAsync("to", "Move it to position", Enumerable.Range(1, def.Blocks.Count).Select(n => new CliPromptOption(n.ToString(), n.ToString())).ToList(), (def.Blocks.IndexOf(block) + 1).ToString()))!;
-        if (!int.TryParse(to, out var position) || position < 1 || position > def.Blocks.Count) throw new ArgumentException($"--to is a position from 1 to {def.Blocks.Count}");
-        def.Blocks.Remove(block);
-        def.Blocks.Insert(position - 1, block);
+        var words = Words(command, 2, "usage: reports blocks move <id> <block-id> --to <position> | --before <block> | --after <block>");
+        var f = Flags.From(command);
+        var to = f.Get("to");
+        var before = f.Get("before");
+        var after = f.Get("after");
+        if (to == null && before == null && after == null) throw ReportException.Of("invalid_parameter", "--to, --before or --after is required");
+        var def = await Service.GetReportAsync(words[0], caller, ct);
+        def.Blocks = MoveBlock(def.Blocks, words[1], to == null ? null : int.TryParse(to, out var n) ? n - 1 : throw ReportException.Of("invalid_parameter", "--to is a position from 1"), before, after);
         Saved(output, "Updated", await SaveAsync(def, caller, ct));
         return 0;
+    }
+
+    /// <summary>Moves the block <paramref name="id"/> to <paramref name="to"/> (0-based, kept within the list), or before or after another block.</summary>
+    internal static List<ReportBlock> MoveBlock(List<ReportBlock> blocks, string id, int? to, string? before, string? after)
+    {
+        var block = blocks.FirstOrDefault(b => b.Id == id) ?? throw ReportException.Of("not_found", $"the report has no block \"{id}\"");
+        var rest = blocks.Where(b => b != block).ToList();
+        int at;
+        if (to != null) at = Math.Max(0, Math.Min(rest.Count, to.Value));
+        else
+        {
+            var reference = before ?? after;
+            var i = rest.FindIndex(b => b.Id == reference);
+            if (i < 0) throw ReportException.Of("not_found", $"the report has no block \"{reference}\"");
+            at = before != null ? i : i + 1;
+        }
+        rest.Insert(at, block);
+        return rest;
     }
 }

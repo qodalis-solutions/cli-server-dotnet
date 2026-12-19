@@ -8,15 +8,26 @@ using Qodalis.Cli.Models;
 
 namespace Qodalis.Cli.Plugin.Reports;
 
+/// <summary>Resolves a host name to its addresses (DI: a host registers its own; the default asks DNS).</summary>
+internal interface IReportsHostResolver
+{
+    Task<IPAddress[]> ResolveAsync(string host, CancellationToken ct);
+}
+
+/// <summary>The limits of <c>reports import --url</c> (DI: tests register shorter ones).</summary>
+internal sealed record ReportsImportLimits(TimeSpan Timeout, int MaxBytes)
+{
+    public static readonly ReportsImportLimits Default = new(TimeSpan.FromSeconds(15), 1_000_000);
+}
+
 internal sealed class ImportReport : ReportsAuthoringProcessor
 {
     /// <summary>The name of the client <c>--url</c> is fetched with (an <see cref="IHttpClientFactory"/> in DI answers it; tests register their own).</summary>
     public const string ClientName = "qodalis-reports-import";
-    private const int MaxBytes = 1_000_000;
 
-    public ImportReport(ReportsService service, IServiceProvider services) : base(service, services, "import", "Imports a report definition from JSON, a file or an https URL")
+    public ImportReport(ReportsService service, IServiceProvider services) : base(service, services, "import", "Imports a report definition from JSON, a file of the file storage or an https URL")
     {
-        Parameters = [Flag("json", "The definition as JSON"), Flag("url", "An https URL of a definition (up to 1 MB)"), Flag("file", "A file with the definition (a path the filesystem plugin allows)"), Switch("overwrite", "Replace a report of the same id")];
+        Parameters = [Flag("json", "The definition as JSON"), Flag("url", "An https URL of a definition (public hosts only, up to 1 MB, 15 seconds)"), Flag("file", "A file with the definition, read through the server's file storage"), Switch("overwrite", "Replace a report of the same id")];
         Examples = [new("reports import --json '{\"id\":\"sales\",\"title\":\"Sales\",\"datasets\":[],\"blocks\":[]}'"), new("reports import --url https://example.com/sales.json --overwrite")];
     }
 
@@ -27,7 +38,8 @@ internal sealed class ImportReport : ReportsAuthoringProcessor
         if (w.F.Get("json") is { } given) json = given;
         else if (w.F.Get("url") is { } url) json = await FetchAsync(url, ct);
         else if (w.F.Get("file") is { } file) json = await w.ReadFileAsync(file, "file");
-        else throw new CliPromptUnavailableException("The definition (JSON)", "json");
+        else if (w.Interactive) json = await ReadLinesAsync(output);
+        else throw ReportException.Of("invalid_parameter", "--json (a definition), --url (an https URL) or --file is required");
         JsonNode? node;
         try
         {
@@ -39,38 +51,90 @@ internal sealed class ImportReport : ReportsAuthoringProcessor
         }
         var saved = await Service.ImportReportAsync(new JsonObject { ["definition"] = node, ["overwrite"] = Flag(command, "overwrite") }, caller, ct);
         Saved(output, "Imported", saved);
+        output.Text($"Run it with: reports run {saved.Id}");
         return 0;
     }
 
-    private async Task<string> FetchAsync(string url, CancellationToken ct)
+    /// <summary>Lines until an empty one (a multi-line value in a terminal that has only one-line inputs).</summary>
+    private static async Task<string> ReadLinesAsync(ICliOutput output)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) throw new ArgumentException("--url must be an https URL");
-        if (uri.IsLoopback || uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
-            || IPAddress.TryParse(uri.Host, out var ip) && (IPAddress.IsLoopback(ip) || IsPrivate(ip)))
-            throw new ArgumentException("--url must point to a public host");
-        var factory = Services.GetService<IHttpClientFactory>();
-        using var owned = factory == null ? new HttpClient { Timeout = TimeSpan.FromSeconds(15) } : null;
-        var client = owned ?? factory!.CreateClient(ClientName);
-        using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (response.RequestMessage?.RequestUri is { Scheme: not "https" }) throw new ArgumentException("--url redirected to a page that is not https");
-        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"the URL answered {(int)response.StatusCode}");
-        await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[16 * 1024];
-        int read;
-        while ((read = await stream.ReadAsync(chunk, ct)) > 0)
+        var lines = new List<string>();
+        while (true)
         {
-            buffer.Write(chunk, 0, read);
-            if (buffer.Length > MaxBytes) throw new ArgumentException("the definition is larger than 1 MB");
+            var line = await output.InputAsync(lines.Count == 0 ? "Definition JSON" : "Definition JSON (an empty line ends it)", null) ?? throw new WizardCancelled();
+            if (line == "") break;
+            lines.Add(line);
         }
-        return System.Text.Encoding.UTF8.GetString(buffer.ToArray());
+        return string.Join('\n', lines);
     }
 
-    private static bool IsPrivate(IPAddress ip)
+    /// <summary>Downloads a definition: https only, no local or private address (the host is resolved and every address checked; a redirect is refused), 15 seconds, 1 MB.</summary>
+    private async Task<string> FetchAsync(string url, CancellationToken ct)
     {
-        if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal) return true;
-        var b = ip.MapToIPv4().GetAddressBytes();
-        return b[0] is 10 or 127 || b[0] == 172 && b[1] is >= 16 and <= 31 || b[0] == 192 && b[1] == 168 || b[0] == 169 && b[1] == 254 || b[0] == 0;
+        var limits = Services.GetService<ReportsImportLimits>() ?? ReportsImportLimits.Default;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) throw ReportException.Of("invalid_parameter", $"--url is not a URL: {url}");
+        if (uri.Scheme != Uri.UriSchemeHttps) throw ReportException.Of("invalid_parameter", "--url must be an https URL");
+        const string refused = "--url may not point to a local or private address";
+        var host = uri.Host.Trim('[', ']');
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
+            throw ReportException.Of("invalid_parameter", refused);
+        IPAddress[] addresses;
+        try
+        {
+            var resolver = Services.GetService<IReportsHostResolver>();
+            addresses = resolver != null ? await resolver.ResolveAsync(host, ct) : IPAddress.TryParse(host, out var literal) ? [literal] : await Dns.GetHostAddressesAsync(host, ct);
+        }
+        catch (Exception ex) when (ex is System.Net.Sockets.SocketException)
+        {
+            throw ReportException.Of("invalid_parameter", $"--url: the host \"{host}\" cannot be resolved");
+        }
+        if (addresses.Length == 0) throw ReportException.Of("invalid_parameter", $"--url: the host \"{host}\" cannot be resolved");
+        if (addresses.Any(IsPrivate)) throw ReportException.Of("invalid_parameter", refused);
+
+        var factory = Services.GetService<IHttpClientFactory>();
+        using var owned = factory == null ? new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan } : null;
+        var client = owned ?? factory!.CreateClient(ClientName);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(limits.Timeout);
+        try
+        {
+            using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            var status = (int)response.StatusCode;
+            if (status is >= 300 and < 400 || response.RequestMessage?.RequestUri is { } final && final != uri) throw ReportException.Of("invalid_parameter", "--url answered a redirect, which is refused: give the final address");
+            if (!response.IsSuccessStatusCode) throw ReportException.Of("invalid_parameter", $"--url answered {status}");
+            if (response.Content.Headers.ContentLength > limits.MaxBytes) throw ReportException.Of("invalid_parameter", "the definition is larger than 1 MB");
+            await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[16 * 1024];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, deadline.Token)) > 0)
+            {
+                buffer.Write(chunk, 0, read);
+                if (buffer.Length > limits.MaxBytes) throw ReportException.Of("invalid_parameter", "the definition is larger than 1 MB");
+            }
+            return System.Text.Encoding.UTF8.GetString(buffer.ToArray());
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw ReportException.Of("invalid_parameter", $"--url did not answer within {(int)Math.Ceiling(limits.Timeout.TotalSeconds)} seconds");
+        }
+        catch (HttpRequestException ex)
+        {
+            throw ReportException.Of("invalid_parameter", $"--url could not be fetched: {ex.Message}");
+        }
+    }
+
+    internal static bool IsPrivate(IPAddress address)
+    {
+        var ip = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any)) return true;
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+        {
+            var v6 = ip.GetAddressBytes();
+            return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast || (v6[0] & 0xFE) == 0xFC;
+        }
+        var b = ip.GetAddressBytes();
+        return b[0] is 0 or 10 or 127 || b[0] == 172 && b[1] is >= 16 and <= 31 || b[0] == 192 && b[1] == 168 || b[0] == 169 && b[1] == 254 || b[0] == 100 && b[1] is >= 64 and <= 127 || b[0] >= 224;
     }
 }
 
@@ -122,7 +186,7 @@ internal sealed class RemoveReport : ReportsAuthoringProcessor
         if (!await w.YesAsync($"Delete the report {def.Title} ({def.Id}) with its runs and schedules?"))
         {
             output.Info("Not deleted.");
-            return 0;
+            return 1;
         }
         await Service.DeleteReportAsync(id, caller, ct);
         output.Success($"Deleted the report {id}.");
@@ -296,7 +360,7 @@ internal sealed class ScheduleRemove : ScheduleProcessor
         if (!await w.YesAsync($"Delete the schedule {sid}?"))
         {
             output.Info("Not deleted.");
-            return 0;
+            return 1;
         }
         await Service.DeleteScheduleAsync(reportId, sid, caller, ct);
         output.Success($"Deleted the schedule {sid}.");

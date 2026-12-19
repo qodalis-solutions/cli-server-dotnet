@@ -22,23 +22,73 @@ internal sealed partial class Wizard
 
     // ------------------------------------------------------------ parameters
 
-    /// <summary>The flags of a <c>--param-def key:type[:default[:options]]</c>; options are <c>value[=Label]</c> separated by <c>|</c>.</summary>
-    public static Flags ParamDefFlags(string spec)
-    {
-        var parts = spec.Split(':', 4);
-        if (parts.Length < 2 || parts[0] == "") throw new ArgumentException($"--param-def needs key:type[:default[:options]], got \"{spec}\"");
-        var f = Flags.Of(("key", parts[0]), ("label", Titleize(parts[0])), ("type", parts[1]), ("required", "false"));
-        f.Add("default", parts.Length > 2 ? parts[2] : "");
-        if (parts.Length > 3) f.Add("options", parts[3]);
-        return f;
-    }
-
-    private static JsonArray OptionsOf(string text) => new(text.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(o =>
+    private static JsonArray OptionsOf(string text) => new(text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(o =>
     {
         var eq = o.IndexOf('=');
-        var value = eq > 0 ? o[..eq] : o;
-        return (JsonNode)new JsonObject { ["value"] = value, ["label"] = eq > 0 ? o[(eq + 1)..] : Titleize(value) };
+        var value = eq > 0 ? o[..eq].Trim() : o;
+        return (JsonNode)new JsonObject { ["value"] = value, ["label"] = eq > 0 ? o[(eq + 1)..].Trim() : Titleize(value) };
     }).ToArray());
+
+    private static ReportException Usage(string message) => ReportException.Of("invalid_parameter", message);
+
+    /// <summary>
+    /// <c>key:type[:default]</c> (a <c>*</c> after the key makes it required: <c>range*:dateRange:last-30-days</c>); enum and multiEnum take their options from
+    /// <paramref name="options"/> (<c>a,b</c> or <c>a=Label,b=Label</c>), a multiEnum default is comma separated.
+    /// </summary>
+    public static ReportParameter ParseParamDef(string text, string? options = null)
+    {
+        var first = text.IndexOf(':');
+        if (first <= 0) throw Usage($"--param-def needs key:type[:default], got \"{text}\"");
+        var rest = text[(first + 1)..];
+        var second = rest.IndexOf(':');
+        var type = second == -1 ? rest : rest[..second];
+        var rawDefault = second == -1 ? null : rest[(second + 1)..];
+        var key = text[..first];
+        var required = key.EndsWith('*');
+        if (required) key = key[..^1];
+        if (!ReportsModel.ParameterTypes.Contains(type)) throw Usage($"--param-def \"{text}\": the type is one of {string.Join(", ", ReportsModel.ParameterTypes)}");
+        var p = new ReportParameter { Key = key, Label = Titleize(key), Type = type, Required = required ? true : null };
+        if (!string.IsNullOrEmpty(rawDefault))
+        {
+            if (type is "number" or "integer")
+                p.Default = double.TryParse(rawDefault, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var n) ? JsonValue.Create(n) : throw Usage($"--param-def \"{text}\": the default must be a number");
+            else if (type == "boolean") p.Default = JsonValue.Create(rawDefault == "true");
+            else if (type == "multiEnum") p.Default = new JsonArray(rawDefault.Split(',', StringSplitOptions.TrimEntries).Select(v => (JsonNode)JsonValue.Create(v)!).ToArray());
+            else p.Default = JsonValue.Create(rawDefault);
+        }
+        if (type is "enum" or "multiEnum")
+        {
+            if (string.IsNullOrEmpty(options)) throw Usage($"--param-def \"{text}\": an {type} parameter needs its options (--param-options {key}=a,b,c)");
+            p.Options = OptionsOf(options);
+        }
+        return p;
+    }
+
+    /// <summary>The <c>--param-options key=a,b,c</c> flags as key to options text.</summary>
+    private static Dictionary<string, string> ParamOptionsOf(IEnumerable<string> values)
+    {
+        var map = new Dictionary<string, string>();
+        foreach (var v in values)
+        {
+            var i = v.IndexOf('=');
+            if (i <= 0) throw Usage($"--param-options needs key=a,b,c, got \"{v}\"");
+            map[v[..i]] = v[(i + 1)..];
+        }
+        return map;
+    }
+
+    /// <summary>The parameters: from the <c>--param-def</c> flags, else (in a terminal) asked until the user is done.</summary>
+    public async Task ParametersStepAsync(List<ReportParameter> list)
+    {
+        var defs = F.All("param-def");
+        if (defs.Count > 0)
+        {
+            var options = ParamOptionsOf(F.All("param-options"));
+            foreach (var text in defs) list.Add(ParseParamDef(text, options.GetValueOrDefault(text.Split(':')[0].TrimEnd('*'))));
+            return;
+        }
+        if (Interactive) await AskParametersAsync(list);
+    }
 
     public async Task<ReportParameter> ParameterAsync(ReportParameter? existing = null)
     {
@@ -49,8 +99,8 @@ internal sealed partial class Wizard
         var isEnum = type is "enum" or "multiEnum";
         if (isEnum)
         {
-            var current = existing?.StaticOptions is { Count: > 0 } so ? string.Join('|', so.Select(o => o.Value == o.Label ? o.Value : $"{o.Value}={o.Label}")) : null;
-            var text = await TextAsync("options", "Options (value or value=Label, separated by |)", current, required: p.Options == null, placeholder: "open=Open|closed=Closed");
+            var current = existing?.StaticOptions is { Count: > 0 } so ? string.Join(',', so.Select(o => o.Value == o.Label ? o.Value : $"{o.Value}={o.Label}")) : null;
+            var text = await TextAsync("options", "Options (value or value=Label, separated by commas)", current, required: p.Options == null, placeholder: "open=Open,closed=Closed");
             if (!string.IsNullOrEmpty(text)) p.Options = OptionsOf(text);
         }
         p.Default = await DefaultAsync(p, existing);
@@ -125,7 +175,7 @@ internal sealed partial class Wizard
     /// One dataset: provider, source (both selects of the server's lists), then by what the source can do the visual builder, a query or nothing, and a preview.
     /// Null: the user did not keep it. <paramref name="existing"/> answers every step that has no flag.
     /// </summary>
-    public async Task<ReportDataset?> DatasetAsync(ReportDefinition def, ReportDataset? existing = null)
+    public async Task<ReportDataset?> DatasetAsync(ReportDefinition def, ReportDataset? existing = null, string givenId = "")
     {
         await Service.ProvidersAsync(Caller);
         var providers = Service.Providers;
@@ -133,36 +183,48 @@ internal sealed partial class Wizard
         var sources = await Service.SourcesAsync(provider, Caller, Ct);
         var source = (await SelectAsync("source", $"Source of {provider}", sources.Select(s => new CliPromptOption(SourceLabel(s), s.Id)).ToList(), existing?.Source.Source))!;
         var info = sources.FirstOrDefault(s => s.Id == source);
-        var id = existing?.Id ?? await TextAsync("id", "Dataset id", Unique(DatasetIdOf(source), def.Datasets.Select(d => d.Id)), required: true);
-        if (existing != null && F.Has("id") && F.Get("id") != existing.Id) throw new ArgumentException("a dataset's id cannot change: add a new dataset and remove this one");
+        var taken = def.Datasets.Where(d => d.Id != existing?.Id).Select(d => d.Id).ToList();
+        string id;
+        if (existing != null) id = existing.Id;
+        else if (givenId != "") id = givenId;
+        else if (Interactive) id = (await With(Flags.Of()).TextAsync("dataset", "Dataset id", Unique(DatasetIdOf(source), taken), required: true))!;
+        else id = Unique("data", taken);
+        if (taken.Contains(id)) throw Usage($"the dataset id \"{id}\" is taken");
         var caps = info?.Capabilities ?? new ReportSourceCapabilities();
 
-        string kind;
-        if (F.Any("query", "query-file")) kind = "query";
-        else if (F.Any("model", "table", "column")) kind = "builder";
-        else if (F.Get("kind") is { } k) kind = k;
-        else if (existing != null && (existing.Source.Model != null || existing.Source.Query != null) && existing.Source.Provider == provider && existing.Source.Source == source) kind = existing.Source.Model != null ? "builder" : "query";
-        else if (caps.Builder && caps.Query) kind = (await SelectAsync("kind", "How do you want to read the data?", [new("Visual builder: pick a table, columns and filters", "builder"), new("Query: write it yourself", "query")]))!;
-        else kind = caps.Builder ? "builder" : caps.Query ? "query" : "none";
-        if (kind is not ("builder" or "query" or "none")) throw new ArgumentException("--kind is builder, query or none");
-
-        var ds = new ReportDataset { Id = id!, Source = new ReportDatasetSource { Provider = provider, Source = source, Options = existing?.Source.Options?.DeepClone() }, Params = existing?.Params, Columns = existing?.Columns };
-        if (kind == "builder")
+        string mode;
+        if (F.Any("query", "query-file")) mode = "query";
+        else if (F.Any("table", "column")) mode = "builder";
+        else if (existing != null && (existing.Source.Model != null || existing.Source.Query != null) && existing.Source.Provider == provider && existing.Source.Source == source) mode = existing.Source.Model != null ? "builder" : "query";
+        else if (caps.Builder && caps.Query)
         {
-            if (F.Get("model") is { } json)
-            {
-                try
-                {
-                    ds.Source.Model = JsonSerializer.Deserialize<ReportQueryModel>(json, ReportsJson.Options) ?? throw new JsonException("empty");
-                }
-                catch (JsonException e)
-                {
-                    throw ReportException.Of("invalid_definition", $"--model is malformed: {e.Message}", ("path", "model"));
-                }
-            }
-            else ds.Source.Model = await BuilderAsync(def, provider, source, existing?.Source.Model);
+            if (!Interactive) throw Usage($"--query (or --query-file), or --table with --column, is required for the source \"{source}\"");
+            mode = (await SelectAsync("mode", "How do you want to read the data?", [new("Visual builder: pick a table, columns and filters", "builder"), new("Query: write it yourself", "query")]))!;
         }
-        else if (kind == "query") ds.Source.Query = await QueryAsync(info, existing?.Source.Query);
+        else mode = caps.Builder ? "builder" : caps.Query ? "query" : "none";
+
+        var ds = new ReportDataset { Id = id, Source = new ReportDatasetSource { Provider = provider, Source = source, Options = existing?.Source.Options?.DeepClone() }, Params = existing?.Params, Columns = existing?.Columns };
+        if (mode == "builder")
+        {
+            if (!caps.Builder) throw Usage($"the source \"{source}\" has no visual builder");
+            ds.Source.Model = await BuilderAsync(def, provider, source, existing?.Source.Model);
+        }
+        else if (mode == "query")
+        {
+            if (!caps.Query) throw Usage($"the source \"{source}\" takes no query");
+            ds.Source.Query = await QueryAsync(info, existing?.Source.Query);
+        }
+
+        if (F.Has("map"))
+        {
+            ds.Params = [];
+            foreach (var m in F.All("map"))
+            {
+                var eq = m.IndexOf('=');
+                if (eq <= 0) throw Usage($"--map needs queryParam=reportParam, got \"{m}\"");
+                ds.Params[m[..eq]] = m[(eq + 1)..];
+            }
+        }
 
         if (!NoPreview)
         {
@@ -447,7 +509,7 @@ internal sealed partial class Wizard
     ];
 
     /// <summary>One block. <paramref name="onlyLayout"/>: just the title and the width (editing a suggestion).</summary>
-    public async Task<ReportBlock> BlockAsync(ReportDefinition def, ReportBlock? existing, bool onlyLayout = false)
+    public async Task<ReportBlock> BlockAsync(ReportDefinition def, ReportBlock? existing, string givenId = "", bool onlyLayout = false)
     {
         var type = onlyLayout ? existing!.Type : (await SelectAsync("type", "Block type", Options(BlockTypes), existing?.Type))!;
         var taken = def.Blocks.Where(b => b.Id != existing?.Id).Select(b => b.Id).ToList();
@@ -455,9 +517,11 @@ internal sealed partial class Wizard
         block.Type = type;
         if (!onlyLayout)
         {
-            var dataset = type == "text" ? null : await SelectAsync("dataset", "Dataset", def.Datasets.Select(d => new CliPromptOption(d.Id, d.Id)).ToList(), existing?.Dataset ?? (def.Datasets.Count == 1 ? def.Datasets[0].Id : null));
+            var dataset = type == "text" ? null : await SelectAsync("on", "Dataset", def.Datasets.Select(d => new CliPromptOption(d.Id, d.Id)).ToList(), existing?.Dataset ?? (def.Datasets.Count == 1 ? def.Datasets[0].Id : null));
             block.Dataset = dataset;
-            block.Id = existing?.Id ?? (await TextAsync("id", "Block id", Unique(Slug(type + (dataset != null ? "-" + dataset : "")), taken), required: true))!;
+            var wanted = Unique(Slug(type + (dataset != null ? "-" + dataset : "")), taken);
+            block.Id = existing?.Id ?? (givenId != "" ? givenId : Interactive ? (await With(Flags.Of()).TextAsync("block", "Block id", wanted, required: true))! : wanted);
+            if (existing == null && taken.Contains(block.Id)) throw Usage($"the block id \"{block.Id}\" is taken");
             var columns = dataset != null ? await ColumnsOfAsync(def, dataset) : [];
             var numeric = columns.Where(c => NumericTypes.Contains(c.Type)).ToList();
             if (numeric.Count == 0) numeric = columns;
@@ -479,6 +543,7 @@ internal sealed partial class Wizard
                             block.Sort = new ReportSort { Column = parts[0], Desc = desc ? true : null };
                         }
                         else if (by == "") block.Sort = null;
+                        block.PageSize = F.Get("page-size") is { } ps ? int.TryParse(ps, out var size) ? size : throw Usage("--page-size is a whole number") : block.PageSize;
                         break;
                     }
                 case "stat":
@@ -498,19 +563,19 @@ internal sealed partial class Wizard
                         var all = columns.Select(c => new CliPromptOption(c.Label ?? c.Key, c.Key)).ToList();
                         var x = (await SelectAsync("x", "X axis (a date or a category)", all, chart.X is { Length: > 0 } cx ? cx : columns.FirstOrDefault(c => c.Type is "date" or "datetime")?.Key))!;
                         var series = new List<ReportChartSeries>();
-                        var picks = await MultiAsync("series", "Series (numbers to plot; col or col:aggregate)", numeric.Select(c => new CliPromptOption(c.Label ?? c.Key, c.Key)).ToList(), existing?.Chart?.Series.Select(s => s.Column).ToList())
-                            ?? throw new CliPromptUnavailableException("Series", "series");
+                        var picks = await MultiAsync("y", "Series (numbers to plot; col or col:aggregate)", numeric.Select(c => new CliPromptOption(c.Label ?? c.Key, c.Key)).ToList(), existing?.Chart?.Series.Select(s => s.Column).ToList())
+                            ?? throw new CliPromptUnavailableException("Series", "y");
                         if (picks.Count == 0) throw new ArgumentException("pick at least one series");
                         foreach (var pick in picks)
                         {
                             var parts = pick.Split(':');
                             var was = existing?.Chart?.Series.FirstOrDefault(s => s.Column == parts[0]);
-                            var agg = parts.Length > 1 ? parts[1] : F.Has("series") ? "sum" : await SelectAsync("aggregate", $"How to combine {parts[0]}", Options(SeriesAggregates), was?.Aggregate ?? "sum");
+                            var agg = parts.Length > 1 ? parts[1] : F.Has("y") ? "sum" : await SelectAsync("aggregate", $"How to combine {parts[0]}", Options(SeriesAggregates), was?.Aggregate ?? "sum");
                             var s = new ReportChartSeries { Column = parts[0], Aggregate = agg };
-                            if (kind == "combo") s.Kind = parts.Length > 2 ? parts[2] : F.Has("series") ? "bar" : await SelectAsync("series-kind", $"Draw {parts[0]} as", Options(["bar", "line"]), was?.Kind ?? "bar");
+                            if (kind == "combo") s.Kind = parts.Length > 2 ? parts[2] : F.Has("y") ? "bar" : await SelectAsync("series-kind", $"Draw {parts[0]} as", Options(["bar", "line"]), was?.Kind ?? "bar");
                             series.Add(s);
                         }
-                        var splitBy = kind == "donut" ? null : await SelectAsync("split-by", "Split every series by", all, chart.SplitBy, required: false, none: "No split");
+                        var splitBy = kind == "donut" ? null : await SelectAsync("split", "Split every series by", all, chart.SplitBy, required: false, none: "No split");
                         var xIsDate = columns.FirstOrDefault(c => c.Key == x)?.Type is "date" or "datetime";
                         var bucket = kind == "scatter" || !(xIsDate || F.Has("bucket")) ? null : await SelectAsync("bucket", "Group the dates by", Options(ReportsModel.Buckets), chart.Bucket, required: false, none: "As they are");
                         block.Chart = new ReportChart
@@ -518,7 +583,7 @@ internal sealed partial class Wizard
                             Kind = kind, X = x, Series = series, SplitBy = string.IsNullOrEmpty(splitBy) ? null : splitBy, Bucket = string.IsNullOrEmpty(bucket) ? null : bucket,
                             Stacked = kind is "bar" or "area" or "combo" && await ConfirmAsync("Stack the series?", "stacked", chart.Stacked == true) ? true : null,
                             Horizontal = kind == "bar" && await ConfirmAsync("Draw the bars horizontally?", "horizontal", chart.Horizontal == true) ? true : null,
-                            Percent = chart.Percent, YFormat = chart.YFormat, Y2Format = chart.Y2Format, Limit = chart.Limit,
+                            Percent = F.Has("percent") ? true : chart.Percent, YFormat = F.Get("format") ?? chart.YFormat, Y2Format = chart.Y2Format, Limit = F.Get("limit") is { } lim ? int.TryParse(lim, out var lm) ? lm : throw Usage("--limit is a whole number") : chart.Limit,
                         };
                         break;
                     }
@@ -536,7 +601,7 @@ internal sealed partial class Wizard
 
     private async Task<string?> TitleAsync(ReportBlock block, ReportBlock? existing)
     {
-        var title = await TextAsync("title", "Title (optional)", existing?.Title);
+        var title = await TextAsync("block-title", "Title (optional)", existing?.Title);
         return string.IsNullOrEmpty(title) ? title == null ? block.Title : null : title;
     }
 
@@ -555,32 +620,4 @@ internal sealed partial class Wizard
     }
 
     private static ReportBlock Clone(ReportBlock b) => JsonSerializer.Deserialize<ReportBlock>(JsonSerializer.Serialize(b, ReportsJson.Options), ReportsJson.Options)!;
-
-    /// <summary>The shorthand of <c>--block</c>: <c>auto</c>, <c>table:dataset[:title]</c>, <c>stat:dataset:column:aggregate[:label]</c>, <c>chart:kind:dataset:x:series[,series][:title]</c> (series <c>col</c> or <c>col:agg</c> is not allowed here: it sums), <c>text:markdown</c>.</summary>
-    public static Flags BlockFlags(string spec)
-    {
-        var type = spec.Split(':', 2)[0];
-        string[] p;
-        switch (type)
-        {
-            case "table":
-                p = spec.Split(':', 3);
-                if (p.Length < 2) throw new ArgumentException("--block table needs table:dataset[:title]");
-                return Flags.Of(("type", "table"), ("dataset", p[1]), ("title", p.Length > 2 ? p[2] : null), ("width", "12"));
-            case "stat":
-                p = spec.Split(':', 5);
-                if (p.Length < 4) throw new ArgumentException("--block stat needs stat:dataset:column:aggregate[:label]");
-                return Flags.Of(("type", "stat"), ("dataset", p[1]), ("value", p[2]), ("aggregate", p[3]), ("label", p.Length > 4 ? p[4] : null), ("width", "3"));
-            case "chart":
-                p = spec.Split(':', 6);
-                if (p.Length < 5) throw new ArgumentException("--block chart needs chart:kind:dataset:x:series[,series][:title]");
-                return Flags.Of(("type", "chart"), ("kind", p[1]), ("dataset", p[2]), ("x", p[3]), ("series", p[4]), ("title", p.Length > 5 ? p[5] : null), ("width", "12"));
-            case "text":
-                p = spec.Split(':', 2);
-                if (p.Length < 2) throw new ArgumentException("--block text needs text:markdown");
-                return Flags.Of(("type", "text"), ("markdown", p[1]), ("width", "12"));
-            default:
-                throw new ArgumentException($"--block is auto, table:..., stat:..., chart:... or text:..., got \"{spec}\"");
-        }
-    }
 }

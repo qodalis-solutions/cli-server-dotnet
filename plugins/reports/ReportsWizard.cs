@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Abstractions;
 using Qodalis.Cli.Models;
+using Qodalis.Cli.Plugin.FileSystem;
 using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Plugin.Reports;
@@ -11,12 +12,15 @@ namespace Qodalis.Cli.Plugin.Reports;
 internal sealed class WizardCancelled : Exception;
 
 /// <summary>
-/// The flags of a command line, a flag may repeat (<c>--column a --column b</c>). The values come from the command's args and, for repeats, from its raw
-/// line (the args keep the last). A flag with no value is <c>"true"</c>.
+/// The flags of a command line in the order they were typed (the order matters: <c>--dataset &lt;id&gt;</c> and <c>--block &lt;id&gt;</c> start a group and the flags
+/// after them belong to it). A flag may repeat (<c>--column a --column b</c>); a flag with no value is <c>"true"</c>.
 /// </summary>
 internal sealed class Flags
 {
-    private readonly Dictionary<string, List<string>> _map = new(StringComparer.Ordinal);
+    private readonly List<(string Name, string Value)> _list = [];
+
+    /// <summary>Flags that never take a value (the next word is a positional).</summary>
+    public static readonly HashSet<string> Switches = ["yes", "no-preview", "no-blocks", "overwrite", "attach", "stacked", "horizontal", "percent", "compare", "disabled", "required"];
 
     public static Flags Of(params (string Name, string? Value)[] pairs)
     {
@@ -26,11 +30,31 @@ internal sealed class Flags
         return f;
     }
 
+    /// <summary>The flags of the raw line in order (<c>--name value</c>, <c>--name=value</c>, a lone <c>--name</c>; a switch never swallows the next word), then what the framework parsed that the line did not show (aliases such as <c>-y</c>).</summary>
     public static Flags From(CliProcessCommand command)
     {
         var f = new Flags();
+        if (!string.IsNullOrEmpty(command.RawCommand))
+        {
+            var words = ReportsProcessor.SplitWords(command.RawCommand);
+            for (var i = 0; i < words.Count; i++)
+            {
+                var w = words[i];
+                if (!w.StartsWith("--", StringComparison.Ordinal) || w.Length < 3 || !char.IsAsciiLetter(w[2])) continue;
+                var eq = w.IndexOf('=');
+                if (eq > 2)
+                {
+                    f.Add(w[2..eq], w[(eq + 1)..]);
+                    continue;
+                }
+                var name = w[2..];
+                if (Switches.Contains(name) || i + 1 >= words.Count || words[i + 1].StartsWith("--", StringComparison.Ordinal) && words[i + 1].Length > 2 && char.IsAsciiLetter(words[i + 1][2])) f.Add(name, "true");
+                else f.Add(name, words[++i]);
+            }
+        }
         foreach (var (name, value) in command.Args)
         {
+            if (f.Has(name)) continue;
             var text = value switch
             {
                 string s => s,
@@ -43,46 +67,39 @@ internal sealed class Flags
             };
             if (text != null) f.Add(name, text);
         }
-        if (string.IsNullOrEmpty(command.RawCommand)) return f;
-        var words = ReportsProcessor.SplitWords(command.RawCommand);
-        var seen = new Dictionary<string, List<string>>();
-        for (var i = 0; i < words.Count; i++)
-        {
-            var w = words[i];
-            if (!w.StartsWith("--", StringComparison.Ordinal) || w.Length < 3) continue;
-            var eq = w.IndexOf('=');
-            string name, value;
-            if (eq > 2)
-            {
-                name = w[2..eq];
-                value = w[(eq + 1)..];
-            }
-            else
-            {
-                name = w[2..];
-                if (i + 1 < words.Count && !words[i + 1].StartsWith("--", StringComparison.Ordinal)) value = words[++i];
-                else value = "true";
-            }
-            if (!seen.TryGetValue(name, out var list)) seen[name] = list = [];
-            list.Add(value);
-        }
-        foreach (var (name, list) in seen) f._map[name] = list;
         return f;
     }
 
-    public void Add(string name, string value)
+    public IReadOnlyList<(string Name, string Value)> Items => _list;
+
+    public void Add(string name, string value) => _list.Add((name, value));
+
+    public string? Get(string name)
     {
-        if (!_map.TryGetValue(name, out var list)) _map[name] = list = [];
-        list.Add(value);
+        for (var i = _list.Count - 1; i >= 0; i--)
+            if (_list[i].Name == name) return _list[i].Value;
+        return null;
     }
 
-    public string? Get(string name) => _map.TryGetValue(name, out var l) ? l[^1] : null;
-    public IReadOnlyList<string> All(string name) => _map.TryGetValue(name, out var l) ? l : [];
-    public bool Has(string name) => _map.ContainsKey(name);
-    public bool Any(params string[] names) => names.Any(Has);
+    public IReadOnlyList<string> All(string name) => _list.Where(f => f.Name == name).Select(f => f.Value).ToList();
+    public bool Has(string name) => _list.Any(f => f.Name == name);
+    public bool Any(params string[] names) => _list.Any(f => names.Contains(f.Name));
 
     /// <summary>The values of <paramref name="name"/> with comma separated lists split (<c>--column a,b --column c</c>).</summary>
     public List<string> List(string name) => All(name).SelectMany(v => v.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)).ToList();
+
+    /// <summary>Splits the flags at each <paramref name="start"/> flag: what comes before the first one and, per start, its value and the flags that follow it.</summary>
+    public (Flags Before, List<(string Id, Flags Flags)> Groups) Group(string start)
+    {
+        var before = new Flags();
+        var groups = new List<(string Id, Flags Flags)>();
+        foreach (var (name, value) in _list)
+        {
+            if (name == start) groups.Add((value == "true" ? "" : value, new Flags()));
+            else (groups.Count > 0 ? groups[^1].Flags : before).Add(name, value);
+        }
+        return (before, groups);
+    }
 }
 
 /// <summary>
@@ -110,13 +127,11 @@ internal sealed partial class Wizard
     public ReportsCaller Caller { get; }
     public Flags F { get; private set; }
     public CancellationToken Ct { get; }
-    /// <summary>A step fed only by flags (a shorthand such as <c>--dataset</c>): it never asks.</summary>
-    public bool Quiet { get; set; }
-    public bool Interactive => Out.Interactive && !Quiet;
+    public bool Interactive => Out.Interactive;
     public bool NoPreview { get; set; }
 
-    /// <summary>The same wizard reading its flags from <paramref name="flags"/> (a <c>--dataset</c> shorthand).</summary>
-    public Wizard With(Flags flags, bool quiet = false) => new(Service, Services, Out, Caller, flags, Ct) { _known = _known, NoPreview = NoPreview, Quiet = quiet };
+    /// <summary>The same wizard reading its flags from <paramref name="flags"/> (the flags of one <c>--dataset</c> or <c>--block</c> group).</summary>
+    public Wizard With(Flags flags) => new(Service, Services, Out, Caller, flags, Ct) { _known = _known, NoPreview = NoPreview };
 
     /// <summary>A text: the flag, else asked, else <paramref name="def"/>. An empty answer of an optional text is <c>""</c> (clears it); not given and not asked is <c>null</c> (unchanged).</summary>
     public async Task<string?> TextAsync(string flag, string message, string? def = null, bool required = false, string? placeholder = null)
@@ -169,7 +184,6 @@ internal sealed partial class Wizard
     {
         if (F.Get(flag) is { } given) return given is "true" or "yes";
         if (flag == "yes" && F.Get("y") is "true") return true;
-        if (Quiet) return def ?? false;
         return await Out.ConfirmAsync(message, def, flag);
     }
 
@@ -273,13 +287,21 @@ internal sealed partial class Wizard
         return JsonValue.Create(text);
     }
 
-    /// <summary>The file at <paramref name="path"/> when the filesystem plugin's whitelist allows it.</summary>
-    public async Task<string> ReadFileAsync(string path, string flag)
+    /// <summary>The text file at <paramref name="path"/> in the server's file storage (the filesystem plugin's <see cref="IFileStorageProvider"/>, resolved now); refused when the server has none.</summary>
+    public Task<string> ReadFileAsync(string path, string flag) => ReadStoredFileAsync(Services, path, flag, Ct);
+
+    internal static async Task<string> ReadStoredFileAsync(IServiceProvider services, string path, string flag, CancellationToken ct)
     {
-        var validator = Services.GetService<Qodalis.Cli.FileSystem.FileSystemPathValidator>();
-        var full = validator?.Validate(path) ?? throw new ArgumentException($"--{flag}: the path \"{path}\" is not allowed (the filesystem plugin whitelists the paths files may be read from)");
-        if (!File.Exists(full)) throw new ArgumentException($"--{flag}: the file \"{path}\" does not exist");
-        return await File.ReadAllTextAsync(full, Ct);
+        var storage = services.GetService<IFileStorageProvider>() ?? throw ReportException.Of("invalid_parameter", $"--{flag} needs the server's file storage and there is no file storage (mount the filesystem plugin)");
+        try
+        {
+            if (!await storage.ExistsAsync(path, ct)) throw ReportException.Of("invalid_parameter", $"--{flag}: the file \"{path}\" does not exist in the file storage");
+            return await storage.ReadFileAsync(path, ct);
+        }
+        catch (Exception ex) when (ex is not (ReportException or OperationCanceledException))
+        {
+            throw ReportException.Of("invalid_parameter", $"--{flag}: cannot read \"{path}\": {ex.Message}");
+        }
     }
 
     public static string Json(object value) => JsonSerializer.Serialize(value, ReportsJson.Options);

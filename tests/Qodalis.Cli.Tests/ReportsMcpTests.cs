@@ -143,7 +143,7 @@ public sealed class ReportsMcpTests
         Assert.True(stale.IsError);
         Assert.Equal("stale_version", stale.Structured!["code"]!.GetValue<string>());
         Assert.Equal(2, stale.Structured["version"]!.GetValue<int>());
-        Assert.Contains("stale_version", stale.Text);
+        Assert.Equal(stale.Structured["error"]!.GetValue<string>(), stale.Text); // no path: just the message
 
         var code = await CallAsync(h, "reports_delete", new JsonObject { ["id"] = "sales" });
         Assert.Equal("code_report", code.Structured!["code"]!.GetValue<string>());
@@ -165,9 +165,11 @@ public sealed class ReportsMcpTests
         Assert.Equal("invalid_definition", result.Structured!["code"]!.GetValue<string>());
         Assert.Equal("blocks[0].value", result.Structured["path"]!.GetValue<string>());
         Assert.Contains("nope", result.Structured["error"]!.GetValue<string>());
-        Assert.Contains("code: invalid_definition", result.Text);
-        Assert.Contains("path: blocks[0].value", result.Text);
+        // the text is `<path>: <message>`, nothing else; the structured content is { error, code, path }
+        Assert.Equal($"blocks[0].value: {result.Structured["error"]!.GetValue<string>()}", result.Text);
+        Assert.DoesNotContain("code:", result.Text);
         Assert.Contains("nope", result.Text);
+        Assert.Equal(["code", "error", "path"], result.Structured.Select(p => p.Key).Order().ToArray());
         Assert.Null(await h.Store.GetDefinitionAsync("orders"));
 
         var preview = await CallAsync(h, "reports_preview", new JsonObject { ["definition"] = bad });
