@@ -237,7 +237,7 @@ public sealed partial class ReportsService
             run.Stats.TryGetValue(b.Id, out var st);
             // formatted with the column's format and currency (a currency stat shows its currency), in the run's time zone
             var column = b.Dataset != null && run.Datasets.TryGetValue(b.Dataset, out var ds) ? ds.Columns.FirstOrDefault(c => c.Key == b.Value) : null;
-            stats.Add(new JsonObject { ["label"] = b.Label ?? b.Title ?? b.Id, ["value"] = st?.Value == null ? "–" : ReportsFormat.Value(st.Value, b.Format, column, run.TimeZone) });
+            stats.Add(new JsonObject { ["label"] = b.Label ?? b.Title ?? b.Id, ["value"] = ReportsFormat.Stat(st?.Value, b, b.Dataset != null ? run.Datasets.GetValueOrDefault(b.Dataset) : null, column, run.TimeZone) });
         }
         var data = new JsonObject
         {

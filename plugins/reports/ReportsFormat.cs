@@ -124,6 +124,22 @@ public static class ReportsFormat
         }
     }
 
+    /// <summary>
+    /// The text of a stat: the block's <c>format</c> wins over the column's; decimals and currency come from the column; with
+    /// <c>currencyColumn</c> the first row's value of that column.
+    /// </summary>
+    public static string Stat(object? value, ReportBlock block, ReportDatasetResult? result, ReportColumn? column, string timeZone = "UTC")
+    {
+        if (value == null) return "–";
+        string? currency = null;
+        if (column?.CurrencyColumn is { Length: > 0 } cc && result != null)
+        {
+            var i = result.Columns.FindIndex(c => c.Key == cc);
+            if (i >= 0 && result.Rows.Count > 0 && i < result.Rows[0].Length && result.Rows[0][i] is { } first) currency = Js.Str(first);
+        }
+        return Value(value, block.Format, column, timeZone, currency);
+    }
+
     /// <summary>A short axis label: 1.2k, 3.4M.</summary>
     public static string Compact(double n)
     {

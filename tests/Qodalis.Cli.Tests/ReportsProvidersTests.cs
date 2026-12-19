@@ -113,7 +113,7 @@ public sealed class ReportsProvidersTests
         Assert.Equal("unknown_source", Code((await h.GetAsync($"{Api}/sources/data-explorer/nope/schema", Full)).Body));
         Assert.Equal("unknown_source", Code((await h.GetAsync($"{Api}/sources/nope/main/schema", Full)).Body));
         Assert.Equal("source_forbidden", Code((await h.GetAsync($"{Api}/sources/data-explorer/secret/schema", Full)).Body));
-        Assert.Equal("builder_unsupported", Code((await h.GetAsync($"{Api}/sources/code/app.stats/schema", Full)).Body));
+        Assert.Equal("schema_unsupported", Code((await h.GetAsync($"{Api}/sources/code/app.stats/schema", Full)).Body));
 
         var model = new { from = new { table = "orders" }, columns = new[] { new { column = "id" }, new { column = "total" } }, where = new[] { new { column = "total", op = ">=", value = (object)new { param = "min" } } } };
         var (ok, compiled) = await h.PostAsync($"{Api}/compile", new { provider = "data-explorer", source = "main", model }, Full);

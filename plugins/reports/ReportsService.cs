@@ -237,7 +237,7 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
         var p = ProviderOf(provider);
         if (!p.CanUse(caller, source)) throw ReportException.Of("source_forbidden", $"you may not query the source \"{source}\"", ("source", source));
         if ((await p.SourcesAsync(null, ct)).All(s => s.Id != source)) throw new ReportException(404, "unknown_source", $"unknown source \"{source}\"");
-        return await p.SchemaAsync(source, caller, ct) ?? throw ReportException.Of("builder_unsupported", $"the source \"{source}\" has no schema");
+        return await p.SchemaAsync(source, caller, ct) ?? throw ReportException.Of("schema_unsupported", $"the source \"{source}\" has no schema");
     }
 
     public async Task<CompiledReportQuery> CompileAsync(JsonNode? body, ReportsCaller caller, CancellationToken ct)

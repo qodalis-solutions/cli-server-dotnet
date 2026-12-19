@@ -243,7 +243,7 @@ internal sealed class RunReport : ReportsProcessor
                 case "stat":
                     run.Stats.TryGetValue(b.Id, out var s);
                     var column = b.Dataset != null && run.Datasets.TryGetValue(b.Dataset, out var ds) ? ds.Columns.FirstOrDefault(c => c.Key == b.Value) : null;
-                    var value = s?.Value == null ? "–" : ReportsFormat.Value(s.Value, b.Format, column, run.TimeZone);
+                    var value = ReportsFormat.Stat(s?.Value, b, b.Dataset != null ? run.Datasets.GetValueOrDefault(b.Dataset) : null, column, run.TimeZone);
                     var change = s?.Change is { } ch ? $" ({(ch >= 0 ? "+" : "")}{Math.Round(ch * 1000) / 10}% vs previous period)" : "";
                     output.KeyValue(new List<KeyValuePair<string, object?>> { new(b.Label ?? b.Title ?? b.Value ?? b.Id, value + change) });
                     if (s?.Sparkline is { Count: > 0 } sp) output.Sparkline(sp);

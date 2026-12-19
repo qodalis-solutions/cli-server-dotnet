@@ -362,6 +362,13 @@ public sealed partial class XlsxReportExporter : IReportExporter
                 {
                     var merged = (col ?? new ReportColumn { Type = "number" }).Clone();
                     if (b.Format != null) merged.Format = b.Format;
+                    // with currencyColumn, the first row's value
+                    if (!string.IsNullOrEmpty(merged.CurrencyColumn) && result != null)
+                    {
+                        var ci = result.Columns.FindIndex(c => c.Key == merged.CurrencyColumn);
+                        if (ci >= 0 && result.Rows.Count > 0 && ci < result.Rows[0].Length && result.Rows[0][ci] is { } cur) merged.Currency = cur.ToString();
+                        merged.CurrencyColumn = null;
+                    }
                     Cell(2).SetValue(value);
                     if (NumberFormat(merged) is { } format && format != "General") Cell(2).Style.NumberFormat.Format = format;
                     Cell(2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
