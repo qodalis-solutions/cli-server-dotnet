@@ -98,9 +98,11 @@ public sealed class SchedulerJobManager : ICliJobManager
     {
         IReadOnlyList<string> running;
         bool queued;
+        int active;
         lock (r.Gate)
         {
             running = [.. r.Runs.Where(run => run.ExecutionId != null).Select(run => run.ExecutionId!)];
+            active = r.Runs.Count;
             queued = r.Pending;
         }
 
@@ -122,6 +124,7 @@ public sealed class SchedulerJobManager : ICliJobManager
             MaxConcurrentRuns = r.Options.MaxConcurrentRuns,
             CurrentExecutionId = running.Count == 0 ? null : running[^1],
             RunningExecutionIds = running,
+            ActiveRuns = active,
             Queued = queued,
             NextRunAt = r.NextRunAt,
             LastRunAt = r.LastRunAt,

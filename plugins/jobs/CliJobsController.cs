@@ -591,6 +591,7 @@ public class CliJobsController : ControllerBase
         runningExecutionIds = j.RunningExecutionIds.Count == 0 && j.CurrentExecutionId != null
             ? [j.CurrentExecutionId]
             : j.RunningExecutionIds,
+        activeRuns = Math.Max(j.ActiveRuns, j.RunningExecutionIds.Count == 0 && j.CurrentExecutionId != null ? 1 : j.RunningExecutionIds.Count),
         queued = j.Queued,
         nextRunAt = j.NextRunAt,
         lastRunAt = j.LastRunAt,
