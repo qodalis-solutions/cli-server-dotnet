@@ -8,7 +8,7 @@ using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Plugin.Reports;
 
-/// <summary>The <c>reports</c> terminal commands (output v2): <c>list</c>, <c>show</c>, <c>run</c>, <c>export</c>, <c>runs</c>, <c>schedules</c>, <c>schedule run</c>. They call <see cref="ReportsService"/>: the API's permissions and audit apply.</summary>
+/// <summary>The <c>reports</c> terminal commands (output v2): <c>list</c>, <c>show</c>, <c>run</c>, <c>export</c>, <c>runs</c>, <c>schedules</c> (<c>add</c>, <c>rm</c>, <c>enable</c>, <c>disable</c>, <c>run</c>), <c>schedule run</c>, and the authoring ones (<c>create</c>, <c>edit</c>, <c>set</c>, <c>params</c>, <c>datasets</c>, <c>blocks</c>, <c>import</c>, <c>definition</c>, <c>duplicate</c>, <c>rm</c>, <c>preview</c>). They call <see cref="ReportsService"/>: the API's permissions and audit apply.</summary>
 public sealed class ReportsCommands : ReportsProcessor
 {
     public ReportsCommands(ReportsService service, IServiceProvider services) : base(service, services, "reports", "Reports: run, export and schedule reports")
@@ -18,7 +18,12 @@ public sealed class ReportsCommands : ReportsProcessor
         RequiredPermissions = [ReportsPermissions.Read];
         Documentation = "Runs, exports and schedules reports from the terminal; the same permissions as the API: reports:read, run, write, schedule, admin.";
         Processors = [new ListReports(service, services), new ShowReport(service, services), new RunReport(service, services), new ExportReport(service, services),
-            new ListRuns(service, services), new ListSchedules(service, services), new ScheduleGroup(service, services)];
+            new ListRuns(service, services), new ListSchedules(service, services), new ScheduleGroup(service, services),
+            new CreateReport(service, services), new EditReport(service, services), new SetReport(service, services),
+            new ReportsGroup(service, services, "params", "Parameters of a report: add, rm", "Usage: reports params add <id> --key k --type t | reports params rm <id> <key>", new ParamsAdd(service, services), new ParamsRemove(service, services)),
+            new ReportsGroup(service, services, "datasets", "Datasets of a report: add, edit, rm", "Usage: reports datasets add|edit|rm <id> ...", new DatasetsAdd(service, services), new DatasetsEdit(service, services), new DatasetsRemove(service, services)),
+            new ReportsGroup(service, services, "blocks", "Blocks of a report: add, edit, rm, move", "Usage: reports blocks add|edit|rm|move <id> ...", new BlocksAdd(service, services), new BlocksEdit(service, services), new BlocksRemove(service, services), new BlocksMove(service, services)),
+            new ImportReport(service, services), new DefinitionReport(service, services), new DuplicateReport(service, services), new RemoveReport(service, services), new PreviewReport(service, services)];
     }
 
     protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct) =>
@@ -54,6 +59,11 @@ public abstract class ReportsProcessor : CliCommandProcessor, ICliOutputCommandP
         {
             output.Error($"Error: {ex.Message}");
             return 1;
+        }
+        catch (WizardCancelled)
+        {
+            output.Info("Cancelled; nothing was saved.");
+            return 0;
         }
     }
 
@@ -104,7 +114,7 @@ public abstract class ReportsProcessor : CliCommandProcessor, ICliOutputCommandP
         return (parameters, Text(command, "tz") ?? "UTC");
     }
 
-    private static List<string> SplitWords(string line)
+    internal static List<string> SplitWords(string line)
     {
         var words = new List<string>();
         var current = new System.Text.StringBuilder();
@@ -134,7 +144,7 @@ public abstract class ReportsProcessor : CliCommandProcessor, ICliOutputCommandP
         return words;
     }
 
-    protected static string Cell(object? v) => v switch { null => "", string s => s, _ => JsonSerializer.Serialize(v, ReportsJson.Options) };
+    internal static string Cell(object? v) => v switch { null => "", string s => s, _ => JsonSerializer.Serialize(v, ReportsJson.Options) };
 }
 
 internal sealed class ListReports : ReportsProcessor
@@ -326,6 +336,7 @@ internal sealed class ListSchedules : ReportsProcessor
         TakesValue();
         RequiredPermissions = [ReportsPermissions.Schedule];
         Parameters = [Param("json", "Print the result as JSON", CommandParameterType.Boolean)];
+        Processors = [new ScheduleAdd(service, services), new ScheduleRemove(service, services), new ScheduleEnable(service, services, true), new ScheduleEnable(service, services, false), new ScheduleRunNow(service, services)];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
