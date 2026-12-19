@@ -120,7 +120,43 @@ public sealed partial class ReportsService
 
     // ------------------------------------------------------------ signed links
 
-    private string LinkSecret => _options.LinkSecret ?? throw new InvalidOperationException("reports: no link secret");
+    private string? _generatedSecret;
+
+    /// <summary>The key of the signed links: the setting, else one generated once and kept in the plugin's state directory (random for this process without one).</summary>
+    private string LinkSecret
+    {
+        get
+        {
+            if (!string.IsNullOrEmpty(_options.LinkSecret)) return _options.LinkSecret;
+            lock (_jobsGate)
+            {
+                if (_generatedSecret != null) return _generatedSecret;
+                var path = _options.StateDir == null ? null : Path.Combine(_options.StateDir, "link-secret");
+                try
+                {
+                    if (path != null && File.Exists(path) && File.ReadAllText(path).Trim() is { Length: > 0 } saved) return _generatedSecret = saved;
+                }
+                catch (IOException)
+                {
+                }
+                var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+                if (path != null)
+                {
+                    try
+                    {
+                        Directory.CreateDirectory(_options.StateDir!);
+                        File.WriteAllText(path, secret);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        Warn("the link secret could not be kept: links stop working at a restart", ex);
+                    }
+                }
+                else WarnOnce("secret", "no link secret is set: signed links stop working at a restart");
+                return _generatedSecret = secret;
+            }
+        }
+    }
 
     private string Sign(string payload) => Base64Url(HMACSHA256.HashData(Encoding.UTF8.GetBytes(LinkSecret), Encoding.UTF8.GetBytes(payload)));
 

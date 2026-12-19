@@ -44,7 +44,11 @@ public sealed class ReportsOptions
     internal List<IReportExporter> Exporters { get; } = [];
     internal Type? DeliveryType { get; set; }
     internal ICliReportDelivery? DeliveryInstance { get; set; }
+    /// <summary>The server's data directory (files default under it).</summary>
     internal string? DataDir { get; set; }
+
+    /// <summary>The plugin's own state directory (the generated link secret lives there).</summary>
+    internal string? StateDir { get; set; }
 
     /// <summary>The settings as the Console has them now (read on every run); null: the values above.</summary>
     internal Func<ReportsSettings>? LiveSettings { get; set; }
