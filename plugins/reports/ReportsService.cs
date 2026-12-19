@@ -113,7 +113,9 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
     void ICliReportsRegistrar.AddDataSource(string id, CliReportHandler handler) =>
         _code.Add(id, async (parameters, context) =>
         {
-            var rows = await handler(parameters, context.Signal);
+            // a dateRange arrives as { from, to } ISO text
+            var plain = parameters.ToDictionary(p => p.Key, p => p.Value is ReportRange r ? new Dictionary<string, object?> { ["from"] = r.From, ["to"] = r.To } : p.Value);
+            var rows = await handler(plain, context.Signal);
             return new ExecutedDataset { Columns = rows.Columns.Select(c => new ReportColumn { Key = c, Type = "" }).ToList(), Rows = rows.Rows };
         });
 

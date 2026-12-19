@@ -35,6 +35,8 @@ public static class CliBuilderUsersExtensions
         builder.AddInstalledPlugin(typeof(UsersModuleOptions).Assembly);
         services.AddSingleton(options);
         services.TryAddSingleton(TimeProvider.System);
+        // The reports plugin, when mounted, adds the sign-ups report
+        services.AddSingleton<Qodalis.Cli.Abstractions.Reports.ICliReportContributor, UsersReports>();
 
         RegisterStore<IUserStore, InMemoryUserStore>(services, options, options.UserStore);
         RegisterStore<ISessionStore, InMemorySessionStore>(services, options, options.SessionStore);
