@@ -3,6 +3,15 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## 1.0.0-beta.52
+
+- **Reports definition sources**: where report definitions come from, configuration (.NET `IConfiguration`, so environment variables and a JSON string too), files and globs, a drop-in directory, embedded/package reports, https URLs with refresh, and custom sources, in `code` and `seed` modes, with reload, conflict handling, startup errors and attention items. `reports origins` in the terminal, MCP `reports_origins`, `GET /reports/definition-sources` and a reload route. Settings `definitionFiles`, `definitionDirectory`, `definitionUrls`, `definitionUrlToken` and `definitionMode`; reports carry `originSource`, `originTitle` and `originDetail`.
+- **Work handed to the worker** (cli-server-node#137): exports in a format only a worker has and run-now from an API process are queued: 202, `GET /reports/runs/{runId}`, `reports run-status` in the terminal, MCP `reports_run_status`, and `queuedFormats` plus `timeoutSeconds` in the capabilities. The API and the worker must share `filesDir`. Store schema: the runs table gets a `Worker` column and there is a new `ReportWorkers` table (hosts that map the reports tables in their own EF migrations need a migration).
+- **URL fetches** are pinned to the checked address (DNS rebinding) and more private ranges are refused, also for `reports import --url`.
+- **Reserved report ids**: `runs` and `definition-sources`.
+- **Definitions keep unknown properties**: .NET dropped them, as the other servers do not.
+- **Console 1.0.0-beta.44**: the admin plugin serves it and the plugin pages embed `@qodalis/console-module-reports`.
+
 ## 1.0.0-beta.51
 
 - **Reports plugin** (`Qodalis.Cli.Plugin.Reports`, `.Reports.Xlsx`, `.Reports.Pdf`, `.Reports.EfCore`): reports as data, built from datasets and blocks (stats, tables, charts, text) over pluggable data providers (the `data-explorer` and `code` providers are built in, custom providers can be registered), with a visual query builder next to raw queries, typed parameters with presets and a `from..to` range, every export format (CSV, JSON, HTML, SVG, Excel with typed cells, PDF and PNG), signed download links, schedules with time zones whose results are delivered by a hook or through messaging (as attachments), the `reports` terminal command (read, a `create` wizard and flag grammar, edit, import, duplicate, preview, schedules), MCP tools to author, preview and run reports, and a Console page (Console 1.0.0-beta.43). Storage: an in-memory store, or the new `Qodalis.Cli.Plugin.Reports.EfCore` package (Postgres, MySQL, SQL Server, SQLite). The jobs, audit and users plugins ship their own reports.
