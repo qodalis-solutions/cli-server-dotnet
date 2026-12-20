@@ -143,6 +143,14 @@ public sealed class ReportsSettings
     public int MaxRows { get; set; } = 50_000;
     public int TimeoutSeconds { get; set; } = 60;
     public int RunRetentionDays { get; set; } = 30;
+
+    /// <summary>Patterns of definition files (relative paths are under the server's data directory).</summary>
+    public List<string> DefinitionFiles { get; set; } = [];
+    public string? DefinitionDirectory { get; set; }
+    public List<string> DefinitionUrls { get; set; } = [];
+    public string? DefinitionUrlToken { get; set; }
+    /// <summary><c>code</c> or <c>seed</c>: the mode of the sources the settings make.</summary>
+    public string DefinitionMode { get; set; } = "code";
 }
 
 /// <summary>An export made for a download: the file and the run it came from.</summary>
@@ -157,6 +165,9 @@ public sealed class ReportListItem
     public string? Category { get; set; }
     public string? Icon { get; set; }
     public string Origin { get; set; } = "ui";
+    public string? OriginSource { get; set; }
+    public string? OriginTitle { get; set; }
+    public string? OriginDetail { get; set; }
     public int Version { get; set; }
     public string? RequiredPermission { get; set; }
     public string? UpdatedAt { get; set; }

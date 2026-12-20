@@ -22,7 +22,7 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
     private readonly IServiceProvider _services;
     private readonly TimeProvider _time;
     private readonly ILogger<ReportsService>? _logger;
-    private readonly Dictionary<string, ReportDefinition> _codeReports = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ReportDefinition> _codeReports = new();
     private readonly Dictionary<string, IReportDataProvider> _providers = [];
     private readonly Dictionary<string, IReportExporter> _exporters = [];
     private readonly CodeReportProvider _code = new();
@@ -82,6 +82,10 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
         if (copy.Version < 1) copy.Version = 1;
         var def = ReportsValidation.Validate(copy);
         def.Origin = "code";
+        def.OriginSource = _addOrigin;
+        def.OriginTitle = _addOrigin;
+        def.OriginDetail = null;
+        _owners[def.Id] = _addOrigin;
         _codeReports[def.Id] = def;
     }
 
@@ -128,16 +132,24 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
     /// <summary>Each plugin that ships reports through DI adds them (once, at start).</summary>
     internal void AddContributedReports()
     {
-        foreach (var contributor in _services.GetServices<ICliReportContributor>())
+        _addOrigin = "plugins";
+        try
         {
-            try
+            foreach (var contributor in _services.GetServices<ICliReportContributor>())
             {
-                contributor.AddReports(this);
+                try
+                {
+                    contributor.AddReports(this);
+                }
+                catch (Exception ex)
+                {
+                    Warn($"the reports of {contributor.GetType().Name} were not added", ex);
+                }
             }
-            catch (Exception ex)
-            {
-                Warn($"the reports of {contributor.GetType().Name} were not added", ex);
-            }
+        }
+        finally
+        {
+            _addOrigin = "code";
         }
     }
 
@@ -288,13 +300,13 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
         var all = (await AllDefinitionsAsync(ct))
             .Where(d => string.IsNullOrEmpty(d.RequiredPermission) || caller.Can(d.RequiredPermission))
             .Where(d => (string.IsNullOrEmpty(text) || $"{d.Id} {d.Title} {d.Description ?? ""} {d.Category ?? ""}".ToLowerInvariant().Contains(text))
-                        && (string.IsNullOrEmpty(category) || d.Category == category) && (string.IsNullOrEmpty(origin) || d.Origin == origin) && (!favorite || favorites.Contains(d.Id)))
+                        && (string.IsNullOrEmpty(category) || d.Category == category) && (string.IsNullOrEmpty(origin) || d.Origin == origin || d.OriginSource == origin) && (!favorite || favorites.Contains(d.Id)))
             .OrderBy(d => d.Title, StringComparer.CurrentCultureIgnoreCase).ThenBy(d => d.Id, StringComparer.Ordinal).ToList();
         var sz = Math.Min(100, Math.Max(1, size ?? 25));
         var pg = Math.Max(1, page ?? 1);
         return (all.Skip((pg - 1) * sz).Take(sz).Select(d => new ReportListItem
         {
-            Id = d.Id, Title = d.Title, Description = NullIfEmpty(d.Description), Category = NullIfEmpty(d.Category), Icon = NullIfEmpty(d.Icon), Origin = d.Origin, Version = d.Version,
+            Id = d.Id, Title = d.Title, Description = NullIfEmpty(d.Description), Category = NullIfEmpty(d.Category), Icon = NullIfEmpty(d.Icon), Origin = d.Origin, OriginSource = d.OriginSource, OriginTitle = d.OriginTitle, OriginDetail = d.OriginDetail, Version = d.Version,
             RequiredPermission = NullIfEmpty(d.RequiredPermission), UpdatedAt = d.UpdatedAt, Favorite = favorites.Contains(d.Id), Parameters = d.Parameters.Count, Datasets = d.Datasets.Count, Blocks = d.Blocks.Count,
         }).ToList(), all.Count);
     }
@@ -314,10 +326,23 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
         return def;
     }
 
-    private ReportDefinition Stamp(ReportDefinition def, ReportsCaller caller, int version, string? createdAt = null)
+    private ReportDefinition Stamp(ReportDefinition def, ReportsCaller caller, int version, string? createdAt = null, ReportDefinition? keepOriginOf = null)
     {
         var now = Iso(Now);
         def.Origin = "ui";
+        // a Console report has no source, but a seeded one keeps its (information only): the client's own values are never trusted
+        if (keepOriginOf != null)
+        {
+            def.OriginSource = keepOriginOf.OriginSource;
+            def.OriginTitle = keepOriginOf.OriginTitle;
+            def.OriginDetail = keepOriginOf.OriginDetail;
+        }
+        else
+        {
+            def.OriginSource = null;
+            def.OriginTitle = null;
+            def.OriginDetail = null;
+        }
         def.Version = version;
         def.CreatedAt = createdAt ?? now;
         def.UpdatedAt = now;
@@ -350,7 +375,7 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
         if (given is not JsonValue v || !v.TryGetValue<double>(out var version) || (int)version != current.Version)
             throw ReportException.Of("stale_version", "the report was changed by someone else; reload it and apply your change again", ("version", current.Version));
         await AssertCanUseSourcesAsync(def, caller, ct);
-        var saved = Stamp(def, caller, current.Version + 1, current.CreatedAt);
+        var saved = Stamp(def, caller, current.Version + 1, current.CreatedAt, current);
         if (!await Store.SaveDefinitionAsync(saved, current.Version, ct)) throw ReportException.Of("stale_version", "the report was changed by someone else; reload it and apply your change again");
         await AuditAsync("reports.report.update", caller, $"reports:report/{id}", $"Report updated: {def.Title}", new() { ["id"] = id, ["version"] = saved.Version });
         return saved;
@@ -406,7 +431,7 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
         var current = await Store.GetDefinitionAsync(def.Id, ct);
         var overwrite = body?["overwrite"] is JsonValue ov && ov.TryGetValue<bool>(out var b) && b;
         if (current != null && !overwrite) throw ReportException.Of("id_taken", $"the id \"{def.Id}\" is taken");
-        var saved = Stamp(def, caller, current != null ? current.Version + 1 : 1, current?.CreatedAt);
+        var saved = Stamp(def, caller, current != null ? current.Version + 1 : 1, current?.CreatedAt, current);
         if (!await Store.SaveDefinitionAsync(saved, current?.Version, ct)) throw ReportException.Of("id_taken", $"the id \"{def.Id}\" is taken");
         await AuditAsync("reports.report.import", caller, $"reports:report/{def.Id}", $"Report imported: {def.Title}", new() { ["id"] = def.Id, ["overwrite"] = current != null });
         return saved;

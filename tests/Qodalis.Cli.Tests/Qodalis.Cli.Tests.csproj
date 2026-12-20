@@ -36,6 +36,8 @@
     <!-- The content plugin's recorded RSS and Atom feeds (never the network), in content-fixtures/ -->
     <None Include="content-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="messaging-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Report definitions embedded in this assembly (the embedded definition source's test) -->
+    <EmbeddedResource Include="reports-embedded\*.report.json" LogicalName="reports-embedded.%(Filename)%(Extension)" />
     <!-- The weather plugin's fixtures (shared with cli-server-node: Open-Meteo answers and the expected answers), in weather-fixtures/ -->
     <None Include="..\..\plugins\weather\fixtures\**\*" Link="weather-fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

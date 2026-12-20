@@ -1,0 +1,4 @@
+[
+  { "id": "embedded-a", "title": "Embedded A", "datasets": [{ "id": "d", "source": { "provider": "code", "source": "app.stats" } }], "blocks": [] },
+  { "id": "embedded-b", "title": "Embedded B", "datasets": [{ "id": "d", "source": { "provider": "code", "source": "app.stats" } }], "blocks": [] }
+]

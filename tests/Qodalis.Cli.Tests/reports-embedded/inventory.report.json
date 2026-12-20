@@ -1,0 +1,7 @@
+{
+  "id": "embedded-inventory",
+  "title": "Inventory (embedded)",
+  "category": "Embedded",
+  "datasets": [{ "id": "d", "source": { "provider": "code", "source": "app.stats" }, "columns": [{ "key": "day", "type": "date" }, { "key": "n", "type": "integer" }] }],
+  "blocks": [{ "id": "t", "type": "table", "dataset": "d" }]
+}

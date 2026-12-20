@@ -23,7 +23,7 @@ public sealed class ReportsCommands : ReportsProcessor
             new ReportsGroup(service, services, "params", "Parameters of a report: add, rm", "Usage: reports params add <id> --param-def key:type[:default] | reports params rm <id> <key>", new ParamsAdd(service, services), new ParamsRemove(service, services)),
             new ReportsGroup(service, services, "datasets", "Datasets of a report: add, edit, rm", "Usage: reports datasets add|edit|rm <id> ...", new DatasetsAdd(service, services), new DatasetsEdit(service, services), new DatasetsRemove(service, services)),
             new ReportsGroup(service, services, "blocks", "Blocks of a report: add, edit, rm, move", "Usage: reports blocks add|edit|rm|move <id> ...", new BlocksAdd(service, services), new BlocksEdit(service, services), new BlocksRemove(service, services), new BlocksMove(service, services)),
-            new ImportReport(service, services), new DefinitionReport(service, services), new DuplicateReport(service, services), new RemoveReport(service, services), new PreviewReport(service, services)];
+            new OriginsGroup(service, services), new ImportReport(service, services), new DefinitionReport(service, services), new DuplicateReport(service, services), new RemoveReport(service, services), new PreviewReport(service, services)];
     }
 
     protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct) =>

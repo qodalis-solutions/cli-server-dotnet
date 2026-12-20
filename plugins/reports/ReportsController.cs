@@ -103,6 +103,12 @@ public sealed class ReportsController(ReportsService service) : ControllerBase
     [HttpPost("import")]
     public async Task<IActionResult> Import([FromBody] JsonNode? body, CancellationToken ct) => StatusCode(201, await service.ImportReportAsync(body, Caller, ct));
 
+    [HttpGet("definition-sources")]
+    public async Task<IActionResult> DefinitionSources(CancellationToken ct) => Ok(await service.DefinitionSourcesAsync(Caller, ct));
+
+    [HttpPost("definition-sources/{id}/reload")]
+    public async Task<IActionResult> ReloadDefinitionSource(string id, CancellationToken ct) => Ok(await service.ReloadDefinitionSourceAsync(id, Caller, ct));
+
     [HttpGet("providers")]
     public async Task<IActionResult> Providers() => Ok(await service.ProvidersAsync(Caller));
 
