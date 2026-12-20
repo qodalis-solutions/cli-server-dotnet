@@ -62,6 +62,9 @@ public sealed class ReportEnumOption
 
 public sealed class ReportParameter
 {
+    /// <summary>Properties this server does not know are kept and written back (a definition round-trips through <c>GET /{id}/definition</c>).</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Extra { get; set; }
     public string Key { get; set; } = "";
     public string Label { get; set; } = "";
     public string? Description { get; set; }
@@ -86,6 +89,9 @@ public sealed class ReportParameter
 
 public sealed class ReportColumn
 {
+    /// <summary>Properties this server does not know are kept and written back (a definition round-trips through <c>GET /{id}/definition</c>).</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Extra { get; set; }
     public string Key { get; set; } = "";
     public string? Label { get; set; }
     public string Type { get; set; } = "string";
@@ -101,6 +107,9 @@ public sealed class ReportColumn
 
 public sealed class ReportDatasetSource
 {
+    /// <summary>Properties this server does not know are kept and written back (a definition round-trips through <c>GET /{id}/definition</c>).</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Extra { get; set; }
     /// <summary>A data provider id (section 5a): <c>data-explorer</c>, <c>code</c>, or one a plugin adds.</summary>
     public string Provider { get; set; } = "";
     /// <summary>A source of that provider (a data explorer source name, a handler id, ...).</summary>
@@ -115,6 +124,9 @@ public sealed class ReportDatasetSource
 
 public sealed class ReportDataset
 {
+    /// <summary>Properties this server does not know are kept and written back (a definition round-trips through <c>GET /{id}/definition</c>).</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Extra { get; set; }
     public string Id { get; set; } = "";
     public ReportDatasetSource Source { get; set; } = new();
     /// <summary>Query parameter name to report parameter (<c>range.from</c>); default: the same names.</summary>
@@ -161,6 +173,9 @@ public sealed class ReportSort
 /// <summary>A block of a report; the fields in use depend on <see cref="Type"/> (<c>stat</c>, <c>table</c>, <c>chart</c>, <c>text</c>).</summary>
 public sealed class ReportBlock
 {
+    /// <summary>Properties this server does not know are kept and written back (a definition round-trips through <c>GET /{id}/definition</c>).</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Extra { get; set; }
     public string Id { get; set; } = "";
     public int? Width { get; set; }
     public string? Title { get; set; }
@@ -186,6 +201,9 @@ public sealed class ReportBlock
 
 public sealed class ReportDefinition
 {
+    /// <summary>Properties this server does not know are kept and written back (a definition round-trips through <c>GET /{id}/definition</c>).</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Extra { get; set; }
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
     public string? Description { get; set; }
