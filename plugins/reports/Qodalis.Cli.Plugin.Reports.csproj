@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Reports</RootNamespace>
-    <Version>1.0.0-beta.50</Version>
+    <Version>1.0.0-beta.51</Version>
     <Description>Reports plugin for Qodalis CLI Server: report definitions (parameters, datasets, stat, table, chart and text blocks), a visual query builder compiled to SQL, a run engine with chart data computed on the server, and csv, json, html and svg exports</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
