@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Reports.Xlsx</RootNamespace>
-    <Version>1.0.0-beta.50</Version>
+    <Version>1.0.0-beta.51</Version>
     <Description>Excel (xlsx) export for the reports plugin of Qodalis CLI Server: a Summary sheet and a sheet per dataset with typed cells, number formats, a frozen header and an autofilter (ClosedXML)</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
