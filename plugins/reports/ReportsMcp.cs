@@ -176,13 +176,14 @@ public sealed class ReportsMcpToolProvider(ReportsService service) : IMcpToolPro
                 InputSchema = McpSchema.Object(new JsonObject
                 {
                     ["q"] = McpSchema.Property("string", "Text to search"), ["category"] = McpSchema.Property("string"),
+                    ["origin"] = McpSchema.Property("string", "Only reports of this origin: code, ui or a definition source id"),
                     ["page"] = McpSchema.Property("integer", "Page (default 1)"), ["size"] = McpSchema.Property("integer", "Reports per page (1-100, default 25)"),
                 }),
                 RequiredPermissions = [ReportsPermissions.Read],
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = Guarded(async (args, caller, ct) =>
                 {
-                    var (items, total) = await service.ListReportsAsync(McpSchema.GetString(args, "q"), McpSchema.GetString(args, "category"), null, false,
+                    var (items, total) = await service.ListReportsAsync(McpSchema.GetString(args, "q"), McpSchema.GetString(args, "category"), McpSchema.GetString(args, "origin"), false,
                         (int?)McpSchema.GetInt64(args, "page") ?? 1, (int?)McpSchema.GetInt64(args, "size") ?? 25, caller, ct);
                     return Result(new { items, total }, items.Count == 0 ? "No reports" : string.Join('\n', items.Select(i => $"{i.Id}: {i.Title}{(string.IsNullOrEmpty(i.Category) ? "" : $" [{i.Category}]")}")));
                 }),

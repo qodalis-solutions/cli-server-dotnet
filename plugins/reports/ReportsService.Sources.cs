@@ -49,7 +49,7 @@ internal sealed class SeededIds(string? stateDir, bool persist)
     private readonly object _gate = new();
     private Dictionary<string, HashSet<string>>? _all;
 
-    private string? PathOf => stateDir == null || !persist ? null : Path.Combine(stateDir, "definition-sources", "seeded.json");
+    private string? PathOf => stateDir == null || !persist ? null : Path.Combine(stateDir, "seeded.json");
 
     private Dictionary<string, HashSet<string>> Load()
     {
@@ -152,6 +152,30 @@ public sealed partial class ReportsService
         foreach (var st in _sources) StartWatching(st);
         _started = true;
         _settingsTimer = new Timer(_ => _ = SyncSettingsSafeAsync(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+    }
+
+    public void AddDefinitionSource(IReportDefinitionSource source, bool failOnError = false) =>
+        _ = AddDefinitionSourceAsync(source, failOnError).ContinueWith(t => Warn($"adding the definition source \"{source.Id}\" failed", t.Exception?.GetBaseException()), TaskContinuationOptions.OnlyOnFaulted);
+
+    public async Task AddDefinitionSourceAsync(IReportDefinitionSource source, bool failOnError = false)
+    {
+        if (!_started)
+        {
+            _options.DefinitionSources.Add(new(_ => source, failOnError));
+            return;
+        }
+        CheckSourceId(source);
+        SourceState st;
+        lock (_sources)
+        {
+            if (source.Id is "code" or "plugins" || _sources.Any(s => s.Id == source.Id)) throw new InvalidOperationException($"Reports: the definition source id \"{source.Id}\" is taken");
+            st = new SourceState { Source = source, Kind = (source as IReportsSourceKind)?.Kind ?? "custom", FailOnError = failOnError };
+            if (source is IReportsAttachedSource a) a.Attach(LoadContext());
+            if (source is IReportsTimedSource t) t.Time = _time;
+            _sources.Add(st);
+        }
+        await LoadStateAsync(st, false, CancellationToken.None);
+        StartWatching(st);
     }
 
     private static void CheckSourceId(IReportDefinitionSource source)

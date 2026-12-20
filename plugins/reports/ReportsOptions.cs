@@ -18,6 +18,15 @@ public interface ICliReports
 
     void AddExporter(IReportExporter exporter);
 
+    /// <summary>
+    /// Adds a definition source. Before the plugin started it joins the others; after, it is loaded at once with reload semantics (a fault is
+    /// recorded on the source, the previous set stays) and watched. The task completes when that first load did.
+    /// </summary>
+    Task AddDefinitionSourceAsync(IReportDefinitionSource source, bool failOnError = false);
+
+    /// <summary>The same without waiting: a fault is logged and shown on the source.</summary>
+    void AddDefinitionSource(IReportDefinitionSource source, bool failOnError = false);
+
     Task<ReportRun> RunAsync(string id, IReadOnlyDictionary<string, object?> parameters, string? user = null, CancellationToken cancellationToken = default);
 }
 
