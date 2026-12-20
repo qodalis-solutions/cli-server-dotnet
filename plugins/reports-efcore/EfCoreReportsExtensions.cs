@@ -58,5 +58,19 @@ public static class EfCoreReportsExtensions
     /// <see cref="AddReportsEfCore(CliBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreReportsStoreOptions}?)"/> too.
     /// </summary>
     public static CliDatabasesBuilder AddReportsSchema(this CliDatabasesBuilder builder, string database, Action<CliMigrationDatabaseOptions>? configure = null) =>
-        builder.AddEfCoreStore<ReportsDbContext>(database, "qcli-reports", "report definitions, runs, schedules and favorites tables", configure);
+        builder.AddEfCoreStore<ReportsDbContext>(database, "qcli-reports", "report definitions, runs, schedules and favorites tables", configure,
+            // 2: the work handed to workers (contract section 18): the Worker column of the runs and the ReportWorkers table
+            new CliMigration
+            {
+                Id = "2",
+                Name = "work handed to workers: runs.Worker and the ReportWorkers table",
+                Transaction = false,
+                Up = CliMigrationStep.FromCode(async session =>
+                {
+                    await using var lease = await CliEfCoreContexts.CreateAsync<ReportsDbContext>(session);
+                    // creates the tables the database lacks (ReportWorkers), then adds the new column of the runs table
+                    await QcliEfStoreSchema.EnsureAsync(lease.Context, new Dictionary<string, string>(), session.CancellationToken);
+                    await QcliEfStoreSchema.EnsureColumnsAsync(lease.Context, lease.Context.Model.FindEntityType(typeof(ReportRunEntity))!.GetTableName()!, EfCoreReportsStore<ReportsDbContext>.RunColumns, session.CancellationToken);
+                }),
+            });
 }

@@ -49,6 +49,15 @@ public sealed class ReportsOptions
     /// <summary>Whether this process runs the background work (schedule jobs, the retention cleanup). False in an API process whose worker runs the schedules.</summary>
     public bool Background { get; set; } = true;
 
+    /// <summary>Milliseconds between looks at the work handed to this process (default 5000; 0: no timer, <c>ProcessWorkAsync()</c> by hand).</summary>
+    public int WorkPollMilliseconds { get; set; } = 5000;
+
+    /// <summary>Milliseconds between looks at a run handed to a worker, for a caller that waits for it (default 1000).</summary>
+    public int WaitPollMilliseconds { get; set; } = 1000;
+
+    /// <summary>This process's id in the workers' heartbeat (default: random).</summary>
+    public string? WorkerId { get; set; }
+
     internal List<ReportDefinition> Reports { get; } = [];
     internal List<(string Id, ReportDataSourceHandler Handler, ReportSourceInfo? Info)> DataSources { get; } = [];
     internal List<IReportDataProvider> Providers { get; } = [];

@@ -81,6 +81,40 @@ public interface ICliReportDelivery
     Task DeliverAsync(ReportRun run, IReadOnlyList<DeliveredFile> files, ReportSchedule schedule, CancellationToken cancellationToken);
 }
 
+/// <summary>The request of a run handed to a worker (contract section 18), kept in <c>summary.work</c>.</summary>
+public sealed class ReportWork
+{
+    /// <summary><c>export</c> or <c>schedule</c>.</summary>
+    public string Kind { get; set; } = "export";
+    public string? Format { get; set; }
+    public Dictionary<string, object?> Params { get; set; } = [];
+    public string TimeZone { get; set; } = "UTC";
+    public string? Dataset { get; set; }
+    public string? Block { get; set; }
+    public string? Separator { get; set; }
+    /// <summary>An export of a stored run reuses its rows.</summary>
+    public string? SourceRunId { get; set; }
+    public string? ScheduleId { get; set; }
+    public string? User { get; set; }
+    public string? UserId { get; set; }
+    public string QueuedAt { get; set; } = "";
+    public ReportWorkError? Error { get; set; }
+}
+
+public sealed class ReportWorkError
+{
+    public string Code { get; set; } = "";
+    public string Message { get; set; } = "";
+}
+
+/// <summary>A worker process alive in the shared store: the formats it can export, refreshed every minute.</summary>
+public sealed class ReportWorker
+{
+    public string Id { get; set; } = "";
+    public List<string> Formats { get; set; } = [];
+    public string At { get; set; } = "";
+}
+
 /// <summary>What a stored run keeps besides its columns: counts, errors, stats, charts and texts (section 6: no rows).</summary>
 public sealed class RunSummary
 {
@@ -89,6 +123,8 @@ public sealed class RunSummary
     public Dictionary<string, ReportStat> Stats { get; set; } = [];
     public Dictionary<string, ReportChartData> Charts { get; set; } = [];
     public Dictionary<string, string> Texts { get; set; } = [];
+    /// <summary>Set while a run is handed to a worker, and kept to say how it ended.</summary>
+    public ReportWork? Work { get; set; }
 }
 
 /// <summary>A run as stored: <see cref="Data"/> (rows by dataset, as JSON text) only when it was exported or scheduled.</summary>

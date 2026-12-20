@@ -22,6 +22,7 @@ public static class ReportsStoreContract
         ["runs_delete_by_before_and_report"] = RunsDelete,
         ["schedules_crud_and_order"] = Schedules,
         ["favorites_per_user_and_delete_by_report"] = Favorites,
+        ["work_queue_claims_once_lists_oldest_first_replaces_and_keeps_workers"] = WorkQueue,
         ["deleting_a_definition_leaves_its_runs_schedules_and_favorites"] = NoCascade,
     };
 
@@ -270,5 +271,53 @@ public static class ReportsStoreContract
         Assert.NotNull(await store.GetRunAsync("run"));
         Assert.NotNull(await store.GetScheduleAsync("sch"));
         Assert.Equal(["rep"], await store.ListFavoritesAsync("ana"));
+    }
+
+    private static StoredRun Work(string id, string status, string startedAt) => new()
+    {
+        Id = id, ReportId = "sales", ReportVersion = 1, Status = status, Trigger = "export", TimeZone = "UTC", StartedAt = startedAt,
+        Summary = new RunSummary { ReportTitle = "Sales", Work = new ReportWork { Kind = "export", Format = "pdf", TimeZone = "UTC", QueuedAt = "2026-12-19T10:00:00.000Z" } },
+    };
+
+    private static async Task WorkQueue(IReportsStore store)
+    {
+        await store.SaveRunAsync(Work("r2", "queued", "2026-12-19T10:02:00.000Z"));
+        await store.SaveRunAsync(Work("r1", "queued", "2026-12-19T10:01:00.000Z"));
+        await store.SaveRunAsync(Work("r0", "completed", "2026-12-19T10:00:00.000Z"));
+        Assert.Equal(["r1", "r2"], (await store.ListWorkAsync(["queued", "running"], 10)).Select(r => r.Id));
+        Assert.Equal(["r1"], (await store.ListWorkAsync(["queued"], 1)).Select(r => r.Id));
+        Assert.Empty(await store.ListWorkAsync([], 10));
+        // three workers race for one run: exactly one wins
+        var claims = await Task.WhenAll(new[] { "a", "b", "c" }.Select(w => Task.Run(() => store.ClaimRunAsync("r1", w))));
+        Assert.Single(claims.Where(c => c));
+        Assert.False(await store.ClaimRunAsync("r0", "a"));
+        Assert.False(await store.ClaimRunAsync("missing", "a"));
+        Assert.Equal("running", (await store.GetRunAsync("r1"))!.Status);
+        Assert.Equal(["r2"], (await store.ListWorkAsync(["queued"], 10)).Select(r => r.Id));
+
+        var done = (await store.GetRunAsync("r1"))!;
+        done.Status = "completed";
+        done.Data = new() { ["daily"] = [new object?[] { 1L }] };
+        done.Files = [new ReportFile { Format = "pdf", Name = "a.pdf", Size = 3, CreatedAt = "x" }];
+        await store.ReplaceRunAsync(done);
+        var replaced = (await store.GetRunAsync("r1"))!;
+        Assert.Equal("completed", replaced.Status);
+        Assert.Equal("a.pdf", Assert.Single(replaced.Files).Name);
+        Assert.NotNull(replaced.Data);
+        Assert.Equal("pdf", replaced.Summary.Work!.Format);
+        // replacing a run that does not exist creates nothing
+        await store.ReplaceRunAsync(Work("ghost", "completed", "2026-12-19T10:09:00.000Z"));
+        Assert.Null(await store.GetRunAsync("ghost"));
+
+        await store.SaveWorkerAsync(new ReportWorker { Id = "w1", Formats = ["pdf", "png"], At = "2026-12-19T10:00:00.000Z" });
+        await store.SaveWorkerAsync(new ReportWorker { Id = "w1", Formats = ["pdf"], At = "2026-12-19T10:01:00.000Z" });
+        await store.SaveWorkerAsync(new ReportWorker { Id = "w2", Formats = ["xlsx"], At = "2026-12-19T10:02:00.000Z" });
+        var workers = (await store.ListWorkersAsync()).OrderBy(w => w.Id, StringComparer.Ordinal).ToList();
+        Assert.Equal(["w1", "w2"], workers.Select(w => w.Id));
+        Assert.Equal(["pdf"], workers[0].Formats);
+        Assert.Equal("2026-12-19T10:01:00.000Z", workers[0].At);
+        await store.DeleteWorkerAsync("w1");
+        await store.DeleteWorkerAsync("never");
+        Assert.Equal(["w2"], (await store.ListWorkersAsync()).Select(w => w.Id));
     }
 }

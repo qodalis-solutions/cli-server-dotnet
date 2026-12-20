@@ -47,6 +47,10 @@ internal static class ReportsHttp
         return new FileContentResult(file.Bytes, file.ContentType);
     }
 
+    /// <summary>The file, or 202 with the handed-off run's <c>{ runId, reportId, status, format }</c>.</summary>
+    public static IActionResult SendOrQueue(ExportOutcome outcome, HttpResponse response) =>
+        outcome.Queued is { } q ? new JsonResult(new { q.RunId, q.ReportId, q.Status, q.Format }, ReportsJson.Options) { StatusCode = 202 } : Send(outcome.File!, response);
+
     public static ReportExportOptions Options(string? dataset, string? block, string? separator)
     {
         var o = new ReportExportOptions();
@@ -118,6 +122,10 @@ public sealed class ReportsController(ReportsService service) : ControllerBase
     [HttpGet("sources/{provider}/{source}/schema")]
     public async Task<IActionResult> Schema(string provider, string source, CancellationToken ct) => Ok(await service.SourceSchemaAsync(provider, source, Caller, ct));
 
+    /// <summary><c>GET /reports/runs/{runId}</c>: a run handed to a worker. A report whose id is <c>runs</c> falls through to its own routes.</summary>
+    [HttpGet("runs/{runId}")]
+    public async Task<IActionResult> RunStatus(string runId, CancellationToken ct) => Ok(await service.RunStatusAsync(runId, Caller, ct));
+
     [HttpGet("{id}")]
     public async Task<IActionResult> Get(string id, CancellationToken ct) => Ok(await service.GetReportAsync(id, Caller, ct));
 
@@ -148,7 +156,16 @@ public sealed class ReportsController(ReportsService service) : ControllerBase
     [HttpGet("{id}/export")]
     public async Task<IActionResult> Export(string id, [FromQuery] string? format, [FromQuery(Name = "params")] string? parameters, [FromQuery] string? timeZone,
         [FromQuery] string? dataset, [FromQuery] string? block, [FromQuery] string? separator, CancellationToken ct) =>
-        ReportsHttp.Send(await service.ExportReportAsync(id, format, ReportsHttp.ParamsOf(parameters), timeZone, ReportsHttp.Options(dataset, block, separator), Caller, ct), Response);
+        ReportsHttp.SendOrQueue(await service.ExportReportOrQueueAsync(id, format, ReportsHttp.ParamsOf(parameters), timeZone, ReportsHttp.Options(dataset, block, separator), Caller, ct), Response);
+
+    [HttpPost("{id}/export")]
+    public async Task<IActionResult> ExportPost(string id, [FromBody] JsonNode? body, CancellationToken ct)
+    {
+        var node = body as JsonObject ?? [];
+        if (node.ContainsKey("params") && node["params"] is not JsonObject) throw ReportException.Of("invalid_parameter", "params must be a JSON object", ("parameter", "params"));
+        string? Text(string key) => node[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        return ReportsHttp.SendOrQueue(await service.ExportReportOrQueueAsync(id, Text("format"), ReportsService.ParamsOf(node["params"]), Text("timeZone"), ReportsHttp.Options(Text("dataset"), Text("block"), Text("separator")), Caller, ct), Response);
+    }
 
     [HttpGet("{id}/runs")]
     public async Task<IActionResult> Runs(string id, [FromQuery] int? page, [FromQuery] int? size, CancellationToken ct)
@@ -162,7 +179,7 @@ public sealed class ReportsController(ReportsService service) : ControllerBase
 
     [HttpGet("{id}/runs/{runId}/export")]
     public async Task<IActionResult> ExportRun(string id, string runId, [FromQuery] string? format, [FromQuery] string? dataset, [FromQuery] string? block, [FromQuery] string? separator, CancellationToken ct) =>
-        ReportsHttp.Send(await service.ExportStoredRunAsync(id, runId, format, ReportsHttp.Options(dataset, block, separator), Caller, ct), Response);
+        ReportsHttp.SendOrQueue(await service.ExportStoredRunOrQueueAsync(id, runId, format, ReportsHttp.Options(dataset, block, separator), Caller, ct), Response);
 
     [HttpPost("{id}/runs/{runId}/link")]
     public async Task<IActionResult> Link(string id, string runId, [FromBody] JsonNode? body, CancellationToken ct)
@@ -188,7 +205,11 @@ public sealed class ReportsController(ReportsService service) : ControllerBase
     }
 
     [HttpPost("{id}/schedules/{sid}/run-now")]
-    public async Task<IActionResult> RunNow(string id, string sid, CancellationToken ct) => Ok(await service.RunScheduleNowAsync(id, sid, Caller, ct));
+    public async Task<IActionResult> RunNow(string id, string sid, CancellationToken ct)
+    {
+        var outcome = await service.RunScheduleNowAsync(id, sid, Caller, ct);
+        return outcome.Queued is { } q ? StatusCode(202, new { queued = true, job = q.Job, runId = q.RunId }) : Ok(outcome.Run);
+    }
 
     [HttpPut("{id}/favorite")]
     public async Task<IActionResult> Favorite(string id, CancellationToken ct)

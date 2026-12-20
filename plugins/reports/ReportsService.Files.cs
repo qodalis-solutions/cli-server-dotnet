@@ -106,7 +106,14 @@ public sealed partial class ReportsService
         RequireAccess(def, caller, ReportsPermissions.Run);
         var stored = await RequireStoredRunAsync(reportId, runId, ct);
         format ??= "";
-        if (!_exporters.TryGetValue(format, out var exporter)) throw ReportException.Of("format_unavailable", $"the format \"{format}\" is not available", ("format", format));
+        if (!_exporters.TryGetValue(format, out var exporter))
+        {
+            // A format only a worker has: serve the file the worker already made for this run
+            var made = CachedFileOf(stored, format, options);
+            var bytes = made != null ? await ReadFileAsync(stored.Id, made.Name, ct) : null;
+            if (made != null && bytes != null) return new ExportedFile(made.Name, ContentTypeOfFile(made.Name), bytes, stored.ToRun());
+            throw ReportException.Of("format_unavailable", $"the format \"{format}\" is not available", ("format", format));
+        }
         var run = stored.ToRun();
         var d = exporter.Describe(run, options) ?? (exporter.ContentType, exporter.Extension);
         var cachedName = ReportsExport.FileName(run, d.Item2, PartOf(options));

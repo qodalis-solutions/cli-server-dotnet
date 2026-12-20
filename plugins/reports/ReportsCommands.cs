@@ -17,7 +17,7 @@ public sealed class ReportsCommands : ReportsProcessor
         Icon = "📊";
         RequiredPermissions = [ReportsPermissions.Read];
         Documentation = "Runs, exports and schedules reports from the terminal; the same permissions as the API: reports:read, run, write, schedule, admin.";
-        Processors = [new ListReports(service, services), new ShowReport(service, services), new RunReport(service, services), new ExportReport(service, services),
+        Processors = [new ListReports(service, services), new ShowReport(service, services), new RunReport(service, services), new ExportReport(service, services), new RunStatus(service, services),
             new ListRuns(service, services), new ListSchedules(service, services), new ScheduleGroup(service, services),
             new CreateReport(service, services), new EditReport(service, services), new SetReport(service, services),
             new ReportsGroup(service, services, "params", "Parameters of a report: add, rm", "Usage: reports params add <id> --param-def key:type[:default] | reports params rm <id> <key>", new ParamsAdd(service, services), new ParamsRemove(service, services)),
@@ -299,11 +299,57 @@ internal sealed class ExportReport : ReportsProcessor
         var id = Id(command, "usage: reports export <id> --format csv|json|html|svg|xlsx|pdf|png [--param key=value]... [--dataset id] [--block id]");
         var format = Text(command, "format") ?? throw new ArgumentException("usage: reports export <id> --format csv|json|html|svg|xlsx|pdf|png [--param key=value]...");
         var (parameters, tz) = RunArgs(command);
-        var file = await Service.ExportReportAsync(id, format, parameters, tz, ReportsHttp.Options(Text(command, "dataset"), Text(command, "block"), null), caller, ct);
+        var outcome = await Service.ExportReportOrQueueAsync(id, format, parameters, tz, ReportsHttp.Options(Text(command, "dataset"), Text(command, "block"), null), caller, ct);
+        if (outcome.Queued is { } queued)
+        {
+            // This process cannot make the format: a worker does, and the file is waited for here
+            var progress = output.Progress($"Waiting for the worker to make the {format} file");
+            var view = await Service.WaitForRunAsync(queued.RunId, caller, Service.HandoffWait, null, ct);
+            if (view.Status == "failed")
+            {
+                progress.Fail("The export failed");
+                output.Error($"Error: {view.Error?.Message ?? "the export failed"}");
+                return 1;
+            }
+            if (view.Status != "done" || view.File == null)
+            {
+                progress.Fail("The worker did not finish in time");
+                output.Info($"The export keeps running; its run id is {queued.RunId} (reports run-status {queued.RunId}).");
+                return 1;
+            }
+            progress.Done("The worker made the file");
+            output.Success($"Exported {view.File.Name} ({view.File.Size} bytes).");
+            output.Link(view.File.Url, view.File.Name);
+            output.Info($"The link works without signing in until {view.File.ExpiresAt}.");
+            return 0;
+        }
+        var file = outcome.File!;
         var link = await Service.CreateLinkAsync(id, file.Run.Id, format, null, caller, ct);
         output.Success($"Exported {file.Name} ({file.Bytes.Length} bytes).");
         output.Link(link.Url, file.Name);
         output.Info($"The link works without signing in until {link.ExpiresAt}.");
+        return 0;
+    }
+}
+
+internal sealed class RunStatus : ReportsProcessor
+{
+    public RunStatus(ReportsService service, IServiceProvider services) : base(service, services, "run-status", "How a run handed to a worker is going (queued, running, done with its link, failed)")
+    {
+        TakesValue();
+        RequiredPermissions = [ReportsPermissions.Read];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
+    {
+        var view = await Service.RunStatusAsync(Id(command, "usage: reports run-status <run-id>"), caller, ct);
+        if (view.Status == "failed")
+        {
+            output.Error($"Error: {view.Error?.Message ?? "the run failed"}");
+            return 1;
+        }
+        output.Info($"Run {view.RunId}: {view.Status}.");
+        if (view.File != null) output.Link(view.File.Url, view.File.Name);
         return 0;
     }
 }
@@ -384,7 +430,13 @@ internal sealed class ScheduleRun : ReportsProcessor
     {
         var words = CliValueHelpers.GetPositionals(command);
         if (words.Count < 2) throw new ArgumentException("usage: reports schedule run <report-id> <schedule-id>");
-        var run = await Service.RunScheduleNowAsync(words[0], words[1], caller, ct);
+        var outcome = await Service.RunScheduleNowAsync(words[0], words[1], caller, ct);
+        if (outcome.Queued is { } queued)
+        {
+            output.Success($"Queued: runs in the worker (run {queued.RunId}).");
+            return 0;
+        }
+        var run = outcome.Run!;
         output.Success($"Ran {run.ReportTitle}: {run.Status} (run {run.Id}).");
         return 0;
     }
