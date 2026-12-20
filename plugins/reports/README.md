@@ -126,7 +126,7 @@ store or a single variable): `Qcli__Reports__Definitions__sales='{"id":"sales","
 
 **Files, URLs and embedded resources** hold one definition (an object), a list (an array), or the export's wrappers `{ "definition": {...} }`
 and `{ "definitions": [...] }`: the JSON of `reports definition <id>`, the Console's export and `reports import`. Unknown properties are
-ignored. Files are UTF-8 JSON (a byte order mark is fine); a `.json` that is not a definition is an error, other extensions are ignored. The
+kept (they round-trip through `reports definition <id>`). Files are UTF-8 JSON (a byte order mark is fine); a `.json` that is not a definition is an error, other extensions are ignored. The
 URL source uses the address checks of `reports import --url` (https, no local or private address, every resolved address checked, no
 redirects, 15 s, 1 MB). `AddEmbeddedDefinitions` is the packaged form: mark the files `<EmbeddedResource Include="reports\*.report.json" />`.
 

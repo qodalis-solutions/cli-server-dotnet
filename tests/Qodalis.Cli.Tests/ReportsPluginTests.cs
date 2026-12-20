@@ -235,4 +235,31 @@ public sealed class ReportsPluginTests
         Assert.False(Directory.Exists(Path.Combine(h.FilesDir, runId)));
         Assert.Equal(0, (await h.GetAsync($"{Api}/sales/runs")).Body.GetProperty("total").GetInt32());
     }
+
+    [Fact]
+    public async Task UnknownDefinitionProperties_AreKept_AndRoundTripThroughTheDefinitionRoute()
+    {
+        await using var h = await StartAsync();
+        const string json = """
+        {"id":"extra","title":"Extra","x-note":"kept","owner":{"team":"ops"},
+         "parameters":[{"key":"n","label":"N","type":"number","hint":"ten"}],
+         "datasets":[{"id":"d","source":{"provider":"code","source":"app.stats","tag":"s"},"cache":60,"columns":[{"key":"day","type":"date","unit":"d"}]}],
+         "blocks":[{"id":"t","type":"table","dataset":"d","accent":"blue"}]}
+        """;
+        var (status, _) = await h.PostAsync($"{Api}/import", new { definition = JsonDocument.Parse(json).RootElement }, Admin);
+        Assert.Equal(HttpStatusCode.Created, status);
+        var (_, def) = await h.GetAsync($"{Api}/extra/definition", Admin);
+        Assert.Equal("kept", def.GetProperty("x-note").GetString());
+        Assert.Equal("ops", def.GetProperty("owner").GetProperty("team").GetString());
+        Assert.Equal("ten", def.GetProperty("parameters")[0].GetProperty("hint").GetString());
+        var dataset = def.GetProperty("datasets")[0];
+        Assert.Equal(60, dataset.GetProperty("cache").GetInt32());
+        Assert.Equal("s", dataset.GetProperty("source").GetProperty("tag").GetString());
+        Assert.Equal("d", dataset.GetProperty("columns")[0].GetProperty("unit").GetString());
+        Assert.Equal("blue", def.GetProperty("blocks")[0].GetProperty("accent").GetString());
+        // it round-trips: what the route answers imports again unchanged
+        var (again, _) = await h.PostAsync($"{Api}/import", new { definition = def, overwrite = true }, Admin);
+        Assert.Equal(HttpStatusCode.Created, again);
+        Assert.Equal("kept", (await h.GetAsync($"{Api}/extra/definition", Admin)).Body.GetProperty("x-note").GetString());
+    }
 }
