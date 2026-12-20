@@ -437,7 +437,15 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
         return saved;
     }
 
-    public Task<ReportDefinition> DefinitionJsonAsync(string id, ReportsCaller caller, CancellationToken ct = default) => GetReportAsync(id, caller, ct);
+    /// <summary>The definition as exported: without the origin fields of its source (an export is what <c>reports import</c> takes).</summary>
+    public async Task<ReportDefinition> DefinitionJsonAsync(string id, ReportsCaller caller, CancellationToken ct = default)
+    {
+        var copy = JsonSerializer.Deserialize<ReportDefinition>(JsonSerializer.Serialize(await GetReportAsync(id, caller, ct), ReportsJson.Options), ReportsJson.Options)!;
+        copy.OriginSource = null;
+        copy.OriginTitle = null;
+        copy.OriginDetail = null;
+        return copy;
+    }
 
     public async Task<ReportRun> PreviewAsync(JsonNode? body, ReportsCaller caller, CancellationToken ct = default)
     {

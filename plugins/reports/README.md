@@ -109,6 +109,8 @@ public sealed class MyStoreSource(IMyReportStore store) : IReportDefinitionSourc
 }
 ```
 
+Another plugin can also call `ICliReports.AddDefinitionSourceAsync(source)` on the running server: it is loaded at once (a fault is recorded on the source) and watched.
+
 A source registered in DI (`services.AddSingleton<IReportDefinitionSource, MyStoreSource>()`) is found by the plugin, so another plugin can add
 one without touching `AddReports`.
 
@@ -116,7 +118,7 @@ one without touching `AddReports`.
 folder, the configuration key, the URL without its query); they are read-only in the Console and API (edit and delete answer `409 code_report`,
 Duplicate makes an editable Console copy). A reload replaces the changed reports and removes the ones the source no longer has; their
 runs, schedules and favorites stay. `seed`: a definition whose id does not exist yet is imported once as a Console report (`origin: "ui"`,
-`originSource` kept); an existing id is never touched, and one deleted in the Console is not made again (the ids per source are kept in the plugin's state folder when the store is durable). Every built-in takes
+`originSource` kept); an existing id is never touched, and one deleted in the Console is not made again (the ids per source are kept in `<state folder>/seeded.json` when the store is durable, else in process). Every built-in takes
 `mode:`, `id:` (defaults: `configuration`, `files`, `directory`, `embedded.<assembly>`, `url.<host>`) and `failOnError:`.
 
 **Conflicts and faults.** Two `code` sources (or a source and `AddReport` or a plugin) with the same id are a startup error naming both
@@ -126,7 +128,7 @@ unreachable URL with no cached copy, or a source whose `LoadAsync` throws stops 
 reports. On a reload the source's previous set stays, the error is logged once per distinct message, shown in `GET /definition-sources`, raised as
 an attention item (`reports.source:<id>`, cleared by the next good load) and published as the event `reports:source-error`.
 
-**API, terminal, MCP.** `GET /api/v1/qcli/reports` items and `GET /reports/{id}` carry `originSource`, `originTitle` and `originDetail` (`?origin=` takes
+**API, terminal, MCP.** `GET /api/v1/qcli/reports` items and `GET /reports/{id}` carry `originSource`, `originTitle` (the source's title, so readers without `reports:admin` see it) and `originDetail` (exports and duplicates leave them out; `?origin=` and the MCP `reports_list` argument `origin` take
 `code`, `ui` or a source id); `GET /reports/definition-sources` (`reports:admin`) lists `{ id, title, kind, mode, reports, lastLoadedAt, error? }` (the
 rows `code` and `plugins` first); `POST /reports/definition-sources/{id}/reload` loads one now (`422 source_error` when it fails, the previous reports stay;
 `409 not_reloadable` for `code` and `plugins`). `reports origins` lists the sources, `reports origins reload <id>` reloads one, MCP has `reports_origins`.

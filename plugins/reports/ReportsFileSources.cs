@@ -329,7 +329,7 @@ internal sealed class UrlDefinitionSource : IReportDefinitionSource, IReportsSou
         _logger = context.Logger;
     }
 
-    private string? CachePath => _stateDir == null ? null : Path.Combine(_stateDir, "definition-sources", $"url-{ReportsSourceNames.Safe(Id)}-{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(_url)))[..8].ToLowerInvariant()}.json");
+    private string? CachePath => _stateDir == null ? null : Path.Combine(_stateDir, "url-cache", $"{Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(_url))).ToLowerInvariant()}.json");
 
     public async Task<IReadOnlyList<ReportDefinition>> LoadAsync(ReportDefinitionLoadContext context, CancellationToken cancellationToken)
     {

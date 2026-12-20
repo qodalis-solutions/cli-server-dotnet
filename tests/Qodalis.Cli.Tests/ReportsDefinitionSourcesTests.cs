@@ -469,7 +469,7 @@ public sealed class ReportsDefinitionSourcesTests : IDisposable
         {
             Assert.Equal(HttpStatusCode.OK, (await first.GetAsync($"{Api}/state-seed", Admin)).Status);
         }
-        var kept = File.ReadAllText(Path.Combine(state, "definition-sources", "seeded.json"));
+        var kept = File.ReadAllText(Path.Combine(state, "seeded.json"));
         Assert.Contains("\"seeded:files\":[\"state-seed\"]", kept);
         // the report is deleted behind the plugin's back (as in the Console, after the process ended): the id is still remembered
         await SharedStore.Inner.DeleteDefinitionAsync("state-seed");
@@ -493,7 +493,7 @@ public sealed class ReportsDefinitionSourcesTests : IDisposable
             o.AddDefinitionFiles(["*.json"], baseDir: dir, mode: ReportDefinitionMode.Seed);
         });
         Assert.Equal(HttpStatusCode.OK, (await h.GetAsync($"{Api}/volatile-seed", Admin)).Status);
-        Assert.False(File.Exists(Path.Combine(state, "definition-sources", "seeded.json")));
+        Assert.False(File.Exists(Path.Combine(state, "seeded.json")));
     }
 
     /// <summary>A store that lives as long as the test (the in-memory one, shared between two hosts), so the plugin sees a durable store.</summary>
@@ -937,6 +937,25 @@ public sealed class ReportsDefinitionSourcesTests : IDisposable
     }
 
     [Fact]
+    public async Task OriginTitle_IsOnItemsAndOnTheReport_ForAReaderWithoutAdmin_AndExportsLeaveTheOriginOut()
+    {
+        var dir = Temp();
+        W(dir, "a.json", Doc("titled"));
+        await using var h = await Host(o => o.AddDefinitionFiles(["*.json"], baseDir: dir).AddDefinitionSource(new MutableSource("my-store") { Set = [Typed("custom-t")] }), sales: true);
+        const string reader = "reader;reports:read";
+        var (_, list) = await h.GetAsync($"{Api}?origin=files", reader);
+        Assert.Equal("files", list.GetProperty("items")[0].GetProperty("originTitle").GetString());
+        Assert.Equal("files", (await h.GetAsync($"{Api}/titled", reader)).Body.GetProperty("originTitle").GetString());
+        Assert.Equal("From the app", (await h.GetAsync($"{Api}/custom-t", reader)).Body.GetProperty("originTitle").GetString());
+        Assert.Equal("code", (await h.GetAsync($"{Api}/sales", reader)).Body.GetProperty("originTitle").GetString());
+        Assert.Equal(HttpStatusCode.Forbidden, (await h.GetAsync($"{Api}/definition-sources", reader)).Status);
+        var export = (await h.GetAsync($"{Api}/titled/definition", reader)).Body;
+        Assert.False(export.TryGetProperty("originSource", out _));
+        Assert.False(export.TryGetProperty("originTitle", out _));
+        Assert.False(export.TryGetProperty("originDetail", out _));
+    }
+
+    [Fact]
     public async Task Api_ReportsOfPluginsAndCode_CarryTheirSource()
     {
         await using var h = await Host(_ => { }, sales: true);
@@ -1004,6 +1023,9 @@ public sealed class ReportsDefinitionSourcesTests : IDisposable
         Assert.Contains("files (files, code): 1 report(s)", result.Text);
         var items = result.Structured!["sources"]!.AsArray();
         Assert.Contains(items, i => i!["id"]!.GetValue<string>() == "files");
+        var list = (await provider.GetToolsAsync(admin, CancellationToken.None)).Single(t => t.Name == "reports_list");
+        var filtered = await list.CallAsync(new JsonObject { ["origin"] = "files" }, admin, CancellationToken.None);
+        Assert.Equal(["mcp-a"], filtered.Structured!["items"]!.AsArray().Select(i => i!["id"]!.GetValue<string>()).ToArray());
         Assert.Contains("reports_origins", await Listed(h, "reports:read,reports:admin"));
         Assert.DoesNotContain("reports_origins", await Listed(h, "reports:read,reports:run,reports:write"));
     }
@@ -1056,5 +1078,34 @@ public sealed class ReportsDefinitionSourcesTests : IDisposable
         });
         Assert.Empty(connector.Endpoints);
         Assert.Contains("local or private address", (await SourceRow(h, "url.intranet.example.com")).GetProperty("error").GetString());
+    }
+
+    // ------------------------------------------------------------ a source added after the start
+
+    [Fact]
+    public async Task ASourceAddedAfterTheStart_IsLoadedAtOnce_WithReloadSemantics()
+    {
+        await using var h = await Host(_ => { });
+        var reports = h.Inner.Host.Services.GetRequiredService<ICliReports>();
+        var late = new MutableSource("late") { Set = [Typed("late-a", "Late")] };
+        await reports.AddDefinitionSourceAsync(late);
+        var (_, report) = await h.GetAsync($"{Api}/late-a", Admin);
+        Assert.Equal("late", report.GetProperty("originSource").GetString());
+        Assert.Equal("code", report.GetProperty("origin").GetString());
+        Assert.Equal(1, (await SourceRow(h, "late")).GetProperty("reports").GetInt32());
+
+        // watched like the others
+        late.Set = [Typed("late-a", "Late 2")];
+        late.Changed();
+        await Eventually(async () => (await h.GetAsync($"{Api}/late-a", Admin)).Body.GetProperty("title").GetString() == "Late 2", "the change token");
+
+        // a fault is recorded on the source, it does not throw; a taken id is refused
+        await reports.AddDefinitionSourceAsync(new MutableSource("broken") { Throw = new IOException("no route") });
+        Assert.Equal("Reports: source broken: no route", (await SourceRow(h, "broken")).GetProperty("error").GetString());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reports.AddDefinitionSourceAsync(new MutableSource("late")));
+        // a conflict with an existing report is refused like a reload conflict
+        await reports.AddDefinitionSourceAsync(new MutableSource("thief") { Set = [Typed("late-a")] });
+        Assert.Contains("is also defined by source late", (await SourceRow(h, "thief")).GetProperty("error").GetString());
+        Assert.Equal("Late 2", (await h.GetAsync($"{Api}/late-a", Admin)).Body.GetProperty("title").GetString());
     }
 }
