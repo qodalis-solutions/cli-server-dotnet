@@ -32,6 +32,22 @@ public sealed class ReportsHandoffTests
             Task.FromResult(System.Text.Encoding.UTF8.GetBytes($"%PDF-1.4 fake {run.ReportTitle}"));
     }
 
+    private sealed class BlockingPdf : IReportExporter
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string Format => "pdf";
+        public string Title => "PDF";
+        public string ContentType => "application/pdf";
+        public string Extension => "pdf";
+        public async Task<byte[]> ExportAsync(ReportRun run, ReportDefinition definition, ReportExportOptions options, CancellationToken cancellationToken = default)
+        {
+            Started.TrySetResult();
+            await Release.Task;
+            return System.Text.Encoding.UTF8.GetBytes($"%PDF-1.4 slow {run.ReportTitle}");
+        }
+    }
+
     private sealed class Split : IAsyncDisposable
     {
         public required ReportsTestHost Api { get; init; }
@@ -45,7 +61,7 @@ public sealed class ReportsHandoffTests
         public Task<(HttpStatusCode Status, JsonElement Body)> Post(string path, object? body = null) => A(HttpMethod.Post, path, body ?? new { });
         private const string Api_ = ReportsTestHost.Api;
 
-        public static async Task<Split> StartAsync(bool apiJobs = true, int workerPoll = 0, string? workerFiles = null, bool workerPdf = true)
+        public static async Task<Split> StartAsync(bool apiJobs = true, int workerPoll = 0, string? workerFiles = null, bool workerPdf = true, IReportExporter? workerExporter = null)
         {
             var files = Path.Combine(Path.GetTempPath(), $"qcli-reports-shared-{Guid.NewGuid():N}");
             var store = new InMemoryReportsStore();
@@ -60,7 +76,7 @@ public sealed class ReportsHandoffTests
                 o.FilesDir = workerFiles ?? files;
                 o.WorkPollMilliseconds = workerPoll;
                 o.WaitPollMilliseconds = 10;
-                if (workerPdf) o.AddExporter(new FakePdf());
+                if (workerPdf) o.AddExporter(workerExporter ?? new FakePdf());
                 o.AddDataSource("app.stats", (p, ctx) =>
                 {
                     Interlocked.Increment(ref split!.WorkerQueries);
@@ -159,6 +175,39 @@ public sealed class ReportsHandoffTests
         // asking again is served from the run's file
         var again = await s.Api.SendAsync(HttpMethod.Get, $"{ReportsTestHost.Api}/sales/runs/{runId}/export?format=pdf", null, Admin);
         Assert.Equal(("application/pdf", HttpStatusCode.OK), (again.Content.Headers.ContentType!.MediaType, again.StatusCode));
+    }
+
+    [Fact]
+    public async Task AHandedExport_IsRunningWhileItsFileIsMade_DoneOnlyOnceTheFileExists()
+    {
+        var slow = new BlockingPdf();
+        await using var s = await Split.StartAsync(workerExporter: slow);
+        // a fresh run
+        var runId = (await s.Get("/sales/export?format=pdf")).Body.GetProperty("runId").GetString()!;
+        var work = s.Worker.Service.ProcessWorkAsync();
+        await slow.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        // the rows are stored, the file is not: the poll must not say done (nor file_unavailable)
+        Assert.Equal("running", (await s.Get($"/runs/{runId}")).Body.GetProperty("status").GetString());
+        slow.Release.SetResult();
+        await work;
+        var done = (await s.Get($"/runs/{runId}")).Body;
+        Assert.Equal("done", done.GetProperty("status").GetString());
+        Assert.Equal("pdf", done.GetProperty("file").GetProperty("format").GetString());
+        var (_, run) = await s.Get($"/sales/runs/{runId}");
+        Assert.Equal("completed", run.GetProperty("status").GetString());
+
+        // the export of a stored run
+        var slow2 = new BlockingPdf();
+        await using var s2 = await Split.StartAsync(workerExporter: slow2);
+        await s2.Api.SendAsync(HttpMethod.Get, $"{ReportsTestHost.Api}/sales/export?format=csv", null, Admin);
+        var src2 = (await s2.Get("/sales/runs")).Body.GetProperty("items")[0].GetProperty("id").GetString()!;
+        var queued = (await s2.Get($"/sales/runs/{src2}/export?format=pdf")).Body.GetProperty("runId").GetString()!;
+        var work2 = s2.Worker.Service.ProcessWorkAsync();
+        await slow2.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("running", (await s2.Get($"/runs/{queued}")).Body.GetProperty("status").GetString());
+        slow2.Release.SetResult();
+        await work2;
+        Assert.Equal("done", (await s2.Get($"/runs/{queued}")).Body.GetProperty("status").GetString());
     }
 
     [Fact]
