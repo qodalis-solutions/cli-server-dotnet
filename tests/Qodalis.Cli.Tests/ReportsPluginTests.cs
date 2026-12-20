@@ -262,4 +262,14 @@ public sealed class ReportsPluginTests
         Assert.Equal(HttpStatusCode.Created, again);
         Assert.Equal("kept", (await h.GetAsync($"{Api}/extra/definition", Admin)).Body.GetProperty("x-note").GetString());
     }
+
+    [Fact]
+    public async Task TheIdRuns_IsReserved_ItIsAPathOfTheReportsApi()
+    {
+        await using var h = await StartAsync();
+        var def = SalesJson.Replace("\"id\":\"sales\"", "\"id\":\"runs\"");
+        var (status, body) = await h.PostAsync(Api, JsonDocument.Parse(def).RootElement, Admin);
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("id", body.GetProperty("path").GetString());
+    }
 }

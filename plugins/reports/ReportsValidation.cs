@@ -11,7 +11,7 @@ namespace Qodalis.Cli.Plugin.Reports;
 public static class ReportsValidation
 {
     /// <summary>Paths of the API that stand where a report id would.</summary>
-    public static readonly string[] ReservedIds = ["categories", "preview", "compile", "sources", "providers", "import", "files", "definition-sources"];
+    public static readonly string[] ReservedIds = ["categories", "preview", "compile", "sources", "providers", "import", "files", "definition-sources", "runs"];
 
     private static readonly string[] Aggregates = ["sum", "avg", "count", "min", "max"];
     private static readonly string[] StatAggregates = ["sum", "avg", "count", "min", "max", "first", "last"];
