@@ -52,6 +52,8 @@
     <ItemGroup>
         <!-- The guides (cli.AddDocs(o => o.AddFolder("docs"))), read from the content root -->
         <None Update="docs\**\*.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <!-- Report definitions the files definition source reads (demo/reports/*.json) -->
+        <Content Update="reports\**\*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
 
 </Project>

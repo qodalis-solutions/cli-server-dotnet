@@ -1,0 +1,27 @@
+{
+    "id": "demo.orders-by-status",
+    "title": "Orders by status",
+    "description": "Loaded from demo/reports/orders-by-status.json by a files definition source: drop another *.json file in this folder and it appears as a read-only report",
+    "category": "Demo",
+    "icon": "🧾",
+    "parameters": [{ "key": "range", "label": "Period", "type": "dateRange", "default": "last-30-days" }],
+    "datasets": [
+        {
+            "id": "byStatus",
+            "source": {
+                "provider": "data-explorer",
+                "source": "demo-sqlite",
+                "query": "SELECT o.status AS status, COUNT(*) AS orders, SUM(o.amount) AS amount FROM orders o WHERE o.created_at >= @range_from AND o.created_at < @range_to GROUP BY o.status ORDER BY orders DESC"
+            },
+            "columns": [
+                { "key": "status", "type": "string", "label": "Status", "format": "badge" },
+                { "key": "orders", "type": "integer", "label": "Orders" },
+                { "key": "amount", "type": "number", "format": "currency", "currency": "USD", "label": "Amount" }
+            ]
+        }
+    ],
+    "blocks": [
+        { "id": "chart", "type": "chart", "dataset": "byStatus", "title": "Orders per status", "width": 6, "chart": { "kind": "donut", "x": "status", "series": [{ "column": "orders" }] } },
+        { "id": "table", "type": "table", "dataset": "byStatus", "width": 6, "totals": ["orders", "amount"] }
+    ]
+}

@@ -394,6 +394,8 @@ builder.Services
         cli.AddReports(r =>
         {
             foreach (var report in DemoReports.All()) r.AddReport(report);
+            // a files definition source: every *.json of demo/reports is a read-only report; add or edit one and it is reloaded
+            r.AddDefinitionFiles(["reports/*.json"]);
         });
         cli.AddReportsXlsx();
         cli.AddReportsPdf(o => o.ChromiumPath = Environment.GetEnvironmentVariable("QCLI_DEMO_CHROMIUM") ?? "");
