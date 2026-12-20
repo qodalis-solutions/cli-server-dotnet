@@ -296,16 +296,19 @@ public sealed partial class ReportsService
                 run.Id = runId;
                 run.Trigger = "export";
                 run.Files = [];
-                await ReplaceWithWorkAsync(run, work, ct);
+                await ReplaceWithWorkAsync(run, work, "running", ct);
             }
             else
             {
                 var parameters = work.Params.ToDictionary(p => p.Key, p => Js.Plain(p.Value));
                 run = await ExecuteAsync(def, parameters, work.TimeZone, caller, new ExecuteOptions("export", false, true, null, runId), ct);
-                await ReplaceWithWorkAsync(run, work, ct);
+                // Stays running until the file exists: a poll must not see done without its file
+                await ReplaceWithWorkAsync(run, work, run.Status == "failed" ? run.Status : "running", ct);
                 if (run.Status == "failed") throw new ReportException(500, "run_failed", $"the run failed: {run.Datasets.Values.FirstOrDefault(d => d.Error != null)?.Error?.Message ?? "no dataset ran"}");
             }
             var file = await MakeFileAsync(run, def, format, ReportsHttp.Options(work.Dataset, work.Block, work.Separator), true, ct);
+            // The file exists: now the run takes its final status (completed/partial) with the file
+            await ReplaceWithWorkAsync(run, work, run.Status, ct);
             await AuditAsync("reports.export", caller, $"reports:report/{def.Id}", $"Report exported as {format} by the worker", new() { ["format"] = format, ["runId"] = runId });
             await PublishAsync(ExportReadyEvent, new { runId, reportId = def.Id, format, user = work.User, name = file.Name }, work.UserId);
         }
@@ -315,9 +318,10 @@ public sealed partial class ReportsService
         }
     }
 
-    private async Task ReplaceWithWorkAsync(ReportRun run, ReportWork work, CancellationToken ct)
+    private async Task ReplaceWithWorkAsync(ReportRun run, ReportWork work, string status, CancellationToken ct)
     {
         var stored = StoredRun.From(run, true);
+        stored.Status = status;
         stored.Summary.Work = work;
         await Store.ReplaceRunAsync(stored, ct);
     }
