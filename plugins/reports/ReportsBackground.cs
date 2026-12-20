@@ -28,6 +28,8 @@ internal sealed class ReportsBackground(ReportsService service, IServiceProvider
             return;
         }
         service.AddContributedReports();
+        // a fault in a definition source stops the start (its failOnError): the exception is not caught here
+        await service.StartDefinitionSourcesAsync(cancellationToken);
         if (!options.Background) return;
         if (services.GetService<ICliEventBus>() is { } bus) _subscription = service.SubscribeSchedules(bus);
         _loop = Task.Run(() => LoopAsync(_stop.Token));
@@ -77,6 +79,7 @@ internal sealed class ReportsBackground(ReportsService service, IServiceProvider
         {
         }
         _subscription?.Dispose();
+        service.StopDefinitionSources();
         if (_loop != null)
         {
             try

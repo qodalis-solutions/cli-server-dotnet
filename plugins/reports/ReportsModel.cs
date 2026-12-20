@@ -197,6 +197,12 @@ public sealed class ReportDefinition
     public List<ReportBlock> Blocks { get; set; } = [];
     /// <summary><c>code</c> or <c>ui</c>, set by the server.</summary>
     public string Origin { get; set; } = "ui";
+    /// <summary>The definition source a <c>code</c> or seeded report came from (<c>code</c>, <c>plugins</c>, <c>files</c>, ...); null for a report made in the Console.</summary>
+    public string? OriginSource { get; set; }
+    /// <summary>The source's title (what the Console's badge says: "From &lt;title&gt;").</summary>
+    public string? OriginTitle { get; set; }
+    /// <summary>Where in that source: a file path (relative to the base folder), a configuration key or a URL without its query.</summary>
+    public string? OriginDetail { get; set; }
     public int Version { get; set; } = 1;
     public string? CreatedAt { get; set; }
     public string? UpdatedAt { get; set; }
@@ -495,6 +501,8 @@ public sealed class ReportException : Exception
         ["code_report"] = 409,
         ["id_taken"] = 409,
         ["jobs_unavailable"] = 409,
+        ["source_error"] = 422,
+        ["not_reloadable"] = 409,
         ["format_unavailable"] = 400,
         ["timeout"] = 504,
         ["dataset_failed"] = 500,

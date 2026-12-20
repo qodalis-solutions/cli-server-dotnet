@@ -56,6 +56,30 @@ public sealed class ReportsPluginEntry : ICliPluginEntry
             Key = "publicBaseUrl", Label = "Public base URL", Description = "https://example.com: download links start with it; empty: the address of the request that makes the link",
             Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 500 },
         },
+        new()
+        {
+            Key = "definitionFiles", Label = "Definition files", Description = "Report definition files (JSON) by path or glob (*, **); relative paths are under the server's data folder. Changes load without a restart",
+            Type = CliConfigEntryTypes.StringList, Default = new System.Text.Json.Nodes.JsonArray(),
+        },
+        new()
+        {
+            Key = "definitionDirectory", Label = "Definition folder", Description = "A folder whose *.json files are report definitions (a drop-in folder); relative paths are under the server's data folder",
+            Type = CliConfigEntryTypes.String, Default = "", Validation = new CliConfigValidation { Max = 500 },
+        },
+        new()
+        {
+            Key = "definitionUrls", Label = "Definition URLs", Description = "https URLs of report definitions (public hosts only), refreshed every 15 minutes",
+            Type = CliConfigEntryTypes.StringList, Default = new System.Text.Json.Nodes.JsonArray(),
+        },
+        new()
+        {
+            Key = "definitionUrlToken", Label = "Definition URL token", Description = "Sent as Authorization: Bearer to the definition URLs", Type = CliConfigEntryTypes.Secret,
+        },
+        new()
+        {
+            Key = "definitionMode", Label = "Definition mode", Description = "code: the reports of these sources are read-only and follow the source; seed: each is imported once as an editable report",
+            Type = CliConfigEntryTypes.Enum, Default = "code", Validation = new CliConfigValidation { Options = ["code", "seed"] },
+        },
     ];
 
     public void Register(CliPluginContext context)
@@ -75,6 +99,8 @@ public sealed class ReportsPluginEntry : ICliPluginEntry
             o.LiveSettings = () => new ReportsSettings
             {
                 MaxRows = (int)settings.Number("maxRows", maxRows), TimeoutSeconds = (int)settings.Number("timeoutSeconds", timeout), RunRetentionDays = (int)settings.Number("runRetentionDays", days),
+                DefinitionFiles = [.. settings.List("definitionFiles")], DefinitionDirectory = settings.Text("definitionDirectory"), DefinitionUrls = [.. settings.List("definitionUrls")],
+                DefinitionUrlToken = settings.Text("definitionUrlToken"), DefinitionMode = settings.Text("definitionMode") is { Length: > 0 } mode ? mode : "code",
             };
         });
     }
@@ -137,6 +163,7 @@ public static class CliBuilderReportsExtensions
         builder.Services.AddSingleton<ReportsService>();
         builder.Services.AddSingleton<ICliReports>(sp => sp.GetRequiredService<ReportsService>());
         builder.Services.AddSingleton<ICliCapabilitiesContributor, ReportsCapabilities>();
+        builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Health.ICliAttentionProvider, ReportsAttentionProvider>();
         builder.Services.AddHostedService<ReportsBackground>();
         builder.AddProcessor<ReportsCommands>();
         builder.Services.AddMcpToolProvider<ReportsMcpToolProvider>();

@@ -7,7 +7,7 @@ namespace Qodalis.Cli.Plugin.Reports;
 /// <summary>
 /// The reports MCP tools. Read-only (<c>readOnlyHint</c>): <c>reports_list</c>, <c>reports_get</c> (<c>reports:read</c>), <c>reports_run</c> (the summary and the
 /// first 50 rows of each dataset), <c>reports_export</c> (a signed download link) (<c>reports:run</c>), <c>reports_providers</c>, <c>reports_sources</c>
-/// and <c>reports_schema</c> (<c>reports:write</c>, as the service asks). They change data, so no read-only hint and a read-only MCP endpoint leaves them
+/// and <c>reports_schema</c> (<c>reports:write</c>, as the service asks), <c>reports_origins</c> (the definition sources, <c>reports:admin</c>). They change data, so no read-only hint and a read-only MCP endpoint leaves them
 /// out: <c>reports_create</c>, <c>reports_update</c>, <c>reports_delete</c>, <c>reports_preview</c> (an unsaved run), <c>reports_compile</c>
 /// (<c>reports:write</c>) and <c>reports_schedule_create/update/delete</c> (<c>reports:schedule</c>). Every call goes through
 /// <see cref="ReportsService"/>: its permissions (code sources need <c>reports:admin</c>) and audit apply. A failure is an error result with the
@@ -185,6 +185,20 @@ public sealed class ReportsMcpToolProvider(ReportsService service) : IMcpToolPro
                     var (items, total) = await service.ListReportsAsync(McpSchema.GetString(args, "q"), McpSchema.GetString(args, "category"), null, false,
                         (int?)McpSchema.GetInt64(args, "page") ?? 1, (int?)McpSchema.GetInt64(args, "size") ?? 25, caller, ct);
                     return Result(new { items, total }, items.Count == 0 ? "No reports" : string.Join('\n', items.Select(i => $"{i.Id}: {i.Title}{(string.IsNullOrEmpty(i.Category) ? "" : $" [{i.Category}]")}")));
+                }),
+            },
+            new()
+            {
+                Name = "reports_origins",
+                Description = "Where reports come from: the definition sources (code, plugins, configuration, files, folders, packages, URLs) with their mode, report count, last load and last error",
+                InputSchema = McpSchema.Object(new JsonObject()),
+                RequiredPermissions = [ReportsPermissions.Admin],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller, ct) =>
+                {
+                    var sources = await service.DefinitionSourcesAsync(caller, ct);
+                    return Result(new { sources },
+                        string.Join('\n', sources.Select(x => $"{x.Id} ({x.Kind}, {x.Mode}): {x.Reports} report(s){(x.Error == null ? "" : $" - ERROR {x.Error}")}")));
                 }),
             },
             new()

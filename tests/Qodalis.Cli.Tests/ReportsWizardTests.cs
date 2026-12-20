@@ -670,7 +670,7 @@ public sealed class ReportsWizardTests
     }
 
     /// <summary>Answers every request with <paramref name="answer"/>; records the urls.</summary>
-    private sealed class StubHttp(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> answer) : IHttpClientFactory
+    private sealed class StubHttp(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> answer) : IReportsFetchClient
     {
         public List<string> Urls { get; } = [];
 
@@ -680,7 +680,7 @@ public sealed class ReportsWizardTests
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json"), RequestMessage = request }
             : new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = request }));
 
-        public HttpClient CreateClient(string name) => new(new Handler(this));
+        public HttpClient Create() => new(new Handler(this));
 
         private sealed class Handler(StubHttp owner) : HttpMessageHandler
         {
@@ -711,7 +711,7 @@ public sealed class ReportsWizardTests
 
     private static Task<ReportsTestHost> ImportHostAsync(StubHttp http, ReportsImportLimits? limits = null) => HostAsync(services: s =>
     {
-        s.AddSingleton<IHttpClientFactory>(http);
+        s.AddSingleton<IReportsFetchClient>(http);
         s.AddSingleton<IReportsHostResolver>(new FakeResolver());
         if (limits != null) s.AddSingleton(limits);
     });
