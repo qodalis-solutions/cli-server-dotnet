@@ -405,7 +405,7 @@ public sealed class ReportRun
     /// <summary>Resolved (presets turned into <see cref="ReportRange"/>): strings, numbers, booleans, lists of text, ranges, nulls.</summary>
     public Dictionary<string, object?> Params { get; set; } = [];
     public string TimeZone { get; set; } = "UTC";
-    /// <summary><c>completed</c>, <c>failed</c> or <c>partial</c>.</summary>
+    /// <summary><c>completed</c>, <c>failed</c> or <c>partial</c>; <c>queued</c> and <c>running</c> while a run is handed to a worker (contract section 18).</summary>
     public string Status { get; set; } = "completed";
     public string StartedAt { get; set; } = "";
     public long Duration { get; set; }
@@ -506,6 +506,10 @@ public sealed class ReportException : Exception
         ["format_unavailable"] = 400,
         ["timeout"] = 504,
         ["dataset_failed"] = 500,
+        ["interrupted"] = 500,
+        ["no_worker"] = 504,
+        ["schedule_running"] = 409,
+        ["file_unavailable"] = 500,
     };
 
     public int Status { get; }

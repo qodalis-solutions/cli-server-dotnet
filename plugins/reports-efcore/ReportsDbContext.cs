@@ -21,13 +21,13 @@ public class ReportsDbContext : DbContext
 public static class ReportsModelBuilderExtensions
 {
     /// <summary>Base names of the tables (<c>QcliReports</c>, <c>QcliReportRuns</c>, … with the default prefix).</summary>
-    public const string Reports = "Reports", Runs = "ReportRuns", Schedules = "ReportSchedules", Favorites = "ReportFavorites";
+    public const string Reports = "Reports", Runs = "ReportRuns", Schedules = "ReportSchedules", Favorites = "ReportFavorites", Workers = "ReportWorkers";
 
     /// <summary>The base names of every table.</summary>
-    public static readonly IReadOnlyList<string> TableBaseNames = [Reports, Runs, Schedules, Favorites];
+    public static readonly IReadOnlyList<string> TableBaseNames = [Reports, Runs, Schedules, Favorites, Workers];
 
     /// <summary>
-    /// Adds the reports tables (<c>QcliReports</c>, <c>QcliReportRuns</c>, <c>QcliReportSchedules</c>, <c>QcliReportFavorites</c> unless
+    /// Adds the reports tables (<c>QcliReports</c>, <c>QcliReportRuns</c>, <c>QcliReportSchedules</c>, <c>QcliReportFavorites</c>, <c>QcliReportWorkers</c> unless
     /// <paramref name="table"/> names them) to <paramref name="modelBuilder"/>; call it from the host's <c>OnModelCreating</c>, and give the
     /// store the same names (<c>AddReportsEfCore&lt;THostContext&gt;(o =&gt; o.TablePrefix = …)</c>).
     /// </summary>
@@ -62,6 +62,7 @@ public static class ReportsModelBuilderExtensions
             e.Property(r => r.User).HasMaxLength(200);
             e.Property(r => r.TimeZone).HasMaxLength(200);
             e.Property(r => r.StartedAt).HasMaxLength(30);
+            e.Property(r => r.Worker).HasMaxLength(64);
         });
         modelBuilder.Entity<ReportScheduleEntity>(e =>
         {
@@ -85,6 +86,13 @@ public static class ReportsModelBuilderExtensions
             e.HasKey(f => new { f.UserId, f.ReportId });
             e.Property(f => f.UserId).HasMaxLength(200);
             e.Property(f => f.ReportId).HasMaxLength(64);
+        });
+        modelBuilder.Entity<ReportWorkerEntity>(e =>
+        {
+            e.ToTable(Name(Workers), schema);
+            e.HasKey(w => w.Id);
+            e.Property(w => w.Id).HasMaxLength(64);
+            e.Property(w => w.At).HasMaxLength(30);
         });
         return modelBuilder;
     }

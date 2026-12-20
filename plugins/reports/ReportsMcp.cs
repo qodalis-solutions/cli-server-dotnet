@@ -6,7 +6,7 @@ namespace Qodalis.Cli.Plugin.Reports;
 
 /// <summary>
 /// The reports MCP tools. Read-only (<c>readOnlyHint</c>): <c>reports_list</c>, <c>reports_get</c> (<c>reports:read</c>), <c>reports_run</c> (the summary and the
-/// first 50 rows of each dataset), <c>reports_export</c> (a signed download link) (<c>reports:run</c>), <c>reports_providers</c>, <c>reports_sources</c>
+/// first 50 rows of each dataset), <c>reports_export</c> (a signed download link, or <c>{ status: "queued", runId }</c> for a format only a worker makes) (<c>reports:run</c>), <c>reports_run_status</c> (<c>reports:read</c>), <c>reports_providers</c>, <c>reports_sources</c>
 /// and <c>reports_schema</c> (<c>reports:write</c>, as the service asks), <c>reports_origins</c> (the definition sources, <c>reports:admin</c>). They change data, so no read-only hint and a read-only MCP endpoint leaves them
 /// out: <c>reports_create</c>, <c>reports_update</c>, <c>reports_delete</c>, <c>reports_preview</c> (an unsaved run), <c>reports_compile</c>
 /// (<c>reports:write</c>) and <c>reports_schedule_create/update/delete</c> (<c>reports:schedule</c>). Every call goes through
@@ -244,10 +244,26 @@ public sealed class ReportsMcpToolProvider(ReportsService service) : IMcpToolPro
                 {
                     var id = McpSchema.GetString(args, "id") ?? "";
                     var format = McpSchema.GetString(args, "format") ?? "";
-                    var file = await service.ExportReportAsync(id, format, ParamsOf(args), McpSchema.GetString(args, "timeZone") ?? "UTC",
+                    var outcome = await service.ExportReportOrQueueAsync(id, format, ParamsOf(args), McpSchema.GetString(args, "timeZone") ?? "UTC",
                         ReportsHttp.Options(McpSchema.GetString(args, "dataset"), McpSchema.GetString(args, "block"), null), caller, ct);
+                    if (outcome.Queued is { } queued)
+                        return Result(new { status = "queued", runId = queued.RunId }, $"Queued: a worker makes the {format} file (run {queued.RunId}). Ask reports_run_status for it");
+                    var file = outcome.File!;
                     var link = await service.CreateLinkAsync(id, file.Run.Id, format, null, caller, ct);
                     return Result(new { name = file.Name, size = file.Bytes.Length, url = link.Url, expiresAt = link.ExpiresAt }, $"{file.Name}: {link.Url} (until {link.ExpiresAt})");
+                }),
+            },
+            new()
+            {
+                Name = "reports_run_status",
+                Description = "How a run handed to a worker is going (an export in a format only the worker makes): queued, running, done (with the signed download link) or failed (with the error)",
+                InputSchema = McpSchema.Object(new JsonObject { ["runId"] = McpSchema.Property("string", "The runId reports_export answered") }, "runId"),
+                RequiredPermissions = [ReportsPermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller, ct) =>
+                {
+                    var view = await service.RunStatusAsync(McpSchema.GetString(args, "runId") ?? "", caller, ct);
+                    return Result(view, view.Status == "done" && view.File != null ? $"{view.File.Name}: {view.File.Url} (until {view.File.ExpiresAt})" : $"Run {view.RunId}: {view.Status}{(view.Error != null ? $" ({view.Error.Message})" : "")}");
                 }),
             },
             new()

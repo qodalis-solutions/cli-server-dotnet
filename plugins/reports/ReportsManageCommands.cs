@@ -327,7 +327,13 @@ internal sealed class ScheduleRunNow : ScheduleProcessor
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, ReportsCaller caller, CancellationToken ct)
     {
         var (reportId, sid) = await ResolveAsync(command, "usage: reports schedules run <schedule-id>", ct);
-        var run = await Service.RunScheduleNowAsync(reportId, sid, caller, ct);
+        var outcome = await Service.RunScheduleNowAsync(reportId, sid, caller, ct);
+        if (outcome.Queued is { } queued)
+        {
+            output.Success($"Queued: runs in the worker (run {queued.RunId}).");
+            return 0;
+        }
+        var run = outcome.Run!;
         output.Success($"Ran {run.ReportTitle}: {run.Status} (run {run.Id}).");
         return 0;
     }

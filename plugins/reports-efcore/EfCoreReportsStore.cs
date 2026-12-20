@@ -27,6 +27,9 @@ public sealed class EfCoreReportsStore<TContext> : IReportsStore where TContext 
     private static readonly JsonSerializerOptions Json = ReportsJson.Options;
     private const int Chunk = 400;
 
+    /// <summary>The columns of the runs table added after the first release (migration <c>2</c>).</summary>
+    public static readonly string[] RunColumns = ["Worker"];
+
     private readonly IServiceProvider _services;
     private readonly bool _ensureCreated;
     private readonly SemaphoreSlim _initLock = new(1, 1);
@@ -72,6 +75,8 @@ public sealed class EfCoreReportsStore<TContext> : IReportsStore where TContext 
                 if (!_initialized)
                 {
                     await QcliEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>(), ct);
+                    // a store of an earlier release: the column of the runs handed to workers (the ReportWorkers table is created by EnsureAsync)
+                    await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, lease.Db.Model.FindEntityType(typeof(ReportRunEntity))!.GetTableName()!, RunColumns, ct);
                     _initialized = true;
                 }
             }
@@ -169,6 +174,67 @@ public sealed class EfCoreReportsStore<TContext> : IReportsStore where TContext 
         e.Id = r.Id; e.ReportId = r.ReportId; e.ReportVersion = r.ReportVersion; e.Status = r.Status; e.Trigger = r.Trigger; e.User = r.User;
         e.Params = Ser(r.Params); e.TimeZone = r.TimeZone; e.StartedAt = r.StartedAt; e.Duration = r.Duration; e.Summary = Ser(r.Summary);
         e.Data = r.Data == null ? null : Ser(r.Data); e.Files = Ser(r.Files);
+    }
+
+    public async Task ReplaceRunAsync(StoredRun run, CancellationToken cancellationToken = default)
+    {
+        await using var l = await OpenAsync(cancellationToken);
+        l.Db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+        var existing = await l.Db.Set<ReportRunEntity>().FirstOrDefaultAsync(r => r.Id == run.Id, cancellationToken);
+        if (existing == null) return;
+        Fill(existing, run);
+        await l.Db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<StoredRun>> ListWorkAsync(IReadOnlyCollection<string> statuses, int limit, CancellationToken cancellationToken = default)
+    {
+        if (statuses.Count == 0) return [];
+        var wanted = statuses.ToList();
+        await using var l = await OpenAsync(cancellationToken);
+        var rows = await l.Db.Set<ReportRunEntity>().Where(r => wanted.Contains(r.Status)).OrderBy(r => r.StartedAt).ThenBy(r => r.Id).Take(Math.Max(0, limit)).ToListAsync(cancellationToken);
+        return rows.Select(Map).ToList();
+    }
+
+    public async Task<bool> ClaimRunAsync(string id, string worker, CancellationToken cancellationToken = default)
+    {
+        await using var l = await OpenAsync(cancellationToken);
+        // one UPDATE decides the winner (the others find the status changed); the row says who it was
+        await l.Db.Set<ReportRunEntity>().Where(r => r.Id == id && r.Status == "queued").ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, "running").SetProperty(r => r.Worker, worker), cancellationToken);
+        var row = await l.Db.Set<ReportRunEntity>().Where(r => r.Id == id).Select(r => new { r.Status, r.Worker }).FirstOrDefaultAsync(cancellationToken);
+        return row is { Status: "running" } && row.Worker == worker;
+    }
+
+    public async Task SaveWorkerAsync(ReportWorker worker, CancellationToken cancellationToken = default)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            await using var l = await OpenAsync(cancellationToken);
+            var formats = Ser(worker.Formats);
+            var changed = await l.Db.Set<ReportWorkerEntity>().Where(w => w.Id == worker.Id).ExecuteUpdateAsync(s => s.SetProperty(w => w.Formats, formats).SetProperty(w => w.At, worker.At), cancellationToken);
+            if (changed > 0) return;
+            l.Db.Set<ReportWorkerEntity>().Add(new ReportWorkerEntity { Id = worker.Id, Formats = formats, At = worker.At });
+            try
+            {
+                await l.Db.SaveChangesAsync(cancellationToken);
+                return;
+            }
+            catch (DbUpdateException ex) when (attempt == 0 && QcliEfStoreSchema.IsUniqueViolation(ex))
+            {
+                // the same worker saved at once: the second attempt updates it
+            }
+        }
+    }
+
+    public async Task DeleteWorkerAsync(string id, CancellationToken cancellationToken = default)
+    {
+        await using var l = await OpenAsync(cancellationToken);
+        await l.Db.Set<ReportWorkerEntity>().Where(w => w.Id == id).ExecuteDeleteAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<ReportWorker>> ListWorkersAsync(CancellationToken cancellationToken = default)
+    {
+        await using var l = await OpenAsync(cancellationToken);
+        return (await l.Db.Set<ReportWorkerEntity>().OrderBy(w => w.Id).ToListAsync(cancellationToken)).Select(w => new ReportWorker { Id = w.Id, Formats = De<List<string>>(w.Formats, []), At = w.At }).ToList();
     }
 
     public async Task SaveRunAsync(StoredRun run, CancellationToken cancellationToken = default)

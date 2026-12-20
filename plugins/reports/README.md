@@ -22,16 +22,16 @@ cli.AddReports(r => r
 
 ## MCP tools
 
-With MCP enabled (`cli.AddMcp()`), 16 tools, each checked against the caller's permissions:
+With MCP enabled (`cli.AddMcp()`), 17 tools, each checked against the caller's permissions:
 
-- **Read and run**: `reports_list`, `reports_get` (`reports:read`); `reports_run`, `reports_export` (`reports:run`; the export answers a signed download link).
+- **Read and run**: `reports_list`, `reports_get` (`reports:read`); `reports_run`, `reports_export` (`reports:run`; the export answers a signed download link, or `{ status: "queued", runId }` when a worker makes the format); `reports_run_status` (`reports:read`; follows a queued run).
 - **Sources and authoring** (`reports:write`): `reports_providers`, `reports_sources`, `reports_schema`, `reports_preview`, `reports_compile`, `reports_create`, `reports_update`, `reports_delete`.
 - **Origins** (`reports:admin`): `reports_origins` (the [definition sources](#definition-sources), their state and errors).
 - **Schedules** (`reports:schedule`): `reports_schedule_create`, `reports_schedule_update`, `reports_schedule_delete`.
 
 ## Terminal commands
 
-`reports list|show|run|export|runs|schedules <id>`, `reports origins` and `origins reload <id>` (the definition sources, `reports:admin`), `schedule run <report-id> <schedule-id>`, and reports are created and edited from the terminal too (reports:write). Every step is a prompt with a flag of the same name: a wizard in the web terminal, flags in scripts, jobs and MCP (a missing value with nobody to ask is one error naming the flag; confirmations take `--yes`).
+`reports list|show|run|export|run-status|runs|schedules <id>`, `reports origins` and `origins reload <id>` (the definition sources, `reports:admin`), `schedule run <report-id> <schedule-id>`, and reports are created and edited from the terminal too (reports:write). Every step is a prompt with a flag of the same name: a wizard in the web terminal, flags in scripts, jobs and MCP (a missing value with nobody to ask is one error naming the flag; confirmations take `--yes`).
 
 - `reports create` (wizard: id, title, category, permission, parameters, datasets with the visual builder or a query and a preview, blocks suggested from the data, summary). Script grammar, where **the order of the flags matters**: details `--id --title --category --description --required-permission --icon`; `--param-def key:type[:default]` (repeat; `key*` is required) with `--param-options key=a,b=Label` (comma-separated values, each optionally `value=Label`; a value without a label is its own label; one flag per parameter); `--dataset <id>` starts a dataset and the flags after it belong to it: `--provider --source`, then `--query` or `--query-file` or the visual builder `--table --column name[:function[:alias]] --where "col op value|@param" --order col[:desc] --limit`, and `--map queryParam=reportParam`; `--block <id>` starts a block: `--type stat|table|chart|text --on <dataset> --block-title --width` and per type `--value --aggregate --label --format` (stat), `--columns --sort` (table), `--kind --x --y col[:aggregate] --split --bucket --format` (chart), `--markdown` (text). Without `--block`, the suggested blocks are added (`--no-blocks` adds none). Also `--json` / `--definition-file`, `--no-preview`, `--yes`. Repeat a flag for several.
 
@@ -47,6 +47,41 @@ With MCP enabled (`cli.AddMcp()`), 16 tools, each checked against the caller's p
 - A definition error prints `Error: <path>: <message>` (exit 1); a cancelled prompt prints `Cancelled.` (exit 1). The MCP tools answer the same text (`<path>: <message>`) with `{ error, code, path }` as structured content.
 - `reports schedules add <id>` (cron presets, IANA time zone, params, formats, delivery), `reports schedules rm|enable|disable|run <schedule-id>`. A schedule runs now in either form: `reports schedules run <schedule-id>` or `reports schedule run <report-id> <schedule-id>`.
 - `requiredPermission` is chosen from the server's permission catalog; a name outside it is accepted only with `--required-permission`.
+
+## API and worker
+
+A host that keeps Chromium (and the background work) out of its API runs the plugin twice: in the API with `Background = false` and no
+`Qodalis.Cli.Plugin.Reports.Pdf`, in a worker with `Background = true` and the PDF exporter. Both use the same reports database, the same
+jobs plugin store and **the same files directory** (`FilesDir`: a shared volume, the worker writes the file and the API serves its link). A
+process that cannot do a piece of work hands it to one that can; without the jobs plugin nothing changes (schedules stay 409
+`jobs_unavailable`, a missing format stays 400 `format_unavailable`).
+
+- **The channel** is a queue in the reports store, not the jobs scheduler (a scheduler only runs the jobs registered in its own process): a
+  run in status `queued` that carries its request (`summary.work`). Every process with `Background = true` and the jobs plugin looks at the
+  queue every 5 seconds (a hosted service) and takes the runs it can do; the claim is one atomic `UPDATE ... WHERE Status = 'queued'` (EF
+  Core `ExecuteUpdate`, then the row is read back and is yours when `Worker` is you), so two workers never run one. A queued run nobody
+  takes fails after 10 minutes (`no_worker`), a `running` one of a worker that stopped fails as `interrupted`. The EF Core store has the
+  `Worker` column of `QcliReportRuns` and the `QcliReportWorkers` table (migration `2` of the `qcli-reports` source; the store adds them to
+  tables of an earlier release on first use).
+- **Which formats a worker has**: each background process with the jobs plugin writes a heartbeat row (`QcliReportWorkers`: its exporter
+  formats and the time) at start and every minute and deletes it at shutdown; one younger than 3 minutes is alive. `/capabilities` →
+  `reports.formats` (this process), `reports.queuedFormats` (format names only a live worker has; read every 30 seconds) and
+  `reports.timeoutSeconds`.
+- **Exports**: `GET` or `POST /{id}/export` (and `GET /{id}/runs/{runId}/export`, which reuses the stored run's rows) in a format this
+  process lacks and a live worker has answers **202** `{ runId, reportId, status: "queued", format }`. `GET /runs/{runId}` answers
+  `{ runId, reportId, kind, status: "queued" | "running" | "done" | "failed", format?, queuedAt, error?, file? }`; `done` carries
+  `file: { format, name, size, url, expiresAt }` (a signed link that works without signing in). A worker whose file is not in the API's
+  `FilesDir` ends the run as `failed` with `file_unavailable`. The worker publishes `reports:export-ready` (`runId`, `reportId`, `format`,
+  `user`, `name`) or `reports:export-failed` (`error`) to the user who asked. With no live worker that has the format the answer stays 400
+  `format_unavailable` (`... and no worker that can make it is running`).
+- **Run now** (`POST /{id}/schedules/{sid}/run-now`) from a process that does not run the background work, or whose schedule has a format only
+  a worker makes, answers **202** `{ queued: true, job: "reports:schedule:<sid>", runId }`; the worker triggers that job, which takes the
+  run id, so its history and logs are in the jobs plugin. A schedule can use a format only the worker has.
+- **Terminal and MCP**: `reports export <id> --format pdf` shows a spinner while the worker works (up to `TimeoutSeconds` + 30 seconds) and
+  prints the link; `reports run-status <runId>` shows a run later; `reports schedule run` prints `Queued: runs in the worker (run <id>)`.
+  `reports_export` answers `{ status: "queued", runId }` and `reports_run_status` follows it.
+
+Options: `WorkPollMilliseconds` (default 5000; 0: no timer, call `ProcessWorkAsync()`), `WaitPollMilliseconds` (default 1000), `WorkerId`.
 
 ## Definition sources
 

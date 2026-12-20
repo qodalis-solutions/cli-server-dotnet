@@ -42,7 +42,7 @@ public sealed class ReportsEfCoreTests : IAsyncLifetime
         return Task.CompletedTask;
     }
 
-    private static readonly string[] SpecTables = ["QcliReportFavorites", "QcliReportRuns", "QcliReportSchedules", "QcliReports"];
+    private static readonly string[] SpecTables = ["QcliReportFavorites", "QcliReportRuns", "QcliReportSchedules", "QcliReportWorkers", "QcliReports"];
 
     private List<string> Query(string sql)
     {
@@ -86,12 +86,41 @@ public sealed class ReportsEfCoreTests : IAsyncLifetime
         await sp.GetRequiredService<IReportsStore>().EnsureReadyAsync();
         Assert.Equal(SpecTables, Tables());
         Assert.Equal(["Id", "Title", "Category", "Definition", "Version", "CreatedAt", "UpdatedAt", "UpdatedBy"], Columns("QcliReports"));
-        Assert.Equal(["Id", "ReportId", "ReportVersion", "Status", "Trigger", "User", "Params", "TimeZone", "StartedAt", "Duration", "Summary", "Data", "Files"], Columns("QcliReportRuns"));
+        Assert.Equal(["Id", "ReportId", "ReportVersion", "Status", "Trigger", "User", "Params", "TimeZone", "StartedAt", "Duration", "Summary", "Data", "Files", "Worker"], Columns("QcliReportRuns"));
+        Assert.Equal(["Id", "Formats", "At"], Columns("QcliReportWorkers"));
         Assert.Equal(["Id", "ReportId", "Name", "Cron", "TimeZone", "Params", "Formats", "Delivery", "Enabled", "LastRunAt", "LastRunId", "LastStatus", "CreatedAt", "UpdatedAt"], Columns("QcliReportSchedules"));
         Assert.Equal(["UserId", "ReportId"], Columns("QcliReportFavorites"));
         Assert.Contains("IX_QcliReportRuns_ReportId", Indexes("QcliReportRuns"));
         Assert.Contains("IX_QcliReportRuns_StartedAt", Indexes("QcliReportRuns"));
         Assert.Contains("IX_QcliReportSchedules_ReportId", Indexes("QcliReportSchedules"));
+    }
+
+    [Fact]
+    public async Task AStoreOfAnEarlierRelease_GetsTheWorkerColumnAndTheWorkersTable()
+    {
+        // the tables as the release before the work queue made them: no Worker column, no QcliReportWorkers
+        await using (var first = Services(cli => cli.AddReportsEfCore(o => o.UseSqlite(ConnectionString))))
+            await first.GetRequiredService<IReportsStore>().EnsureReadyAsync();
+        SqliteConnection.ClearAllPools();
+        using (var connection = new SqliteConnection(ConnectionString))
+        {
+            connection.Open();
+            foreach (var sql in new[] { "ALTER TABLE QcliReportRuns DROP COLUMN Worker", "DROP TABLE QcliReportWorkers" })
+            {
+                using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                command.ExecuteNonQuery();
+            }
+        }
+        SqliteConnection.ClearAllPools();
+        Assert.DoesNotContain("Worker", Columns("QcliReportRuns"));
+        await using var sp = Services(cli => cli.AddReportsEfCore(o => o.UseSqlite(ConnectionString)));
+        var store = sp.GetRequiredService<IReportsStore>();
+        await store.EnsureReadyAsync();
+        Assert.Contains("Worker", Columns("QcliReportRuns"));
+        Assert.Contains("QcliReportWorkers", Tables());
+        await store.SaveWorkerAsync(new ReportWorker { Id = "w", Formats = ["pdf"], At = "2026-12-19T10:00:00.000Z" });
+        Assert.Equal(["w"], (await store.ListWorkersAsync()).Select(w => w.Id));
     }
 
     [Fact]
@@ -115,7 +144,7 @@ public sealed class ReportsEfCoreTests : IAsyncLifetime
             o.Tables["ReportFavorites"] = "MyFavs";
         }));
         await sp.GetRequiredService<IReportsStore>().EnsureReadyAsync();
-        Assert.Equal(["MyFavs", "RptReportRuns", "RptReportSchedules", "RptReports"], Tables());
+        Assert.Equal(["MyFavs", "RptReportRuns", "RptReportSchedules", "RptReportWorkers", "RptReports"], Tables());
     }
 
     [Fact]
@@ -160,6 +189,12 @@ public sealed class ReportsEfCoreTests : IAsyncLifetime
         public Task SaveRunAsync(StoredRun r, CancellationToken c = default) => _inner.SaveRunAsync(r, c);
         public Task UpdateRunAsync(string id, List<ReportFile>? f, Dictionary<string, List<object?[]>>? d, CancellationToken c = default) => _inner.UpdateRunAsync(id, f, d, c);
         public Task<StoredRun?> GetRunAsync(string id, CancellationToken c = default) => _inner.GetRunAsync(id, c);
+        public Task ReplaceRunAsync(StoredRun run, CancellationToken c = default) => _inner.ReplaceRunAsync(run, c);
+        public Task<IReadOnlyList<StoredRun>> ListWorkAsync(IReadOnlyCollection<string> statuses, int limit, CancellationToken c = default) => _inner.ListWorkAsync(statuses, limit, c);
+        public Task<bool> ClaimRunAsync(string id, string worker, CancellationToken c = default) => _inner.ClaimRunAsync(id, worker, c);
+        public Task SaveWorkerAsync(ReportWorker worker, CancellationToken c = default) => _inner.SaveWorkerAsync(worker, c);
+        public Task DeleteWorkerAsync(string id, CancellationToken c = default) => _inner.DeleteWorkerAsync(id, c);
+        public Task<IReadOnlyList<ReportWorker>> ListWorkersAsync(CancellationToken c = default) => _inner.ListWorkersAsync(c);
         public Task<(IReadOnlyList<StoredRun> Items, int Total)> ListRunsAsync(string r, int s, int t, CancellationToken c = default) => _inner.ListRunsAsync(r, s, t, c);
         public Task<IReadOnlyList<string>> DeleteRunsAsync(string? b = null, string? r = null, CancellationToken c = default) => _inner.DeleteRunsAsync(b, r, c);
         public Task<IReadOnlyList<ReportSchedule>> ListSchedulesAsync(string? r = null, CancellationToken c = default) => _inner.ListSchedulesAsync(r, c);
@@ -215,7 +250,7 @@ public sealed class ReportsEfCoreTests : IAsyncLifetime
         });
         var databases = h.Host.Services.GetRequiredService<CliDatabases>();
         var status = await databases.Require("cli").StatusAsync();
-        Assert.Equal(["qcli-reports:1 applied"], status.Select(s => $"{s.Source}:{s.Id} {s.Status}"));
+        Assert.Equal(["qcli-reports:1 applied", "qcli-reports:2 applied"], status.Select(s => $"{s.Source}:{s.Id} {s.Status}"));
         Assert.Equal(SpecTables, Tables().Where(t => t.StartsWith("QcliReport", StringComparison.Ordinal)).ToList());
 
         // and the store works on them without creating anything itself

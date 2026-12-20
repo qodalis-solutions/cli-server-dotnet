@@ -13,7 +13,7 @@ internal sealed class ReportScheduleJob(ReportsService service, string scheduleI
 {
     public async Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken)
     {
-        var run = await service.RunScheduleAsync(scheduleId, cancellationToken);
+        var run = await service.RunScheduleAsync(scheduleId, service.TakeHandedRun(scheduleId), cancellationToken);
         context.Properties["runId"] = run.Id;
         context.Properties["status"] = run.Status;
         context.Logger.Info($"Report {run.ReportId} ran: {run.Status}");
@@ -71,8 +71,10 @@ public sealed partial class ReportsService
             formats = fa.Select(f => (string)f!).ToList();
         }
         else formats = current?.Formats ?? ["html"];
+        // A format only a worker has is allowed: the worker makes the schedule's files
+        var workers = formats.Any(f => !_exporters.ContainsKey(f)) ? await LiveWorkerFormatsAsync() : [];
         foreach (var f in formats)
-            if (!_exporters.ContainsKey(f)) throw ReportException.Of("format_unavailable", $"the format \"{f}\" is not available", ("format", f));
+            if (!_exporters.ContainsKey(f) && !workers.Contains(f)) throw ReportException.Of("format_unavailable", HasScheduler ? NoWorker(f) : $"the format \"{f}\" is not available", ("format", f));
         ScheduleDelivery? delivery = null;
         var hasDelivery = body.ContainsKey("delivery");
         var raw = hasDelivery ? body["delivery"] : null;
@@ -92,7 +94,6 @@ public sealed partial class ReportsService
             else throw BadField("delivery.kind is messaging or hook", "delivery.kind");
         }
         var enabled = body["enabled"] == null ? current?.Enabled ?? true : body["enabled"] is JsonValue ev && ev.TryGetValue<bool>(out var eb) && eb;
-        await Task.CompletedTask;
         return new ReportSchedule { Name = name, Cron = cron, TimeZone = timeZone, Params = parameters, Formats = formats, Delivery = delivery, Enabled = enabled };
     }
 
@@ -153,14 +154,30 @@ public sealed partial class ReportsService
         await PublishChangedAsync();
     }
 
-    public async Task<ReportRun> RunScheduleNowAsync(string reportId, string scheduleId, ReportsCaller caller, CancellationToken ct = default)
+    /// <summary>
+    /// Runs a schedule now. A process that does not run the background work, or lacks a format of the schedule that a live worker has, hands the
+    /// run to the worker (a <c>queued</c> run, contract section 18) and answers the queued run.
+    /// </summary>
+    public async Task<ScheduleRunOutcome> RunScheduleNowAsync(string reportId, string scheduleId, ReportsCaller caller, CancellationToken ct = default)
     {
         var def = await RequireDefinitionAsync(reportId, ct);
         RequireAccess(def, caller, ReportsPermissions.Schedule);
         RequireJobs();
-        await RequireScheduleAsync(reportId, scheduleId, ct);
-        await AuditAsync("reports.schedule.run", caller, $"reports:schedule/{scheduleId}", "Schedule run now", new() { ["reportId"] = reportId });
-        return await RunScheduleAsync(scheduleId, ct);
+        var schedule = await RequireScheduleAsync(reportId, scheduleId, ct);
+        var missing = schedule.Formats.Where(f => !_exporters.ContainsKey(f)).ToList();
+        var handOff = !_options.Background;
+        if (!handOff && missing.Count > 0)
+        {
+            var workers = await LiveWorkerFormatsAsync(ct);
+            var lacking = missing.Where(f => !workers.Contains(f)).ToList();
+            if (lacking.Count > 0) throw ReportException.Of("format_unavailable", NoWorker(lacking[0]), ("format", lacking[0]));
+            handOff = true;
+        }
+        await AuditAsync("reports.schedule.run", caller, $"reports:schedule/{scheduleId}", handOff ? "Schedule run now (handed to the worker)" : "Schedule run now", handOff ? new() { ["reportId"] = reportId, ["queued"] = true } : new() { ["reportId"] = reportId });
+        if (!handOff) return new ScheduleRunOutcome(await RunScheduleAsync(scheduleId, ct), null);
+        var queued = await QueueRunAsync(def, "schedule", new ReportWork { Kind = "schedule", ScheduleId = scheduleId, Params = new Dictionary<string, object?>(schedule.Params), TimeZone = schedule.TimeZone }, caller, ct);
+        queued.Job = ScheduleJobId(scheduleId);
+        return new ScheduleRunOutcome(null, queued);
     }
 
     private async Task<ReportSchedule> RequireScheduleAsync(string reportId, string scheduleId, CancellationToken ct)
@@ -170,7 +187,23 @@ public sealed partial class ReportsService
     }
 
     /// <summary>Runs a schedule: the report with the schedule's parameters (presets resolved now in its time zone), its files, then the delivery.</summary>
-    public async Task<ReportRun> RunScheduleAsync(string scheduleId, CancellationToken ct = default)
+    public Task<ReportRun> RunScheduleAsync(string scheduleId, CancellationToken ct = default) => RunScheduleAsync(scheduleId, null, ct);
+
+    /// <summary>Runs a schedule; with <paramref name="handedRunId"/> the run is the one handed to this worker (it ends that row, and a failure ends it <c>failed</c>).</summary>
+    public async Task<ReportRun> RunScheduleAsync(string scheduleId, string? handedRunId, CancellationToken ct)
+    {
+        try
+        {
+            return await RunScheduleCoreAsync(scheduleId, handedRunId, ct);
+        }
+        catch (Exception ex) when (handedRunId != null && ex is not OperationCanceledException)
+        {
+            await FailWorkAsync(handedRunId, ex);
+            throw;
+        }
+    }
+
+    private async Task<ReportRun> RunScheduleCoreAsync(string scheduleId, string? handedRunId, CancellationToken ct)
     {
         var s = await Store.GetScheduleAsync(scheduleId, ct) ?? throw ReportException.Of("not_found", $"the schedule \"{scheduleId}\" does not exist");
         var def = await FindDefinitionAsync(s.ReportId, ct);
@@ -189,7 +222,7 @@ public sealed partial class ReportsService
             throw ReportException.Of("not_found", $"the report \"{s.ReportId}\" of the schedule does not exist");
         }
         var caller = ReportsCaller.System($"schedule:{s.Name}");
-        var run = await ExecuteAsync(def, s.Params, s.TimeZone, caller, new ExecuteOptions("schedule", true, true), ct);
+        var run = await ExecuteAsync(def, s.Params, s.TimeZone, caller, new ExecuteOptions("schedule", true, true, null, handedRunId, handedRunId != null), ct);
         if (run.Status == "failed")
         {
             await Finish(run, "failed");

@@ -47,6 +47,9 @@ public class ReportRunEntity
 
     /// <summary>JSON array of files.</summary>
     public string Files { get; set; } = "[]";
+
+    /// <summary>The process that claimed the run handed to a worker (contract section 18); null for every other run.</summary>
+    public string? Worker { get; set; }
 }
 
 /// <summary>A row of <c>QcliReportSchedules</c>.</summary>
@@ -80,4 +83,16 @@ public class ReportFavoriteEntity
 {
     public string UserId { get; set; } = "";
     public string ReportId { get; set; } = "";
+}
+
+/// <summary>A row of <c>QcliReportWorkers</c>: a process that runs the background work, its exporter formats and its last heartbeat.</summary>
+public class ReportWorkerEntity
+{
+    public string Id { get; set; } = "";
+
+    /// <summary>JSON array of format names.</summary>
+    public string Formats { get; set; } = "[]";
+
+    /// <summary>ISO 8601 UTC text.</summary>
+    public string At { get; set; } = "";
 }

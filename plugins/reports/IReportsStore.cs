@@ -19,6 +19,20 @@ public interface IReportsStore
     Task UpdateRunAsync(string id, List<ReportFile>? files, Dictionary<string, List<object?[]>>? data, CancellationToken cancellationToken = default);
     Task<StoredRun?> GetRunAsync(string id, CancellationToken cancellationToken = default);
 
+    /// <summary>Overwrites a stored run (a run handed to a worker finishing: status, summary, rows, files); nothing when it does not exist.</summary>
+    Task ReplaceRunAsync(StoredRun run, CancellationToken cancellationToken = default);
+
+    /// <summary>The runs handed to workers in these statuses (<c>queued</c>, <c>running</c>), oldest first.</summary>
+    Task<IReadOnlyList<StoredRun>> ListWorkAsync(IReadOnlyCollection<string> statuses, int limit, CancellationToken cancellationToken = default);
+
+    /// <summary>Takes a <c>queued</c> run for <paramref name="worker"/>: true when this call took it (atomic: two workers never both win).</summary>
+    Task<bool> ClaimRunAsync(string id, string worker, CancellationToken cancellationToken = default);
+
+    /// <summary>Writes (replaces) a worker's heartbeat row.</summary>
+    Task SaveWorkerAsync(ReportWorker worker, CancellationToken cancellationToken = default);
+    Task DeleteWorkerAsync(string id, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ReportWorker>> ListWorkersAsync(CancellationToken cancellationToken = default);
+
     /// <summary>A report's runs, newest first.</summary>
     Task<(IReadOnlyList<StoredRun> Items, int Total)> ListRunsAsync(string reportId, int skip, int take, CancellationToken cancellationToken = default);
 
@@ -43,6 +57,8 @@ public sealed class InMemoryReportsStore : IReportsStore
     private readonly Dictionary<string, string> _runs = [];
     private readonly Dictionary<string, string> _schedules = [];
     private readonly Dictionary<string, HashSet<string>> _favorites = [];
+    private readonly Dictionary<string, string> _workers = [];
+    private readonly Dictionary<string, string> _claims = [];
 
     // stored as JSON text: what a caller gets is a copy, like a database
     private static string Ser<T>(T v) => System.Text.Json.JsonSerializer.Serialize(v, ReportsJson.Options);
@@ -93,6 +109,50 @@ public sealed class InMemoryReportsStore : IReportsStore
             _runs[id] = Ser(run);
         }
         return Task.CompletedTask;
+    }
+
+    public Task ReplaceRunAsync(StoredRun run, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+            if (_runs.ContainsKey(run.Id)) _runs[run.Id] = Ser(run);
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<StoredRun>> ListWorkAsync(IReadOnlyCollection<string> statuses, int limit, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+            return Task.FromResult<IReadOnlyList<StoredRun>>(_runs.Values.Select(De<StoredRun>).Where(r => statuses.Contains(r.Status)).OrderBy(r => r.StartedAt, StringComparer.Ordinal).ThenBy(r => r.Id, StringComparer.Ordinal).Take(limit).ToList());
+    }
+
+    public Task<bool> ClaimRunAsync(string id, string worker, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            if (!_runs.TryGetValue(id, out var s)) return Task.FromResult(false);
+            var run = De<StoredRun>(s);
+            if (run.Status != "queued") return Task.FromResult(false);
+            run.Status = "running";
+            _runs[id] = Ser(run);
+            _claims[id] = worker;
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task SaveWorkerAsync(ReportWorker worker, CancellationToken cancellationToken = default)
+    {
+        lock (_gate) _workers[worker.Id] = Ser(worker);
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteWorkerAsync(string id, CancellationToken cancellationToken = default)
+    {
+        lock (_gate) _workers.Remove(id);
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<ReportWorker>> ListWorkersAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_gate) return Task.FromResult<IReadOnlyList<ReportWorker>>(_workers.Values.Select(De<ReportWorker>).ToList());
     }
 
     public Task<StoredRun?> GetRunAsync(string id, CancellationToken cancellationToken = default)

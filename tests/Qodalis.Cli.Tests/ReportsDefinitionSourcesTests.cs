@@ -508,6 +508,12 @@ public sealed class ReportsDefinitionSourcesTests : IDisposable
         public Task SaveRunAsync(StoredRun run, CancellationToken c = default) => Inner.SaveRunAsync(run, c);
         public Task UpdateRunAsync(string id, List<ReportFile>? files, Dictionary<string, List<object?[]>>? data, CancellationToken c = default) => Inner.UpdateRunAsync(id, files, data, c);
         public Task<StoredRun?> GetRunAsync(string id, CancellationToken c = default) => Inner.GetRunAsync(id, c);
+        public Task ReplaceRunAsync(StoredRun run, CancellationToken c = default) => Inner.ReplaceRunAsync(run, c);
+        public Task<IReadOnlyList<StoredRun>> ListWorkAsync(IReadOnlyCollection<string> statuses, int limit, CancellationToken c = default) => Inner.ListWorkAsync(statuses, limit, c);
+        public Task<bool> ClaimRunAsync(string id, string worker, CancellationToken c = default) => Inner.ClaimRunAsync(id, worker, c);
+        public Task SaveWorkerAsync(ReportWorker worker, CancellationToken c = default) => Inner.SaveWorkerAsync(worker, c);
+        public Task DeleteWorkerAsync(string id, CancellationToken c = default) => Inner.DeleteWorkerAsync(id, c);
+        public Task<IReadOnlyList<ReportWorker>> ListWorkersAsync(CancellationToken c = default) => Inner.ListWorkersAsync(c);
         public Task<(IReadOnlyList<StoredRun> Items, int Total)> ListRunsAsync(string reportId, int skip, int take, CancellationToken c = default) => Inner.ListRunsAsync(reportId, skip, take, c);
         public Task<IReadOnlyList<string>> DeleteRunsAsync(string? before = null, string? reportId = null, CancellationToken c = default) => Inner.DeleteRunsAsync(before, reportId, c);
         public Task<IReadOnlyList<ReportSchedule>> ListSchedulesAsync(string? reportId = null, CancellationToken c = default) => Inner.ListSchedulesAsync(reportId, c);

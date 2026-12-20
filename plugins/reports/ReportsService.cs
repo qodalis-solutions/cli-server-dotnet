@@ -41,6 +41,7 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
         _services = services;
         _time = time;
         _logger = logger;
+        WorkerId = options.WorkerId ?? Guid.NewGuid().ToString();
         _delivery = options.DeliveryInstance ?? (options.DeliveryType != null ? (ICliReportDelivery?)Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance(services, options.DeliveryType) : null);
         AddDataProvider(new DataExplorerReportProvider(() => _services.GetService(typeof(ICliDataExplorerService)) as ICliDataExplorerService));
         AddDataProvider(_code);
@@ -462,7 +463,7 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
 
     // ------------------------------------------------------------ runs
 
-    internal sealed record ExecuteOptions(string Trigger, bool Store, bool KeepRows, int? MaxRows = null);
+    internal sealed record ExecuteOptions(string Trigger, bool Store, bool KeepRows, int? MaxRows = null, string? RunId = null, bool Replace = false);
 
     internal async Task<ReportRun> ExecuteAsync(ReportDefinition def, IReadOnlyDictionary<string, object?> parameters, string timeZone, ReportsCaller caller, ExecuteOptions o, CancellationToken ct)
     {
@@ -479,9 +480,20 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
             Now = Now,
             MaxRows = o.MaxRows ?? settings.MaxRows,
             TimeoutMs = timeoutMs,
+            RunId = o.RunId,
             ExecuteDataset = (ds, bound, signal, context) => ExecuteDatasetAsync(ds, bound, signal, context, caller, timeoutMs, started, ct),
         });
-        if (o.Store) await Store.SaveRunAsync(StoredRun.From(run, o.KeepRows), ct);
+        if (o.Store)
+        {
+            var stored = StoredRun.From(run, o.KeepRows);
+            if (o.Replace)
+            {
+                // The finished run keeps the request it was handed over with (the status view says what kind of work it was)
+                stored.Summary.Work = (await Store.GetRunAsync(run.Id, ct))?.Summary.Work;
+                await Store.ReplaceRunAsync(stored, ct);
+            }
+            else await Store.SaveRunAsync(stored, ct);
+        }
         return run;
     }
 
@@ -581,6 +593,9 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
             ["reports"] = new
             {
                 formats = _exporters.Values.Select(e => new { format = e.Format, title = e.Title, contentType = e.ContentType }).ToList(),
+                // formats only a live worker can make: exports in them are queued (202)
+                timeoutSeconds = Settings.TimeoutSeconds,
+                queuedFormats = _workerFormats.Where(f => !_exporters.ContainsKey(f)).Order(StringComparer.Ordinal).ToList(),
                 schedules = HasScheduler,
                 delivery,
                 builder = _providers.Values.Any(),

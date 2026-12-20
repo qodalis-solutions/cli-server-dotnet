@@ -14,7 +14,7 @@ namespace Qodalis.Cli.Tests;
 /// <summary>The reports MCP tools: the read tools, the authoring tools (create, update, delete, preview, compile, sources, schema) and the schedule tools.</summary>
 public sealed class ReportsMcpTests
 {
-    private static readonly string[] ReadTools = ["reports_export", "reports_get", "reports_list", "reports_origins", "reports_providers", "reports_run", "reports_schema", "reports_sources"];
+    private static readonly string[] ReadTools = ["reports_export", "reports_get", "reports_list", "reports_origins", "reports_providers", "reports_run", "reports_run_status", "reports_schema", "reports_sources"];
     private static readonly string[] WriteTools = ["reports_compile", "reports_create", "reports_delete", "reports_preview", "reports_schedule_create", "reports_schedule_delete", "reports_schedule_update", "reports_update"];
 
     private sealed class FakeExplorer : ICliDataExplorerService
@@ -88,8 +88,8 @@ public sealed class ReportsMcpTests
     public async Task TheToolList_FollowsThePermissions()
     {
         await using var h = await StartAsync(mcp: true);
-        Assert.Equal(["reports_get", "reports_list"], await ListedAsync(h, "reports:read"));
-        Assert.Equal(["reports_export", "reports_get", "reports_list", "reports_run"], await ListedAsync(h, "reports:read,reports:run"));
+        Assert.Equal(["reports_get", "reports_list", "reports_run_status"], await ListedAsync(h, "reports:read"));
+        Assert.Equal(["reports_export", "reports_get", "reports_list", "reports_run", "reports_run_status"], await ListedAsync(h, "reports:read,reports:run"));
         // reports_origins needs reports:admin, like the definition sources API
         Assert.Equal(ReadTools.Where(t => t != "reports_origins").Concat(WriteTools.Where(t => !t.StartsWith("reports_schedule"))).Order().ToArray(), await ListedAsync(h, Writer));
         Assert.Equal(ReadTools.Concat(WriteTools).Order().ToArray(), await ListedAsync(h, Everything));
