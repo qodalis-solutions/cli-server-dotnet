@@ -3,6 +3,11 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## 1.0.0-beta.53
+
+- **Reports link secret shared** (cli-server-node#139): when no `LinkSecret` is configured, the generated secret is kept once in the EF Core store (table `QcliReportSettings` with `Name` and `Value`, key `reports.linkSecret`), so an API and its workers sign and check the same links. An existing `link-secret` file in the state directory seeds it; the in-memory store keeps a per-process secret as before. The table is mapped by `ApplyQcliReports`: hosts that map the reports tables in their own EF migrations need a migration; the store's own context creates it on first use.
+- **Docker tests** no longer race the operation started by a 202 (cli-server-dotnet#169).
+
 ## 1.0.0-beta.52
 
 - **Reports definition sources**: where report definitions come from, configuration (.NET `IConfiguration`, so environment variables and a JSON string too), files and globs, a drop-in directory, embedded/package reports, https URLs with refresh, and custom sources, in `code` and `seed` modes, with reload, conflict handling, startup errors and attention items. `reports origins` in the terminal, MCP `reports_origins`, `GET /reports/definition-sources` and a reload route. Settings `definitionFiles`, `definitionDirectory`, `definitionUrls`, `definitionUrlToken` and `definitionMode`; reports carry `originSource`, `originTitle` and `originDetail`.
