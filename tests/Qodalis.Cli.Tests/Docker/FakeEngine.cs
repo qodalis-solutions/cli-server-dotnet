@@ -166,6 +166,8 @@ public sealed class FakeEngine : IAsyncDisposable
     private readonly List<Res> _eventFollowers = [];
     private readonly CancellationTokenSource _closed = new();
     private TaskCompletionSource _pullGate = Completed();
+    private TaskCompletionSource _holdGate = Completed();
+    private Func<bool>? _holdWhen;
     private Socket? _listener;
     private Task? _accepting;
 
@@ -226,6 +228,7 @@ public sealed class FakeEngine : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         ReleasePulls();
+        ReleaseHeld();
         _closed.Cancel();
         foreach (var s in _connections.Keys) s.Dispose();
         _listener?.Dispose();
@@ -237,6 +240,24 @@ public sealed class FakeEngine : IAsyncDisposable
     public void HoldPulls() => _pullGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public void ReleasePulls() => _pullGate.TrySetResult();
+
+    /// <summary>
+    /// From now on every request that arrives while <paramref name="when"/> is true waits (before any answer) until
+    /// <see cref="ReleaseHeld"/>: a test holds what an operation asks of the engine until it has read the answer that started
+    /// the operation. Without it a fast engine lets the whole operation finish before that answer is written.
+    /// </summary>
+    public void HoldWhen(Func<bool> when)
+    {
+        _holdGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Volatile.Write(ref _holdWhen, when);
+    }
+
+    /// <summary>Lets the requests held by <see cref="HoldWhen"/> go, and every later one.</summary>
+    public void ReleaseHeld()
+    {
+        Volatile.Write(ref _holdWhen, null);
+        _holdGate.TrySetResult();
+    }
 
     /// <summary>A log line for the followers of a container (<c>logs --follow</c>).</summary>
     public void PushLog(string container, string stream, string text, string time = "2026-12-04T10:16:00.000000000Z")
@@ -857,6 +878,11 @@ public sealed class FakeEngine : IAsyncDisposable
         }
         var registryAuth = RegistryAuthOf(headers);
         lock (_lock) _requests.Add(new RecordedRequest(method, path, query, body, registryAuth));
+        if (Volatile.Read(ref _holdWhen) is { } hold && hold())
+        {
+            try { await _holdGate.Task.WaitAsync(_closed.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+        }
         if (_options.Hang?.IsMatch(path) == true)
         {
             await Task.Delay(Timeout.Infinite, _closed.Token).ConfigureAwait(false);

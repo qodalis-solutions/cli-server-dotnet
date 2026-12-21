@@ -188,10 +188,9 @@ public sealed class DockerHarness : IAsyncDisposable
         var settings = new DockerSettings
         {
             Endpoint = engine.Endpoint, AllowUnprotected = true, ComposeRoots = [composeRoot],
-            ComposeCommand = FakeCompose, ComposeTimeoutSeconds = 900, ComposeHosts = ["local"], ComposeEnv = ["FAKE_COMPOSE_LOG", "FAKE_COMPOSE_DOWN_MARKER"],
+            ComposeCommand = FakeCompose, ComposeTimeoutSeconds = 900, ComposeHosts = ["local"], ComposeEnv = ["FAKE_COMPOSE_LOG", "FAKE_COMPOSE_DOWN_MARKER", "FAKE_COMPOSE_GATE"],
         };
         if (options.Settings != null) settings = options.Settings(settings);
-        var counter = 0;
         var suffixes = 0;
         DockerHarness? harness = null;
         var logs = new CapturingLoggerProvider();
@@ -212,7 +211,7 @@ public sealed class DockerHarness : IAsyncDisposable
                     o.DataDir = options.NoDataDir ? null : pluginDataDir;
                     o.ServerDataDir = options.NoDataDir ? null : dataDir;
                     o.Now = () => FakeEngine.FixtureNow;
-                    o.NewId = () => $"op-{Interlocked.Increment(ref counter)}";
+                    o.NewId = () => $"op-{harness!.NextOperationNumber()}";
                     o.ProgressTickMs = 0;
                     o.Suffix = () => Interlocked.Increment(ref suffixes).ToString("x").PadLeft(6, '0');
                     o.StatsGap = TimeSpan.Zero;
@@ -265,8 +264,32 @@ public sealed class DockerHarness : IAsyncDisposable
         return composeRoot == null ? normalized : normalized.Replace($"{composeRoot}/", "/srv/").Replace($"{composeRoot}\"", "/srv\"");
     }
 
+    private int _operations;
+
+    private int NextOperationNumber() => Interlocked.Increment(ref _operations);
+
+    private string GateFile => Path.Combine(ComposeRoot, ".operations-released");
+
+    /// <summary>
+    /// Holds every operation that starts from now on (the one after the first <paramref name="prior"/> operations, so the answer
+    /// that starts it can be read before the operation moves: what it asks of the engine and the compose runs it starts wait).
+    /// <see cref="ReleaseOperations"/> lets them go; so does disposing the harness.
+    /// </summary>
+    public void HoldOperations(int prior = 0)
+    {
+        Engine.HoldWhen(() => Volatile.Read(ref _operations) > prior);
+        Env["FAKE_COMPOSE_GATE"] = GateFile;
+    }
+
+    public void ReleaseOperations()
+    {
+        Engine.ReleaseHeld();
+        File.WriteAllText(GateFile, "");
+    }
+
     public async ValueTask DisposeAsync()
     {
+        if (Directory.Exists(ComposeRoot)) ReleaseOperations();
         Service.Dispose();
         await Users.DisposeAsync();
         await Engine.DisposeAsync();

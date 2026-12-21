@@ -31,6 +31,8 @@
 #   down                  project fail-*  : exit 2; slow-* : sleeps 30 s; otherwise exit 0 and, when
 #                         FAKE_COMPOSE_DOWN_MARKER is set, writes the project name to that file (the fake engine
 #                         then no longer lists the containers and networks of the project)
+# FAKE_COMPOSE_GATE: `up` and `down` wait (after the log is written) until the file named by it exists: a test holds the
+# operation that runs them until it has read the answer that started it (no timing involved)
 LOG="${FAKE_COMPOSE_LOG:-/dev/null}"
 {
   echo "--- call"
@@ -65,6 +67,10 @@ for a in "$@"; do
   [ "$prev" = "--format" ] && [ "$a" = "json" ] && json=1
   prev="$a"
 done
+
+case "$sub" in
+  up|down) if [ -n "$FAKE_COMPOSE_GATE" ]; then while [ ! -e "$FAKE_COMPOSE_GATE" ]; do sleep 0.02; done; fi ;;
+esac
 
 case "$sub" in
   version) echo "v5.7.1" ;;
