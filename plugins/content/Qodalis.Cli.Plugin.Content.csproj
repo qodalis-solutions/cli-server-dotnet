@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Content</RootNamespace>
-    <Version>1.0.0-beta.52</Version>
+    <Version>1.0.0-beta.53</Version>
     <Description>Content plugin for Qodalis CLI Server: articles and news links with categories, tags, taxonomies, revisions, scheduling, RSS/Atom feed importers, moderated comments, a public read API with feeds and a sitemap, commands, MCP tools and a Console page</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
