@@ -134,6 +134,9 @@ public sealed partial class ReportsService
 
     private string? _generatedSecret;
 
+    /// <summary>Resolves the link secret at startup (the shared store's row is created or read) so nothing signs with another key.</summary>
+    internal void ResolveLinkSecret() => _ = LinkSecret;
+
     /// <summary>The key of the signed links: the setting, else the one in the shared (database) store under <c>reports.linkSecret</c>, else one generated once and kept in the plugin's state directory (random for this process without one).</summary>
     private string LinkSecret
     {

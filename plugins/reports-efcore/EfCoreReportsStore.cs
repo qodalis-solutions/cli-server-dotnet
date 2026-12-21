@@ -411,9 +411,9 @@ public sealed class EfCoreReportsStore<TContext> : IReportsStore where TContext 
     public async Task<string?> EnsureSharedSettingAsync(string key, string candidate, CancellationToken cancellationToken = default)
     {
         await using var l = await OpenAsync(cancellationToken);
-        var existing = await l.Db.Set<ReportSettingEntity>().Where(x => x.Key == key).Select(x => x.Value).FirstOrDefaultAsync(cancellationToken);
+        var existing = await l.Db.Set<ReportSettingEntity>().Where(x => x.Name == key).Select(x => x.Value).FirstOrDefaultAsync(cancellationToken);
         if (existing != null) return existing;
-        l.Db.Set<ReportSettingEntity>().Add(new ReportSettingEntity { Key = key, Value = candidate });
+        l.Db.Set<ReportSettingEntity>().Add(new ReportSettingEntity { Name = key, Value = candidate });
         try
         {
             await l.Db.SaveChangesAsync(cancellationToken);
@@ -424,6 +424,6 @@ public sealed class EfCoreReportsStore<TContext> : IReportsStore where TContext 
             // another process inserted it first: read its value back
         }
         await using var again = await OpenAsync(cancellationToken);
-        return await again.Db.Set<ReportSettingEntity>().Where(x => x.Key == key).Select(x => x.Value).FirstAsync(cancellationToken);
+        return await again.Db.Set<ReportSettingEntity>().Where(x => x.Name == key).Select(x => x.Value).FirstAsync(cancellationToken);
     }
 }

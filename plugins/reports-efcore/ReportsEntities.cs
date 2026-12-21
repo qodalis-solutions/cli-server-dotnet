@@ -100,6 +100,6 @@ public class ReportWorkerEntity
 /// <summary>A row of <c>QcliReportSettings</c>: a value shared by every process on the database (the signed links' secret, key <c>reports.linkSecret</c>).</summary>
 public class ReportSettingEntity
 {
-    public string Key { get; set; } = "";
+    public string Name { get; set; } = "";
     public string Value { get; set; } = "";
 }
