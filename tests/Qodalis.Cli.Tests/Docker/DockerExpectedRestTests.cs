@@ -298,6 +298,9 @@ public sealed partial class DockerExpectedRestTests
                 foreach (var (k, v) in JsonNode.Parse(s.Edit.Extra)!.AsObject()) edited[k] = v?.DeepClone();
             body = edited.ToJsonString(Relaxed);
         }
+        // The operation of a 202 waits for the engine and compose until the answer is read: its state in the answer
+        // cannot depend on how fast it ran. The answer below is what it shows right after it started.
+        if (s.WaitOperation) h.HoldOperations(s.PriorOps);
         var res = s.Method switch
         {
             "GET" => await api.Get(s.Path),
@@ -310,6 +313,7 @@ public sealed partial class DockerExpectedRestTests
         var entry = new JsonObject { ["request"] = $"{s.Method} {s.Path}{(shown != null ? $" {shown}" : "")}", ["status"] = res.Status, ["body"] = res.Body?.DeepClone() };
         if (s.WaitOperation)
         {
+            h.ReleaseOperations();
             var opId = $"op-{s.PriorOps + 1}";
             await DockerApi.UntilAsync(async () => (await api.Get($"/operations/{opId}"))["operation"]!["state"]!.ToString() != "running");
             entry["operation"] = (await api.Get($"/operations/{opId}"))["operation"]!.DeepClone();
