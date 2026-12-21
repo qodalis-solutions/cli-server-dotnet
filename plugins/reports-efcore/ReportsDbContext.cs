@@ -97,9 +97,9 @@ public static class ReportsModelBuilderExtensions
         modelBuilder.Entity<ReportSettingEntity>(e =>
         {
             e.ToTable(Name(Settings), schema);
-            e.HasKey(x => x.Key);
-            e.Property(x => x.Key).HasMaxLength(200);
-            e.Property(x => x.Value).HasMaxLength(2000);
+            e.HasKey(x => x.Name);
+            e.Property(x => x.Name).HasMaxLength(64);
+            e.Property(x => x.Value).IsRequired();
         });
         return modelBuilder;
     }

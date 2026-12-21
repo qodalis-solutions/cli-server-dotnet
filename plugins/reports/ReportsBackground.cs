@@ -31,6 +31,7 @@ internal sealed class ReportsBackground(ReportsService service, IServiceProvider
             logger.LogError(ex, "reports: the store is not ready: {Message}", ex.Message);
             return;
         }
+        service.ResolveLinkSecret();
         service.AddContributedReports();
         // a fault in a definition source stops the start (its failOnError): the exception is not caught here
         await service.StartDefinitionSourcesAsync(cancellationToken);

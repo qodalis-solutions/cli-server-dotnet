@@ -88,7 +88,7 @@ public sealed class ReportsEfCoreTests : IAsyncLifetime
         Assert.Equal(["Id", "Title", "Category", "Definition", "Version", "CreatedAt", "UpdatedAt", "UpdatedBy"], Columns("QcliReports"));
         Assert.Equal(["Id", "ReportId", "ReportVersion", "Status", "Trigger", "User", "Params", "TimeZone", "StartedAt", "Duration", "Summary", "Data", "Files", "Worker"], Columns("QcliReportRuns"));
         Assert.Equal(["Id", "Formats", "At"], Columns("QcliReportWorkers"));
-        Assert.Equal(["Key", "Value"], Columns("QcliReportSettings"));
+        Assert.Equal(["Name", "Value"], Columns("QcliReportSettings"));
         Assert.Equal(["Id", "ReportId", "Name", "Cron", "TimeZone", "Params", "Formats", "Delivery", "Enabled", "LastRunAt", "LastRunId", "LastStatus", "CreatedAt", "UpdatedAt"], Columns("QcliReportSchedules"));
         Assert.Equal(["UserId", "ReportId"], Columns("QcliReportFavorites"));
         Assert.Contains("IX_QcliReportRuns_ReportId", Indexes("QcliReportRuns"));
