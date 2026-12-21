@@ -63,6 +63,9 @@ process that cannot do a piece of work hands it to one that can; without the job
   takes fails after 10 minutes (`no_worker`), a `running` one of a worker that stopped fails as `interrupted`. The EF Core store has the
   `Worker` column of `QcliReportRuns` and the `QcliReportWorkers` table (migration `2` of the `qcli-reports` source; the store adds them to
   tables of an earlier release on first use).
+- **The link secret** (`linkSecret`): when it is not set and the store is shared (the EF Core store), the secret lives in the store under the key
+  `reports.linkSecret` (64 hex characters, inserted once, atomically), so the API and the worker sign and verify with the same key; a
+  `link-secret` file of an earlier release in the state directory seeds it. The in-memory store keeps the state directory file.
 - **Which formats a worker has**: each background process with the jobs plugin writes a heartbeat row (`QcliReportWorkers`: its exporter
   formats and the time) at start and every minute and deletes it at shutdown; one younger than 3 minutes is alive. `/capabilities` →
   `reports.formats` (this process), `reports.queuedFormats` (format names only a live worker has; read every 30 seconds) and

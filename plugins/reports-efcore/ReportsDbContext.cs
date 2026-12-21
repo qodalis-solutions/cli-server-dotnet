@@ -21,10 +21,10 @@ public class ReportsDbContext : DbContext
 public static class ReportsModelBuilderExtensions
 {
     /// <summary>Base names of the tables (<c>QcliReports</c>, <c>QcliReportRuns</c>, … with the default prefix).</summary>
-    public const string Reports = "Reports", Runs = "ReportRuns", Schedules = "ReportSchedules", Favorites = "ReportFavorites", Workers = "ReportWorkers";
+    public const string Reports = "Reports", Runs = "ReportRuns", Schedules = "ReportSchedules", Favorites = "ReportFavorites", Workers = "ReportWorkers", Settings = "ReportSettings";
 
     /// <summary>The base names of every table.</summary>
-    public static readonly IReadOnlyList<string> TableBaseNames = [Reports, Runs, Schedules, Favorites, Workers];
+    public static readonly IReadOnlyList<string> TableBaseNames = [Reports, Runs, Schedules, Favorites, Workers, Settings];
 
     /// <summary>
     /// Adds the reports tables (<c>QcliReports</c>, <c>QcliReportRuns</c>, <c>QcliReportSchedules</c>, <c>QcliReportFavorites</c>, <c>QcliReportWorkers</c> unless
@@ -93,6 +93,13 @@ public static class ReportsModelBuilderExtensions
             e.HasKey(w => w.Id);
             e.Property(w => w.Id).HasMaxLength(64);
             e.Property(w => w.At).HasMaxLength(30);
+        });
+        modelBuilder.Entity<ReportSettingEntity>(e =>
+        {
+            e.ToTable(Name(Settings), schema);
+            e.HasKey(x => x.Key);
+            e.Property(x => x.Key).HasMaxLength(200);
+            e.Property(x => x.Value).HasMaxLength(2000);
         });
         return modelBuilder;
     }

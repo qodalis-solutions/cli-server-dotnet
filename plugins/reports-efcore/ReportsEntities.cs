@@ -96,3 +96,10 @@ public class ReportWorkerEntity
     /// <summary>ISO 8601 UTC text.</summary>
     public string At { get; set; } = "";
 }
+
+/// <summary>A row of <c>QcliReportSettings</c>: a value shared by every process on the database (the signed links' secret, key <c>reports.linkSecret</c>).</summary>
+public class ReportSettingEntity
+{
+    public string Key { get; set; } = "";
+    public string Value { get; set; } = "";
+}

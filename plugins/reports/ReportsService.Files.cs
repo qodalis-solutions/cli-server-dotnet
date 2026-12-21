@@ -127,9 +127,14 @@ public sealed partial class ReportsService
 
     // ------------------------------------------------------------ signed links
 
+    /// <summary>The key of the signed links' secret in a shared store.</summary>
+    public const string LinkSecretKey = "reports.linkSecret";
+
+    private static string NewSecret() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+
     private string? _generatedSecret;
 
-    /// <summary>The key of the signed links: the setting, else one generated once and kept in the plugin's state directory (random for this process without one).</summary>
+    /// <summary>The key of the signed links: the setting, else the one in the shared (database) store under <c>reports.linkSecret</c>, else one generated once and kept in the plugin's state directory (random for this process without one).</summary>
     private string LinkSecret
     {
         get
@@ -139,14 +144,27 @@ public sealed partial class ReportsService
             {
                 if (_generatedSecret != null) return _generatedSecret;
                 var path = _options.StateDir == null ? null : Path.Combine(_options.StateDir, "link-secret");
+                string? saved = null;
                 try
                 {
-                    if (path != null && File.Exists(path) && File.ReadAllText(path).Trim() is { Length: > 0 } saved) return _generatedSecret = saved;
+                    if (path != null && File.Exists(path) && File.ReadAllText(path).Trim() is { Length: > 0 } text) saved = text;
                 }
                 catch (IOException)
                 {
                 }
-                var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+                // a store shared between processes (a database) keeps the secret, so an API and a worker agree; a file of an earlier release seeds it
+                try
+                {
+                    var shared = Store.EnsureSharedSettingAsync(LinkSecretKey, saved ?? NewSecret()).GetAwaiter().GetResult();
+                    if (!string.IsNullOrEmpty(shared)) return _generatedSecret = shared;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Warn("the link secret could not be read from the reports store: links are signed with a key of this process", ex);
+                    return _generatedSecret = saved ?? NewSecret();
+                }
+                if (saved != null) return _generatedSecret = saved;
+                var secret = NewSecret();
                 if (path != null)
                 {
                     try
