@@ -42,7 +42,7 @@ public sealed class ReportsEfCoreTests : IAsyncLifetime
         return Task.CompletedTask;
     }
 
-    private static readonly string[] SpecTables = ["QcliReportFavorites", "QcliReportRuns", "QcliReportSchedules", "QcliReportWorkers", "QcliReports"];
+    private static readonly string[] SpecTables = ["QcliReportFavorites", "QcliReportRuns", "QcliReportSchedules", "QcliReportSettings", "QcliReportWorkers", "QcliReports"];
 
     private List<string> Query(string sql)
     {
@@ -88,6 +88,7 @@ public sealed class ReportsEfCoreTests : IAsyncLifetime
         Assert.Equal(["Id", "Title", "Category", "Definition", "Version", "CreatedAt", "UpdatedAt", "UpdatedBy"], Columns("QcliReports"));
         Assert.Equal(["Id", "ReportId", "ReportVersion", "Status", "Trigger", "User", "Params", "TimeZone", "StartedAt", "Duration", "Summary", "Data", "Files", "Worker"], Columns("QcliReportRuns"));
         Assert.Equal(["Id", "Formats", "At"], Columns("QcliReportWorkers"));
+        Assert.Equal(["Key", "Value"], Columns("QcliReportSettings"));
         Assert.Equal(["Id", "ReportId", "Name", "Cron", "TimeZone", "Params", "Formats", "Delivery", "Enabled", "LastRunAt", "LastRunId", "LastStatus", "CreatedAt", "UpdatedAt"], Columns("QcliReportSchedules"));
         Assert.Equal(["UserId", "ReportId"], Columns("QcliReportFavorites"));
         Assert.Contains("IX_QcliReportRuns_ReportId", Indexes("QcliReportRuns"));
@@ -144,7 +145,7 @@ public sealed class ReportsEfCoreTests : IAsyncLifetime
             o.Tables["ReportFavorites"] = "MyFavs";
         }));
         await sp.GetRequiredService<IReportsStore>().EnsureReadyAsync();
-        Assert.Equal(["MyFavs", "RptReportRuns", "RptReportSchedules", "RptReportWorkers", "RptReports"], Tables());
+        Assert.Equal(["MyFavs", "RptReportRuns", "RptReportSchedules", "RptReportSettings", "RptReportWorkers", "RptReports"], Tables());
     }
 
     [Fact]

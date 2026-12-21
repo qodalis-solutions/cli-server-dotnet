@@ -47,6 +47,13 @@ public interface IReportsStore
     Task<IReadOnlyList<string>> ListFavoritesAsync(string userId, CancellationToken cancellationToken = default);
     Task SetFavoriteAsync(string userId, string reportId, bool favorite, CancellationToken cancellationToken = default);
     Task DeleteFavoritesAsync(string reportId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// A setting shared by every process on this store: inserts <paramref name="candidate"/> under <paramref name="key"/> when there is no
+    /// row yet (atomically, so two processes starting together agree) and returns the stored value. Null (the default) for a store that is not
+    /// shared between processes; the signed links' secret then stays in the plugin's state directory.
+    /// </summary>
+    Task<string?> EnsureSharedSettingAsync(string key, string candidate, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
 }
 
 /// <summary>Keeps everything in memory (lost on a restart).</summary>
