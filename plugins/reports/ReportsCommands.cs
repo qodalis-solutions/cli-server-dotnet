@@ -52,7 +52,7 @@ public abstract class ReportsProcessor : CliCommandProcessor, ICliOutputCommandP
     {
         try
         {
-            var principal = Services.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal();
+            var principal = Services.GetService<IHttpContextAccessor>().GetCliPrincipal();
             return await RunAsync(command, output, ReportsCaller.Of(principal), cancellationToken);
         }
         catch (Exception ex) when (ex is ReportException or ArgumentException or InvalidOperationException)

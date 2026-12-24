@@ -45,7 +45,7 @@ public abstract class IdentityProcessor : CliCommandProcessor, ICliOutputCommand
     {
         try
         {
-            return await RunAsync(command, output, Services.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal(), cancellationToken);
+            return await RunAsync(command, output, Services.GetService<IHttpContextAccessor>().GetCliPrincipal(), cancellationToken);
         }
         catch (IdentityApiException ex)
         {

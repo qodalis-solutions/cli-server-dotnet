@@ -70,7 +70,7 @@ public abstract class ContentProcessor : CliCommandProcessor, ICliOutputCommandP
     {
         try
         {
-            var principal = _services.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal();
+            var principal = _services.GetService<IHttpContextAccessor>().GetCliPrincipal();
             return await RunAsync(command, output, ContentActor.Of(principal), cancellationToken);
         }
         catch (Exception ex) when (ex is ContentException or ArgumentException or InvalidOperationException)

@@ -74,7 +74,7 @@ public abstract class MessagingProcessor : CliCommandProcessor, ICliOutputComman
     {
         try
         {
-            var principal = _services.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal();
+            var principal = _services.GetService<IHttpContextAccessor>().GetCliPrincipal();
             return await RunAsync(command, output, MessagingCaller.Of(principal), cancellationToken);
         }
         catch (Exception ex) when (ex is MessagingException or ArgumentException or InvalidOperationException or JsonException)

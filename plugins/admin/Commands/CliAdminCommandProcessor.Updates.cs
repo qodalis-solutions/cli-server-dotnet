@@ -30,7 +30,7 @@ public sealed partial class CliAdminCommandProcessor
 
     /// <summary>The <c>updates:read</c> (or <c>plugins:install</c>) check of <c>GET /updates</c>; an error text when refused.</summary>
     private static string? UpdatesRefused(IServiceProvider services) =>
-        UpdatesController.CanRead(services.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal())
+        UpdatesController.CanRead(services.GetService<IHttpContextAccessor>().GetCliPrincipal())
             ? null
             : $"Error: forbidden: missing permission {CliRoutePolicy.UpdatesRead}";
 
