@@ -133,6 +133,7 @@ public static class MvcBuilderExtensions
 
         builder.Services.TryAddSingleton<CliCommandUsage>();
         builder.Services.AddSingleton<ICliCommandExecutorService, CliCommandExecutorService>();
+        builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Commands.ICliPluginCommandExecutor, CliPluginCommandExecutor>();
         builder.Services.TryAddSingleton<CliPromptBroker>();
         builder.Services.AddSingleton<ICliServerInfoService, CliServerInfoService>();
         builder.Services.AddSingleton<CliMcpServer>();

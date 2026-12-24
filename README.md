@@ -376,7 +376,7 @@ The server keeps a catalog of the permissions users can choose when they grant t
 { "name": "files:read", "description": "List, read and download files", "group": "Files", "surface": "cli" }
 ```
 
-Core registers the permissions its route policy checks and its `http` command needs (`commands:execute`, `shell:execute`, `http:request`, `files:read`, `files:write`, `data:query`, `jobs:read`, `jobs:manage`, `logs:read`, `admin:access`, `config:read`, `config:write`, `audit:read`, `audit:clear`); the users plugin adds its 12 (`users:*`, `groups:*`, `sessions:*`, `tokens:*`). Your app adds the permissions its own routes check:
+Core registers the permissions its route policy checks and its `http` command needs (`commands:execute`, `shell:execute`, `http:request`, `files:read`, `files:write`, `data:query`, `jobs:read`, `jobs:manage`, `logs:read`, `admin:access`, `config:read`, `config:write`, `audit:read`, `audit:clear`, `events:read`, `events:publish`); the users plugin adds its 12 (`users:*`, `groups:*`, `sessions:*`, `tokens:*`). Your app adds the permissions its own routes check:
 
 ```csharp
 cli.AddPermissions(p => p.Group("Rates")
@@ -1071,6 +1071,81 @@ job manager, user store or file storage provider gets them too; `actor` is the u
 `user:updated` covers profile, password, enabled/disabled and group membership changes; `session:closed` covers
 sign-out, expiry and revocation. The control messages `connected`, `disconnect` and `session-kicked` are unchanged.
 `ICliEventSocketManager.BroadcastMessageAsync` and `SendToUserAsync` still send raw messages.
+
+### Event envelope and catalog
+
+In-process subscribers receive each event with an envelope: `Id` (UUID v4), `Source` (the publisher, `core` unless set),
+`CorrelationId` and `CausationId` (optional, to follow a chain of work) and `Hops` (how many events caused this one,
+0 for a first event; a consumer that republishes passes `Hops + 1`). Publishers set them in the fourth argument:
+
+```csharp
+await bus.PublishAsync("invoice:paid", new { invoiceId = "inv-42" }, CliEventAudience.WithPermission("billing:read"),
+    new CliEventPublishOptions(Source: "billing", CorrelationId: "order-7", Hops: 1));
+```
+
+The envelope is **not** part of the WebSocket message (a data field such as `id` would collide); the flat message above does
+not change. The overload with options is a default interface method, so a host's own `ICliEventBus` keeps compiling.
+A plugin stamps its id as the source of what it publishes with `bus.ForSource("my-plugin")` (an explicit `Source` wins); the
+plugins of this repository do, with their assembly name (`Qodalis.Cli.Plugin.Jobs`), the server's own events stay `core`, and
+`events publish` sends `manual`.
+
+Plugins and the core declare the event types they publish; the catalog lists them:
+
+```csharp
+cli.AddEventsOnce("orders", e => e
+    .Add("order:created", "An order was placed", "Orders", permission: "orders:read", sample: new JsonObject { ["orderId"] = "o-1" }));
+```
+
+`AddEventsOnce(source, ...)` declares once per source on a builder. Declaring one type from two sources throws at startup,
+naming both. `permission` is the audience's permission, `schema` a JSON Schema of the data, `sample` an example. The catalog is
+`ICliEventCatalog` in the container (`Add(source, declarations)`, `All()`, `Find(type)`, `Search(q)`).
+
+- `GET /api/v1/qcli/events/catalog?q=&page=&size=` (permission `events:read`) answers `{ items: [{ type, description, group, source, permission?, schema?, sample? }], total }`, sorted by type; `q` matches the type and the description, ignoring case; a bad `page` or `size` is a 400 `{ error, field }`.
+- `events catalog [--q text] [--page n] [--size n] [--json]` lists it in the terminal (`events:read`).
+- `events publish <type> [--data <json>]` publishes an event with source `manual` (`events:publish`): the audience is the catalog entry's `permission` when the type declares one, else everyone.
+
+The core and the admin, audit, databases, docker, jobs, messaging, reports and users plugins declare their events.
+`reports.schedules.changed` and `session-kicked` are internal and stay undeclared. Besides what the Node server declares,
+.NET declares `job:unregistered`, `server:restarting` and `dashboard:extensions-changed` (the old name of
+`console:extensions-changed`, still published).
+
+### Run commands and HTTP calls from a plugin
+
+A plugin that acts for a user (a flow, a scheduled job) runs terminal commands and makes HTTP calls through two actions
+in `Qodalis.Cli.Abstractions`, so the permission and network rules are the server's, not its own.
+
+```csharp
+using Qodalis.Cli.Abstractions.Actions;
+using Qodalis.Cli.Abstractions.Commands;
+
+var executor = services.GetRequiredService<ICliPluginCommandExecutor>();
+
+// Commands, as a caller: refused without their permissions (exit code 1, text "permission_denied: a:b, c:d")
+var run = await CommandAction.RunAsync(executor, new CommandActionInput { Commands = ["echo hi", "jobs list --json"] }, caller, ct);
+// run.ExitCode, run.Outputs, run.Text
+
+// HTTP, SSRF-guarded
+try
+{
+    var answer = await HttpAction.RunAsync(new HttpActionDeps(), new HttpActionInput
+    {
+        Method = "POST", Url = "https://api.example.com/x", Body = new JsonObject { ["a"] = 1 },
+        AllowedHosts = ["*.example.com"], IdempotencyKey = "run1:step:0", ExpectStatus = ["2xx", 404], TimeoutMs = 10_000,
+    }, ct);
+    // answer.Status, answer.Headers, answer.Body, answer.Truncated
+}
+catch (CliActionException e)
+{
+    Console.WriteLine($"{e.Code} {e.Message} {e.Output}"); // http_blocked | http_status | http_error
+}
+```
+
+- `ICliPluginCommandExecutor` (`ExecuteAsync(raw, caller, ct)`, `RequiredPermissions(raw)`, `Text(response)`) is a singleton, there before any plugin registers. It parses the line like the terminal, needs `commands:execute` plus the permissions of the command's processors (`CliPluginCommandAccess.MissingPermissions(required, granted)` is the server's matcher: trailing `*`, renamed permissions), runs the command with the caller as the ambient caller, honours disabled processors, and the executor service publishes `command:executed` and counts the run. An unknown command answers exit code 1. `caller` is a `CliPrincipal` (`Qodalis.Cli.Security`, now in the abstractions).
+- **Ambient caller**: `CliCallerScope.Begin(principal)` (an `AsyncLocal`; dispose to restore the previous one) makes a caller current for code that runs outside a request. `GetCliPrincipal()` of an `HttpContext?` or an `IHttpContextAccessor?` returns the request's principal, and the scope's caller only when there is no request, so a request's principal always wins over an outer scope. The server's commands read the caller that way.
+- A raw line is parsed by the command's own parameters: the leading words that name sub-commands are the chain; a flag declared `Boolean` never takes the next word (`--flag=false` sets it explicitly); a flag of another type takes the next word (a negative number included); an undeclared flag takes the next word unless that is a flag, else it is `true`; `--` ends the flags; quoted words stay one word; everything else is positional.
+- `CommandAction.RunAsync` runs the lines in order and stops at the first non-zero exit code unless `ContinueOnError`; `ExitCode` is the first non-zero one, `Outputs` and `Text` (joined with a newline) are those of every command that ran.
+- `HttpAction.RunAsync`: `Method` defaults to `GET`; a string `Body` is sent as is, any other value as JSON (`Content-Type: application/json` unless `Headers` set one), none for null; `IdempotencyKey` is sent as `Idempotency-Key`. Only `http` and `https`; every address the name resolves to is checked (no loopback, private or link-local), redirects are not followed (a 3xx is the answer), and `AllowedHosts`, when not empty, must match the host (`*.example.com` matches `sub.example.com`, not `example.com`). The answer has lower-case `Headers`, a `Body` parsed from JSON when the content type says so (else text) and at most 256 KB of it (`Truncated` beyond). `ExpectStatus` (default `["2xx"]`) lists codes or classes, as strings or numbers; another status is `http_status` and the answer is the error's `Output`. `http_blocked` is a refused target, `http_error` a network failure or a timeout (`TimeoutMs`, default 30000). `HttpActionDeps` injects a handler (tests) or `AllowPrivate` / a resolver for the default guarded one.
+- `CliGuardedHttp` (the guarded client the messaging webhooks use) and `CliAddressGuard` live in the abstractions now; messaging uses them from there.
 
 ## Plugins
 
