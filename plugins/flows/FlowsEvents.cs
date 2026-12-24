@@ -1,0 +1,32 @@
+using System.Text.Json.Nodes;
+using Qodalis.Cli.Events;
+
+namespace Qodalis.Cli.Plugin.Flows;
+
+/// <summary>The events the flows plugin publishes (its event catalog entries; source <c>flows</c>).</summary>
+public static class FlowsEvents
+{
+    public const string Source = "flows";
+
+    private static JsonObject Sample(string json) => JsonNode.Parse(json)!.AsObject();
+
+    public static void Declare(CliEventCatalogBuilder e)
+    {
+        const string group = "Flows", read = FlowsPermissions.Read;
+        const string flow = """{"flowId":"f1","name":"big-orders"}""";
+        e.Add("flow:created", "A flow was created or duplicated", group, read, sample: Sample(flow))
+            .Add("flow:updated", "A flow draft was saved or restored", group, read, sample: Sample(flow))
+            .Add("flow:deleted", "A flow was deleted", group, read, sample: Sample(flow))
+            .Add("flow:published", "A version of a flow was published", group, read, sample: Sample("""{"flowId":"f1","name":"big-orders","version":2}"""))
+            .Add("flow:enabled", "A flow was enabled: its automatic triggers act", group, read, sample: Sample(flow))
+            .Add("flow:disabled", "A flow was disabled", group, read, sample: Sample(flow))
+            .Add("flow:run-started", "A run of a flow started", group, read, sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"running"}"""))
+            .Add("flow:run-waiting", "A run is waiting (a wait step or a retry)", group, read, sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"waiting"}"""))
+            .Add("flow:run-completed", "A run completed", group, read, sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"completed"}"""))
+            .Add("flow:run-failed", "A run failed or timed out (status failed or timed_out)", group, read,
+                sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"failed","error":{"code":"command_failed","message":"exit 1","nodeId":"notify"}}"""))
+            .Add("flow:run-cancelled", "A run was cancelled", group, read, sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"cancelled"}"""))
+            .Add("flow:source-error", "A flow definition source failed to load", group, FlowsPermissions.Admin,
+                sample: Sample("""{"source":"files","detail":"flows/a.flow.yaml","message":"line 3, column 1: bad key"}"""));
+    }
+}
