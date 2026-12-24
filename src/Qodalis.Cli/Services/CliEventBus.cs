@@ -33,6 +33,11 @@ public sealed class CliEventBus : ICliEventBus
 
     /// <inheritdoc />
     public Task PublishAsync(string type, object? data = null, CliEventAudience? audience = null,
+        CancellationToken cancellationToken = default) =>
+        PublishAsync(type, data, audience, (CliEventPublishOptions?)null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task PublishAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(type);
@@ -46,6 +51,11 @@ public sealed class CliEventBus : ICliEventBus
             Timestamp = timestamp,
             Data = fields,
             Audience = audience ?? CliEventAudience.Everyone,
+            Id = string.IsNullOrEmpty(options?.Id) ? Guid.NewGuid().ToString() : options.Id,
+            Source = string.IsNullOrEmpty(options?.Source) ? CliEventPublishOptions.CoreSource : options.Source,
+            CorrelationId = string.IsNullOrEmpty(options?.CorrelationId) ? null : options.CorrelationId,
+            CausationId = string.IsNullOrEmpty(options?.CausationId) ? null : options.CausationId,
+            Hops = options is { Hops: > 0 } ? options.Hops : 0,
         }, cancellationToken);
     }
 
