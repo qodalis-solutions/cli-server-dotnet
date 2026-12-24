@@ -60,7 +60,7 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
         TimeProvider? time)
     {
         _storage = storage;
-        _events = events;
+        _events = events.ForSource(JobsEvents.Source);
         _logger = logger;
         _scopes = scopes;
         _time = time ?? TimeProvider.System;

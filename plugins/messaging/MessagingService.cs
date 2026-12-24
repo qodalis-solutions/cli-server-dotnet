@@ -114,7 +114,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
 
     private void PublishStatus(MessageRecord message)
     {
-        if (_services.GetService<ICliEventBus>() is not { } bus) return;
+        if (_services.GetService<ICliEventBus>().ForSource(MessagingEvents.Source) is not { } bus) return;
         try
         {
             _ = bus.PublishAsync("messaging:status", new { id = message.Id, channel = message.Channel, status = message.Status },

@@ -147,7 +147,7 @@ public static class CliBuilderReportsExtensions
 
         var assembly = typeof(ReportsService).Assembly;
         builder.AddInstalledPlugin(assembly);
-        builder.AddEventsOnce(assembly.GetName().Name!, ReportsEvents.Declare);
+        builder.AddEventsOnce(ReportsEvents.Source, ReportsEvents.Declare);
         builder.AddPermissionsOnce("reports", p => p.Group("Reports")
             .Add(ReportsPermissions.Read, "See reports, their runs and definitions, and favorite them")
             .Add(ReportsPermissions.Run, "Run reports and download their exports (reads the data sources with the plugin's access)")

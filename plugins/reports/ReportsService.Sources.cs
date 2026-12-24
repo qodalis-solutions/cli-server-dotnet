@@ -351,7 +351,7 @@ public sealed partial class ReportsService
 
     private async Task PublishSourceErrorAsync(SourceState st, string message, bool startup)
     {
-        if (_services.GetService(typeof(ICliEventBus)) is not ICliEventBus bus) return;
+        if ((_services.GetService(typeof(ICliEventBus)) as ICliEventBus).ForSource(ReportsEvents.Source) is not { } bus) return;
         try
         {
             await bus.PublishAsync(SourceErrorEvent, new Dictionary<string, object?> { ["source"] = st.Id, ["message"] = message, ["startup"] = startup }, CliEventAudience.WithPermission(ReportsPermissions.Admin));

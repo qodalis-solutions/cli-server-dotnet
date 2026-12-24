@@ -6,6 +6,9 @@ namespace Qodalis.Cli.Plugin.Jobs;
 /// <summary>The events the plugin publishes (its event catalog entries).</summary>
 internal static class JobsEvents
 {
+    /// <summary>The plugin's id (its assembly's name): the source of its events.</summary>
+    public static readonly string Source = typeof(JobsEvents).Assembly.GetName().Name!;
+
     public static void Declare(CliEventCatalogBuilder e) => e
         .Add("job:started", "A job run started", "Jobs", "jobs:read", sample: Sample("""{"jobId":"cleanup","executionId":"e1"}"""))
         .Add("job:completed", "A job run completed", "Jobs", "jobs:read", sample: Sample("""{"jobId":"cleanup","executionId":"e1","duration":1520}"""))

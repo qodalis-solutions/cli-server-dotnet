@@ -30,7 +30,7 @@ public static class CliBuilderAuditExtensions
         {
             builder.Services.AddSingleton<AuditPluginMarker>();
             builder.AddInstalledPlugin(typeof(CliAuditController).Assembly);
-            builder.AddEventsOnce(typeof(CliAuditController).Assembly.GetName().Name!, AuditEvents.Declare);
+            builder.AddEventsOnce(AuditEvents.Source, AuditEvents.Declare);
             builder.AddApplicationPart(typeof(CliAuditController).Assembly);
             // The Console's Audit page, when the package carries its build
             builder.AddConsoleModule(CliConsoleModules.Audit, typeof(CliAuditController).Assembly);
@@ -65,7 +65,7 @@ public static class CliBuilderAuditExtensions
                 : new ServiceDescriptor(typeof(IAuditStore), InnerStoreKey, store.ImplementationType!, store.Lifetime));
 
         var decorator = new ServiceDescriptor(typeof(IAuditStore), sp => new CliEventAuditStore(
-            sp.GetRequiredKeyedService<IAuditStore>(InnerStoreKey), sp.GetService<ICliEventBus>()), store.Lifetime);
+            sp.GetRequiredKeyedService<IAuditStore>(InnerStoreKey), sp.GetService<ICliEventBus>().ForSource(AuditEvents.Source)), store.Lifetime);
         services.Add(decorator);
         // The decorator's descriptor under a key: framework types only, so another copy of this assembly finds it too
         services.AddKeyedSingleton<ServiceDescriptor>(DecorationKey, decorator);

@@ -155,7 +155,7 @@ public sealed class CliDatabases
         var run = direction == "down" ? await db.DownAsync(options, ct) : await db.UpAsync(options, ct);
         var summary = run.Applied.Count == 0 ? "nothing to do" : string.Join(", ", run.Applied.Select(a => $"{a.Source}:{a.Id}"));
 
-        var events = _services.GetService<ICliEventBus>();
+        var events = _services.GetService<ICliEventBus>().ForSource(DatabasesEvents.Source);
         if (events != null)
         {
             var data = new Dictionary<string, object?>

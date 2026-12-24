@@ -33,7 +33,7 @@ public static class CliBuilderUsersExtensions
 
         var services = builder.Services;
         builder.AddInstalledPlugin(typeof(UsersModuleOptions).Assembly);
-        builder.AddEventsOnce(typeof(UsersModuleOptions).Assembly.GetName().Name!, Services.UsersEventDeclarations.Declare);
+        builder.AddEventsOnce(Services.UsersEventDeclarations.Source, Services.UsersEventDeclarations.Declare);
         services.AddSingleton(options);
         services.TryAddSingleton(TimeProvider.System);
         // The reports plugin, when mounted, adds the sign-ups report

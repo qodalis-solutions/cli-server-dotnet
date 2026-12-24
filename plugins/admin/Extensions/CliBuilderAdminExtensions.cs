@@ -34,7 +34,7 @@ public static class CliBuilderAdminExtensions
     public static CliBuilder AddAdmin(this CliBuilder builder, Action<AdminConfig>? configure = null)
     {
         builder.AddInstalledPlugin(typeof(AdminConfig).Assembly);
-        builder.AddEventsOnce(typeof(AdminConfig).Assembly.GetName().Name!, AdminEvents.Declare);
+        builder.AddEventsOnce(AdminEvents.Source, AdminEvents.Declare);
         builder.Services.AddSingleton(sp =>
         {
             var logger = sp.GetRequiredService<ILogger<AdminConfig>>();
@@ -54,7 +54,7 @@ public static class CliBuilderAdminExtensions
         builder.Services.TryAddSingleton<ILogStore>(logBuffer);
         builder.Services.AddLogging(logging => logging.AddProvider(logBuffer));
         // Every entry is also a log:entry event (audience logs:read): the Console's Logs page follows them live
-        builder.Services.AddHostedService(sp => new LogEntryEvents(logBuffer, sp.GetRequiredService<ICliEventBus>()));
+        builder.Services.AddHostedService(sp => new LogEntryEvents(logBuffer, sp.GetRequiredService<ICliEventBus>().ForSource(AdminEvents.Source)!));
 
         // Samples the server status every 15 seconds for the Console's charts (GET /api/v1/qcli/status/history).
         builder.Services.TryAddSingleton<StatusHistory>();
@@ -95,7 +95,7 @@ public static class CliBuilderAdminExtensions
             sp.GetRequiredService<Qodalis.Cli.Models.CliConsoleExtensions>(),
             () => sp.GetService<Qodalis.Cli.Models.CliInstalledPlugins>()?.All ?? [],
             () => sp.GetService<IAuditStore>(),
-            () => sp.GetService<ICliEventBus>(),
+            () => sp.GetService<ICliEventBus>().ForSource(AdminEvents.Source),
             sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Admin"),
             sp.GetService<TimeProvider>(),
             // Kept in the server's data directory unless the marketplace names its own folder
@@ -120,7 +120,7 @@ public static class CliBuilderAdminExtensions
                 () => sp.GetService<Qodalis.Cli.Models.CliInstalledPlugins>()?.All ?? [],
                 () => sp.GetService<Qodalis.Cli.Abstractions.Restart.ICliServerRestart>(),
                 () => sp.GetService<IAuditStore>(),
-                () => sp.GetService<ICliEventBus>(),
+                () => sp.GetService<ICliEventBus>().ForSource(AdminEvents.Source),
                 sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Admin"),
                 sp.GetService<TimeProvider>());
         });

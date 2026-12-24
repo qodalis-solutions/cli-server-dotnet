@@ -183,7 +183,7 @@ public sealed partial class ReportsService
 
     private async Task PublishAsync(string type, object data, string? userId)
     {
-        if (_services.GetService(typeof(ICliEventBus)) is not ICliEventBus bus) return;
+        if ((_services.GetService(typeof(ICliEventBus)) as ICliEventBus).ForSource(ReportsEvents.Source) is not { } bus) return;
         try
         {
             await bus.PublishAsync(type, data, userId == null ? null : CliEventAudience.User(userId));
