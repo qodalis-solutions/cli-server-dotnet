@@ -49,6 +49,24 @@ public sealed class InMemoryFlowsStoreTests : FlowsStoreContract
 public sealed class SqlRecorder : DbCommandInterceptor, IDbTransactionInterceptor
 {
     private readonly List<string> _statements = [];
+    private readonly List<(string Sql, Dictionary<string, object?> Parameters)> _commands = [];
+    private readonly Dictionary<string, long> _verbs = [];
+    private long _total;
+
+    /// <summary>False: statements are only counted (<see cref="Total"/>, <see cref="Verbs"/>), not kept: a long measurement would hold every statement's text.</summary>
+    public bool Keep { get; set; } = true;
+
+    /// <summary>The number of statements and transactions recorded (also with <see cref="Keep"/> off).</summary>
+    public long Total => Interlocked.Read(ref _total);
+
+    /// <summary>The count of each first word (<c>SELECT</c>, <c>INSERT</c>, <c>BEGIN</c>, …).</summary>
+    public Dictionary<string, long> Verbs
+    {
+        get
+        {
+            lock (_statements) return new Dictionary<string, long>(_verbs);
+        }
+    }
 
     /// <summary>A read this answers true for gets no rows (a check that missed a concurrent insert).</summary>
     public Func<string, bool>? Blind { get; set; }
@@ -64,20 +82,48 @@ public sealed class SqlRecorder : DbCommandInterceptor, IDbTransactionIntercepto
         }
     }
 
-    public void Reset()
+    /// <summary>The commands with their parameter values (a statement a test wants to run again, for <c>EXPLAIN QUERY PLAN</c>).</summary>
+    public List<(string Sql, Dictionary<string, object?> Parameters)> Commands
     {
-        lock (_statements) _statements.Clear();
+        get
+        {
+            lock (_statements) return [.. _commands];
+        }
     }
 
-    private void Add(string text)
+    public void Reset()
+    {
+        lock (_statements)
+        {
+            _statements.Clear();
+            _commands.Clear();
+            _verbs.Clear();
+            Interlocked.Exchange(ref _total, 0);
+        }
+    }
+
+    private void Add(string text, DbCommand? command = null)
     {
         if (text.StartsWith("PRAGMA", StringComparison.OrdinalIgnoreCase)) return;
-        lock (_statements) _statements.Add(text.Trim());
+        lock (_statements)
+        {
+            Interlocked.Increment(ref _total);
+            var verb = text.TrimStart().Split(' ', 2)[0].ToUpperInvariant();
+            _verbs[verb] = _verbs.GetValueOrDefault(verb) + 1;
+            if (!Keep) return;
+            _statements.Add(text.Trim());
+            if (command != null)
+            {
+                var values = new Dictionary<string, object?>();
+                foreach (DbParameter parameter in command.Parameters) values[parameter.ParameterName] = parameter.Value;
+                _commands.Add((text.Trim(), values));
+            }
+        }
     }
 
     public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
     {
-        Add(command.CommandText);
+        Add(command.CommandText, command);
         if (Blind?.Invoke(command.CommandText) == true) return InterceptionResult<DbDataReader>.SuppressWithResult(new System.Data.DataTable().CreateDataReader());
         // EF reads back an INSERT's generated values through a reader: a write is any statement that is not a SELECT
         if (BeforeWrite != null && !command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)) await BeforeWrite(command.CommandText);
@@ -86,7 +132,7 @@ public sealed class SqlRecorder : DbCommandInterceptor, IDbTransactionIntercepto
 
     public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
     {
-        Add(command.CommandText);
+        Add(command.CommandText, command);
         if (BeforeWrite != null) await BeforeWrite(command.CommandText);
         return await base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
     }
@@ -174,7 +220,7 @@ public sealed class EfCoreFlowsStoreTests : FlowsStoreContract
             Query("SELECT name FROM pragma_table_info('QcliFlowRuns') ORDER BY cid"));
         Assert.Equal(["RunId", "Seq", "NodeId", "Type", "Status", "Visit", "Attempt", "Port", "InputJson", "OutputJson", "ErrorJson", "StartedAt", "CompletedAt"], Query("SELECT name FROM pragma_table_info('QcliFlowRunSteps') ORDER BY cid"));
         Assert.Equal(["IX_QcliFlows_Name"], Query("SELECT name FROM pragma_index_list('QcliFlows') WHERE origin = 'c'"));
-        Assert.Equal(["IX_QcliFlowRuns_CompletedAt", "IX_QcliFlowRuns_CreatedAt", "IX_QcliFlowRuns_DedupKey", "IX_QcliFlowRuns_FlowId_CreatedAt", "IX_QcliFlowRuns_Status_WakeAt"],
+        Assert.Equal(["IX_QcliFlowRuns_CompletedAt", "IX_QcliFlowRuns_CreatedAt", "IX_QcliFlowRuns_DedupKey", "IX_QcliFlowRuns_FlowId_CreatedAt", "IX_QcliFlowRuns_Status_CreatedAt", "IX_QcliFlowRuns_Status_FlowId", "IX_QcliFlowRuns_Status_WakeAt"],
             Query("SELECT name FROM pragma_index_list('QcliFlowRuns') WHERE origin = 'c' ORDER BY name"));
         Assert.Equal(1, Query("SELECT \"unique\" FROM pragma_index_list('QcliFlowRuns') WHERE name = 'IX_QcliFlowRuns_DedupKey'").Count);
     }
@@ -300,6 +346,172 @@ public sealed class EfCoreFlowsStoreTests : FlowsStoreContract
         _recorder.Reset();
         await Store.InsertFlowAsync(Flow());
         Assert.Single(_recorder.Statements);
+    }
+
+    // ------------------------------------------------------------------ binding points from the Node performance check
+
+    /// <summary>Runs <c>EXPLAIN QUERY PLAN</c> on a recorded command with its parameter values.</summary>
+    private List<string> Plan(string sql, Dictionary<string, object?> parameters)
+    {
+        using var connection = new SqliteConnection(ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "EXPLAIN QUERY PLAN " + sql;
+        foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        using var reader = command.ExecuteReader();
+        var details = new List<string>();
+        while (reader.Read()) details.Add(reader.GetString(3));
+        return details;
+    }
+
+    /// <summary>No line of the plan reads the runs table (under any alias the statement gives it) without an index.</summary>
+    private static void AssertNoTableScan(List<string> plan, string sql)
+    {
+        var aliases = System.Text.RegularExpressions.Regex.Matches(sql, "\"QcliFlowRuns\"( AS \"(\\w+)\")?").Select(m => m.Groups[2].Success ? m.Groups[2].Value : "QcliFlowRuns").Distinct().ToList();
+        foreach (var d in plan)
+            Assert.False(d.StartsWith("SCAN ", StringComparison.Ordinal) && !d.Contains("USING") && aliases.Any(a => System.Text.RegularExpressions.Regex.IsMatch(d, $@"^SCAN {a}\b")), $"{d} in {string.Join(" | ", plan)}");
+    }
+
+    [Fact]
+    public async Task TheClaimCandidates_AreOneStatementOfThreeIndexedBranches_EachCutAtTheCap_NoneLookingAtCancelRequested()
+    {
+        var f = Flow();
+        await Store.InsertFlowAsync(f);
+        await Store.InsertRunsAsync(Enumerable.Range(0, 5).Select(i => Run(f.Id, r => r with { CreatedAt = At(i) })).ToList());
+        _recorder.Reset();
+        Assert.Equal(5, (await Store.ClaimRunsAsync(At(100), 10, Claim(), Unlimited)).Count);
+        var (sql, parameters) = _recorder.Commands.First(c => c.Sql.Contains("UNION ALL"));
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(sql, "UNION ALL").Count);
+        // One branch per kind of due run, each with its own LIMIT (the cap, 100 here), and the cut of the union
+        Assert.Equal(4, System.Text.RegularExpressions.Regex.Matches(sql, "LIMIT 100").Count);
+        Assert.Matches("\"Status\" = 'queued'", sql);
+        Assert.Matches("\"Status\" = 'waiting'", sql);
+        Assert.Matches("\"Status\" = 'running'", sql);
+        Assert.DoesNotMatch("WHERE[^()]*\"CancelRequested\"|\"CancelRequested\" =|OR \"[a-z]\"\\.\"CancelRequested\"", sql);
+        Assert.Equal(1, _recorder.Statements.Count(s => s.Contains("UNION ALL")));
+        // Every branch searches the runs table through an index; none scans it
+        var plan = Plan(sql, parameters);
+        AssertNoTableScan(plan, sql);
+        Assert.True(plan.Count(d => d.Contains("USING") && d.Contains("INDEX")) >= 3, string.Join("\n", plan));
+    }
+
+    [Fact]
+    public async Task ThePerFlowActiveCountOfAClaim_IsGroupedByFlowOverTheStatusIndexAlone_NotFilteredByAListOfFlows()
+    {
+        var f = Flow();
+        var g = Flow();
+        await Store.InsertFlowAsync(f);
+        await Store.InsertFlowAsync(g);
+        await Store.InsertRunsAsync([Run(f.Id, r => r with { Status = "running", ClaimToken = "x", LeaseUntil = At(900) }), Run(f.Id), Run(g.Id)]);
+        _recorder.Reset();
+        Assert.Single(await Store.ClaimRunsAsync(At(100), 10, Claim(), _ => 1));
+        var count = _recorder.Statements.Single(s => s.Contains("GROUP BY"));
+        Assert.DoesNotMatch("\"FlowId\" IN|FlowId\" = ", count);
+        Assert.Matches("\"Status\" IN", count);
+    }
+
+    [Fact]
+    public async Task StepRows_AreWrittenInMultiRowInsertsOfAtMost100()
+    {
+        var (_, r, mine) = await ClaimedAsync();
+        _recorder.Reset();
+        Assert.True(await Store.SaveRunAsync(mine, "mine", new FlowStepWrites(Enumerable.Range(1, 50).Select(i => Step(r.Id, i)).ToList())));
+        Assert.Single(_recorder.Statements.Where(s => s.StartsWith("INSERT INTO \"QcliFlowRunSteps\"", StringComparison.Ordinal)));
+        _recorder.Reset();
+        Assert.True(await Store.SaveRunAsync(mine, "mine", new FlowStepWrites(Enumerable.Range(1, 250).Select(i => Step(r.Id, i, s => s with { Status = "completed", Output = new JsonObject { ["n"] = i } })).ToList())));
+        var inserts = _recorder.Statements.Where(s => s.StartsWith("INSERT INTO \"QcliFlowRunSteps\"", StringComparison.Ordinal)).ToList();
+        Assert.Equal(3, inserts.Count);
+        Assert.Equal([100, 100, 50], inserts.Select(s => System.Text.RegularExpressions.Regex.Matches(s, @"\), \(").Count + 1));
+        Assert.Equal(250, (await Store.ListStepsAsync(r.Id, Paging(1, 1000))).Total);
+        var rows = (await Store.ListStepsAsync(r.Id, Paging(1, 1000))).Items;
+        Assert.Equal("completed", rows[249].Status);
+        Assert.Equal(250, (int?)rows[249].Output?["n"]);
+        Assert.Equal(1, (int?)rows[0].Input?["seq"]);
+    }
+
+    [Fact]
+    public async Task ABatchOfTriggerStarts_IsMultiRowInsertsOf50_AndOneLastRunUpdatePerFlow()
+    {
+        var f = Flow();
+        var g = Flow();
+        await Store.InsertFlowAsync(f);
+        await Store.InsertFlowAsync(g);
+        var runs = Enumerable.Range(0, 120).Select(i => Run(i % 2 == 0 ? f.Id : g.Id, r => r with { CreatedAt = At(i), DedupKey = $"k{i}" })).ToList();
+        _recorder.Reset();
+        Assert.Equal(120, await Store.InsertRunsAsync(runs));
+        var statements = _recorder.Statements;
+        var inserts = statements.Where(s => s.StartsWith("INSERT INTO \"QcliFlowRuns\"", StringComparison.Ordinal)).ToList();
+        Assert.Equal([50, 50, 20], inserts.Select(s => System.Text.RegularExpressions.Regex.Matches(s, @"\), \(").Count + 1));
+        Assert.Equal(2, statements.Count(s => s.StartsWith("UPDATE \"QcliFlows\"", StringComparison.Ordinal)));
+        Assert.Single(statements.Where(s => s == "BEGIN"));
+        Assert.Single(statements.Where(s => s.StartsWith("SELECT", StringComparison.Ordinal)));
+        Assert.Equal(120, (await Store.ListRunsAsync(new FlowRunQuery { Paging = Paging(1, 1) })).Total);
+        // The stored rows are whole: a run read back has its documents and dedup key
+        var read = (await Store.GetRunAsync(runs[7].Id))!;
+        Assert.Equal("k7", read.DedupKey);
+        Assert.Equal(1, (int?)read.Input?["a"]);
+        Assert.Equal(runs[7].FlowId, read.FlowId);
+    }
+
+    [Fact]
+    public async Task ARunsListFilteredByStatuses_IsAUnionOfOneIndexedQueryPerStatus_NoScanOfTheRunsTable_SameAnswersAsTheMemoryStore()
+    {
+        var f = Flow();
+        var g = Flow();
+        await Store.InsertFlowAsync(f);
+        await Store.InsertFlowAsync(g);
+        string[] statuses = ["queued", "completed", "failed", "cancelled"];
+        var memory = new InMemoryFlowsStore();
+        await memory.InsertFlowAsync(f);
+        await memory.InsertFlowAsync(g);
+        var runs = Enumerable.Range(0, 120).Select(i => Run(i % 2 == 1 ? f.Id : g.Id, r => r with { Id = $"r{i:D3}", Status = statuses[i % 4], CreatedAt = At(i) })).ToList();
+        await Store.InsertRunsAsync(runs);
+        await memory.InsertRunsAsync(runs);
+        _recorder.Reset();
+        foreach (var query in new[]
+        {
+            new FlowRunQuery { Status = ["queued", "failed"], Paging = Paging(1, 10) },
+            new FlowRunQuery { Status = ["completed", "failed", "cancelled"], Paging = Paging(3, 7) },
+            new FlowRunQuery { Status = ["queued", "failed"], FlowId = f.Id, Paging = Paging(1, 50) },
+            new FlowRunQuery { Status = ["queued", "cancelled"], From = At(20), To = At(100), Paging = Paging(2, 5) },
+        })
+        {
+            var a = await Store.ListRunsAsync(query);
+            var b = await memory.ListRunsAsync(query);
+            Assert.Equal(b.Total, a.Total);
+            Assert.Equal(b.Items.Select(r => r.Id), a.Items.Select(r => r.Id));
+        }
+        var unions = _recorder.Commands.Where(c => c.Sql.Contains("UNION ALL")).ToList();
+        Assert.True(unions.Count >= 4);
+        foreach (var (sql, parameters) in unions)
+        {
+            // One branch per status, each cut by its own LIMIT, and no run document column
+            Assert.True(System.Text.RegularExpressions.Regex.Matches(sql, "UNION ALL").Count >= 1);
+            var plan = Plan(sql, parameters);
+            AssertNoTableScan(plan, sql);
+            var searches = plan.Count(d => System.Text.RegularExpressions.Regex.IsMatch(d, @"^SEARCH \w+( AS \w+)? USING (COVERING )?INDEX"));
+            Assert.True(searches >= System.Text.RegularExpressions.Regex.Matches(sql, "UNION ALL").Count + 1, string.Join("\n", plan));
+        }
+    }
+
+    [Fact]
+    public async Task TheStatusIndexesAreAddedToATableOfAnEarlierVersion_WhenTheStoreOpens()
+    {
+        // The tables of the first release did not have (Status, CreatedAt) and (Status, FlowId)
+        await Store.InsertFlowAsync(Flow());
+        string[] added = ["IX_QcliFlowRuns_Status_CreatedAt", "IX_QcliFlowRuns_Status_FlowId"];
+        Assert.Equal(added, Query("SELECT name FROM pragma_index_list('QcliFlowRuns') WHERE name LIKE 'IX_QcliFlowRuns_Status_%' AND name NOT LIKE '%WakeAt' ORDER BY name"));
+        using (var connection = new SqliteConnection(ConnectionString))
+        {
+            connection.Open();
+            using var drop = connection.CreateCommand();
+            drop.CommandText = "DROP INDEX IX_QcliFlowRuns_Status_CreatedAt; DROP INDEX IX_QcliFlowRuns_Status_FlowId";
+            drop.ExecuteNonQuery();
+        }
+        Assert.Empty(Query("SELECT name FROM pragma_index_list('QcliFlowRuns') WHERE name IN ('IX_QcliFlowRuns_Status_CreatedAt', 'IX_QcliFlowRuns_Status_FlowId')"));
+        var restarted = Open();
+        await restarted.ReadyAsync();
+        Assert.Equal(added, Query("SELECT name FROM pragma_index_list('QcliFlowRuns') WHERE name IN ('IX_QcliFlowRuns_Status_CreatedAt', 'IX_QcliFlowRuns_Status_FlowId') ORDER BY name"));
     }
 
     [Fact]

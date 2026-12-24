@@ -260,7 +260,7 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         {
             bool Due(FlowRunRecord r) =>
                 r.Status == FlowRunStatuses.Queued
-                || (r.Status == FlowRunStatuses.Waiting && (r.CancelRequested || (r.WakeAt != null && string.CompareOrdinal(r.WakeAt, now) <= 0)))
+                || (r.Status == FlowRunStatuses.Waiting && r.WakeAt != null && string.CompareOrdinal(r.WakeAt, now) <= 0)
                 || (r.Status == FlowRunStatuses.Running && (r.LeaseUntil == null || string.CompareOrdinal(r.LeaseUntil, now) < 0));
             var cap = Math.Max(limit * FlowStoreLimits.ClaimCandidateFactor, FlowStoreLimits.ClaimCandidateMinimum);
             var candidates = _runs.Values.Where(Due).OrderBy(r => r.CreatedAt, StringComparer.Ordinal).ThenBy(r => r.Id, StringComparer.Ordinal).Take(cap).ToList();
@@ -355,7 +355,8 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         lock (_lock)
         {
             if (!_runs.TryGetValue(runId, out var run) || !FlowRunStatuses.Active.Contains(run.Status)) return Done(false);
-            _runs[runId] = run with { CancelRequested = true };
+            // A waiting run is due at once (as in the SQL stores, whose claim query never looks at the flag): its wake time is the epoch
+            _runs[runId] = run with { CancelRequested = true, WakeAt = run.Status == FlowRunStatuses.Waiting ? FlowTime.Epoch : run.WakeAt };
             return Done(true);
         }
     }

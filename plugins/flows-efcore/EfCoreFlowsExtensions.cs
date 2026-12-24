@@ -52,9 +52,11 @@ public static class EfCoreFlowsExtensions
 
     /// <summary>
     /// The flows tables as source <c>qcli-flows</c> of <paramref name="database"/> in the databases plugin (registered on the store's connection when the
-    /// database is not added yet): migration <c>1</c> creates the tables with the provider's SQL. Call
+    /// database is not added yet): migration <c>1</c> creates the tables with the provider's SQL, <c>2</c> adds the <c>(Status, CreatedAt)</c> and <c>(Status, FlowId)</c> indexes of the
+    /// runs table to tables of the first release. Call
     /// <see cref="AddFlowsEfCore(CliBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreFlowsStoreOptions}?)"/> too.
     /// </summary>
     public static CliDatabasesBuilder AddFlowsSchema(this CliDatabasesBuilder builder, string database, Action<CliMigrationDatabaseOptions>? configure = null) =>
-        builder.AddEfCoreStore<FlowsDbContext>(database, FlowsModelBuilderExtensions.MigrationSource, "flows, versions, runs and step rows tables", configure);
+        builder.AddEfCoreStore<FlowsDbContext>(database, FlowsModelBuilderExtensions.MigrationSource, "flows, versions, runs and step rows tables", configure,
+            QcliEfStoreSchema.IndexUpgrade<FlowsDbContext>("2", "Status indexes on the flow runs"));
 }

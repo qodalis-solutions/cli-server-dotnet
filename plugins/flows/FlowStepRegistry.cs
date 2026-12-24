@@ -81,17 +81,36 @@ public sealed class FlowStepRegistry
         return step.Group == "trigger" || type is "control.end" or "control.fail" ? ports : [.. ports, "error"];
     }
 
-    /// <summary><c>GET /flows/steps</c>: every type, sorted by group then type (ordinal).</summary>
+    private readonly object _catalogLock = new();
+    private string? _catalogSignature;
+    private IReadOnlyList<FlowStepCatalogEntry> _catalog = [];
+    private int _catalogBuilds;
+
+    /// <summary>How many times the catalog was built (it is built once per <see cref="Signature"/>); for the counted tests.</summary>
+    public int CatalogBuilds => Volatile.Read(ref _catalogBuilds);
+
+    /// <summary>
+    /// <c>GET /flows/steps</c>: every type, sorted by group then type (ordinal). Built once per registry signature (a registration, an unregistration or a change of
+    /// availability builds it again) and answered from memory until then: the same list instance, never changed.
+    /// </summary>
     public IReadOnlyList<FlowStepCatalogEntry> Catalog()
     {
-        List<(FlowStepType Step, string Plugin)> all;
-        lock (_lock) all = [.. _steps.Values];
-        return all
-            .Select(x => new FlowStepCatalogEntry(
-                x.Step.Type, x.Step.Title, x.Step.Group, x.Step.Icon, x.Step.Description, Ports(x.Step.Type), x.Step.ConfigSchema, x.Step.OutputSchema,
-                [.. x.Step.RequiredPermissions], x.Step.Available?.Invoke() ?? true, x.Step.UnavailableReason?.Invoke(), x.Plugin))
-            .OrderBy(e => e.Group, StringComparer.Ordinal).ThenBy(e => e.Type, StringComparer.Ordinal)
-            .ToList();
+        var signature = Signature();
+        lock (_catalogLock)
+        {
+            if (_catalogSignature == signature) return _catalog;
+            List<(FlowStepType Step, string Plugin)> all;
+            lock (_lock) all = [.. _steps.Values];
+            _catalog = all
+                .Select(x => new FlowStepCatalogEntry(
+                    x.Step.Type, x.Step.Title, x.Step.Group, x.Step.Icon, x.Step.Description, Ports(x.Step.Type), x.Step.ConfigSchema, x.Step.OutputSchema,
+                    [.. x.Step.RequiredPermissions], x.Step.Available?.Invoke() ?? true, x.Step.UnavailableReason?.Invoke(), x.Plugin))
+                .OrderBy(e => e.Group, StringComparer.Ordinal).ThenBy(e => e.Type, StringComparer.Ordinal)
+                .ToArray();
+            _catalogSignature = signature;
+            Interlocked.Increment(ref _catalogBuilds);
+            return _catalog;
+        }
     }
 }
 
