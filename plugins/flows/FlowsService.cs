@@ -1,0 +1,844 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Abstractions.Audit;
+using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Cli.Security;
+
+namespace Qodalis.Cli.Plugin.Flows;
+
+/// <summary>The permissions of the flows API.</summary>
+public static class FlowsPermissions
+{
+    public const string Read = "flows:read", Edit = "flows:edit", Publish = "flows:publish", Run = "flows:run", Admin = "flows:admin";
+}
+
+/// <summary>The settings of the service the plugin reads from the configuration.</summary>
+public sealed class FlowsServiceSettings
+{
+    /// <summary>The longest a run may take; the default timeout of <see cref="FlowsService.WaitForRunAsync"/> (default 86400).</summary>
+    public int? MaxRunSeconds { get; set; }
+
+    public int? RunRetentionDays { get; set; }
+}
+
+/// <summary>What the service needs of its host.</summary>
+public sealed class FlowsServiceOptions
+{
+    public required IFlowsStore Store { get; init; }
+    public required FlowStepRegistry Registry { get; init; }
+    public required ICliEventBus EventBus { get; init; }
+
+    /// <summary>True when the permission catalog has the permission (the validator warns about unknown ones).</summary>
+    public required Func<string, bool> HasPermission { get; init; }
+
+    /// <summary>Writes an audit entry (its timestamp is set by the service). Failures are logged, never thrown. Null: no audit.</summary>
+    public Func<AuditEntry, CancellationToken, Task>? Audit { get; init; }
+
+    /// <summary>The permissions a literal command line needs (the validator checks them against the definition's grants).</summary>
+    public Func<string, IReadOnlyList<string>>? CommandPermissions { get; init; }
+
+    /// <summary>The clock of every time the service writes or reads (default <see cref="TimeProvider.System"/>).</summary>
+    public TimeProvider? TimeProvider { get; init; }
+
+    public ILogger? Logger { get; init; }
+    public FlowsServiceSettings? Settings { get; init; }
+
+    /// <summary>Called after a run is queued (or cancelled, or retried), so the worker looks at it now instead of at its next tick.</summary>
+    public Action? OnRunQueued { get; init; }
+
+    /// <summary>The title of a definition source (<c>OriginTitle</c> of a flow).</summary>
+    public Func<string, string?>? OriginTitle { get; init; }
+}
+
+/// <summary>
+/// The query of the list endpoints, as the strings of a query string so the service validates them like Node: <c>page</c> (1 to 1000000, default 1),
+/// <c>size</c> (1 to 100, default 20); <see cref="Q"/>, <see cref="Enabled"/> and <see cref="Origin"/> filter flows; <see cref="Flow"/> (id or name),
+/// <see cref="Status"/> (comma separated), <see cref="From"/> and <see cref="To"/> filter runs.
+/// </summary>
+public sealed record FlowQuery
+{
+    public string? Page { get; init; }
+    public string? Size { get; init; }
+    public string? Q { get; init; }
+    public string? Enabled { get; init; }
+    public string? Origin { get; init; }
+    public string? Flow { get; init; }
+    public string? Status { get; init; }
+    public string? From { get; init; }
+    public string? To { get; init; }
+}
+
+/// <summary>
+/// The body of a create. The values are JSON nodes so the service can answer <c>invalid_field</c> for a wrong type, as the API does; a null member is
+/// the same as one that is not there.
+/// </summary>
+public sealed record FlowCreateRequest
+{
+    public JsonNode? Name { get; init; }
+    public JsonNode? Title { get; init; }
+    public JsonNode? Description { get; init; }
+    public JsonNode? Definition { get; init; }
+}
+
+/// <summary>The body of a draft save: only what is given changes; <see cref="ExpectedRevision"/> is the <c>draftRevision</c> the caller loaded.</summary>
+public sealed record FlowSaveRequest
+{
+    public JsonNode? Title { get; init; }
+    public JsonNode? Description { get; init; }
+    public JsonNode? Definition { get; init; }
+    public JsonNode? ExpectedRevision { get; init; }
+}
+
+public sealed record FlowDuplicateRequest
+{
+    public JsonNode? Name { get; init; }
+    public JsonNode? Title { get; init; }
+}
+
+/// <summary>What a start of a run needs: the input (null: <c>{}</c>) and the version to run (<see cref="Version"/>, or <see cref="Draft"/>; neither: the published one).</summary>
+public sealed record FlowRunRequest
+{
+    public JsonNode? Input { get; init; }
+    public int? Version { get; init; }
+    public bool Draft { get; init; }
+}
+
+/// <summary>A flow row with the title of the source it comes from.</summary>
+public record FlowListItem : FlowListRow
+{
+    public FlowListItem(FlowListRow row) : base(row)
+    {
+    }
+
+    public string? OriginTitle { get; init; }
+}
+
+/// <summary>A flow with its draft, the draft's revision and the issues of the draft.</summary>
+public sealed record FlowView : FlowListItem
+{
+    public FlowView(FlowListRow row) : base(row)
+    {
+    }
+
+    public JsonObject Definition { get; init; } = new();
+    public int DraftRevision { get; init; }
+    public IReadOnlyList<FlowIssue> Issues { get; init; } = [];
+}
+
+/// <summary>A run without its claim, with the definition it executes (its version's, or its copy of the draft).</summary>
+public sealed record FlowRunView : FlowRunListRow
+{
+    public FlowRunView(FlowRunListRow row) : base(row)
+    {
+    }
+
+    public JsonNode? Trigger { get; init; }
+    public JsonNode? Input { get; init; }
+    public JsonObject State { get; init; } = FlowRunRecord.EmptyState();
+    public JsonNode? Output { get; init; }
+    public string? DedupKey { get; init; }
+    public string? WakeAt { get; init; }
+    public JsonObject? Definition { get; init; }
+}
+
+/// <summary>The result of <see cref="FlowsService.Validate"/>.</summary>
+public sealed record FlowValidation(bool Valid, IReadOnlyList<FlowIssue> Issues);
+
+/// <summary>A step type as a job sees it.</summary>
+public sealed record FlowStepKind(string Title, bool Available, IReadOnlyList<string> Ports, IReadOnlyList<string> RequiredPermissions, JsonObject ConfigSchema);
+
+public sealed record FlowWaitOptions
+{
+    /// <summary>How long to wait; default the setting <c>MaxRunSeconds</c> (86400).</summary>
+    public TimeSpan? Timeout { get; init; }
+
+    /// <summary>How often the store is read (default 200 ms).</summary>
+    public TimeSpan? Poll { get; init; }
+}
+
+public sealed record FlowStepRunOptions
+{
+    public string? IdempotencyKey { get; init; }
+    public string? Label { get; init; }
+}
+
+/// <summary>The flows service: everything the API, the commands, the jobs plugin and the engine do with flows, versions and runs, with the permission checks, audit and events.</summary>
+public sealed class FlowsService
+{
+    /// <summary>Who may do everything: sources, jobs and code.</summary>
+    public static readonly CliPrincipal SystemCaller = new("system", "system", ["*"]);
+
+    private static readonly HashSet<string> ReservedNames = new(["steps", "runs", "schema", "yaml", "import", "sources"], StringComparer.Ordinal);
+
+    private readonly FlowsServiceOptions _options;
+    private readonly IFlowsStore _store;
+    private readonly FlowStepRegistry _registry;
+    private readonly ICliEventBus _bus;
+    private readonly TimeProvider _time;
+
+    public FlowsService(FlowsServiceOptions options)
+    {
+        _options = options;
+        _store = options.Store;
+        _registry = options.Registry;
+        _bus = options.EventBus.ForSource("flows");
+        _time = options.TimeProvider ?? TimeProvider.System;
+    }
+
+    public void RegisterStep(FlowStepType step, string pluginId) => _registry.Register(step, pluginId);
+
+    public IReadOnlyList<FlowStepCatalogEntry> StepCatalog(CliPrincipal caller)
+    {
+        Require(caller, FlowsPermissions.Read);
+        return _registry.Catalog();
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private DateTimeOffset UtcNow => _time.GetUtcNow();
+
+    private string Now() => FlowTime.Iso(UtcNow);
+
+    private static void Require(CliPrincipal caller, string permission)
+    {
+        if (!caller.Can(permission)) throw FlowsException.Forbidden(permission);
+    }
+
+    private static string Actor(CliPrincipal caller) => caller.UserName;
+
+    private async Task AuditAsync(string evt, CliPrincipal caller, string target, string details, Dictionary<string, object?>? properties, CancellationToken ct)
+    {
+        if (_options.Audit == null) return;
+        try
+        {
+            var name = Actor(caller);
+            await _options.Audit(new AuditEntry
+            {
+                Timestamp = UtcNow.ToUnixTimeMilliseconds(), Event = evt, Username = name, UserId = caller.UserId, Actor = name, ActorId = caller.UserId,
+                Target = target, Details = details, Properties = properties,
+            }, ct);
+        }
+        catch (Exception ex)
+        {
+            _options.Logger?.LogWarning("flows: audit failed: {Message}", ex.Message);
+        }
+    }
+
+    private async Task EmitAsync(string type, FlowListRow flow, CancellationToken ct, int? version = null)
+    {
+        var data = new Dictionary<string, object?> { ["flowId"] = flow.Id, ["name"] = flow.Name };
+        if (version != null) data["version"] = version;
+        try
+        {
+            await _bus.PublishAsync(type, data, CliEventAudience.WithPermission(FlowsPermissions.Read), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _options.Logger?.LogWarning("flows: publishing {Type} failed: {Message}", type, ex.Message);
+        }
+    }
+
+    private static FlowPageRequest Paging(FlowQuery query)
+    {
+        static int Whole(string? raw, string name, int min, int max, int fallback)
+        {
+            if (string.IsNullOrEmpty(raw)) return fallback;
+            if (!raw.All(char.IsAsciiDigit) || !int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < min || n > max)
+                throw FlowsException.InvalidField(name, $"{name} must be a whole number from {min} to {max}");
+            return n;
+        }
+        return new FlowPageRequest(Whole(query.Page, "page", 1, 1_000_000, 1), Whole(query.Size, "size", 1, 100, 20));
+    }
+
+    private async Task<FlowRecord> LoadAsync(string idOrName, CancellationToken ct) =>
+        await _store.GetFlowAsync(idOrName, ct) ?? throw FlowsException.NotFound("flow");
+
+    private static bool IsCode(FlowListRow flow) => flow.Origin == FlowOrigins.Code;
+
+    private List<FlowIssue> IssuesOf(JsonObject definition) =>
+        FlowValidator.Validate(definition, _registry, new FlowValidationContext(_options.HasPermission, _options.CommandPermissions));
+
+    private FlowListItem Titled(FlowListRow row)
+    {
+        var title = row.OriginSource != null ? _options.OriginTitle?.Invoke(row.OriginSource) : null;
+        return new FlowListItem(row) { OriginTitle = string.IsNullOrEmpty(title) ? null : title };
+    }
+
+    private FlowView View(FlowRecord flow)
+    {
+        var title = flow.OriginSource != null ? _options.OriginTitle?.Invoke(flow.OriginSource) : null;
+        return new FlowView(flow.ToListRow())
+        {
+            OriginTitle = string.IsNullOrEmpty(title) ? null : title, Definition = (JsonObject)flow.Draft.DeepClone(), DraftRevision = flow.DraftRevision, Issues = IssuesOf(flow.Draft),
+        };
+    }
+
+    /// <summary>A definition from a request: an object that fits the size limits (its problems are reported by validation), canonicalized.</summary>
+    private JsonObject DefinitionOf(JsonNode? raw)
+    {
+        if (raw is not JsonObject o || !(FlowExpression.IsNumber(o["schema"], out var schema) && schema == 1) || o["nodes"] is not JsonArray nodes || o["edges"] is not JsonArray edges)
+            throw FlowsException.InvalidField("definition", "definition must be an object { schema: 1, nodes, edges }");
+        if (nodes.Count > FlowModel.MaxNodes || edges.Count > FlowModel.MaxEdges || Encoding.UTF8.GetByteCount(o.ToJsonString()) > FlowModel.MaxDefinitionBytes)
+            throw FlowsException.InvalidField("definition", $"a flow has at most {FlowModel.MaxNodes} nodes, {FlowModel.MaxEdges} edges and {FlowModel.MaxDefinitionBytes / 1024} KB");
+        return FlowModel.Canonicalize(o, _registry);
+    }
+
+    private static string CheckName(JsonNode? name)
+    {
+        // These would be shadowed by the routes of the API (`GET /flows/steps`, `/runs`, ...)
+        if (FlowExpression.IsString(name, out var text) && ReservedNames.Contains(text)) throw FlowsException.InvalidField("name", $"{text} is a reserved name");
+        if (!FlowExpression.IsString(name, out text) || !FlowModel.FlowNamePattern.IsMatch(text))
+            throw FlowsException.InvalidField("name", "name must start with a letter and have 1 to 60 lowercase letters, digits or hyphens");
+        return text;
+    }
+
+    private static string? CheckText(JsonNode? value, string field, int max)
+    {
+        if (value == null) return null;
+        if (!FlowExpression.IsString(value, out var text) || text.Length > max) throw FlowsException.InvalidField(field, $"{field} must be text of at most {max} characters");
+        return text;
+    }
+
+    /// <summary>True when the draft is not the published definition (or nothing is published).</summary>
+    private async Task<bool> ChangedFromPublishedAsync(FlowListRow flow, JsonObject draft, CancellationToken ct)
+    {
+        if (flow.PublishedVersion == null) return true;
+        var published = await _store.GetVersionAsync(flow.Id, flow.PublishedVersion.Value, ct);
+        return published == null || Stable(published.Definition) != Stable(draft);
+    }
+
+    // ------------------------------------------------------------------ pure helpers
+
+    private static readonly JsonObject ManualDefinitionTemplate = new()
+    {
+        ["schema"] = 1,
+        ["nodes"] = new JsonArray(new JsonObject { ["id"] = FlowModel.TriggerNodeId, ["type"] = "trigger.manual", ["config"] = new JsonObject() }),
+        ["edges"] = new JsonArray(),
+    };
+
+    /// <summary>JSON with sorted keys: structural comparison, the key order is not part of a definition.</summary>
+    public static string Stable(JsonNode? value)
+    {
+        var sb = new StringBuilder();
+        Append(sb, value);
+        return sb.ToString();
+    }
+
+    private static void Append(StringBuilder sb, JsonNode? value)
+    {
+        switch (value)
+        {
+            case JsonArray array:
+                sb.Append('[');
+                for (var i = 0; i < array.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    Append(sb, array[i]);
+                }
+                sb.Append(']');
+                break;
+            case JsonObject obj:
+                sb.Append('{');
+                var first = true;
+                foreach (var key in obj.Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal))
+                {
+                    if (!first) sb.Append(',');
+                    first = false;
+                    sb.Append(JsonValue.Create(key)!.ToJsonString()).Append(':');
+                    Append(sb, obj[key]);
+                }
+                sb.Append('}');
+                break;
+            case null:
+                sb.Append("null");
+                break;
+            default:
+                // numbers as JavaScript prints them, so 1 and 1.0 are one value
+                sb.Append(FlowExpression.IsNumber(value, out var d) ? Qodalis.Cli.Abstractions.Helpers.CliJavaScript.NumberToString(d) : value.ToJsonString());
+                break;
+        }
+    }
+
+    private static string? TextOf(JsonNode? node) => FlowExpression.IsString(node, out var s) ? s : null;
+
+    /// <summary>The columns a flow keeps of its trigger.</summary>
+    public static FlowTrigger TriggerOf(JsonObject definition)
+    {
+        var nodes = (definition["nodes"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+        var node = nodes.FirstOrDefault(n => TextOf(n["id"]) == FlowModel.TriggerNodeId) ?? nodes.FirstOrDefault();
+        var config = node?["config"] as JsonObject ?? new JsonObject();
+        string? Of(string key) => TextOf(config[key]) is { Length: > 0 } s ? s : null;
+        return new FlowTrigger(TextOf(node?["type"]) ?? "trigger.manual", Of("event"), Of("filter"), Of("cron"), Of("timeZone"));
+    }
+
+    /// <summary>The limits of a definition as the columns keep them (defaults filled in).</summary>
+    public static FlowLimitColumns LimitsOf(JsonObject definition)
+    {
+        var limits = definition["limits"] as JsonObject;
+        int Count(string key, int fallback) => FlowExpression.IsNumber(limits?[key], out var d) ? (int)d : fallback;
+        return new FlowLimitColumns(Count("maxConcurrentRuns", FlowModel.DefaultMaxConcurrentRuns), TextOf(limits?["overlap"]) ?? FlowModel.DefaultOverlap, Count("maxQueued", FlowModel.DefaultMaxQueued));
+    }
+
+    // ------------------------------------------------------------------ flows
+
+    public async Task<FlowPage<FlowListItem>> ListAsync(CliPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Read);
+        query ??= new FlowQuery();
+        var paging = Paging(query);
+        bool? enabled = null;
+        if (!string.IsNullOrEmpty(query.Enabled))
+        {
+            if (query.Enabled is not ("true" or "false")) throw FlowsException.InvalidField("enabled", "enabled must be true or false");
+            enabled = query.Enabled == "true";
+        }
+        var page = await _store.ListFlowsAsync(new FlowListQuery { Q = Blank(query.Q), Enabled = enabled, Origin = Blank(query.Origin), Paging = paging }, ct);
+        return new FlowPage<FlowListItem>([.. page.Items.Select(Titled)], page.Total);
+    }
+
+    private static string? Blank(string? text) => string.IsNullOrEmpty(text) ? null : text;
+
+    public async Task<FlowView> GetAsync(CliPrincipal caller, string idOrName, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Read);
+        return View(await LoadAsync(idOrName, ct));
+    }
+
+    /// <param name="audit">False when the caller writes its own audit entry (an import).</param>
+    public async Task<FlowView> CreateAsync(CliPrincipal caller, FlowCreateRequest body, bool audit = true, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Edit);
+        var name = CheckName(body.Name);
+        var title = CheckText(body.Title, "title", 200) ?? name;
+        var description = CheckText(body.Description, "description", 2000) ?? "";
+        var draft = body.Definition == null ? (JsonObject)ManualDefinitionTemplate.DeepClone() : DefinitionOf(body.Definition);
+        var now = Now();
+        var flow = new FlowRecord
+        {
+            Id = Guid.NewGuid().ToString(), Name = name, Title = title, Description = description, Enabled = false, PublishedVersion = null, HasDraftChanges = true,
+            Trigger = TriggerOf(draft), Limits = LimitsOf(draft), Origin = FlowOrigins.Ui, CreatedAt = now, CreatedBy = Actor(caller), UpdatedAt = now, UpdatedBy = Actor(caller),
+            Draft = draft, DraftRevision = 1,
+        };
+        await InsertAsync(flow, ct);
+        if (audit) await AuditAsync("flows.create", caller, $"flow:{flow.Name}", $"Created flow {flow.Name}", new() { ["flowId"] = flow.Id }, ct);
+        await EmitAsync("flow:created", flow, ct);
+        return View(flow);
+    }
+
+    private async Task InsertAsync(FlowRecord flow, CancellationToken ct)
+    {
+        try
+        {
+            await _store.InsertFlowAsync(flow, ct);
+        }
+        catch (FlowNameTakenException)
+        {
+            throw FlowsException.NameTaken(flow.Name);
+        }
+    }
+
+    public async Task<FlowView> SaveDraftAsync(CliPrincipal caller, string idOrName, FlowSaveRequest body, bool audit = true, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Edit);
+        if (!(FlowExpression.IsNumber(body.ExpectedRevision, out var revisionValue) && revisionValue == Math.Floor(revisionValue) && revisionValue >= 1 && revisionValue <= int.MaxValue))
+            throw FlowsException.InvalidField("expectedRevision", "expectedRevision must be the draftRevision you loaded");
+        var expected = (int)revisionValue;
+        var title = CheckText(body.Title, "title", 200);
+        var description = CheckText(body.Description, "description", 2000);
+        var definition = body.Definition == null ? null : DefinitionOf(body.Definition);
+        var flow = await LoadAsync(idOrName, ct);
+        if (IsCode(flow)) throw FlowsException.CodeFlow();
+        var draft = definition ?? flow.Draft;
+        var next = flow with
+        {
+            Title = title ?? flow.Title,
+            Description = description ?? flow.Description,
+            Draft = draft,
+            HasDraftChanges = await ChangedFromPublishedAsync(flow, draft, ct),
+            // The trigger columns are those of the published version while there is one
+            Trigger = flow.PublishedVersion == null ? TriggerOf(draft) : flow.Trigger,
+            Limits = flow.PublishedVersion == null ? LimitsOf(draft) : flow.Limits,
+            UpdatedAt = Now(),
+            UpdatedBy = Actor(caller),
+        };
+        if (!await _store.UpdateFlowAsync(next, expected, ct))
+        {
+            var current = await _store.GetFlowAsync(flow.Id, ct) ?? throw FlowsException.NotFound("flow");
+            throw FlowsException.Conflict(current.DraftRevision);
+        }
+        if (audit) await AuditAsync("flows.update", caller, $"flow:{flow.Name}", $"Updated the draft of flow {flow.Name}", new() { ["flowId"] = flow.Id }, ct);
+        await EmitAsync("flow:updated", flow, ct);
+        return View(next with { DraftRevision = expected + 1 });
+    }
+
+    public async Task RemoveAsync(CliPrincipal caller, string idOrName, bool force = false, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Edit);
+        var flow = await LoadAsync(idOrName, ct);
+        if (IsCode(flow)) throw FlowsException.CodeFlow();
+        var unfinished = await _store.UnfinishedRunCountAsync(flow.Id, ct);
+        if (unfinished > 0)
+        {
+            if (!force) throw FlowsException.HasActiveRuns(unfinished);
+            var active = await _store.ListRunsAsync(new FlowRunQuery { FlowId = flow.Id, Status = FlowRunStatuses.Active, Paging = new FlowPageRequest(1, 100) }, ct);
+            foreach (var run in active.Items) await _store.RequestCancelAsync(run.Id, ct);
+        }
+        await _store.DeleteFlowAsync(flow.Id, ct);
+        await AuditAsync("flows.delete", caller, $"flow:{flow.Name}", $"Deleted flow {flow.Name}", new() { ["flowId"] = flow.Id, ["force"] = force }, ct);
+        await EmitAsync("flow:deleted", flow, ct);
+    }
+
+    public async Task<FlowView> DuplicateAsync(CliPrincipal caller, string idOrName, FlowDuplicateRequest body, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Edit);
+        var name = CheckName(body.Name);
+        var source = await LoadAsync(idOrName, ct);
+        var title = CheckText(body.Title, "title", 200) ?? source.Title;
+        var now = Now();
+        var flow = source with
+        {
+            Id = Guid.NewGuid().ToString(), Name = name, Title = title, Enabled = false, PublishedVersion = null, HasDraftChanges = true, Trigger = TriggerOf(source.Draft), Limits = LimitsOf(source.Draft),
+            Origin = FlowOrigins.Ui, OriginSource = null, OriginDetail = null, ContentHash = null, Missing = false, EnabledBySource = false, LastRun = null,
+            CreatedAt = now, CreatedBy = Actor(caller), UpdatedAt = now, UpdatedBy = Actor(caller), Draft = (JsonObject)source.Draft.DeepClone(), DraftRevision = 1,
+        };
+        await InsertAsync(flow, ct);
+        await AuditAsync("flows.create", caller, $"flow:{flow.Name}", $"Duplicated flow {source.Name} as {flow.Name}", new() { ["flowId"] = flow.Id, ["from"] = source.Id }, ct);
+        await EmitAsync("flow:created", flow, ct);
+        return View(flow);
+    }
+
+    /// <summary>Checks the draft, or <paramref name="definition"/> when given. Writes nothing.</summary>
+    public async Task<FlowValidation> ValidateAsync(CliPrincipal caller, string idOrName, JsonNode? definition = null, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Read);
+        var flow = await LoadAsync(idOrName, ct);
+        var checkedDefinition = definition == null ? flow.Draft : DefinitionOf(definition);
+        var issues = IssuesOf(checkedDefinition);
+        return new FlowValidation(FlowValidator.IsValid(issues), issues);
+    }
+
+    // ------------------------------------------------------------------ versions and publishing
+
+    /// <returns>The new version.</returns>
+    public async Task<int> PublishAsync(CliPrincipal caller, string idOrName, JsonNode? note = null, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Publish);
+        var text = CheckText(note, "note", 500);
+        var flow = await LoadAsync(idOrName, ct);
+        if (IsCode(flow)) throw FlowsException.CodeFlow();
+        var issues = IssuesOf(flow.Draft);
+        if (!FlowValidator.IsValid(issues)) throw FlowsException.InvalidDefinition(issues);
+        if (!await ChangedFromPublishedAsync(flow, flow.Draft, ct)) throw FlowsException.NothingToPublish();
+        var lacking = (flow.Draft["permissions"] as JsonArray)?.Select(TextOf).OfType<string>().Where(p => !caller.Can(p)).ToList() ?? [];
+        if (lacking.Count > 0) throw FlowsException.PermissionEscalation(lacking);
+        var newest = (await _store.ListVersionsAsync(flow.Id, new FlowPageRequest(1, 1), ct)).Items.FirstOrDefault();
+        var version = Math.Max(newest?.Version ?? 0, flow.PublishedVersion ?? 0) + 1;
+        var now = Now();
+        await _store.InsertVersionAsync(new FlowVersionRecord
+        {
+            FlowId = flow.Id, Version = version, Definition = (JsonObject)flow.Draft.DeepClone(), Note = text, PublishedAt = now, PublishedBy = Actor(caller),
+        }, ct);
+        await _store.SetFlowStateAsync(flow.Id,
+            new FlowStatePatch { PublishedVersion = new FlowSet<int?>(version), DraftChanged = false, Trigger = TriggerOf(flow.Draft), Limits = LimitsOf(flow.Draft) },
+            new FlowStamp(now, new FlowSet<string?>(Actor(caller))), ct);
+        await AuditAsync("flows.publish", caller, $"flow:{flow.Name}", $"Published version {version} of flow {flow.Name}", new() { ["flowId"] = flow.Id, ["version"] = version }, ct);
+        await EmitAsync("flow:published", flow, ct, version);
+        return version;
+    }
+
+    public async Task<FlowListRow> SetEnabledAsync(CliPrincipal caller, string idOrName, bool enabled, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Publish);
+        var flow = await LoadAsync(idOrName, ct);
+        if (IsCode(flow) && flow.EnabledBySource) throw FlowsException.CodeFlow();
+        if (enabled && flow.PublishedVersion == null) throw FlowsException.NotPublished();
+        var now = Now();
+        await _store.SetFlowStateAsync(flow.Id, new FlowStatePatch { Enabled = enabled }, new FlowStamp(now, new FlowSet<string?>(Actor(caller))), ct);
+        await AuditAsync(enabled ? "flows.enable" : "flows.disable", caller, $"flow:{flow.Name}", $"{(enabled ? "Enabled" : "Disabled")} flow {flow.Name}", new() { ["flowId"] = flow.Id }, ct);
+        await EmitAsync(enabled ? "flow:enabled" : "flow:disabled", flow, ct);
+        return flow.ToListRow() with { Enabled = enabled, UpdatedAt = now, UpdatedBy = Actor(caller) };
+    }
+
+    public async Task<FlowPage<FlowVersionListRow>> VersionsAsync(CliPrincipal caller, string idOrName, FlowQuery? query = null, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Read);
+        var flow = await LoadAsync(idOrName, ct);
+        return await _store.ListVersionsAsync(flow.Id, Paging(query ?? new FlowQuery()), ct);
+    }
+
+    public async Task<FlowVersionRecord> VersionAsync(CliPrincipal caller, string idOrName, int version, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Read);
+        var flow = await LoadAsync(idOrName, ct);
+        return await _store.GetVersionAsync(flow.Id, version, ct) ?? throw FlowsException.NotFound("version");
+    }
+
+    public async Task<FlowView> RestoreAsync(CliPrincipal caller, string idOrName, int version, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Edit);
+        var flow = await LoadAsync(idOrName, ct);
+        if (IsCode(flow)) throw FlowsException.CodeFlow();
+        var found = await _store.GetVersionAsync(flow.Id, version, ct) ?? throw FlowsException.NotFound("version");
+        var draft = (JsonObject)found.Definition.DeepClone();
+        var next = flow with
+        {
+            Draft = draft,
+            HasDraftChanges = await ChangedFromPublishedAsync(flow, draft, ct),
+            Trigger = flow.PublishedVersion == null ? TriggerOf(draft) : flow.Trigger,
+            Limits = flow.PublishedVersion == null ? LimitsOf(draft) : flow.Limits,
+            UpdatedAt = Now(),
+            UpdatedBy = Actor(caller),
+        };
+        if (!await _store.UpdateFlowAsync(next, flow.DraftRevision, ct))
+            throw FlowsException.Conflict((await _store.GetFlowAsync(flow.Id, ct))?.DraftRevision ?? flow.DraftRevision);
+        await AuditAsync("flows.restore", caller, $"flow:{flow.Name}", $"Restored version {version} of flow {flow.Name} into the draft", new() { ["flowId"] = flow.Id, ["version"] = version }, ct);
+        await EmitAsync("flow:updated", flow, ct);
+        return View(next with { DraftRevision = flow.DraftRevision + 1 });
+    }
+
+    // ------------------------------------------------------------------ runs
+
+    /// <summary>Queues a run of a flow (a manual one by default; <paramref name="originKind"/> names the trigger kind). Answers the run's id.</summary>
+    public async Task<string> StartRunAsync(string idOrName, FlowRunRequest? request = null, CliPrincipal? caller = null, string originKind = "manual", CancellationToken ct = default)
+    {
+        caller ??= SystemCaller;
+        request ??= new FlowRunRequest();
+        Require(caller, FlowsPermissions.Run);
+        var flow = await LoadAsync(idOrName, ct);
+        JsonObject definition;
+        int flowVersion;
+        JsonObject? draftCopy = null;
+        if (request.Draft)
+        {
+            Require(caller, FlowsPermissions.Edit);
+            definition = flow.Draft;
+            flowVersion = 0;
+            draftCopy = (JsonObject)flow.Draft.DeepClone();
+        }
+        else if (request.Version != null)
+        {
+            var found = await _store.GetVersionAsync(flow.Id, request.Version.Value, ct) ?? throw FlowsException.NotFound("version");
+            definition = found.Definition;
+            flowVersion = found.Version;
+        }
+        else
+        {
+            if (flow.PublishedVersion == null) throw FlowsException.NotPublished();
+            var found = await _store.GetVersionAsync(flow.Id, flow.PublishedVersion.Value, ct) ?? throw FlowsException.NotPublished();
+            definition = found.Definition;
+            flowVersion = found.Version;
+        }
+
+        var triggerNode = (definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => TextOf(n["id"]) == FlowModel.TriggerNodeId);
+        var schema = triggerNode != null && TextOf(triggerNode["type"]) == "trigger.manual" && (triggerNode["config"] as JsonObject)?["inputSchema"] is JsonObject s ? s : null;
+        var input = request.Input ?? new JsonObject();
+        if (schema != null && FlowConfigCheck.CheckInput(schema, input) is { } problem) throw FlowsException.InvalidInput(problem.Field, problem.Message);
+
+        // The published version's limits are columns of the flow; another version or the draft brings its own
+        var limits = request.Version == null && !request.Draft ? flow.Limits : LimitsOf(definition);
+        var unfinished = await _store.UnfinishedRunCountAsync(flow.Id, ct);
+        if (limits.Overlap == "skip" && unfinished >= limits.MaxConcurrentRuns) throw FlowsException.FlowBusy($"the flow already has {unfinished} unfinished run(s) (overlap: skip)");
+        if (await _store.QueuedRunCountAsync(flow.Id, ct) >= limits.MaxQueued) throw FlowsException.FlowBusy($"the flow has {limits.MaxQueued} queued runs (maxQueued)");
+
+        var by = new FlowStartedBy(caller.UserId, caller.UserName);
+        var run = new FlowRunRecord
+        {
+            Id = Guid.NewGuid().ToString(), FlowId = flow.Id, FlowName = flow.Name, FlowVersion = flowVersion, Status = FlowRunStatuses.Queued, CorrelationId = Guid.NewGuid().ToString(),
+            Hops = 0, CancelRequested = false, StartedBy = by, CreatedAt = Now(),
+            Trigger = new JsonObject { ["kind"] = originKind, ["input"] = input.DeepClone(), ["data"] = input.DeepClone(), ["by"] = new JsonObject { ["userId"] = by.UserId, ["userName"] = by.UserName } },
+            Input = input.DeepClone(),
+            State = new JsonObject
+            {
+                ["tokens"] = new JsonArray(new JsonObject { ["id"] = Guid.NewGuid().ToString(), ["nodeId"] = FlowModel.TriggerNodeId, ["visit"] = 1, ["attempt"] = 1 }),
+                ["vars"] = definition["variables"]?.DeepClone() ?? new JsonObject(),
+                ["steps"] = new JsonObject(), ["visits"] = new JsonObject(), ["stepCount"] = 0,
+            },
+            DraftDefinition = draftCopy,
+        };
+        await _store.InsertRunAsync(run, ct);
+        await AuditAsync("flows.run", caller, $"flow:{flow.Name}", $"Started a run of flow {flow.Name}{(flowVersion == 0 ? " (draft)" : $" (version {flowVersion})")}",
+            new() { ["flowId"] = flow.Id, ["runId"] = run.Id, ["version"] = flowVersion }, ct);
+        _options.OnRunQueued?.Invoke();
+        return run.Id;
+    }
+
+    public async Task<FlowPage<FlowRunListRow>> RunsAsync(CliPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Read);
+        query ??= new FlowQuery();
+        var paging = Paging(query);
+        string? flowId = null;
+        if (!string.IsNullOrEmpty(query.Flow)) flowId = (await LoadAsync(query.Flow, ct)).Id;
+        IReadOnlyList<string>? status = null;
+        if (!string.IsNullOrEmpty(query.Status))
+        {
+            var statuses = query.Status.Split(',');
+            var known = FlowRunStatuses.Active.Concat(FlowRunStatuses.Finished).ToList();
+            if (statuses.Any(s => !known.Contains(s))) throw FlowsException.InvalidField("status", $"status must be one of {string.Join(", ", known)}");
+            status = statuses;
+        }
+        string? Time(string field, string? raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return null;
+            return FlowTime.Normalize(raw) ?? throw FlowsException.InvalidField(field, $"{field} must be an ISO date and time");
+        }
+        return await _store.ListRunsAsync(new FlowRunQuery { FlowId = flowId, Status = status, From = Time("from", query.From), To = Time("to", query.To), Paging = paging }, ct);
+    }
+
+    private async Task<FlowRunRecord> LoadRunAsync(string id, CancellationToken ct) =>
+        await _store.GetRunAsync(id, ct) ?? throw FlowsException.NotFound("run");
+
+    public async Task<FlowRunView> RunAsync(CliPrincipal caller, string id, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Read);
+        var run = await LoadRunAsync(id, ct);
+        var definition = run.DraftDefinition ?? (await _store.GetVersionAsync(run.FlowId, run.FlowVersion, ct))?.Definition;
+        return new FlowRunView(run.ToListRow())
+        {
+            Trigger = run.Trigger?.DeepClone(), Input = run.Input?.DeepClone(), State = (JsonObject)run.State.DeepClone(), Output = run.Output?.DeepClone(), DedupKey = run.DedupKey, WakeAt = run.WakeAt,
+            Definition = (JsonObject?)definition?.DeepClone(),
+        };
+    }
+
+    public async Task<FlowPage<FlowRunStepRecord>> StepsAsync(CliPrincipal caller, string id, FlowQuery? query = null, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Read);
+        await LoadRunAsync(id, ct);
+        return await _store.ListStepsAsync(id, Paging(query ?? new FlowQuery()), ct);
+    }
+
+    public async Task CancelAsync(CliPrincipal caller, string id, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Run);
+        var run = await LoadRunAsync(id, ct);
+        if (!await _store.RequestCancelAsync(id, ct)) throw FlowsException.NotCancellable();
+        await AuditAsync("flows.run.cancel", caller, $"flow:{run.FlowName}", $"Cancelled run {id} of flow {run.FlowName}", new() { ["flowId"] = run.FlowId, ["runId"] = id }, ct);
+        _options.OnRunQueued?.Invoke();
+    }
+
+    public async Task RetryAsync(CliPrincipal caller, string id, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Run);
+        var run = await LoadRunAsync(id, ct);
+        if (run.Status is not (FlowRunStatuses.Failed or FlowRunStatuses.TimedOut)) throw FlowsException.NotRetryable();
+        var tokens = run.State["tokens"] as JsonArray;
+        var failedStep = (await _store.ListStepsAsync(id, new FlowPageRequest(1, 100), ct)).Items.LastOrDefault(s => s.Status == FlowRunStepStatuses.Failed);
+        var nodeId = TextOf(run.Error?["nodeId"]) ?? TextOf((tokens?.FirstOrDefault() as JsonObject)?["nodeId"]) ?? failedStep?.NodeId;
+        if (string.IsNullOrEmpty(nodeId)) throw FlowsException.NotRetryable();
+        var state = (JsonObject)run.State.DeepClone();
+        var steps = state["steps"] as JsonObject ?? new JsonObject();
+        steps.Remove(nodeId);
+        state["steps"] = steps;
+        var visit = FlowExpression.IsNumber((run.State["visits"] as JsonObject)?[nodeId], out var visits) ? (int)visits : 0;
+        state["tokens"] = new JsonArray(new JsonObject { ["id"] = Guid.NewGuid().ToString(), ["nodeId"] = nodeId, ["visit"] = visit + 1, ["attempt"] = 1 });
+        if (await _store.RetryRunAsync(id, state, ct) == null) throw FlowsException.NotRetryable();
+        await AuditAsync("flows.run.retry", caller, $"flow:{run.FlowName}", $"Retried run {id} of flow {run.FlowName} from {nodeId}", new() { ["flowId"] = run.FlowId, ["runId"] = id, ["nodeId"] = nodeId }, ct);
+        _options.OnRunQueued?.Invoke();
+    }
+
+    /// <summary>Deletes finished runs older than <paramref name="olderThan"/> (<c>flows runs prune</c>); returns how many.</summary>
+    public async Task<int> PruneRunsAsync(CliPrincipal caller, TimeSpan olderThan, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Admin);
+        if (olderThan < TimeSpan.FromMinutes(1)) throw FlowsException.InvalidField("older", "older must be a duration of at least 1m");
+        var before = FlowTime.Iso(UtcNow - olderThan);
+        var removed = await _store.PruneRunsAsync(before, FlowStoreLimits.PruneBatchSize, ct);
+        await AuditAsync("flows.runs.prune", caller, "flows", $"Pruned {removed} finished run(s) older than {before}", new() { ["removed"] = removed, ["before"] = before }, ct);
+        return removed;
+    }
+
+    /// <summary>
+    /// Waits until a run is finished (completed, failed, cancelled or timed_out), polling the store; answers the run as <see cref="RunAsync"/> shows it.
+    /// Gives up with the run as it is after the timeout (default the setting <c>MaxRunSeconds</c>) or when <paramref name="ct"/> is cancelled.
+    /// </summary>
+    public async Task<FlowRunView> WaitForRunAsync(CliPrincipal caller, string id, FlowWaitOptions? options = null, CancellationToken ct = default)
+    {
+        var timeout = options?.Timeout ?? TimeSpan.FromSeconds(_options.Settings?.MaxRunSeconds ?? 86_400);
+        var poll = options?.Poll ?? TimeSpan.FromMilliseconds(200);
+        var limit = UtcNow + timeout;
+        while (true)
+        {
+            var run = await RunAsync(caller, id, ct);
+            if (FlowRunStatuses.Finished.Contains(run.Status) || ct.IsCancellationRequested || UtcNow >= limit) return run;
+            try
+            {
+                await Task.Delay(poll, _time, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return run;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ for other plugins (runtime jobs)
+
+    private FlowEvalOptions EvalOptions() => new() { Now = () => UtcNow };
+
+    /// <summary>Evaluates an expression of the flows language against <paramref name="context"/> (the jobs plugin's event filters).</summary>
+    public JsonNode? Evaluate(string expression, JsonNode? context) => FlowExpression.Evaluate(expression, context, EvalOptions());
+
+    /// <summary>True when the expression of a filter is truthy for <paramref name="context"/>.</summary>
+    public bool Matches(string expression, JsonNode? context) => FlowExpression.IsTruthy(Evaluate(expression, context));
+
+    /// <summary>The problem of an expression's text, or null when it parses.</summary>
+    public string? CheckExpression(string expression) => FlowExpression.Check(expression)?.Message;
+
+    /// <summary>A step type of the registry as a job sees it: null for an unknown type.</summary>
+    public FlowStepKind? StepKind(string type)
+    {
+        var entry = _registry.Catalog().FirstOrDefault(e => e.Type == type);
+        return entry == null ? null : new FlowStepKind(entry.Title, entry.Available, [.. entry.Ports], [.. entry.RequiredPermissions], entry.ConfigSchema);
+    }
+
+    /// <summary>The problems of a step type's settings, as data (no templates: a job has none). An unknown type has none.</summary>
+    public IReadOnlyList<(string Field, string Message)> CheckStepConfig(string type, JsonObject config)
+    {
+        var step = _registry.Get(type);
+        if (step == null) return [];
+        return [.. FlowConfigCheck.CheckRendered(step.ConfigSchema, config).Where(i => i.Severity == "error").Select(i => (i.Field ?? "", i.Message))];
+    }
+
+    /// <summary>
+    /// Runs one step type once, outside any flow, as <paramref name="caller"/> (a job's identity): the type must be available and have the port
+    /// <c>out</c> only, the caller must hold its permissions, the settings are checked. Answers the step's output; a failing step throws its
+    /// <see cref="FlowStepException"/>.
+    /// </summary>
+    public async Task<JsonNode?> RunStepAsync(string type, JsonObject config, CliPrincipal caller, FlowStepRunOptions? options = null, CancellationToken ct = default)
+    {
+        var step = _registry.Get(type);
+        if (step == null || !_registry.IsAvailable(type)) throw new FlowStepException("step_unavailable", $"the step type {type} is not available");
+        var ports = step.PortsOf != null ? step.PortsOf(config) : step.Ports;
+        if (step.Execute == null || ports.Count != 1 || ports[0] != "out") throw new FlowStepException("config_error", $"{type} cannot run as a job (it needs the single port out)");
+        var missing = CliPermissionMatcher.Missing(caller.Permissions, step.RequiredPermissions);
+        if (missing.Count > 0) throw new FlowStepException("permission_denied", $"missing permission: {string.Join(", ", missing)}");
+        var problems = CheckStepConfig(type, config);
+        if (problems.Count > 0) throw new FlowStepException("config_error", problems[0].Message);
+        var name = string.IsNullOrEmpty(caller.UserName) ? string.IsNullOrEmpty(caller.UserId) ? "job" : caller.UserId : caller.UserName;
+        var label = options?.Label ?? name;
+        var context = new FlowStepContext
+        {
+            Config = config,
+            Context = new FlowContext { Trigger = new JsonObject { ["kind"] = "job" }, Run = new FlowRunRef(label, label), Flow = new FlowRef(name, name, 0) },
+            IdempotencyKey = options?.IdempotencyKey ?? $"{name}:{Guid.NewGuid()}",
+            Caller = new CliPrincipal(string.IsNullOrEmpty(caller.UserId) ? name : caller.UserId, name, caller.Permissions),
+            Logger = new StepLogger(_options.Logger),
+            Now = () => UtcNow,
+            Flow = new FlowRef(name, name, 0),
+            RunId = label,
+            NodeId = type,
+        };
+        var result = await step.Execute(context, ct);
+        if (result is FlowStepNext next) return next.Output;
+        throw new FlowStepException("config_error", $"{type} did not finish in one go");
+    }
+
+    private sealed class StepLogger(ILogger? logger) : IFlowStepLogger
+    {
+        public void Log(string level, string message) =>
+            logger?.Log(level switch { "debug" => LogLevel.Debug, "warn" => LogLevel.Warning, "error" => LogLevel.Error, _ => LogLevel.Information }, "{Message}", message);
+    }
+}
