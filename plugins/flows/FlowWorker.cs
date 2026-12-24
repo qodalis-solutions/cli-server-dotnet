@@ -1,0 +1,224 @@
+using System.Threading.Channels;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Qodalis.Cli.Plugin.Flows;
+
+public sealed class FlowWorkerOptions
+{
+    public required IFlowsStore Store { get; init; }
+    public required FlowEngine Engine { get; init; }
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+    public FlowsServiceSettings Settings { get; init; } = new();
+
+    /// <summary><c>maxConcurrentRuns</c> of a flow (from the compiled cache).</summary>
+    public required Func<string, int> Limits { get; init; }
+
+    public ILogger? Logger { get; init; }
+}
+
+/// <summary>
+/// Claims runs that are due and advances them (contract section 9, "The worker"): at most <c>MaxParallelRuns</c> at a time, only as many claims as there
+/// are free slots, one claim query per tick. A waiting run holds no slot and no timer. A hosted service; it also works without a host: call
+/// <see cref="TickAsync"/> and <see cref="SettleAsync"/> (tests), or <see cref="StartAsync"/> and <see cref="StopAsync"/> by hand.
+/// </summary>
+public sealed class FlowWorker : BackgroundService
+{
+    public const int MaxClaimPerTick = 10;
+
+    private sealed class InFlight(string runId, string token, CancellationTokenSource cts)
+    {
+        public string RunId { get; } = runId;
+        public string Token { get; } = token;
+        public CancellationTokenSource Cts { get; } = cts;
+        public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private readonly FlowWorkerOptions _options;
+    private readonly TimeProvider _time;
+    private readonly Dictionary<string, InFlight> _inFlight = new(StringComparer.Ordinal);
+    private readonly Channel<bool> _signal = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
+    private readonly object _lock = new();
+    private ITimer? _wakeTimer;
+    private volatile bool _draining;
+    private int _ticking;
+
+    /// <summary>The last claim filled its batch: more runs are probably due, so the next claim does not wait for the poll.</summary>
+    private volatile bool _backlog;
+
+    public FlowWorker(FlowWorkerOptions options)
+    {
+        _options = options;
+        _time = options.TimeProvider;
+    }
+
+    /// <summary>How many runs are being advanced.</summary>
+    public int Running
+    {
+        get
+        {
+            lock (_lock) return _inFlight.Count;
+        }
+    }
+
+    private int Interval => _options.Settings.WorkerIntervalMs ?? FlowsServiceSettings.DefaultWorkerIntervalMs;
+
+    private int MaxParallel => _options.Settings.MaxParallelRuns ?? FlowsServiceSettings.DefaultMaxParallelRuns;
+
+    /// <summary>Looks for work now (after <paramref name="after"/>): a run was queued, or a wait is due soon. Coalesced.</summary>
+    public void Wake(TimeSpan after = default)
+    {
+        if (_draining) return;
+        if (after <= TimeSpan.Zero)
+        {
+            _signal.Writer.TryWrite(true);
+            return;
+        }
+        lock (_lock)
+        {
+            _wakeTimer?.Dispose();
+            _wakeTimer = _time.CreateTimer(_ => _signal.Writer.TryWrite(true), null, after, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await TickAsync();
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                LogError(error);
+            }
+            try
+            {
+                using var poll = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                var delay = Task.Delay(TimeSpan.FromMilliseconds(Interval), _time, poll.Token);
+                var signalled = _signal.Reader.WaitToReadAsync(poll.Token).AsTask();
+                await Task.WhenAny(delay, signalled);
+                await poll.CancelAsync();
+                // Both are observed: a cancelled delay or wait is the normal end of the other one
+                await Task.WhenAll(delay, signalled).ContinueWith(static _ => { }, CancellationToken.None);
+                while (_signal.Reader.TryRead(out _))
+                {
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+    }
+
+    /// <summary>Claims what is due and starts advancing it; answers how many runs it claimed. Does not wait for them (see <see cref="SettleAsync"/>).</summary>
+    public async Task<int> TickAsync()
+    {
+        if (_draining) return 0;
+        var free = MaxParallel - Running;
+        if (free <= 0) return 0;
+        if (Interlocked.Exchange(ref _ticking, 1) == 1) return 0;
+        try
+        {
+            var now = _time.GetUtcNow();
+            var token = Guid.NewGuid().ToString();
+            var wanted = Math.Min(free, MaxClaimPerTick);
+            var claimed = await _options.Store.ClaimRunsAsync(FlowTime.Iso(now), wanted, new FlowClaim(token, FlowTime.Iso(now + FlowEngine.Lease)), _options.Limits);
+            foreach (var run in claimed) Launch(run, token);
+            _backlog = claimed.Count >= wanted;
+            // A full batch with slots still free: claim again at once instead of waiting for the poll
+            if (_backlog && free - claimed.Count > 0) Wake();
+            return claimed.Count;
+        }
+        finally
+        {
+            Volatile.Write(ref _ticking, 0);
+        }
+    }
+
+    private void Launch(FlowRunRecord run, string token)
+    {
+        var flight = new InFlight(run.Id, token, new CancellationTokenSource());
+        lock (_lock) _inFlight[run.Id] = flight;
+        _ = RunAsync(run, flight);
+    }
+
+    /// <summary>One run's task: tracked in the in-flight set (its <see cref="InFlight.Done"/> completes after it), exceptions logged.</summary>
+    private async Task RunAsync(FlowRunRecord run, InFlight flight)
+    {
+        try
+        {
+            await _options.Engine.AdvanceAsync(run, flight.Token, flight.Cts.Token);
+        }
+        catch (Exception error) when (error is not OperationCanceledException || !flight.Cts.IsCancellationRequested)
+        {
+            LogError(error, run.Id);
+        }
+        finally
+        {
+            lock (_lock) _inFlight.Remove(run.Id);
+            flight.Done.TrySetResult();
+            // A slot is free and the last claim found more work than it could take: refill it without waiting for the poll
+            if (_backlog) Wake();
+        }
+    }
+
+    /// <summary>Completes when the runs in flight have stopped (tests and shutdown).</summary>
+    public async Task SettleAsync()
+    {
+        while (true)
+        {
+            Task[] flights;
+            lock (_lock) flights = [.. _inFlight.Values.Select(f => f.Done.Task)];
+            if (flights.Length == 0) return;
+            await Task.WhenAll(flights);
+        }
+    }
+
+    /// <summary>Shutdown: running steps get the cancellation, the claims are released, no timer is left. The worker does not claim any more.</summary>
+    public async Task DrainAsync(CancellationToken ct = default)
+    {
+        _draining = true;
+        lock (_lock)
+        {
+            _wakeTimer?.Dispose();
+            _wakeTimer = null;
+        }
+        InFlight[] flights;
+        lock (_lock) flights = [.. _inFlight.Values];
+        foreach (var flight in flights) await flight.Cts.CancelAsync();
+        await Task.WhenAll(flights.Select(f => f.Done.Task)).WaitAsync(ct);
+        foreach (var flight in flights)
+        {
+            try
+            {
+                await _options.Store.ReleaseClaimAsync(flight.RunId, flight.Token, ct);
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                LogError(error, flight.RunId);
+            }
+            flight.Cts.Dispose();
+        }
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await base.StopAsync(cancellationToken);
+        await DrainAsync(cancellationToken);
+    }
+
+    public override void Dispose()
+    {
+        lock (_lock)
+        {
+            _wakeTimer?.Dispose();
+            _wakeTimer = null;
+        }
+        base.Dispose();
+    }
+
+    private void LogError(Exception error, string? runId = null) =>
+        _options.Logger?.LogError(error, "flows: {Subject} failed", runId != null ? $"run {runId}" : "the worker");
+}

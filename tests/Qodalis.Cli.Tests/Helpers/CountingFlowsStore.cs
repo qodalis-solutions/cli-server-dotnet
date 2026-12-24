@@ -1,0 +1,108 @@
+using System.Text.Json.Nodes;
+using Qodalis.Cli.Plugin.Flows;
+
+namespace Qodalis.Cli.Tests.Helpers;
+
+/// <summary>Wraps a flows store: records the name of every call (what the counted tests read), and can make the next saves throw.</summary>
+public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
+{
+    private readonly List<string> _calls = [];
+
+    public IFlowsStore Inner { get; } = inner;
+
+    /// <summary>The next this many <see cref="SaveRunAsync"/> calls throw (a database that went away).</summary>
+    public int FailSaves { get; set; }
+
+    /// <summary>The save with this ordinal (1-based, counting from the last <see cref="ResetCalls"/>) throws once.</summary>
+    public int FailSaveNumber { get; set; }
+
+    public List<string> Calls
+    {
+        get
+        {
+            lock (_calls) return [.. _calls];
+        }
+    }
+
+    public int Count(string name) => Calls.Count(c => c == name);
+
+    public void ResetCalls()
+    {
+        lock (_calls) _calls.Clear();
+    }
+
+    private void Record(string name)
+    {
+        lock (_calls) _calls.Add(name);
+    }
+
+    public string Kind => Inner.Kind;
+
+    public Task ReadyAsync(CancellationToken ct = default) => Inner.ReadyAsync(ct);
+
+    public Task<FlowPage<FlowListRow>> ListFlowsAsync(FlowListQuery query, CancellationToken ct = default) { Record(nameof(ListFlowsAsync)); return Inner.ListFlowsAsync(query, ct); }
+
+    public Task<IReadOnlyList<FlowTriggerRow>> ListTriggerFlowsAsync(CancellationToken ct = default) { Record(nameof(ListTriggerFlowsAsync)); return Inner.ListTriggerFlowsAsync(ct); }
+
+    public Task<FlowRecord?> GetFlowAsync(string idOrName, CancellationToken ct = default) { Record(nameof(GetFlowAsync)); return Inner.GetFlowAsync(idOrName, ct); }
+
+    public Task InsertFlowAsync(FlowRecord flow, CancellationToken ct = default) { Record(nameof(InsertFlowAsync)); return Inner.InsertFlowAsync(flow, ct); }
+
+    public Task<bool> UpdateFlowAsync(FlowRecord flow, int expectedRevision, CancellationToken ct = default) { Record(nameof(UpdateFlowAsync)); return Inner.UpdateFlowAsync(flow, expectedRevision, ct); }
+
+    public Task<bool> SetFlowStateAsync(string id, FlowStatePatch patch, FlowStamp stamp, CancellationToken ct = default) { Record(nameof(SetFlowStateAsync)); return Inner.SetFlowStateAsync(id, patch, stamp, ct); }
+
+    public Task DeleteFlowAsync(string id, CancellationToken ct = default) { Record(nameof(DeleteFlowAsync)); return Inner.DeleteFlowAsync(id, ct); }
+
+    public Task<FlowChangeStamp> ChangeStampAsync(CancellationToken ct = default) { Record(nameof(ChangeStampAsync)); return Inner.ChangeStampAsync(ct); }
+
+    public Task InsertVersionAsync(FlowVersionRecord version, CancellationToken ct = default) { Record(nameof(InsertVersionAsync)); return Inner.InsertVersionAsync(version, ct); }
+
+    public Task<FlowVersionRecord?> GetVersionAsync(string flowId, int version, CancellationToken ct = default) { Record(nameof(GetVersionAsync)); return Inner.GetVersionAsync(flowId, version, ct); }
+
+    public Task<FlowPage<FlowVersionListRow>> ListVersionsAsync(string flowId, FlowPageRequest paging, CancellationToken ct = default) { Record(nameof(ListVersionsAsync)); return Inner.ListVersionsAsync(flowId, paging, ct); }
+
+    public Task<bool> InsertRunAsync(FlowRunRecord run, CancellationToken ct = default) { Record(nameof(InsertRunAsync)); return Inner.InsertRunAsync(run, ct); }
+
+    public Task<int> InsertRunsAsync(IReadOnlyList<FlowRunRecord> runs, CancellationToken ct = default) { Record(nameof(InsertRunsAsync)); return Inner.InsertRunsAsync(runs, ct); }
+
+    public Task<IReadOnlyList<FlowRunRecord>> ClaimRunsAsync(string now, int limit, FlowClaim claim, Func<string, int> maxConcurrent, CancellationToken ct = default) { Record(nameof(ClaimRunsAsync)); return Inner.ClaimRunsAsync(now, limit, claim, maxConcurrent, ct); }
+
+    public Task<IReadOnlyDictionary<string, int>> ActiveRunCountsAsync(IReadOnlyCollection<string>? flowIds = null, CancellationToken ct = default) { Record(nameof(ActiveRunCountsAsync)); return Inner.ActiveRunCountsAsync(flowIds, ct); }
+
+    public Task<IReadOnlyDictionary<string, FlowRunCounts>> RunCountsAsync(IReadOnlyCollection<string> flowIds, CancellationToken ct = default) { Record(nameof(RunCountsAsync)); return Inner.RunCountsAsync(flowIds, ct); }
+
+    public Task<int> QueuedRunCountAsync(string flowId, CancellationToken ct = default) { Record(nameof(QueuedRunCountAsync)); return Inner.QueuedRunCountAsync(flowId, ct); }
+
+    public Task<int> UnfinishedRunCountAsync(string flowId, CancellationToken ct = default) { Record(nameof(UnfinishedRunCountAsync)); return Inner.UnfinishedRunCountAsync(flowId, ct); }
+
+    public Task<bool> SaveRunAsync(FlowRunRecord run, string claimToken, FlowStepWrites? steps = null, CancellationToken ct = default)
+    {
+        Record(nameof(SaveRunAsync));
+        if (FailSaves > 0)
+        {
+            FailSaves--;
+            throw new InvalidOperationException("database went away");
+        }
+        if (FailSaveNumber > 0 && Count(nameof(SaveRunAsync)) == FailSaveNumber) throw new InvalidOperationException("database went away");
+        return Inner.SaveRunAsync(run, claimToken, steps, ct);
+    }
+
+    public Task<bool> RenewLeaseAsync(string runId, string claimToken, string leaseUntil, CancellationToken ct = default) { Record(nameof(RenewLeaseAsync)); return Inner.RenewLeaseAsync(runId, claimToken, leaseUntil, ct); }
+
+    public Task<bool> ReleaseClaimAsync(string runId, string claimToken, CancellationToken ct = default) { Record(nameof(ReleaseClaimAsync)); return Inner.ReleaseClaimAsync(runId, claimToken, ct); }
+
+    public Task<FlowRunRecord?> GetRunAsync(string id, CancellationToken ct = default) { Record(nameof(GetRunAsync)); return Inner.GetRunAsync(id, ct); }
+
+    public Task<FlowPage<FlowRunListRow>> ListRunsAsync(FlowRunQuery query, CancellationToken ct = default) { Record(nameof(ListRunsAsync)); return Inner.ListRunsAsync(query, ct); }
+
+    public Task<bool> RequestCancelAsync(string runId, CancellationToken ct = default) { Record(nameof(RequestCancelAsync)); return Inner.RequestCancelAsync(runId, ct); }
+
+    public Task<bool> IsCancelRequestedAsync(string runId, CancellationToken ct = default) { Record(nameof(IsCancelRequestedAsync)); return Inner.IsCancelRequestedAsync(runId, ct); }
+
+    public Task<FlowRunRecord?> RetryRunAsync(string runId, JsonObject state, CancellationToken ct = default) { Record(nameof(RetryRunAsync)); return Inner.RetryRunAsync(runId, state, ct); }
+
+    public Task<FlowPage<FlowRunStepRecord>> ListStepsAsync(string runId, FlowPageRequest paging, CancellationToken ct = default) { Record(nameof(ListStepsAsync)); return Inner.ListStepsAsync(runId, paging, ct); }
+
+    public Task<int> PruneRunsAsync(string before, int batchSize = FlowStoreLimits.PruneBatchSize, CancellationToken ct = default) { Record(nameof(PruneRunsAsync)); return Inner.PruneRunsAsync(before, batchSize, ct); }
+}

@@ -1,9 +1,11 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.Commands;
 using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Abstractions.Flows;
 using Qodalis.Cli.Plugin.Flows;
 using Qodalis.Cli.Security;
 
@@ -14,7 +16,8 @@ public static class FlowsBuilderExtensions
 {
     /// <summary>
     /// Adds the flows service: the step registry with the built-in step types, an in-memory store (<c>AddFlowsEfCore</c> replaces it, in either order),
-    /// the <c>flow:*</c> events and <see cref="FlowsService"/>. The worker, the triggers and the API come with later parts of the plugin. Once per builder.
+    /// the <c>flow:*</c> events, <see cref="FlowsService"/>, and the run engine with its <see cref="FlowWorker"/> (a hosted service) and compiled cache. The triggers and the
+    /// API come with later parts of the plugin. Once per builder.
     /// </summary>
     public static CliBuilder AddFlows(this CliBuilder builder, Action<FlowsServiceSettings>? configure = null)
     {
@@ -46,8 +49,44 @@ public static class FlowsBuilderExtensions
                 HasPermission = name => catalog.Find(name) != null,
                 CommandPermissions = command => sp.GetService<ICliPluginCommandExecutor>()?.RequiredPermissions(command) ?? [],
                 Audit = (entry, ct) => sp.GetService<IAuditStore>()?.LogAsync(entry) ?? Task.CompletedTask,
+                // A run queued, cancelled or retried: the worker looks at it now instead of at its next poll
+                OnRunQueued = () => sp.GetService<FlowWorker>()?.Wake(),
             });
         });
+        builder.Services.AddSingleton(sp => new CompiledCache(sp.GetRequiredService<FlowStepRegistry>()));
+        builder.Services.AddSingleton(sp =>
+        {
+            var host = sp.GetRequiredService<FlowsServiceSettings>().HostSecrets;
+            return FlowSecrets.CreateResolver(new FlowSecretSources { Host = host, Service = name => sp.GetService<IFlowSecretService>()?.Get(name) });
+        });
+        builder.Services.AddSingleton(sp =>
+        {
+            FlowWorker? worker = null;
+            var engine = new FlowEngine(new FlowEngineOptions
+            {
+                Store = sp.GetRequiredService<IFlowsStore>(),
+                Registry = sp.GetRequiredService<FlowStepRegistry>(),
+                Compiled = sp.GetRequiredService<CompiledCache>(),
+                EventBus = sp.GetRequiredService<ICliEventBus>(),
+                TimeProvider = sp.GetRequiredService<TimeProvider>(),
+                Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"),
+                Settings = sp.GetRequiredService<FlowsServiceSettings>(),
+                Secrets = sp.GetRequiredService<FlowSecretResolver>(),
+                Wake = after => worker?.Wake(after),
+            });
+            var compiled = sp.GetRequiredService<CompiledCache>();
+            worker = new FlowWorker(new FlowWorkerOptions
+            {
+                Store = sp.GetRequiredService<IFlowsStore>(),
+                Engine = engine,
+                TimeProvider = sp.GetRequiredService<TimeProvider>(),
+                Settings = sp.GetRequiredService<FlowsServiceSettings>(),
+                Limits = compiled.MaxConcurrentRuns,
+                Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"),
+            });
+            return worker;
+        });
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<FlowWorker>());
         return builder;
     }
 }
