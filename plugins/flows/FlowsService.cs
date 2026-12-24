@@ -251,14 +251,8 @@ public sealed class FlowsService
     {
         var data = new Dictionary<string, object?> { ["flowId"] = flow.Id, ["name"] = flow.Name };
         if (version != null) data["version"] = version;
-        try
-        {
-            await _bus.PublishAsync(type, data, CliEventAudience.WithPermission(FlowsPermissions.Read), ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _options.Logger?.LogWarning("flows: publishing {Type} failed: {Message}", type, ex.Message);
-        }
+        // As Node's emit(): awaited by every caller and not caught, so a bus that fails fails the change that was already saved
+        await _bus.PublishAsync(type, data, CliEventAudience.WithPermission(FlowsPermissions.Read), ct);
     }
 
     private static FlowPageRequest Paging(FlowQuery query)

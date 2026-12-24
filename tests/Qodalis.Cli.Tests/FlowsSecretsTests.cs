@@ -60,10 +60,19 @@ public class FlowsSecretsTests
     }
 
     [Fact]
-    public void ThePreScan_FindsDotAndIndexAccessInAnyStringOfAConfig()
+    public void TheReader_ResolvesAnyLookupAtEvaluation_RemembersTheValueAndHasNoKeysOfItsOwn()
     {
-        var config = J("""{"a":"{{ secrets.TOKEN }} and {{ secrets . OTHER }}","b":["{{ secrets['K 1'] }}"],"c":{"d":"secrets.TOKEN == 'x'"},"e":5,"f":"nothing"}""");
-        Assert.Equal(["TOKEN", "OTHER", "K 1"], FlowSecrets.NamesIn(config));
-        Assert.Empty(FlowSecrets.NamesIn(J("""{"a":"{{ vars.secrets_x }}"}""")));
+        var masker = new SecretMasker();
+        var options = new FlowEvalOptions { SecretResolver = masker.Reader(n => n == "A" ? "value-a" : n == "which" ? "value-w" : null) };
+        var context = J("""{"vars":{"k":"A"}}""");
+        Assert.Equal("value-a", (string?)FlowExpression.Evaluate("secrets[vars.k]", context, options));
+        Assert.Equal("value-a", (string?)FlowExpression.Evaluate("secrets['A']", context, options));
+        Assert.Equal("value-a", (string?)FlowExpression.Evaluate("secrets.A", context, options));
+        Assert.Null(FlowExpression.Evaluate("secrets.NOPE", context, options));
+        Assert.Null(FlowExpression.Evaluate("secrets[vars.nothing]", context, options));
+        Assert.Equal(0d, (double)FlowExpression.Evaluate("len(secrets)", context, options)!);
+        Assert.Equal("{}", FlowExpression.ToText(FlowExpression.Evaluate("secrets", context, options)));
+        Assert.Equal("***", masker.Text("value-a"));
+        Assert.Equal("value-w", masker.Text("value-w"));
     }
 }

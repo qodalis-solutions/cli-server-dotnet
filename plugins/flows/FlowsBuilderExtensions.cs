@@ -29,6 +29,12 @@ public static class FlowsBuilderExtensions
         configure?.Invoke(settings);
 
         builder.AddEventsOnce(FlowsEvents.Source, FlowsEvents.Declare);
+        builder.AddPermissionsOnce("flows", p => p.Group("Flows")
+            .Add(FlowsPermissions.Read, "See flows, their versions and runs")
+            .Add(FlowsPermissions.Edit, "Create, change, duplicate and delete flows")
+            .Add(FlowsPermissions.Publish, "Publish versions of flows and enable or disable them")
+            .Add(FlowsPermissions.Run, "Start, cancel and retry runs of flows")
+            .Add(FlowsPermissions.Admin, "Prune runs and manage the flow definition sources"));
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.AddSingleton(settings);
         builder.Services.TryAddSingleton<IFlowsStore, InMemoryFlowsStore>();

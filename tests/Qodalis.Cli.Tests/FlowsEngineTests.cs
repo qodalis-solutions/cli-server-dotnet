@@ -759,6 +759,61 @@ public class FlowsEngineTests
     }
 
     [Fact]
+    public async Task ASecretReadByAComputedName_ByAnIndexOrThroughANestedExpression_IsResolvedAndMaskedEverywhere()
+    {
+        var e = new FlowsEnv(new FlowsEnvOptions { Secrets = new() { ["API_KEY"] = "sekret-value-123", ["OTHER"] = "other-secret-9", ["NESTED"] = "nested-secret-7" } });
+        e.Executors["a"] = (ctx, _) =>
+        {
+            var command = (string?)ctx.Config["command"];
+            Assert.Equal("sekret-value-123|other-secret-9|nested-secret-7|", command);
+            return Task.FromResult(FlowStepResult.Next("out", new JsonObject { ["echoed"] = command }));
+        };
+        var def = ChainWith(J("""{"permissions":["commands:execute"],"variables":{"which":"API_KEY","pick":"NESTED"}}"""),
+            S("a", "action.command", """{"command":"{{ secrets[vars.which] }}|{{ secrets[\"OTHER\"] }}|{{ secrets[lower(vars.pick) == 'nested' ? vars.pick : 'x'] }}|{{ secrets[vars.nothing] }}"}"""),
+            S("s", "control.set", """{"values":{"seen":"{{ steps.a.output.echoed }}"}}"""),
+            S("done", "control.end", """{"output":"{{ steps.a.output.echoed }}"}"""));
+        var flow = await e.AddFlowAsync(def);
+        var run = await e.AddRunAsync(flow);
+        var done = await e.RunToEndAsync(run.Id);
+        Assert.Equal("completed", done.Status);
+        var rows = (await Rows(e, run.Id)).Items;
+        var all = Text(done.State) + Text(done.Output) + Text(done.Error) + string.Concat(rows.Select(r => Text(r.Input) + Text(r.Output)));
+        Assert.DoesNotContain("sekret-value-123", all);
+        Assert.DoesNotContain("other-secret-9", all);
+        Assert.DoesNotContain("nested-secret-7", all);
+        Assert.Equal("***|***|***|", done.Output!.GetValue<string>());
+        Assert.True(Same(J("""{"command":"***|***|***|"}"""), rows[0].Input));
+    }
+
+    [Fact]
+    public async Task ASecretReadByAComputedName_IsMaskedInTheFailureOfAStep()
+    {
+        var e = new FlowsEnv(new FlowsEnvOptions { Secrets = new() { ["API_KEY"] = "sekret-value-123" } });
+        e.Executors["a"] = (_, _) => throw new FlowStepException("command_failed", "bad sekret-value-123");
+        var def = ChainWith(J("""{"permissions":["commands:execute"],"variables":{"which":"API_KEY"}}"""), S("a", "action.command", """{"command":"{{ secrets[vars.which] }}"}"""));
+        var flow = await e.AddFlowAsync(def);
+        var run = await e.AddRunAsync(flow);
+        var done = await e.RunToEndAsync(run.Id);
+        Assert.Equal("failed", done.Status);
+        var rows = (await Rows(e, run.Id)).Items;
+        Assert.DoesNotContain("sekret", Text(done.State) + Text(done.Error) + string.Concat(rows.Select(r => Text(r.Error))));
+        Assert.Equal("bad ***", (string)done.Error!["message"]!);
+    }
+
+    [Fact]
+    public async Task AFailingEventBus_DoesNotFailTheRun_TheEngineLogsAWarningPerEvent()
+    {
+        var e = new FlowsEnv();
+        e.Bus.Fail = new InvalidOperationException("down");
+        var flow = await e.AddFlowAsync(ChainWith(new JsonObject(), S("s", "control.set", """{"values":{"a":1}}""")));
+        var done = await e.RunToEndAsync((await e.AddRunAsync(flow)).Id);
+        Assert.Equal("completed", done.Status);
+        var warnings = e.Logger.Entries.Where(x => x.Level == LogLevel.Warning).Select(x => x.Message).ToList();
+        Assert.Contains("flows: publishing flow:run-started failed: down", warnings);
+        Assert.Contains("flows: publishing flow:run-completed failed: down", warnings);
+    }
+
+    [Fact]
     public async Task ASecretInAStepOutput_IsMaskedInTheRow()
     {
         var e = new FlowsEnv(new FlowsEnvOptions { Secrets = new() { ["API_KEY"] = "sekret-value-123" } });

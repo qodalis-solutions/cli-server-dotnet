@@ -426,16 +426,7 @@ public sealed class FlowEngine
             try
             {
                 var context = ContextOf(w);
-                var secrets = new JsonObject();
-                foreach (var name in node.SecretNames)
-                {
-                    var value = _options.Secrets?.Invoke(name);
-                    if (value == null) continue;
-                    w.Masker.Add(value);
-                    secrets[name] = value;
-                }
-                context.Secrets = secrets;
-                rendered = node.Render(context.ToJson(), new FlowEvalOptions { Now = Now }) as JsonObject ?? new JsonObject();
+                rendered = node.Render(context.ToJson(), new FlowEvalOptions { Now = Now, SecretResolver = w.Masker.Reader(_options.Secrets) }) as JsonObject ?? new JsonObject();
                 var problems = node.Schema != null ? FlowConfigCheck.CheckRendered(node.Schema, rendered).Where(i => i.Severity == "error").ToList() : [];
                 if (problems.Count > 0) failure = new StepFailure("config_error", string.Join("; ", problems.Select(p => p.Message)));
             }
