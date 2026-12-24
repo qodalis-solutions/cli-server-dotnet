@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Identity.GitHub</RootNamespace>
-    <Version>1.0.0-beta.54</Version>
+    <Version>1.0.0-beta.55</Version>
     <Description>GitHub sign-in for the identity plugin of Qodalis CLI Server: OAuth authorization code with PKCE, the verified primary email, an optional organization allow-list</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
