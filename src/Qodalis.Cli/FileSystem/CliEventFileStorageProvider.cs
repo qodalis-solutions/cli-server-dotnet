@@ -106,7 +106,7 @@ public sealed class CliEventFileStorageProvider : IFileStorageProvider
     {
         var data = new Dictionary<string, object?> { ["action"] = action, ["path"] = path };
         if (newPath != null) data["newPath"] = newPath;
-        if (_http?.HttpContext?.GetCliPrincipal() is { } principal) data["actor"] = principal.UserName;
+        if (_http.GetCliPrincipal() is { } principal) data["actor"] = principal.UserName;
         return _events.PublishAsync(ChangedEvent, data, Audience);
     }
 }

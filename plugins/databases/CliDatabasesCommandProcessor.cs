@@ -66,7 +66,7 @@ public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputComma
 
     private CliDatabases Databases => _services.GetRequiredService<CliDatabases>();
 
-    private string? Actor => _services.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal()?.UserName;
+    private string? Actor => _services.GetService<IHttpContextAccessor>().GetCliPrincipal()?.UserName;
 
     /// <summary><c>databases</c> alone: the list.</summary>
     public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) =>

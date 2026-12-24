@@ -382,7 +382,7 @@ public static class DataExplorerCallers
     /// <param name="services">Where <see cref="CliServerOptions"/> is resolved (the request's services when <c>null</c>).</param>
     public static DataExplorerCaller From(HttpContext? http, CliPrincipal? principal = null, IServiceProvider? services = null)
     {
-        principal ??= http?.GetCliPrincipal();
+        principal ??= http.GetCliPrincipal();
         services ??= http?.RequestServices;
         var protectedServer = services?.GetService<CliServerOptions>()?.RequireAuthentication == true;
         return new DataExplorerCaller

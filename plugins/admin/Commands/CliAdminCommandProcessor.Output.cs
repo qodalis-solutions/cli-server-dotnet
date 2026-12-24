@@ -42,7 +42,7 @@ public sealed partial class CliAdminCommandProcessor
 
     /// <summary>Whether the caller has <paramref name="permission"/> (anyone on a server without sign-in).</summary>
     private static bool CallerCan(IServiceProvider services, string permission) =>
-        services.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal() is not { } principal || principal.Can(permission);
+        services.GetService<IHttpContextAccessor>().GetCliPrincipal() is not { } principal || principal.Can(permission);
 
     /// <summary>
     /// Asks <paramref name="message"/> (flag <c>yes</c>); <c>-y</c> and each of <paramref name="alsoYes"/> given on the

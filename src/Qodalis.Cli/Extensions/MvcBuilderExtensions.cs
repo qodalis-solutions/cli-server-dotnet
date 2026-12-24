@@ -96,13 +96,13 @@ public static class MvcBuilderExtensions
             if (cliBuilder.ServerOptions.CliRoutes && registry.FindProcessor("notifications") == null)
             {
                 registry.Register(new CliNotificationsCommandProcessor(cliBuilder.Notifications,
-                    () => CliNotificationViewer.Of(sp.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal(), cliBuilder.ServerOptions)));
+                    () => CliNotificationViewer.Of(sp.GetService<IHttpContextAccessor>().GetCliPrincipal(), cliBuilder.ServerOptions)));
             }
             // The events command (unless the host registered its own)
             if (cliBuilder.ServerOptions.CliRoutes && registry.FindProcessor("events") == null)
             {
                 registry.Register(new CliEventsCommandProcessor(cliBuilder.EventCatalog, () => sp.GetService<ICliEventBus>(),
-                    () => sp.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal()));
+                    () => sp.GetService<IHttpContextAccessor>().GetCliPrincipal()));
             }
             return registry;
         });
@@ -317,7 +317,7 @@ public static class CliConfigContexts
     /// </summary>
     public static CliConfigContext Of(HttpContext? httpContext, CliServerOptions options, string via)
     {
-        var principal = httpContext?.GetCliPrincipal();
+        var principal = httpContext.GetCliPrincipal();
         if (principal == null) return Anonymous(options, via);
         return new CliConfigContext(new CliConfigCaller(principal.UserId, principal.UserName, principal.Permissions),
             principal.Can, via);

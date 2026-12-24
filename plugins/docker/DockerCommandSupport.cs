@@ -114,7 +114,7 @@ internal static class DockerCommandSupport
     }
 
     public static DockerCaller CallerOf(DockerService service) =>
-        DockerCaller.Of(service.Services.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal());
+        DockerCaller.Of(service.Services.GetService<IHttpContextAccessor>().GetCliPrincipal());
 
     // ---- output -------------------------------------------------------------------------------------------------
 

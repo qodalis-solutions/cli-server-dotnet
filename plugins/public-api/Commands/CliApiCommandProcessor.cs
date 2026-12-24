@@ -160,7 +160,7 @@ public sealed class CliApiCommandProcessor : CliCommandProcessor, ICliOutputComm
             if (command.Args.TryGetValue("days", out var rawDays) && rawDays != null
                 && !(int.TryParse(rawDays.ToString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out days) && days >= 1 && days <= UsageDays))
                 return ($"Error: --days must be a whole number from 1 to {UsageDays}", null);
-            var caller = services.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal();
+            var caller = services.GetService<IHttpContextAccessor>().GetCliPrincipal();
             string userId, userName;
             if (!command.Args.TryGetValue("user", out var rawUser) || rawUser == null)
             {

@@ -74,7 +74,7 @@ public class CliCommandExecutorService : ICliCommandExecutorService
             var duration = System.Diagnostics.Stopwatch.GetElapsedTime(started);
             _usage?.Record(command.Command, known, duration, failed);
             await CliCommandEvents.PublishAsync(_events, command.Command, known, !failed, duration,
-                _http?.HttpContext?.GetCliPrincipal());
+                _http.GetCliPrincipal());
         }
     }
 

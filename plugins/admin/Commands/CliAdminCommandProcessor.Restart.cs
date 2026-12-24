@@ -120,7 +120,7 @@ public sealed partial class CliAdminCommandProcessor
         public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
             var status = _restart.Status();
-            var caller = _services.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal();
+            var caller = _services.GetService<IHttpContextAccessor>().GetCliPrincipal();
             // Checked here, not as RequiredPermissions: admin restart status needs only admin:access
             if (caller != null && !caller.Can(CliRoutePolicy.ServerRestart))
             {

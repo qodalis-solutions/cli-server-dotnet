@@ -16,7 +16,7 @@ public sealed partial class CliAdminCommandProcessor
 {
     /// <summary>Who runs the command: the signed-in caller, else <c>anonymous</c> (a server without sign-in).</summary>
     private static ConsoleMarketplaceActor TerminalActor(IServiceProvider services) =>
-        services.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal() is { } principal
+        services.GetService<IHttpContextAccessor>().GetCliPrincipal() is { } principal
             ? new ConsoleMarketplaceActor(principal.UserId, principal.UserName)
             : ConsoleMarketplaceActor.Anonymous;
 
