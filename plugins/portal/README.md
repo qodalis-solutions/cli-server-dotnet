@@ -51,7 +51,7 @@ app.MapControllers();
 | `Path` | `/qcli/portal` | The mount: starts with `/`, no trailing `/`; `/` mounts the site at the root. A mount holding the CLI's routes or inside them (`/api`, `/ws`, `/api/v1`, `/api/v1/qcli/...`, `/api/qcli/...`, `/api/cli/...`, any case) is refused |
 | `Name` | `Documentation` | The portal's name: 1-80 characters without control characters |
 | `LogoUrl` | `null` | An http(s) URL, a root-relative path or a base64 `data:image/…` URL (up to 200 000 characters) |
-| `Theme` | mode `System`, no colours | `Mode` (`System`, `Dark`, `Light`) and the `Dark` / `Light` colours: the Qodalis Console's 21 tokens (`Primary`, `PrimaryHover`, `OnPrimary`, `Accent`, `Background`, `BackgroundAccent`, `Sidebar`, `Surface`, `Popover`, `Control`, `ControlHover`, `Border`, `Overlay`, `Heading`, `Text`, `Muted`, `Subtle`, `Success`, `Warning`, `Error`, `Info`) |
+| `Theme` | mode `System`, no colours | `Mode` (`System`, `Dark`, `Light`) and the `Dark` / `Light` colours: the Qodalis Console's 23 tokens (`Primary`, `PrimaryHover`, `OnPrimary`, `Accent`, `Background`, `BackgroundAccent`, `Sidebar`, `Surface`, `Popover`, `Control`, `ControlHover`, `Field`, `FieldBorder`, `Border`, `Overlay`, `Heading`, `Text`, `Muted`, `Subtle`, `Success`, `Warning`, `Error`, `Info`) |
 | `FooterLinks` | empty | At most 20 `PortalLink(Label, Url)`: label 1-80 characters, URL http(s) or root-relative |
 | `SitePath` | none | A folder with the built site, used instead of the package's (and then only that folder) |
 
@@ -179,7 +179,7 @@ $ config set portal.branding.footerLinks '[{"label":"Terms","url":"https://examp
 $ config reset portal.branding.logoUrl
 ```
 
-The theme's colour tokens (`Theme.Dark`, `Theme.Light`) stay in code: 21 tokens per scheme would make a long settings
+The theme's colour tokens (`Theme.Dark`, `Theme.Light`) stay in code: 23 tokens per scheme would make a long settings
 page, and a wrong colour is easier to catch in review.
 
 ## Install from the Console or in code

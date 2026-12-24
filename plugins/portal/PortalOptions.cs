@@ -62,7 +62,7 @@ public sealed class PortalTheme
 }
 
 /// <summary>
-/// Colour overrides for one scheme of the portal: the Console's 21 tokens. Every property is a CSS colour
+/// Colour overrides for one scheme of the portal: the Console's 23 tokens. Every property is a CSS colour
 /// (hex, <c>rgb()</c>/<c>hsl()</c>/<c>oklch()</c>... or a named colour); <c>null</c> keeps the site's default.
 /// </summary>
 public sealed class PortalThemeColors
@@ -89,6 +89,10 @@ public sealed class PortalThemeColors
     public string? Control { get; set; }
     /// <summary>Inputs and secondary buttons on hover.</summary>
     public string? ControlHover { get; set; }
+    /// <summary>Background of text fields, selects and editors.</summary>
+    public string? Field { get; set; }
+    /// <summary>Border of text fields, selects and editors.</summary>
+    public string? FieldBorder { get; set; }
     /// <summary>Borders and dividers.</summary>
     public string? Border { get; set; }
     /// <summary>Backdrop behind dialogs.</summary>
@@ -123,6 +127,8 @@ public sealed class PortalThemeColors
         yield return ("popover", Popover);
         yield return ("control", Control);
         yield return ("controlHover", ControlHover);
+        yield return ("field", Field);
+        yield return ("fieldBorder", FieldBorder);
         yield return ("border", Border);
         yield return ("overlay", Overlay);
         yield return ("heading", Heading);
