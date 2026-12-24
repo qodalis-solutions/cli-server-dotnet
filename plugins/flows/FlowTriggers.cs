@@ -1,0 +1,786 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Abstractions.Audit;
+using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Abstractions.Health;
+using Qodalis.Cli.Abstractions.Jobs;
+
+namespace Qodalis.Cli.Plugin.Flows;
+
+/// <summary>An event trigger of the index: the row with its filter parsed once.</summary>
+public sealed record EventTriggerEntry(FlowTriggerRow Row, FlowExpressionNode? Filter)
+{
+    public string Id => Row.Id;
+    public string Name => Row.Name;
+}
+
+/// <summary>
+/// The enabled, published flows by trigger, held in memory: exact event type to triggers and namespace (<c>ns:*</c>) to triggers, so an event that matches
+/// nothing costs two lookups. Built from <see cref="IFlowsStore.ListTriggerFlowsAsync"/>; a rebuild swaps one immutable snapshot, so readers take no lock.
+/// </summary>
+public sealed class FlowTriggerIndex
+{
+    private sealed record Snapshot(
+        Dictionary<string, EventTriggerEntry[]> Exact,
+        Dictionary<string, EventTriggerEntry[]> Namespaces,
+        Dictionary<string, FlowTriggerRow> ById,
+        IReadOnlyList<FlowTriggerRow> Schedules,
+        IReadOnlyDictionary<string, (string Name, string Message)> BadFilters);
+
+    private static readonly EventTriggerEntry[] None = [];
+
+    private volatile Snapshot _state = new([], [], [], [], new Dictionary<string, (string, string)>());
+
+    /// <summary>Event triggers left out because their filter does not parse (flow id to the name and the message).</summary>
+    public IReadOnlyDictionary<string, (string Name, string Message)> BadFilters => _state.BadFilters;
+
+    public void Rebuild(IReadOnlyList<FlowTriggerRow> rows)
+    {
+        var exact = new Dictionary<string, List<EventTriggerEntry>>(StringComparer.Ordinal);
+        var namespaces = new Dictionary<string, List<EventTriggerEntry>>(StringComparer.Ordinal);
+        var byId = new Dictionary<string, FlowTriggerRow>(StringComparer.Ordinal);
+        var schedules = new List<FlowTriggerRow>();
+        var bad = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            byId[row.Id] = row;
+            if (row.Trigger.Type == "trigger.schedule") schedules.Add(row);
+            if (row.Trigger.Type != "trigger.event" || string.IsNullOrEmpty(row.Trigger.Event)) continue;
+            FlowExpressionNode? filter = null;
+            if (!string.IsNullOrEmpty(row.Trigger.Filter))
+            {
+                try
+                {
+                    filter = FlowExpression.Parse(row.Trigger.Filter);
+                }
+                catch (Exception ex)
+                {
+                    bad[row.Id] = (row.Name, ex.Message);
+                    continue;
+                }
+            }
+            var pattern = row.Trigger.Event!;
+            var isNamespace = pattern.EndsWith(":*", StringComparison.Ordinal);
+            var map = isNamespace ? namespaces : exact;
+            var key = isNamespace ? pattern[..^1] : pattern;
+            if (!map.TryGetValue(key, out var list)) map[key] = list = [];
+            list.Add(new EventTriggerEntry(row, filter));
+        }
+        _state = new Snapshot(
+            exact.ToDictionary(p => p.Key, p => p.Value.ToArray(), StringComparer.Ordinal),
+            namespaces.ToDictionary(p => p.Key, p => p.Value.ToArray(), StringComparer.Ordinal),
+            byId, schedules, bad);
+    }
+
+    /// <summary>The triggers an event type matches: one lookup by the exact type, one by its namespace.</summary>
+    public IReadOnlyList<EventTriggerEntry> Match(string type)
+    {
+        var state = _state;
+        state.Exact.TryGetValue(type, out var exact);
+        var colon = type.IndexOf(':');
+        EventTriggerEntry[]? ns = null;
+        if (colon >= 0) state.Namespaces.TryGetValue(type[..(colon + 1)], out ns);
+        if (exact == null) return ns ?? None;
+        return ns == null ? exact : [.. exact, .. ns];
+    }
+
+    public FlowTriggerRow? Get(string flowId) => _state.ById.GetValueOrDefault(flowId);
+
+    public IReadOnlyList<FlowTriggerRow> ScheduleRows() => _state.Schedules;
+
+    /// <summary><c>maxConcurrentRuns</c> of an enabled, published flow (a flow not in the index is unknown: null).</summary>
+    public int? Limits(string flowId) => _state.ById.TryGetValue(flowId, out var row) ? row.Limits.MaxConcurrentRuns : null;
+
+    public int Size => _state.ById.Count;
+}
+
+public sealed class FlowTriggersOptions
+{
+    public required IFlowsStore Store { get; init; }
+    public required ICliEventBus EventBus { get; init; }
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+    public FlowTriggerIndex? Index { get; init; }
+
+    /// <summary>The jobs plugin's registry; without it schedule triggers are unavailable.</summary>
+    public ICliJobRegistry? Jobs { get; init; }
+
+    public ILogger? Logger { get; init; }
+
+    /// <summary>Writes an audit entry (failures are logged, never thrown).</summary>
+    public Func<AuditEntry, CancellationToken, Task>? Audit { get; init; }
+
+    /// <summary>Wakes the worker after runs were inserted.</summary>
+    public Action? Wake { get; init; }
+
+    public int MaxPending { get; init; } = FlowTriggers.MaxPendingStarts;
+    public int BatchSize { get; init; } = FlowTriggers.InsertBatchSize;
+    public TimeSpan IndexCheck { get; init; } = FlowTriggers.IndexCheckInterval;
+    public TimeSpan FullReconcile { get; init; } = FlowTriggers.FullReconcileInterval;
+
+    /// <summary>How long the writer waits after the first queued start before it writes, so a burst becomes few batches.</summary>
+    public TimeSpan WriterCoalesce { get; init; } = TimeSpan.FromMilliseconds(5);
+}
+
+/// <summary>
+/// Starts runs from events and schedules (contract sections 6 and 9a). The event handler never waits for the store: a start is checked against in-memory
+/// counters and put on a bounded queue that a background writer drains in batches. A hosted service; it also works without a host (<see cref="StartAsync"/>,
+/// <see cref="StopAsync"/>, <see cref="FlushAsync"/>).
+/// </summary>
+public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
+{
+    /// <summary>An event is refused as a trigger when it is this many events deep (a loop through flows).</summary>
+    public const int MaxTriggerHops = 8;
+
+    public const int MaxPendingStarts = 10_000, InsertBatchSize = 100;
+    public static readonly TimeSpan IndexCheckInterval = TimeSpan.FromSeconds(15), FullReconcileInterval = TimeSpan.FromMinutes(5);
+
+    private static readonly TimeSpan CountRefreshDelay = TimeSpan.FromSeconds(1);
+    private static readonly HashSet<string> LocalChangeEvents = new(["flow:published", "flow:enabled", "flow:disabled", "flow:deleted", "flow:updated"], StringComparer.Ordinal);
+    private static readonly JsonSerializerOptions DataJson = new(JsonSerializerDefaults.Web);
+
+    public static string ScheduleJobId(string flowId) => $"flows:{flowId}";
+
+    private sealed record PendingStart(string FlowId, FlowRunRecord Run);
+
+    private sealed class DropEntry(string name)
+    {
+        public string Name { get; set; } = name;
+        public Dictionary<long, int> Buckets { get; } = [];
+    }
+
+    private readonly FlowTriggersOptions _options;
+    private readonly IFlowsStore _store;
+    private readonly TimeProvider _time;
+    private readonly Channel<PendingStart> _queue;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, int> _pending = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, FlowRunCounts> _counts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DropEntry> _drops = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _refusedAt = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _stale = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _jobs = new(StringComparer.Ordinal);
+    private readonly object _jobsLock = new();
+    private readonly ConcurrentDictionary<Task, byte> _tracked = new();
+    private readonly SemaphoreSlim _drain = new(1, 1);
+    private readonly CancellationTokenSource _cts = new();
+    private readonly object _syncLock = new();
+    private IDisposable? _subscription;
+    private ITimer? _checkTimer, _refreshTimer;
+    private Task? _writer, _syncTask;
+    private FlowChangeStamp? _stamp;
+    private bool _syncRunning, _syncAgain, _checkRunning;
+    private int _ticks;
+    private long _dropped;
+    private int _peakPending;
+    private volatile bool _started, _stopped;
+
+    public FlowTriggers(FlowTriggersOptions options)
+    {
+        _options = options;
+        _store = options.Store;
+        _time = options.TimeProvider;
+        Index = options.Index ?? new FlowTriggerIndex();
+        _queue = Channel.CreateBounded<PendingStart>(new BoundedChannelOptions(Math.Max(1, options.MaxPending)) { FullMode = BoundedChannelFullMode.Wait, SingleReader = false });
+    }
+
+    public FlowTriggerIndex Index { get; }
+
+    /// <summary>Starts dropped over the life of the process (queue full, maxQueued, overlap skip, a failed insert, a refused hop), for tests and diagnostics.</summary>
+    public long Dropped => Interlocked.Read(ref _dropped);
+
+    /// <summary>The most starts the queue held at once.</summary>
+    public int PeakPending => Volatile.Read(ref _peakPending);
+
+    /// <summary>Starts waiting for the writer.</summary>
+    public int QueuedStarts => _queue.Reader.Count;
+
+    // ------------------------------------------------------------------ lifecycle
+
+    public async Task StartAsync(CancellationToken cancellationToken = default)
+    {
+        if (_started || _stopped) return;
+        _started = true;
+        try
+        {
+            await _store.ReadyAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Warn("preparing the store", ex);
+        }
+        await SyncAsync();
+        if (_stopped) return;
+        _subscription = _options.EventBus.Subscribe("*", OnEvent);
+        _checkTimer = _time.CreateTimer(_ => OnCheckTimer(), null, _options.IndexCheck, _options.IndexCheck);
+        _writer = Task.Run(() => WriterLoopAsync(_cts.Token));
+    }
+
+    /// <summary>Stops listening, drops queued starts, unregisters the schedule jobs and leaves no timer and no task.</summary>
+    public async Task StopAsync(CancellationToken cancellationToken = default)
+    {
+        if (_stopped) return;
+        _stopped = true;
+        _subscription?.Dispose();
+        _subscription = null;
+        _checkTimer?.Dispose();
+        _refreshTimer?.Dispose();
+        _checkTimer = _refreshTimer = null;
+        await _cts.CancelAsync();
+        _queue.Writer.TryComplete();
+        while (_queue.Reader.TryRead(out _))
+        {
+        }
+        lock (_gate)
+        {
+            _pending.Clear();
+            _stale.Clear();
+        }
+        try
+        {
+            if (_writer != null) await _writer.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        await WhenIdleAsync();
+        string[] flowIds;
+        lock (_jobsLock) flowIds = [.. _jobs.Keys];
+        foreach (var flowId in flowIds) RemoveJob(flowId);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync();
+        _cts.Dispose();
+        _drain.Dispose();
+    }
+
+    public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+    private void Track(Task task)
+    {
+        _tracked[task] = 0;
+        task.ContinueWith(t =>
+        {
+            _ = t.Exception;
+            _tracked.TryRemove(t, out _);
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    /// <summary>Completes when no background task (a check, a sync, a counter refresh, an audit) is running (tests and shutdown).</summary>
+    public async Task WhenIdleAsync()
+    {
+        while (true)
+        {
+            var tasks = _tracked.Keys.ToArray();
+            if (tasks.Length == 0) return;
+            await Task.WhenAll(tasks.Select(t => t.ContinueWith(static _ => { }, CancellationToken.None)));
+        }
+    }
+
+    // ------------------------------------------------------------------ the index
+
+    private void OnCheckTimer()
+    {
+        int tick;
+        lock (_gate)
+        {
+            if (_stopped || _checkRunning) return;
+            _checkRunning = true;
+            tick = ++_ticks;
+        }
+        Track(Task.Run(async () =>
+        {
+            try
+            {
+                await CheckAsync(tick);
+            }
+            finally
+            {
+                lock (_gate) _checkRunning = false;
+            }
+        }));
+    }
+
+    /// <summary>Every 15 s: one query for the change stamp, a rebuild only when it moved; a full reconcile every 5 minutes.</summary>
+    private async Task CheckAsync(int tick)
+    {
+        var every = Math.Max(1, (int)Math.Round(_options.FullReconcile.TotalMilliseconds / _options.IndexCheck.TotalMilliseconds));
+        try
+        {
+            if (tick % every == 0)
+            {
+                await SyncAsync();
+                return;
+            }
+            string[] known;
+            lock (_gate) known = [.. _counts.Keys];
+            await RefreshCountsAsync(known);
+            var stamp = await _store.ChangeStampAsync(_cts.Token);
+            if (_stamp == null || stamp != _stamp) await SyncAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Warn("checking the trigger index", ex);
+        }
+    }
+
+    /// <summary>Rebuilds the index from the store and reconciles the schedule jobs (only those that changed). Concurrent calls are merged.</summary>
+    public Task SyncAsync()
+    {
+        lock (_syncLock)
+        {
+            if (_syncRunning)
+            {
+                _syncAgain = true;
+                return _syncTask!;
+            }
+            _syncRunning = true;
+            var task = Task.Run(SyncLoopAsync);
+            _syncTask = task;
+            Track(task);
+            return task;
+        }
+    }
+
+    private async Task SyncLoopAsync()
+    {
+        while (true)
+        {
+            lock (_syncLock) _syncAgain = false;
+            try
+            {
+                // The stamp first: a change made while the rows are read is seen by the next check
+                var stamp = await _store.ChangeStampAsync(_cts.Token);
+                var rows = await _store.ListTriggerFlowsAsync(_cts.Token);
+                if (!_stopped)
+                {
+                    Index.Rebuild(rows);
+                    _stamp = stamp;
+                    ReconcileJobs();
+                    foreach (var (flowId, entry) in Index.BadFilters)
+                        _options.Logger?.LogWarning("flows: flow {Name} ({FlowId}): its trigger filter does not parse: {Message}", entry.Name, flowId, entry.Message);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Warn("re-syncing the triggers", ex);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            lock (_syncLock)
+            {
+                if (!_syncAgain || _stopped)
+                {
+                    _syncRunning = false;
+                    return;
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ events
+
+    /// <summary>The handler of every event: no store call, no await.</summary>
+    private Task OnEvent(CliEvent e, CancellationToken cancellationToken)
+    {
+        if (_stopped) return Task.CompletedTask;
+        if (e.Source == FlowsEvents.Source && LocalChangeEvents.Contains(e.Type)) _ = SyncAsync();
+        var matches = Index.Match(e.Type);
+        if (matches.Count == 0) return Task.CompletedTask;
+        JsonObject? json = null;
+        foreach (var trigger in matches) Consider(trigger, e, ref json);
+        return Task.CompletedTask;
+    }
+
+    private static string? DataText(IReadOnlyDictionary<string, object?> data, string key) => data.TryGetValue(key, out var v) ? v switch
+    {
+        null => null,
+        string s => s,
+        JsonElement { ValueKind: JsonValueKind.String } el => el.GetString(),
+        JsonValue value when value.TryGetValue<string>(out var s) => s,
+        _ => null,
+    } : null;
+
+    private static string EventTime(DateTime timestamp)
+    {
+        var utc = timestamp.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(timestamp, DateTimeKind.Utc) : timestamp.ToUniversalTime();
+        return FlowTime.Iso(new DateTimeOffset(utc));
+    }
+
+    /// <summary><c>{ event, data, id, timestamp, source }</c>: what a filter reads and what the run's trigger keeps.</summary>
+    private static JsonObject EventJson(CliEvent e)
+    {
+        var data = JsonSerializer.SerializeToNode(e.Data, DataJson) as JsonObject ?? new JsonObject();
+        return new JsonObject { ["event"] = e.Type, ["data"] = data, ["id"] = e.Id, ["timestamp"] = EventTime(e.Timestamp), ["source"] = e.Source };
+    }
+
+    private void Consider(EventTriggerEntry trigger, CliEvent e, ref JsonObject? json)
+    {
+        // A flow never starts from its own run events
+        if (e.Type.StartsWith("flow:run-", StringComparison.Ordinal) && DataText(e.Data, "flowId") == trigger.Id) return;
+        if (trigger.Filter != null)
+        {
+            try
+            {
+                json ??= EventJson(e);
+                if (!FlowExpression.IsTruthy(FlowExpression.Evaluate(trigger.Filter, json))) return;
+            }
+            catch
+            {
+                return;
+            }
+        }
+        var hops = e.Hops;
+        if (hops >= MaxTriggerHops)
+        {
+            Refuse(trigger.Row, e);
+            return;
+        }
+        json ??= EventJson(e);
+        lock (_gate)
+        {
+            if (!Admit(trigger.Row)) return;
+            var payload = new JsonObject { ["kind"] = "event" };
+            foreach (var (key, value) in json) payload[key] = value?.DeepClone();
+            var run = NewRun(trigger.Row, FlowTime.Iso(_time.GetUtcNow()), $"event:{trigger.Id}:{e.Id}", payload, json["data"]?.DeepClone(), e.CorrelationId ?? Guid.NewGuid().ToString(), hops);
+            if (!_queue.Writer.TryWrite(new PendingStart(trigger.Id, run)))
+            {
+                Drop(trigger.Id, trigger.Name);
+                return;
+            }
+            _pending[trigger.Id] = _pending.GetValueOrDefault(trigger.Id) + 1;
+            var size = _queue.Reader.Count;
+            if (size > _peakPending) _peakPending = size;
+        }
+    }
+
+    /// <summary><c>overlap: skip</c> and <c>maxQueued</c> against the counters (the store's counts as of the last batch plus the starts still queued here). Under the gate.</summary>
+    private bool Admit(FlowTriggerRow trigger)
+    {
+        var c = _counts.GetValueOrDefault(trigger.Id) ?? new FlowRunCounts(0, 0);
+        var waiting = _pending.GetValueOrDefault(trigger.Id);
+        var (maxConcurrent, overlap, maxQueued) = (trigger.Limits.MaxConcurrentRuns, trigger.Limits.Overlap, trigger.Limits.MaxQueued);
+        if ((overlap == "skip" && c.Queued + c.Active + waiting >= maxConcurrent) || c.Queued + waiting >= maxQueued)
+        {
+            // The counters only ever fall when the store says so: look again soon, so a finished run frees its slot
+            ScheduleCountRefresh(trigger.Id);
+            Drop(trigger.Id, trigger.Name);
+            return false;
+        }
+        return true;
+    }
+
+    private static FlowRunRecord NewRun(FlowTriggerRow trigger, string now, string dedupKey, JsonObject payload, JsonNode? input, string correlationId, int hops)
+    {
+        var state = FlowRunRecord.EmptyState();
+        state["tokens"] = new JsonArray(new JsonObject { ["id"] = Guid.NewGuid().ToString(), ["nodeId"] = FlowModel.TriggerNodeId, ["visit"] = 1, ["attempt"] = 1 });
+        return new FlowRunRecord
+        {
+            Id = Guid.NewGuid().ToString(), FlowId = trigger.Id, FlowName = trigger.Name, FlowVersion = trigger.PublishedVersion, Status = FlowRunStatuses.Queued, CorrelationId = correlationId, Hops = hops,
+            CreatedAt = now, Trigger = payload, Input = input, State = state, DedupKey = dedupKey,
+        };
+    }
+
+    // ------------------------------------------------------------------ counters
+
+    private void ScheduleCountRefresh(string flowId)
+    {
+        _stale.Add(flowId);
+        if (_refreshTimer != null || _stopped) return;
+        _refreshTimer = _time.CreateTimer(_ => OnRefreshTimer(), null, CountRefreshDelay, Timeout.InfiniteTimeSpan);
+    }
+
+    private void OnRefreshTimer()
+    {
+        string[] ids;
+        lock (_gate)
+        {
+            _refreshTimer?.Dispose();
+            _refreshTimer = null;
+            ids = [.. _stale];
+            _stale.Clear();
+        }
+        if (_stopped || ids.Length == 0) return;
+        Track(Task.Run(() => RefreshCountsAsync(ids)));
+    }
+
+    private async Task RefreshCountsAsync(IReadOnlyCollection<string> flowIds)
+    {
+        if (flowIds.Count == 0) return;
+        try
+        {
+            var fresh = await _store.RunCountsAsync(flowIds, _cts.Token);
+            lock (_gate)
+                foreach (var id in flowIds) _counts[id] = fresh.GetValueOrDefault(id) ?? new FlowRunCounts(0, 0);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Warn("refreshing the run counters", ex);
+        }
+    }
+
+    // ------------------------------------------------------------------ drops and refusals
+
+    private long Minute => _time.GetUtcNow().ToUnixTimeMilliseconds() / 60_000;
+
+    /// <summary>Counts a dropped start per flow (hourly window).</summary>
+    private void Drop(string flowId, string name)
+    {
+        Interlocked.Increment(ref _dropped);
+        lock (_gate)
+        {
+            if (!_drops.TryGetValue(flowId, out var entry)) _drops[flowId] = entry = new DropEntry(name);
+            entry.Name = name;
+            var minute = Minute;
+            entry.Buckets[minute] = entry.Buckets.GetValueOrDefault(minute) + 1;
+        }
+    }
+
+    private void Refuse(FlowTriggerRow trigger, CliEvent e)
+    {
+        Interlocked.Increment(ref _dropped);
+        var minute = Minute;
+        lock (_gate)
+        {
+            if (_refusedAt.TryGetValue(trigger.Id, out var at) && at == minute) return;
+            _refusedAt[trigger.Id] = minute;
+        }
+        if (_options.Audit == null) return;
+        var entry = new AuditEntry
+        {
+            Timestamp = _time.GetUtcNow().ToUnixTimeMilliseconds(), Event = "flows.trigger.refused", Username = "flows", Actor = "flows", Target = $"flow:{trigger.Name}",
+            Details = $"Refused {e.Type}: it is {e.Hops} events deep (at most {MaxTriggerHops - 1})",
+            Properties = new() { ["flowId"] = trigger.Id, ["event"] = e.Type, ["eventId"] = e.Id, ["hops"] = e.Hops },
+        };
+        Track(Task.Run(async () =>
+        {
+            try
+            {
+                await _options.Audit(entry, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                Warn("auditing a refused trigger", ex);
+            }
+        }));
+    }
+
+    /// <summary>One "needs attention" item per flow that dropped starts in the last hour, one per unusable trigger.</summary>
+    public IReadOnlyList<CliAttentionItem> AttentionItems()
+    {
+        var now = _time.GetUtcNow();
+        var minute = now.ToUnixTimeMilliseconds() / 60_000;
+        var items = new List<CliAttentionItem>();
+        lock (_gate)
+        {
+            foreach (var flowId in _drops.Keys.ToList())
+            {
+                var entry = _drops[flowId];
+                var total = 0;
+                foreach (var (bucket, n) in entry.Buckets.ToList())
+                {
+                    if (bucket <= minute - 60) entry.Buckets.Remove(bucket);
+                    else total += n;
+                }
+                if (total == 0)
+                {
+                    _drops.Remove(flowId);
+                    continue;
+                }
+                items.Add(new CliAttentionItem
+                {
+                    Id = $"flows.dropped:{flowId}", Level = CliAttentionLevels.Warning, Source = "flows",
+                    Title = $"{entry.Name} dropped {total.ToString("N0", CultureInfo.InvariantCulture)} starts in the last hour",
+                    Detail = "Its queue limit (maxQueued), its overlap setting or the start queue was full", Count = total, Time = now, Path = $"/flows/{entry.Name}",
+                });
+            }
+        }
+        foreach (var (flowId, entry) in Index.BadFilters)
+            items.Add(new CliAttentionItem
+            {
+                Id = $"flows.filter:{flowId}", Level = CliAttentionLevels.Error, Source = "flows", Title = $"{entry.Name}: the trigger filter does not parse",
+                Detail = $"{entry.Message}. The trigger is switched off until the filter is fixed.", Path = $"/flows/{entry.Name}",
+            });
+        if (_options.Jobs == null)
+            foreach (var row in Index.ScheduleRows())
+                items.Add(new CliAttentionItem
+                {
+                    Id = $"flows.schedule:{row.Id}", Level = CliAttentionLevels.Warning, Source = "flows", Title = $"{row.Name}: its schedule trigger is not running",
+                    Detail = "The jobs plugin is not installed, so schedule triggers are unavailable", Path = $"/flows/{row.Name}",
+                });
+        return items;
+    }
+
+    // ------------------------------------------------------------------ the writer
+
+    private async Task WriterLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (await _queue.Reader.WaitToReadAsync(ct))
+            {
+                // A burst arrives as many events: wait a moment so it leaves as a few batches
+                await Task.Delay(_options.WriterCoalesce, _time, ct);
+                await DrainAsync(ct);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Warn("the start writer", ex);
+        }
+    }
+
+    /// <summary>Inserts the queued starts in batches (one <see cref="IFlowsStore.InsertRunsAsync"/> each), refreshes the counters of their flows, wakes the worker.</summary>
+    private async Task DrainAsync(CancellationToken ct)
+    {
+        await _drain.WaitAsync(ct);
+        try
+        {
+            while (!_stopped)
+            {
+                var batch = new List<PendingStart>();
+                while (batch.Count < _options.BatchSize && _queue.Reader.TryRead(out var start)) batch.Add(start);
+                if (batch.Count == 0) return;
+                var flowIds = batch.Select(s => s.FlowId).Distinct().ToList();
+                try
+                {
+                    await _store.InsertRunsAsync([.. batch.Select(s => s.Run)], ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Warn($"inserting {batch.Count} runs", ex);
+                    foreach (var start in batch) Drop(start.FlowId, start.Run.FlowName);
+                }
+                await RefreshCountsAsync(flowIds);
+                lock (_gate)
+                {
+                    foreach (var start in batch)
+                    {
+                        var left = _pending.GetValueOrDefault(start.FlowId, 1) - 1;
+                        if (left > 0) _pending[start.FlowId] = left;
+                        else _pending.Remove(start.FlowId);
+                    }
+                }
+                _options.Wake?.Invoke();
+            }
+        }
+        finally
+        {
+            _drain.Release();
+        }
+    }
+
+    /// <summary>Completes when the queue is empty and the writer is idle (tests and shutdown).</summary>
+    public async Task FlushAsync(CancellationToken ct = default)
+    {
+        while (_queue.Reader.Count > 0 && !_stopped)
+        {
+            await DrainAsync(ct);
+        }
+        // A batch the writer holds right now
+        await _drain.WaitAsync(ct);
+        _drain.Release();
+    }
+
+    // ------------------------------------------------------------------ schedules
+
+    private sealed class ScheduleJob(FlowTriggers owner, string flowId, string name) : ICliJob
+    {
+        public async Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken)
+        {
+            var runId = await owner.FireAsync(flowId, cancellationToken);
+            if (runId != null) context.Properties["runId"] = runId;
+            context.Logger.Info(runId != null ? $"Flow {name} started run {runId}" : $"Flow {name}: no run started");
+        }
+    }
+
+    private void ReconcileJobs()
+    {
+        var jobs = _options.Jobs;
+        if (jobs == null) return;
+        var wanted = Index.ScheduleRows().ToDictionary(r => r.Id, StringComparer.Ordinal);
+        string[] known;
+        lock (_jobsLock) known = [.. _jobs.Keys];
+        foreach (var flowId in known.Where(id => !wanted.ContainsKey(id))) RemoveJob(flowId);
+        foreach (var row in wanted.Values)
+        {
+            var cron = row.Trigger.Cron ?? "";
+            var timeZone = row.Trigger.TimeZone;
+            var state = $"{cron}|{timeZone ?? ""}|{row.Name}";
+            string? current;
+            lock (_jobsLock) current = _jobs.GetValueOrDefault(row.Id);
+            if (current == state) continue;
+            var id = ScheduleJobId(row.Id);
+            try
+            {
+                // The registry has no update: a changed cron, time zone or name is a new registration under the same id
+                if (current != null && jobs.IsRegistered(id)) jobs.Unregister(id);
+                jobs.Register(new ScheduleJob(this, row.Id, row.Name), new CliJobOptions
+                {
+                    Id = id, Name = $"Flows: {row.Name}", Description = $"Runs the flow {row.Name} ({cron})", Group = "flows", Tags = ["flows", $"flow:{row.Name}"],
+                    Schedule = cron, TimeZone = string.IsNullOrEmpty(timeZone) ? null : timeZone, MaxRetries = 0, OverlapPolicy = JobOverlapPolicy.Skip, Enabled = true,
+                });
+                lock (_jobsLock) _jobs[row.Id] = state;
+            }
+            catch (Exception ex)
+            {
+                Warn($"registering job {id}", ex);
+            }
+        }
+    }
+
+    private void RemoveJob(string flowId)
+    {
+        try
+        {
+            var id = ScheduleJobId(flowId);
+            if (_options.Jobs is { } jobs && jobs.IsRegistered(id)) jobs.Unregister(id);
+        }
+        catch (Exception ex)
+        {
+            Warn($"unregistering job {ScheduleJobId(flowId)}", ex);
+        }
+        lock (_jobsLock) _jobs.Remove(flowId);
+    }
+
+    /// <summary>The schedule's job body: queues a run of the published version, once per occurrence even when two instances fire. Answers the run id, or null when no run was started.</summary>
+    public async Task<string?> FireAsync(string flowId, CancellationToken ct = default)
+    {
+        var row = Index.Get(flowId);
+        if (row == null || _stopped) return null;
+        var now = _time.GetUtcNow();
+        var scheduledAt = FlowTime.Iso(new DateTimeOffset(now.UtcDateTime.Ticks / TimeSpan.TicksPerMinute * TimeSpan.TicksPerMinute, TimeSpan.Zero));
+        var counts = (await _store.RunCountsAsync([flowId], ct)).GetValueOrDefault(flowId) ?? new FlowRunCounts(0, 0);
+        var limits = row.Limits;
+        if ((limits.Overlap == "skip" && counts.Queued + counts.Active >= limits.MaxConcurrentRuns) || counts.Queued >= limits.MaxQueued)
+        {
+            Drop(row.Id, row.Name);
+            return null;
+        }
+        var run = NewRun(row, FlowTime.Iso(now), $"schedule:{flowId}:{scheduledAt}", new JsonObject { ["kind"] = "schedule", ["scheduledAt"] = scheduledAt }, new JsonObject { ["scheduledAt"] = scheduledAt }, Guid.NewGuid().ToString(), 0);
+        if (!await _store.InsertRunAsync(run, ct)) return null;
+        _options.Wake?.Invoke();
+        return run.Id;
+    }
+
+    private void Warn(string what, Exception ex) => _options.Logger?.LogWarning("flows: {What}: {Message}", what, ex.Message);
+}
+
+/// <summary>"Needs attention" from the triggers: starts dropped in the last hour, trigger filters that do not parse, schedule triggers without the jobs plugin.</summary>
+internal sealed class FlowsAttentionProvider(IServiceProvider services) : ICliAttentionProvider
+{
+    public string Source => "flows";
+
+    public Task<IReadOnlyList<CliAttentionItem>> GetAsync(CancellationToken cancellationToken) =>
+        Task.FromResult((services.GetService(typeof(FlowTriggers)) as FlowTriggers)?.AttentionItems() ?? []);
+}

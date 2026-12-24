@@ -6,6 +6,8 @@ using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.Commands;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Cli.Abstractions.Health;
+using Qodalis.Cli.Abstractions.Jobs;
 using Qodalis.Cli.Plugin.Flows;
 using Qodalis.Cli.Security;
 
@@ -16,8 +18,8 @@ public static class FlowsBuilderExtensions
 {
     /// <summary>
     /// Adds the flows service: the step registry with the built-in step types, an in-memory store (<c>AddFlowsEfCore</c> replaces it, in either order),
-    /// the <c>flow:*</c> events, <see cref="FlowsService"/>, and the run engine with its <see cref="FlowWorker"/> (a hosted service) and compiled cache. The triggers and the
-    /// API come with later parts of the plugin. Once per builder.
+    /// the <c>flow:*</c> events, <see cref="FlowsService"/>, and the run engine with its <see cref="FlowWorker"/> (a hosted service) and compiled cache. The event and schedule triggers (<see cref="FlowTriggers"/>, a hosted service; schedules need the jobs plugin) and
+    /// the API come with later parts of the plugin. Once per builder.
     /// </summary>
     public static CliBuilder AddFlows(this CliBuilder builder, Action<FlowsServiceSettings>? configure = null)
     {
@@ -29,10 +31,11 @@ public static class FlowsBuilderExtensions
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.AddSingleton(settings);
         builder.Services.TryAddSingleton<IFlowsStore, InMemoryFlowsStore>();
-        builder.Services.AddSingleton(_ =>
+        builder.Services.AddSingleton(sp =>
         {
             var registry = new FlowStepRegistry();
-            FlowBuiltInSteps.Register(registry);
+            // A schedule trigger needs the jobs plugin: available while a job registry is in the container
+            FlowBuiltInSteps.Register(registry, () => sp.GetService<ICliJobRegistry>() != null);
             return registry;
         });
         builder.Services.AddSingleton(sp =>
@@ -81,12 +84,25 @@ public static class FlowsBuilderExtensions
                 Engine = engine,
                 TimeProvider = sp.GetRequiredService<TimeProvider>(),
                 Settings = sp.GetRequiredService<FlowsServiceSettings>(),
-                Limits = compiled.MaxConcurrentRuns,
+                // The trigger index knows the limits of the enabled flows; the compiled cache the rest
+                Limits = id => sp.GetRequiredService<FlowTriggers>().Index.Limits(id) ?? compiled.MaxConcurrentRuns(id),
                 Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"),
             });
             return worker;
         });
         builder.Services.AddHostedService(sp => sp.GetRequiredService<FlowWorker>());
+        builder.Services.AddSingleton(sp => new FlowTriggers(new FlowTriggersOptions
+        {
+            Store = sp.GetRequiredService<IFlowsStore>(),
+            EventBus = sp.GetRequiredService<ICliEventBus>(),
+            TimeProvider = sp.GetRequiredService<TimeProvider>(),
+            Jobs = sp.GetService<ICliJobRegistry>(),
+            Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"),
+            Audit = (entry, ct) => sp.GetService<IAuditStore>()?.LogAsync(entry) ?? Task.CompletedTask,
+            Wake = () => sp.GetService<FlowWorker>()?.Wake(),
+        }));
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<FlowTriggers>());
+        builder.Services.AddSingleton<ICliAttentionProvider, FlowsAttentionProvider>();
         return builder;
     }
 }
