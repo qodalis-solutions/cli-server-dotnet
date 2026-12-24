@@ -40,7 +40,7 @@ public sealed class FakeGitHub : HttpMessageHandler
         var body = request.Content == null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
         var headers = request.Headers.ToDictionary(h => h.Key, h => string.Join(",", h.Value), StringComparer.OrdinalIgnoreCase);
         Requests.Enqueue(new FakeGitHubRequest(request.Method.Method, request.RequestUri!.ToString(), body, headers));
-        if (Delay != null) await Delay();
+        if (Delay != null) await Delay().WaitAsync(cancellationToken);
         var url = request.RequestUri!;
         if (url.Host == "fake.github.test" && url.AbsolutePath == "/login/oauth/access_token")
         {
