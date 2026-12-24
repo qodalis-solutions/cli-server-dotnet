@@ -147,11 +147,5 @@ internal sealed class CliPermissionCatalog : ICliPermissionCatalog
         .Add(CliRoutePolicy.AuditClear, "Clear the audit log")
         .Group("Events")
         .Add(CliRoutePolicy.EventsRead, "See the catalog of events the server and its plugins publish")
-        .Add(Processors.CliEventsCommandProcessor.PublishPermission, "Publish an event on the server (events publish)")
-        .Group("Flows")
-        .Add("flows:read", "See flows, their versions and runs")
-        .Add("flows:edit", "Create, change, duplicate and delete flows")
-        .Add("flows:publish", "Publish versions of flows and enable or disable them")
-        .Add("flows:run", "Start, cancel and retry runs of flows")
-        .Add("flows:admin", "Prune runs and manage the flow definition sources");
+        .Add(Processors.CliEventsCommandProcessor.PublishPermission, "Publish an event on the server (events publish)");
 }

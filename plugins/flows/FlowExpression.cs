@@ -22,6 +22,12 @@ public sealed class FlowEvalOptions
 {
     /// <summary>The engine clock <c>now()</c> reads (default: the system clock).</summary>
     public Func<DateTimeOffset>? Now { get; init; }
+
+    /// <summary>
+    /// Resolves a lookup on the root name <c>secrets</c> (static or computed: <c>secrets.A</c>, <c>secrets[vars.k]</c>) when the expression is evaluated; a missing
+    /// secret is null. When set, <c>secrets</c> is an object with no keys of its own (as the Node reader), and the context's own <c>secrets</c> is ignored.
+    /// </summary>
+    public Func<string, string?>? SecretResolver { get; init; }
 }
 
 /// <summary>A parsed expression (opaque).</summary>
@@ -768,6 +774,8 @@ public static class FlowExpression
         }
     }
 
+    private static JsonNode? SecretOf(FlowEvalOptions options, string name) => options.SecretResolver!(name) is { } value ? JsonValue.Create(value) : null;
+
     private static JsonNode? Run(FlowExpressionNode node, JsonNode? context, FlowEvalOptions options)
     {
         switch (node)
@@ -775,9 +783,13 @@ public static class FlowExpression
             case Lit lit:
                 return lit.Value?.DeepClone();
             case Name name:
+                if (options.SecretResolver != null && name.Key == "secrets") return new JsonObject();
                 return MemberOfName(context, name.Key);
             case Member member:
+                if (options.SecretResolver != null && member.Object is Name { Key: "secrets" }) return SecretOf(options, member.Key);
                 return MemberOfName(Run(member.Object, context, options), member.Key);
+            case Index { Object: Name { Key: "secrets" } } secretIndex when options.SecretResolver != null:
+                return Run(secretIndex.Key, context, options) is { } secretKey && IsString(secretKey, out var secretName) ? SecretOf(options, secretName) : null;
             case Index index:
                 return ReadMember(Run(index.Object, context, options), Run(index.Key, context, options));
             case Call call:

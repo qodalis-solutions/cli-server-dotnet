@@ -27,8 +27,12 @@ public sealed class RecordingBus : ICliEventBus
     public Task PublishAsync(string type, object? data = null, CliEventAudience? audience = null, CancellationToken cancellationToken = default) =>
         PublishAsync(type, data, audience, null, cancellationToken);
 
+    /// <summary>When set, every publish throws it (nothing is recorded).</summary>
+    public Exception? Fail { get; set; }
+
     public Task PublishAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options, CancellationToken cancellationToken = default)
     {
+        if (Fail != null) return Task.FromException(Fail);
         var json = data == null ? new JsonObject() : JsonSerializer.SerializeToNode(data) as JsonObject ?? new JsonObject();
         lock (_events) _events.Add(new RecordedFlowEvent(type, json, audience, options));
         return Task.CompletedTask;

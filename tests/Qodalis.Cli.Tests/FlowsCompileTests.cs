@@ -93,13 +93,6 @@ public class FlowsCompileTests
         Assert.True(((IDictionary<string, CompiledNode>)graph.Nodes).IsReadOnly);
     }
 
-    [Fact]
-    public void TheNodesRememberWhichSecretsTheirConfigReads()
-    {
-        var graph = FlowCompiler.Compile(Chain(S("a", "action.command", """{"command":"x {{ secrets.A }} {{ secrets['B-1'] }}","env":{"k":"{{ secrets[\"C\"] }}"}}""")), Registry());
-        Assert.Equal(["A", "B-1", "C"], graph.Nodes["a"].SecretNames);
-    }
-
     // ------------------------------------------------------------------ the rendered config check
 
     private static JsonObject SchemaOf(string type) => Registry().Get(type)!.ConfigSchema;

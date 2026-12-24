@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Qodalis.Cli.Abstractions.Flows;
 
 namespace Qodalis.Cli.Plugin.Flows;
@@ -46,41 +45,6 @@ public static class FlowSecrets
             return sources.Service?.Invoke(name);
         };
     }
-
-    private static readonly Regex DotName = new(@"\bsecrets\s*\.\s*([A-Za-z_$][A-Za-z0-9_$]*)", RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex IndexName = new(@"\bsecrets\s*\[\s*(?:'((?:[^'\\]|\\.)*)'|""((?:[^""\\]|\\.)*)"")\s*\]", RegexOptions.CultureInvariant | RegexOptions.Compiled);
-
-    /// <summary>
-    /// The secret names a node's config can read: <c>secrets.NAME</c> and <c>secrets['NAME']</c> / <c>secrets["NAME"]</c> found in any string of the config
-    /// (templates and expression fields alike). The expressions read the <c>secrets</c> root from a JSON object, so the engine fills it with exactly these
-    /// names, resolved when the node renders; a secret whose name is computed (<c>secrets[vars.which]</c>) is not found and reads as null.
-    /// </summary>
-    public static IReadOnlyList<string> NamesIn(JsonNode? config)
-    {
-        var names = new List<string>();
-        void Visit(JsonNode? node)
-        {
-            switch (node)
-            {
-                case JsonObject o:
-                    foreach (var (_, v) in o) Visit(v);
-                    break;
-                case JsonArray a:
-                    foreach (var v in a) Visit(v);
-                    break;
-                case JsonValue v when v.TryGetValue(out string? text) && text.Contains("secrets", StringComparison.Ordinal):
-                    foreach (Match m in DotName.Matches(text)) Add(m.Groups[1].Value);
-                    foreach (Match m in IndexName.Matches(text)) Add(Regex.Unescape(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value));
-                    break;
-            }
-        }
-        void Add(string name)
-        {
-            if (!names.Contains(name, StringComparer.Ordinal)) names.Add(name);
-        }
-        Visit(config);
-        return names;
-    }
 }
 
 /// <summary>Replaces every secret value read during a run with <c>***</c> (rows, run errors, logs, the saved state).</summary>
@@ -97,6 +61,15 @@ public sealed class SecretMasker
             if (_values.Add(value)) _ordered = [.. _values.OrderByDescending(v => v.Length)];
         }
     }
+
+    /// <summary>The resolver for <see cref="FlowEvalOptions.SecretResolver"/>: every secret an expression reads is remembered for masking.</summary>
+    public Func<string, string?> Reader(FlowSecretResolver? resolve) => name =>
+    {
+        var value = resolve?.Invoke(name);
+        if (value == null) return null;
+        Add(value);
+        return value;
+    };
 
     public int Size
     {

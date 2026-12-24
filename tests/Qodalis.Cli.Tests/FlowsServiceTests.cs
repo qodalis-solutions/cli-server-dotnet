@@ -697,11 +697,13 @@ public class FlowsServiceTests
     }
 
     [Fact]
-    public async Task AFailingEventBus_DoesNotFailTheChange()
+    public async Task AFailingEventBus_FailsTheChangeAfterItWasSaved_AsNodeDoesNotCatchIt()
     {
         var t = new Harness();
         var service = new FlowsService(new FlowsServiceOptions { Store = t.Store, Registry = t.Registry, EventBus = new ThrowingBus(), HasPermission = _ => true });
-        Assert.Equal("ok", (await service.CreateAsync(Admin, new FlowCreateRequest { Name = "ok" })).Name);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateAsync(Admin, new FlowCreateRequest { Name = "ok" }));
+        Assert.Equal("down", error.Message);
+        Assert.NotNull(await t.Store.GetFlowAsync("ok"));
     }
 
     private sealed class ThrowingBus : ICliEventBus

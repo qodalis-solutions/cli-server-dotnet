@@ -27,9 +27,6 @@ public sealed class CompiledNode
 
     public required CompiledPolicy Policy { get; init; }
 
-    /// <summary>The secret names the config reads (see <see cref="FlowSecrets.NamesIn"/>).</summary>
-    public IReadOnlyList<string> SecretNames { get; init; } = [];
-
     public required FlowConfigRenderer Render { get; init; }
 }
 
@@ -150,7 +147,6 @@ public static class FlowCompiler
             Config = config,
             Schema = schema,
             Inline = step?.Inline == true,
-            SecretNames = FlowSecrets.NamesIn(config),
             Policy = new CompiledPolicy(
                 Number("retries", FlowModel.DefaultRetries),
                 Duration("retryDelay", FlowModel.DefaultRetryDelay, 30_000),
