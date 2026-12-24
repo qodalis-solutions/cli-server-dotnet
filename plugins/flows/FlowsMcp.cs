@@ -1,0 +1,256 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Mcp;
+using Qodalis.Cli.Security;
+
+namespace Qodalis.Cli.Plugin.Flows;
+
+/// <summary>
+/// The flows MCP tools, with the permissions of the API: the reads need <c>flows:read</c>, <c>flows_save_draft</c> <c>flows:edit</c>,
+/// <c>flows_publish</c> and <c>flows_set_enabled</c> <c>flows:publish</c>, <c>flows_run</c>, <c>flows_run_retry</c> and <c>flows_run_cancel</c>
+/// <c>flows:run</c>. There is no delete tool. Every call goes through <see cref="FlowsService"/> as the caller: its permissions and audit apply.
+/// </summary>
+public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolProvider
+{
+    // Resolved when a tool is listed or called: the providers are built with the container the service's own dependencies come from
+    private FlowsService flows => services.GetRequiredService<FlowsService>();
+
+    /// <summary>The longest <c>flows_run</c> waits for the run to finish (an MCP call should not hang).</summary>
+    public static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(60);
+
+    public string? Feature => "flows";
+
+    private static JsonObject Structured(object value)
+    {
+        var node = JsonSerializer.SerializeToNode(value, value.GetType(), FlowsJsonAttribute.Options);
+        return node as JsonObject ?? new JsonObject { ["items"] = node };
+    }
+
+    private static McpToolResult Result(object value, string? text = null)
+    {
+        var structured = Structured(value);
+        return McpToolResult.Ok(text ?? structured.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), structured);
+    }
+
+    private static Func<JsonObject, McpToolContext, CancellationToken, Task<McpToolResult>> Guarded(Func<JsonObject, CliPrincipal, CancellationToken, Task<McpToolResult>> fn) =>
+        async (args, context, ct) =>
+        {
+            try
+            {
+                return await fn(args, context.Principal ?? FlowsService.SystemCaller, ct);
+            }
+            catch (FlowsException ex)
+            {
+                var body = ex.ToBody();
+                return new McpToolResult { Text = body.ToJsonString(), Structured = body, IsError = true };
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return McpToolResult.Error(ex.Message);
+            }
+        };
+
+    private static readonly JsonObject Paging = new()
+    {
+        ["page"] = McpSchema.Property("integer", "Page, from 1", JsonValue.Create(1)),
+        ["size"] = McpSchema.Property("integer", "Rows per page (1-100)", JsonValue.Create(20)),
+    };
+
+    private static JsonObject Props(JsonObject first, JsonObject? more = null)
+    {
+        var all = new JsonObject();
+        foreach (var (k, v) in first) all[k] = v!.DeepClone();
+        if (more != null) foreach (var (k, v) in more) all[k] = v!.DeepClone();
+        return all;
+    }
+
+    private static string? Whole(JsonObject args, string key) => McpSchema.GetInt64(args, key)?.ToString();
+
+    private static JsonNode? Take(JsonObject args, string key) => args[key]?.DeepClone();
+
+    private static string NameArg(JsonObject args) => McpSchema.GetString(args, "name") ?? "";
+
+    public Task<IReadOnlyList<McpToolDefinition>> GetToolsAsync(McpToolContext context, CancellationToken cancellationToken)
+    {
+        var name = McpSchema.Property("string", "The flow name (or id)");
+        IReadOnlyList<McpToolDefinition> tools =
+        [
+            new()
+            {
+                Name = "flows_list",
+                Description = "Lists the flows (name, title, enabled, published version, trigger, last run), filtered by text or enabled state",
+                InputSchema = McpSchema.Object(Props(new JsonObject { ["q"] = McpSchema.Property("string", "Text in the name or title"), ["enabled"] = McpSchema.Property("boolean") }, Paging)),
+                RequiredPermissions = [FlowsPermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller, ct) =>
+                {
+                    var enabled = McpSchema.GetBoolean(args, "enabled");
+                    return Result(await flows.ListAsync(caller, new FlowQuery
+                    {
+                        Q = McpSchema.GetString(args, "q"), Enabled = enabled == null ? null : enabled.Value ? "true" : "false", Page = Whole(args, "page"), Size = Whole(args, "size"),
+                    }, ct));
+                }),
+            },
+            new()
+            {
+                Name = "flows_get",
+                Description = "One flow with its draft definition (nodes and edges), draft revision and the problems of the draft",
+                InputSchema = McpSchema.Object(new JsonObject { ["name"] = name.DeepClone() }, "name"),
+                RequiredPermissions = [FlowsPermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller, ct) => Result(await flows.GetAsync(caller, NameArg(args), ct))),
+            },
+            new()
+            {
+                Name = "flows_steps",
+                Description = "The step catalog: every step type with its config schema (JSON Schema), ports, group, availability and the permissions it needs. Read it before writing a flow",
+                InputSchema = McpSchema.Object(),
+                RequiredPermissions = [FlowsPermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded((args, caller, ct) => Task.FromResult(Result(flows.StepCatalog(caller)))),
+            },
+            new()
+            {
+                Name = "flows_validate",
+                Description = "Checks the draft of a flow, or a definition object given in `definition` (nothing is saved); returns { valid, issues } with code, field and message per problem",
+                InputSchema = McpSchema.Object(new JsonObject { ["name"] = name.DeepClone(), ["definition"] = McpSchema.Property("object", "A definition to check instead of the saved draft") }, "name"),
+                RequiredPermissions = [FlowsPermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller, ct) => Result(await flows.ValidateAsync(caller, NameArg(args), Take(args, "definition"), ct))),
+            },
+            new()
+            {
+                Name = "flows_save_draft",
+                Description = "Creates a flow, or saves the draft of an existing one, from a definition object ({schema:1, nodes, edges}). Write the flow, validate it with flows_validate, save the draft, publish it with flows_publish, then run it with flows_run. For an existing flow pass expectedRevision (the draftRevision from flows_get)",
+                InputSchema = McpSchema.Object(new JsonObject
+                {
+                    ["name"] = McpSchema.Property("string", "Lowercase letters, digits and dashes"), ["title"] = McpSchema.Property("string"), ["description"] = McpSchema.Property("string"),
+                    ["definition"] = McpSchema.Property("object", "The flow definition: schema, nodes (id, type, config), edges (id, from, to, port)"),
+                    ["expectedRevision"] = McpSchema.Property("integer", "The draftRevision you loaded; required to change an existing flow"),
+                }, "name", "definition"),
+                RequiredPermissions = [FlowsPermissions.Edit],
+                CallAsync = Guarded(async (args, caller, ct) =>
+                {
+                    var flowName = NameArg(args);
+                    var exists = true;
+                    try
+                    {
+                        await flows.GetAsync(caller, flowName, ct);
+                    }
+                    catch (FlowsException ex) when (ex.Code == "not_found")
+                    {
+                        exists = false;
+                    }
+                    if (!exists)
+                        return Result(await flows.CreateAsync(caller, new FlowCreateRequest { Name = JsonValue.Create(flowName), Title = Take(args, "title"), Description = Take(args, "description"), Definition = Take(args, "definition") }, ct: ct));
+                    return Result(await flows.SaveDraftAsync(caller, flowName,
+                        new FlowSaveRequest { Title = Take(args, "title"), Description = Take(args, "description"), Definition = Take(args, "definition"), ExpectedRevision = Take(args, "expectedRevision") }, ct: ct));
+                }),
+            },
+            new()
+            {
+                Name = "flows_publish",
+                Description = "Publishes the draft as a new version (it must be valid; the publisher must hold every permission the definition lists); a published flow can be run and enabled",
+                InputSchema = McpSchema.Object(new JsonObject { ["name"] = name.DeepClone(), ["note"] = McpSchema.Property("string", "A note kept with the version") }, "name"),
+                RequiredPermissions = [FlowsPermissions.Publish],
+                CallAsync = Guarded(async (args, caller, ct) => Result(new { version = await flows.PublishAsync(caller, NameArg(args), Take(args, "note"), ct) })),
+            },
+            new()
+            {
+                Name = "flows_set_enabled",
+                Description = "Enables or disables a published flow: while enabled its event and schedule triggers start runs",
+                InputSchema = McpSchema.Object(new JsonObject { ["name"] = name.DeepClone(), ["enabled"] = McpSchema.Property("boolean") }, "name", "enabled"),
+                RequiredPermissions = [FlowsPermissions.Publish],
+                CallAsync = Guarded(async (args, caller, ct) => Result(await flows.SetEnabledAsync(caller, NameArg(args), McpSchema.GetBoolean(args, "enabled") == true, ct))),
+            },
+            new()
+            {
+                Name = "flows_run",
+                Description = "Runs a flow by hand with an optional input object (the published version, or the draft with draft: true). With wait: true it waits up to 60 seconds and returns the run and its steps statuses; otherwise it returns the run id, to read with flows_run_get",
+                InputSchema = McpSchema.Object(new JsonObject
+                {
+                    ["name"] = name.DeepClone(), ["input"] = McpSchema.Property("object", "The input of the manual trigger"),
+                    ["draft"] = McpSchema.Property("boolean", "Run the draft instead of the published version", JsonValue.Create(false)),
+                    ["wait"] = McpSchema.Property("boolean", "Wait for the run to finish (at most 60 s)", JsonValue.Create(false)),
+                }, "name"),
+                RequiredPermissions = [FlowsPermissions.Run],
+                CallAsync = Guarded(async (args, caller, ct) =>
+                {
+                    var runId = await flows.StartRunAsync(NameArg(args), new FlowRunRequest { Input = Take(args, "input"), Draft = McpSchema.GetBoolean(args, "draft") == true }, caller, ct: ct);
+                    if (McpSchema.GetBoolean(args, "wait") != true) return Result(new { runId }, $"Run {runId} is queued");
+                    var run = await flows.WaitForRunAsync(caller, runId, new FlowWaitOptions { Timeout = MaxWait }, ct);
+                    var steps = await flows.StepsAsync(caller, runId, new FlowQuery { Size = "100" }, ct);
+                    var finished = run.Status is "completed" or "failed" or "cancelled" or "timed_out";
+                    var summary = Structured(run);
+                    summary.Remove("definition");
+                    summary.Remove("state");
+                    summary["finished"] = finished;
+                    summary["steps"] = new JsonArray([.. steps.Items.Select(x => (JsonNode?)new JsonObject
+                    {
+                        ["nodeId"] = x.NodeId, ["type"] = x.Type, ["status"] = x.Status, ["error"] = x.Error?.DeepClone(),
+                    })]);
+                    return McpToolResult.Ok($"Run {run.Id}: {run.Status}{(finished ? "" : " (still running)")}", summary);
+                }),
+            },
+            new()
+            {
+                Name = "flows_runs",
+                Description = "Lists runs, newest first, filtered by flow name or status (queued, running, waiting, completed, failed, cancelled, timed_out)",
+                InputSchema = McpSchema.Object(Props(new JsonObject
+                {
+                    ["flow"] = McpSchema.Property("string", "A flow name"), ["status"] = McpSchema.Property("string", "One status or a comma separated list"),
+                }, Paging)),
+                RequiredPermissions = [FlowsPermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller, ct) => Result(await flows.RunsAsync(caller,
+                    new FlowQuery { Flow = McpSchema.GetString(args, "flow"), Status = McpSchema.GetString(args, "status"), Page = Whole(args, "page"), Size = Whole(args, "size") }, ct))),
+            },
+            new()
+            {
+                Name = "flows_run_get",
+                Description = "One run (status, input, output, error, state) with its first 100 steps (status, attempt, port, error per step)",
+                InputSchema = McpSchema.Object(new JsonObject { ["id"] = McpSchema.Property("string", "The run id") }, "id"),
+                RequiredPermissions = [FlowsPermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller, ct) =>
+                {
+                    var id = McpSchema.GetString(args, "id") ?? "";
+                    var run = await flows.RunAsync(caller, id, ct);
+                    var steps = await flows.StepsAsync(caller, id, new FlowQuery { Size = "100" }, ct);
+                    var body = Structured(run);
+                    body["steps"] = JsonSerializer.SerializeToNode(steps.Items, FlowsJsonAttribute.Options);
+                    body["stepsTotal"] = steps.Total;
+                    return Result(body);
+                }),
+            },
+            new()
+            {
+                Name = "flows_run_retry",
+                Description = "Retries a failed or timed out run from the step that failed",
+                InputSchema = McpSchema.Object(new JsonObject { ["id"] = McpSchema.Property("string", "The run id") }, "id"),
+                RequiredPermissions = [FlowsPermissions.Run],
+                CallAsync = Guarded(async (args, caller, ct) =>
+                {
+                    var id = McpSchema.GetString(args, "id") ?? "";
+                    await flows.RetryAsync(caller, id, ct);
+                    return Result(new { runId = id });
+                }),
+            },
+            new()
+            {
+                Name = "flows_run_cancel",
+                Description = "Cancels a run that has not finished; a running step gets the abort signal",
+                InputSchema = McpSchema.Object(new JsonObject { ["id"] = McpSchema.Property("string", "The run id") }, "id"),
+                RequiredPermissions = [FlowsPermissions.Run],
+                CallAsync = Guarded(async (args, caller, ct) =>
+                {
+                    var id = McpSchema.GetString(args, "id") ?? "";
+                    await flows.CancelAsync(caller, id, ct);
+                    return Result(new { runId = id, cancelRequested = true });
+                }),
+            },
+        ];
+        return Task.FromResult(tools);
+    }
+}

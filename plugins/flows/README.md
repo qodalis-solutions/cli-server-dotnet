@@ -79,6 +79,40 @@ Errors are `{ error, message, field? }` (403: `{ error: "forbidden", message, pe
 
 Prune (`flows:admin`) is `FlowsService.PruneRunsAsync` and the job `flows:prune-runs`; it has no route.
 
+## Commands (`flows`)
+
+They run as the calling principal (a server without sign-in: the system) through `FlowsService`, so the API's permissions and audit apply; a refused or failed
+command is one `Error:` line and exit code 1. Every subcommand takes `--json` (the service's answer). The bare `flows` and `flows runs` are the lists.
+
+| Command | Permission | Notes |
+|---|---|---|
+| `flows list [--q <text>] [--enabled true\|false] [--skip n --take n]` | `flows:read` | table: name, title, state, version (`*`: the draft has changes), trigger, last run |
+| `flows show <name>` | `flows:read` | state, trigger, steps and the problems of the draft |
+| `flows validate <name>` | `flows:read` | exit code 1 when the draft has errors |
+| `flows steps` | `flows:read` | the step catalog |
+| `flows publish <name> [--note <text>]` | `flows:publish` | |
+| `flows enable <name>`, `flows disable <name>` | `flows:publish` | |
+| `flows duplicate <name> --as <new-name>` | `flows:edit` | copies the draft |
+| `flows delete <name> --yes [--force]` | `flows:edit` | `--force` cancels active runs |
+| `flows run <name> [--input <json>] [--draft] [--wait]` | `flows:run` | `--wait` prints the final status; exit code 0 only for `completed` |
+| `flows runs [list] [--flow <name>] [--status <list>] [--skip n --take n]` | `flows:read` | newest first |
+| `flows runs show <id>` | `flows:read` | the run with its steps |
+| `flows runs cancel <id>`, `flows runs retry <id>` | `flows:run` | |
+| `flows runs prune --older <30d\|12h\|90m> --yes` | `flows:admin` | finished runs only; at least 1m |
+
+## MCP tools
+
+Registered with `AddFlows()` and listed when MCP is on, by the caller's permissions (every call goes through `FlowsService` as the caller). There is no delete tool.
+
+| Tool | Permission | |
+|---|---|---|
+| `flows_list`, `flows_get`, `flows_steps`, `flows_validate`, `flows_runs`, `flows_run_get` | `flows:read` | read-only hint |
+| `flows_save_draft` (creates, or saves the draft with `expectedRevision`) | `flows:edit` | |
+| `flows_publish`, `flows_set_enabled` | `flows:publish` | |
+| `flows_run` (`input`, `draft`, `wait`: up to 60 s), `flows_run_retry`, `flows_run_cancel` | `flows:run` | a draft run also needs `flows:edit` |
+
+A failed call is `isError: true` with the API's body (`{ error, message, ... }`) as structured content.
+
 ## Console
 
 The page `flows` (group `operations`, order 20, titles in 11 languages, widgets `overview` and `palette`, search `/?q=`) is served from the package when it carries
@@ -87,5 +121,5 @@ left out until it does.
 
 ## Still missing
 
-The `flows` commands, MCP tools, YAML import and export (`/schema`, `/yaml/check`, `/yaml`, `/import`), definition sources (`/sources`: code, files, directory,
+YAML import and export (`/schema`, `/yaml/check`, `/yaml`, `/import`), definition sources (`/sources`: code, files, directory,
 packages) and custom actions.

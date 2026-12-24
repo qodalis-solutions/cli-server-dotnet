@@ -1,0 +1,498 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Abstractions;
+using Qodalis.Cli.Abstractions.Helpers;
+using Qodalis.Cli.Expressions;
+using Qodalis.Cli.Models;
+using Qodalis.Cli.Security;
+
+namespace Qodalis.Cli.Plugin.Flows;
+
+/// <summary>
+/// The <c>flows</c> terminal commands (output v2): <c>list</c>, <c>show</c>, <c>validate</c>, <c>publish</c>, <c>enable</c>, <c>disable</c>,
+/// <c>duplicate</c>, <c>delete</c>, <c>run</c>, <c>steps</c> and <c>runs [list|show|cancel|retry|prune]</c>. They run as the calling principal (a server
+/// without sign-in: the system) and call <see cref="FlowsService"/>, so the API's permissions and audit apply; a refused or failed command is one
+/// <c>Error:</c> line and exit code 1. The YAML commands come with their own part.
+/// </summary>
+public sealed class FlowsCommands : FlowsProcessor
+{
+    public FlowsCommands(IServiceProvider services) : base(services, "flows",
+        "Flows: automations of triggers, commands, HTTP calls, events and notifications; their versions and runs")
+    {
+        Module = "flows";
+        Icon = "🔀";
+        Processors =
+        [
+            new FlowsList(services), new FlowsShow(services), new FlowsValidate(services), new FlowsPublish(services),
+            new FlowsEnable(services, "enable"), new FlowsEnable(services, "disable"), new FlowsDuplicate(services), new FlowsDelete(services),
+            new FlowsRun(services), new FlowsRuns(services), new FlowsSteps(services),
+        ];
+    }
+
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct) =>
+        new FlowsList(Services).HandleOutputAsync(command, output, ct);
+}
+
+/// <summary>The base of the flows processors: the caller from the request (or the ambient caller), then the body; any failure is one <c>Error:</c> line.</summary>
+public abstract class FlowsProcessor : CliCommandProcessor, ICliOutputCommandProcessor
+{
+    protected static readonly Dictionary<string, string> RunTones = new()
+    {
+        ["queued"] = CliTones.Info, ["running"] = CliTones.Info, ["waiting"] = CliTones.Warning, ["completed"] = CliTones.Success, ["failed"] = CliTones.Error,
+        ["timed_out"] = CliTones.Error, ["cancelled"] = CliTones.Muted, ["skipped"] = CliTones.Muted,
+    };
+
+    protected FlowsProcessor(IServiceProvider services, string command, string description)
+    {
+        Services = services;
+        Command = command;
+        Description = description;
+    }
+
+    /// <summary>Resolved when a command runs: the commands are part of the container the service's own dependencies (the command executor) are built from.</summary>
+    protected FlowsService Service => Services.GetRequiredService<FlowsService>();
+    protected IServiceProvider Services { get; }
+
+    public override string Command { get; set; }
+    public override string Description { get; set; }
+
+    protected abstract Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct);
+
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // The signed-in user, the ambient caller of a plugin's command run, or (a server without sign-in) the system
+            var caller = Services.GetService<IHttpContextAccessor>().GetCliPrincipal() ?? FlowsService.SystemCaller;
+            return await RunAsync(command, output, caller, cancellationToken);
+        }
+        catch (Exception ex) when (ex is FlowsException or ArgumentException or InvalidOperationException or JsonException)
+        {
+            output.Error($"Error: {ex.Message}");
+            return 1;
+        }
+    }
+
+    protected static bool Flag(CliProcessCommand command, string name) =>
+        command.Args.TryGetValue(name, out var v) && v switch { bool b => b, string s => s == "true", JsonElement { ValueKind: JsonValueKind.True } => true, _ => false };
+
+    protected static string? Text(CliProcessCommand command, string name) =>
+        command.Args.TryGetValue(name, out var v) ? v switch { string s when s.Length > 0 => s, JsonElement { ValueKind: JsonValueKind.String } e when e.GetString() is { Length: > 0 } s => s, _ => null } : null;
+
+    protected static IReadOnlyList<string> Positionals(CliProcessCommand command) => CliValueHelpers.GetPositionals(command);
+
+    protected static CliCommandParameterDescriptor Param(string name, string description, CommandParameterType type = CommandParameterType.String, bool required = false) =>
+        new() { Name = name, Description = description, Type = type, Required = required };
+
+    protected static CliCommandParameterDescriptor JsonParam() => Param("json", "Print the result as JSON", CommandParameterType.Boolean);
+
+    protected static CliCommandParameterDescriptor YesParam() => Param("yes", "Confirm the action", CommandParameterType.Boolean);
+
+    protected static int Json(ICliOutput output, object value)
+    {
+        output.Text(JsonSerializer.Serialize(value, new JsonSerializerOptions(FlowsJsonAttribute.Options) { WriteIndented = true }));
+        return 0;
+    }
+
+    /// <summary>A command that takes a positional value (the flow name, the run id).</summary>
+    protected void TakesValue()
+    {
+        AcceptsRawInput = true;
+        ValueRequired = true;
+    }
+
+    protected static string NameOf(CliProcessCommand command, string usage) =>
+        Positionals(command).FirstOrDefault() ?? throw new FlowsException(400, "invalid_input", $"name the flow: {usage}");
+
+    /// <summary><c>--skip</c>/<c>--take</c> as the <c>page</c>/<c>size</c> of the lists.</summary>
+    protected static (string Page, string Size) PageQuery(CliPageRequest page)
+    {
+        var size = Math.Min(Math.Max(page.Take, 1), 100);
+        return ((page.Skip / size + 1).ToString(), size.ToString());
+    }
+
+    /// <summary>Final answer of a run for the terminal: status, output or error; exit code 0 only for completed.</summary>
+    protected static int PrintRun(ICliOutput output, FlowRunView run)
+    {
+        var text = $"Run {run.Id}: {run.Status}";
+        switch (run.Status)
+        {
+            case "completed": output.Success(text); break;
+            case "cancelled": output.Warning(text); break;
+            case "failed" or "timed_out": output.Error(text); break;
+            default: output.Info(text); break;
+        }
+        if (run.Output != null) output.Text($"Output: {FlowExpression.CompactJson(run.Output)}");
+        if (run.Error != null)
+        {
+            var nodeId = run.Error["nodeId"] is JsonValue n && n.TryGetValue<string>(out var id) && id.Length > 0 ? $" at {id}" : "";
+            output.Error($"Error {run.Error["code"]}{nodeId}: {run.Error["message"]}");
+        }
+        return run.Status == "completed" ? 0 : 1;
+    }
+}
+
+internal sealed class FlowsList : FlowsProcessor
+{
+    public FlowsList(IServiceProvider services) : base(services, "list", "Lists the flows: name, state, trigger and last run")
+    {
+        RequiredPermissions = [FlowsPermissions.Read];
+        Parameters =
+        [
+            Param("q", "Text in the name or title"), Param("enabled", "Only enabled (true) or disabled (false) flows"), JsonParam(), .. CliPaging.Parameters(),
+        ];
+        Examples = [new CliCommandExample("flows list --enabled true")];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var page = CliPaging.From(command);
+        var (p, s) = PageQuery(page);
+        var result = await Service.ListAsync(caller, new FlowQuery { Q = Text(command, "q"), Enabled = Text(command, "enabled"), Page = p, Size = s }, ct);
+        if (Flag(command, "json")) return Json(output, result);
+        if (result.Items.Count == 0)
+        {
+            output.Info("No flows.");
+            return 0;
+        }
+        output.Table(
+            result.Items.Select(f => new object?[]
+            {
+                f.Name, f.Title, f.Enabled ? "enabled" : "disabled", f.PublishedVersion == null ? "" : $"v{f.PublishedVersion}{(f.HasDraftChanges ? "*" : "")}", f.Trigger.Type,
+                f.LastRun?.Status ?? "", f.LastRun?.StartedAt ?? "",
+            }).ToList(),
+            [Col.Code("Name"), Col.Text("Title"), Col.Status("State", new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted }), Col.Text("Version"), Col.Text("Trigger"), Col.Status("Last run", RunTones), Col.DateTime("Last started")],
+            new CliTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows show {((object?[])row)[0]}" });
+        return 0;
+    }
+}
+
+internal sealed class FlowsShow : FlowsProcessor
+{
+    public FlowsShow(IServiceProvider services) : base(services, "show", "One flow: state, trigger, steps and the problems of its draft")
+    {
+        TakesValue();
+        RequiredPermissions = [FlowsPermissions.Read];
+        Parameters = [JsonParam()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var flow = await Service.GetAsync(caller, NameOf(command, "flows show <name>"), ct);
+        if (Flag(command, "json")) return Json(output, flow);
+        output.Heading($"{flow.Name}: {flow.Title}", icon: "file");
+        output.KeyValue(new List<KeyValuePair<string, object?>>
+        {
+            new("State", flow.Enabled ? "enabled" : "disabled"),
+            new("Published", flow.PublishedVersion == null ? "not yet" : $"v{flow.PublishedVersion}{(flow.HasDraftChanges ? " (the draft has changes)" : "")}"),
+            new("Trigger", flow.Trigger.Type), new("Origin", flow.Origin), new("Draft revision", flow.DraftRevision.ToString()), new("Description", flow.Description),
+        });
+        var edges = (flow.Definition["edges"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+        output.Table(
+            ((flow.Definition["nodes"] as JsonArray)?.OfType<JsonObject>() ?? []).Select(n =>
+            {
+                var id = (string?)n["id"];
+                return new object?[] { id, (string?)n["type"], string.Join(", ", edges.Where(e => (string?)e["from"] == id).Select(e => $"{(string?)e["port"]}→{(string?)e["to"]}")) };
+            }).ToList(),
+            [Col.Code("Step"), Col.Text("Type"), Col.Text("Next")]);
+        foreach (var issue in flow.Issues)
+        {
+            var line = $"{issue.Field}: {issue.Message}";
+            if (issue.Severity == "error") output.Error(line);
+            else output.Warning(line);
+        }
+        return 0;
+    }
+}
+
+internal sealed class FlowsValidate : FlowsProcessor
+{
+    public FlowsValidate(IServiceProvider services) : base(services, "validate", "Checks the draft of a flow and lists the problems")
+    {
+        TakesValue();
+        RequiredPermissions = [FlowsPermissions.Read];
+        Parameters = [JsonParam()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var result = await Service.ValidateAsync(caller, NameOf(command, "flows validate <name>"), null, ct);
+        if (Flag(command, "json")) Json(output, result);
+        else if (result.Valid && result.Issues.Count == 0) output.Success("The draft is valid.");
+        else
+        {
+            output.Table(
+                result.Issues.Select(i => new object?[] { i.Severity, i.Code, i.Field ?? "", i.Message }).ToList(),
+                [Col.Status("Severity", new() { ["error"] = CliTones.Error, ["warning"] = CliTones.Warning }), Col.Code("Code"), Col.Text("Field"), Col.Text("Message")]);
+            if (result.Valid) output.Success("The draft is valid (warnings only).");
+        }
+        return result.Valid ? 0 : 1;
+    }
+}
+
+internal sealed class FlowsPublish : FlowsProcessor
+{
+    public FlowsPublish(IServiceProvider services) : base(services, "publish", "Publishes the draft of a flow as a new version")
+    {
+        TakesValue();
+        RequiredPermissions = [FlowsPermissions.Publish];
+        Parameters = [Param("note", "A note kept with the version"), JsonParam()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var name = NameOf(command, "flows publish <name>");
+        var version = await Service.PublishAsync(caller, name, Text(command, "note") is { } note ? JsonValue.Create(note) : null, ct);
+        if (Flag(command, "json")) return Json(output, new { version });
+        output.Success($"{name} is published as version {version}.");
+        return 0;
+    }
+}
+
+internal sealed class FlowsEnable : FlowsProcessor
+{
+    private readonly bool _enable;
+
+    public FlowsEnable(IServiceProvider services, string command) : base(services, command,
+        command == "enable" ? "Enables a published flow: its event and schedule triggers act" : "Disables a flow: its triggers stop acting (runs in progress finish)")
+    {
+        _enable = command == "enable";
+        TakesValue();
+        RequiredPermissions = [FlowsPermissions.Publish];
+        Parameters = [JsonParam()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var name = NameOf(command, $"flows {Command} <name>");
+        var flow = await Service.SetEnabledAsync(caller, name, _enable, ct);
+        if (Flag(command, "json")) return Json(output, flow);
+        output.Success($"{name} is {Command}d.");
+        return 0;
+    }
+}
+
+internal sealed class FlowsDuplicate : FlowsProcessor
+{
+    public FlowsDuplicate(IServiceProvider services) : base(services, "duplicate", "Copies a flow (its draft) under a new name")
+    {
+        TakesValue();
+        RequiredPermissions = [FlowsPermissions.Edit];
+        Parameters = [Param("as", "The new name", required: true), JsonParam()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var name = NameOf(command, "flows duplicate <name> --as <new-name>");
+        var flow = await Service.DuplicateAsync(caller, name, new FlowDuplicateRequest { Name = Text(command, "as") is { } copy ? JsonValue.Create(copy) : null }, ct);
+        if (Flag(command, "json")) return Json(output, flow);
+        output.Success($"{flow.Name} created from the draft.");
+        return 0;
+    }
+}
+
+internal sealed class FlowsDelete : FlowsProcessor
+{
+    public FlowsDelete(IServiceProvider services) : base(services, "delete", "Deletes a flow and its runs (needs --yes; --force also when runs are active)")
+    {
+        TakesValue();
+        RequiredPermissions = [FlowsPermissions.Edit];
+        Parameters = [YesParam(), Param("force", "Delete even when runs are active (they are cancelled)", CommandParameterType.Boolean)];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var name = NameOf(command, "flows delete <name> --yes [--force]");
+        if (!Flag(command, "yes")) throw new ArgumentException($"this deletes {name} and its runs: add --yes to confirm");
+        await Service.RemoveAsync(caller, name, Flag(command, "force"), ct);
+        output.Success($"{name} is deleted.");
+        return 0;
+    }
+}
+
+internal sealed class FlowsRun : FlowsProcessor
+{
+    public FlowsRun(IServiceProvider services) : base(services, "run", "Runs a flow by hand: --input <json>, --draft for the draft, --wait for the final status")
+    {
+        TakesValue();
+        RequiredPermissions = [FlowsPermissions.Run];
+        Parameters =
+        [
+            Param("input", "The input as JSON: --input '{\"name\":\"Ana\"}'"), Param("draft", "Run the draft instead of the published version", CommandParameterType.Boolean),
+            Param("wait", "Wait for the run to finish (exit code 1 unless completed)", CommandParameterType.Boolean), JsonParam(),
+        ];
+        Examples = [new CliCommandExample("flows run hello --input '{\"name\":\"Ana\"}' --wait")];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var name = NameOf(command, "flows run <name> [--input <json>] [--draft] [--wait]");
+        JsonNode? input = null;
+        if (Text(command, "input") is { } raw)
+        {
+            try
+            {
+                input = JsonNode.Parse(raw);
+            }
+            catch (JsonException)
+            {
+                throw new ArgumentException("--input must be valid JSON");
+            }
+        }
+        var runId = await Service.StartRunAsync(name, new FlowRunRequest { Input = input, Draft = Flag(command, "draft") }, caller, ct: ct);
+        if (!Flag(command, "wait"))
+        {
+            if (Flag(command, "json")) return Json(output, new { runId });
+            output.Success($"Run {runId} is queued.");
+            return 0;
+        }
+        var run = await Service.WaitForRunAsync(caller, runId, null, ct);
+        if (Flag(command, "json"))
+        {
+            Json(output, run);
+            return run.Status == "completed" ? 0 : 1;
+        }
+        return PrintRun(output, run);
+    }
+}
+
+internal sealed class FlowsSteps : FlowsProcessor
+{
+    public FlowsSteps(IServiceProvider services) : base(services, "steps", "The step catalog: type, group, title, availability and the permissions it needs")
+    {
+        RequiredPermissions = [FlowsPermissions.Read];
+        Parameters = [JsonParam()];
+    }
+
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var catalog = Service.StepCatalog(caller);
+        if (Flag(command, "json")) return Task.FromResult(Json(output, catalog));
+        output.Table(
+            catalog.Select(s => new object?[] { s.Type, s.Group, s.Title, s.Available, string.Join(", ", s.RequiredPermissions) }).ToList(),
+            [Col.Code("Type"), Col.Text("Group"), Col.Text("Title"), Col.Bool("Available"), Col.Text("Permissions")]);
+        return Task.FromResult(0);
+    }
+}
+
+internal sealed class FlowsRuns : FlowsProcessor
+{
+    public FlowsRuns(IServiceProvider services) : base(services, "runs", "Runs: list (default), show, cancel, retry, prune")
+    {
+        Processors = [new FlowsRunsList(services), new FlowsRunsShow(services), new FlowsRunsAction(services, "cancel"), new FlowsRunsAction(services, "retry"), new FlowsRunsPrune(services)];
+    }
+
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct) =>
+        new FlowsRunsList(Services).HandleOutputAsync(command, output, ct);
+}
+
+internal sealed class FlowsRunsList : FlowsProcessor
+{
+    public FlowsRunsList(IServiceProvider services) : base(services, "list", "Lists runs, newest first")
+    {
+        RequiredPermissions = [FlowsPermissions.Read];
+        Parameters =
+        [
+            Param("flow", "Only runs of this flow"), Param("status", "queued, running, waiting, completed, failed, cancelled, timed_out (a comma separated list)"), JsonParam(), .. CliPaging.Parameters(),
+        ];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var page = CliPaging.From(command);
+        var (p, s) = PageQuery(page);
+        var result = await Service.RunsAsync(caller, new FlowQuery { Flow = Text(command, "flow"), Status = Text(command, "status"), Page = p, Size = s }, ct);
+        if (Flag(command, "json")) return Json(output, result);
+        if (result.Items.Count == 0)
+        {
+            output.Info("No runs.");
+            return 0;
+        }
+        output.Table(
+            result.Items.Select(r => new object?[] { r.Id, r.FlowName, r.Status, r.StartedBy?.UserName ?? "", r.CreatedAt, r.CompletedAt ?? "" }).ToList(),
+            [Col.Code("Run"), Col.Text("Flow"), Col.Status("Status", RunTones), Col.Text("Started by"), Col.DateTime("Created"), Col.DateTime("Completed")],
+            new CliTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows runs show {((object?[])row)[0]}" });
+        return 0;
+    }
+}
+
+internal sealed class FlowsRunsShow : FlowsProcessor
+{
+    public FlowsRunsShow(IServiceProvider services) : base(services, "show", "One run with its steps")
+    {
+        TakesValue();
+        RequiredPermissions = [FlowsPermissions.Read];
+        Parameters = [JsonParam()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var id = Positionals(command).FirstOrDefault() ?? throw new ArgumentException("name the run: flows runs show <id>");
+        var run = await Service.RunAsync(caller, id, ct);
+        var steps = await Service.StepsAsync(caller, id, new FlowQuery { Size = "100" }, ct);
+        if (Flag(command, "json"))
+        {
+            var body = JsonSerializer.SerializeToNode(run, FlowsJsonAttribute.Options)!.AsObject();
+            body["steps"] = JsonSerializer.SerializeToNode(steps.Items, FlowsJsonAttribute.Options);
+            return Json(output, body);
+        }
+        output.Heading($"Run {run.Id}", icon: "file");
+        output.KeyValue(new List<KeyValuePair<string, object?>>
+        {
+            new("Flow", $"{run.FlowName}{(run.FlowVersion > 0 ? $" v{run.FlowVersion}" : " (draft)")}"), new("Status", run.Status), new("Created", run.CreatedAt), new("Completed", run.CompletedAt ?? ""),
+            new("Error", run.Error != null ? $"{run.Error["code"]}: {run.Error["message"]}" : ""), new("Output", run.Output == null ? "" : FlowExpression.CompactJson(run.Output)),
+        });
+        output.Table(
+            steps.Items.Select(s => new object?[] { s.Seq, s.NodeId, s.Type, s.Status, s.Attempt, s.Port ?? "", (string?)s.Error?["message"] ?? "" }).ToList(),
+            [Col.Number("#"), Col.Code("Step"), Col.Text("Type"), Col.Status("Status", RunTones), Col.Number("Attempt"), Col.Text("Port"), Col.Text("Error")]);
+        return 0;
+    }
+}
+
+internal sealed class FlowsRunsAction : FlowsProcessor
+{
+    private readonly bool _cancel;
+
+    public FlowsRunsAction(IServiceProvider services, string command) : base(services, command,
+        command == "cancel" ? "Cancels a run (a running step gets the abort signal)" : "Retries a failed or timed out run from the step that failed")
+    {
+        _cancel = command == "cancel";
+        TakesValue();
+        RequiredPermissions = [FlowsPermissions.Run];
+        Parameters = [JsonParam()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var id = Positionals(command).FirstOrDefault() ?? throw new ArgumentException($"name the run: flows runs {Command} <id>");
+        if (_cancel) await Service.CancelAsync(caller, id, ct);
+        else await Service.RetryAsync(caller, id, ct);
+        // The answers of the API
+        if (Flag(command, "json")) return Json(output, _cancel ? new { runId = id, cancelRequested = true } : (object)new { runId = id });
+        output.Success(_cancel ? $"Run {id} is being cancelled." : $"Run {id} is queued again.");
+        return 0;
+    }
+}
+
+internal sealed class FlowsRunsPrune : FlowsProcessor
+{
+    public FlowsRunsPrune(IServiceProvider services) : base(services, "prune", "Deletes finished runs older than a duration (needs --yes)")
+    {
+        RequiredPermissions = [FlowsPermissions.Admin];
+        Parameters = [Param("older", "Older than: 30d, 12h, 90m (at least 1m)", required: true), YesParam(), JsonParam()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var older = Text(command, "older");
+        var ms = older == null ? null : FlowModel.ParseDuration(older);
+        if (ms == null) throw new ArgumentException("--older must be a duration such as 30d, 12h or 90m");
+        if (!Flag(command, "yes")) throw new ArgumentException($"this deletes finished runs older than {older}: add --yes to confirm");
+        var removed = await Service.PruneRunsAsync(caller, TimeSpan.FromMilliseconds(ms.Value), ct);
+        if (Flag(command, "json")) return Json(output, new { removed });
+        output.Success($"{removed} run(s) deleted.");
+        return 0;
+    }
+}

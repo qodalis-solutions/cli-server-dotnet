@@ -10,6 +10,7 @@ using Qodalis.Cli.Abstractions.Health;
 using Qodalis.Cli.Abstractions.Jobs;
 using Qodalis.Cli.Abstractions.Notifications;
 using Qodalis.Cli.Plugin.Flows;
+using Qodalis.Cli.Mcp;
 using Qodalis.Cli.Security;
 using Qodalis.Cli.Abstractions.Actions;
 
@@ -157,6 +158,9 @@ public static class FlowsBuilderExtensions
                 sp.GetRequiredService<TimeProvider>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         }
         builder.Services.AddSingleton<ICliAttentionProvider, FlowsAttentionProvider>();
+        // The `flows` command (as the calling principal) and the MCP tools (shown when MCP is on, by permission)
+        builder.AddProcessor<FlowsCommands>();
+        builder.Services.AddMcpToolProvider<FlowsMcpToolProvider>();
         builder.AddApplicationPart(assembly);
         // The Console's Flows page, when the package carries its build (@qodalis/console-module-flows is not published yet: the plugin works without it)
         if (options.ConsolePage) builder.AddConsoleModule(FlowsConsolePage.Module, assembly);
