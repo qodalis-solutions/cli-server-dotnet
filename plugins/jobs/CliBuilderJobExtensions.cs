@@ -126,7 +126,7 @@ public static class CliBuilderJobExtensions
         // Announced in /capabilities (jobs.filters): stats and executions apply search, status, tag and group themselves
         builder.Services.AddSingleton(CliJobsCapabilities.Default);
         builder.AddInstalledPlugin(typeof(CliJobsController).Assembly);
-        builder.AddEventsOnce(typeof(CliJobsController).Assembly.GetName().Name!, JobsEvents.Declare);
+        builder.AddEventsOnce(JobsEvents.Source, JobsEvents.Declare);
 
         // Register the jobs plugin controller assembly
         builder.AddApplicationPart(typeof(CliJobsController).Assembly);

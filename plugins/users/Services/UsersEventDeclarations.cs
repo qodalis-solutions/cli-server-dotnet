@@ -6,6 +6,9 @@ namespace Qodalis.Cli.Plugin.Users.Services;
 /// <summary>The events the plugin publishes (its event catalog entries).</summary>
 internal static class UsersEventDeclarations
 {
+    /// <summary>The plugin's id (its assembly's name): the source of its events.</summary>
+    public static readonly string Source = typeof(UsersEventDeclarations).Assembly.GetName().Name!;
+
     public static void Declare(CliEventCatalogBuilder e) => e
         .Add("user:created", "A user was created", "Users", "users:read", sample: Sample("""{"userId":"u1","username":"ann"}"""))
         .Add("user:updated", "A user's profile, password, state or groups changed", "Users", "users:read", sample: Sample("""{"userId":"u1","username":"ann"}"""))

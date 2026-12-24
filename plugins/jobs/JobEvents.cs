@@ -10,6 +10,8 @@ namespace Qodalis.Cli.Plugin.Jobs;
 /// </summary>
 internal sealed class JobEvents(ICliEventBus? bus, string? actor)
 {
+    private readonly ICliEventBus? _bus = bus.ForSource(JobsEvents.Source);
+
     public static readonly CliEventAudience Audience = CliEventAudience.WithPermission(CliRoutePolicy.JobsRead);
 
     public Task TriggeredAsync(string jobId) => PublishAsync("job:triggered", new() { ["jobId"] = jobId });
@@ -27,8 +29,8 @@ internal sealed class JobEvents(ICliEventBus? bus, string? actor)
 
     private Task PublishAsync(string type, Dictionary<string, object?> data)
     {
-        if (bus == null) return Task.CompletedTask;
+        if (_bus == null) return Task.CompletedTask;
         if (actor != null) data["actor"] = actor;
-        return bus.PublishAsync(type, data, Audience);
+        return _bus.PublishAsync(type, data, Audience);
     }
 }

@@ -29,7 +29,7 @@ public sealed class UsersEvents
 
     public UsersEvents(ICliEventBus? bus)
     {
-        _bus = bus;
+        _bus = bus.ForSource(UsersEventDeclarations.Source);
     }
 
     /// <summary><c>user:created</c>, <c>user:updated</c> (profile, password, enabled, groups) or <c>user:deleted</c>.</summary>

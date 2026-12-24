@@ -1142,7 +1142,7 @@ public sealed partial class DockerService : IDisposable
                 record.LastProgressEvent = now;
                 copy = record.Op.Copy();
             }
-            var bus = Services.GetService<ICliEventBus>();
+            var bus = Services.GetService<ICliEventBus>().ForSource(DockerEvents.Source);
             if (bus == null) return;
             _ = bus.PublishAsync(OperationEvent, copy, CliEventAudience.WithPermission(DockerPermissions.Read)).ContinueWith(_ => { }, TaskScheduler.Default);
         }

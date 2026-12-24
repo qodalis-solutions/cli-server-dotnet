@@ -25,7 +25,7 @@ public sealed class CliEventAuditStore : IAuditStore
     public CliEventAuditStore(IAuditStore inner, ICliEventBus? events)
     {
         Inner = inner;
-        _events = events;
+        _events = events.ForSource(AuditEvents.Source);
     }
 
     /// <summary>The store that keeps the log.</summary>

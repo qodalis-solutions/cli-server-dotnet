@@ -29,7 +29,7 @@ public class CliJobsController : ControllerBase
     public CliJobsController(ICliJobManager jobs, ICliEventBus? eventBus = null)
     {
         _jobs = jobs;
-        _eventBus = eventBus;
+        _eventBus = eventBus.ForSource(JobsEvents.Source);
     }
 
     private JobEvents Events => new(_eventBus, HttpContext?.GetCliPrincipal()?.UserName);

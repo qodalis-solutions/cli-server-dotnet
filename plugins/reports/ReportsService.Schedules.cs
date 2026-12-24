@@ -396,7 +396,7 @@ public sealed partial class ReportsService
 
     private async Task PublishChangedAsync()
     {
-        if (_services.GetService(typeof(ICliEventBus)) is not ICliEventBus bus) return;
+        if ((_services.GetService(typeof(ICliEventBus)) as ICliEventBus).ForSource(ReportsEvents.Source) is not { } bus) return;
         try
         {
             await bus.PublishAsync(SchedulesChangedEvent, new Dictionary<string, object?>());

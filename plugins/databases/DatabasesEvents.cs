@@ -6,6 +6,9 @@ namespace Qodalis.Cli.Plugin.Databases;
 /// <summary>The events the plugin publishes (its event catalog entries).</summary>
 internal static class DatabasesEvents
 {
+    /// <summary>The plugin's id (its assembly's name): the source of its events.</summary>
+    public static readonly string Source = typeof(DatabasesEvents).Assembly.GetName().Name!;
+
     public static void Declare(CliEventCatalogBuilder e) => e
         .Add("databases:migration-run", "A migration run (up or down) finished", "Databases", "databases:read", sample: Sample("""{"database":"main","run":"r1","direction":"up","status":"completed","count":2}"""));
 

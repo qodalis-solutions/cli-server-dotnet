@@ -92,7 +92,7 @@ public static class CliDatabasesExtensions
     private static void Register(CliBuilder builder, State state)
     {
         builder.AddInstalledPlugin(typeof(CliDatabases).Assembly);
-        builder.AddEventsOnce(typeof(CliDatabases).Assembly.GetName().Name!, DatabasesEvents.Declare);
+        builder.AddEventsOnce(DatabasesEvents.Source, DatabasesEvents.Declare);
         builder.AddApplicationPart(typeof(CliDatabasesController).Assembly);
         builder.AddPermissionsOnce("databases", p => p.Group("Databases")
             .Add(DatabasesPermissions.Read, "See databases, their stats and migrations")
