@@ -41,6 +41,8 @@ cli.AddAdmin(config =>
 });
 ```
 
+Everything under `/qcli/admin` (pages and assets) is sent with `Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`, so only the Console's own origin can frame it. `config.AllowFraming = ["https://portal.example"]` lists further origins: `frame-ancestors 'self' https://portal.example` is sent and `X-Frame-Options` is dropped.
+
 | Environment Variable | Default | Description |
 |---|---|---|
 | `QCLI_ADMIN_USERNAME` | `admin` | Admin login username |

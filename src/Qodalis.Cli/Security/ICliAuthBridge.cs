@@ -34,6 +34,13 @@ public interface ICliAuthBridge
         Task.FromResult<CliPrincipal?>(principal);
 
     /// <summary>
+    /// The permission an account needs to use the server at all (the users plugin's <c>ServerAccessPermission</c>), or null.
+    /// A long-lived connection (an open shell, a plugin socket) whose user no longer holds it ends like one that lost its
+    /// own permission. The default: none.
+    /// </summary>
+    string? ServerAccessPermission => null;
+
+    /// <summary>
     /// Records a shell audit event (<c>shell_opened</c> / <c>shell_closed</c>). Never receives the
     /// command text or stdin. The default does nothing.
     /// </summary>

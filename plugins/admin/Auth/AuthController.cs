@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
 
 using Microsoft.AspNetCore.Mvc;
 using Qodalis.Cli.Plugin.Admin.Services;
@@ -146,6 +147,7 @@ public class AuthController : ControllerBase
     /// Returns information about the currently authenticated admin user.
     /// </summary>
     [HttpGet("me")]
+    [HttpHead("me")]
     public IActionResult Me()
     {
         if (HttpContext.Items["AdminUser"] is not ClaimsPrincipal principal)
@@ -153,8 +155,15 @@ public class AuthController : ControllerBase
             return Unauthorized(new { error = "Not authenticated", code = "UNAUTHORIZED" });
         }
 
+        // HEAD: the same status as GET, no body
+        if (HttpMethods.IsHead(Request.Method)) return new StatusCodeResult(200);
+
         var username = principal.FindFirst(ClaimTypes.Name)?.Value ?? "unknown";
         var authenticatedAt = principal.FindFirst("authenticated_at")?.Value;
+
+        // Present only when the users plugin's ServerAccessPermission is set
+        if (HttpContext.Items.TryGetValue(CliServerAccess.ItemKey, out var access) && access is bool serverAccess)
+            return Ok(new { username, authenticatedAt, serverAccess });
 
         return Ok(new
         {

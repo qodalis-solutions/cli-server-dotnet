@@ -54,7 +54,9 @@ public static class CliAuthenticationGuard
         if (!rule.IsCliRoute || rule.IsPublic) return null;
         var principal = http.GetCliPrincipal();
         if (principal == null) return new JsonResult(new { error = "unauthorized" }) { StatusCode = 401 };
-        if (rule.Permission != null && !principal.Can(rule.Permission))
+        // auth/me tells an account the users plugin's ServerAccessPermission refuses so (serverAccess: false), without admin:access
+        if (rule.Permission != null && !principal.Can(rule.Permission)
+            && !(http.Items.TryGetValue(CliServerAccess.ItemKey, out var access) && access is false && CliServerAccess.IsAuthMe(http.Request.Method, http.Request.Path.Value)))
             return new JsonResult(new { error = $"permission denied: {rule.Permission}" }) { StatusCode = 403 };
         return null;
     }

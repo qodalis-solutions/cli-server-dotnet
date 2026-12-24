@@ -23,6 +23,40 @@ public sealed record CliRouteRule(bool IsCliRoute, bool IsPublic, string? Permis
 public sealed record CliRoutePermission(string Path, string Read, string? Write = null, bool Public = false);
 
 /// <summary>
+/// A route a signed-in caller may use even when they lack the users plugin's <c>ServerAccessPermission</c>
+/// (<c>CliBuilder.AddSelfServiceRoute</c>): the exact method and an exact path, or, when <see cref="Prefix"/> is set, the path
+/// and everything below it (declared with a trailing <c>/*</c>).
+/// </summary>
+public sealed record CliSelfServiceRoute(string Method, string Path, bool Prefix = false)
+{
+    /// <summary>Whether this request is the route's.</summary>
+    public bool Matches(string method, string path)
+    {
+        var normalized = (path ?? string.Empty).TrimEnd('/');
+        return string.Equals(Method, method, StringComparison.OrdinalIgnoreCase)
+            && (normalized.Equals(Path, StringComparison.OrdinalIgnoreCase)
+                || Prefix && normalized.StartsWith(Path + "/", StringComparison.OrdinalIgnoreCase));
+    }
+}
+
+/// <summary>What the users plugin's <c>ServerAccessPermission</c> refuses with, and how it tells the Console.</summary>
+public static class CliServerAccess
+{
+    public const string Message = "forbidden: this account cannot use this server";
+    public const string Code = "server_access";
+    /// <summary><see cref="Microsoft.AspNetCore.Http.HttpContext.Items"/> key: a <c>bool</c>, set only when the option is set (what <c>auth/me</c> reports as <c>serverAccess</c>).</summary>
+    public const string ItemKey = "Qodalis.Cli.ServerAccess";
+
+    /// <summary>Whether the principal may use the server given the option's permission: it holds it, or the plugin vouches for it.</summary>
+    public static bool Holds(CliPrincipal principal, string permission) => principal.ServerAccessGranted || principal.Can(permission);
+
+    /// <summary><c>GET</c> (and <c>HEAD</c>) <c>/api/v1/qcli/auth/me</c>.</summary>
+    public static bool IsAuthMe(string method, string? path) =>
+        (string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase) || string.Equals(method, "HEAD", StringComparison.OrdinalIgnoreCase))
+        && string.Equals((path ?? string.Empty).TrimEnd('/'), "/api/v1/qcli/auth/me", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>
 /// Permission table for CLI server routes when the server is protected
 /// (users plugin <c>ProtectServer</c>). Users-plugin routes are authenticated here and
 /// authorized by their own controllers.

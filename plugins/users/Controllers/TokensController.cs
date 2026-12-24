@@ -43,6 +43,8 @@ public class TokensController : UsersControllerBase
         if (all != null && all != "true" && all != "false")
             throw UsersApiException.BadRequest("all must be true or false");
         var listAll = all == "true";
+        // R1: an account without server access sees its own tokens only
+        if (listAll && LacksServerAccess) throw ServerAccessDenied();
         if (listAll && !caller.Can(UsersPermissions.TokensRead))
             throw Denied(UsersPermissions.TokensRead);
 
@@ -88,7 +90,22 @@ public class TokensController : UsersControllerBase
     public async Task<IActionResult> Revoke([FromRoute] string id)
     {
         var caller = Auth;
+        if (LacksServerAccess)
+        {
+            // R1: only its own tokens, whatever tokens:revoke it holds
+            var any = (await _auth.ListApiTokensAsync(null)).FirstOrDefault(t => t.Id == id);
+            if (any != null && any.UserId != caller.User.Id) throw ServerAccessDenied();
+            await _auth.RevokeApiTokenAsync(caller, id, canRevokeAny: false);
+            return NoContent();
+        }
         await _auth.RevokeApiTokenAsync(caller, id, caller.Can(UsersPermissions.TokensRevoke));
         return NoContent();
     }
+
+    /// <summary>The users plugin's ServerAccessPermission is on and this caller does not hold it (self-service routes only).</summary>
+    private bool LacksServerAccess =>
+        HttpContext.Items.TryGetValue(Qodalis.Cli.Security.CliServerAccess.ItemKey, out var access) && access is false;
+
+    private static UsersApiException ServerAccessDenied() =>
+        new(403, Qodalis.Cli.Security.CliServerAccess.Message, Qodalis.Cli.Security.CliServerAccess.Code);
 }

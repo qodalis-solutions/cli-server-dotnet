@@ -149,6 +149,17 @@ public class ErrorResponse
 {
     public ErrorResponse(string error) => Error = error;
 
+    public ErrorResponse(string error, string? code)
+    {
+        Error = error;
+        Code = code;
+    }
+
     [JsonPropertyName("error")]
     public string Error { get; set; }
+
+    /// <summary>Optional machine-readable code; absent from the JSON when null.</summary>
+    [JsonPropertyName("code")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Code { get; set; }
 }

@@ -189,9 +189,32 @@ public class UsersAuthMiddleware
             return;
         }
 
-        // The shell endpoint checks shell:execute itself and closes with 4403 (C5).
-        if (!isUsersRoute && !closesWithCode && rule.Permission != null && !auth.Can(rule.Permission))
+        // Server access (users option ServerAccessPermission): an account without it uses only the self-service routes.
+        // Only a protected server applies it (R3: an unprotected one behaves as if the option were unset).
+        var serverAccess = options.ProtectServer && options.ServerAccessPermission is { Length: > 0 } accessPermission ? auth.HasServerAccess(accessPermission) : (bool?)null;
+        var lacksServerAccess = serverAccess == false;
+        if (serverAccess != null) context.Items[CliServerAccess.ItemKey] = serverAccess.Value;
+        if (lacksServerAccess && !await IsSelfServiceAsync(context, method, path, auth.User, serverOptions))
         {
+            // events/logs upgrades: a bare 403 (no body); the shell and plugin sockets close with 4403 instead (FailAsync)
+            if (rule.IsWebSocket && !closesWithCode)
+            {
+                context.Response.StatusCode = 403;
+                return;
+            }
+            await FailAsync(context, closesWithCode, 403, CliServerAccess.Message, CliServerAccess.Code);
+            return;
+        }
+
+        // The shell endpoint checks shell:execute itself and closes with 4403 (C5).
+        // auth/me answers an account without server access (admin:access is not needed to be told so).
+        if (!isUsersRoute && !closesWithCode && rule.Permission != null && !auth.Can(rule.Permission) && !(lacksServerAccess && IsAuthMe(method, path)))
+        {
+            if (rule.IsWebSocket)
+            {
+                context.Response.StatusCode = 403;
+                return;
+            }
             await WriteErrorAsync(context, 403, $"permission denied: {rule.Permission}");
             return;
         }
@@ -221,6 +244,8 @@ public class UsersAuthMiddleware
             var authService = context.RequestServices.GetRequiredService<AuthService>();
             var auth = await authService.AuthenticateRequestAsync(context, context.RequestServices.GetService<IExternalAuthAdapter>());
             if (auth == null || auth.IsHostToken || auth.User.MustChangePassword) return;
+            // R4: an account without server access is anonymous on a public route
+            if (options.ProtectServer && options.ServerAccessPermission is { Length: > 0 } access && !auth.HasServerAccess(access)) return;
             context.SetUsersAuth(auth);
             var principal = auth.ToCliPrincipal();
             context.SetCliPrincipal(principal);
@@ -254,7 +279,7 @@ public class UsersAuthMiddleware
     /// Shell sockets are not rejected here: the failure is recorded and the shell endpoint accepts
     /// the upgrade and closes it with a readable code (4401/4403). Other requests get an HTTP error.
     /// </summary>
-    private async Task FailAsync(HttpContext context, bool isShellSocket, int status, string message)
+    private async Task FailAsync(HttpContext context, bool isShellSocket, int status, string message, string? code = null)
     {
         if (isShellSocket)
         {
@@ -262,7 +287,7 @@ public class UsersAuthMiddleware
             await _next(context);
             return;
         }
-        await WriteErrorAsync(context, status, message);
+        await WriteErrorAsync(context, status, message, code);
     }
 
     private static bool LimitBody(HttpContext context)
@@ -274,16 +299,37 @@ public class UsersAuthMiddleware
         return true;
     }
 
-    private static Task WriteErrorAsync(HttpContext context, int status, string message)
+    private static Task WriteErrorAsync(HttpContext context, int status, string message, string? code = null)
     {
         context.Response.StatusCode = status;
         context.Response.ContentType = "application/json; charset=utf-8";
         return context.Response.WriteAsync(
-            System.Text.Json.JsonSerializer.Serialize(new ErrorResponse(message)));
+            System.Text.Json.JsonSerializer.Serialize(new ErrorResponse(message, code)));
     }
 
     private static bool IsStateChanging(string method) =>
         HttpMethods.IsPost(method) || HttpMethods.IsPut(method) || HttpMethods.IsDelete(method) || HttpMethods.IsPatch(method);
+
+    private static bool IsAuthMe(string method, string path) => CliServerAccess.IsAuthMe(method, path);
+
+    /// <summary>
+    /// Routes an account without server access may still use: <c>GET auth/me</c>, sign-out, its own password change, its own
+    /// API tokens and the routes registered with <c>CliBuilder.AddSelfServiceRoute</c> (the identity plugin's own-account
+    /// routes among them).
+    /// </summary>
+    internal static async Task<bool> IsSelfServiceAsync(HttpContext context, string method, string path, User user, CliServerOptions serverOptions)
+    {
+        var trimmed = path.TrimEnd('/');
+        if (IsAuthMe(method, trimmed)) return true;
+        if (HttpMethods.IsDelete(method) && string.Equals(trimmed, SessionsPath + "/current", StringComparison.OrdinalIgnoreCase)) return true;
+        // R1: the password route is self-service only when the id or name resolves to the caller's own account
+        if (HttpMethods.IsPut(method) && PasswordTarget(trimmed) is { } target
+            && context.RequestServices.GetService<UsersService>() is { } users
+            && await users.FindUserAsync(target) is { } resolved && resolved.Id == user.Id) return true;
+        var tokens = Base + "/tokens";
+        if (trimmed.Equals(tokens, StringComparison.OrdinalIgnoreCase) || trimmed.StartsWith(tokens + "/", StringComparison.OrdinalIgnoreCase)) return true;
+        return serverOptions.SelfServiceRoutes.Any(r => r.Matches(method, trimmed));
+    }
 
     /// <summary>GET/DELETE /sessions/current and PUT /users/{self}/password.</summary>
     internal static bool IsAllowedWhilePasswordChangeRequired(string method, string path, User user)

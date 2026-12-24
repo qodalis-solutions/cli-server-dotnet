@@ -279,6 +279,38 @@ public partial class CliBuilder
         return this;
     }
 
+    /// <summary>
+    /// Marks a route as self-service: when the users plugin's <c>ServerAccessPermission</c> is set, a signed-in caller who lacks it
+    /// may still use it (the caller's own account pages). The route still needs sign-in and keeps its own permission; it is not
+    /// public. <paramref name="path"/> is exact; a trailing <c>/*</c> also covers everything below it (on a segment boundary).
+    /// </summary>
+    /// <param name="method">An HTTP method.</param>
+    /// <param name="path">A path under a CLI prefix, e.g. <c>/api/v1/qcli/myplugin/me</c> or <c>/api/v1/qcli/myplugin/links/*</c>.</param>
+    /// <exception cref="ArgumentException">The path is not under a CLI prefix, or is a socket.</exception>
+    public CliBuilder AddSelfServiceRoute(string method, string path) => AddSelfServiceRoute(method, path, pluginOwned: false);
+
+    /// <summary>
+    /// <see cref="AddSelfServiceRoute(string, string)"/> for a plugin: the route must be under the plugin's own paths
+    /// (<see cref="CliRoutePolicy.IsPluginOwnedPath"/>); a core path, or a wildcard-only prefix such as <c>/api/v1/qcli/*</c>, is rejected.
+    /// </summary>
+    /// <exception cref="ArgumentException">The path is not a plugin's own, or is a wildcard-only prefix.</exception>
+    public CliBuilder AddPluginSelfServiceRoute(string method, string path) => AddSelfServiceRoute(method, path, pluginOwned: true);
+
+    private CliBuilder AddSelfServiceRoute(string method, string path, bool pluginOwned)
+    {
+        var raw = (path ?? string.Empty).Trim().ToLowerInvariant();
+        var prefix = raw.EndsWith("/*", StringComparison.Ordinal);
+        var normalized = (prefix ? raw[..^2] : raw).TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(method) || !normalized.StartsWith('/') || !CliRoutePolicy.IsCliPath(normalized) || normalized.StartsWith("/ws/", StringComparison.Ordinal))
+            throw new ArgumentException($"invalid self-service route: {method} {path}", nameof(path));
+        if (pluginOwned && !CliRoutePolicy.IsPluginOwnedPath(normalized))
+            throw new ArgumentException($"invalid self-service route: {method} {path} (a plugin's self-service route must be under its own path, not the server's)", nameof(path));
+        var verb = method.Trim().ToUpperInvariant();
+        if (!ServerOptions.SelfServiceRoutes.Any(r => r.Method == verb && r.Path == normalized && r.Prefix == prefix))
+            ServerOptions.SelfServiceRoutes.Add(new CliSelfServiceRoute(verb, normalized, prefix));
+        return this;
+    }
+
     private static readonly string[] OwnSocketNames = ["events", "shell", "logs"];
 
     /// <summary>

@@ -12,13 +12,14 @@ public static class UsersConfigProvider
     private const long Minute = 60_000;
     private const long Day = 86_400_000;
 
-    public static CliStoredConfigProvider Create(UsersModuleOptions options)
+    public static CliStoredConfigProvider Create(UsersModuleOptions options, Action? onServerAccessChanged = null)
     {
         var sessionTimeout = CliConfigValues.FormatDuration(options.EffectiveSessionTimeoutMs);
         var maxSessionLifetime = CliConfigValues.FormatDuration(options.EffectiveMaxSessionLifetimeMs);
         var lockout = CliConfigValues.FormatDuration(options.LockoutMs);
         var maxLoginAttempts = options.MaxLoginAttempts;
         var minPasswordLength = options.MinPasswordLength;
+        var serverAccess = options.ServerAccessPermission ?? string.Empty;
 
         static long Ms(JsonNode? value, string fallback) =>
             CliConfigValues.ParseDuration(value) ?? CliConfigValues.ParseDuration(fallback)!.Value;
@@ -35,7 +36,7 @@ public static class UsersConfigProvider
         };
 
         var signIn = options.GuardOnly ? "guard-only" : options.UsesExternalAuth ? "external" : "users";
-        return new CliStoredConfigProvider(new CliStoredConfigProviderOptions
+        return new UsersProvider(new CliStoredConfigProviderOptions
         {
             Id = "users",
             Title = "Users",
@@ -98,6 +99,25 @@ public static class UsersConfigProvider
                 },
                 new CliConfigSectionDefinition
                 {
+                    Id = "serverAccess",
+                    Title = "Server access",
+                    Settings =
+                    [
+                        new CliConfigSettingDefinition
+                        {
+                            Key = "serverAccessPermission", Label = "Server access permission",
+                            Description = "Signed-in accounts without this permission can only sign out, change their password and manage their own tokens; empty: every account can use the server",
+                            Type = CliConfigEntryTypes.String, Default = serverAccess,
+                            Apply = value =>
+                            {
+                                options.ServerAccessPermission = CliConfigValues.AsString(value)?.Trim() is { Length: > 0 } v ? v : null;
+                                onServerAccessChanged?.Invoke();
+                            },
+                        },
+                    ],
+                },
+                new CliConfigSectionDefinition
+                {
                     Id = "access",
                     Title = "Access",
                     Description = "Set in code",
@@ -113,5 +133,24 @@ public static class UsersConfigProvider
                 },
             ],
         });
+    }
+
+    /// <summary>
+    /// R7: a caller may only set <c>serverAccessPermission</c> to a permission they hold themselves (clearing it is always
+    /// allowed), so nobody locks themselves out by naming a permission they lack.
+    /// </summary>
+    private sealed class UsersProvider(CliStoredConfigProviderOptions options) : CliStoredConfigProvider(options)
+    {
+        public override async Task<IReadOnlyDictionary<string, string>> ValidateAsync(string sectionId,
+            IReadOnlyDictionary<string, JsonNode?> changes, CliConfigContext context, CancellationToken cancellationToken = default)
+        {
+            var errors = new Dictionary<string, string>(await base.ValidateAsync(sectionId, changes, context, cancellationToken));
+            if (sectionId == "serverAccess" && !errors.ContainsKey("serverAccessPermission")
+                && changes.TryGetValue("serverAccessPermission", out var value)
+                && CliConfigValues.AsString(value)?.Trim() is { Length: > 0 } permission
+                && !context.HasPermission(permission))
+                errors["serverAccessPermission"] = "you do not hold this permission yourself";
+            return errors;
+        }
     }
 }

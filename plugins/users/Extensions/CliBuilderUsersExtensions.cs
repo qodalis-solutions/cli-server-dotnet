@@ -98,7 +98,7 @@ public static class CliBuilderUsersExtensions
             builder.AddConfigProvider(sp =>
             {
                 var usersOptions = sp.GetRequiredService<UsersModuleOptions>();
-                return UsersConfigProvider.Create(usersOptions).SetStore(usersOptions.ConfigStore);
+                return UsersConfigProvider.Create(usersOptions, () => sp.GetService<AuthService>()?.NotifyPermissionsChanged()).SetStore(usersOptions.ConfigStore);
             });
         }
         if (!options.GuardOnly)

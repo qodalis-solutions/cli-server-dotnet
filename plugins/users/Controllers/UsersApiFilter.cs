@@ -62,7 +62,7 @@ internal static class UsersJson
     public static JsonResult Result(int status, object? value) =>
         new(value, Options) { StatusCode = status };
 
-    public static JsonResult Error(int status, string message) => Result(status, new ErrorResponse(message));
+    public static JsonResult Error(int status, string message, string? code = null) => Result(status, new ErrorResponse(message, code));
 }
 
 /// <summary>
@@ -156,7 +156,7 @@ public sealed class UsersApiFilterAttribute : Attribute, IAsyncActionFilter, IOr
         var executed = await next();
         if (executed.Exception is UsersApiException ex && !executed.ExceptionHandled)
         {
-            executed.Result = UsersJson.Error(ex.StatusCode, ex.Message);
+            executed.Result = UsersJson.Error(ex.StatusCode, ex.Message, ex.Code);
             executed.ExceptionHandled = true;
         }
     }

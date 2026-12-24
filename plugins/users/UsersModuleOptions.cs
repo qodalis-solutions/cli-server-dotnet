@@ -106,6 +106,16 @@ public class UsersModuleOptions
     public bool ProtectServer { get; set; } = true;
 
     /// <summary>
+    /// A permission needed to use the server at all. When set, a signed-in caller (session or CLI token) who does not hold it
+    /// (through their groups; <c>*</c> holds everything) is refused with 403
+    /// <c>{ "error": "forbidden: this account cannot use this server", "code": "server_access" }</c> on every route and socket the
+    /// gate protects, except the self-service routes (<c>auth/me</c>, sign-out, own password, own API tokens, the identity
+    /// plugin's own-account routes and <c>CliBuilder.AddSelfServiceRoute</c>). <c>null</c> or empty (the default): off.
+    /// Changeable at run time through the <c>users</c> setting <c>serverAccessPermission</c>.
+    /// </summary>
+    public string? ServerAccessPermission { get; set; }
+
+    /// <summary>
     /// When the plugin authenticates a CLI request itself (session, API token, WebSocket ticket), also set
     /// <c>HttpContext.User</c> to the caller (<see cref="Authorization.CliHostUser"/>), so the host's services that read
     /// the signed-in user the usual way see them, e.g. a host command run from a terminal linked with an API token.

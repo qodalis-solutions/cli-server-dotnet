@@ -59,8 +59,18 @@ public sealed class UsersAuthContext
 
     /// <summary>The server-wide principal shared with core and other plugins.</summary>
     public Qodalis.Cli.Security.CliPrincipal ToCliPrincipal() => ApiToken != null
-        ? new(User.Id, User.Name, Permissions, null, ApiToken.Id)
-        : new(User.Id, User.Name, Permissions, Session?.Id ?? SessionId);
+        ? new(User.Id, User.Name, Permissions, null, ApiToken.Id) { ServerAccessGranted = IsAdminMember && ApiToken.Permissions == null }
+        : new(User.Id, User.Name, Permissions, Session?.Id ?? SessionId) { ServerAccessGranted = IsAdminMember };
+
+    /// <summary>A member of the group <c>admin</c> (case-insensitive): always has server access, whatever the group's permissions.</summary>
+    public bool IsAdminMember => User.Groups.Any(g => string.Equals(g, "admin", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Whether the account may use the server when <paramref name="permission"/> is required (the users plugin's
+    /// <c>ServerAccessPermission</c>): it holds the permission (through <c>*</c>, groups, aliases), or is a member of <c>admin</c>.
+    /// A token scoped to some permissions needs the permission in its scope; admin membership does not widen a scoped token.
+    /// </summary>
+    public bool HasServerAccess(string permission) => Can(permission) || IsAdminMember && ApiToken?.Permissions == null;
 
     public CurrentSession ToCurrentSession() => new()
     {

@@ -320,7 +320,8 @@ public class UsersService
 
         _auth.ValidatePassword(request.Password);
 
-        if (isSelf && !privileged)
+        // A user without a password (created by an external sign-in) may set one without a current password
+        if (isSelf && !privileged && await _auth.HasPasswordAsync(target.Id))
         {
             if (string.IsNullOrEmpty(request.CurrentPassword))
                 throw UsersApiException.BadRequest("currentPassword is required");
