@@ -1,0 +1,177 @@
+using System.Text.Json.Nodes;
+using Qodalis.Cli.Security;
+
+namespace Qodalis.Cli.Abstractions.Flows;
+
+/// <summary>Where a step writes its log lines (the flows plugin gives it the run's logger).</summary>
+public interface IFlowStepLogger
+{
+    /// <summary>Logs <paramref name="message"/> at <paramref name="level"/> (<c>debug</c>, <c>info</c>, <c>warn</c> or <c>error</c>).</summary>
+    void Log(string level, string message);
+}
+
+/// <summary>The flow a step runs in.</summary>
+/// <param name="Id">The flow's id.</param>
+/// <param name="Name">The flow's name.</param>
+/// <param name="Version">The published version the run executes.</param>
+public sealed record FlowRef(string Id, string Name, int Version);
+
+/// <summary>The run a step belongs to.</summary>
+/// <param name="Id">The run's id.</param>
+/// <param name="CorrelationId">The run's correlation id.</param>
+/// <param name="Hops">How many events caused the run (0 for a manual or scheduled run).</param>
+/// <param name="StartedAt">When the run started (ISO 8601 UTC), when known.</param>
+public sealed record FlowRunRef(string Id, string CorrelationId, int Hops = 0, string? StartedAt = null);
+
+/// <summary>
+/// What expressions and templates read while a flow runs (<c>trigger</c>, <c>steps</c>, <c>vars</c>, <c>run</c>, <c>flow</c>, and
+/// <c>secrets</c> only while a step's config is rendered). The expression language reads the same shape from <see cref="ToJson"/>.
+/// </summary>
+public sealed class FlowContext
+{
+    /// <summary>The trigger's data: <c>{ kind: "manual" | "event" | "schedule", ... }</c>.</summary>
+    public JsonNode? Trigger { get; set; }
+
+    /// <summary><c>steps.&lt;nodeId&gt;.output</c> and <c>.error</c> of the nodes that ran.</summary>
+    public JsonObject Steps { get; set; } = new();
+
+    /// <summary>The flow's variables and what <c>control.set</c> wrote.</summary>
+    public JsonObject Vars { get; set; } = new();
+
+    public required FlowRunRef Run { get; init; }
+
+    public required FlowRef Flow { get; init; }
+
+    /// <summary>Only while a step's config is rendered.</summary>
+    public JsonObject? Secrets { get; set; }
+
+    /// <summary>The context as the JSON object the expressions read.</summary>
+    public JsonObject ToJson()
+    {
+        var run = new JsonObject { ["id"] = Run.Id, ["correlationId"] = Run.CorrelationId, ["hops"] = Run.Hops };
+        if (Run.StartedAt != null) run["startedAt"] = Run.StartedAt;
+        var root = new JsonObject
+        {
+            ["trigger"] = Trigger?.DeepClone(),
+            ["steps"] = Steps.DeepClone(),
+            ["vars"] = Vars.DeepClone(),
+            ["run"] = run,
+            ["flow"] = new JsonObject { ["id"] = Flow.Id, ["name"] = Flow.Name, ["version"] = Flow.Version },
+        };
+        if (Secrets != null) root["secrets"] = Secrets.DeepClone();
+        return root;
+    }
+}
+
+/// <summary>What a step is given when it runs.</summary>
+public sealed class FlowStepContext
+{
+    /// <summary>The node's config, templates already rendered and checked against the schema.</summary>
+    public required JsonObject Config { get; init; }
+
+    public required FlowContext Context { get; init; }
+
+    /// <summary><c>&lt;runId&gt;:&lt;nodeId&gt;:&lt;visit&gt;</c>: the same on a retry or a resume.</summary>
+    public required string IdempotencyKey { get; init; }
+
+    /// <summary>The policy timeout of the node in milliseconds (a step that makes a call passes it on).</summary>
+    public int? TimeoutMs { get; init; }
+
+    /// <summary>The flow's identity: <c>flow:&lt;name&gt;</c> with the permissions of the definition.</summary>
+    public required CliPrincipal Caller { get; init; }
+
+    public IFlowStepLogger? Logger { get; init; }
+
+    /// <summary>The engine clock.</summary>
+    public Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
+
+    public required FlowRef Flow { get; init; }
+
+    public required string RunId { get; init; }
+
+    public required string NodeId { get; init; }
+}
+
+/// <summary>What a step answers: follow a port, wait, or end the run. Build one with <see cref="Next"/>, <see cref="Wait"/> or <see cref="End"/>.</summary>
+public abstract record FlowStepResult
+{
+    /// <summary>Follow <paramref name="port"/>; <paramref name="vars"/> are merged into the run's variables.</summary>
+    public static FlowStepResult Next(string port, JsonNode? output = null, JsonObject? vars = null) => new FlowStepNext(port, output, vars);
+
+    /// <summary>Wait until <paramref name="until"/> (ISO 8601 UTC).</summary>
+    public static FlowStepResult Wait(string until) => new FlowStepWait(until);
+
+    /// <summary>End the run as <c>completed</c> with <paramref name="output"/>.</summary>
+    public static FlowStepResult Complete(JsonNode? output = null) => new FlowStepEnd(true, output, null);
+
+    /// <summary>End the run as <c>failed</c> with <paramref name="error"/>.</summary>
+    public static FlowStepResult Fail(string code, string message) => new FlowStepEnd(false, null, new FlowStepErrorInfo(code, message));
+
+    /// <summary>End the run.</summary>
+    public static FlowStepResult End(bool completed, JsonNode? output = null, FlowStepErrorInfo? error = null) => new FlowStepEnd(completed, output, error);
+}
+
+/// <summary>The step finished and the run follows <see cref="Port"/>.</summary>
+public sealed record FlowStepNext(string Port, JsonNode? Output, JsonObject? Vars) : FlowStepResult;
+
+/// <summary>The step waits until <see cref="Until"/>.</summary>
+public sealed record FlowStepWait(string Until) : FlowStepResult;
+
+/// <summary>The step ends the run (<see cref="Completed"/> or failed).</summary>
+public sealed record FlowStepEnd(bool Completed, JsonNode? Output, FlowStepErrorInfo? Error) : FlowStepResult;
+
+/// <summary>A step error as stored on a run.</summary>
+public sealed record FlowStepErrorInfo(string Code, string Message);
+
+/// <summary>A step fails by throwing this (any other exception is the code <c>step_error</c>).</summary>
+public sealed class FlowStepException(string code, string message, JsonNode? output = null) : Exception(message)
+{
+    public string Code { get; } = code;
+
+    /// <summary>What the step had so far (the HTTP answer of an unexpected status), left in <c>steps.&lt;nodeId&gt;.output</c> for an error branch.</summary>
+    public JsonNode? Output { get; } = output;
+}
+
+/// <summary>
+/// A step type of the flow registry: the built-in ones and those plugins add (<c>&lt;pluginId&gt;.&lt;name&gt;</c>). The configuration
+/// schema is the JSON Schema subset of the flows contract (section 7).
+/// </summary>
+public sealed class FlowStepType
+{
+    /// <summary><c>&lt;group&gt;.&lt;name&gt;</c>, e.g. <c>action.http</c>, <c>messaging.send</c>.</summary>
+    public required string Type { get; init; }
+
+    public required string Title { get; init; }
+
+    /// <summary><c>trigger</c>, <c>control</c>, <c>action</c> or a plugin's own heading.</summary>
+    public required string Group { get; init; }
+
+    public string? Icon { get; init; }
+
+    public string? Description { get; init; }
+
+    /// <summary>The output ports; <see cref="PortsOf"/> reads the node's config (<c>control.switch</c>).</summary>
+    public IReadOnlyList<string> Ports { get; init; } = ["out"];
+
+    /// <summary>The output ports for a config, when they depend on it; null: <see cref="Ports"/>.</summary>
+    public Func<JsonObject, IReadOnlyList<string>>? PortsOf { get; init; }
+
+    public required JsonObject ConfigSchema { get; init; }
+
+    public JsonObject? OutputSchema { get; init; }
+
+    /// <summary>Permissions a flow using the step must grant (<c>permissions</c> of the definition).</summary>
+    public IReadOnlyList<string> RequiredPermissions { get; init; } = [];
+
+    /// <summary>False hides the type from new flows (a plugin that is gone, a trigger that needs the jobs plugin); null: available.</summary>
+    public Func<bool>? Available { get; init; }
+
+    /// <summary>Why the type is not available (shown by the catalog).</summary>
+    public Func<string?>? UnavailableReason { get; init; }
+
+    /// <summary>Pure: no side effect, so the engine may run it again without a round trip.</summary>
+    public bool Inline { get; init; }
+
+    /// <summary>Runs the step; null for a trigger.</summary>
+    public Func<FlowStepContext, CancellationToken, Task<FlowStepResult>>? Execute { get; init; }
+}
