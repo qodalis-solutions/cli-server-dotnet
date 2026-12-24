@@ -81,6 +81,9 @@ public static class FlowsModelBuilderExtensions
             // Unique and nullable: SQL Server's provider filters it to the rows that have a key, the other providers allow many nulls
             e.HasIndex(r => r.DedupKey).IsUnique();
             e.HasIndex(r => new { r.Status, r.WakeAt });
+            // The claim's queued branch and the runs list by status read (Status, CreatedAt); the per-flow active count is grouped over (Status, FlowId)
+            e.HasIndex(r => new { r.Status, r.CreatedAt });
+            e.HasIndex(r => new { r.Status, r.FlowId });
             e.HasIndex(r => new { r.FlowId, r.CreatedAt });
             e.HasIndex(r => r.CompletedAt);
             e.HasIndex(r => r.CreatedAt);

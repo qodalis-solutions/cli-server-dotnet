@@ -316,6 +316,65 @@ public abstract class FlowsStoreContract : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CancellingAWaitingRun_SetsItsWakeAtToTheEpoch_SoItIsDueAtOnce_ARunInAnotherStatusKeepsItsWakeAt()
+    {
+        var f = Flow();
+        await Store.InsertFlowAsync(f);
+        var waiting = Run(f.Id, r => r with { CreatedAt = At(1), Status = "waiting", WakeAt = At(9_000_000) });
+        var running = Run(f.Id, r => r with { CreatedAt = At(2), Status = "running", ClaimToken = "x", LeaseUntil = At(900), WakeAt = At(9_000_001) });
+        var queued = Run(f.Id, r => r with { CreatedAt = At(3) });
+        await Store.InsertRunsAsync([waiting, running, queued]);
+        Assert.True(await Store.RequestCancelAsync(waiting.Id));
+        Assert.True(await Store.RequestCancelAsync(running.Id));
+        Assert.True(await Store.RequestCancelAsync(queued.Id));
+        Assert.Equal("1970-01-01T00:00:00.000Z", (await Store.GetRunAsync(waiting.Id))?.WakeAt);
+        Assert.Equal(At(9_000_001), (await Store.GetRunAsync(running.Id))?.WakeAt);
+        Assert.Null((await Store.GetRunAsync(queued.Id))?.WakeAt);
+        // Due at once: claimed with a clock long before its old wake time
+        Assert.Equal([waiting.Id, queued.Id], (await Store.ClaimRunsAsync(At(10), 10, Claim(), Unlimited)).Select(r => r.Id));
+    }
+
+    [Fact]
+    public async Task ARunsListFilteredByStatuses_IsPagedAndCountedAsOneList_NewestFirst()
+    {
+        var f = Flow();
+        var g = Flow();
+        await Store.InsertFlowAsync(f);
+        await Store.InsertFlowAsync(g);
+        string[] statuses = ["queued", "completed", "failed", "cancelled"];
+        var all = Enumerable.Range(0, 120).Select(i => Run(i % 2 == 1 ? f.Id : g.Id, r => r with { Id = $"r{i:D3}", Status = statuses[i % 4], CreatedAt = At(i) })).ToList();
+        for (var i = 0; i < all.Count; i += 50) await Store.InsertRunsAsync(all.Skip(i).Take(50).ToList());
+        var queries = new (FlowRunQuery Query, Func<FlowRunRecord, bool> Where)[]
+        {
+            (new FlowRunQuery { Status = ["queued", "failed"], Paging = Paging(1, 10) }, r => r.Status is "queued" or "failed"),
+            (new FlowRunQuery { Status = ["completed", "failed", "cancelled"], Paging = Paging(3, 7) }, r => r.Status is "completed" or "failed" or "cancelled"),
+            (new FlowRunQuery { Status = ["queued", "failed"], FlowId = f.Id, Paging = Paging(1, 50) }, r => r.Status is "queued" or "failed" && r.FlowId == f.Id),
+            (new FlowRunQuery { Status = ["queued", "cancelled"], From = At(20), To = At(100), Paging = Paging(2, 5) }, r => r.Status is "queued" or "cancelled" && string.CompareOrdinal(r.CreatedAt, At(20)) >= 0 && string.CompareOrdinal(r.CreatedAt, At(100)) < 0),
+            (new FlowRunQuery { Status = ["queued", "failed"], Paging = Paging(100, 10) }, r => r.Status is "queued" or "failed"),
+        };
+        foreach (var (query, where) in queries)
+        {
+            var expected = all.Where(where).OrderByDescending(r => r.CreatedAt, StringComparer.Ordinal).ThenByDescending(r => r.Id, StringComparer.Ordinal).ToList();
+            var page = await Store.ListRunsAsync(query);
+            Assert.Equal(expected.Count, page.Total);
+            Assert.Equal(expected.Skip(query.Paging.Skip).Take(query.Paging.Size).Select(r => r.Id), page.Items.Select(r => r.Id));
+        }
+    }
+
+    [Fact]
+    public async Task ABatchOfRuns_MovesTheLastRunOfEachFlowToItsNewestRun()
+    {
+        var f = Flow();
+        var g = Flow();
+        await Store.InsertFlowAsync(f);
+        await Store.InsertFlowAsync(g);
+        var runs = Enumerable.Range(0, 120).Select(i => Run(i % 3 == 0 ? g.Id : f.Id, r => r with { Id = $"b{i:D3}", CreatedAt = At(i) })).ToList();
+        Assert.Equal(120, await Store.InsertRunsAsync(runs));
+        Assert.Equal(new FlowLastRun("b119", "queued", At(119)), (await Store.GetFlowAsync(f.Id))?.LastRun);
+        Assert.Equal(new FlowLastRun("b117", "queued", At(117)), (await Store.GetFlowAsync(g.Id))?.LastRun);
+    }
+
+    [Fact]
     public async Task RunCounts_AnswersQueuedAndHeldRunsOfTheGivenFlowsOnly_FinishedOnesNot()
     {
         var a = Flow(x => x with { Name = "a" });

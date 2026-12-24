@@ -7,6 +7,9 @@ public static class FlowTime
 {
     public const string Format = "yyyy-MM-dd'T'HH:mm:ss.fff'Z'";
 
+    /// <summary>The Unix epoch as <see cref="Iso"/> writes it: the wake time of a cancelled waiting run, which makes it due at once.</summary>
+    public const string Epoch = "1970-01-01T00:00:00.000Z";
+
     public static string Iso(DateTimeOffset time) => time.UtcDateTime.ToString(Format, CultureInfo.InvariantCulture);
 
     /// <summary>Reads an ISO date and time (a missing offset means UTC) and answers it as <see cref="Iso"/>; null when it is not a date.</summary>

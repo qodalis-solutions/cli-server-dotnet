@@ -1,6 +1,11 @@
+using System.Data;
 using System.Linq.Expressions;
+using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Abstractions.Helpers;
 using Qodalis.Cli.Plugin.Databases.EfCore;
@@ -69,6 +74,8 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                 if (!_initialized)
                 {
                     await QcliEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>(), ct);
+                    // The (Status, CreatedAt) and (Status, FlowId) indexes on tables of an earlier version (creating missing tables leaves existing ones as they are)
+                    await QcliEfStoreSchema.EnsureIndexesAsync(lease.Db, ct);
                     _initialized = true;
                 }
             }
@@ -88,6 +95,130 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     public async Task ReadyAsync(CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
+    }
+
+    // ---------------------------------------------------------------- raw SQL (multi-row inserts, the claim's candidate query)
+
+    /// <summary>The names of an entity's table and columns as the provider delimits them (the model's own names, so a prefix, a schema or a renamed column is followed).</summary>
+    private sealed class RawTable
+    {
+        private readonly IEntityType _entity;
+        private readonly ISqlGenerationHelper _sql;
+        private readonly StoreObjectIdentifier _store;
+
+        public RawTable(DbContext db, Type entity)
+        {
+            _entity = db.Model.FindEntityType(entity) ?? throw new InvalidOperationException($"{entity.Name} is not in the model");
+            _sql = db.GetService<ISqlGenerationHelper>();
+            _store = StoreObjectIdentifier.Table(_entity.GetTableName()!, _entity.GetSchema());
+        }
+
+        public string Name => _sql.DelimitIdentifier(_store.Name, _store.Schema);
+
+        public string Col(string property) => _sql.DelimitIdentifier(_entity.FindProperty(property)?.GetColumnName(_store) ?? throw new InvalidOperationException($"no column for {property}"));
+    }
+
+    /// <summary>
+    /// Multi-row <c>INSERT</c>s of at most <paramref name="chunk"/> rows each, with parameters (never values in the text). SaveChanges would send one statement
+    /// per row on some providers, so the flows tables, whose writes are the hot path, are written with raw statements; the chunk keeps the parameter count (rows × columns)
+    /// under every dialect's limit (2,100 on SQL Server).
+    /// </summary>
+    private static async Task InsertManyAsync<T>(DbContext db, IReadOnlyList<T> rows, (string Property, Func<T, object?> Get)[] columns, int chunk, CancellationToken ct)
+    {
+        if (rows.Count == 0) return;
+        var table = new RawTable(db, typeof(T));
+        var helper = db.GetService<ISqlGenerationHelper>();
+        var head = $"INSERT INTO {table.Name} ({string.Join(", ", columns.Select(c => table.Col(c.Property)))}) VALUES ";
+        // Parameters are made by the provider's own command (a null needs a type: EF cannot map a bare DBNull)
+        using var factory = db.Database.GetDbConnection().CreateCommand();
+        for (var offset = 0; offset < rows.Count; offset += chunk)
+        {
+            var sql = new StringBuilder(head);
+            var args = new List<object>(Math.Min(chunk, rows.Count - offset) * columns.Length);
+            for (var i = offset; i < Math.Min(offset + chunk, rows.Count); i++)
+            {
+                if (i > offset) sql.Append(", ");
+                sql.Append('(');
+                for (var c = 0; c < columns.Length; c++)
+                {
+                    if (c > 0) sql.Append(", ");
+                    var parameter = factory.CreateParameter();
+                    parameter.ParameterName = helper.GenerateParameterName("p" + args.Count);
+                    var value = columns[c].Get(rows[i]);
+                    if (value == null)
+                    {
+                        parameter.DbType = DbType.String;
+                        parameter.Value = DBNull.Value;
+                    }
+                    else parameter.Value = value;
+                    sql.Append(parameter.ParameterName);
+                    args.Add(parameter);
+                }
+                sql.Append(')');
+            }
+            await db.Database.ExecuteSqlRawAsync(sql.ToString(), args, ct);
+        }
+    }
+
+    /// <summary>The most step rows in one insert statement (13 parameters each).</summary>
+    public const int StepInsertChunk = 100;
+
+    /// <summary>The most run rows in one insert statement (22 parameters each).</summary>
+    public const int RunInsertChunk = 50;
+
+    private static readonly (string Property, Func<FlowRunStepEntity, object?> Get)[] StepColumns =
+    [
+        (nameof(FlowRunStepEntity.RunId), s => s.RunId), (nameof(FlowRunStepEntity.Seq), s => s.Seq), (nameof(FlowRunStepEntity.NodeId), s => s.NodeId), (nameof(FlowRunStepEntity.Type), s => s.Type),
+        (nameof(FlowRunStepEntity.Status), s => s.Status), (nameof(FlowRunStepEntity.Visit), s => s.Visit), (nameof(FlowRunStepEntity.Attempt), s => s.Attempt), (nameof(FlowRunStepEntity.Port), s => s.Port),
+        (nameof(FlowRunStepEntity.InputJson), s => s.InputJson), (nameof(FlowRunStepEntity.OutputJson), s => s.OutputJson), (nameof(FlowRunStepEntity.ErrorJson), s => s.ErrorJson),
+        (nameof(FlowRunStepEntity.StartedAt), s => s.StartedAt), (nameof(FlowRunStepEntity.CompletedAt), s => s.CompletedAt),
+    ];
+
+    private static readonly (string Property, Func<FlowRunEntity, object?> Get)[] RunColumns =
+    [
+        (nameof(FlowRunEntity.Id), r => r.Id), (nameof(FlowRunEntity.FlowId), r => r.FlowId), (nameof(FlowRunEntity.FlowName), r => r.FlowName), (nameof(FlowRunEntity.FlowVersion), r => r.FlowVersion),
+        (nameof(FlowRunEntity.Status), r => r.Status), (nameof(FlowRunEntity.TriggerJson), r => r.TriggerJson), (nameof(FlowRunEntity.InputJson), r => r.InputJson), (nameof(FlowRunEntity.StateJson), r => r.StateJson),
+        (nameof(FlowRunEntity.OutputJson), r => r.OutputJson), (nameof(FlowRunEntity.ErrorJson), r => r.ErrorJson), (nameof(FlowRunEntity.DraftDefinitionJson), r => r.DraftDefinitionJson),
+        (nameof(FlowRunEntity.CorrelationId), r => r.CorrelationId), (nameof(FlowRunEntity.Hops), r => r.Hops), (nameof(FlowRunEntity.DedupKey), r => r.DedupKey), (nameof(FlowRunEntity.CancelRequested), r => r.CancelRequested),
+        (nameof(FlowRunEntity.StartedBy), r => r.StartedBy), (nameof(FlowRunEntity.CreatedAt), r => r.CreatedAt), (nameof(FlowRunEntity.StartedAt), r => r.StartedAt), (nameof(FlowRunEntity.CompletedAt), r => r.CompletedAt),
+        (nameof(FlowRunEntity.WakeAt), r => r.WakeAt), (nameof(FlowRunEntity.ClaimToken), r => r.ClaimToken), (nameof(FlowRunEntity.LeaseUntil), r => r.LeaseUntil),
+    ];
+
+    /// <summary>A row of the claim's candidate query (ids and flows of what is due, no document column).</summary>
+    private sealed class CandidateRow
+    {
+        public string Id { get; set; } = "";
+        public string FlowId { get; set; } = "";
+        public string Status { get; set; } = "";
+        public bool CancelRequested { get; set; }
+        public string CreatedAt { get; set; } = "";
+    }
+
+    /// <summary>A row limit the provider understands (SQL Server has no <c>LIMIT</c>; <c>OFFSET 0 ROWS FETCH NEXT</c> is allowed in a derived table).</summary>
+    private static string Cut(DbContext db, int rows) =>
+        db.Database.ProviderName?.Contains("SqlServer", StringComparison.OrdinalIgnoreCase) == true ? $"OFFSET 0 ROWS FETCH NEXT {rows} ROWS ONLY" : $"LIMIT {rows}";
+
+    /// <summary>
+    /// The one statement of an idle tick: queued runs by <c>CreatedAt</c>, waiting runs whose <c>WakeAt</c> is due, running runs whose lease expired, three indexed branches
+    /// joined with <c>UNION ALL</c>, each cut at <paramref name="cap"/> so the cost follows the work taken and not the backlog, then the cut of the union. No branch looks at
+    /// <c>CancelRequested</c>: cancelling a waiting run makes it due at once (its <c>WakeAt</c> is the epoch). Identifiers come from the model, the cap is an integer.
+    /// </summary>
+    private static async Task<List<CandidateRow>> CandidatesAsync(DbContext db, string now, int cap, CancellationToken ct)
+    {
+        var t = new RawTable(db, typeof(FlowRunEntity));
+        var helper = db.GetService<ISqlGenerationHelper>();
+        string Branch(string alias, string where, string order) =>
+            $"SELECT * FROM (SELECT {t.Col("Id")}, {t.Col("FlowId")}, {t.Col("Status")}, {t.Col("CancelRequested")}, {t.Col("CreatedAt")} FROM {t.Name} WHERE {where} ORDER BY {order} {Cut(db, cap)}) AS {helper.DelimitIdentifier(alias)}";
+        var byCreated = $"{t.Col("CreatedAt")}, {t.Col("Id")}";
+        var sql = string.Join(" UNION ALL ",
+        [
+            Branch("due1", $"{t.Col("Status")} = '{FlowRunStatuses.Queued}'", byCreated),
+            Branch("due2", $"{t.Col("Status")} = '{FlowRunStatuses.Waiting}' AND {t.Col("WakeAt")} <= {{0}}", $"{t.Col("WakeAt")}, {t.Col("Id")}"),
+            Branch("due3", $"{t.Col("Status")} = '{FlowRunStatuses.Running}' AND ({t.Col("LeaseUntil")} IS NULL OR {t.Col("LeaseUntil")} < {{1}})", byCreated),
+        ]) + $" ORDER BY {byCreated} {Cut(db, cap)}";
+        var rows = await db.Database.SqlQueryRaw<CandidateRow>(sql, now, now).ToListAsync(ct);
+        // The wrapping query does not promise the union's order on every provider: oldest first, as the engine expects
+        return [.. rows.OrderBy(r => r.CreatedAt, StringComparer.Ordinal).ThenBy(r => r.Id, StringComparer.Ordinal)];
     }
 
     // ---------------------------------------------------------------- mapping
@@ -382,11 +513,14 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             foreach (var run in runs)
             {
                 if (run.DedupKey != null && !existing.Add(run.DedupKey)) continue;
-                l.Db.Set<FlowRunEntity>().Add(ToEntity(run));
                 added.Add(run);
             }
-            await l.Db.SaveChangesAsync(ct);
-            foreach (var run in added) await TouchLastRunAsync(l.Db, run, ct);
+            // Multi-row inserts of at most 50 rows (22 parameters a row, under every dialect's limit), then one last-run update per flow: the newest run of the batch
+            await InsertManyAsync(l.Db, [.. added.Select(ToEntity)], RunColumns, RunInsertChunk, ct);
+            var latest = new Dictionary<string, FlowRunRecord>(StringComparer.Ordinal);
+            foreach (var run in added)
+                if (!latest.TryGetValue(run.FlowId, out var seen) || string.CompareOrdinal(run.StartedAt ?? run.CreatedAt, seen.StartedAt ?? seen.CreatedAt) >= 0) latest[run.FlowId] = run;
+            foreach (var run in latest.Values) await TouchLastRunAsync(l.Db, run, ct);
             await tx.CommitAsync(ct);
             return added.Count;
         }
@@ -437,21 +571,25 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         return await l.Db.Set<FlowRunEntity>().CountAsync(r => r.FlowId == flowId && active.Contains(r.Status), ct);
     }
 
-    /// <summary><c>queued</c>, <c>waiting</c> and due (or a cancel asked), or <c>running</c> with an expired or released lease. Translated to SQL, never evaluated on the client.</summary>
+    /// <summary>
+    /// <c>queued</c>, <c>waiting</c> and due, or <c>running</c> with an expired or released lease: the condition the claim's update repeats. A cancel asked on a waiting run
+    /// made its <c>WakeAt</c> the epoch, so it is due; no clause looks at <c>CancelRequested</c>. Translated to SQL, never evaluated on the client.
+    /// </summary>
     private static Expression<Func<FlowRunEntity, bool>> Due(string now) => r =>
         r.Status == FlowRunStatuses.Queued
-        || (r.Status == FlowRunStatuses.Waiting && ((r.WakeAt != null && string.Compare(r.WakeAt, now) <= 0) || r.CancelRequested))
+        || (r.Status == FlowRunStatuses.Waiting && r.WakeAt != null && string.Compare(r.WakeAt, now) <= 0)
         || (r.Status == FlowRunStatuses.Running && (r.LeaseUntil == null || string.Compare(r.LeaseUntil, now) < 0));
 
     public async Task<IReadOnlyList<FlowRunRecord>> ClaimRunsAsync(string now, int limit, FlowClaim claim, Func<string, int> maxConcurrent, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
         var cap = Math.Max(limit * FlowStoreLimits.ClaimCandidateFactor, FlowStoreLimits.ClaimCandidateMinimum);
-        // The one query of an idle tick: ids and flows of what is due, oldest first (no document column)
-        var candidates = await l.Db.Set<FlowRunEntity>().Where(Due(now)).OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).Take(cap).Select(r => new { r.Id, r.FlowId, r.Status, r.CancelRequested }).ToListAsync(ct);
+        // The one query of an idle tick: ids and flows of what is due, oldest first (no document column), three indexed branches cut at the cap
+        var candidates = await CandidatesAsync(l.Db, now, cap, ct);
         if (candidates.Count == 0) return [];
         var queuedFlows = candidates.Where(r => r.Status == FlowRunStatuses.Queued && !r.CancelRequested).Select(r => r.FlowId).Distinct().ToList();
-        var active = queuedFlows.Count > 0 ? await ActiveCountsAsync(l.Db, queuedFlows, ct) : [];
+        // Grouped by flow over the (Status, FlowId) index alone: a `FlowId IN (...)` filter makes planners walk each flow's whole history
+        var active = queuedFlows.Count > 0 ? await ActiveCountsAsync(l.Db, null, ct) : [];
         var taken = new Dictionary<string, int>(StringComparer.Ordinal);
         var ids = new List<string>();
         foreach (var r in candidates)
@@ -495,9 +633,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             var seqs = inserts.Select(x => x.Seq).ToList();
             var runId = run.Id;
             await l.Db.Set<FlowRunStepEntity>().Where(x => x.RunId == runId && seqs.Contains(x.Seq)).ExecuteDeleteAsync(ct);
-            l.Db.Set<FlowRunStepEntity>().AddRange(inserts.Select(ToEntity));
-            await l.Db.SaveChangesAsync(ct);
-            l.Db.ChangeTracker.Clear();
+            await InsertManyAsync(l.Db, [.. inserts.Select(ToEntity)], StepColumns, StepInsertChunk, ct);
         }
         foreach (var step in steps?.Update ?? [])
         {
@@ -542,9 +678,26 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         await using var l = await OpenAsync(ct);
         IQueryable<FlowRunEntity> runs = l.Db.Set<FlowRunEntity>();
         if (!string.IsNullOrEmpty(query.FlowId)) { var id = query.FlowId; runs = runs.Where(r => r.FlowId == id); }
-        if (query.Status is { } statuses) { var s = statuses.ToArray(); runs = runs.Where(r => s.Contains(r.Status)); }
         if (!string.IsNullOrEmpty(query.From)) { var from = query.From; runs = runs.Where(r => string.Compare(r.CreatedAt, from) >= 0); }
         if (!string.IsNullOrEmpty(query.To)) { var to = query.To; runs = runs.Where(r => string.Compare(r.CreatedAt, to) < 0); }
+        var statuses = query.Status?.Distinct().ToArray() ?? [];
+        if (statuses.Length >= 2)
+        {
+            // One query per status, each on the (Status, CreatedAt) index and cut at what the page can need, then the cut of the union: the cost follows the page and not
+            // the history (one `Status IN (...)` condition makes planners sort every run). The total is one count over the status index.
+            var cut = query.Paging.Skip + query.Paging.Size;
+            IQueryable<FlowRunEntity>? union = null;
+            foreach (var status in statuses)
+            {
+                var one = status;
+                var branch = runs.Where(r => r.Status == one).OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).Take(cut).Select(RunListColumns);
+                union = union == null ? branch : union.Concat(branch);
+            }
+            var page = await union!.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).Skip(query.Paging.Skip).Take(query.Paging.Size).ToListAsync(ct);
+            var counted = await runs.Where(r => statuses.Contains(r.Status)).CountAsync(ct);
+            return new FlowPage<FlowRunListRow>([.. page.Select(ToListRow)], counted);
+        }
+        if (statuses.Length == 1) { var only = statuses[0]; runs = runs.Where(r => r.Status == only); }
         var total = await runs.CountAsync(ct);
         var rows = await runs.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).Skip(query.Paging.Skip).Take(query.Paging.Size).Select(RunListColumns).ToListAsync(ct);
         return new FlowPage<FlowRunListRow>([.. rows.Select(ToListRow)], total);
@@ -554,7 +707,9 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     {
         await using var l = await OpenAsync(ct);
         var active = FlowRunStatuses.Active.ToArray();
-        return await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId && active.Contains(r.Status)).ExecuteUpdateAsync(s => s.SetProperty(r => r.CancelRequested, true), ct) == 1;
+        // One statement: a waiting run is claimed at once, whatever its wake time (due since the epoch), so the claim query finds it by its index and never scans for a flag
+        return await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId && active.Contains(r.Status))
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.CancelRequested, true).SetProperty(r => r.WakeAt, r => r.Status == FlowRunStatuses.Waiting ? FlowTime.Epoch : r.WakeAt), ct) == 1;
     }
 
     public async Task<bool> IsCancelRequestedAsync(string runId, CancellationToken ct = default)

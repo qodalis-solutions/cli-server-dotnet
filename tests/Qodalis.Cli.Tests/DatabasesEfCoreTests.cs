@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Plugin.Audit.EfCore;
 using Qodalis.Cli.Plugin.FileSystem.Sqlite;
+using Qodalis.Cli.Plugin.Flows.EfCore;
 using Qodalis.Cli.Plugin.Jobs.EfCore;
 using Qodalis.Cli.Plugin.Databases;
 using Qodalis.Cli.Plugin.Databases.EfCore;
@@ -214,6 +215,32 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
             (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
         Assert.Equal("IX_QcliJobExecutions_JobId_StartedAt,IX_QcliJobExecutions_StartedAt,IX_QcliJobExecutions_Status_StartedAt",
             Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE '%StartedAt%' ORDER BY name)"));
+    }
+
+    [Fact]
+    public async Task TheFlowsSchemaSource_AddsTheStatusIndexes_ToARunsTableOfTheFirstRelease()
+    {
+        // The runs table as the first release created it: no (Status, CreatedAt) and (Status, FlowId) index
+        Sql("""
+            CREATE TABLE QcliFlowRuns (Id TEXT NOT NULL CONSTRAINT PK_QcliFlowRuns PRIMARY KEY, FlowId TEXT NOT NULL, FlowName TEXT NOT NULL, FlowVersion INTEGER NOT NULL,
+                Status TEXT NOT NULL, TriggerJson TEXT NOT NULL, InputJson TEXT NOT NULL, StateJson TEXT NOT NULL, OutputJson TEXT NULL, ErrorJson TEXT NULL,
+                DraftDefinitionJson TEXT NULL, CorrelationId TEXT NOT NULL, Hops INTEGER NOT NULL, DedupKey TEXT NULL, CancelRequested INTEGER NOT NULL, StartedBy TEXT NULL,
+                CreatedAt TEXT NOT NULL, StartedAt TEXT NULL, CompletedAt TEXT NULL, WakeAt TEXT NULL, ClaimToken TEXT NULL, LeaseUntil TEXT NULL);
+            CREATE UNIQUE INDEX IX_QcliFlowRuns_DedupKey ON QcliFlowRuns (DedupKey);
+            CREATE INDEX IX_QcliFlowRuns_Status_WakeAt ON QcliFlowRuns (Status, WakeAt);
+            CREATE INDEX IX_QcliFlowRuns_FlowId_CreatedAt ON QcliFlowRuns (FlowId, CreatedAt);
+            CREATE INDEX IX_QcliFlowRuns_CompletedAt ON QcliFlowRuns (CompletedAt);
+            CREATE INDEX IX_QcliFlowRuns_CreatedAt ON QcliFlowRuns (CreatedAt);
+            """);
+
+        var migrations = await StartAsync(
+            m => m.AddFlowsSchema("cli", db => db.ApplyMigrationsOnStartup()),
+            cli => cli.AddFlowsEfCore(o => o.UseSqlite(ConnectionString)));
+
+        Assert.Equal(["qcli-flows:1 applied", "qcli-flows:2 applied"],
+            (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
+        Assert.Equal("IX_QcliFlowRuns_Status_CreatedAt,IX_QcliFlowRuns_Status_FlowId",
+            Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('IX_QcliFlowRuns_Status_CreatedAt', 'IX_QcliFlowRuns_Status_FlowId') ORDER BY name)"));
     }
 
     [Fact]
