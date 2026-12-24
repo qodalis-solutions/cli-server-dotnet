@@ -98,6 +98,11 @@ public static class FlowsBuilderExtensions
             });
             return worker;
         });
+        builder.Services.AddSingleton(sp => new FlowPluginSteps(sp.GetRequiredService<FlowStepRegistry>(), FlowPluginSteps.FromProviders(sp.GetServices<IFlowStepProvider>),
+            sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
+        // Before the worker and the triggers: the plugins' step types are in the registry when runs start
+        builder.Services.AddHostedService(sp => new FlowPluginStepsStarter(sp.GetRequiredService<FlowPluginSteps>(), sp.GetRequiredService<ICliEventBus>(),
+            sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         builder.Services.AddHostedService(sp => sp.GetRequiredService<FlowWorker>());
         builder.Services.AddSingleton(sp => new FlowTriggers(new FlowTriggersOptions
         {
