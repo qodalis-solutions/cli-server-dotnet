@@ -1,0 +1,123 @@
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Abstractions.Flows;
+
+namespace Qodalis.Cli.Plugin.Flows;
+
+/// <summary>
+/// The step types other plugins share as <see cref="IFlowStepProvider"/>s: collected when flows starts and again on <c>server:plugins-changed</c>. A plugin that is
+/// gone keeps its types, listed with <c>Available = false</c> ("the plugin &lt;id&gt; is not installed"), so flows that use them still read and a run in flight fails
+/// the step with <c>step_unavailable</c>.
+/// </summary>
+public sealed class FlowPluginSteps(FlowStepRegistry registry, Func<IEnumerable<(string Plugin, IReadOnlyList<FlowStepType> Steps)>> source, ILogger? logger = null)
+{
+    /// <summary>The prefixes the flows plugin owns.</summary>
+    public static readonly IReadOnlyList<string> ReservedPrefixes = ["trigger", "control", "action"];
+
+    private static readonly Regex PluginId = new(@"^[a-z][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant);
+    private static readonly Regex StepName = new(@"^[a-z][a-zA-Z0-9_]{0,39}\z", RegexOptions.CultureInvariant);
+
+    private readonly Dictionary<string, Dictionary<string, FlowStepType>> _contributed = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _retired = new(StringComparer.Ordinal);
+    private readonly object _lock = new();
+
+    /// <summary>The problem of a step type name given by the plugin <paramref name="pluginId"/> (<c>&lt;pluginId&gt;.&lt;name&gt;</c>), or null.</summary>
+    public static string? StepNameProblem(string type, string? pluginId = null)
+    {
+        var dot = type.IndexOf('.');
+        if (dot <= 0) return $"the step type {type} must be <prefix>.<name>";
+        var prefix = type[..dot];
+        var name = type[(dot + 1)..];
+        if (ReservedPrefixes.Contains(prefix)) return $"the step type {type} uses the reserved prefix {prefix}.";
+        if (!PluginId.IsMatch(prefix)) return $"the step type {type} has an invalid prefix";
+        if (!StepName.IsMatch(name)) return $"the step type {type} has an invalid name (a letter, then letters, digits and _, at most 40)";
+        if (pluginId != null && prefix != pluginId) return $"the step type {type} must start with {pluginId}.";
+        return null;
+    }
+
+    /// <summary>Reads every plugin's steps. With <paramref name="strict"/> (the first collection, at start) a wrong name throws, naming the plugin.</summary>
+    public void Collect(bool strict = false)
+    {
+        lock (_lock)
+        {
+            var present = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (plugin, steps) in source())
+            {
+                present.Add(plugin);
+                if (!_contributed.TryGetValue(plugin, out var mine)) _contributed[plugin] = mine = new Dictionary<string, FlowStepType>(StringComparer.Ordinal);
+                var now = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var step in steps)
+                {
+                    if (StepNameProblem(step.Type, plugin) is { } problem)
+                    {
+                        if (strict) throw new InvalidOperationException($"flows: the plugin {plugin} shares a wrong step type: {problem}");
+                        logger?.LogWarning("flows: the plugin {Plugin} shares a wrong step type ({Problem}); it is left out", plugin, problem);
+                        continue;
+                    }
+                    registry.Register(step, plugin);
+                    _retired.Remove(step.Type);
+                    mine[step.Type] = step;
+                    now.Add(step.Type);
+                }
+                // A type the plugin shared before and no longer does is gone with it
+                foreach (var type in mine.Keys.ToList()) if (!now.Contains(type)) Retire(plugin, type, mine);
+            }
+            foreach (var (plugin, mine) in _contributed)
+                if (!present.Contains(plugin))
+                    foreach (var type in mine.Keys.ToList()) Retire(plugin, type, mine, forget: false);
+        }
+    }
+
+    private void Retire(string plugin, string type, Dictionary<string, FlowStepType> mine, bool forget = true)
+    {
+        if (!mine.TryGetValue(type, out var step) || _retired.Contains(type)) return;
+        _retired.Add(type);
+        var reason = $"the plugin {plugin} is not installed";
+        registry.Register(step with
+        {
+            Available = () => false,
+            UnavailableReason = () => reason,
+            Execute = (_, _) => Task.FromException<FlowStepResult>(new FlowStepException("step_unavailable", reason)),
+        }, plugin);
+        if (forget) mine.Remove(type);
+    }
+
+    /// <summary>The providers of a container as a source: those of one plugin id are one entry.</summary>
+    public static Func<IEnumerable<(string Plugin, IReadOnlyList<FlowStepType> Steps)>> FromProviders(Func<IEnumerable<IFlowStepProvider>> providers) => () =>
+        providers().GroupBy(p => p.PluginId, StringComparer.Ordinal).Select(g => (g.Key, (IReadOnlyList<FlowStepType>)[.. g.SelectMany(p => p.Steps)])).ToList();
+}
+
+/// <summary>Collects the plugin steps when the host starts (a wrong name stops it, naming the plugin) and again on <c>server:plugins-changed</c>.</summary>
+internal sealed class FlowPluginStepsStarter(FlowPluginSteps steps, ICliEventBus bus, ILogger? logger = null) : IHostedService
+{
+    private IDisposable? _subscription;
+
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        steps.Collect(strict: true);
+        _subscription = bus.Subscribe(PluginsChangedEvent, (_, _) =>
+        {
+            try
+            {
+                steps.Collect();
+            }
+            catch (Exception ex)
+            {
+                logger?.LogWarning(ex, "flows: collecting the plugin steps failed");
+            }
+            return Task.CompletedTask;
+        });
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        _subscription?.Dispose();
+        _subscription = null;
+        return Task.CompletedTask;
+    }
+
+    public const string PluginsChangedEvent = "server:plugins-changed";
+}

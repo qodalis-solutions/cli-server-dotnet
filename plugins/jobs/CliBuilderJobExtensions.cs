@@ -183,6 +183,10 @@ public static class CliBuilderJobExtensions
         builder.Services.AddSingleton<ICliJobRegistry>(sp => sp.GetRequiredService<CliJobScheduler>());
         builder.Services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<CliJobScheduler>());
 
+        // The flow step jobs.trigger, collected by the flows plugin when it is mounted (this plugin does not reference it)
+        builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowStepProvider>(sp =>
+            new JobsFlowSteps(sp.GetRequiredService<ICliJobScheduler>(), sp.GetRequiredService<ICliJobStorageProvider>(), sp.GetService<TimeProvider>()));
+
         // The reports plugin, when mounted, adds the jobs reports
         builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Reports.ICliReportContributor, JobsReports>();
 

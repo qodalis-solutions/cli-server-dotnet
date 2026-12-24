@@ -124,6 +124,8 @@ public static class CliBuilderMessagingExtensions
         builder.Services.AddSingleton<MessagingService>();
         builder.Services.AddSingleton<ICliMessaging>(sp => sp.GetRequiredService<MessagingService>());
         builder.Services.AddHostedService<MessagingBackground>();
+        // The flow step messaging.send, collected by the flows plugin when it is mounted (this plugin does not reference it)
+        builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowStepProvider, MessagingFlowSteps>();
         builder.AddProcessor<MessagingCommands>();
         builder.Services.AddMcpToolProvider<MessagingMcpToolProvider>();
         builder.AddApplicationPart(assembly);
