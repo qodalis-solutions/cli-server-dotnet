@@ -71,15 +71,26 @@ public class AdminThemeTests
     }
 
     [Fact]
+    public void ToJson_WritesFieldAndFieldBorder_CamelCase()
+    {
+        var theme = new AdminTheme { Light = new AdminThemeColors { Field = "#ffffff", FieldBorder = "#7f8794" } };
+        Assert.Equal(
+            "{\"mode\":\"dark\",\"dark\":{},\"light\":{\"field\":\"#ffffff\",\"fieldBorder\":\"#7f8794\"}}",
+            theme.ToJson());
+    }
+
+    [Fact]
     public void ToDocument_CoversEveryToken()
     {
         var colors = new AdminThemeColors();
         foreach (var prop in typeof(AdminThemeColors).GetProperties()) prop.SetValue(colors, "#000000");
         var doc = new AdminTheme { Dark = colors }.ToDocument();
         var dark = Assert.IsType<Dictionary<string, string>>(doc["dark"]);
-        Assert.Equal(21, dark.Count);
+        Assert.Equal(23, dark.Count);
         Assert.Contains("onPrimary", dark.Keys);
         Assert.Contains("controlHover", dark.Keys);
+        Assert.Contains("field", dark.Keys);
+        Assert.Contains("fieldBorder", dark.Keys);
     }
 
     [Fact]
