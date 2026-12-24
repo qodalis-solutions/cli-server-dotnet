@@ -1,3 +1,4 @@
+using Qodalis.Cli.Expressions;
 using System.Text.Json.Nodes;
 using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.Events;

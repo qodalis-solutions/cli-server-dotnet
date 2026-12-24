@@ -1,3 +1,4 @@
+using Qodalis.Cli.Expressions;
 using System.Text.Json.Nodes;
 using Qodalis.Cli.Plugin.Flows;
 
@@ -82,5 +83,17 @@ public sealed class FlowExpressionTests
         var output = FlowExpression.RenderConfig(config, schema, JsonNode.Parse("{\"a\":2,\"k\":\"key\"}"));
         var expected = JsonNode.Parse("{\"condition\":true,\"values\":{\"{{ k }}\":\"v 2\",\"list\":[2,5,true,null]},\"n\":3}");
         Assert.True(FlowExpression.DeepEqual(expected, output), FlowExpression.CompactJson(output));
+    }
+}
+
+public sealed class FlowExpressionAssemblyTests
+{
+    [Fact]
+    public void TheExpressionLanguage_LivesInTheAbstractions_AndRendersATemplateWithoutTheFlowsAssembly()
+    {
+        Assert.Equal(typeof(Qodalis.Cli.Abstractions.ICliCommandProcessor).Assembly, typeof(FlowExpression).Assembly);
+        Assert.Equal("Qodalis.Cli.Expressions", typeof(FlowExpression).Namespace);
+        var context = new JsonObject { ["name"] = "Ada" };
+        Assert.Equal("Hello Ada", (string?)FlowExpression.RenderTemplate("Hello {{ name }}", context, new FlowEvalOptions())!.GetValue<string>());
     }
 }

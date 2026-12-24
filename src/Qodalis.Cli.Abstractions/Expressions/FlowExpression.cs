@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Qodalis.Cli.Abstractions.Helpers;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Cli.Expressions;
 
 /// <summary>A parse failure of an expression or template: <see cref="Position"/> is the 1-based index of the first character of the offending token (length + 1 at the end).</summary>
 public sealed class FlowExpressionException(string code, string message, int position) : Exception(message)
@@ -36,7 +36,7 @@ public abstract class FlowExpressionNode;
 /// <summary>A template split at its placeholders and parsed.</summary>
 public sealed class FlowTemplate
 {
-    internal IReadOnlyList<(string? Text, FlowExpressionNode? Node)> Parts { get; init; } = [];
+    public IReadOnlyList<(string? Text, FlowExpressionNode? Node)> Parts { get; init; } = [];
 
     /// <summary>True when the whole string is exactly one placeholder (the value keeps its type).</summary>
     public bool Single { get; init; }
@@ -459,7 +459,7 @@ public static class FlowExpression
 
     // ------------------------------------------------------------------------------------------------ values
 
-    internal static bool IsNumber(JsonNode? node, out double value)
+    public static bool IsNumber(JsonNode? node, out double value)
     {
         value = 0;
         if (node is not JsonValue v || v.GetValueKind() != JsonValueKind.Number) return false;
@@ -476,7 +476,7 @@ public static class FlowExpression
         return true;
     }
 
-    internal static bool IsString(JsonNode? node, out string value)
+    public static bool IsString(JsonNode? node, out string value)
     {
         value = "";
         if (node is not JsonValue v || v.GetValueKind() != JsonValueKind.String || !v.TryGetValue(out string? s) || s == null) return false;
@@ -484,7 +484,7 @@ public static class FlowExpression
         return true;
     }
 
-    internal static bool IsBool(JsonNode? node, out bool value)
+    public static bool IsBool(JsonNode? node, out bool value)
     {
         value = false;
         if (node is not JsonValue v) return false;
