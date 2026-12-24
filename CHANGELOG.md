@@ -3,6 +3,10 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## 1.0.0-beta.55
+
+- **Admin and portal theme: the Console's `field` and `fieldBorder` tokens** (Console 1.0.0-beta.46): the admin plugin's theme (`AdminThemeColors.Field`, `AdminThemeColors.FieldBorder`) and the portal's (`PortalOptions`) accept the two new tokens (background and border of text fields, selects and editors; `--qcli-field`, `--qcli-field-border`) and return them in `theme.json`. The admin plugin embeds Console 1.0.0-beta.46: light and dark themes that pass WCAG AA (new default colors, listed in the admin README), clearer form fields, a new sign-in page and a readable terminal (qodalis-console#98).
+
 ## 1.0.0-beta.54
 
 - **Users plugin: `ServerAccessPermission`** (spec web-cli `docs/superpowers/specs/2026-12-24-server-access-permission-design.md`): a permission needed to use the server at all, also the `users` setting `serverAccessPermission` (runtime-changeable; empty = off). A signed-in account without it gets 403 `{ error: "forbidden: this account cannot use this server", code: "server_access" }` on every gated route and socket (sockets close with `4403`), except the self-service routes: `GET auth/me` (new field `serverAccess`, present only when the option is set), sign-out, own password change, `/tokens`, the identity plugin's own-account routes and routes registered with the new `CliBuilder.AddSelfServiceRoute(method, path)`. Checked after sign-in and the password-change rule, before the route's own permission. Off by default. Only a protected server applies it; `admin` group members always pass; own-tokens-only and own-account-only password change; events/logs sockets re-checked (4401 `permission removed`), their refusals are a bare 403; `HEAD auth/me`; plugins register routes with `AddPluginSelfServiceRoute` (inside their own path); the Console (`/qcli/admin`) is sent with `frame-ancestors 'self'` / `X-Frame-Options: SAMEORIGIN` (`AdminConfig.AllowFraming` for other origins).
