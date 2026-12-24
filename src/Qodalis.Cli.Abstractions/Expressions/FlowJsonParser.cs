@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 
-namespace Qodalis.Cli.Plugin.Flows;
+namespace Qodalis.Cli.Expressions;
 
 /// <summary>
 /// A strict RFC 8259 JSON reader for the expression language's <c>parseJson</c>: white space around the value is allowed, a duplicate key keeps its

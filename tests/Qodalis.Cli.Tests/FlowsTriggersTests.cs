@@ -1,3 +1,4 @@
+using Qodalis.Cli.Expressions;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
