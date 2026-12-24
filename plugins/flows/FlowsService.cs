@@ -36,6 +36,12 @@ public sealed class FlowsServiceSettings
     /// <see cref="Qodalis.Cli.Abstractions.Flows.IFlowSecretService"/> another plugin registers). A missing secret is null.
     /// </summary>
     public Func<string, string?>? HostSecrets { get; set; }
+
+    /// <summary>The hosts <c>action.http</c> may call (empty or unset: any public host); the plugin setting <c>httpAllowedHosts</c>. Read at every call.</summary>
+    public Func<IReadOnlyList<string>>? HttpAllowedHosts { get; set; }
+
+    /// <summary>What <c>action.http</c> sends through (default: the SSRF-guarded client); tests reach a local server with it.</summary>
+    public Qodalis.Cli.Abstractions.Actions.HttpActionDeps? HttpAction { get; set; }
 }
 
 /// <summary>What the service needs of its host.</summary>
