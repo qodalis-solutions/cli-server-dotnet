@@ -144,5 +144,8 @@ internal sealed class CliPermissionCatalog : ICliPermissionCatalog
         .Add(Qodalis.Cli.Abstractions.Config.CliConfigPermissions.Write, "Change the server's configuration")
         .Group("Audit")
         .Add(CliRoutePolicy.AuditRead, "Read the audit log")
-        .Add(CliRoutePolicy.AuditClear, "Clear the audit log");
+        .Add(CliRoutePolicy.AuditClear, "Clear the audit log")
+        .Group("Events")
+        .Add(CliRoutePolicy.EventsRead, "See the catalog of events the server and its plugins publish")
+        .Add(Processors.CliEventsCommandProcessor.PublishPermission, "Publish an event on the server (events publish)");
 }

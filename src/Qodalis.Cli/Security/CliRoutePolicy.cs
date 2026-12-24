@@ -71,6 +71,8 @@ public static class CliRoutePolicy
     public const string JobsManage = "jobs:manage";
     public const string LogsRead = "logs:read";
     public const string AuditRead = "audit:read";
+    /// <summary>See the event catalog (<c>GET /api/v1/qcli/events/catalog</c>).</summary>
+    public const string EventsRead = "events:read";
     public const string AuditClear = "audit:clear";
     public const string ShellExecute = "shell:execute";
     public const string AdminAccess = "admin:access";
@@ -188,6 +190,7 @@ public static class CliRoutePolicy
         }
         if (IsUnder(path, "/api/qcli/data-explorer")) return new(true, false, DataQuery, false);
         if (IsUnder(path, "/api/v1/qcli/jobs")) return new(true, false, isGet ? JobsRead : JobsManage, false);
+        if (IsUnder(path, "/api/v1/qcli/events")) return new(true, false, EventsRead, false);
         if (IsUnder(path, "/api/v1/qcli/audit")) return new(true, false, isGet ? AuditRead : AuditClear, false);
         // Config providers: config:read to see, config:write to change (the admin plugin's auth also applies)
         if (IsUnder(path, "/api/v1/qcli/config"))

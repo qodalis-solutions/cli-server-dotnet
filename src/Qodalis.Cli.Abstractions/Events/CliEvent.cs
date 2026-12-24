@@ -18,4 +18,19 @@ public sealed class CliEvent
 
     /// <summary>Who receives the event over the events WebSocket (not sent on the wire).</summary>
     public CliEventAudience Audience { get; init; } = CliEventAudience.Everyone;
+
+    /// <summary>A UUID v4, unique per published event. Not part of the wire message.</summary>
+    public string Id { get; init; } = Guid.NewGuid().ToString();
+
+    /// <summary>Who published it: a plugin id, <c>core</c> by default. Not part of the wire message.</summary>
+    public string Source { get; init; } = CliEventPublishOptions.CoreSource;
+
+    /// <summary>Links the events of one chain of work (a flow run, a request). Not part of the wire message.</summary>
+    public string? CorrelationId { get; init; }
+
+    /// <summary>The <see cref="Id"/> of the event that caused this one. Not part of the wire message.</summary>
+    public string? CausationId { get; init; }
+
+    /// <summary>How many events in a chain caused this one (0 for a first event); lets a consumer stop loops.</summary>
+    public int Hops { get; init; }
 }

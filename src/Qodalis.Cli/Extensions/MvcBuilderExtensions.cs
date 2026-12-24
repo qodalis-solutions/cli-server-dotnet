@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Qodalis.Cli.Controllers;
+using Qodalis.Cli.Processors;
 using Qodalis.Cli.FileSystem;
 using Qodalis.Cli.Logging;
 using Qodalis.Cli.Mcp;
@@ -97,8 +98,16 @@ public static class MvcBuilderExtensions
                 registry.Register(new CliNotificationsCommandProcessor(cliBuilder.Notifications,
                     () => CliNotificationViewer.Of(sp.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal(), cliBuilder.ServerOptions)));
             }
+            // The events command (unless the host registered its own)
+            if (cliBuilder.ServerOptions.CliRoutes && registry.FindProcessor("events") == null)
+            {
+                registry.Register(new CliEventsCommandProcessor(cliBuilder.EventCatalog, () => sp.GetService<ICliEventBus>(),
+                    () => sp.GetService<IHttpContextAccessor>()?.HttpContext?.GetCliPrincipal()));
+            }
             return registry;
         });
+        builder.Services.AddSingleton<ICliEventCatalog>(cliBuilder.EventCatalog);
+        builder.Services.AddSingleton(cliBuilder.EventCatalog);
 
         AddConfigServices(builder.Services, cliBuilder);
         AddRestartServices(builder.Services, cliBuilder);

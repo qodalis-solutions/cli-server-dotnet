@@ -20,6 +20,15 @@ public interface ICliEventBus
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// <see cref="PublishAsync(string, object?, CliEventAudience?, CancellationToken)"/> with the envelope fields
+    /// (<see cref="CliEventPublishOptions"/>): id, source, correlation, causation and hops. A bus that does not know
+    /// the options publishes without them.
+    /// </summary>
+    Task PublishAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options,
+        CancellationToken cancellationToken = default) =>
+        PublishAsync(type, data, audience, cancellationToken);
+
+    /// <summary>
     /// Subscribes to the events whose type matches <paramref name="pattern"/> (see <see cref="CliEventPattern"/>).
     /// Handlers receive every matching event regardless of its audience. Dispose the result to unsubscribe.
     /// </summary>
