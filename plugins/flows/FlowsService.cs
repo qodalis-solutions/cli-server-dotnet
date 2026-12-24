@@ -16,21 +16,53 @@ public static class FlowsPermissions
     public const string Read = "flows:read", Edit = "flows:edit", Publish = "flows:publish", Run = "flows:run", Admin = "flows:admin";
 }
 
+/// <summary>The settings the plugin entry (or <see cref="CliFlowsBuilder.SetSettings"/>) reads live: what a change in the Console applies without a restart.</summary>
+public sealed record FlowsRuntimeSettings
+{
+    public int MaxRunSeconds { get; init; } = FlowsServiceSettings.DefaultMaxRunSeconds;
+    public int RunRetentionDays { get; init; } = FlowsServiceSettings.DefaultRunRetentionDays;
+    public int WorkerIntervalMs { get; init; } = FlowsServiceSettings.DefaultWorkerIntervalMs;
+    public int MaxParallelRuns { get; init; } = FlowsServiceSettings.DefaultMaxParallelRuns;
+    public IReadOnlyList<string> HttpAllowedHosts { get; init; } = [];
+}
+
 /// <summary>The settings of the service the plugin reads from the configuration.</summary>
 public sealed class FlowsServiceSettings
 {
+    private int? _maxRunSeconds, _runRetentionDays, _workerIntervalMs, _maxParallelRuns;
+
+    /// <summary>When set (<see cref="CliFlowsBuilder.SetSettings"/>) the four numbers are read from it at every use.</summary>
+    internal Func<FlowsRuntimeSettings>? Live { get; set; }
+
     /// <summary>The longest a run may take; the default timeout of <see cref="FlowsService.WaitForRunAsync"/> (default 86400).</summary>
-    public int? MaxRunSeconds { get; set; }
+    public int? MaxRunSeconds
+    {
+        get => Live != null ? Live().MaxRunSeconds : _maxRunSeconds;
+        set => _maxRunSeconds = value;
+    }
 
-    public int? RunRetentionDays { get; set; }
+    /// <summary>Finished runs older than this many days are deleted once a day (default 30).</summary>
+    public int? RunRetentionDays
+    {
+        get => Live != null ? Live().RunRetentionDays : _runRetentionDays;
+        set => _runRetentionDays = value;
+    }
 
-    public const int DefaultWorkerIntervalMs = 2000, DefaultMaxParallelRuns = 10, DefaultMaxRunSeconds = 86_400;
+    public const int DefaultWorkerIntervalMs = 2000, DefaultMaxParallelRuns = 10, DefaultMaxRunSeconds = 86_400, DefaultRunRetentionDays = 30;
 
     /// <summary>How often a server instance looks for runs to advance (default 2000).</summary>
-    public int? WorkerIntervalMs { get; set; }
+    public int? WorkerIntervalMs
+    {
+        get => Live != null ? Live().WorkerIntervalMs : _workerIntervalMs;
+        set => _workerIntervalMs = value;
+    }
 
     /// <summary>How many runs an instance advances at once (default 10).</summary>
-    public int? MaxParallelRuns { get; set; }
+    public int? MaxParallelRuns
+    {
+        get => Live != null ? Live().MaxParallelRuns : _maxParallelRuns;
+        set => _maxParallelRuns = value;
+    }
 
     /// <summary>
     /// <c>secrets.&lt;NAME&gt;</c> for the flows, asked first (then the environment variable <c>QCLI_FLOW_SECRET_&lt;NAME&gt;</c>, then an
@@ -134,6 +166,7 @@ public record FlowListItem : FlowListRow
     {
     }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? OriginTitle { get; init; }
 }
 

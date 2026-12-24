@@ -782,6 +782,17 @@ internal sealed class FlowsAttentionProvider(IServiceProvider services) : ICliAt
 {
     public string Source => "flows";
 
-    public Task<IReadOnlyList<CliAttentionItem>> GetAsync(CancellationToken cancellationToken) =>
-        Task.FromResult((services.GetService(typeof(FlowTriggers)) as FlowTriggers)?.AttentionItems() ?? []);
+    public Task<IReadOnlyList<CliAttentionItem>> GetAsync(CancellationToken cancellationToken)
+    {
+        var items = new List<CliAttentionItem>();
+        // The memory store: flows and runs are lost on a restart
+        if ((services.GetService(typeof(IFlowsStore)) as IFlowsStore)?.Kind == "memory")
+            items.Add(new CliAttentionItem
+            {
+                Id = "flows.memory", Level = CliAttentionLevels.Warning, Source = "flows", Title = "Flows are kept in memory and are lost on restart",
+                Detail = "Add the flows-efcore plugin (or a store) to keep flows and their runs.",
+            });
+        items.AddRange((services.GetService(typeof(FlowTriggers)) as FlowTriggers)?.AttentionItems() ?? []);
+        return Task.FromResult<IReadOnlyList<CliAttentionItem>>(items);
+    }
 }

@@ -7,7 +7,7 @@ using Qodalis.Cli.Abstractions.Flows;
 namespace Qodalis.Cli.Plugin.Flows;
 
 /// <summary>A problem found in a definition (contract section 4): an <c>error</c> makes it invalid, a <c>warning</c> does not.</summary>
-public sealed record FlowIssue(string Code, string Message, string Severity = "error", string? NodeId = null, string? EdgeId = null, string? Field = null)
+public sealed record FlowIssue(string Code, string Message, string Severity = "error", [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? NodeId = null, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? EdgeId = null, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Field = null)
 {
     /// <summary>The issue as the API answers it (members that are not set are left out).</summary>
     public JsonObject ToJson()

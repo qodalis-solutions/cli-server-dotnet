@@ -19,7 +19,73 @@ See the flows contract in the web-cli repository (`docs/superpowers/specs/2026-1
   listed as unavailable ("the plugin <id> is not installed"): flows that use it still read, they cannot be published, and a run in flight fails the step
   with `step_unavailable`. The messaging plugin shares `messaging.send` (needs `messaging:send`) and the jobs plugin `jobs.trigger` (needs `jobs:manage`).
 
+## Registering it
+
+```csharp
+cli.AddFlows(f => f
+    .SetSecrets(new Dictionary<string, string> { ["API_KEY"] = "..." })   // secrets.API_KEY in flows (a function works too)
+    .AddStep(myStep));                                                    // a step type of the host: demo.roll_dice
+// or, as a plugin entry with settings in the Console: cli.AddPlugin<FlowsPluginEntry>();
+// a database: cli.AddFlowsEfCore(o => o.UseSqlite("Data Source=flows.db"));   (Qodalis.Cli.Plugin.Flows.EfCore)
+```
+
+Without a database the flows are kept in memory and "Needs attention" says so. Step types of other plugins (`IFlowStepProvider`) reach flows however the plugin
+was added and in either order.
+
+### Options (`CliFlowsBuilder`)
+
+| Option | Meaning |
+|---|---|
+| `MaxRunSeconds` | A run older than this ends `timed_out` (default 86400) |
+| `RunRetentionDays` | Finished runs older than this are deleted once a day (default 30) |
+| `WorkerIntervalMs` | How often an instance looks for runs to advance (default 2000) |
+| `MaxParallelRuns` | Runs one instance advances at a time (default 10) |
+| `HttpAllowedHosts` | Hosts `action.http` may call (empty: any public host; entries may start with `*.`) |
+| `SetSettings(() => FlowsRuntimeSettings)` | The five values above read live (what the plugin entry passes) |
+| `UseMemory()`, `UseStore(store)`, `UseStore<T>()` | The store (default memory; `AddFlowsEfCore` sets a database one, in either order) |
+| `AddStep(step, plugin = "host")` | A step type of the host (`<prefix>.<name>`, not `trigger.`, `control.` or `action.`) |
+| `SetSecrets(map)` / `SetSecrets(func)` | `secrets.NAME`, asked first (then `QCLI_FLOW_SECRET_<NAME>`, then an `IFlowSecretService`) |
+| `SetAudit(func)`, `SetTimeProvider(time)`, `SetHttpAction(deps)` | Audit sink, clock, the HTTP client of `action.http` |
+| `SetConsolePage(false)` | Leaves the Console page out |
+| `Background(false)` | No worker, triggers or daily prune (tests and tooling) |
+
+### Plugin settings (`FlowsPluginEntry`, applied without a restart)
+
+`httpAllowedHosts` (list), `maxRunSeconds` (1 to 31536000, 86400), `runRetentionDays` (1 to 3650, 30), `workerIntervalMs` (200 to 60000, 2000), `maxParallelRuns` (1 to 100, 10).
+
+## API (`/api/v1/qcli/flows`)
+
+The gate is `flows:read`; the service checks the permission of each action. Lists take `page` (from 1) and `size` (1 to 100, default 20) and answer `{ items, total }`.
+Errors are `{ error, message, field? }` (403: `{ error: "forbidden", message, permission }`).
+
+| Route | Permission | Answer |
+|---|---|---|
+| `GET /` (`q`, `enabled`, `origin`) | `flows:read` | `{ items, total }` |
+| `POST /` `{ name, title?, description?, definition? }` | `flows:edit` | 201 the flow |
+| `GET /{id}` (id or name) | `flows:read` | the flow with `definition`, `draftRevision`, `issues` |
+| `PUT /{id}` `{ title?, description?, definition?, expectedRevision }` | `flows:edit` | the flow; 409 `conflict` |
+| `DELETE /{id}` (`?force=true`) | `flows:edit` | 204; 409 `has_active_runs` |
+| `POST /{id}/duplicate` `{ name, title? }` | `flows:edit` | 201 the copy |
+| `POST /{id}/validate` `{ definition? }` | `flows:read` | `{ valid, issues }` |
+| `POST /{id}/publish` `{ note? }` | `flows:publish` | `{ version }` |
+| `POST /{id}/enable`, `POST /{id}/disable` | `flows:publish` | the flow row |
+| `GET /{id}/versions`, `GET /{id}/versions/{n}` | `flows:read` | paged rows, the version with its definition |
+| `POST /{id}/versions/{n}/restore` | `flows:edit` | the flow (the version is the new draft) |
+| `POST /{id}/run` `{ input?, version?: number \| "draft" }` | `flows:run` (`draft` also `flows:edit`) | 202 `{ runId }` |
+| `GET /runs` (`flow`, `status`, `from`, `to`) | `flows:read` | `{ items, total }`, newest first |
+| `GET /runs/{id}`, `GET /runs/{id}/steps` | `flows:read` | the run with its `definition`; paged step rows |
+| `POST /runs/{id}/cancel`, `POST /runs/{id}/retry` | `flows:run` | `{ runId, cancelRequested }`, `{ runId }` |
+| `GET /steps` | `flows:read` | the step catalog, with an `ETag` (304 to `If-None-Match`) |
+
+Prune (`flows:admin`) is `FlowsService.PruneRunsAsync` and the job `flows:prune-runs`; it has no route.
+
+## Console
+
+The page `flows` (group `operations`, order 20, titles in 11 languages, widgets `overview` and `palette`, search `/?q=`) is served from the package when it carries
+the build of `@qodalis/console-module-flows` under `wwwroot/flows`. That module is not published yet, so the package has no `QcliConsoleModule` and the page is
+left out until it does.
+
 ## Still missing
 
-The REST controller, the Console page, the `flows` commands, MCP tools, YAML import and export, definition sources (code, files, directory, packages)
-and custom actions.
+The `flows` commands, MCP tools, YAML import and export (`/schema`, `/yaml/check`, `/yaml`, `/import`), definition sources (`/sources`: code, files, directory,
+packages) and custom actions.
