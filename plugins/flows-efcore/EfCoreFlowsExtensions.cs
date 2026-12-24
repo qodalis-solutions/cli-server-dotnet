@@ -1,0 +1,60 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Qodalis.Cli.Extensions;
+using Qodalis.Cli.Plugin.Databases;
+using Qodalis.Cli.Plugin.Databases.EfCore;
+
+namespace Qodalis.Cli.Plugin.Flows.EfCore;
+
+/// <summary>Keeps the flows plugin's data in a database through EF Core.</summary>
+public static class EfCoreFlowsExtensions
+{
+    /// <summary>
+    /// Keeps flows, their versions, runs and step rows in a database with the plugin's own <see cref="FlowsDbContext"/> instead of in memory. The tables
+    /// (<c>QcliFlows</c>, …) are created on first use, by the databases plugin (<see cref="AddFlowsSchema"/>) or by the host's migrations
+    /// (<c>modelBuilder.ApplyQcliFlows()</c> with <c>o =&gt; o.EnsureCreated = false</c>).
+    /// </summary>
+    /// <param name="builder">The CLI builder.</param>
+    /// <param name="configure">Configures the context's options (the provider and its connection).</param>
+    /// <param name="options">The tables' names (<c>TablePrefix</c>, <c>Tables</c>, <c>Schema</c>) and <c>EnsureCreated</c>.</param>
+    public static CliBuilder AddFlowsEfCore(this CliBuilder builder, Action<DbContextOptionsBuilder> configure, Action<EfCoreFlowsStoreOptions>? options = null)
+    {
+        var storeOptions = new EfCoreFlowsStoreOptions();
+        options?.Invoke(storeOptions);
+        var tables = QcliEfTables.Resolve(storeOptions, FlowsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => "qcli_" + n));
+        builder.Services.AddDbContextFactory<FlowsDbContext>(o =>
+        {
+            configure(o);
+            o.UseQcliTables(tables);
+        });
+        return UseStore<FlowsDbContext>(builder, storeOptions);
+    }
+
+    /// <summary>
+    /// Keeps the flows in the host's own <typeparamref name="TContext"/>, whose model has the flows entities (<c>modelBuilder.ApplyQcliFlows()</c> in its
+    /// <c>OnModelCreating</c>): the host's EF migrations create the tables. The context is read from the container (a factory when the host registered one,
+    /// else a scoped context). Give <c>ApplyQcliFlows</c> the same names as <paramref name="options"/> when the defaults are changed.
+    /// </summary>
+    public static CliBuilder AddFlowsEfCore<TContext>(this CliBuilder builder, Action<EfCoreFlowsStoreOptions>? options = null) where TContext : DbContext
+    {
+        var storeOptions = new EfCoreFlowsStoreOptions();
+        options?.Invoke(storeOptions);
+        return UseStore<TContext>(builder, storeOptions);
+    }
+
+    private static CliBuilder UseStore<TContext>(CliBuilder builder, EfCoreFlowsStoreOptions options) where TContext : DbContext
+    {
+        builder.Services.RemoveAll<IFlowsStore>();
+        builder.Services.AddSingleton<IFlowsStore>(sp => new EfCoreFlowsStore<TContext>(sp, options));
+        return builder.AddInstalledPlugin(typeof(EfCoreFlowsStore<>).Assembly);
+    }
+
+    /// <summary>
+    /// The flows tables as source <c>qcli-flows</c> of <paramref name="database"/> in the databases plugin (registered on the store's connection when the
+    /// database is not added yet): migration <c>1</c> creates the tables with the provider's SQL. Call
+    /// <see cref="AddFlowsEfCore(CliBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreFlowsStoreOptions}?)"/> too.
+    /// </summary>
+    public static CliDatabasesBuilder AddFlowsSchema(this CliDatabasesBuilder builder, string database, Action<CliMigrationDatabaseOptions>? configure = null) =>
+        builder.AddEfCoreStore<FlowsDbContext>(database, FlowsModelBuilderExtensions.MigrationSource, "flows, versions, runs and step rows tables", configure);
+}
