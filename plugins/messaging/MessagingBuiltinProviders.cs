@@ -50,11 +50,12 @@ internal sealed class WebhookProvider(string id, string url, string secret, Prov
 
     internal const string Refused = "the webhook host is not allowed (a private, loopback or link-local address)";
 
-    internal static async Task<System.Net.IPAddress[]> ResolveAsync(MessagingOptions options, string host, CancellationToken ct)
-    {
-        if (System.Net.IPAddress.TryParse(host.Trim('[', ']'), out var literal)) return [literal];
-        return options.HostResolver != null ? await options.HostResolver(host, ct) : await System.Net.Dns.GetHostAddressesAsync(host, ct);
-    }
+    internal static Task<System.Net.IPAddress[]> ResolveAsync(MessagingOptions options, string host, CancellationToken ct) =>
+        Qodalis.Cli.Abstractions.Http.CliGuardedHttp.ResolveAsync(host, Resolver(options), ct);
+
+    /// <summary>The options' resolver as the shared guard's (null: DNS).</summary>
+    internal static Qodalis.Cli.Abstractions.Http.CliHostResolver? Resolver(MessagingOptions options) =>
+        options.HostResolver is { } resolver ? (host, ct) => resolver(host, ct) : null;
 
     private static async Task CheckTargetAsync(MessagingOptions options, Uri uri, CancellationToken ct)
     {
@@ -148,27 +149,9 @@ internal sealed class WebhookProviderType : MessageProviderType
     private readonly MessagingOptions _options;
 
     /// <summary>The client of a guarded webhook: no redirects, and the connection goes only to an address that passed the check (DNS rebinding included).</summary>
-    private static HttpClient GuardedClient(MessagingOptions options)
-    {
-        var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
-        handler.ConnectCallback = async (context, ct) =>
-        {
-            var addresses = await WebhookProvider.ResolveAsync(options, context.DnsEndPoint.Host, ct);
-            var address = addresses.FirstOrDefault(Qodalis.Cli.Security.CliAddressGuard.IsPublicAddress) ?? throw new HttpRequestException(WebhookProvider.Refused);
-            var socket = new System.Net.Sockets.Socket(address.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
-            try
-            {
-                await socket.ConnectAsync(new System.Net.IPEndPoint(address, context.DnsEndPoint.Port), ct);
-                return new System.Net.Sockets.NetworkStream(socket, ownsSocket: true);
-            }
-            catch
-            {
-                socket.Dispose();
-                throw;
-            }
-        };
-        return new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(Math.Max(1, options.ProviderTimeoutSeconds)) };
-    }
+    private static HttpClient GuardedClient(MessagingOptions options) =>
+        Qodalis.Cli.Abstractions.Http.CliGuardedHttp.CreateClient(TimeSpan.FromSeconds(Math.Max(1, options.ProviderTimeoutSeconds)),
+            WebhookProvider.Resolver(options), refusedMessage: WebhookProvider.Refused);
 
     public WebhookProviderType(MessagingOptions? options = null) => _options = options ?? new MessagingOptions();
 

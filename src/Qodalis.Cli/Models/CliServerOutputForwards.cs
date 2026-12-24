@@ -10,3 +10,5 @@ using System.Runtime.CompilerServices;
 [assembly: TypeForwardedTo(typeof(Qodalis.Cli.Models.JsonOutput))]
 [assembly: TypeForwardedTo(typeof(Qodalis.Cli.Models.KeyValueOutput))]
 [assembly: TypeForwardedTo(typeof(Qodalis.Cli.Models.KeyValueEntry))]
+// The command response moved with the output blocks (the plugin command executor of the abstractions returns it)
+[assembly: TypeForwardedTo(typeof(Qodalis.Cli.Models.CliServerResponse))]
