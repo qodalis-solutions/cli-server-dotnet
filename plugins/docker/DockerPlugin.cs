@@ -130,6 +130,7 @@ public static class CliBuilderDockerExtensions
 
         var assembly = typeof(DockerService).Assembly;
         builder.AddInstalledPlugin(assembly);
+        builder.AddEventsOnce(assembly.GetName().Name!, DockerEvents.Declare);
         builder.AddPermissionsOnce("docker", p => p.Group("Docker")
             .Add(DockerPermissions.Read, "See Docker containers, images, stacks, volumes, networks, logs and stats")
             .Add(DockerPermissions.Manage, "Start, stop and restart containers and stacks, pull images")

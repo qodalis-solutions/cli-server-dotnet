@@ -104,6 +104,7 @@ public static class CliBuilderMessagingExtensions
 
         var assembly = typeof(MessagingService).Assembly;
         builder.AddInstalledPlugin(assembly);
+        builder.AddEventsOnce(assembly.GetName().Name!, MessagingEvents.Declare);
         builder.AddPermissionsOnce("messaging", p => p.Group("Messaging")
             .Add(MessagingPermissions.Send, "Send messages (email, SMS, push, chat)")
             .Add(MessagingPermissions.Read, "See the delivery log (addresses masked), stats and the capture inbox")

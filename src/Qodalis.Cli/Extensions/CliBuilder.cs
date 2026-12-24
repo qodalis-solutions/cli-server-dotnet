@@ -197,6 +197,7 @@ public partial class CliBuilder
         Services = services;
         AddInstalledPlugin(typeof(CliBuilder).Assembly);
         AddPermissions(CliPermissionCatalog.AddCoreEntries, CliPermissionSurface.Cli);
+        AddEventsOnce(Events.CliCoreEvents.Source, Events.CliCoreEvents.Declare);
         Services.AddSingleton<ICliPermissionCatalog>(_ => _permissions.Freeze());
         Services.AddSingleton(_processorModules);
     }
