@@ -8,6 +8,7 @@ using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Flows;
 using Qodalis.Cli.Abstractions.Health;
 using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Cli.Abstractions.Notifications;
 using Qodalis.Cli.Plugin.Flows;
 using Qodalis.Cli.Security;
 
@@ -35,7 +36,14 @@ public static class FlowsBuilderExtensions
         {
             var registry = new FlowStepRegistry();
             // A schedule trigger needs the jobs plugin: available while a job registry is in the container
-            FlowBuiltInSteps.Register(registry, () => sp.GetService<ICliJobRegistry>() != null);
+            FlowBuiltInSteps.Register(registry, () => sp.GetService<ICliJobRegistry>() != null, new FlowStepDeps
+            {
+                Executor = sp.GetService<ICliPluginCommandExecutor>(),
+                Http = new FlowHttpDeps { Action = settings.HttpAction ?? new(), AllowedHosts = settings.HttpAllowedHosts ?? (() => []) },
+                EventBus = sp.GetRequiredService<ICliEventBus>(),
+                Catalog = sp.GetService<ICliEventCatalog>(),
+                Notifications = () => sp.GetService<ICliNotifications>(),
+            });
             return registry;
         });
         builder.Services.AddSingleton(sp =>

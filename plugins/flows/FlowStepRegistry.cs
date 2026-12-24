@@ -95,7 +95,7 @@ public sealed class FlowStepRegistry
     }
 }
 
-/// <summary>The built-in step types: their metadata, and the executors of the <c>control.*</c> ones (the <c>action.*</c> executors are attached by the actions part of the plugin).</summary>
+/// <summary>The built-in step types: their metadata and executors (the <c>action.*</c> ones when their dependencies are given).</summary>
 public static class FlowBuiltInSteps
 {
     private static JsonObject Str(string title, JsonObject? extra = null)
@@ -128,8 +128,12 @@ public static class FlowBuiltInSteps
 
     private static JsonArray Arr(params string[] items) => new([.. items.Select(i => (JsonNode?)JsonValue.Create(i))]);
 
-    /// <summary>Registers the built-in types. <paramref name="scheduleAvailable"/>: <c>trigger.schedule</c> is available only with the jobs plugin (default: available).</summary>
-    public static void Register(FlowStepRegistry registry, Func<bool>? scheduleAvailable = null)
+    /// <summary>
+    /// Registers the built-in types. <paramref name="scheduleAvailable"/>: <c>trigger.schedule</c> is available only with the jobs plugin (default: available).
+    /// <paramref name="deps"/>: the action steps' dependencies; without it (a registry made only to validate definitions) the action types are metadata that
+    /// stays available, with it a type whose dependency is missing is unavailable, with the reason.
+    /// </summary>
+    public static void Register(FlowStepRegistry registry, Func<bool>? scheduleAvailable = null, FlowStepDeps? deps = null)
     {
         void Trigger(string type, string title, string icon, string description, JsonObject schema, Func<bool>? available = null) =>
             registry.Register(new FlowStepType { Type = type, Title = title, Group = "trigger", Icon = icon, Description = description, Ports = ["out"], ConfigSchema = schema, Available = available });
@@ -193,6 +197,29 @@ public static class FlowBuiltInSteps
                 ("link", Str("Link")),
                 ("requiredPermission", Str("Required permission", J(("format", "permission"))))), "title", "message"),
             Obj(Props(("key", J(("type", "string"))))));
+
+        if (deps != null)
+        {
+            void Attach(string type, bool ready, string reason, Func<Func<FlowStepContext, CancellationToken, Task<FlowStepResult>>> execute)
+            {
+                if (registry.Get(type) is not { } step) return;
+                registry.Register(ready ? step with { Execute = execute() } : step with { Available = () => false, UnavailableReason = () => reason });
+            }
+            Attach("action.command", deps.Executor != null, "the server has no command executor (commands.executor)", () => FlowActionSteps.Command(deps.Executor!));
+            Attach("action.http", deps.Http != null, "the HTTP step is not configured", () => FlowActionSteps.Http(deps.Http!));
+            Attach("action.publishEvent", deps.EventBus != null, "the server has no event bus", () => FlowActionSteps.PublishEvent(deps.EventBus!, deps.Catalog));
+            // Notifications may come up after the types are registered: the type follows the service
+            if (registry.Get("action.notify") is { } notify)
+            {
+                var service = deps.Notifications ?? (() => null);
+                registry.Register(notify with
+                {
+                    Execute = FlowActionSteps.Notify(service),
+                    Available = () => service() != null,
+                    UnavailableReason = () => service() != null ? null : "the server has no notifications service",
+                });
+            }
+        }
 
         // Attach the control executors, as the registry carries them with their metadata
         foreach (var (type, execute) in FlowControlSteps.Executors)
