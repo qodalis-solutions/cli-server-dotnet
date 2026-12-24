@@ -266,6 +266,23 @@ public class CliEventSocketManager : ICliEventSocketManager
         }));
     }
 
+    /// <inheritdoc />
+    public async Task CloseWithoutServerAccessAsync(Func<CliPrincipal, Task<bool>> hasServerAccess)
+    {
+        await Task.WhenAll(_bound.ToArray().Select(async entry =>
+        {
+            if (await SessionBoundSockets.HasAccessAsync(entry.Value, hasServerAccess, _logger)) return;
+            if (!_bound.TryRemove(entry.Key, out _)) return;
+            _clientInfo.TryRemove(entry.Key, out _);
+            _principals.TryRemove(entry.Key, out _);
+            if (_clients.TryRemove(entry.Key, out var sender))
+            {
+                _logger.LogInformation("Closing event WebSocket client that lost server access (id={ClientId})", entry.Key);
+                await SessionBoundSockets.CloseAsync(sender, _logger, SessionBoundSockets.PermissionRemovedReason);
+            }
+        }));
+    }
+
     private static byte[] Serialize(object message) => Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message));
 
     private static async Task SendAndCloseAsync(SerializedWebSocketSender sender, byte[] bytes, int closeCode, string reason)

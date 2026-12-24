@@ -160,6 +160,18 @@ public class CliLogSocketManager : ICliLogSocketManager
         }));
     }
 
+    /// <inheritdoc />
+    public async Task CloseWithoutServerAccessAsync(Func<CliPrincipal, Task<bool>> hasServerAccess)
+    {
+        await Task.WhenAll(_bound.ToArray().Select(async entry =>
+        {
+            if (await SessionBoundSockets.HasAccessAsync(entry.Value, hasServerAccess, null)) return;
+            if (!_bound.TryRemove(entry.Key, out _)) return;
+            if (_clients.TryRemove(entry.Key, out var client))
+                await SessionBoundSockets.CloseAsync(client.Sender, null, SessionBoundSockets.PermissionRemovedReason);
+        }));
+    }
+
     private static byte[] Serialize(object message) => Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message));
 
     private static async Task SendBytesAsync(SerializedWebSocketSender sender, byte[] bytes)

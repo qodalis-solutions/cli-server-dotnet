@@ -26,6 +26,7 @@ public class UsersBootstrapService : IHostedService, IDisposable
     private Task? _seedTask;
     private Timer? _cleanupTimer;
     private Timer? _externalSocketTimer;
+    private Timer? _serverAccessTimer;
     private readonly IServiceProvider? _services;
     private readonly CancellationTokenSource _stopping = new();
     private int _externalCheckRunning;
@@ -155,6 +156,14 @@ public class UsersBootstrapService : IHostedService, IDisposable
         var external = _options.UsesExternalAuth;
         if (external) StartExternalSocketChecks();
 
+        // R6: the events and logs sockets of an account that lost server access close at the interval the shells re-check at
+        var accessInterval = ExternalSocketCheckInterval;
+        _serverAccessTimer = new Timer(async _ =>
+        {
+            try { await _authService.CloseSocketsWithoutServerAccessAsync(); }
+            catch (Exception ex) { _logger.LogError(ex, "Error during the server-access socket check"); }
+        }, null, accessInterval, accessInterval);
+
         // Sessions are the plugin's own only without an external adapter; link requests exist in both modes.
         var links = _services?.GetService<LinkService>();
         var timeout = TimeSpan.FromMilliseconds(_authService.SessionTimeoutMs);
@@ -222,6 +231,7 @@ public class UsersBootstrapService : IHostedService, IDisposable
         {
             _cleanupTimer?.Change(Timeout.Infinite, 0);
             _externalSocketTimer?.Change(Timeout.Infinite, 0);
+            _serverAccessTimer?.Change(Timeout.Infinite, 0);
             _stopping.Cancel();
         }
         catch (ObjectDisposedException)
@@ -236,6 +246,7 @@ public class UsersBootstrapService : IHostedService, IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
         _cleanupTimer?.Dispose();
         _externalSocketTimer?.Dispose();
+        _serverAccessTimer?.Dispose();
         _stopping.Dispose();
         GC.SuppressFinalize(this);
     }

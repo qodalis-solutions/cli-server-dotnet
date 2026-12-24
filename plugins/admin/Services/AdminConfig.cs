@@ -44,6 +44,13 @@ public class AdminConfig
     }
 
     /// <summary>Admin username for login.</summary>
+    /// <summary>
+    /// Origins that may embed the Console in a frame (<c>https://host.example</c>). Default none: only the Console's own origin
+    /// (<c>frame-ancestors 'self'</c>, <c>X-Frame-Options: SAMEORIGIN</c>). When set, <c>frame-ancestors</c> lists them after
+    /// <c>'self'</c> and <c>X-Frame-Options</c> is not sent.
+    /// </summary>
+    public List<string> AllowFraming { get; set; } = [];
+
     public string Username { get; set; } = "admin";
     /// <summary>Admin password for login.</summary>
     public string Password { get; set; } = "admin";

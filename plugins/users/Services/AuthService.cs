@@ -44,6 +44,7 @@ public partial class AuthService
     private readonly ConcurrentDictionary<string, WsTicket> _tickets = new();
     private readonly ConditionalWeakTable<CliPrincipal, ExternalRequestSnapshot> _externalRequests = new();
     private readonly SemaphoreSlim _hashGate;
+    private volatile Func<User, string, UsersSignInRefusal?>? _signInPolicy;
 
     /// <summary>Tracked lockout entries above which expired ones are pruned.</summary>
     internal int MaxTrackedLockouts { get; init; } = 10_000;
@@ -377,6 +378,37 @@ public partial class AuthService
 
         AttemptSucceeded(key);
 
+        // After the password is verified, so a refusal never tells a stranger who exists
+        if (_signInPolicy?.Invoke(user, SignInMethods.Password) is { } refusal)
+        {
+            await AuditAsync(AuditEvents.LoginFailed, user.Name, refusal.Message, metadata: auditMeta, userId: user.Id);
+            throw new UsersApiException(refusal.Status, refusal.Message, refusal.Code);
+        }
+
+        return await OpenSessionAsync(user, metadata, "login successful");
+    }
+
+    /// <summary>
+    /// The session a password login creates, for a sign-in that proved the identity another way (the identity plugin's
+    /// providers): the same lifetime, metadata, events and <c>lastLoginAt</c>. Throws 404 for an unknown user and 403
+    /// <c>account disabled</c> for a disabled one; audits <c>login</c> with <paramref name="details"/>.
+    /// </summary>
+    public async Task<LoginResponse> CreateSessionForAsync(string userId, SessionMetadata? metadata = null, string details = "login successful")
+    {
+        var user = await _userStore.GetUserAsync(userId);
+        if (user == null || user.Id != userId) throw UsersApiException.NotFound("user not found");
+        return await OpenSessionAsync(user, metadata ?? new SessionMetadata(), details);
+    }
+
+    /// <summary>True when the user has a password (a user created by an external sign-in has none).</summary>
+    public async Task<bool> HasPasswordAsync(string userId) => await _credentialStore.GetCredentialsAsync(userId) != null;
+
+    /// <summary>Sets (or, with null, removes) the policy applied to password sign-ins.</summary>
+    public void SetSignInPolicy(Func<User, string, UsersSignInRefusal?>? policy) => _signInPolicy = policy;
+
+    private async Task<LoginResponse> OpenSessionAsync(User user, SessionMetadata metadata, string details)
+    {
+        var auditMeta = new AuditMetadata { RemoteAddress = metadata.RemoteAddress };
         if (user.Disabled)
         {
             await AuditAsync(AuditEvents.LoginFailed, user.Name, "account disabled", metadata: auditMeta, userId: user.Id);
@@ -398,7 +430,7 @@ public partial class AuthService
             Metadata = metadata,
         });
 
-        await AuditAsync(AuditEvents.Login, user.Name, "login successful",
+        await AuditAsync(AuditEvents.Login, user.Name, details,
             metadata: new AuditMetadata { RemoteAddress = metadata.RemoteAddress, SessionId = session.Id },
             userId: user.Id);
         await Events.SessionAsync(UsersEvents.SessionOpened, session, user.Name);
@@ -722,6 +754,36 @@ public partial class AuthService
     {
         _shells?.RequestRecheck();
         _ = CloseEndedSessionSocketsAsync();
+        _ = CloseSocketsWithoutServerAccessAsync();
+    }
+
+    /// <summary>
+    /// Closes (4401 <c>permission removed</c>) the events and logs sockets whose account no longer has server access
+    /// (the <see cref="UsersModuleOptions.ServerAccessPermission"/> option, only on a protected server). Plugin sockets and
+    /// shells re-check themselves. External-adapter sockets are left to the adapter's own re-check.
+    /// </summary>
+    public async Task CloseSocketsWithoutServerAccessAsync()
+    {
+        if (!Options.ProtectServer || Options.ServerAccessPermission is not { Length: > 0 } permission) return;
+        try
+        {
+            async Task<bool> HasAccess(CliPrincipal principal)
+            {
+                if (IsExternalPrincipal(principal)) return true;
+                var ctx = principal.TokenId != null
+                    ? await RevalidateApiTokenAsync(principal.TokenId, principal.UserId)
+                    : principal.SessionId == null ? null : await RevalidateSessionAsync(principal.SessionId, touch: false);
+                // gone or ended sessions are the other check's business
+                return ctx == null || ctx.HasServerAccess(permission);
+            }
+            await Task.WhenAll(
+                _events?.CloseWithoutServerAccessAsync(HasAccess) ?? Task.CompletedTask,
+                _logs?.CloseWithoutServerAccessAsync(HasAccess) ?? Task.CompletedTask);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to close sockets of accounts without server access");
+        }
     }
 
     /// <summary>
@@ -1222,7 +1284,8 @@ public partial class AuthService
 
     /// <summary>Logs an audit entry; username and details are sanitized (no control characters).</summary>
     public Task AuditAsync(string @event, string username, string? details = null, string? actor = null,
-        AuditMetadata? metadata = null, string? userId = null, string? actorId = null, string? target = null) =>
+        AuditMetadata? metadata = null, string? userId = null, string? actorId = null, string? target = null,
+        Dictionary<string, object?>? properties = null) =>
         _auditStore.LogAsync(new AuditEntry
         {
             Id = Guid.NewGuid().ToString(),
@@ -1234,6 +1297,7 @@ public partial class AuthService
             Actor = actor == null ? null : UsersValidation.Sanitize(actor, 256),
             ActorId = actorId,
             Target = target == null ? null : UsersValidation.Sanitize(target, 256),
+            Properties = properties,
             Metadata = metadata,
         });
 }

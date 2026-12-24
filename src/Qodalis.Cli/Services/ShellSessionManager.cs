@@ -488,7 +488,7 @@ public class ShellSessionManager : IShellSessionManager
             terminate(CliShellCloseCodes.Unauthorized, ShellEndReasons.SessionEnded, null);
             return null;
         }
-        if (!current.Can(CliRoutePolicy.ShellExecute))
+        if (!current.Can(CliRoutePolicy.ShellExecute) || request.AuthBridge!.ServerAccessPermission is { } access && !CliServerAccess.Holds(current, access))
         {
             terminate(CliShellCloseCodes.Unauthorized, ShellEndReasons.SessionEnded, ShellEndReasons.PermissionRemoved);
             return null;

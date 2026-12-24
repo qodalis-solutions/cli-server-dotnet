@@ -195,7 +195,8 @@ public sealed class CliPluginSocketSessions : ICliPluginSocketSessions
                 return;
             }
             connection.Principal = fresh;
-            if (entry.Endpoint.Permission != null && !fresh.Can(entry.Endpoint.Permission))
+            if (entry.Bridge.ServerAccessPermission is { } access && !CliServerAccess.Holds(fresh, access)
+                || entry.Endpoint.Permission != null && !fresh.Can(entry.Endpoint.Permission))
                 await connection.EndAsync(CliShellCloseCodes.Unauthorized, PermissionRemovedReason, _logger);
         }
         finally

@@ -98,10 +98,16 @@ public sealed class UsersTestHost : IAsyncDisposable
 {
     public const string Base = "/api/v1/qcli";
 
-    private UsersTestHost(IHost host, FakeEventSocketManager events, ManualTimeProvider time)
+    private UsersTestHost(IHost host, FakeEventSocketManager events, ManualTimeProvider time, bool kestrel = false)
     {
         Host = host;
-        Client = host.GetTestClient();
+        if (kestrel)
+        {
+            var address = host.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features
+                .Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses.First();
+            Client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = new Uri(address) };
+        }
+        else Client = host.GetTestClient();
         Events = events;
         Time = time;
     }
@@ -122,7 +128,8 @@ public sealed class UsersTestHost : IAsyncDisposable
         Action<IMvcBuilder>? configureMvc = null,
         Action<IApplicationBuilder>? configureAuth = null,
         ManualTimeProvider? time = null,
-        bool validateScopes = false)
+        bool validateScopes = false,
+        bool kestrel = false)
     {
         var events = new FakeEventSocketManager();
         time ??= new ManualTimeProvider();
@@ -131,7 +138,9 @@ public sealed class UsersTestHost : IAsyncDisposable
             .UseDefaultServiceProvider(o => o.ValidateScopes = validateScopes)
             .ConfigureWebHost(webHost =>
             {
-                webHost.UseTestServer();
+                // Kestrel validates header values, TestServer does not
+                if (kestrel) webHost.UseKestrel(k => k.Listen(System.Net.IPAddress.Loopback, 0));
+                else webHost.UseTestServer();
                 webHost.ConfigureServices(services =>
                 {
                     services.AddSingleton<TimeProvider>(time);
@@ -171,7 +180,7 @@ public sealed class UsersTestHost : IAsyncDisposable
             });
 
         var host = await builder.StartAsync();
-        return new UsersTestHost(host, events, time);
+        return new UsersTestHost(host, events, time, kestrel);
     }
 
     public async ValueTask DisposeAsync()

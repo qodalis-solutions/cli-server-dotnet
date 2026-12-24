@@ -177,6 +177,10 @@ public static class CliBuilderAdminExtensions
         return System.Text.Json.JsonSerializer.Serialize(document);
     }
 
+    private static string AppendFrameAncestors(string existing, string frameAncestors) =>
+        string.IsNullOrWhiteSpace(existing) ? frameAncestors
+            : string.Join("; ", existing.Split(';').Select(d => d.Trim()).Where(d => d.Length > 0 && !d.StartsWith("frame-ancestors", StringComparison.OrdinalIgnoreCase)).Append(frameAncestors));
+
     /// <summary>
     /// Adds the admin auth middleware and serves the admin SPA at /qcli/admin.
     /// Call this after UseWebSockets() and before MapControllers().
@@ -195,6 +199,24 @@ public static class CliBuilderAdminExtensions
         app.UseMiddleware<AdminAuthMiddleware>(jwtService);
 
         var config = app.ApplicationServices.GetRequiredService<AdminConfig>();
+
+        // R10: the Console's pages and assets are framed only by its own origin (and the AllowFraming origins)
+        var framing = config.AllowFraming.Select(o => o?.Trim()).Where(o => !string.IsNullOrEmpty(o) && !o.Any(c => char.IsWhiteSpace(c) || c is ';' or ',' or '\'' or '"')).ToList();
+        var frameAncestors = framing.Count == 0 ? "frame-ancestors 'self'" : "frame-ancestors 'self' " + string.Join(' ', framing);
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path.StartsWithSegments("/qcli/admin", StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.OnStarting(() =>
+                {
+                    context.Response.Headers.ContentSecurityPolicy = AppendFrameAncestors(context.Response.Headers.ContentSecurityPolicy.ToString(), frameAncestors);
+                    if (framing.Count == 0) context.Response.Headers["X-Frame-Options"] = "SAMEORIGIN";
+                    else context.Response.Headers.Remove("X-Frame-Options");
+                    return Task.CompletedTask;
+                });
+            }
+            await next();
+        });
 
         // Color scheme, read by the Console before its first render. Validated
         // here so a bad value fails at startup. Public, like the Console itself:

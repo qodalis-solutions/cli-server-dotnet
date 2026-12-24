@@ -36,6 +36,12 @@ public sealed class CliPrincipal
     /// <summary>Effective permissions (<c>resource:action</c> with <c>*</c> wildcards).</summary>
     public IReadOnlyList<string> Permissions { get; }
 
+    /// <summary>
+    /// Set by the authentication plugin when the account has server access whatever its permissions say (a member of the
+    /// group <c>admin</c>): see <see cref="CliServerAccess.Holds"/>.
+    /// </summary>
+    public bool ServerAccessGranted { get; init; }
+
     public bool Can(string permission) => CliPermissionMatcher.HasPermission(Permissions, permission);
 }
 

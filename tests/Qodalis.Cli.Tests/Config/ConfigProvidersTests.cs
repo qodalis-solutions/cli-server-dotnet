@@ -436,7 +436,7 @@ public class ConfigProvidersTests
         var options = new UsersModuleOptions();
         var provider = UsersConfigProvider.Create(options);
         var sections = await provider.GetSectionsAsync(All);
-        Assert.Equal(["sessions", "security", "access"], sections.Select(s => s.Id));
+        Assert.Equal(["sessions", "security", "serverAccess", "access"], sections.Select(s => s.Id));
         Assert.Equal("30m", CliConfigValues.AsString(sections[0].Entries.Single(e => e.Key == "sessionTimeout").Value));
         await provider.UpdateAsync("sessions", ConfigStoreContractTests.C("{\"sessionTimeout\":\"2h\",\"maxSessionLifetime\":\"1d\"}"), null, All);
         Assert.Equal((7_200_000L, 86_400_000L), (options.EffectiveSessionTimeoutMs, options.EffectiveMaxSessionLifetimeMs));
@@ -445,8 +445,13 @@ public class ConfigProvidersTests
         await provider.UpdateAsync("security", ConfigStoreContractTests.C("{\"minPasswordLength\":null}"), null, All);
         Assert.Equal(8, options.MinPasswordLength);
         Assert.Equal("read-only", (await provider.ValidateAsync("access", ConfigStoreContractTests.C("{\"protectServer\":false}"), All))["protectServer"]);
-        Assert.Null(sections[2].Version);
-        Assert.Equal("users", CliConfigValues.AsString(sections[2].Entries.Single(e => e.Key == "signIn").Value));
+        Assert.Null(sections[3].Version);
+        Assert.Equal("users", CliConfigValues.AsString(sections[3].Entries.Single(e => e.Key == "signIn").Value));
+        Assert.Equal("", CliConfigValues.AsString(sections[2].Entries.Single(e => e.Key == "serverAccessPermission").Value));
+        await provider.UpdateAsync("serverAccess", ConfigStoreContractTests.C("{\"serverAccessPermission\":\" admin:access \"}"), null, All);
+        Assert.Equal("admin:access", options.ServerAccessPermission);
+        await provider.UpdateAsync("serverAccess", ConfigStoreContractTests.C("{\"serverAccessPermission\":\"\"}"), null, All);
+        Assert.Null(options.ServerAccessPermission);
     }
 
     [Fact]

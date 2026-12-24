@@ -47,6 +47,7 @@ On start the plugin seeds the built-in groups `admin` (permissions `["*"]`) and 
 | `LinkApprovalUrl` | `string?` | `/qcli/admin/link` | The page where users approve a terminal's link request (absolute or root-relative; `{code}` is replaced, otherwise `?code=` is appended) |
 | `UserStore`, `SessionStore`, ... | instance | `null` | Store instances (alternative to the `Set*Store` methods) |
 | `ProtectServer` | `bool` | `true` | Require a session (and the permissions below) on every CLI route and socket |
+| `ServerAccessPermission` | `string?` | `null` (off) | A permission needed to use the server at all, see [Server access](#server-access-serveraccesspermission) |
 | `SessionTimeoutMs` | `long?` | `1800000` (30 min) | Idle timeout, checked on every request |
 | `MaxSessionLifetimeMs` | `long` | `43200000` (12 h) | Absolute session lifetime; `expiresAt` = min(idle, absolute) |
 | `DefaultAdminPassword` | `string?` | random (printed once to stderr, must change) | Password for the seeded `root` user |
@@ -91,6 +92,14 @@ The plugin adds its 12 permissions (`users:*`, `groups:*`, `sessions:*`, `tokens
 | shell WebSocket (opt-in `cli.EnableShell()`; required even with `ProtectServer = false`) | `shell:execute` |
 
 Public: `POST /sessions`, `POST /auth/login` (Qodalis Console), `/api/qcli/versions`, `/api/cli/versions`, `/api/v1/qcli/version`, `/api/v1/qcli/capabilities`.
+
+### Server access (`ServerAccessPermission`)
+
+With `o.ServerAccessPermission = "admin:access"` (or the `users` setting `serverAccessPermission`, changeable at run time, empty = off) a **signed-in** caller (session or `cli` API token) who does not hold that permission through their groups (`*` holds everything; permission aliases apply) is refused with `403 { "error": "forbidden: this account cannot use this server", "code": "server_access" }` on every protected route and socket (the shell and plugin sockets close with `4403` and that text). Order of checks: sign-in (401) → password change required → **server access** → the route's own permission. Not affected: public routes (the version and capabilities routes are public on this server), `host` tokens, and the host's own guards (`[QcliAuthorize]`), which do not apply the rule.
+
+Only a **protected** server (`ProtectServer`) applies the rule: on an unprotected one nothing is refused and `auth/me` has no field. Members of the group `admin` always have server access (explicitly, whatever that group's permissions), and so does `*`; a `cli` token scoped to some permissions needs the access permission in its scope, and is refused everywhere without it. `host` tokens are never subject to the rule; host routes mounted on the CLI app (under the gate) are refused for accounts without access like any other route. On a public route (`AddPublicRoute`) that reads the optional caller, an account without access is anonymous. Setting `serverAccessPermission` through the config API is refused (400, error on that key) unless the caller holds the new permission themselves; clearing it is always accepted. Events and logs sockets close with `4401 permission removed` when the account loses access while they are open (checked at the shell re-check interval).
+
+Self-service routes still work for such an account (they keep their own rules): `GET /auth/me` (answers `"serverAccess": false`, or `true` for everybody else; the field exists only when the option is set, and needs no `admin:access`), `DELETE /sessions/current`, `PUT /users/{own id}/password` (the id or name must resolve to the caller's own account), `/tokens` (own tokens only: `all=true` and revoking somebody else's are refused with `server_access`), the identity plugin's signed-in routes (`/identity/links`, `/identity/link-intents`) and any route registered with `cli.AddSelfServiceRoute("GET", "/api/v1/qcli/myplugin/me")` (a method or `*`, a path under a CLI prefix that also covers everything below it; the route still needs sign-in).
 
 **Shell sessions** are bound to the session that opened them: logout, expiry, revoke, user disabled/deleted or losing `shell:execute` closes them with `4401`. Audit events `shell_opened` / `shell_closed` (`metadata: { mode, sessionId, durationMs, exitCode, reason }`, never the command). Shell rejections are close codes (`4401`/`4403`/`4404`/`4429`/`4408`), not HTTP statuses. See the main README, "Shell security".
 
@@ -607,3 +616,15 @@ Its settings (config provider `users` unless noted; code options are their defau
 ## License
 
 MIT
+
+
+## Building on the users plugin (identity)
+
+`AuthService` (public) has what the [identity plugin](../identity/README.md) builds on, usable by any plugin that signs people in another way:
+
+- `CreateSessionForAsync(userId, metadata?, details?)`: the session a password login creates (same lifetime, metadata, events, `lastLoginAt`), without a password; 404 for an unknown user and 403 `account disabled` for a disabled one. Audits `login` with `details`.
+- `HasPasswordAsync(userId)`: whether the user has a password (a user created by an external sign-in has none).
+- `SetSignInPolicy(Func<User, string, UsersSignInRefusal?>?)`: asked after a password was verified and before the account-disabled check; a refusal is answered with its status (default 403) and `{ "error", "code" }`, and audited as `login_failed`. A wrong password stays 401.
+- `UsersApiException(status, message, code)` and `ErrorResponse(error, code)`: an optional machine-readable `code`; answers without one are unchanged.
+- `AuditAsync(..., properties)`: the host's own values of an entry.
+- A user who has no password may set one on their own account (`PUT /users/{id}/password`, a session) without `currentPassword`; once they have one, it is required again.

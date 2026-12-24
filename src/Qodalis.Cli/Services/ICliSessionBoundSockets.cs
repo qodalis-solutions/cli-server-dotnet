@@ -17,12 +17,20 @@ public interface ICliSessionBoundSockets
     /// socket. Called by authentication plugins whenever sessions, users or groups change.
     /// </summary>
     Task CloseEndedSessionsAsync(Func<CliPrincipal, Task<bool>> isSessionActive);
+
+    /// <summary>
+    /// Closes (4401 <c>permission removed</c>) the sockets bound to a session or token whose account
+    /// <paramref name="hasServerAccess"/> reports as no longer allowed to use the server (the users plugin's
+    /// <c>ServerAccessPermission</c>). A failing check keeps the socket. The default does nothing.
+    /// </summary>
+    Task CloseWithoutServerAccessAsync(Func<CliPrincipal, Task<bool>> hasServerAccess) => Task.CompletedTask;
 }
 
 /// <summary>Helpers shared by the session-bound socket managers.</summary>
 internal static class SessionBoundSockets
 {
     public const string SessionEndedReason = "session ended";
+    public const string PermissionRemovedReason = "permission removed";
 
     /// <summary>Only principals carrying a session or API token id are bound to it.</summary>
     public static bool IsBound(CliPrincipal? principal) => principal?.SessionId != null || principal?.TokenId != null;
@@ -42,12 +50,26 @@ internal static class SessionBoundSockets
         }
     }
 
-    /// <summary>Closes with 4401 after any send in progress; best effort.</summary>
-    public static async Task CloseAsync(SerializedWebSocketSender sender, ILogger? logger)
+    /// <summary>The check of <see cref="ICliSessionBoundSockets.CloseWithoutServerAccessAsync"/>; an exception keeps the socket.</summary>
+    public static async Task<bool> HasAccessAsync(CliPrincipal principal, Func<CliPrincipal, Task<bool>> hasServerAccess, ILogger? logger)
     {
         try
         {
-            await sender.CloseAsync(CliShellCloseCodes.Unauthorized, SessionEndedReason);
+            return await hasServerAccess(principal);
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "Socket server-access check failed; keeping the socket");
+            return true;
+        }
+    }
+
+    /// <summary>Closes with 4401 after any send in progress; best effort.</summary>
+    public static async Task CloseAsync(SerializedWebSocketSender sender, ILogger? logger, string reason = SessionEndedReason)
+    {
+        try
+        {
+            await sender.CloseAsync(CliShellCloseCodes.Unauthorized, reason);
         }
         catch (Exception ex)
         {

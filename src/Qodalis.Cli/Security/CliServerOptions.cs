@@ -46,6 +46,12 @@ public sealed class CliServerOptions
     public List<CliRoutePermission> RoutePermissions { get; } = [];
 
     /// <summary>
+    /// Routes usable by a signed-in caller who lacks the users plugin's <c>ServerAccessPermission</c>
+    /// (<c>CliBuilder.AddSelfServiceRoute</c>).
+    /// </summary>
+    public List<CliSelfServiceRoute> SelfServiceRoutes { get; } = [];
+
+    /// <summary>
     /// The WebSocket endpoints plugins serve (<c>CliBuilder.AddSocket</c>), by path: the versioned and the unversioned one
     /// (case-insensitive), both pointing at the same endpoint.
     /// </summary>

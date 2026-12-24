@@ -89,7 +89,10 @@ public class AdminAuthMiddleware
                 return;
             }
 
-            if (!user.Can(CliRoutePolicy.AdminAccess))
+            // An account the users plugin's ServerAccessPermission refuses is still told so by auth/me (serverAccess: false)
+            var tellsNoServerAccess = context.Items.TryGetValue(CliServerAccess.ItemKey, out var access) && access is false
+                && CliServerAccess.IsAuthMe(context.Request.Method, path);
+            if (!tellsNoServerAccess && !user.Can(CliRoutePolicy.AdminAccess))
             {
                 context.Response.StatusCode = 403;
                 await context.Response.WriteAsJsonAsync(new { error = $"permission denied: {CliRoutePolicy.AdminAccess}", code = "FORBIDDEN" });

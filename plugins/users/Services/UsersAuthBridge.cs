@@ -43,6 +43,9 @@ public sealed class UsersAuthBridge(AuthService auth, IpRateLimiter limiter, IEx
         }
     }
 
+    // Only a protected server applies the rule
+    public string? ServerAccessPermission => auth.Options.ProtectServer && auth.Options.ServerAccessPermission is { Length: > 0 } p ? p : null;
+
     public async Task<CliPrincipal?> AuthenticateAsync(HttpContext context)
     {
         var existing = context.GetUsersAuth();
