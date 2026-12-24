@@ -1,0 +1,197 @@
+using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Flows;
+
+namespace Qodalis.Cli.Plugin.Flows;
+
+/// <summary>One row of <c>GET /flows/steps</c>.</summary>
+public sealed record FlowStepCatalogEntry(
+    string Type, string Title, string Group, string? Icon, string? Description, IReadOnlyList<string> Ports, JsonObject ConfigSchema, JsonObject? OutputSchema,
+    IReadOnlyList<string> RequiredPermissions, bool Available, string? UnavailableReason, string Plugin);
+
+/// <summary>The step types flows can use: the built-in ones, and those plugins and the host add.</summary>
+public sealed class FlowStepRegistry
+{
+    private readonly Dictionary<string, (FlowStepType Step, string Plugin)> _steps = new(StringComparer.Ordinal);
+    private readonly object _lock = new();
+    private int _changes;
+
+    /// <summary>Adds a type, or replaces the one of the same name (a plugin collected again after <c>server:plugins-changed</c>).</summary>
+    public void Register(FlowStepType step, string plugin = "flows")
+    {
+        lock (_lock)
+        {
+            _steps[step.Type] = (step, plugin);
+            _changes++;
+        }
+    }
+
+    public bool Unregister(string type)
+    {
+        lock (_lock)
+        {
+            _changes++;
+            return _steps.Remove(type);
+        }
+    }
+
+    /// <summary>
+    /// Changes with every registration and with the availability of any type (the notify type follows its service), so a catalog built for one
+    /// signature is good until the next: the <c>ETag</c> of <c>GET /steps</c> is derived from it.
+    /// </summary>
+    public string Signature()
+    {
+        lock (_lock)
+        {
+            var sb = new System.Text.StringBuilder(_changes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            foreach (var (step, _) in _steps.Values) sb.Append(step.Available?.Invoke() ?? true ? '1' : '0');
+            return sb.ToString();
+        }
+    }
+
+    public FlowStepType? Get(string type)
+    {
+        lock (_lock) return _steps.TryGetValue(type, out var e) ? e.Step : null;
+    }
+
+    public bool Has(string type)
+    {
+        lock (_lock) return _steps.ContainsKey(type);
+    }
+
+    public string? PluginOf(string type)
+    {
+        lock (_lock) return _steps.TryGetValue(type, out var e) ? e.Plugin : null;
+    }
+
+    /// <summary>The type is registered and available (a type whose plugin is gone is listed but cannot be used).</summary>
+    public bool IsAvailable(string type) => Get(type) is { } step && (step.Available?.Invoke() ?? true);
+
+    /// <summary>The output ports of a type for a config.</summary>
+    public IReadOnlyList<string> Ports(string type, JsonObject? config = null)
+    {
+        if (Get(type) is not { } step) return [];
+        return step.PortsOf != null ? step.PortsOf(config ?? new JsonObject()) : [.. step.Ports];
+    }
+
+    /// <summary>The ports a node can have: its type's, plus <c>error</c> unless it is a trigger, <c>control.end</c> or <c>control.fail</c>.</summary>
+    public IReadOnlyList<string> NodePorts(string type, JsonObject? config = null)
+    {
+        if (Get(type) is not { } step) return [];
+        var ports = Ports(type, config);
+        return step.Group == "trigger" || type is "control.end" or "control.fail" ? ports : [.. ports, "error"];
+    }
+
+    /// <summary><c>GET /flows/steps</c>: every type, sorted by group then type (ordinal).</summary>
+    public IReadOnlyList<FlowStepCatalogEntry> Catalog()
+    {
+        List<(FlowStepType Step, string Plugin)> all;
+        lock (_lock) all = [.. _steps.Values];
+        return all
+            .Select(x => new FlowStepCatalogEntry(
+                x.Step.Type, x.Step.Title, x.Step.Group, x.Step.Icon, x.Step.Description, Ports(x.Step.Type), x.Step.ConfigSchema, x.Step.OutputSchema,
+                [.. x.Step.RequiredPermissions], x.Step.Available?.Invoke() ?? true, x.Step.UnavailableReason?.Invoke(), x.Plugin))
+            .OrderBy(e => e.Group, StringComparer.Ordinal).ThenBy(e => e.Type, StringComparer.Ordinal)
+            .ToList();
+    }
+}
+
+/// <summary>The metadata of the built-in step types (their executors come with the engine).</summary>
+public static class FlowBuiltInSteps
+{
+    private static JsonObject Str(string title, JsonObject? extra = null)
+    {
+        var o = new JsonObject { ["type"] = "string", ["title"] = title };
+        if (extra != null) foreach (var (k, v) in extra.ToList()) { extra.Remove(k); o[k] = v; }
+        return o;
+    }
+
+    private static JsonObject Obj(JsonObject properties, params string[] required)
+    {
+        var o = new JsonObject { ["type"] = "object", ["properties"] = properties };
+        if (required.Length > 0) o["required"] = new JsonArray([.. required.Select(r => (JsonNode?)JsonValue.Create(r))]);
+        return o;
+    }
+
+    private static JsonObject Props(params (string Key, JsonObject Schema)[] items)
+    {
+        var o = new JsonObject();
+        foreach (var (k, v) in items) o[k] = v;
+        return o;
+    }
+
+    private static JsonObject J(params (string Key, JsonNode? Value)[] items)
+    {
+        var o = new JsonObject();
+        foreach (var (k, v) in items) o[k] = v;
+        return o;
+    }
+
+    private static JsonArray Arr(params string[] items) => new([.. items.Select(i => (JsonNode?)JsonValue.Create(i))]);
+
+    /// <summary>Registers the built-in types. <paramref name="scheduleAvailable"/>: <c>trigger.schedule</c> is available only with the jobs plugin (default: available).</summary>
+    public static void Register(FlowStepRegistry registry, Func<bool>? scheduleAvailable = null)
+    {
+        void Trigger(string type, string title, string icon, string description, JsonObject schema, Func<bool>? available = null) =>
+            registry.Register(new FlowStepType { Type = type, Title = title, Group = "trigger", Icon = icon, Description = description, Ports = ["out"], ConfigSchema = schema, Available = available });
+
+        Trigger("trigger.manual", "Manual", "▶️", "Starts when someone runs the flow: the Console, `flows run`, the API, MCP or a job",
+            Obj(Props(("inputSchema", J(("type", "object"), ("title", "Input schema"), ("description", "The schema (subset) the run input is checked against"))))));
+        Trigger("trigger.event", "Event", "⚡", "Starts when a matching event is published and the filter is true",
+            Obj(Props(
+                ("event", Str("Event", J(("format", "event-type"), ("description", "An exact event type, or `ns:*`")))),
+                ("filter", Str("Filter", J(("format", "expression"), ("description", "An expression over { event, data, id, timestamp, source }"))))), "event"));
+        Trigger("trigger.schedule", "Schedule", "⏰", "Starts when the time comes (needs the jobs plugin)",
+            Obj(Props(
+                ("cron", Str("Cron", J(("format", "cron"), ("description", "5 fields: minute hour day-of-month month day-of-week")))),
+                ("timeZone", Str("Time zone", J(("format", "time-zone"), ("description", "An IANA time zone, UTC by default"))))), "cron"),
+            scheduleAvailable);
+
+        void Step(string type, string title, string group, string icon, string description, IReadOnlyList<string> ports, JsonObject schema, JsonObject? output = null, bool inline = false, string[]? permissions = null, Func<JsonObject, IReadOnlyList<string>>? portsOf = null) =>
+            registry.Register(new FlowStepType { Type = type, Title = title, Group = group, Icon = icon, Description = description, Ports = ports, PortsOf = portsOf, Inline = inline, ConfigSchema = schema, OutputSchema = output, RequiredPermissions = permissions ?? [] });
+
+        Step("control.set", "Set variables", "control", "📝", "Sets variables: the rendered values are merged into `vars`", ["out"],
+            Obj(Props(("values", J(("type", "object"), ("title", "Values"), ("description", "Name to value; strings are templates")))), "values"), J(("type", "object")), inline: true);
+        Step("control.if", "If", "control", "🔀", "Follows `true` or `false` by the truthiness of the condition", ["true", "false"],
+            Obj(Props(("condition", Str("Condition", J(("format", "expression"))))), "condition"), Obj(Props(("result", J(("type", "boolean"))))), inline: true);
+        Step("control.switch", "Switch", "control", "🔱", "Follows the case equal to the value's text, else `default`", ["default"],
+            Obj(Props(("value", Str("Value", J(("format", "expression")))), ("cases", J(("type", "array"), ("title", "Cases"), ("items", J(("type", "string")))))), "value", "cases"),
+            Obj(Props(("matched", J(("type", "string"))))), inline: true,
+            portsOf: config =>
+            {
+                var cases = config["cases"] is JsonArray a ? a.Select(c => FlowExpression.IsString(c, out var s) ? s : null).OfType<string>() : [];
+                return [.. cases.Distinct(StringComparer.Ordinal).Select(c => $"case:{c}"), "default"];
+            });
+        Step("control.wait", "Wait", "control", "⏳", "Waits for a duration, or until a time (at most 30 days); exactly one of the two", ["out"],
+            Obj(Props(
+                ("duration", Str("Duration", J(("format", "duration"), ("description", "For example 30s, 5m, 1.5h")))),
+                ("until", Str("Until", J(("description", "A template giving an ISO time")))))),
+            Obj(Props(("resumedAt", J(("type", "string"))))));
+        Step("control.end", "End", "control", "🏁", "Completes the run with this output", [],
+            Obj(Props(("output", J(("title", "Output"), ("description", "Any JSON value; strings are templates"))))), inline: true);
+        Step("control.fail", "Fail", "control", "🛑", "Fails the run with `{ code: \"failed\", message }`", [],
+            Obj(Props(("message", Str("Message"))), "message"), inline: true);
+
+        Step("action.command", "Run a command", "action", "💻", "Runs a terminal command as the flow; a non-zero exit is the error `command_failed`", ["out"],
+            Obj(Props(("command", Str("Command", J(("format", "command"))))), "command"),
+            Obj(Props(("exitCode", J(("type", "integer"))), ("outputs", J(("type", "array"))), ("text", J(("type", "string"))))), permissions: ["commands:execute"]);
+        Step("action.http", "HTTP request", "action", "🌐", "Calls an HTTP API (public hosts only; `httpAllowedHosts` narrows them)", ["out"],
+            Obj(Props(
+                ("method", Str("Method", J(("enum", Arr("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")), ("default", "GET")))),
+                ("url", Str("URL")),
+                ("headers", J(("type", "object"), ("title", "Headers"))),
+                ("body", J(("title", "Body"), ("description", "A string is sent as is, anything else as JSON"))),
+                ("expectStatus", J(("type", "array"), ("title", "Expected status"), ("description", "Codes or classes such as 200, \"2xx\"; default 2xx"), ("items", J(("type", "string")))))), "url"),
+            Obj(Props(("status", J(("type", "integer"))), ("headers", J(("type", "object"))), ("body", new JsonObject()), ("truncated", J(("type", "boolean"))))), permissions: ["http:request"]);
+        Step("action.publishEvent", "Publish an event", "action", "📣", "Publishes an event on the server's bus (source `flows`)", ["out"],
+            Obj(Props(("event", Str("Event", J(("format", "event-type")))), ("data", J(("type", "object"), ("title", "Data")))), "event"),
+            Obj(Props(("id", J(("type", "string"))))), permissions: ["events:publish"]);
+        Step("action.notify", "Notify", "action", "🔔", "Creates a system notification with the key `flows:<flowId>:<nodeId>`", ["out"],
+            Obj(Props(
+                ("severity", Str("Severity", J(("enum", Arr("info", "warning", "error")), ("default", "info")))),
+                ("title", Str("Title")),
+                ("message", Str("Message", J(("format", "multiline")))),
+                ("link", Str("Link")),
+                ("requiredPermission", Str("Required permission", J(("format", "permission"))))), "title", "message"),
+            Obj(Props(("key", J(("type", "string"))))));
+    }
+}

@@ -40,6 +40,7 @@
     <None Include="identity-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- Report definitions embedded in this assembly (the embedded definition source's test) -->
     <EmbeddedResource Include="reports-embedded\*.report.json" LogicalName="reports-embedded.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="flows-vectors\*.json" LogicalName="flows-vectors.%(Filename)%(Extension)" />
     <!-- The weather plugin's fixtures (shared with cli-server-node: Open-Meteo answers and the expected answers), in weather-fixtures/ -->
     <None Include="..\..\plugins\weather\fixtures\**\*" Link="weather-fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
@@ -73,6 +74,7 @@
     <ProjectReference Include="..\..\plugins\portal\Qodalis.Cli.Plugin.Portal.csproj" />
     <ProjectReference Include="..\..\plugins\content\Qodalis.Cli.Plugin.Content.csproj" />
     <ProjectReference Include="..\..\plugins\content-efcore\Qodalis.Cli.Plugin.Content.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\flows\Qodalis.Cli.Plugin.Flows.csproj" />
     <ProjectReference Include="..\..\plugins\reports\Qodalis.Cli.Plugin.Reports.csproj" />
     <ProjectReference Include="..\..\plugins\reports-xlsx\Qodalis.Cli.Plugin.Reports.Xlsx.csproj" />
     <ProjectReference Include="..\..\plugins\identity\Qodalis.Cli.Plugin.Identity.csproj" />
