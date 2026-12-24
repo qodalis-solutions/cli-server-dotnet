@@ -22,6 +22,20 @@ public sealed class FlowsServiceSettings
     public int? MaxRunSeconds { get; set; }
 
     public int? RunRetentionDays { get; set; }
+
+    public const int DefaultWorkerIntervalMs = 2000, DefaultMaxParallelRuns = 10, DefaultMaxRunSeconds = 86_400;
+
+    /// <summary>How often a server instance looks for runs to advance (default 2000).</summary>
+    public int? WorkerIntervalMs { get; set; }
+
+    /// <summary>How many runs an instance advances at once (default 10).</summary>
+    public int? MaxParallelRuns { get; set; }
+
+    /// <summary>
+    /// <c>secrets.&lt;NAME&gt;</c> for the flows, asked first (then the environment variable <c>QCLI_FLOW_SECRET_&lt;NAME&gt;</c>, then an
+    /// <see cref="Qodalis.Cli.Abstractions.Flows.IFlowSecretService"/> another plugin registers). A missing secret is null.
+    /// </summary>
+    public Func<string, string?>? HostSecrets { get; set; }
 }
 
 /// <summary>What the service needs of its host.</summary>

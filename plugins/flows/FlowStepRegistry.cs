@@ -95,7 +95,7 @@ public sealed class FlowStepRegistry
     }
 }
 
-/// <summary>The metadata of the built-in step types (their executors come with the engine).</summary>
+/// <summary>The built-in step types: their metadata, and the executors of the <c>control.*</c> ones (the <c>action.*</c> executors are attached by the actions part of the plugin).</summary>
 public static class FlowBuiltInSteps
 {
     private static JsonObject Str(string title, JsonObject? extra = null)
@@ -193,5 +193,9 @@ public static class FlowBuiltInSteps
                 ("link", Str("Link")),
                 ("requiredPermission", Str("Required permission", J(("format", "permission"))))), "title", "message"),
             Obj(Props(("key", J(("type", "string"))))));
+
+        // Attach the control executors, as the registry carries them with their metadata
+        foreach (var (type, execute) in FlowControlSteps.Executors)
+            if (registry.Get(type) is { } step) registry.Register(step with { Execute = execute });
     }
 }

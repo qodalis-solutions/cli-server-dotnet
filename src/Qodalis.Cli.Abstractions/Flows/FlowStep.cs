@@ -136,7 +136,7 @@ public sealed class FlowStepException(string code, string message, JsonNode? out
 /// A step type of the flow registry: the built-in ones and those plugins add (<c>&lt;pluginId&gt;.&lt;name&gt;</c>). The configuration
 /// schema is the JSON Schema subset of the flows contract (section 7).
 /// </summary>
-public sealed class FlowStepType
+public sealed record FlowStepType
 {
     /// <summary><c>&lt;group&gt;.&lt;name&gt;</c>, e.g. <c>action.http</c>, <c>messaging.send</c>.</summary>
     public required string Type { get; init; }
@@ -174,4 +174,14 @@ public sealed class FlowStepType
 
     /// <summary>Runs the step; null for a trigger.</summary>
     public Func<FlowStepContext, CancellationToken, Task<FlowStepResult>>? Execute { get; init; }
+}
+
+/// <summary>
+/// Where a flow's <c>secrets.&lt;NAME&gt;</c> may come from besides the host's settings and the environment: a plugin that keeps secrets registers
+/// this service and the flows engine asks it (a missing secret is null). Secret values are masked as <c>***</c> in step rows, run errors, logs and the saved state.
+/// </summary>
+public interface IFlowSecretService
+{
+    /// <summary>The value of the secret <paramref name="name"/>, or null when there is none.</summary>
+    string? Get(string name);
 }

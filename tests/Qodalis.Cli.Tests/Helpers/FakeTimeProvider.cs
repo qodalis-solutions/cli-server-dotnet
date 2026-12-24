@@ -55,6 +55,15 @@ public sealed class FakeTimeProvider : TimeProvider
         }
     }
 
+    /// <summary>When the earliest armed timer is due, or null when none is armed.</summary>
+    public DateTimeOffset? NextDue
+    {
+        get
+        {
+            lock (_lock) return _timers.Where(t => t.Armed).Select(t => (DateTimeOffset?)t.Due).Min();
+        }
+    }
+
     public void SetUtcNow(DateTimeOffset value)
     {
         lock (_lock) _now = value;

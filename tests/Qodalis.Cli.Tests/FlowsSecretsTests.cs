@@ -1,0 +1,69 @@
+using System.Text.Json.Nodes;
+using Qodalis.Cli.Plugin.Flows;
+using static Qodalis.Cli.Tests.Helpers.FlowsTestKit;
+
+namespace Qodalis.Cli.Tests;
+
+/// <summary>The flows secrets (port of the secrets tests of Node's flows-engine.test.ts, plus the scan the .NET engine uses).</summary>
+public class FlowsSecretsTests
+{
+    [Fact]
+    public void ResolvesFromTheHost_ThenTheEnvironment_ThenTheService_AMissingOneIsNull()
+    {
+        var resolve = FlowSecrets.CreateResolver(new FlowSecretSources
+        {
+            Host = n => n == "A" ? "from-host" : null,
+            Env = new Dictionary<string, string?> { ["QCLI_FLOW_SECRET_B"] = "from-env", ["QCLI_FLOW_SECRET_A"] = "env-a" },
+            Service = n => n == "C" ? "from-service" : null,
+        });
+        Assert.Equal(["from-host", "from-env", "from-service", null], [resolve("A"), resolve("B"), resolve("C"), resolve("D")]);
+        Assert.Equal("fn", FlowSecrets.CreateResolver(new FlowSecretSources { Host = n => n == "X" ? "fn" : null, Env = new Dictionary<string, string?>() })("X"));
+        Assert.Equal("svc-Q", FlowSecrets.CreateResolver(new FlowSecretSources { Env = new Dictionary<string, string?>(), Service = n => $"svc-{n}" })("Q"));
+        Assert.Null(FlowSecrets.CreateResolver(new FlowSecretSources { Env = new Dictionary<string, string?>() })("constructor"));
+    }
+
+    [Fact]
+    public void TheEnvironmentVariableIsTheUpperCaseNameWithThePrefix()
+    {
+        Environment.SetEnvironmentVariable("QCLI_FLOW_SECRET_QCLITEST", "from-process-env");
+        try
+        {
+            Assert.Equal("from-process-env", FlowSecrets.CreateResolver()("qclitest"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("QCLI_FLOW_SECRET_QCLITEST", null);
+        }
+    }
+
+    [Fact]
+    public void TheMasker_ReplacesValuesOf4OrMoreCharacters_LongestFirst_Deep()
+    {
+        var masker = new SecretMasker();
+        masker.Add("abc");
+        masker.Add("pass");
+        masker.Add("password1");
+        var masked = masker.Value(J("""{"a":"my password1 and pass and abc","b":["pass"],"c":5,"d":null}"""));
+        Assert.True(Same(J("""{"a":"my *** and *** and abc","b":["***"],"c":5,"d":null}"""), masked));
+        Assert.Equal(2, masker.Size);
+    }
+
+    [Fact]
+    public void TheMasker_AlwaysAnswersANewTree()
+    {
+        var masker = new SecretMasker();
+        var input = J("""{"a":{"b":[1,"x"]}}""");
+        var copy = masker.Value(input)!;
+        Assert.NotSame(input, copy);
+        Assert.NotSame(input["a"], copy["a"]);
+        Assert.True(Same(input, copy));
+    }
+
+    [Fact]
+    public void ThePreScan_FindsDotAndIndexAccessInAnyStringOfAConfig()
+    {
+        var config = J("""{"a":"{{ secrets.TOKEN }} and {{ secrets . OTHER }}","b":["{{ secrets['K 1'] }}"],"c":{"d":"secrets.TOKEN == 'x'"},"e":5,"f":"nothing"}""");
+        Assert.Equal(["TOKEN", "OTHER", "K 1"], FlowSecrets.NamesIn(config));
+        Assert.Empty(FlowSecrets.NamesIn(J("""{"a":"{{ vars.secrets_x }}"}""")));
+    }
+}
