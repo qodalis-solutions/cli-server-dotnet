@@ -10,6 +10,8 @@ using Qodalis.Cli.Plugin.Jobs;
 using Qodalis.Cli.Plugin.Reports;
 using Qodalis.Cli.Plugin.Reports.Pdf;
 using Qodalis.Cli.Plugin.Reports.Xlsx;
+using Qodalis.Cli.Plugin.Identity;
+using Qodalis.Cli.Plugin.Identity.GitHub;
 using Qodalis.Cli.Demo.Jobs;
 using Qodalis.Cli.Plugin.Admin.Extensions;
 using Qodalis.Cli.Plugin.DataExplorer.Sql;
@@ -398,6 +400,13 @@ builder.Services
             r.AddDefinitionFiles(["reports/*.json"]);
         });
         cli.AddReportsXlsx();
+
+        // Sign in with GitHub, when an OAuth app is configured (callback: <server>/api/v1/qcli/identity/github/callback)
+        if (Environment.GetEnvironmentVariable("QCLI_GITHUB_CLIENT_ID") is { Length: > 0 } githubId
+            && Environment.GetEnvironmentVariable("QCLI_GITHUB_CLIENT_SECRET") is { Length: > 0 } githubSecret)
+        {
+            cli.AddIdentity(o => { if (Environment.GetEnvironmentVariable("QCLI_IDENTITY_SIGNUP") == "true") o.AllowSignUp(); }).AddGitHub(o => { o.ClientId = githubId; o.ClientSecret = githubSecret; });
+        }
         cli.AddReportsPdf(o => o.ChromiumPath = Environment.GetEnvironmentVariable("QCLI_DEMO_CHROMIUM") ?? "");
 
         // ---------------------------------------------------------------

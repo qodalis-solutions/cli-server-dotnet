@@ -36,6 +36,8 @@
     <!-- The content plugin's recorded RSS and Atom feeds (never the network), in content-fixtures/ -->
     <None Include="content-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="messaging-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The identity plugin's shared vectors (a copy of web-cli docs/superpowers/specs/2026-12-23-identity-vectors.json, run by every server), in identity-fixtures/ -->
+    <None Include="identity-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- Report definitions embedded in this assembly (the embedded definition source's test) -->
     <EmbeddedResource Include="reports-embedded\*.report.json" LogicalName="reports-embedded.%(Filename)%(Extension)" />
     <!-- The weather plugin's fixtures (shared with cli-server-node: Open-Meteo answers and the expected answers), in weather-fixtures/ -->
@@ -73,6 +75,8 @@
     <ProjectReference Include="..\..\plugins\content-efcore\Qodalis.Cli.Plugin.Content.EfCore.csproj" />
     <ProjectReference Include="..\..\plugins\reports\Qodalis.Cli.Plugin.Reports.csproj" />
     <ProjectReference Include="..\..\plugins\reports-xlsx\Qodalis.Cli.Plugin.Reports.Xlsx.csproj" />
+    <ProjectReference Include="..\..\plugins\identity\Qodalis.Cli.Plugin.Identity.csproj" />
+    <ProjectReference Include="..\..\plugins\identity-github\Qodalis.Cli.Plugin.Identity.GitHub.csproj" />
     <ProjectReference Include="..\..\plugins\reports-pdf\Qodalis.Cli.Plugin.Reports.Pdf.csproj" />
     <ProjectReference Include="..\..\plugins\reports-efcore\Qodalis.Cli.Plugin.Reports.EfCore.csproj" />
     <ProjectReference Include="..\..\plugins\messaging\Qodalis.Cli.Plugin.Messaging.csproj" />

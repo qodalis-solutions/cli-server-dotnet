@@ -19,6 +19,11 @@ public sealed class UsersEfCorePluginEntry : ICliPluginEntry
     public void Register(CliPluginContext context)
     {
         var (_, configure, tables) = context.EfStore("Users storage", "The database the API tokens are kept in", "users.db");
-        if (configure != null) context.Builder.AddEfCoreApiTokenStore(configure, o => tables(o));
+        if (configure != null)
+        {
+            context.Builder.AddEfCoreApiTokenStore(configure, o => tables(o));
+            // The identity plugin's links, when it is there, share the database (its table is created on first use)
+            context.Builder.AddEfCoreIdentityStore(configure, o => tables(o));
+        }
     }
 }

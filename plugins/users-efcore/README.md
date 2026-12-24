@@ -120,3 +120,17 @@ Its settings (config provider `users-efcore` unless noted; code options are thei
 ## License
 
 MIT
+
+
+## Identity links (`QcliIdentities`)
+
+The [identity plugin](../identity/README.md)'s links (a user's account at GitHub and the like) can live in the same database:
+
+```csharp
+cli.AddIdentity(o => o.AllowSignUp()).AddGitHub(o => { ... });
+cli.AddEfCoreIdentityStore(o => o.UseNpgsql(connectionString));   // before or after AddIdentity
+```
+
+The `QcliIdentities` table is created on first use, also inside a database that already has other tables (`Id` primary key `PK_QcliIdentities`, `UserId`, `Provider` 32, `Subject` 255, `Login` 255 null, `Email` 320 null, `CreatedAt`, `LastUsedAt` as epoch milliseconds; unique indexes `IX_QcliIdentities_Provider_Subject` and `IX_QcliIdentities_UserId_Provider`, so a user has at most one link per provider). The table has **no foreign key to a users table**: the users plugin's users are in memory or in the host's own store, so this package cannot know the table. The identity plugin removes a user's links itself (`RemoveAllForUserAsync`, and a link whose user is gone is dropped at its next sign-in); a host with its own users table can add `FK_QcliIdentities_<users table>_UserId ... ON DELETE CASCADE` in its migrations.
+
+A host that manages its database with migrations maps the table with `modelBuilder.ApplyIdentityStorageModel()`; with the databases plugin, `d.AddIdentityStoreSchema("cli")` makes it a source of a database. The plugin entry (`users-efcore`) shares its database with the identity links too.
