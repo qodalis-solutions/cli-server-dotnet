@@ -1099,7 +1099,9 @@ sign-out, expiry and revocation. The control messages `connected`, `disconnect` 
 | [`Qodalis.Cli.Plugin.Users`](plugins/users) | Users, sessions, groups, permissions, API tokens | `cli.AddUsers(...)` + `app.UseQodalisUsers()` |
 | [`Qodalis.Cli.Plugin.Audit`](plugins/audit) | Audit log: who did what and when (the users plugin adds it) | `cli.AddAudit()` |
 | [`Qodalis.Cli.Plugin.Audit.EfCore`](plugins/audit-efcore) | EF Core audit log storage | `cli.AddEfCoreAuditStore(...)` |
-| [`Qodalis.Cli.Plugin.Users.EfCore`](plugins/users-efcore) | EF Core API token storage | `cli.AddEfCoreApiTokenStore(...)` |
+| [`Qodalis.Cli.Plugin.Users.EfCore`](plugins/users-efcore) | EF Core API token storage, and the identity plugin's links (`QcliIdentities`) | `cli.AddEfCoreApiTokenStore(...)`, `cli.AddEfCoreIdentityStore(...)` |
+| [`Qodalis.Cli.Plugin.Identity`](plugins/identity) | Sign in with external providers on top of the users plugin: the provider flow (authorization code with PKCE), sign-up, linked accounts, the password-form switch, `identity` commands; a provider is always its own plugin | `cli.AddIdentity(...)` |
+| [`Qodalis.Cli.Plugin.Identity.GitHub`](plugins/identity-github) | "Continue with GitHub" for the identity plugin: the verified primary email, an optional organization allow-list | `cli.AddIdentity().AddGitHub(o => { o.ClientId = ...; o.ClientSecret = ...; })` |
 | [`Qodalis.Cli.Plugin.PublicApi`](plugins/public-api) | Public API: host routes guarded by host tokens with per-account quotas, usage per token, the public OpenAPI document and Swagger UI | `cli.AddPublicApi(...)` + `app.UseQodalisPublicApi()` + `.RequirePublicApi("rates:read")` |
 | [`Qodalis.Cli.Plugin.PublicApi.EfCore`](plugins/public-api-efcore) | EF Core usage counters, shared by every process | `cli.AddEfCorePublicApiUsageStore(...)` |
 | [`Qodalis.Cli.Plugin.Docs`](plugins/docs) | Markdown guides from folders or code, served as JSON and read with `docs` | `cli.AddDocs(...)` + `app.UseQodalisDocs()` |

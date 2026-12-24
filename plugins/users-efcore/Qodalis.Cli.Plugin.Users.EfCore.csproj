@@ -5,12 +5,12 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Users.EfCore</RootNamespace>
     <Version>1.0.0-beta.53</Version>
-    <Description>Entity Framework Core store for the Qodalis CLI Server API tokens (users plugin)</Description>
+    <Description>Entity Framework Core stores for the Qodalis CLI Server users plugin (API tokens) and the identity plugin (linked sign-in accounts)</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
     <PackageProjectUrl>https://qodalis.com/</PackageProjectUrl>
     <RepositoryUrl>https://github.com/qodalis-solutions/cli-server-dotnet</RepositoryUrl>
-    <PackageTags>cli;qodalis;users;tokens;efcore;entityframework</PackageTags>
+    <PackageTags>cli;qodalis;users;tokens;identity;efcore;entityframework</PackageTags>
     <PackageOutputPath>nupkg\</PackageOutputPath>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -25,6 +25,8 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../users/Qodalis.Cli.Plugin.Users.csproj" />
+    <!-- The identity plugin's link store (QcliIdentities) lives here too -->
+    <ProjectReference Include="../identity/Qodalis.Cli.Plugin.Identity.csproj" />
     <ProjectReference Include="../databases-efcore/Qodalis.Cli.Plugin.Databases.EfCore.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.13" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.13" />

@@ -19,6 +19,8 @@ COPY plugins/portal/Qodalis.Cli.Plugin.Portal.csproj plugins/portal/
 COPY plugins/content/Qodalis.Cli.Plugin.Content.csproj plugins/content/
 COPY plugins/reports/Qodalis.Cli.Plugin.Reports.csproj plugins/reports/
 COPY plugins/reports-xlsx/Qodalis.Cli.Plugin.Reports.Xlsx.csproj plugins/reports-xlsx/
+COPY plugins/identity/Qodalis.Cli.Plugin.Identity.csproj plugins/identity/
+COPY plugins/identity-github/Qodalis.Cli.Plugin.Identity.GitHub.csproj plugins/identity-github/
 COPY plugins/reports-pdf/Qodalis.Cli.Plugin.Reports.Pdf.csproj plugins/reports-pdf/
 COPY plugins/messaging/Qodalis.Cli.Plugin.Messaging.csproj plugins/messaging/
 COPY plugins/messaging-smtp/Qodalis.Cli.Plugin.Messaging.Smtp.csproj plugins/messaging-smtp/
