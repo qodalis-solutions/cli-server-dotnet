@@ -30,6 +30,7 @@ public static class CliBuilderAuditExtensions
         {
             builder.Services.AddSingleton<AuditPluginMarker>();
             builder.AddInstalledPlugin(typeof(CliAuditController).Assembly);
+            builder.AddEventsOnce(typeof(CliAuditController).Assembly.GetName().Name!, AuditEvents.Declare);
             builder.AddApplicationPart(typeof(CliAuditController).Assembly);
             // The Console's Audit page, when the package carries its build
             builder.AddConsoleModule(CliConsoleModules.Audit, typeof(CliAuditController).Assembly);

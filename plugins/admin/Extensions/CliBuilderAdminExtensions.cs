@@ -34,6 +34,7 @@ public static class CliBuilderAdminExtensions
     public static CliBuilder AddAdmin(this CliBuilder builder, Action<AdminConfig>? configure = null)
     {
         builder.AddInstalledPlugin(typeof(AdminConfig).Assembly);
+        builder.AddEventsOnce(typeof(AdminConfig).Assembly.GetName().Name!, AdminEvents.Declare);
         builder.Services.AddSingleton(sp =>
         {
             var logger = sp.GetRequiredService<ILogger<AdminConfig>>();
