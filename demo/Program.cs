@@ -28,6 +28,7 @@ using Qodalis.Cli.Plugin.PublicApi;
 using Qodalis.Cli.Plugin.Docs;
 using Qodalis.Cli.Plugin.Portal;
 using Qodalis.Cli.Plugin.Content;
+using Qodalis.Cli.Plugin.Flows;
 using Qodalis.Cli.Plugin.Messaging;
 using Qodalis.Cli.Plugin.Messaging.Fcm;
 using Qodalis.Cli.Plugin.Messaging.Resend;
@@ -415,6 +416,12 @@ builder.Services
         // `capture` keeps every message in the Console's Messaging page instead of sending it; add a real provider there
         // (smtp, resend, fcm, telegram) or in code with AddMessagingResend() and o.AddProvider(...).
         cli.AddMessaging(m => m.DevProvider = "capture").AddMessagingSmtp().AddMessagingResend().AddMessagingFcm().AddMessagingTelegram();
+
+        // ---------------------------------------------------------------
+        // Flows: automations of a trigger and steps (in memory here; see Qodalis.Cli.Plugin.Flows.EfCore). The steps of the jobs and messaging
+        // plugins (jobs.trigger, messaging.send) are in the catalog; the API is /api/v1/qcli/flows.
+        // ---------------------------------------------------------------
+        cli.AddFlows();
     })
     .AddJsonOptions(options =>
     {

@@ -24,7 +24,12 @@ public static class FlowRunStatuses
 }
 
 /// <summary>The trigger of a flow as kept in columns (of the published version, else of the draft), so lists and the trigger index read no document.</summary>
-public sealed record FlowTrigger(string Type = "trigger.manual", string? Event = null, string? Filter = null, string? Cron = null, string? TimeZone = null);
+public sealed record FlowTrigger(
+    string Type = "trigger.manual",
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Event = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Filter = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Cron = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? TimeZone = null);
 
 /// <summary>The limits of the published version (else of the draft), kept as columns so the worker and the trigger index read no document.</summary>
 public sealed record FlowLimitColumns(int MaxConcurrentRuns = 10, string Overlap = "queue", int MaxQueued = 1000);

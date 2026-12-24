@@ -6,8 +6,13 @@ namespace Qodalis.Cli.Plugin.Flows;
 
 /// <summary>One row of <c>GET /flows/steps</c>.</summary>
 public sealed record FlowStepCatalogEntry(
-    string Type, string Title, string Group, string? Icon, string? Description, IReadOnlyList<string> Ports, JsonObject ConfigSchema, JsonObject? OutputSchema,
-    IReadOnlyList<string> RequiredPermissions, bool Available, string? UnavailableReason, string Plugin);
+    string Type, string Title, string Group,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Icon,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Description,
+    IReadOnlyList<string> Ports, JsonObject ConfigSchema,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] JsonObject? OutputSchema,
+    IReadOnlyList<string> RequiredPermissions, bool Available,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? UnavailableReason, string Plugin);
 
 /// <summary>The step types flows can use: the built-in ones, and those plugins and the host add.</summary>
 public sealed class FlowStepRegistry

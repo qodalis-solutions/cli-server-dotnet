@@ -108,6 +108,7 @@ public class OfficialPluginDependenciesTests
             $"data-explorer-postgres: {source}",
             $"data-explorer-redis: {source}",
             $"data-explorer-sql: {source}",
+            "flows: requires ; optional jobs=*,messaging=*; capabilities ; provides flows",
             "identity: requires users=*; optional ; capabilities ; provides identity",
             "identity-github: requires identity=*; optional ; capabilities ; provides ",
             "portal: requires ; optional docs=*,public-api=*; capabilities ; provides ",

@@ -11,6 +11,7 @@ using Qodalis.Cli.Abstractions.Jobs;
 using Qodalis.Cli.Abstractions.Notifications;
 using Qodalis.Cli.Plugin.Flows;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Abstractions.Actions;
 
 namespace Qodalis.Cli.Extensions;
 
@@ -18,26 +19,51 @@ namespace Qodalis.Cli.Extensions;
 public static class FlowsBuilderExtensions
 {
     /// <summary>
-    /// Adds the flows service: the step registry with the built-in step types, an in-memory store (<c>AddFlowsEfCore</c> replaces it, in either order),
-    /// the <c>flow:*</c> events, <see cref="FlowsService"/>, and the run engine with its <see cref="FlowWorker"/> (a hosted service) and compiled cache. The event and schedule triggers (<see cref="FlowTriggers"/>, a hosted service; schedules need the jobs plugin) and
-    /// the API come with later parts of the plugin. Once per builder.
+    /// Adds the flows plugin: the step registry with the built-in step types, an in-memory store (<c>AddFlowsEfCore</c> or
+    /// <see cref="CliFlowsBuilder.UseStore(IFlowsStore)"/> replaces it, in either order), the <c>flow:*</c> events and the <c>flows:*</c> permissions,
+    /// <see cref="FlowsService"/>, the run engine with its <see cref="FlowWorker"/> (a hosted service), the event and schedule triggers
+    /// (<see cref="FlowTriggers"/>, a hosted service; schedules need the jobs plugin), the daily prune of old runs, the API (<c>/api/v1/qcli/flows</c>,
+    /// gated by <c>flows:read</c>; the service checks the finer permissions) and the Console's Flows page when the package carries its build.
+    /// Other plugins share step types as <see cref="IFlowStepProvider"/>s in the container, whatever the order. Once per builder.
     /// </summary>
-    public static CliBuilder AddFlows(this CliBuilder builder, Action<FlowsServiceSettings>? configure = null)
+    /// <example>
+    /// <code>
+    /// cli.AddFlows(f =&gt; f.SetSecrets(new Dictionary&lt;string, string&gt; { ["API_KEY"] = "..." }).AddStep(myStep));
+    /// </code>
+    /// </example>
+    public static CliBuilder AddFlows(this CliBuilder builder, Action<CliFlowsBuilder>? configure = null)
     {
         if (builder.Services.Any(d => d.ServiceType == typeof(FlowsService))) return builder;
-        var settings = new FlowsServiceSettings();
-        configure?.Invoke(settings);
+        var options = new CliFlowsBuilder();
+        configure?.Invoke(options);
+        var settings = options.Settings;
+        var assembly = typeof(FlowsService).Assembly;
 
+        builder.AddInstalledPlugin(assembly);
         builder.AddEventsOnce(FlowsEvents.Source, FlowsEvents.Declare);
         builder.AddPermissionsOnce("flows", p => p.Group("Flows")
-            .Add(FlowsPermissions.Read, "See flows, their versions and runs")
-            .Add(FlowsPermissions.Edit, "Create, change, duplicate and delete flows")
+            .Add(FlowsPermissions.Read, "See flows, their versions, runs and the step catalog")
+            .Add(FlowsPermissions.Edit, "Create, change, duplicate, restore and delete flows")
             .Add(FlowsPermissions.Publish, "Publish versions of flows and enable or disable them")
             .Add(FlowsPermissions.Run, "Start, cancel and retry runs of flows")
             .Add(FlowsPermissions.Admin, "Prune runs and manage the flow definition sources"));
-        builder.Services.TryAddSingleton(TimeProvider.System);
+        // Any signed-in caller with flows:read reaches the API; the service checks edit, publish, run and admin per action
+        builder.AddRoutePermission(FlowsController.Prefix, FlowsPermissions.Read, FlowsPermissions.Read);
+        if (options.Time != null) builder.Services.Replace(ServiceDescriptor.Singleton(options.Time));
+        else builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.AddSingleton(settings);
-        builder.Services.TryAddSingleton<IFlowsStore, InMemoryFlowsStore>();
+        if (options.Store != null)
+        {
+            builder.Services.RemoveAll<IFlowsStore>();
+            builder.Services.AddSingleton(options.Store);
+        }
+        else if (options.StoreType != null)
+        {
+            builder.Services.RemoveAll<IFlowsStore>();
+            builder.Services.AddSingleton(typeof(IFlowsStore), options.StoreType);
+        }
+        else builder.Services.TryAddSingleton<IFlowsStore, InMemoryFlowsStore>();
+        Func<AuditEntry, CancellationToken, Task> audit(IServiceProvider sp) => options.Audit ?? ((entry, _) => sp.GetService<IAuditStore>()?.LogAsync(entry) ?? Task.CompletedTask);
         builder.Services.AddSingleton(sp =>
         {
             var registry = new FlowStepRegistry();
@@ -50,8 +76,10 @@ public static class FlowsBuilderExtensions
                 Catalog = sp.GetService<ICliEventCatalog>(),
                 Notifications = () => sp.GetService<ICliNotifications>(),
             });
+            foreach (var (step, plugin) in options.HostSteps) registry.Register(step, plugin);
             return registry;
         });
+        builder.Services.AddSingleton<FlowStepsCatalogCache>();
         builder.Services.AddSingleton(sp =>
         {
             var catalog = sp.GetRequiredService<ICliPermissionCatalog>();
@@ -65,7 +93,7 @@ public static class FlowsBuilderExtensions
                 Settings = sp.GetRequiredService<FlowsServiceSettings>(),
                 HasPermission = name => catalog.Find(name) != null,
                 CommandPermissions = command => sp.GetService<ICliPluginCommandExecutor>()?.RequiredPermissions(command) ?? [],
-                Audit = (entry, ct) => sp.GetService<IAuditStore>()?.LogAsync(entry) ?? Task.CompletedTask,
+                Audit = audit(sp),
                 // A run queued, cancelled or retried: the worker looks at it now instead of at its next poll
                 OnRunQueued = () => sp.GetService<FlowWorker>()?.Wake(),
             });
@@ -106,10 +134,10 @@ public static class FlowsBuilderExtensions
         });
         builder.Services.AddSingleton(sp => new FlowPluginSteps(sp.GetRequiredService<FlowStepRegistry>(), FlowPluginSteps.FromProviders(sp.GetServices<IFlowStepProvider>),
             sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
-        // Before the worker and the triggers: the plugins' step types are in the registry when runs start
+        // Before the worker and the triggers: the plugins' step types are in the registry when runs start. Plugins share them as IFlowStepProviders in the
+        // container, so they reach flows however the plugin was added (as an entry or directly) and in either order
         builder.Services.AddHostedService(sp => new FlowPluginStepsStarter(sp.GetRequiredService<FlowPluginSteps>(), sp.GetRequiredService<ICliEventBus>(),
             sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
-        builder.Services.AddHostedService(sp => sp.GetRequiredService<FlowWorker>());
         builder.Services.AddSingleton(sp => new FlowTriggers(new FlowTriggersOptions
         {
             Store = sp.GetRequiredService<IFlowsStore>(),
@@ -117,11 +145,21 @@ public static class FlowsBuilderExtensions
             TimeProvider = sp.GetRequiredService<TimeProvider>(),
             Jobs = sp.GetService<ICliJobRegistry>(),
             Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"),
-            Audit = (entry, ct) => sp.GetService<IAuditStore>()?.LogAsync(entry) ?? Task.CompletedTask,
+            Audit = audit(sp),
             Wake = () => sp.GetService<FlowWorker>()?.Wake(),
         }));
-        builder.Services.AddHostedService(sp => sp.GetRequiredService<FlowTriggers>());
+        // No worker, triggers or prune (tests and tooling): the service and the API still work
+        if (options.BackgroundWork)
+        {
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<FlowWorker>());
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<FlowTriggers>());
+            builder.Services.AddHostedService(sp => new FlowsBackground(sp.GetRequiredService<FlowsService>(), sp.GetRequiredService<FlowsServiceSettings>(), sp.GetService<ICliJobRegistry>(),
+                sp.GetRequiredService<TimeProvider>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
+        }
         builder.Services.AddSingleton<ICliAttentionProvider, FlowsAttentionProvider>();
+        builder.AddApplicationPart(assembly);
+        // The Console's Flows page, when the package carries its build (@qodalis/console-module-flows is not published yet: the plugin works without it)
+        if (options.ConsolePage) builder.AddConsoleModule(FlowsConsolePage.Module, assembly);
         return builder;
     }
 }
