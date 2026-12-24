@@ -214,7 +214,7 @@ public sealed class FlowsEnv
                 quiet = 0;
                 continue;
             }
-            if (++quiet < 3) continue;
+            if (++quiet < 15) continue;
             quiet = 0;
             if (Time.NextDue is { } due) Time.Advance(due > Time.Peek ? due - Time.Peek : TimeSpan.Zero);
             if (watch.ElapsedMilliseconds > timeoutMs) throw new TimeoutException("stuck: the task did not settle");
