@@ -1,0 +1,402 @@
+namespace Qodalis.Cli.Plugin.Flows;
+
+/// <summary>
+/// Flows in memory (lost on a restart; the default without a database). Keeps the 1,000 newest finished runs and their steps. Every method runs to
+/// completion under one lock, so each is atomic. Callers never share objects with the store.
+/// </summary>
+public sealed class InMemoryFlowsStore : IFlowsStore
+{
+    private readonly object _lock = new();
+    private readonly Dictionary<string, FlowRecord> _flows = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Dictionary<int, FlowVersionRecord>> _versions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, FlowRunRecord> _runs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SortedDictionary<int, FlowRunStepRecord>> _steps = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _dedup = new(StringComparer.Ordinal);
+
+    public string Kind => "memory";
+
+    public Task ReadyAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+    private static Task<T> Done<T>(T value) => Task.FromResult(value);
+
+    private static FlowPage<T> Page<T>(List<T> all, FlowPageRequest paging) => new([.. all.Skip(paging.Skip).Take(paging.Size)], all.Count);
+
+    // ------------------------------------------------------------------ flows
+
+    public Task<FlowPage<FlowListRow>> ListFlowsAsync(FlowListQuery query, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var needle = query.Q?.Trim().ToLowerInvariant();
+            var rows = _flows.Values
+                .Where(f => string.IsNullOrEmpty(needle) || f.Name.ToLowerInvariant().Contains(needle, StringComparison.Ordinal) || f.Title.ToLowerInvariant().Contains(needle, StringComparison.Ordinal))
+                .Where(f => query.Enabled == null || f.Enabled == query.Enabled)
+                .Where(f => string.IsNullOrEmpty(query.Origin) || (query.Origin is FlowOrigins.Ui or FlowOrigins.Code ? f.Origin == query.Origin : f.OriginSource == query.Origin))
+                .OrderBy(f => f.Name, StringComparer.Ordinal)
+                .Select(f => f.ToListRow())
+                .ToList();
+            return Done(Page(rows, query.Paging));
+        }
+    }
+
+    public Task<IReadOnlyList<FlowTriggerRow>> ListTriggerFlowsAsync(CancellationToken ct = default)
+    {
+        lock (_lock)
+            return Done<IReadOnlyList<FlowTriggerRow>>([.. _flows.Values.Where(f => f.Enabled && f.PublishedVersion != null).Select(f => new FlowTriggerRow(f.Id, f.Name, f.PublishedVersion!.Value, f.Trigger, f.Limits))]);
+    }
+
+    public Task<FlowRecord?> GetFlowAsync(string idOrName, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (_flows.TryGetValue(idOrName, out var byId)) return Done<FlowRecord?>(byId.Copy());
+            return Done<FlowRecord?>(_flows.Values.FirstOrDefault(f => f.Name == idOrName)?.Copy());
+        }
+    }
+
+    private bool NameTaken(string name, string exceptId) => _flows.Values.Any(f => f.Name == name && f.Id != exceptId);
+
+    public Task InsertFlowAsync(FlowRecord flow, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (_flows.ContainsKey(flow.Id)) throw new InvalidOperationException($"flow {flow.Id} exists");
+            if (NameTaken(flow.Name, flow.Id)) throw new FlowNameTakenException(flow.Name);
+            _flows[flow.Id] = flow.Copy();
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task<bool> UpdateFlowAsync(FlowRecord flow, int expectedRevision, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_flows.TryGetValue(flow.Id, out var current) || current.DraftRevision != expectedRevision) return Done(false);
+            if (NameTaken(flow.Name, flow.Id)) throw new FlowNameTakenException(flow.Name);
+            _flows[flow.Id] = flow.Copy() with { DraftRevision = expectedRevision + 1, CreatedAt = current.CreatedAt, CreatedBy = current.CreatedBy, LastRun = current.LastRun };
+            return Done(true);
+        }
+    }
+
+    public Task<bool> SetFlowStateAsync(string id, FlowStatePatch patch, FlowStamp stamp, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_flows.TryGetValue(id, out var f)) return Done(false);
+            _flows[id] = f with
+            {
+                Enabled = patch.Enabled ?? f.Enabled,
+                Missing = patch.Missing ?? f.Missing,
+                EnabledBySource = patch.EnabledBySource ?? f.EnabledBySource,
+                PublishedVersion = patch.PublishedVersion is { } pv ? pv.Value : f.PublishedVersion,
+                HasDraftChanges = patch.DraftChanged ?? f.HasDraftChanges,
+                Trigger = patch.Trigger ?? f.Trigger,
+                Limits = patch.Limits ?? f.Limits,
+                ContentHash = patch.ContentHash is { } ch ? ch.Value : f.ContentHash,
+                Origin = patch.Origin ?? f.Origin,
+                OriginSource = patch.OriginSource is { } os ? os.Value : f.OriginSource,
+                OriginDetail = patch.OriginDetail is { } od ? od.Value : f.OriginDetail,
+                UpdatedAt = stamp.UpdatedAt,
+                UpdatedBy = stamp.UpdatedBy is { } ub ? ub.Value : f.UpdatedBy,
+            };
+            return Done(true);
+        }
+    }
+
+    public Task DeleteFlowAsync(string id, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            _flows.Remove(id);
+            _versions.Remove(id);
+            foreach (var run in _runs.Values.Where(r => r.FlowId == id).ToList()) RemoveRun(run.Id);
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task<FlowChangeStamp> ChangeStampAsync(CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            string? latest = null;
+            foreach (var f in _flows.Values) if (latest == null || string.CompareOrdinal(f.UpdatedAt, latest) > 0) latest = f.UpdatedAt;
+            return Done(new FlowChangeStamp(_flows.Count, latest));
+        }
+    }
+
+    // ------------------------------------------------------------------ versions
+
+    public Task InsertVersionAsync(FlowVersionRecord version, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_versions.TryGetValue(version.FlowId, out var byNumber)) _versions[version.FlowId] = byNumber = [];
+            if (byNumber.ContainsKey(version.Version)) throw new InvalidOperationException($"version {version.Version} of {version.FlowId} exists");
+            byNumber[version.Version] = version.Copy();
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task<FlowVersionRecord?> GetVersionAsync(string flowId, int version, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(_versions.TryGetValue(flowId, out var by) && by.TryGetValue(version, out var v) ? v.Copy() : null);
+    }
+
+    public Task<FlowPage<FlowVersionListRow>> ListVersionsAsync(string flowId, FlowPageRequest paging, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var rows = (_versions.TryGetValue(flowId, out var by) ? by.Values.AsEnumerable() : [])
+                .OrderByDescending(v => v.Version)
+                .Select(v => new FlowVersionListRow { FlowId = v.FlowId, Version = v.Version, Note = v.Note, PublishedAt = v.PublishedAt, PublishedBy = v.PublishedBy })
+                .ToList();
+            return Done(Page(rows, paging));
+        }
+    }
+
+    // ------------------------------------------------------------------ runs
+
+    private void TouchLastRun(FlowRunRecord run)
+    {
+        if (!_flows.TryGetValue(run.FlowId, out var flow)) return;
+        var at = run.StartedAt ?? run.CreatedAt;
+        if (flow.LastRun == null || flow.LastRun.Id == run.Id || string.CompareOrdinal(flow.LastRun.StartedAt, at) <= 0)
+            _flows[run.FlowId] = flow with { LastRun = new FlowLastRun(run.Id, run.Status, at) };
+    }
+
+    private void RemoveRun(string id)
+    {
+        if (_runs.TryGetValue(id, out var run) && run.DedupKey != null) _dedup.Remove(run.DedupKey);
+        _runs.Remove(id);
+        _steps.Remove(id);
+    }
+
+    /// <summary>Keeps the newest 1,000 finished runs (by completion).</summary>
+    private void Trim()
+    {
+        var finished = _runs.Values.Where(r => FlowRunStatuses.Finished.Contains(r.Status)).OrderBy(r => r.CompletedAt ?? r.CreatedAt, StringComparer.Ordinal).ToList();
+        if (finished.Count <= FlowStoreLimits.MemoryFinishedRunCap) return;
+        foreach (var run in finished.Take(finished.Count - FlowStoreLimits.MemoryFinishedRunCap)) RemoveRun(run.Id);
+    }
+
+    private bool Add(FlowRunRecord run)
+    {
+        if (_runs.ContainsKey(run.Id)) throw new InvalidOperationException($"run {run.Id} exists");
+        if (run.DedupKey != null && _dedup.ContainsKey(run.DedupKey)) return false;
+        _runs[run.Id] = run.Copy();
+        if (run.DedupKey != null) _dedup[run.DedupKey] = run.Id;
+        TouchLastRun(run);
+        return true;
+    }
+
+    public Task<bool> InsertRunAsync(FlowRunRecord run, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var added = Add(run);
+            if (added) Trim();
+            return Done(added);
+        }
+    }
+
+    public Task<int> InsertRunsAsync(IReadOnlyList<FlowRunRecord> runs, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var added = 0;
+            foreach (var run in runs) if (Add(run)) added++;
+            if (added > 0) Trim();
+            return Done(added);
+        }
+    }
+
+    private Dictionary<string, int> Active(IReadOnlyCollection<string>? flowIds)
+    {
+        var only = flowIds == null ? null : new HashSet<string>(flowIds, StringComparer.Ordinal);
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var run in _runs.Values)
+        {
+            if (!FlowRunStatuses.Slot.Contains(run.Status) || (only != null && !only.Contains(run.FlowId))) continue;
+            counts[run.FlowId] = counts.GetValueOrDefault(run.FlowId) + 1;
+        }
+        return counts;
+    }
+
+    public Task<IReadOnlyDictionary<string, int>> ActiveRunCountsAsync(IReadOnlyCollection<string>? flowIds = null, CancellationToken ct = default)
+    {
+        lock (_lock) return Done<IReadOnlyDictionary<string, int>>(Active(flowIds));
+    }
+
+    public Task<IReadOnlyDictionary<string, FlowRunCounts>> RunCountsAsync(IReadOnlyCollection<string> flowIds, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var only = new HashSet<string>(flowIds, StringComparer.Ordinal);
+            var queued = new Dictionary<string, int>(StringComparer.Ordinal);
+            var active = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var run in _runs.Values)
+            {
+                if (!only.Contains(run.FlowId) || !FlowRunStatuses.Active.Contains(run.Status)) continue;
+                var bucket = run.Status == FlowRunStatuses.Queued ? queued : active;
+                bucket[run.FlowId] = bucket.GetValueOrDefault(run.FlowId) + 1;
+            }
+            return Done<IReadOnlyDictionary<string, FlowRunCounts>>(queued.Keys.Concat(active.Keys).Distinct().ToDictionary(k => k, k => new FlowRunCounts(queued.GetValueOrDefault(k), active.GetValueOrDefault(k)), StringComparer.Ordinal));
+        }
+    }
+
+    public Task<int> QueuedRunCountAsync(string flowId, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(_runs.Values.Count(r => r.FlowId == flowId && r.Status == FlowRunStatuses.Queued));
+    }
+
+    public Task<int> UnfinishedRunCountAsync(string flowId, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(_runs.Values.Count(r => r.FlowId == flowId && FlowRunStatuses.Active.Contains(r.Status)));
+    }
+
+    public Task<IReadOnlyList<FlowRunRecord>> ClaimRunsAsync(string now, int limit, FlowClaim claim, Func<string, int> maxConcurrent, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            bool Due(FlowRunRecord r) =>
+                r.Status == FlowRunStatuses.Queued
+                || (r.Status == FlowRunStatuses.Waiting && (r.CancelRequested || (r.WakeAt != null && string.CompareOrdinal(r.WakeAt, now) <= 0)))
+                || (r.Status == FlowRunStatuses.Running && (r.LeaseUntil == null || string.CompareOrdinal(r.LeaseUntil, now) < 0));
+            var cap = Math.Max(limit * FlowStoreLimits.ClaimCandidateFactor, FlowStoreLimits.ClaimCandidateMinimum);
+            var candidates = _runs.Values.Where(Due).OrderBy(r => r.CreatedAt, StringComparer.Ordinal).ThenBy(r => r.Id, StringComparer.Ordinal).Take(cap).ToList();
+            var queuedFlows = candidates.Where(r => r.Status == FlowRunStatuses.Queued && !r.CancelRequested).Select(r => r.FlowId).Distinct().ToList();
+            var active = Active(queuedFlows);
+            var picked = new List<FlowRunRecord>();
+            var taken = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var run in candidates)
+            {
+                if (picked.Count >= limit) break;
+                // A run with a cancel requested needs no slot: the engine only ends it
+                if (run.Status == FlowRunStatuses.Queued && !run.CancelRequested)
+                {
+                    if (active.GetValueOrDefault(run.FlowId) + taken.GetValueOrDefault(run.FlowId) >= maxConcurrent(run.FlowId)) continue;
+                    taken[run.FlowId] = taken.GetValueOrDefault(run.FlowId) + 1;
+                }
+                picked.Add(run);
+            }
+            var claimed = new List<FlowRunRecord>();
+            foreach (var run in picked)
+            {
+                var updated = run with { Status = FlowRunStatuses.Running, ClaimToken = claim.Token, LeaseUntil = claim.LeaseUntil };
+                _runs[run.Id] = updated;
+                claimed.Add(updated.Copy());
+            }
+            return Done<IReadOnlyList<FlowRunRecord>>(claimed);
+        }
+    }
+
+    public Task<bool> SaveRunAsync(FlowRunRecord run, string claimToken, FlowStepWrites? steps = null, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_runs.TryGetValue(run.Id, out var current) || current.ClaimToken != claimToken) return Done(false);
+            _runs[run.Id] = run.Copy() with { CancelRequested = current.CancelRequested };
+            if (current.DedupKey != run.DedupKey)
+            {
+                if (current.DedupKey != null) _dedup.Remove(current.DedupKey);
+                if (run.DedupKey != null) _dedup[run.DedupKey] = run.Id;
+            }
+            if (!_steps.TryGetValue(run.Id, out var rows)) _steps[run.Id] = rows = [];
+            foreach (var step in (steps?.Insert ?? []).Concat(steps?.Update ?? [])) rows[step.Seq] = step.Copy();
+            TouchLastRun(run);
+            Trim();
+            return Done(true);
+        }
+    }
+
+    public Task<bool> RenewLeaseAsync(string runId, string claimToken, string leaseUntil, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_runs.TryGetValue(runId, out var run) || run.ClaimToken != claimToken || run.Status != FlowRunStatuses.Running) return Done(false);
+            _runs[runId] = run with { LeaseUntil = leaseUntil };
+            return Done(true);
+        }
+    }
+
+    public Task<bool> ReleaseClaimAsync(string runId, string claimToken, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_runs.TryGetValue(runId, out var run) || run.ClaimToken != claimToken) return Done(false);
+            _runs[runId] = run with { ClaimToken = null, LeaseUntil = null };
+            return Done(true);
+        }
+    }
+
+    public Task<FlowRunRecord?> GetRunAsync(string id, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(_runs.TryGetValue(id, out var run) ? run.Copy() : null);
+    }
+
+    public Task<FlowPage<FlowRunListRow>> ListRunsAsync(FlowRunQuery query, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var rows = _runs.Values
+                .Where(r => string.IsNullOrEmpty(query.FlowId) || r.FlowId == query.FlowId)
+                .Where(r => query.Status == null || query.Status.Contains(r.Status))
+                .Where(r => string.IsNullOrEmpty(query.From) || string.CompareOrdinal(r.CreatedAt, query.From) >= 0)
+                .Where(r => string.IsNullOrEmpty(query.To) || string.CompareOrdinal(r.CreatedAt, query.To) < 0)
+                .OrderByDescending(r => r.CreatedAt, StringComparer.Ordinal).ThenByDescending(r => r.Id, StringComparer.Ordinal)
+                .Select(r => r.ToListRow())
+                .ToList();
+            return Done(Page(rows, query.Paging));
+        }
+    }
+
+    public Task<bool> RequestCancelAsync(string runId, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_runs.TryGetValue(runId, out var run) || !FlowRunStatuses.Active.Contains(run.Status)) return Done(false);
+            _runs[runId] = run with { CancelRequested = true };
+            return Done(true);
+        }
+    }
+
+    public Task<bool> IsCancelRequestedAsync(string runId, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(_runs.TryGetValue(runId, out var run) && run.CancelRequested);
+    }
+
+    public Task<FlowRunRecord?> RetryRunAsync(string runId, System.Text.Json.Nodes.JsonObject state, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_runs.TryGetValue(runId, out var run) || run.Status is not (FlowRunStatuses.Failed or FlowRunStatuses.TimedOut)) return Done<FlowRunRecord?>(null);
+            var updated = run with
+            {
+                Status = FlowRunStatuses.Queued, State = (System.Text.Json.Nodes.JsonObject)state.DeepClone(), Output = null, Error = null, StartedAt = null, CompletedAt = null, WakeAt = null,
+                ClaimToken = null, LeaseUntil = null, CancelRequested = false,
+            };
+            _runs[runId] = updated;
+            TouchLastRun(updated);
+            return Done<FlowRunRecord?>(updated.Copy());
+        }
+    }
+
+    public Task<FlowPage<FlowRunStepRecord>> ListStepsAsync(string runId, FlowPageRequest paging, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var rows = (_steps.TryGetValue(runId, out var by) ? by.Values.AsEnumerable() : []).Select(s => s.Copy()).ToList();
+            return Done(Page(rows, paging));
+        }
+    }
+
+    public Task<int> PruneRunsAsync(string before, int batchSize = FlowStoreLimits.PruneBatchSize, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var old = _runs.Values.Where(r => FlowRunStatuses.Finished.Contains(r.Status) && r.CompletedAt != null && string.CompareOrdinal(r.CompletedAt, before) < 0).ToList();
+            foreach (var run in old) RemoveRun(run.Id);
+            return Done(old.Count);
+        }
+    }
+}
