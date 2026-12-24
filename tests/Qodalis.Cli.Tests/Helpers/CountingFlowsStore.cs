@@ -16,6 +16,9 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
     /// <summary>The save with this ordinal (1-based, counting from the last <see cref="ResetCalls"/>) throws once.</summary>
     public int FailSaveNumber { get; set; }
 
+    /// <summary>Runs before every <see cref="InsertRunsAsync"/> reaches the inner store (hold it, or throw: a database that went away).</summary>
+    public Func<IReadOnlyList<FlowRunRecord>, Task>? OnInsertRuns { get; set; }
+
     public List<string> Calls
     {
         get
@@ -64,7 +67,12 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
 
     public Task<bool> InsertRunAsync(FlowRunRecord run, CancellationToken ct = default) { Record(nameof(InsertRunAsync)); return Inner.InsertRunAsync(run, ct); }
 
-    public Task<int> InsertRunsAsync(IReadOnlyList<FlowRunRecord> runs, CancellationToken ct = default) { Record(nameof(InsertRunsAsync)); return Inner.InsertRunsAsync(runs, ct); }
+    public async Task<int> InsertRunsAsync(IReadOnlyList<FlowRunRecord> runs, CancellationToken ct = default)
+    {
+        Record(nameof(InsertRunsAsync));
+        if (OnInsertRuns is { } hook) await hook(runs);
+        return await Inner.InsertRunsAsync(runs, ct);
+    }
 
     public Task<IReadOnlyList<FlowRunRecord>> ClaimRunsAsync(string now, int limit, FlowClaim claim, Func<string, int> maxConcurrent, CancellationToken ct = default) { Record(nameof(ClaimRunsAsync)); return Inner.ClaimRunsAsync(now, limit, claim, maxConcurrent, ct); }
 
