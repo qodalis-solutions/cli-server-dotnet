@@ -92,3 +92,18 @@ public class FlowRunStepEntity
     public string StartedAt { get; set; } = "";
     public string? CompletedAt { get; set; }
 }
+
+/// <summary>A row of <c>QcliFlowActions</c>: a custom action (contract section 7a); <see cref="GroupName"/> is the palette group (GROUP is a keyword).</summary>
+public class FlowActionEntity
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string GroupName { get; set; } = "Custom";
+    public string DefinitionJson { get; set; } = "{}";
+    public int Revision { get; set; } = 1;
+    public string CreatedAt { get; set; } = "";
+    public string? CreatedBy { get; set; }
+    public string UpdatedAt { get; set; } = "";
+    public string? UpdatedBy { get; set; }
+}

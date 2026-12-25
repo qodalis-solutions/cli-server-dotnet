@@ -1,4 +1,6 @@
 using Qodalis.Cli.Expressions;
+using Qodalis.Cli.Parameters;
+using ParameterList = Qodalis.Cli.Parameters.Parameters;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -182,6 +184,10 @@ public sealed record FlowView : FlowListItem
     public JsonObject Definition { get; init; } = new();
     public int DraftRevision { get; init; }
     public IReadOnlyList<FlowIssue> Issues { get; init; } = [];
+
+    /// <summary>The JSON Schema of what the manual trigger of the draft asks for (from its <c>params</c>, or its own <c>inputSchema</c>); absent when it asks for nothing: the run dialog builds its form from it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public JsonObject? InputSchema { get; init; }
 }
 
 /// <summary>A run without its claim, with the definition it executes (its version's, or its copy of the draft).</summary>
@@ -250,7 +256,7 @@ public sealed partial class FlowsService
     /// <summary>Who may do everything: sources, jobs and code.</summary>
     public static readonly CliPrincipal SystemCaller = new("system", "system", ["*"]);
 
-    private static readonly HashSet<string> ReservedNames = new(["steps", "runs", "schema", "yaml", "import", "sources"], StringComparer.Ordinal);
+    private static readonly HashSet<string> ReservedNames = new(FlowModel.ReservedFlowNames, StringComparer.Ordinal);
 
     private readonly FlowsServiceOptions _options;
     private readonly IFlowsStore _store;
@@ -314,7 +320,7 @@ public sealed partial class FlowsService
         await _bus.PublishAsync(type, data, CliEventAudience.WithPermission(FlowsPermissions.Read), ct);
     }
 
-    private static FlowPageRequest Paging(FlowQuery query)
+    internal static FlowPageRequest Paging(FlowQuery query)
     {
         static int Whole(string? raw, string name, int min, int max, int fallback)
         {
@@ -346,7 +352,18 @@ public sealed partial class FlowsService
         return new FlowView(flow.ToListRow())
         {
             OriginTitle = string.IsNullOrEmpty(title) ? null : title, Definition = (JsonObject)flow.Draft.DeepClone(), DraftRevision = flow.DraftRevision, Issues = IssuesOf(flow.Draft),
+            InputSchema = ManualInputSchema(flow.Draft),
         };
+    }
+
+    /// <summary>The schema a manual trigger asks its input to fit: built from <c>params</c>, or the written <c>inputSchema</c>; null when it asks for nothing.</summary>
+    public static JsonObject? ManualInputSchema(JsonObject definition)
+    {
+        var trigger = (definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => TextOf(n["id"]) == FlowModel.TriggerNodeId);
+        if (trigger == null || TextOf(trigger["type"]) != "trigger.manual") return null;
+        var config = trigger["config"] as JsonObject;
+        if (config?["params"] is JsonArray list && ParameterList.Validate(list, "params").Count == 0) return ParameterList.ToSchema(list);
+        return config?["inputSchema"] is JsonObject written ? (JsonObject)written.DeepClone() : null;
     }
 
     /// <summary>A definition from a request: an object that fits the size limits (its problems are reported by validation), canonicalized.</summary>
@@ -706,9 +723,22 @@ public sealed partial class FlowsService
         }
 
         var triggerNode = (definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => TextOf(n["id"]) == FlowModel.TriggerNodeId);
-        var schema = triggerNode != null && TextOf(triggerNode["type"]) == "trigger.manual" && (triggerNode["config"] as JsonObject)?["inputSchema"] is JsonObject s ? s : null;
-        var input = request.Input ?? new JsonObject();
-        if (schema != null && FlowConfigCheck.CheckInput(schema, input) is { } problem) throw FlowsException.InvalidInput(problem.Field, problem.Message);
+        var manual = triggerNode != null && TextOf(triggerNode["type"]) == "trigger.manual" ? triggerNode["config"] as JsonObject : null;
+        var schema = manual?["inputSchema"] as JsonObject;
+        JsonNode input = request.Input ?? new JsonObject();
+        if (manual?["params"] is JsonArray parameters)
+        {
+            // Parameters: the shared check, defaults applied, no value the list does not name
+            try
+            {
+                input = ParameterList.Check(parameters, request.Input);
+            }
+            catch (ParameterValuesException ex)
+            {
+                throw FlowsException.InvalidInput(ex.Field.Length > 0 ? ex.Field : null, ex.Message);
+            }
+        }
+        else if (schema != null && FlowConfigCheck.CheckInput(schema, input) is { } problem) throw FlowsException.InvalidInput(problem.Field, problem.Message);
 
         // The published version's limits are columns of the flow; another version or the draft brings its own
         var limits = request.Version == null && !request.Draft ? flow.Limits : LimitsOf(definition);

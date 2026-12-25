@@ -13,7 +13,7 @@ namespace Qodalis.Cli.Tests;
 public sealed class FlowsMcpTests
 {
     private static readonly string[] Tools =
-        ["flows_list", "flows_get", "flows_steps", "flows_sources", "flows_schema", "flows_check_yaml", "flows_import", "flows_export", "flows_validate", "flows_save_draft", "flows_publish", "flows_set_enabled", "flows_run", "flows_runs", "flows_run_get", "flows_run_retry", "flows_run_cancel"];
+        ["flows_list", "flows_get", "flows_steps", "flows_sources", "flows_schema", "flows_check_yaml", "flows_import", "flows_export", "flows_validate", "flows_save_draft", "flows_publish", "flows_set_enabled", "flows_run", "flows_runs", "flows_run_get", "flows_run_retry", "flows_run_cancel", "flows_actions_list", "flows_action_get", "flows_action_save", "flows_action_delete", "flows_action_test"];
 
     private static readonly CliPrincipal Sys = FlowsService.SystemCaller;
 
@@ -67,15 +67,18 @@ public sealed class FlowsMcpTests
             Assert.False(t.InputSchema["additionalProperties"]!.GetValue<bool>());
             Assert.True(t.Description.Length > 20);
             Assert.Single(t.RequiredPermissions);
-            Assert.Null(t.Annotations?.DestructiveHint);
+            // The one destructive tool deletes a custom action (a flow has no delete tool)
+            if (t.Name == "flows_action_delete") Assert.True(t.Annotations?.DestructiveHint);
+            else Assert.Null(t.Annotations?.DestructiveHint);
         }
         var perm = tools.ToDictionary(t => t.Name, t => t.RequiredPermissions[0]);
         foreach (var (name, expected) in new Dictionary<string, string>
         {
             ["flows_list"] = "flows:read", ["flows_steps"] = "flows:read", ["flows_save_draft"] = "flows:edit", ["flows_publish"] = "flows:publish", ["flows_set_enabled"] = "flows:publish",
             ["flows_run"] = "flows:run", ["flows_run_retry"] = "flows:run", ["flows_run_cancel"] = "flows:run", ["flows_run_get"] = "flows:read", ["flows_sources"] = "flows:admin",
+            ["flows_actions_list"] = "flows:read", ["flows_action_get"] = "flows:read", ["flows_action_save"] = "flows:edit", ["flows_action_delete"] = "flows:edit", ["flows_action_test"] = "flows:run",
         }) Assert.Equal(expected, perm[name]);
-        foreach (var name in new[] { "flows_list", "flows_get", "flows_steps", "flows_sources", "flows_schema", "flows_check_yaml", "flows_export", "flows_validate", "flows_runs", "flows_run_get" })
+        foreach (var name in new[] { "flows_list", "flows_get", "flows_steps", "flows_sources", "flows_schema", "flows_check_yaml", "flows_export", "flows_validate", "flows_runs", "flows_run_get", "flows_actions_list", "flows_action_get" })
         {
             var annotations = tools.Single(t => t.Name == name).Annotations;
             Assert.True(annotations?.ReadOnlyHint);
@@ -93,8 +96,8 @@ public sealed class FlowsMcpTests
         var own = (await OwnTools(h)).Select(t => t.Name).ToHashSet();
         Assert.Equal(Tools.Order(), await Names(h, "root", own));
         Assert.Empty(await Names(h, "none", own));
-        Assert.Equal(["flows_check_yaml", "flows_export", "flows_get", "flows_list", "flows_run_get", "flows_runs", "flows_schema", "flows_steps", "flows_validate"], await Names(h, "reader", own));
-        Assert.Equal(["flows_check_yaml", "flows_export", "flows_get", "flows_list", "flows_run", "flows_run_cancel", "flows_run_get", "flows_run_retry", "flows_runs", "flows_schema", "flows_steps", "flows_validate"], await Names(h, "runner", own));
+        Assert.Equal(["flows_action_get", "flows_actions_list", "flows_check_yaml", "flows_export", "flows_get", "flows_list", "flows_run_get", "flows_runs", "flows_schema", "flows_steps", "flows_validate"], await Names(h, "reader", own));
+        Assert.Equal(["flows_action_get", "flows_action_test", "flows_actions_list", "flows_check_yaml", "flows_export", "flows_get", "flows_list", "flows_run", "flows_run_cancel", "flows_run_get", "flows_run_retry", "flows_runs", "flows_schema", "flows_steps", "flows_validate"], await Names(h, "runner", own));
     }
 
     [Fact]

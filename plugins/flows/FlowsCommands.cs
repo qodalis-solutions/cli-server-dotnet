@@ -29,7 +29,7 @@ public sealed class FlowsCommands : FlowsProcessor
             new FlowsList(services), new FlowsShow(services), new FlowsValidate(services), new FlowsPublish(services),
             new FlowsEnable(services, "enable"), new FlowsEnable(services, "disable"), new FlowsDuplicate(services), new FlowsDelete(services),
             new FlowsRun(services), new FlowsRuns(services), new FlowsSteps(services),
-            new FlowsCheck(services), new FlowsExport(services), new FlowsImport(services), new FlowsSourcesCommand(services),
+            new FlowsCheck(services), new FlowsExport(services), new FlowsImport(services), new FlowsSourcesCommand(services), new FlowsActionsCommand(services),
         ];
     }
 

@@ -26,6 +26,9 @@ public static class FlowsEvents
             .Add("flow:run-failed", "A run failed or timed out (status failed or timed_out)", group, read,
                 sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"failed","error":{"code":"command_failed","message":"exit 1","nodeId":"notify"}}"""))
             .Add("flow:run-cancelled", "A run was cancelled", group, read, sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"cancelled"}"""))
+            .Add("flow:action-created", "A custom action was created", group, read, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket"}"""))
+            .Add("flow:action-updated", "A custom action was changed", group, read, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket","revision":2}"""))
+            .Add("flow:action-deleted", "A custom action was deleted", group, read, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket"}"""))
             .Add("flow:source-error", "A flow definition source failed to load", group, FlowsPermissions.Admin,
                 sample: Sample("""{"source":"files","detail":"flows/a.flow.yaml","message":"line 3, column 1: bad key"}"""));
     }

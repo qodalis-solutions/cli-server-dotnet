@@ -57,6 +57,20 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
 
     public Task DeleteFlowAsync(string id, CancellationToken ct = default) { Record(nameof(DeleteFlowAsync)); return Inner.DeleteFlowAsync(id, ct); }
 
+    public Task<FlowPage<FlowActionRecord>> ListActionsAsync(string? q, FlowPageRequest paging, CancellationToken ct = default) { Record(nameof(ListActionsAsync)); return Inner.ListActionsAsync(q, paging, ct); }
+
+    public Task<IReadOnlyList<FlowActionRecord>> AllActionsAsync(CancellationToken ct = default) { Record(nameof(AllActionsAsync)); return Inner.AllActionsAsync(ct); }
+
+    public Task<FlowActionRecord?> GetActionAsync(string idOrName, CancellationToken ct = default) { Record(nameof(GetActionAsync)); return Inner.GetActionAsync(idOrName, ct); }
+
+    public Task InsertActionAsync(FlowActionRecord action, CancellationToken ct = default) { Record(nameof(InsertActionAsync)); return Inner.InsertActionAsync(action, ct); }
+
+    public Task<bool> UpdateActionAsync(FlowActionRecord action, int expectedRevision, CancellationToken ct = default) { Record(nameof(UpdateActionAsync)); return Inner.UpdateActionAsync(action, expectedRevision, ct); }
+
+    public Task DeleteActionAsync(string id, CancellationToken ct = default) { Record(nameof(DeleteActionAsync)); return Inner.DeleteActionAsync(id, ct); }
+
+    public Task<FlowChangeStamp> ActionStampAsync(CancellationToken ct = default) { Record(nameof(ActionStampAsync)); return Inner.ActionStampAsync(ct); }
+
     public Task<FlowChangeStamp> ChangeStampAsync(CancellationToken ct = default) { Record(nameof(ChangeStampAsync)); return Inner.ChangeStampAsync(ct); }
 
     public Task InsertVersionAsync(FlowVersionRecord version, CancellationToken ct = default) { Record(nameof(InsertVersionAsync)); return Inner.InsertVersionAsync(version, ct); }

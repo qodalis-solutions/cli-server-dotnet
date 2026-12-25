@@ -38,6 +38,12 @@ public sealed class FlowsException(int status, string code, string message, stri
     public static FlowsException FlowBusy(string message) => new(409, "flow_busy", message);
     public static FlowsException NotCancellable() => new(400, "not_cancellable", "the run is finished");
     public static FlowsException NotRetryable() => new(400, "not_retryable", "only a failed or timed out run can be retried");
+    public static FlowsException CodeAction() => new(409, "code_action", "this action comes from code: it cannot be changed here");
+    public static FlowsException InUse(IReadOnlyList<string> flows) =>
+        new(409, "in_use", $"the action is used by {flows.Count} flow(s): {string.Join(", ", flows.Take(10))}{(flows.Count > 10 ? ", ..." : "")}; use force to delete it anyway", null,
+            new JsonObject { ["flows"] = new JsonArray([.. flows.Select(f => (JsonNode?)JsonValue.Create(f))]) });
+    public static FlowsException ActionNameTaken(string name) => new(409, "name_taken", $"the action name {name} is taken", "name");
+    public static FlowsException ActionConflict(int revision) => new(409, "conflict", "the action was changed by someone else", null, new JsonObject { ["revision"] = revision });
     public static FlowsException InvalidYaml(IReadOnlyList<JsonNode?> errors) =>
         new(400, "invalid_yaml", $"the YAML has {errors.Count} problem(s); nothing was imported", null, new JsonObject { ["errors"] = new JsonArray([.. errors.Select(e => e?.DeepClone())]) });
 }

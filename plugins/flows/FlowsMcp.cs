@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Expressions;
 using Qodalis.Cli.Mcp;
 using Qodalis.Cli.Plugin.Flows.Yaml;
 using Qodalis.Cli.Security;
@@ -16,6 +17,7 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
 {
     // Resolved when a tool is listed or called: the providers are built with the container the service's own dependencies come from
     private FlowsService flows => services.GetRequiredService<FlowsService>();
+    private FlowActionsService actions => services.GetRequiredService<FlowActionsService>();
 
     /// <summary>The longest <c>flows_run</c> waits for the run to finish (an MCP call should not hang).</summary>
     public static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(60);
@@ -324,7 +326,81 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
                     return Result(new { runId = id, cancelRequested = true });
                 }),
             },
+            ..ActionTools(),
         ];
         return Task.FromResult(tools);
+    }
+
+    private IReadOnlyList<McpToolDefinition> ActionTools()
+    {
+        var actionName = McpSchema.Property("string", "The action name (or id)");
+        return
+        [
+            new()
+            {
+                Name = "flows_actions_list",
+                Description = "Lists the custom actions (step types custom.<name> defined without code): name, title, group, origin (ui or code) and revision",
+                InputSchema = McpSchema.Object(Props(new JsonObject { ["q"] = McpSchema.Property("string", "Text in the name or title") }, Paging)),
+                RequiredPermissions = [FlowsPermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller, ct) => Result(await actions.ListAsync(caller, new FlowQuery { Q = McpSchema.GetString(args, "q"), Page = Whole(args, "page"), Size = Whole(args, "size") }, ct))),
+            },
+            new()
+            {
+                Name = "flows_action_get",
+                Description = "One custom action with its definition (inputs, run, output)",
+                InputSchema = McpSchema.Object(new JsonObject { ["name"] = actionName.DeepClone() }, "name"),
+                RequiredPermissions = [FlowsPermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller, ct) => Result(await actions.GetAsync(caller, NameArg(args), ct))),
+            },
+            new()
+            {
+                Name = "flows_action_save",
+                Description = "Creates a custom action, or replaces it when it exists (the name cannot change). The definition is an object { name, title, inputs, run, output } or YAML/JSON text in `yaml`; nothing is saved when it has problems",
+                InputSchema = McpSchema.Object(new JsonObject
+                {
+                    ["definition"] = McpSchema.Property("object", "The action definition"), ["yaml"] = McpSchema.Property("string", "The action as YAML or JSON text (instead of definition)"),
+                }),
+                RequiredPermissions = [FlowsPermissions.Edit],
+                CallAsync = Guarded(async (args, caller, ct) =>
+                {
+                    JsonNode? definition = McpSchema.GetString(args, "yaml") is { } text ? FlowActionText.Parse(text) : Take(args, "definition");
+                    var name = definition is JsonObject o && o["name"] != null ? FlowExpression.ToText(o["name"]) : "";
+                    FlowActionView? current = null;
+                    try
+                    {
+                        current = await actions.GetAsync(caller, name, ct);
+                    }
+                    catch (FlowsException ex) when (ex.Code == "not_found")
+                    {
+                    }
+                    return Result(current != null
+                        ? await actions.UpdateAsync(caller, name, new FlowActionRequest { Definition = definition, ExpectedRevision = JsonValue.Create(current.Revision) }, ct)
+                        : await actions.CreateAsync(caller, new FlowActionRequest { Definition = definition }, ct));
+                }),
+            },
+            new()
+            {
+                Name = "flows_action_delete",
+                Description = "Deletes a custom action; 409 in_use (with the flows) unless force is true, then flows that use it fail their step",
+                InputSchema = McpSchema.Object(new JsonObject { ["name"] = actionName.DeepClone(), ["force"] = McpSchema.Property("boolean", null, JsonValue.Create(false)) }, "name"),
+                RequiredPermissions = [FlowsPermissions.Edit],
+                Annotations = McpToolAnnotations.Destructive,
+                CallAsync = Guarded(async (args, caller, ct) =>
+                {
+                    await actions.RemoveAsync(caller, NameArg(args), McpSchema.GetBoolean(args, "force") == true, ct);
+                    return Result(new { deleted = NameArg(args) });
+                }),
+            },
+            new()
+            {
+                Name = "flows_action_test",
+                Description = "Runs a custom action once as the caller with the given input (not stored); needs flows:run and the permissions of the action kind (http:request for http, flows:run for flow)",
+                InputSchema = McpSchema.Object(new JsonObject { ["name"] = actionName.DeepClone(), ["input"] = McpSchema.Property("object", "The values of the inputs") }, "name"),
+                RequiredPermissions = [FlowsPermissions.Run],
+                CallAsync = Guarded(async (args, caller, ct) => Result((await actions.TestAsync(caller, NameArg(args), Take(args, "input"), ct)).ToJson())),
+            },
+        ];
     }
 }

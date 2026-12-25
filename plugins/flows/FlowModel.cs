@@ -26,6 +26,9 @@ public sealed record FlowIssue(string Code, string Message, string Severity = "e
 /// <summary>The definition model (contract section 4): constants, durations and the canonical form. Definitions are <see cref="JsonObject"/>s, since a draft may hold anything until it is validated.</summary>
 public static class FlowModel
 {
+    /// <summary>The words the routes of the API (<c>GET /flows/steps</c>, ...) use: no flow is named like one (one list, for the service and the YAML reader).</summary>
+    public static readonly IReadOnlyList<string> ReservedFlowNames = ["steps", "runs", "schema", "yaml", "import", "sources", "actions", "tasks", "hooks", "validate"];
+
     public const string TriggerNodeId = "trigger";
     public const int MaxNodes = 200;
     public const int MaxEdges = 400;
