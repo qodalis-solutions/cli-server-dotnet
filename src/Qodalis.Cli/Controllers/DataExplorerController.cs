@@ -16,6 +16,8 @@ public class DataExplorerController : ControllerBase
     private readonly IDataExplorerRegistry _registry;
     private readonly IDataExplorerExecutorService _executor;
     private readonly ILogger<DataExplorerController> _logger;
+    private readonly Qodalis.Cli.Abstractions.Cache.ICliCache? _cache;
+    private readonly Qodalis.Cli.Cache.CliRefreshGate? _refresh;
 
     /// <summary>
     /// Initializes a new instance of <see cref="DataExplorerController"/>.
@@ -23,8 +25,11 @@ public class DataExplorerController : ControllerBase
     /// <param name="registry">The data explorer provider registry.</param>
     /// <param name="executor">The data explorer query executor service.</param>
     /// <param name="logger">The logger instance.</param>
-    public DataExplorerController(IDataExplorerRegistry registry, IDataExplorerExecutorService executor, ILogger<DataExplorerController> logger)
+    public DataExplorerController(IDataExplorerRegistry registry, IDataExplorerExecutorService executor, ILogger<DataExplorerController> logger,
+        Qodalis.Cli.Abstractions.Cache.ICliCache? cache = null, Qodalis.Cli.Cache.CliRefreshGate? refresh = null)
     {
+        _cache = cache?.Namespace("data-explorer");
+        _refresh = refresh;
         _registry = registry;
         _executor = executor;
         _logger = logger;
@@ -70,7 +75,8 @@ public class DataExplorerController : ControllerBase
     [HttpGet("schema")]
     public async Task<IActionResult> GetSchema(
         [FromQuery] string source,
-        CancellationToken ct)
+        CancellationToken ct,
+        [FromQuery] string? refresh = null)
     {
         if (string.IsNullOrEmpty(source))
         {
@@ -91,13 +97,12 @@ public class DataExplorerController : ControllerBase
             return StatusCode(StatusCodes.Status403Forbidden, new { error = $"forbidden: missing permission {string.Join(", ", missing)}" });
         }
 
-        var schema = await provider.GetSchemaAsync(options, ct);
-        if (schema == null)
+        var filtered = await SchemaOfAsync(provider, options, refresh is "1" or "true", ct);
+        if (filtered == null)
         {
             return NotFound(new { error = "Schema introspection is not supported by this data source." });
         }
 
-        var filtered = DataExplorerPolicy.FilterSchema(schema, options);
         var paged = CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
         if (!paged) return Ok(filtered);
@@ -106,4 +111,35 @@ public class DataExplorerController : ControllerBase
         var result = CliListPage.Of(tables, page, size);
         return Ok(new { source = filtered.Source, items = result.Items, total = result.Total });
     }
+
+    /// <summary>
+    /// The schema as its callers see it (allowed tables, without dropped columns), from the cache when it holds one (key <c>data-explorer:schema:&lt;source&gt;:&lt;filter hash&gt;</c>,
+    /// 600 seconds, one introspection at a time per source); <c>refresh</c> reads the source again, at most once every 10 seconds per source. A source that gives no schema
+    /// is not kept (null).
+    /// </summary>
+    private async Task<DataExplorerSchemaResult?> SchemaOfAsync(IDataExplorerProvider provider, DataExplorerProviderOptions options, bool refresh, CancellationToken ct)
+    {
+        async Task<DataExplorerSchemaResult?> Read()
+        {
+            var schema = await provider.GetSchemaAsync(options, ct);
+            return schema == null ? null : DataExplorerPolicy.FilterSchema(schema, options);
+        }
+        if (_cache == null) return await Read();
+        // The key has a hash of what filters the schema: hiding a table changes the key, so a kept schema of the old options is never served
+        var hash = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            System.Text.Json.JsonSerializer.Serialize(new[] { options.AllowedObjects, options.DropColumns })))).Replace('+', '-').Replace('/', '_')[..16];
+        var prefix = $"schema:{Uri.EscapeDataString(options.Name)}:";
+        if (refresh && (_refresh?.Allow("schema:" + options.Name) ?? true)) await _cache.DeleteByPrefixAsync(prefix);
+        // A source that gives no schema (null: unsupported, or a failure) is not kept: the factory throws, so nothing is stored
+        try
+        {
+            return await _cache.GetOrCreateAsync(prefix + hash, async () => await Read() ?? throw new NoSchema(), new Qodalis.Cli.Abstractions.Cache.CliCacheOptions { Ttl = 600 }, ct);
+        }
+        catch (NoSchema)
+        {
+            return null;
+        }
+    }
+
+    private sealed class NoSchema : Exception;
 }

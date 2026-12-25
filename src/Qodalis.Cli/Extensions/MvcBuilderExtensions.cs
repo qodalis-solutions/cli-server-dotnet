@@ -172,6 +172,7 @@ public static class MvcBuilderExtensions
         }));
         builder.Services.TryAddSingleton<Qodalis.Cli.Abstractions.Cache.ICliCache>(sp => sp.GetRequiredService<Qodalis.Cli.Cache.CliCache>());
         builder.Services.TryAddSingleton<Qodalis.Cli.Cache.CliCacheApi>();
+        builder.Services.TryAddSingleton<Qodalis.Cli.Cache.CliRefreshGate>(sp => new Qodalis.Cli.Cache.CliRefreshGate(sp.GetService<TimeProvider>()));
         builder.Services.AddHostedService<Qodalis.Cli.Cache.CliCacheStartup>();
         builder.Services.TryAddSingleton(sp => new CliEventCustomTypes(cliBuilder.EventCatalog, () => sp.GetRequiredService<ICliConfigStore>(), null, () => sp.GetService<CliEventBus>()));
         builder.Services.TryAddSingleton<CliEventsApi>();
