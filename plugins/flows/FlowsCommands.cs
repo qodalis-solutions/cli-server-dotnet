@@ -13,7 +13,7 @@ namespace Qodalis.Cli.Plugin.Flows;
 
 /// <summary>
 /// The <c>flows</c> terminal commands (output v2): <c>list</c>, <c>show</c>, <c>validate</c>, <c>publish</c>, <c>enable</c>, <c>disable</c>,
-/// <c>duplicate</c>, <c>delete</c>, <c>run</c>, <c>steps</c>, <c>runs [list|show|cancel|retry|prune]</c> and the YAML ones: <c>check</c>, <c>export</c>, <c>import</c> (and <c>show --yaml</c>). They run as the calling principal (a server
+/// <c>duplicate</c>, <c>delete</c>, <c>run</c>, <c>steps</c>, <c>runs [list|show|cancel|retry|prune]</c> and the YAML ones: <c>check</c>, <c>export</c>, <c>import</c> (and <c>show --yaml</c>), and <c>sources [reload &lt;id&gt;]</c> for the definition sources. They run as the calling principal (a server
 /// without sign-in: the system) and call <see cref="FlowsService"/>, so the API's permissions and audit apply; a refused or failed command is one
 /// <c>Error:</c> line and exit code 1.
 /// </summary>
@@ -29,7 +29,7 @@ public sealed class FlowsCommands : FlowsProcessor
             new FlowsList(services), new FlowsShow(services), new FlowsValidate(services), new FlowsPublish(services),
             new FlowsEnable(services, "enable"), new FlowsEnable(services, "disable"), new FlowsDuplicate(services), new FlowsDelete(services),
             new FlowsRun(services), new FlowsRuns(services), new FlowsSteps(services),
-            new FlowsCheck(services), new FlowsExport(services), new FlowsImport(services),
+            new FlowsCheck(services), new FlowsExport(services), new FlowsImport(services), new FlowsSourcesCommand(services),
         ];
     }
 
@@ -573,6 +573,47 @@ internal sealed class FlowsRunsPrune : FlowsProcessor
         var removed = await Service.PruneRunsAsync(caller, TimeSpan.FromMilliseconds(ms.Value), ct);
         if (Flag(command, "json")) return Json(output, new { removed });
         output.Success($"{removed} run(s) deleted.");
+        return 0;
+    }
+}
+
+internal sealed class FlowsSourcesCommand : FlowsProcessor
+{
+    public FlowsSourcesCommand(IServiceProvider services) : base(services, "sources",
+        "The flow definition sources (code, files, directory, package, plugins) with their state; `sources reload <id>` reloads one")
+    {
+        RequiredPermissions = [FlowsPermissions.Admin];
+        Parameters = [JsonParam()];
+        Processors = [new FlowsSourcesReload(services)];
+    }
+
+    protected override Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var sources = Service.ListSources(caller);
+        if (Flag(command, "json")) return Task.FromResult(Json(output, sources));
+        output.Table(
+            sources.Select(s => new object?[] { s.Id, s.Title, s.Kind, s.Mode, s.Flows, s.LastLoadedAt ?? "", s.Error ?? "" }).ToList(),
+            [Col.Code("Id"), Col.Text("Title"), Col.Text("Kind"), Col.Text("Mode"), Col.Number("Flows"), Col.Text("Loaded"), Col.Text("Error")],
+            new CliTableOptions { RowCommand = row => sources.First(s => s.Id == (string)((object?[])row)[0]!) is { Reloadable: true } s ? $"flows sources reload {s.Id}" : "flows sources" });
+        return Task.FromResult(0);
+    }
+}
+
+internal sealed class FlowsSourcesReload : FlowsProcessor
+{
+    public FlowsSourcesReload(IServiceProvider services) : base(services, "reload", "Reloads a definition source now (flows sources reload <id>); a fault keeps the previous flows and exits 1")
+    {
+        TakesValue();
+        RequiredPermissions = [FlowsPermissions.Admin];
+        Parameters = [JsonParam()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var id = Positionals(command).FirstOrDefault() ?? throw new ArgumentException("name the source: flows sources reload <id>");
+        var info = await Service.ReloadSourceAsync(caller, id, ct);
+        if (Flag(command, "json")) return Json(output, info);
+        output.Success($"Source {id} reloaded: {info.Flows} flow(s).");
         return 0;
     }
 }

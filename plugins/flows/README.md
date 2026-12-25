@@ -9,6 +9,7 @@ See the flows contract in the web-cli repository (`docs/superpowers/specs/2026-1
 - **Model, expressions, validation:** `FlowModel` (canonical form), `FlowExpression` (the expression and template language), `FlowValidator`, `FlowConfigCheck`.
 - **Stores:** `IFlowsStore` with `InMemoryFlowsStore`; `Qodalis.Cli.Plugin.Flows.EfCore` for a database.
 - **Service:** `FlowsService` (flows, drafts, versions, publish, enable, manual runs, runs, cancel, retry, prune) with permissions, audit and `flow:*` events.
+- **Definition sources:** flows from code, files, a directory and packages (`FlowSources`, `AddFlow`, `AddDefinitionFiles`, `/sources`), see below.
 - **Engine and worker:** `FlowEngine` and the hosted `FlowWorker` (claim and lease, checkpoints, retries, timeouts, waits, secrets).
 - **Triggers:** manual, event and schedule (`FlowTriggers`; schedules need the jobs plugin).
 - **Steps:** `control.*` and `action.*` (command, HTTP, publish event, notify).
@@ -54,10 +55,18 @@ was added and in either order.
 | `SetAudit(func)`, `SetTimeProvider(time)`, `SetHttpAction(deps)` | Audit sink, clock, the HTTP client of `action.http` |
 | `SetConsolePage(false)` | Leaves the Console page out |
 | `Background(false)` | No worker, triggers or daily prune (tests and tooling) |
+| `AddFlow(yaml)` / `AddFlow(JsonNode)` | A flow in code (source `code`, read-only in the Console); the YAML text may hold several documents separated by `---` |
+| `AddDefinitionFile(path)` / `AddDefinitionFiles(patterns)` | Flow files by path or glob (`*`, `**`), relative to `FlowFilesOptions.BaseDir` (default: the content root); watched |
+| `AddDefinitionDirectory(dir)` | Every flow file of a directory (`Recursive` for its sub-directories); watched |
+| `AddPackageFlows(dir)` | The `flows/` folder of a package directory (the directory itself when it has none); source id `embedded.<name>` |
+| `AddEmbeddedFlows(assembly, prefix?)` | Flow resources of an assembly (`.flow.yaml`, `.flow.yml`, `.flow.json`) |
+| `AddDefinitionSource(source)` | Your own `IDefinitionSource<FlowSourceItem>` (ids `code` and `ui` are reserved) |
+| `SetStateDir(dir)`, `SetSourceDebounce(time)`, `SetSettingsSources(settings)` | Where `seeded.json` lives, the file debounce (500 ms), the sources of the plugin settings |
 
 ### Plugin settings (`FlowsPluginEntry`, applied without a restart)
 
-`httpAllowedHosts` (list), `maxRunSeconds` (1 to 31536000, 86400), `runRetentionDays` (1 to 3650, 30), `workerIntervalMs` (200 to 60000, 2000), `maxParallelRuns` (1 to 100, 10).
+`definitionFiles` (list of paths or globs relative to the server data directory), `definitionDirectory` (a directory, relative to the data directory), `definitionMode`
+(`code` or `seed`, for both), `httpAllowedHosts` (list), `maxRunSeconds` (1 to 31536000, 86400), `runRetentionDays` (1 to 3650, 30), `workerIntervalMs` (200 to 60000, 2000), `maxParallelRuns` (1 to 100, 10).
 
 ## API (`/api/v1/qcli/flows`)
 
@@ -92,6 +101,11 @@ taken name (also twice in one text) is 409 `name_taken`; `overwrite: true` repla
 flow of a file or of code is 409 `code_flow`; flows are drafts and disabled, `enabled: true` publishes and enables them and the importer must hold every
 permission the flow lists (403 `permission_escalation`, nothing imported). Audit entry `flows.import` per flow, and the `flow:created` / `flow:updated` events.
 
+| Route | Permission | |
+|---|---|---|
+| `GET /sources` | `flows:admin` | `[{ id, title, kind, mode, flows, lastLoadedAt?, error?, reloadable }]` |
+| `POST /sources/{id}/reload` | `flows:admin` | the row after the reload; 404 unknown, 409 `not_reloadable` (`code`), 422 `source_error` with `source` (the previous flows stay) |
+
 Prune (`flows:admin`) is `FlowsService.PruneRunsAsync` and the job `flows:prune-runs`; it has no route.
 
 ## Commands (`flows`)
@@ -109,6 +123,7 @@ command is one `Error:` line and exit code 1. Every subcommand takes `--json` (t
 | `flows export <name>` | `flows:read` | the flow as YAML (`--json`: `{ yaml }`) |
 | `flows import --definition <yaml> [--overwrite]` | `flows:edit` | drafts, all or none; problems print as `line:column code message` and exit code 1 |
 | `flows steps` | `flows:read` | the step catalog |
+| `flows sources`, `flows sources reload <id>` | `flows:admin` | the definition sources; a failed reload exits 1 |
 | `flows publish <name> [--note <text>]` | `flows:publish` | |
 | `flows enable <name>`, `flows disable <name>` | `flows:publish` | |
 | `flows duplicate <name> --as <new-name>` | `flows:edit` | copies the draft |
@@ -129,6 +144,7 @@ Registered with `AddFlows()` and listed when MCP is on, by the caller's permissi
 | `flows_save_draft` (creates, or saves the draft with `expectedRevision`; `yaml` instead of `definition`) | `flows:edit` | |
 | `flows_import` (`yaml`, `overwrite`) | `flows:edit` | |
 | `flows_publish`, `flows_set_enabled` | `flows:publish` | |
+| `flows_sources` | `flows:admin` | read-only hint; the definition sources and their errors |
 | `flows_run` (`input`, `draft`, `wait`: up to 60 s), `flows_run_retry`, `flows_run_cancel` | `flows:run` | a draft run also needs `flows:edit` |
 
 A failed call is `isError: true` with the API's body (`{ error, message, ... }`) as structured content.
@@ -139,7 +155,30 @@ The page `flows` (group `operations`, order 20, titles in 11 languages, widgets 
 the build of `@qodalis/console-module-flows` under `wwwroot/flows`. That module is not published yet, so the package has no `QcliConsoleModule` and the page is
 left out until it does.
 
+## Definition sources (flows from code and files)
+
+Spec section 12 on top of `2026-12-20-report-definition-sources-design.md`; the loading, diffing and watching is `DefinitionSourceSync` of the abstractions.
+
+| Source | In code | Settings |
+|---|---|---|
+| `code` | `AddFlow(...)` | |
+| `files` | `AddDefinitionFiles(patterns, options)` | `definitionFiles` (id `settings.files`) |
+| `directory` | `AddDefinitionDirectory(dir, options)` | `definitionDirectory` (id `settings.directory`) |
+| `embedded` | `AddPackageFlows(dir)`, `AddEmbeddedFlows(assembly)` | |
+| host-made | `AddDefinitionSource(source)`; another plugin: an `IFlowDefinitionSourceProvider` in the container | |
+
+Files are `*.flow.yaml`, `*.flow.yml` and `*.flow.json` (a file may hold several flows); other files are ignored. Settings paths are relative to the server data
+directory, code paths to the content root. A `code` source owns its flows: `origin: code`, `originSource`, `originTitle`, `originDetail` (the file); they cannot be
+edited, published, deleted or overwritten by import (409 `code_flow`), Duplicate makes an editable copy; enable and disable work unless the document has an
+`enabled` key, which then decides. A load publishes a new version (note `from <file>`) for a flow whose content (SHA-256 of the canonical definition with title,
+description and `enabled`) changed; a flow no longer in its source is disabled and marked `missing` (versions and runs stay) and comes back, enabled, with the
+file. A `seed` source (`FlowFilesOptions.Mode`, setting `definitionMode`) imports a flow once as an editable one; its seeded names are kept in `seeded.json` of the
+plugin's state directory with a database store (in memory otherwise). Files are watched with a 500 ms debounce; on a reload error the previous set stays and the
+error is an attention item (`flows.source`), a notification `flows:source:<id>` resolved by the next good load and the event `flow:source-error`
+(`{ source, message, startup }`), with the message `Flows: source <id>: <file>: line <n>, column <m>: <message>`. At startup an error fails the host start unless the
+source has `FailOnError = false` (the default for sources made from settings). Source ids are unique; `code` and `ui` are reserved. Sources start when the host starts,
+before the worker and the triggers, and stop with it.
+
 ## Still missing
 
-Definition sources (`/sources`: code, files, directory,
-packages) and custom actions.
+Custom actions.

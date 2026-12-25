@@ -421,7 +421,21 @@ builder.Services
         // Flows: automations of a trigger and steps (in memory here; see Qodalis.Cli.Plugin.Flows.EfCore). The steps of the jobs and messaging
         // plugins (jobs.trigger, messaging.send) are in the catalog; the API is /api/v1/qcli/flows.
         // ---------------------------------------------------------------
-        cli.AddFlows();
+        // The demo's flows: one in code and the *.flow.yaml files of demo/flows (read-only in the Console, reloaded when a file changes).
+        cli.AddFlows(f => f
+            .AddFlow("""
+                name: hello-from-code
+                title: Hello from code
+                description: "A flow the demo host adds in code: it shows the origin code."
+                trigger:
+                  type: manual
+                steps:
+                  - id: say
+                    type: notify
+                    title: Hello from code
+                    message: "This flow lives in demo/Program.cs."
+                """)
+            .AddDefinitionDirectory("flows", new FlowFilesOptions { Id = "demo", Title = "Demo flows", FailOnError = false }));
     })
     .AddJsonOptions(options =>
     {

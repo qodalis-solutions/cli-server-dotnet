@@ -793,6 +793,8 @@ internal sealed class FlowsAttentionProvider(IServiceProvider services) : ICliAt
                 Detail = "Add the flows-efcore plugin (or a store) to keep flows and their runs.",
             });
         items.AddRange((services.GetService(typeof(FlowTriggers)) as FlowTriggers)?.AttentionItems() ?? []);
+        // Definition sources that failed their last load
+        items.AddRange((services.GetService(typeof(FlowSources)) as FlowSources)?.Attention() ?? []);
         return Task.FromResult<IReadOnlyList<CliAttentionItem>>(items);
     }
 }
