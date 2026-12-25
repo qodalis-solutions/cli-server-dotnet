@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Qodalis.Cli.Abstractions.Events;
@@ -275,5 +276,43 @@ public sealed class Review3UnreachableStoreTests
         Assert.Equal((2000, 2000, 2000), (url.ConnectTimeout, url.SyncTimeout, url.AsyncTimeout));
         var own = Qodalis.Cli.Plugin.Cache.Redis.RedisCacheStore.ParseUrl("localhost:6379,connectTimeout=700,syncTimeout=800,asyncTimeout=900");
         Assert.Equal((700, 800, 900), (own.ConnectTimeout, own.SyncTimeout, own.AsyncTimeout));
+    }
+}
+
+/// <summary>Contract 23: a failed first read of the custom event types is not remembered; the one-minute reload is set up anyway.</summary>
+public sealed class Review3BackgroundLoopTests
+{
+    private sealed class FlakyStore : Qodalis.Cli.Abstractions.Config.ICliConfigStore
+    {
+        public int Reads;
+        public string Source => Qodalis.Cli.Abstractions.Config.CliConfigSources.Runtime;
+
+        public Task<Qodalis.Cli.Abstractions.Config.CliConfigStoredSection> ReadAsync(string provider, string section, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref Reads) == 1) throw new IOException("the database is away");
+            return Task.FromResult(Qodalis.Cli.Abstractions.Config.CliConfigStoredSection.Empty);
+        }
+
+        public Task<Qodalis.Cli.Abstractions.Config.CliConfigStoredSection> WriteAsync(string provider, string section, IReadOnlyDictionary<string, System.Text.Json.Nodes.JsonNode?> changes, long? expectedVersion = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task AFailedFirstReadOfTheCustomTypes_StillStartsTheReloadLoop()
+    {
+        var time = new Qodalis.Cli.Tests.Helpers.FakeTimeProvider();
+        var store = new FlakyStore();
+        var catalog = new Qodalis.Cli.Events.CliEventCatalog();
+        var bus = new Qodalis.Cli.Services.CliEventBus();
+        var custom = new Qodalis.Cli.Events.CliEventCustomTypes(catalog, () => store);
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+            .AddSingleton(bus).AddSingleton(custom).AddSingleton<TimeProvider>(time).AddSingleton<Qodalis.Cli.Abstractions.Events.ICliEventCatalog>(catalog).BuildServiceProvider();
+        var startup = new Qodalis.Cli.Extensions.CliEventBusStartup(services);
+        await startup.StartAsync(CancellationToken.None);
+        Assert.Equal(1, Volatile.Read(ref store.Reads));
+        time.Advance(Qodalis.Cli.Events.CliEventCustomTypes.ReloadInterval + TimeSpan.FromSeconds(1));
+        for (var i = 0; i < 200 && Volatile.Read(ref store.Reads) < 2; i++) await Task.Delay(10);
+        Assert.True(Volatile.Read(ref store.Reads) >= 2, "the reload loop never ran after the first read failed");
+        await startup.StopAsync(CancellationToken.None);
     }
 }
