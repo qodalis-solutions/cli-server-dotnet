@@ -506,8 +506,8 @@ public sealed class DockerReviewFixesTests : ComposeTestBase
         await using var h = await DockerHarness.StartAsync(new DockerHarnessOptions { Settings = s => s with { AllowUnprotected = false } });
         foreach (var origin in new[] { "https://evil.example", "null" })
         {
-            await using var s = await WsSession.OpenAsync(h.Users.Host, $"{ExecPath}?container=web", origin);
-            Assert.Equal((4403, "cross-site requests are refused"), await s.ClosedAsync());
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(async () => await WsSession.OpenAsync(h.Users.Host, $"{ExecPath}?container=web", origin));
+            Assert.Contains("403", refused.Message); // the server's own origin rule answers before the plugin's
         }
         // no Origin: the sign-in rule answers
         await using var plain = await WsSession.OpenAsync(h.Users.Host, $"{ExecPath}?container=web");

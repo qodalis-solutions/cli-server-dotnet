@@ -240,6 +240,15 @@ public class ShellSecurityTests
     }
 
     [Fact]
+    public async Task ForeignOriginUpgrade_IsRefusedWith403_EvenWhenNoOriginsAreListed()
+    {
+        await using var h = await ShellTestHost.StartAsync(cli => cli.EnableShell(Base(o => o.AllowAnonymous = true)));
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ConnectAsync(h.Host, Path, r => r.Headers.Origin = "http://evil.test"));
+        Assert.Contains("403", ex.Message);
+    }
+
+    [Fact]
     public async Task SameOriginUpgrade_PassesOriginCheck()
     {
         await using var h = await ShellTestHost.StartAsync(cli =>

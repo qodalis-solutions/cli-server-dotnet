@@ -76,8 +76,8 @@ public static class WebApplicationExtensions
             var origin = context.Request.Headers.Origin.FirstOrDefault();
             // A browser sends its Origin on every upgrade: it must be this server's own or a listed one, signed in or not
             // (the shell and plugin sockets keep their rule: checked when origins are listed, else their own close code)
-            var originChecked = kind is "events" or "logs" || options.AllowedOrigins.Count > 0;
-            if (originChecked && !string.IsNullOrEmpty(origin) && !options.IsOriginAllowed(origin, context.Request, CliHostPolicy.Enforcing(options, context.RequestServices)))
+            // (contract 23: every socket of the server, listed origins or not)
+            if (!string.IsNullOrEmpty(origin) && !options.IsOriginAllowed(origin, context.Request, CliHostPolicy.Enforcing(options, context.RequestServices)))
             {
                 logger.LogWarning("WebSocket upgrade rejected for {Path}: origin not allowed", path);
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -98,7 +98,7 @@ public static class WebApplicationExtensions
 
             var principal = context.GetCliPrincipal();
             // The events socket needs a ticket whenever the server has a sign-in at all (an unprotected server with an auth plugin too)
-            var eventsNeedSignIn = kind == "events" && (options.RequireAuthentication || context.RequestServices.GetService<ICliAuthBridge>() != null);
+            var eventsNeedSignIn = kind is "events" or "logs" && (options.RequireAuthentication || context.RequestServices.GetService<ICliAuthBridge>() != null);
             if (eventsNeedSignIn && principal == null)
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;

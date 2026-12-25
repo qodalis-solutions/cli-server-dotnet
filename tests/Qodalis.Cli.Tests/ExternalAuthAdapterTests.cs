@@ -237,12 +237,10 @@ public class ExternalAuthAdapterTests : IAsyncLifetime
             ShellTestClient.ConnectAsync(h.Host, "/ws/v1/qcli/events", AdapterUser("http://evil.test")));
         Assert.Contains("403", ex.Message);
 
-        // Shell socket: accepted then closed with 4403, never opens a shell.
-        var shell = await ShellTestClient.CloseOfAsync(h.Host, "/ws/v1/qcli/shell?cmd=echo%20pwned",
-            AdapterUser("http://evil.test"));
-        Assert.Equal(4403, shell.Code);
-        Assert.False(shell.GotReady);
-        Assert.DoesNotContain("pwned", shell.Stdout);
+        // Shell socket: the same HTTP 403 (the origin rule holds for every socket, contract 23), never opens a shell.
+        var shell = await Assert.ThrowsAsync<InvalidOperationException>(() => ShellTestClient.CloseOfAsync(h.Host, "/ws/v1/qcli/shell?cmd=echo%20pwned",
+            AdapterUser("http://evil.test")));
+        Assert.Contains("403", shell.Message);
     }
 
     [Fact]
