@@ -59,6 +59,9 @@ public sealed class DockerPluginOptions
     /// <summary>The pause between the two stats samples (default 1 s; tests use zero).</summary>
     public TimeSpan? StatsGap { get; set; }
 
+    /// <summary>Start the stats sampler with the server (default true; tests turn it off and call <see cref="DockerService.SampleTickAsync"/>).</summary>
+    public bool Sampler { get; set; } = true;
+
     /// <summary>A pull that receives nothing for this long fails (default 120 s).</summary>
     public TimeSpan? PullSilence { get; set; }
 
@@ -80,12 +83,13 @@ public sealed class DockerPluginOptions
     public Func<string, DockerHostConfig, TimeSpan, IDockerEngine>? EngineFactory { get; set; }
 }
 
-/// <summary>When the server starts: the events socket personalises <c>docker:operation</c> per socket; when it stops, the compose processes are killed.</summary>
+/// <summary>When the server starts: the events socket personalises <c>docker:operation</c> per socket and the stats sampler starts; when it stops, the sampler stops and the compose processes are killed.</summary>
 internal sealed class DockerStartup(DockerService docker, Qodalis.Cli.Services.ICliEventSocketManager? sockets) : Microsoft.Extensions.Hosting.IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
         sockets?.SetPersonalizer(DockerService.OperationEvent, docker.PersonalizeOperationEvent);
+        if (docker.Options.Sampler) docker.StartSampler();
         return Task.CompletedTask;
     }
 
