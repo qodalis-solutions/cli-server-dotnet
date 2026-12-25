@@ -637,6 +637,44 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Empty(await Store.ListStepsByStatusAsync("nope", ["waiting"]));
     }
 
+    private static FlowTaskRecord TaskOf(FlowRecord f, FlowRunRecord r, string node) => new()
+    {
+        Id = Uid("t"), RunId = r.Id, FlowId = f.Id, FlowName = f.Name, NodeId = node, Visit = 1, Title = node, Status = FlowTaskStatuses.Open, Actors = new FlowActors { Users = ["ann"] }, CreatedAt = At(3),
+    };
+
+    [Fact]
+    public async Task PruningRuns_DeletesTheTasksAndTaskActorsOfThoseRuns_AndOthersStay()
+    {
+        var f = Flow();
+        await Store.InsertFlowAsync(f);
+        var old = Run(f.Id, r => r with { Status = "completed", CompletedAt = At(10), StartedAt = At(2) });
+        var fresh = Run(f.Id, r => r with { Status = "completed", CompletedAt = At(5000), StartedAt = At(2) });
+        await Store.InsertRunsAsync([old, fresh]);
+        var gone = TaskOf(f, old, "a");
+        var kept = TaskOf(f, fresh, "a");
+        Assert.True(await Store.InsertTaskAsync(gone));
+        Assert.True(await Store.InsertTaskAsync(kept));
+        Assert.Equal(1, await Store.PruneRunsAsync(At(100)));
+        Assert.Null(await Store.GetTaskAsync(gone.Id));
+        Assert.NotNull(await Store.GetTaskAsync(kept.Id));
+        var mine = await Store.ListTasksAsync(new FlowTaskQuery { Mine = new FlowTaskMine("u-ann", [new FlowActorKey("user", "ann")]), Paging = Paging() });
+        Assert.Equal([kept.Id], mine.Items.Select(t => t.Id));
+    }
+
+    [Fact]
+    public async Task DeletingAFlow_DeletesTheTasksOfItsRuns()
+    {
+        var f = Flow();
+        await Store.InsertFlowAsync(f);
+        var r = Run(f.Id);
+        await Store.InsertRunAsync(r);
+        var task = TaskOf(f, r, "a");
+        Assert.True(await Store.InsertTaskAsync(task));
+        await Store.DeleteFlowAsync(f.Id);
+        Assert.Null(await Store.GetTaskAsync(task.Id));
+        Assert.Empty((await Store.ListTasksAsync(new FlowTaskQuery { Mine = new FlowTaskMine("u-ann", [new FlowActorKey("user", "ann")]), Paging = Paging() })).Items);
+    }
+
     [Fact]
     public async Task ListSteps_PagesBySeq()
     {
