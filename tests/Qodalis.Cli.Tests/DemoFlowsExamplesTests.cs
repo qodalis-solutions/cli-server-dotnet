@@ -111,6 +111,23 @@ public sealed class DemoFlowsExamplesTests
     }
 
     [Fact]
+    public async Task Demo_DeclaresItsOwnEvents_AndFailEventLeavesAnEventTheAlwaysFailingGroupWorksOn()
+    {
+        await using var factory = new WebApplicationFactory<demo::Program>();
+        var root = await SignedInAsync(factory, "root", "root");
+        var catalog = await GetAsync(root, $"{Api}/events/catalog?q=demo:&size=100");
+        var types = catalog["items"]!.AsArray().Select(i => i!["type"]!.GetValue<string>()).ToList();
+        Assert.Equal(["demo:fail", "demo:order-placed", "demo:ping"], types.Order(StringComparer.Ordinal));
+        var executed = await PostAsync(root, $"{Api}/execute", new { command = "demo", chainCommands = new[] { "fail-event" }, rawCommand = "demo fail-event", args = new { } });
+        Assert.Equal(0, executed["exitCode"]!.GetValue<int>());
+        var transport = await GetAsync(root, $"{Api}/events/transport");
+        var group = transport["groups"]!.AsArray().Single(g => g!["group"]!.GetValue<string>() == "demo.always-fails")!;
+        Assert.Equal("demo", group["source"]!.GetValue<string>());
+        // the first delivery failed at once: the group retries after 5 s (three attempts in all), then the event is a dead letter
+        Assert.True(group["pending"]!.GetValue<int>() + group["dead"]!.GetValue<int>() >= 1);
+    }
+
+    [Fact]
     public async Task Demo_DebugMe_CanBeDebugged_PauseFirstStepTraceContinue()
     {
         await using var factory = new WebApplicationFactory<demo::Program>();

@@ -82,6 +82,7 @@ builder.Services
         });
 
         cli.AddModule(new DemoModule());
+        DemoEvents.Declare(cli);
         cli.AddProcessor<CliHttpCommandProcessor>();
         cli.AddWeather();
         cli.AddModule(new AwsModule());
@@ -462,6 +463,7 @@ builder.Services
 
 // The people of the example flows' tasks: groups finance and it, users ann and bob (password demo)
 builder.Services.AddHostedService<DemoUsersSeed>();
+builder.Services.AddHostedService<DemoEventsHost>();
 
 builder.Services.AddEndpointsApiExplorer();
 // Schemas named by full type name: the users and admin plugins both have a LoginRequest.
