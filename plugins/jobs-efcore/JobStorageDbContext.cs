@@ -4,7 +4,7 @@ using Qodalis.Cli.Plugin.Databases.EfCore;
 namespace Qodalis.Cli.Plugin.Jobs.EfCore;
 
 /// <summary>
-/// EF Core database context for job storage tables (executions, log entries, and job states).
+/// EF Core database context for job storage tables (executions, log entries, job states, and the definitions of runtime jobs with their versions).
 /// </summary>
 public class JobStorageDbContext : DbContext
 {
@@ -13,6 +13,8 @@ public class JobStorageDbContext : DbContext
     internal DbSet<JobExecutionEntity> Executions { get; set; } = null!;
     internal DbSet<JobLogEntryEntity> LogEntries { get; set; } = null!;
     internal DbSet<JobStateEntity> States { get; set; } = null!;
+    internal DbSet<JobDefinitionEntity> Definitions { get; set; } = null!;
+    internal DbSet<JobDefinitionVersionEntity> DefinitionVersions { get; set; } = null!;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="JobStorageDbContext"/> class.
@@ -30,7 +32,9 @@ public class JobStorageDbContext : DbContext
             _tables.Table(JobStorageModelBuilderExtensions.ExecutionsTable),
             _tables.Table(JobStorageModelBuilderExtensions.LogEntriesTable),
             _tables.Table(JobStorageModelBuilderExtensions.StatesTable),
-            _tables.Schema);
+            _tables.Schema,
+            _tables.Table(JobStorageModelBuilderExtensions.DefinitionsTable),
+            _tables.Table(JobStorageModelBuilderExtensions.DefinitionVersionsTable));
     }
 }
 
@@ -43,6 +47,12 @@ public static class JobStorageModelBuilderExtensions
     /// <summary>Base names of the tables (<c>QcliJobExecutions</c>, ... with the default prefix).</summary>
     public const string ExecutionsTable = "JobExecutions", LogEntriesTable = "JobLogEntries", StatesTable = "JobStates";
 
+    /// <summary>Base names of the tables of runtime job definitions (<c>QcliJobDefinitions</c>, <c>QcliJobDefinitionVersions</c>).</summary>
+    public const string DefinitionsTable = "JobDefinitions", DefinitionVersionsTable = "JobDefinitionVersions";
+
+    /// <summary>The base names of every table the model maps.</summary>
+    public static readonly IReadOnlyList<string> TableBaseNames = [ExecutionsTable, LogEntriesTable, StatesTable, DefinitionsTable, DefinitionVersionsTable];
+
     /// <summary>The tables of 1.0.0-beta.29 and older, by base name, renamed on upgrade.</summary>
     public static readonly IReadOnlyDictionary<string, string> LegacyTables = new Dictionary<string, string>
     {
@@ -50,12 +60,14 @@ public static class JobStorageModelBuilderExtensions
     };
 
     /// <summary>
-    /// Adds the job storage tables (<c>QcliJobExecutions</c>, <c>QcliJobLogEntries</c>, <c>QcliJobStates</c> unless
-    /// named) to <paramref name="modelBuilder"/>; call it from the host's <c>OnModelCreating</c>.
+    /// Adds the job storage tables (<c>QcliJobExecutions</c>, <c>QcliJobLogEntries</c>, <c>QcliJobStates</c>,
+    /// <c>QcliJobDefinitions</c> and <c>QcliJobDefinitionVersions</c> unless named) to <paramref name="modelBuilder"/>; call
+    /// it from the host's <c>OnModelCreating</c>.
     /// </summary>
     public static ModelBuilder ApplyJobStorageModel(this ModelBuilder modelBuilder,
         string executionsTable = "Qcli" + ExecutionsTable, string logEntriesTable = "Qcli" + LogEntriesTable,
-        string statesTable = "Qcli" + StatesTable, string? schema = null)
+        string statesTable = "Qcli" + StatesTable, string? schema = null,
+        string definitionsTable = "Qcli" + DefinitionsTable, string definitionVersionsTable = "Qcli" + DefinitionVersionsTable)
     {
         modelBuilder.Entity<JobExecutionEntity>(entity =>
         {
@@ -95,6 +107,27 @@ public static class JobStorageModelBuilderExtensions
             entity.HasIndex(e => e.JobId).IsUnique();
             entity.Property(e => e.JobId).HasMaxLength(256);
             entity.Property(e => e.Status).HasMaxLength(32);
+        });
+
+        modelBuilder.Entity<JobDefinitionEntity>(entity =>
+        {
+            entity.ToTable(definitionsTable, schema);
+            entity.HasKey(e => e.Name);
+            entity.Property(e => e.Name).HasMaxLength(200);
+            entity.Property(e => e.CreatedAt).HasMaxLength(30);
+            entity.Property(e => e.CreatedBy).HasMaxLength(200);
+            entity.Property(e => e.UpdatedAt).HasMaxLength(30);
+            entity.Property(e => e.UpdatedBy).HasMaxLength(200);
+        });
+
+        modelBuilder.Entity<JobDefinitionVersionEntity>(entity =>
+        {
+            entity.ToTable(definitionVersionsTable, schema);
+            entity.HasKey(e => new { e.Name, e.Version });
+            entity.Property(e => e.Name).HasMaxLength(200);
+            entity.Property(e => e.SavedAt).HasMaxLength(30);
+            entity.Property(e => e.SavedBy).HasMaxLength(200);
+            entity.Property(e => e.Note).HasMaxLength(200);
         });
 
         return modelBuilder;

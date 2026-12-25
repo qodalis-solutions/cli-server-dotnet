@@ -211,10 +211,13 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
             m => m.AddJobStorageSchema("cli", db => db.ApplyMigrationsOnStartup()),
             cli => cli.AddEfCoreJobStorage(o => o.UseSqlite(ConnectionString)));
 
-        Assert.Equal(["qcli-jobs:1 applied", "qcli-jobs:2 applied"],
+        Assert.Equal(["qcli-jobs:1 applied", "qcli-jobs:2 applied", "qcli-jobs:3 applied"],
             (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
         Assert.Equal("IX_QcliJobExecutions_JobId_StartedAt,IX_QcliJobExecutions_StartedAt,IX_QcliJobExecutions_Status_StartedAt",
             Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE '%StartedAt%' ORDER BY name)"));
+        // The tables of the runtime job definitions, which an earlier release did not have
+        Assert.Equal("QcliJobDefinitionVersions,QcliJobDefinitions",
+            Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'QcliJobDefinition%' ORDER BY name)"));
     }
 
     [Fact]

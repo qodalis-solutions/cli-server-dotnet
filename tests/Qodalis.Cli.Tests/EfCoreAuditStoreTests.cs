@@ -229,7 +229,7 @@ public class EfCoreJobStorageSqliteTests : IDisposable
         Assert.Equal(1, ((System.Text.Json.JsonElement)items[0].Properties["n"]!).GetInt32());
         using var tables = connection.CreateCommand();
         tables.CommandText = "SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%job%' ORDER BY name)";
-        Assert.Equal("QcliJobExecutions,QcliJobLogEntries,QcliJobStates", tables.ExecuteScalar());
+        Assert.Equal("QcliJobDefinitionVersions,QcliJobDefinitions,QcliJobExecutions,QcliJobLogEntries,QcliJobStates", tables.ExecuteScalar());
         Assert.Equal(StartedAtIndexes, Indexes(connection));
     }
 

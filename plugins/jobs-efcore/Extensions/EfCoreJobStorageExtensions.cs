@@ -4,6 +4,7 @@ using Qodalis.Cli.Abstractions.Jobs;
 using Qodalis.Cli.Extensions;
 using Qodalis.Cli.Plugin.Databases;
 using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Cli.Plugin.Jobs.Definitions;
 
 namespace Qodalis.Cli.Plugin.Jobs.EfCore;
 
@@ -14,7 +15,8 @@ public static class EfCoreJobStorageExtensions
 {
     /// <summary>
     /// Registers the EF Core job storage provider, replacing the default in-memory provider. The tables
-    /// (<c>QcliJobExecutions</c>, <c>QcliJobLogEntries</c>, <c>QcliJobStates</c>) are created on first use (renaming the
+    /// (<c>QcliJobExecutions</c>, <c>QcliJobLogEntries</c>, <c>QcliJobStates</c>, and <c>QcliJobDefinitions</c> and
+    /// <c>QcliJobDefinitionVersions</c> for the jobs defined at runtime) are created on first use (renaming the
     /// <c>job_*</c> tables of 1.0.0-beta.29 and older), by the databases plugin (<see cref="AddJobStorageSchema"/>),
     /// or by the host's migrations with <c>modelBuilder.ApplyJobStorageModel()</c>.
     /// </summary>
@@ -27,7 +29,13 @@ public static class EfCoreJobStorageExtensions
     {
         var storeOptions = new EfCoreJobStorageOptions();
         options?.Invoke(storeOptions);
-        var tables = QcliEfTables.Resolve(storeOptions, JobStorageModelBuilderExtensions.LegacyTables);
+        // The tables of the definitions of runtime jobs are new: they have no legacy name to rename from
+        var names = new Dictionary<string, string>(JobStorageModelBuilderExtensions.LegacyTables)
+        {
+            [JobStorageModelBuilderExtensions.DefinitionsTable] = "job_definitions",
+            [JobStorageModelBuilderExtensions.DefinitionVersionsTable] = "job_definition_versions",
+        };
+        var tables = QcliEfTables.Resolve(storeOptions, names);
         builder.AddInstalledPlugin(typeof(JobStorageDbContext).Assembly);
         builder.Services.AddDbContextFactory<JobStorageDbContext>(o =>
         {
@@ -38,6 +46,10 @@ public static class EfCoreJobStorageExtensions
 
         RemoveService(builder.Services, typeof(ICliJobStorageProvider));
         builder.Services.AddSingleton<ICliJobStorageProvider, EfCoreJobStorageProvider>();
+
+        // The definitions of runtime jobs go to the same database
+        RemoveService(builder.Services, typeof(ICliJobDefinitionStore));
+        builder.Services.AddSingleton<ICliJobDefinitionStore, EfCoreJobDefinitionStore>();
 
         return builder;
     }
@@ -51,7 +63,8 @@ public static class EfCoreJobStorageExtensions
     public static CliDatabasesBuilder AddJobStorageSchema(this CliDatabasesBuilder builder, string database,
         Action<CliMigrationDatabaseOptions>? configure = null) =>
         builder.AddEfCoreStore<JobStorageDbContext>(database, "qcli-jobs", "job runs, logs and states tables", configure,
-            QcliEfStoreSchema.IndexUpgrade<JobStorageDbContext>("2", "StartedAt indexes on the job runs"));
+            QcliEfStoreSchema.IndexUpgrade<JobStorageDbContext>("2", "StartedAt indexes on the job runs"),
+            QcliEfStoreSchema.TableUpgrade<JobStorageDbContext>("3", "job definitions and their versions tables"));
 
     private static void RemoveService(IServiceCollection services, Type serviceType)
     {

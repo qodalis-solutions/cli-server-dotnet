@@ -337,6 +337,23 @@ public static class QcliEfStoreSchema
         };
 
     /// <summary>
+    /// A migration that creates the tables of <typeparamref name="TContext"/>'s model that the database lacks (<see cref="EnsureAsync"/> without renames), for a store
+    /// that adds tables to a database of an earlier version.
+    /// </summary>
+    public static CliMigration TableUpgrade<TContext>(string id, string description) where TContext : DbContext =>
+        new()
+        {
+            Id = id,
+            Name = description,
+            Transaction = false,
+            Up = CliMigrationStep.FromCode(async session =>
+            {
+                await using var lease = await CliEfCoreContexts.CreateAsync<TContext>(session);
+                await EnsureAsync(lease.Context, new Dictionary<string, string>(), session.CancellationToken);
+            }),
+        };
+
+    /// <summary>
     /// A migration that creates the indexes of <typeparamref name="TContext"/>'s model that the tables do not have
     /// (<see cref="EnsureIndexesAsync"/>), for a store that adds indexes to tables of an earlier version.
     /// </summary>
