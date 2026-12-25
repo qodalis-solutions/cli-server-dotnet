@@ -286,6 +286,41 @@ public sealed class RedisCacheTests : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task TwoLevelMode_ListsMainRedisAndMemory_ClearingMemoryActsOnThisCopy_ClearingMainDropsEveryCopysMemory()
+    {
+        Skip.If(Url == null, "QCLI_TEST_REDIS names a Redis");
+        var prefix = NewPrefix();
+        var bridge = NewBridge();
+        var (a, _) = await CopyAsync("copy-a", "hybrid", prefix, bridge);
+        var (b, _) = await CopyAsync("copy-b", "hybrid", prefix, bridge);
+        await a.SetAsync("shop:1", "x");
+        await a.SetAsync("shop:2", "x");
+        Assert.True((await b.GetAsync<string>("shop:1")).Found); // B's memory holds it now
+
+        var stats = await b.StatisticsAsync();
+        Assert.Equal(["main", "memory", "local"], stats.Stores.Select(x => x.Id));
+        var main = stats.Stores[0];
+        Assert.Equal(("redis", true, true), (main.Kind, main.Shared, main.Lists));
+        var memory = stats.Stores[1];
+        Assert.Equal(("memory", false, true, 1), (memory.Kind, memory.Shared, memory.Lists, memory.Entries));
+        Assert.Equal(1, (await b.KeysAsync("shop", "", 1, 10, "memory")).Total);
+        Assert.Equal(2, (await b.KeysAsync("shop", "", 1, 10, "main")).Total);
+
+        // clearing memory acts on this copy only: Redis and the other copy keep their entries
+        Assert.Equal(1, await b.ClearAllInAsync("memory"));
+        Assert.Equal(0, (await b.KeysAsync(null, "", 1, 10, "memory")).Total);
+        Assert.Equal(2, (await b.KeysAsync(null, "", 1, 10, "main")).Total);
+        Assert.True((await a.GetAsync<string>("shop:2")).Found);
+
+        // clearing main clears Redis and every copy drops its memory level
+        Assert.True((await b.GetAsync<string>("shop:1")).Found);
+        Assert.Equal(2, await a.ClearAllInAsync("main"));
+        Assert.True(await UntilAsync(async () => !(await b.GetAsync<string>("shop:1")).Found), "B still serves a cleared key from its memory");
+        Assert.Equal(0, (await b.KeysAsync(null, "", 1, 10, "memory")).Total);
+        Assert.Equal(0, (await b.KeysAsync(null, "", 1, 10, "main")).Total);
+    }
+
+    [SkippableFact]
     public async Task OnlyDeletesAndReplacementsAreAnnounced_NeverANewKey_AndTheEventIsNeverInTheHistory()
     {
         Skip.If(Url == null, "QCLI_TEST_REDIS names a Redis");
