@@ -578,19 +578,42 @@ public static partial class DockerCompose
                     Task.Factory.StartNew(() => Read(1, process.StandardError.BaseStream), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default))
                 .ContinueWith(_ => channel.Writer.TryComplete(), TaskScheduler.Default);
 
+            // The two pipes have no common order, so the order is a reading of the time the bytes arrived: what arrived within a few milliseconds of each other
+            // is one burst, and a burst is shown stdout first, then stderr (a process that prints and then fails in the same breath). A burst is released only
+            // when it has been quiet for BurstGap, so a chunk that a busy machine delivered late still lands in its burst.
+            var burstGap = Stopwatch.Frequency / 1000 * 25;
+            var burstMax = Stopwatch.Frequency / 1000 * 200;
             async Task ConsumeAsync()
             {
-                while (await channel.Reader.WaitToReadAsync().ConfigureAwait(false))
+                var pending = new List<(int Kind, string Chunk, long Stamp)>();
+                var reader = channel.Reader;
+                while (true)
                 {
-                    // let what was written together arrive together, then order it
-                    await Task.Delay(3).ConfigureAwait(false);
-                    var batch = new List<(int Kind, string Chunk, long Stamp)>();
-                    while (channel.Reader.TryRead(out var item)) batch.Add(item);
-                    lock (gate)
+                    while (reader.TryRead(out var item)) pending.Add(item);
+                    var done = reader.Completion.IsCompleted;
+                    pending.Sort((a, b) => a.Stamp.CompareTo(b.Stamp));
+                    var now = Stopwatch.GetTimestamp();
+                    var released = 0;
+                    var start = 0;
+                    for (var k = 1; k <= pending.Count; k++)
                     {
-                        if (settled) return;
-                        foreach (var (kind, chunk, _) in batch.OrderBy(i => i.Stamp).ThenBy(i => i.Kind)) Feed(kind, chunk);
+                        var ends = k == pending.Count
+                            ? done || now - pending[k - 1].Stamp >= burstGap
+                            : pending[k].Stamp - pending[k - 1].Stamp >= burstGap || pending[k].Stamp - pending[start].Stamp >= burstMax;
+                        if (!ends) continue;
+                        var burst = pending.GetRange(start, k - start).OrderBy(i => i.Kind).ThenBy(i => i.Stamp).ToList();
+                        lock (gate)
+                        {
+                            if (settled) return;
+                            foreach (var (kind, chunk, _) in burst) Feed(kind, chunk);
+                        }
+                        released = k;
+                        start = k;
                     }
+                    pending.RemoveRange(0, released);
+                    if (done && pending.Count == 0) return;
+                    if (pending.Count == 0) await reader.WaitToReadAsync().ConfigureAwait(false);
+                    else await Task.Delay(5).ConfigureAwait(false);
                 }
             }
             var consumer = ConsumeAsync();
