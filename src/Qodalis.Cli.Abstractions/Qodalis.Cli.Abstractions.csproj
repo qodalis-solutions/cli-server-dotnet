@@ -34,6 +34,10 @@
     </None>
   </ItemGroup>
   <ItemGroup>
+    <!-- Only its parser and the marks of its events: scalars, refusals and the writer are our own code (contract section 8), shared by the flows and jobs readers -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Qodalis.Cli.Tests" />
   </ItemGroup>
   <ItemGroup>

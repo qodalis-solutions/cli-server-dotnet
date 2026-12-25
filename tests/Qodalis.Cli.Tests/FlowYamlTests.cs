@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Cli.Definitions;
 using Qodalis.Cli.Expressions;
 using Qodalis.Cli.Plugin.Flows;
 using Qodalis.Cli.Plugin.Flows.Yaml;
@@ -329,7 +330,7 @@ public sealed class FlowYamlTests
     [InlineData("0b11", "\"0b11\"")]
     public void PlainScalar_ReadsByTheCoreSchemaRules(string text, string json)
     {
-        var resolved = FlowYamlScalars.ResolvePlain(text);
+        var resolved = YamlScalars.ResolvePlain(text);
         Assert.NotEqual(PlainKind.Invalid, resolved.Kind);
         Assert.True(FlowExpression.DeepEqual(JsonNode.Parse(json), resolved.Value), $"{text} read as {resolved.Value?.ToJsonString()}");
     }
@@ -338,10 +339,10 @@ public sealed class FlowYamlTests
     [InlineData(".inf")]
     [InlineData("-.Inf")]
     [InlineData(".NaN")]
-    public void PlainScalar_InfAndNanAreInvalid(string text) => Assert.Equal(PlainKind.Invalid, FlowYamlScalars.ResolvePlain(text).Kind);
+    public void PlainScalar_InfAndNanAreInvalid(string text) => Assert.Equal(PlainKind.Invalid, YamlScalars.ResolvePlain(text).Kind);
 
     [Fact]
-    public void PlainScalar_ANewlineAfterANumberIsNotANumber() => Assert.Equal(PlainKind.String, FlowYamlScalars.ResolvePlain("12\n").Kind);
+    public void PlainScalar_ANewlineAfterANumberIsNotANumber() => Assert.Equal(PlainKind.String, YamlScalars.ResolvePlain("12\n").Kind);
 
     [Fact]
     public void Positions_CountUtf16Units_AfterACharacterOutsideTheBasicPlane()

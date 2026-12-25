@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-namespace Qodalis.Cli.Plugin.Flows.Yaml;
+namespace Qodalis.Cli.Definitions;
 
 /// <summary>What a plain scalar reads as.</summary>
 public enum PlainKind { Null, Boolean, Number, String, Invalid }
@@ -12,8 +12,8 @@ public enum PlainKind { Null, Boolean, Number, String, Invalid }
 /// <summary>A plain scalar resolved by the reading rule: its kind and, but for <see cref="PlainKind.Invalid"/>, its value.</summary>
 public readonly record struct PlainValue(PlainKind Kind, JsonNode? Value);
 
-/// <summary>How a plain scalar reads and when the writer must quote a string: one source of truth for both (contract section 8). No culture is involved.</summary>
-public static class FlowYamlScalars
+/// <summary>The YAML core shared by the readers and writers of definitions (flows, runtime jobs): how a plain scalar reads and when the writer must quote a string: one source of truth for both (contract section 8). No culture is involved.</summary>
+public static class YamlScalars
 {
     private static readonly HashSet<string> Nulls = new(["null", "Null", "NULL", "~", ""], StringComparer.Ordinal);
     private static readonly HashSet<string> Trues = new(["true", "True", "TRUE"], StringComparer.Ordinal);
