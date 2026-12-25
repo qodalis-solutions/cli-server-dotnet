@@ -119,12 +119,12 @@ public class DataExplorerController : ControllerBase
     /// </summary>
     private async Task<DataExplorerSchemaResult?> SchemaOfAsync(IDataExplorerProvider provider, DataExplorerProviderOptions options, bool refresh, CancellationToken ct)
     {
-        async Task<DataExplorerSchemaResult?> Read()
+        async Task<DataExplorerSchemaResult?> Read(CancellationToken token)
         {
-            var schema = await provider.GetSchemaAsync(options, ct);
+            var schema = await provider.GetSchemaAsync(options, token);
             return schema == null ? null : DataExplorerPolicy.FilterSchema(schema, options);
         }
-        if (_cache == null) return await Read();
+        if (_cache == null) return await Read(ct);
         // The key has a hash of what filters the schema: hiding a table changes the key, so a kept schema of the old options is never served
         var hash = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
             System.Text.Json.JsonSerializer.Serialize(new[] { options.AllowedObjects, options.DropColumns })))).Replace('+', '-').Replace('/', '_')[..16];
@@ -133,7 +133,7 @@ public class DataExplorerController : ControllerBase
         // A source that gives no schema (null: unsupported, or a failure) is not kept: the factory throws, so nothing is stored
         try
         {
-            return await _cache.GetOrCreateAsync(prefix + hash, async () => await Read() ?? throw new NoSchema(), new Qodalis.Cli.Abstractions.Cache.CliCacheOptions { Ttl = 600 }, ct);
+            return await _cache.GetOrCreateAsync(prefix + hash, async () => await Read(CancellationToken.None) ?? throw new NoSchema(), new Qodalis.Cli.Abstractions.Cache.CliCacheOptions { Ttl = 600 }, ct);
         }
         catch (NoSchema)
         {

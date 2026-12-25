@@ -14,6 +14,8 @@ public partial class CliBuilder
 {
     /// <summary><c>/*! &lt;package&gt; &lt;version&gt; */</c>, the first line of a module's <c>extension.js</c> (the Console repo's module builds; any package name, so a build carrying <c>@qodalis/console-module-&lt;id&gt;</c> in an
     /// npm package of the old name is read as the new name).</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Path, long Length, DateTimeOffset Modified), string> FileHashes = new();
+
     private static readonly Regex ModuleBanner = new(@"^/\*!\s+((?:@[a-z0-9-~][a-z0-9-._~]*/)?[a-z0-9-~][a-z0-9-._~]*)\s+(\S{1,50})\s+\*/", RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -219,8 +221,13 @@ public partial class CliBuilder
                         string? current = null;
                         if (asked.Length > 0)
                         {
-                            using var stream = context.File.CreateReadStream();
-                            current = Convert.ToHexStringLower(SHA256.HashData(stream))[..12];
+                            // The hash of a file is kept with the file's size and time: reading and hashing a bundle on every request is a cost the first one pays
+                            var stamp = (context.File.PhysicalPath ?? context.File.Name, context.File.Length, context.File.LastModified);
+                            current = FileHashes.GetOrAdd(stamp, _ =>
+                            {
+                                using var stream = context.File.CreateReadStream();
+                                return Convert.ToHexStringLower(SHA256.HashData(stream))[..12];
+                            });
                         }
                         context.Context.Response.Headers.CacheControl = asked.Length > 0 && asked == current ? Qodalis.Cli.Abstractions.Http.CliCacheControl.Immutable : "no-cache";
                     },
