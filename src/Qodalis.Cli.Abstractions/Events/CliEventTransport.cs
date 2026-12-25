@@ -18,6 +18,12 @@ public sealed record CliEventSubscribeOptions
     /// <summary>A batch group: the most events one handler call receives (1 to 200, default 50).</summary>
     public int? MaxBatch { get; init; }
 
+    /// <summary>What the subscription does, in a few words (<c>Drops the entries another copy invalidated</c>): shown by <c>GET /events/subscribers</c>.</summary>
+    public string? Title { get; init; }
+
+    /// <summary>The subscription is plumbing of the server (not a reaction a person set up). Honoured only for the core and the official plugins (<see cref="CliEventSubscribers.OfficialSources"/>): the bus decides, another plugin cannot claim it.</summary>
+    public bool System { get; init; }
+
     /// <summary>Stamped by the plugin's view of the bus (the id of the plugin that subscribes); a plugin cannot set it.</summary>
     public string? Source { get; init; }
 }

@@ -5,6 +5,9 @@ namespace Qodalis.Cli.Services;
 /// <summary>
 /// Manages WebSocket connections for server-push event broadcasting to connected clients.
 /// </summary>
+/// <summary>An open events socket as the subscribers list sees it: its protocol and the patterns it holds (no user data).</summary>
+public sealed record CliSocketPatterns(int Protocol, IReadOnlyList<string> Patterns);
+
 public interface ICliEventSocketManager : ICliSessionBoundSockets, IDisposable
 {
     /// <summary>
@@ -47,6 +50,12 @@ public interface ICliEventSocketManager : ICliSessionBoundSockets, IDisposable
     /// Returns information about all currently connected event clients.
     /// </summary>
     IReadOnlyList<CliWebSocketClientInfo> GetClients();
+
+    /// <summary>
+    /// The patterns each open events socket holds, for <c>GET /events/subscribers</c>: counts per pattern, never who. A version-1 socket holds none of its own
+    /// (it gets everything it may see: the listing counts it under <c>*</c>).
+    /// </summary>
+    IReadOnlyList<CliSocketPatterns> GetSubscriptionPatterns() => [];
 
     /// <summary>
     /// Rewrites every event of <paramref name="type"/> for each socket it is sent to (one hook per type; null removes

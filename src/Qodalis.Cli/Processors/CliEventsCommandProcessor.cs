@@ -5,6 +5,7 @@ using Qodalis.Cli.Abstractions;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Helpers;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Services;
 
 namespace Qodalis.Cli.Processors;
 
@@ -61,7 +62,9 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                 // Bounded: a burst the terminal cannot print is dropped (and counted), never kept without limit
                 var channel = System.Threading.Channels.Channel.CreateBounded<Qodalis.Cli.Abstractions.Events.CliEvent>(new System.Threading.Channels.BoundedChannelOptions(1000) { FullMode = System.Threading.Channels.BoundedChannelFullMode.DropWrite });
                 var skipped = 0;
-                using var subscription = events.Subscribe(pattern, (e, _) => { if (!channel.Writer.TryWrite(e)) Interlocked.Increment(ref skipped); return Task.CompletedTask; });
+                Func<Qodalis.Cli.Abstractions.Events.CliEvent, CancellationToken, Task> push = (e, _) => { if (!channel.Writer.TryWrite(e)) Interlocked.Increment(ref skipped); return Task.CompletedTask; };
+                // A tail is a client like a socket: the subscribers list does not show each one (it would flicker)
+                using var subscription = events is CliEventBus host ? host.SubscribeUnlisted(pattern, push) : events.Subscribe(pattern, push);
                 var apiNow = Api();
                 var principal = who();
                 var admin = apiNow.Can(principal, CliRoutePolicy.EventsAdmin);
@@ -108,6 +111,19 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                 o.Table(items.Select(i => { var j = System.Text.Json.JsonSerializer.SerializeToElement(i); return new object?[] { j.GetProperty("id").GetString(), j.GetProperty("protocol").GetInt32(), j.TryGetProperty("userName", out var u) ? u.ToString() : "", j.GetProperty("address").GetString(), j.GetProperty("sent").GetInt64(), j.GetProperty("dropped").GetInt64() }; }),
                     [Col.Code("Id"), Col.Text("Protocol"), Col.Text("User"), Col.Text("Address"), Col.Text("Sent"), Col.Text("Dropped")]);
                 return Task.FromResult(0);
+            }));
+            list.Add(new Sub("subscribers", "Who reacts to events: flows, jobs, handlers and sockets (events subscribers [--type <type>] [--kind <kind>])", [Qodalis.Cli.Security.CliRoutePolicy.EventsAdmin],
+                [P("type", "Only what reacts to this event type"), P("kind", "flow, flow-wait, job, handler or socket"), P("q", "Text in the pattern, title, id, source or group"), P("page", "Page, from 1", CommandParameterType.Number), P("size", "Rows per page (1 to 500)", CommandParameterType.Number), P("json", "Print the result as JSON", CommandParameterType.Boolean)], async (c, o, ct) =>
+            {
+                var (page, size) = (Int(c, "page", 1, 1, 1_000_000), Int(c, "size", 20, 1, 500));
+                var (items, total, incomplete) = await Api().SubscribersAsync(new CliEventSubscribersQuery(page, size, Arg(c, "type"), Arg(c, "kind"), Arg(c, "q")), who(), ct);
+                if (Flag(c, "json")) { o.Json(new Controllers.CliEventSubscribersAnswer(items, total, incomplete ? true : null)); return 0; }
+                if (items.Count == 0) o.Info("No subscribers.");
+                else
+                    o.Table(items.Select(s => new object?[] { s.Kind, s.Pattern, s.Title ?? s.Id ?? s.Group ?? "", s.Source, s.Count?.ToString() ?? "" }), [Col.Text("Kind"), Col.Code("Pattern"), Col.Text("Title"), Col.Text("Source"), Col.Text("Count")],
+                        new CliTableOptions { Page = new CliPageRequest((page - 1) * size, size), Total = total });
+                if (incomplete) o.Warning("Incomplete: a plugin did not answer in time or failed.");
+                return 0;
             }));
             list.Add(new Sub("types", "The custom event types (events types [--json])", [ReadPermission], [P("json", "Print the result as JSON", CommandParameterType.Boolean)], (c, o, ct) =>
             {

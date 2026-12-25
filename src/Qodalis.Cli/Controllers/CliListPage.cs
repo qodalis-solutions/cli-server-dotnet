@@ -17,15 +17,18 @@ public static class CliListPage
     /// True when the request asks for a page (the <c>page</c> parameter is present): <paramref name="page"/> and <paramref name="size"/> are read.
     /// False otherwise; <paramref name="error"/> is then the 400 to return for an invalid value, or null when the list should answer as before.
     /// </summary>
-    public static bool TryRead(IQueryCollection query, out int page, out int size, out IActionResult? error)
+    public static bool TryRead(IQueryCollection query, out int page, out int size, out IActionResult? error) => TryRead(query, out page, out size, out error, MaxSize);
+
+    /// <summary><see cref="TryRead(IQueryCollection, out int, out int, out IActionResult?)"/> with another largest page size (the subscribers list takes up to 500).</summary>
+    public static bool TryRead(IQueryCollection query, out int page, out int size, out IActionResult? error, int maxSize)
     {
         (page, size, error) = (1, DefaultSize, null);
         var hasPage = query.TryGetValue("page", out var rawPage) && rawPage.ToString().Length > 0;
         // a size is checked even without a page, so a typo does not pass silently
-        if (query.TryGetValue("size", out var rawSize) && rawSize.ToString().Length > 0 && !(int.TryParse(rawSize.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out size) && size is >= 1 and <= MaxSize))
+        if (query.TryGetValue("size", out var rawSize) && rawSize.ToString().Length > 0 && !(int.TryParse(rawSize.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out size) && size >= 1 && size <= maxSize))
         {
             (page, size) = (1, DefaultSize);
-            error = Bad("size must be a whole number from 1 to 100", "size");
+            error = Bad($"size must be a whole number from 1 to {maxSize}", "size");
             return false;
         }
         if (!hasPage) return false;
