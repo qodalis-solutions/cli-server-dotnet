@@ -178,6 +178,10 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
             options = ConfigurationOptions.Parse(url);
         }
         options.AbortOnConnectFail = false;
+        // Short client timeouts (2 seconds unless the configuration string sets its own): a Redis that drops packets must not hold every cache call for the library's 5
+        if (options.ConnectTimeout == 5000) options.ConnectTimeout = 2000;
+        if (options.SyncTimeout == 5000) options.SyncTimeout = 2000;
+        if (options.AsyncTimeout == 5000) options.AsyncTimeout = 2000;
         return options;
     }
 
