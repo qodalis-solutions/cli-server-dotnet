@@ -66,16 +66,31 @@ public sealed partial class FlowWebhooks
         throw new FlowsException(500, "token_failed", "a webhook token could not be made");
     }
 
-    /// <summary>At most <see cref="CallsPerMinute"/> calls a minute per token (in this process).</summary>
+    /// <summary>The minute the map was last swept of expired entries.</summary>
+    private long _sweptMinute;
+
+    /// <summary>How many tokens the rate limit holds an entry for (tests read it).</summary>
+    internal int RateEntries
+    {
+        get
+        {
+            lock (_gate) return _calls.Count;
+        }
+    }
+
+    /// <summary>At most <see cref="CallsPerMinute"/> calls a minute per token (in this process). Called for known tokens only, and the map is swept of expired entries once a minute.</summary>
     private bool Limited(string token)
     {
         var minute = _time.GetUtcNow().ToUnixTimeMilliseconds() / 60_000;
         lock (_gate)
         {
+            if (_sweptMinute != minute)
+            {
+                _sweptMinute = minute;
+                foreach (var key in _calls.Where(c => c.Value.Minute != minute).Select(c => c.Key).ToList()) _calls.Remove(key);
+            }
             if (!_calls.TryGetValue(token, out var entry) || entry.Minute != minute)
             {
-                // The map holds one entry per token that was called this minute at most (older ones are replaced or swept)
-                if (_calls.Count > 10_000) foreach (var key in _calls.Where(c => c.Value.Minute != minute).Select(c => c.Key).ToList()) _calls.Remove(key);
                 _calls[token] = (minute, 1);
                 return false;
             }
@@ -90,15 +105,23 @@ public sealed partial class FlowWebhooks
     /// Handles one call: the HTTP status and body. <paramref name="raw"/> holds the body's bytes (at most <see cref="MaxBodyBytes"/> + 1 of them are read); a body that is not
     /// JSON is 400 <c>invalid_json</c>, an empty one is <c>{}</c>.
     /// </summary>
-    public async Task<(int Status, JsonObject Body)> ReceiveAsync(string token, IReadOnlyDictionary<string, string> headers, byte[] raw, CancellationToken ct = default)
+    public Task<(int Status, JsonObject Body)> ReceiveAsync(string token, IReadOnlyDictionary<string, string> headers, byte[] raw, CancellationToken ct = default) =>
+        ReceiveAsync(token, headers, _ => Task.FromResult(raw), ct);
+
+    /// <summary>
+    /// As above, but the body is read (by <paramref name="readBody"/>, at most <see cref="MaxBodyBytes"/> + 1 bytes) only after the token and the flow checks passed. An unknown token
+    /// answers 404 without a rate-limit entry and without the body being read.
+    /// </summary>
+    public async Task<(int Status, JsonObject Body)> ReceiveAsync(string token, IReadOnlyDictionary<string, string> headers, Func<CancellationToken, Task<byte[]>> readBody, CancellationToken ct = default)
     {
         var notFound = Answer(404, "not_found", "webhook not found");
         if (!TokenPattern().IsMatch(token)) return notFound;
-        if (Limited(token)) return Answer(429, "rate_limited", $"at most {CallsPerMinute} calls a minute");
         var flowId = await _store.FlowOfHookAsync(token, ct);
         if (flowId == null) return notFound;
+        if (Limited(token)) return Answer(429, "rate_limited", $"at most {CallsPerMinute} calls a minute");
         var flow = await _store.GetFlowAsync(flowId, ct);
         if (flow == null || !flow.Enabled || flow.PublishedVersion == null || flow.Trigger.Type != "trigger.webhook") return notFound;
+        var raw = await readBody(ct);
         if (raw.Length > MaxBodyBytes) return Answer(413, "too_large", $"the body is at most {MaxBodyBytes / 1024} KB");
 
         var version = await _store.GetVersionAsync(flow.Id, flow.PublishedVersion.Value, ct);
@@ -184,14 +207,9 @@ public sealed class FlowsHooksController(FlowWebhooks hooks) : ControllerBase
     {
         try
         {
-            using var buffer = new MemoryStream();
-            var chunk = new byte[16 * 1024];
-            int read;
-            // Read at most one byte more than the limit: enough to know the body is too large
-            while (buffer.Length <= FlowWebhooks.MaxBodyBytes && (read = await Request.Body.ReadAsync(chunk, ct)) > 0) buffer.Write(chunk, 0, read);
             var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, values) in Request.Headers) headers[name.ToLowerInvariant()] = string.Join(", ", values.ToArray());
-            var (status, body) = await hooks.ReceiveAsync(token, headers, buffer.ToArray(), ct);
+            var (status, body) = await hooks.ReceiveAsync(token, headers, ReadBodyAsync, ct);
             return new ContentResult { Content = body.ToJsonString(), ContentType = "application/json", StatusCode = status };
         }
         catch (FlowsException ex)
@@ -203,6 +221,16 @@ public sealed class FlowsHooksController(FlowWebhooks hooks) : ControllerBase
             hooks.LogFailure(ex);
             return new ContentResult { Content = new JsonObject { ["error"] = "internal_error", ["message"] = "the webhook failed" }.ToJsonString(), ContentType = "application/json", StatusCode = 500 };
         }
+    }
+
+    /// <summary>The body's bytes, at most one more than the limit: enough to know it is too large.</summary>
+    private async Task<byte[]> ReadBodyAsync(CancellationToken ct)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        int read;
+        while (buffer.Length <= FlowWebhooks.MaxBodyBytes && (read = await Request.Body.ReadAsync(chunk, ct)) > 0) buffer.Write(chunk, 0, read);
+        return buffer.ToArray();
     }
 
     /// <summary>Anything else under the prefix.</summary>
