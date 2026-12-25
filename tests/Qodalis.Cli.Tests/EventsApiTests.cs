@@ -159,6 +159,27 @@ public sealed class EventsApiTests
     }
 
     [Fact]
+    public async Task Connections_SubscriptionsIsACount_OfTheV2SubscriptionsAndOneForV1()
+    {
+        await using var h = await Host();
+        await using var v2 = await WsSession.OpenAsync(h.Host, "/ws/v2/qcli/events", "http://localhost");
+        await v2.UntilAsync(m => m.TryGetProperty("op", out var op) && op.GetString() == "hello");
+        await v2.SendAsync(new { op = "subscribe", id = "a", patterns = new[] { "job:*" } });
+        await v2.SendAsync(new { op = "subscribe", id = "b", patterns = new[] { "flow:*" } });
+        await v2.UntilAsync(m => m.TryGetProperty("op", out var op) && op.GetString() == "subscribed" && m.GetProperty("id").GetString() == "b");
+        await using var v1 = await WsSession.OpenAsync(h.Host, "/ws/v1/qcli/events", "http://localhost");
+        await v1.UntilAsync(m => m.TryGetProperty("type", out var t) && t.GetString() == "connected");
+
+        var (status, body) = await Call(h, HttpMethod.Get, "/connections");
+        Assert.Equal(200, status);
+        var byProtocol = body.GetProperty("items").EnumerateArray().ToDictionary(c => c.GetProperty("protocol").GetInt32(), c => c.GetProperty("subscriptions"));
+        // The Console shows the number: a list of ids would read as NaN there
+        Assert.Equal(JsonValueKind.Number, byProtocol[2].ValueKind);
+        Assert.Equal(2, byProtocol[2].GetInt32());
+        Assert.Equal(1, byProtocol[1].GetInt32());
+    }
+
+    [Fact]
     public async Task Publish_AnEventOverTheLimitsIs400InvalidEvent_AndItTakesTheServersTime()
     {
         await using var h = await Host();
