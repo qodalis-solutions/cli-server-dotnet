@@ -7,11 +7,19 @@ namespace Qodalis.Cli.Plugin.Jobs;
 /// </summary>
 internal class CliJobExecutionContext : ICliJobExecutionContext
 {
-    public CliJobExecutionContext(CliJobLogger logger, IServiceProvider services)
+    public CliJobExecutionContext(CliJobLogger logger, IServiceProvider services, string? executionId = null, int retryAttempt = 0)
     {
         Logger = logger;
         Services = services;
+        ExecutionId = executionId;
+        RetryAttempt = retryAttempt;
     }
+
+    /// <inheritdoc />
+    public string? ExecutionId { get; }
+
+    /// <inheritdoc />
+    public int RetryAttempt { get; }
 
     /// <inheritdoc />
     public ICliJobLogger Logger { get; }

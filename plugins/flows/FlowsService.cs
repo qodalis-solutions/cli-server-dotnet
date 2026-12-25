@@ -239,6 +239,9 @@ public sealed record FlowStepRunOptions
 {
     public string? IdempotencyKey { get; init; }
     public string? Label { get; init; }
+
+    /// <summary>The id the step sees as the run's (a job passes its execution id: it becomes the correlation id of the events the step publishes).</summary>
+    public string? RunId { get; init; }
 }
 
 /// <summary>The flows service: everything the API, the commands, the jobs plugin and the engine do with flows, versions and runs, with the permission checks, audit and events.</summary>
@@ -1008,16 +1011,17 @@ public sealed partial class FlowsService
         if (problems.Count > 0) throw new FlowStepException("config_error", problems[0].Message);
         var name = string.IsNullOrEmpty(caller.UserName) ? string.IsNullOrEmpty(caller.UserId) ? "job" : caller.UserId : caller.UserName;
         var label = options?.Label ?? name;
+        var runId = options?.RunId ?? label;
         var context = new FlowStepContext
         {
             Config = config,
-            Context = new FlowContext { Trigger = new JsonObject { ["kind"] = "job" }, Run = new FlowRunRef(label, label), Flow = new FlowRef(name, name, 0) },
+            Context = new FlowContext { Trigger = new JsonObject { ["kind"] = "job" }, Run = new FlowRunRef(runId, runId), Flow = new FlowRef(name, name, 0) },
             IdempotencyKey = options?.IdempotencyKey ?? $"{name}:{Guid.NewGuid()}",
             Caller = new CliPrincipal(string.IsNullOrEmpty(caller.UserId) ? name : caller.UserId, name, caller.Permissions),
             Logger = new StepLogger(_options.Logger),
             Now = () => UtcNow,
             Flow = new FlowRef(name, name, 0),
-            RunId = label,
+            RunId = runId,
             NodeId = type,
         };
         var result = await step.Execute(context, ct);

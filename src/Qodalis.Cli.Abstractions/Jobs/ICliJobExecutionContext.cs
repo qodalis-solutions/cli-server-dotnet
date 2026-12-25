@@ -27,4 +27,10 @@ public interface ICliJobExecutionContext
     /// (e.g. no digest was due). The job's last run is still updated. Failed runs are always kept.
     /// </summary>
     void Discard();
+
+    /// <summary>The id of the run's execution record (what the jobs API and the history call the run); null where a context has none.</summary>
+    string? ExecutionId => null;
+
+    /// <summary>The retry attempt of this execution: 0 for the first, 1 for the first retry.</summary>
+    int RetryAttempt => 0;
 }
