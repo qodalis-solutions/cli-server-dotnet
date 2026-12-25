@@ -388,7 +388,15 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
         {
             if (services.GetService<CliEventCustomTypes>() is { } custom)
             {
-                await custom.LoadAsync(cancellationToken);
+                // A first read that fails is not remembered (contract 23): the reload below tries again, so the loop is set up all the same
+                try
+                {
+                    await custom.LoadAsync(cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger?.LogWarning(ex, "Reading the custom event types failed; trying again within a minute");
+                }
                 // Every copy reads the types again when one changed them, and once a minute besides (contract 21.1)
                 async Task Reload()
                 {
