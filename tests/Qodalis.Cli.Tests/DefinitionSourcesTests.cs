@@ -417,24 +417,43 @@ public sealed class DefinitionSourcesTests : IDisposable
     public async Task LoadsOfOneSourceNeverOverlap_SignalsDuringASlowLoadRunAfterIt()
     {
         var h = new Harness();
-        var gate = new TaskCompletionSource();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
+        var running = 0;
+        var maxRunning = 0;
         var source = new ListSource("s");
         source.Custom = async () =>
         {
             var n = Interlocked.Increment(ref calls);
-            if (n == 2) await gate.Task;
-            return [I("a", n.ToString(), "a")];
+            var now = Interlocked.Increment(ref running);
+            int seen;
+            while ((seen = Volatile.Read(ref maxRunning)) < now && Interlocked.CompareExchange(ref maxRunning, now, seen) != seen) { }
+            try
+            {
+                if (n == 2)
+                {
+                    entered.SetResult();
+                    await gate.Task;
+                }
+                return [I("a", n.ToString(), "a")];
+            }
+            finally
+            {
+                Interlocked.Decrement(ref running);
+            }
         };
         h.Sync.Add(source);
         await h.Sync.StartAsync();
         var first = h.Sync.ReloadAsync("s");
         var second = h.Sync.ReloadAsync("s");
-        await Task.Delay(100);
-        Assert.Equal(2, Volatile.Read(ref calls));
+        // No sleeps: wait until the slow load is really inside the source, release it, then the order and the overlap are checked
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(1, Volatile.Read(ref running));
         gate.SetResult();
-        await Task.WhenAll(first, second);
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Equal(3, calls);
+        Assert.Equal(1, maxRunning);
         Assert.Equal(3, h.Applied.Count);
         h.Sync.Dispose();
     }
