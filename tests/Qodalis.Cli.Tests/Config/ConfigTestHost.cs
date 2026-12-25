@@ -40,6 +40,7 @@ internal sealed class ConfigTestHost : IAsyncDisposable
             {
                 // These hosts test the config features without sign-in; AllowAnonymousAdmin(false) tests the refusal
                 cli.AllowAnonymousAdmin();
+                TestMarker.Declare(cli);
                 configure?.Invoke(cli);
                 if (admin) cli.AddAdmin();
             }));

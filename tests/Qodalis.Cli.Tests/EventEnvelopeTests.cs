@@ -100,11 +100,11 @@ public sealed partial class EventEnvelopeTests
     }
 
     [Fact]
-    public async Task ForSource_AnExplicitSourceWins()
+    public async Task ForSource_TheViewsSourceWins_OverAnExplicitOne()
     {
         var (bus, events) = Recorded();
         await bus.ForSource("@x/probe").PublishAsync("probe:done", new { }, null, new CliEventPublishOptions(Source: "other", Hops: 2));
-        Assert.Equal(("other", 2), (events.Single().Source, events.Single().Hops));
+        Assert.Equal(("@x/probe", 2), (events.Single().Source, events.Single().Hops));
     }
 
     [Fact]

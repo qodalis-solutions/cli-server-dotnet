@@ -52,9 +52,11 @@ public sealed class NotificationServiceTests : IDisposable
         Data = data,
     };
 
+    private static string NarrowUsers(CliEvent e) => e.Audience.Narrow?.UserIds is { Count: > 0 } users ? string.Join(",", users) : "-";
+
     private static (CliEventBus Bus, List<CliEvent> Events) Bus()
     {
-        var bus = new CliEventBus();
+        var bus = EventTestBuses.Core();
         var events = new List<CliEvent>();
         bus.Subscribe(CliNotificationConstants.ChangedEvent, (e, _) =>
         {
@@ -131,7 +133,7 @@ public sealed class NotificationServiceTests : IDisposable
         var (bus, events) = Bus();
         var s = new CliNotificationService(eventBus: () => bus);
         s.Notify(new CliNotificationInput { Key = "a", Kind = "test", Severity = "info", Title = "T", Message = "m", AudienceUsers = ["u1", "u2"] });
-        var audiences = events.Select(e => e.Audience?.UserId).Order().ToList();
+        var audiences = events.SelectMany(e => e.Audience.Narrow?.UserIds ?? []).Order().ToList();
         Assert.Equal(["u1", "u2"], audiences);
     }
 
@@ -340,7 +342,7 @@ public sealed class NotificationServiceTests : IDisposable
 
         Assert.Equal(
             ["created admin:access -", "read - alice", "dismissed - alice", "resolved admin:access -", "created - -", "read-all - bob", "cleared - -"],
-            events.Select(e => $"{e.Data["action"]} {e.Audience.Permission ?? "-"} {e.Audience.UserId ?? "-"}"));
+            events.Select(e => $"{e.Data["action"]} {e.Audience.Narrow?.Permission ?? "-"} {NarrowUsers(e)}"));
         var item = Assert.IsType<CliNotification>(events[0].Data["item"]);
         Assert.Equal((n.Id, "a", "Title a", (bool?)null), (item.Id, item.Key, item.Title, item.Read));
         Assert.Equal(n.Id, events[0].Data["id"]);

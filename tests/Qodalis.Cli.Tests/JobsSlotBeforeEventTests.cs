@@ -33,10 +33,11 @@ public class JobsSlotBeforeEventTests
     private static CliJobScheduler Scheduler(CliEventBus bus) =>
         new(new InMemoryJobStorageProvider(), bus, NullLogger<CliJobScheduler>.Instance, null, TimeProvider.System);
 
+    // A chain of events is at most 16 long (the bus drops the rest), so the loop through the handler stops well before that
     [Theory]
     [InlineData("job:completed", false)]
     [InlineData("job:failed", true)]
-    public async Task AJobEventHandlerThatTriggersTheJobAgain_IsNeverSkipped_50Times(string type, bool fail)
+    public async Task AJobEventHandlerThatTriggersTheJobAgain_IsNeverSkipped_12Times(string type, bool fail)
     {
         var bus = new CliEventBus();
         using var scheduler = Scheduler(bus);
@@ -46,7 +47,7 @@ public class JobsSlotBeforeEventTests
         var again = 0;
         bus.Subscribe(type, async (e, _) =>
         {
-            if (!Equals(e.Data["jobId"], "j") || again >= 50) return;
+            if (!Equals(e.Data["jobId"], "j") || again >= 12) return;
             Interlocked.Increment(ref again);
             try
             {
@@ -59,10 +60,10 @@ public class JobsSlotBeforeEventTests
         });
 
         await scheduler.TriggerAsync("j");
-        await UntilAsync(() => again >= 50 && job.Runs >= 51);
+        await UntilAsync(() => again >= 12 && job.Runs >= 13);
         await UntilAsync(() => scheduler.Jobs["j"].ActiveRuns == 0);
         Assert.Equal(0, skipped);
-        Assert.Equal(51, job.Runs);
+        Assert.Equal(13, job.Runs);
         await scheduler.StopAsync(CancellationToken.None);
     }
 

@@ -13,6 +13,21 @@ public sealed class CliServerOptions
     /// </summary>
     public bool EnableShell { get; set; }
 
+    /// <summary>
+    /// This copy's id among the copies of a server: the option, else <c>QCLI_INSTANCE_ID</c>, else a random UUID made at start. It is in
+    /// <c>GET /api/v1/qcli/status</c> as <c>instanceId</c> and given to the event transport; it never goes into an event.
+    /// </summary>
+    public string? InstanceId { get; set; }
+
+    /// <summary>
+    /// The events transport: <c>memory</c> ignores transport plugins; <c>database</c> or <c>rabbitmq</c> fails the start when that plugin is not
+    /// mounted; unset (and <c>QCLI_EVENTS_TRANSPORT</c> unset): the mounted transport plugin, else memory.
+    /// </summary>
+    public string? EventsTransport { get; set; }
+
+    /// <summary>Limits of the events sockets (contract 3A.4).</summary>
+    public CliSocketLimits Sockets { get; } = new();
+
     /// <summary>Shell access, limits and environment (see <see cref="CliShellOptions"/>).</summary>
     public CliShellOptions Shell { get; } = new();
 
@@ -147,4 +162,13 @@ public sealed class CliServerOptions
         }
         return false;
     }
+}
+
+/// <summary>Limits of the events sockets: at most <see cref="PerUser"/> per user and <see cref="Total"/> per server (HTTP 429), and per socket <see cref="QueueEvents"/> queued events or <see cref="QueueBytes"/> bytes.</summary>
+public sealed class CliSocketLimits
+{
+    public int PerUser { get; set; } = 20;
+    public int Total { get; set; } = 1000;
+    public int QueueEvents { get; set; } = 1000;
+    public long QueueBytes { get; set; } = 4 * 1024 * 1024;
 }

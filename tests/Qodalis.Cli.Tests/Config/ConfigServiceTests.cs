@@ -105,7 +105,7 @@ public class ConfigServiceTests
         foreach (var p in providers.Length == 0 ? [App()] : providers) registry.Add(p);
         registry.Start();
         var audits = new ListAuditStore();
-        var bus = new CliEventBus();
+        var bus = EventTestBuses.Core();
         var events = new List<CliEvent>();
         bus.Subscribe("config:*", (e, _) => { events.Add(e); return Task.CompletedTask; });
         var service = new CliConfigService(registry) { AuditStore = () => audits, EventBus = () => bus };

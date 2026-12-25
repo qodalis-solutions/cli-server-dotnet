@@ -20,7 +20,7 @@ public class FlowsServiceTests
         public readonly InMemoryFlowsStore Store = new();
         public readonly FlowStepRegistry Registry = new();
         public readonly FakeTimeProvider Time = new() { AutoAdvance = TimeSpan.FromSeconds(1) };
-        public readonly CliEventBus Bus = new();
+        public readonly CliEventBus Bus = EventTestBuses.With((Qodalis.Cli.Plugin.Flows.FlowsEvents.Source, Qodalis.Cli.Plugin.Flows.FlowsEvents.Declare));
         public readonly EventRecorder Events;
         public readonly List<AuditEntry> Audits = [];
         public int Queued;
