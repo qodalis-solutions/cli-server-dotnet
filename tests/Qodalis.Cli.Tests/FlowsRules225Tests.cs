@@ -266,4 +266,28 @@ public class FlowsRules225Tests
         Assert.Equal("failed", run.Status);
         Assert.Equal("step_timeout", run.Error?["code"]?.GetValue<string>());
     }
+
+    // ------------------------------------------------------------------ deleting a flow with force closes its open tasks first
+
+    [Fact]
+    public async Task DeletingAFlowWithForce_ClosesItsOpenTasksFirst_SoTheyAreAnnouncedCancelled()
+    {
+        await using var env = new FlowsServiceEnv(new FlowsServiceEnvOptions { People = new Dictionary<string, List<string>> { ["ann"] = [] } });
+        await env.StartAsync();
+        var cancelled = new List<string>();
+        using var _ = env.Bus.Subscribe("flow:task-cancelled", (e, _) =>
+        {
+            lock (cancelled) cancelled.Add(e.Type);
+            return Task.CompletedTask;
+        });
+        var flowId = await PublishAsync(env, "ask",
+            [Node("trigger", "trigger.manual"), Node("ask", "human.task", new JsonObject { ["title"] = "Approve?", ["actors"] = new JsonObject { ["users"] = new JsonArray("ann") } }), Node("yes", "control.end")],
+            [Edge("trigger", "ask"), Edge("ask", "yes", "approve")]);
+        var runId = await env.Service.StartRunAsync("ask", new FlowRunRequest { Input = new JsonObject() }, Root);
+        await env.SettleAsync();
+        Assert.Single((await env.Raw.ListTasksAsync(new FlowTaskQuery { Run = runId, Paging = FlowPageRequest.All })).Items);
+        await env.Service.RemoveAsync(Root, flowId, force: true);
+        lock (cancelled) Assert.Single(cancelled);
+        Assert.Empty((await env.Raw.ListTasksAsync(new FlowTaskQuery { Run = runId, Paging = FlowPageRequest.All })).Items);
+    }
 }

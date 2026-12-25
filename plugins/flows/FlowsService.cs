@@ -125,6 +125,9 @@ public sealed class FlowsServiceOptions
     /// <summary>Called after a run is queued (or cancelled, or retried), so the worker looks at it now instead of at its next tick.</summary>
     public Action? OnRunQueued { get; init; }
 
+    /// <summary>Closes the open tasks of a run, with their notifications (deleting a flow with <c>force</c> does it before the runs go). Null: there is no tasks service.</summary>
+    public Func<string, Task>? CloseRunTasks { get; init; }
+
     /// <summary>The title of a definition source (<c>OriginTitle</c> of a flow).</summary>
     public Func<string, string?>? OriginTitle { get; init; }
 }
@@ -639,8 +642,17 @@ public sealed partial class FlowsService
         if (unfinished > 0)
         {
             if (!force) throw FlowsException.HasActiveRuns(unfinished);
-            var active = await _store.ListRunsAsync(new FlowRunQuery { FlowId = flow.Id, Status = FlowRunStatuses.Active, Paging = new FlowPageRequest(1, 100) }, ct);
-            foreach (var run in active.Items) await _store.RequestCancelAsync(run.Id, ct);
+            for (var page = 1; ; page++)
+            {
+                var active = await _store.ListRunsAsync(new FlowRunQuery { FlowId = flow.Id, Status = FlowRunStatuses.Active, Paging = new FlowPageRequest(page, 100) }, ct);
+                foreach (var run in active.Items)
+                {
+                    await _store.RequestCancelAsync(run.Id, ct);
+                    // Its open tasks (and their notifications) are closed before the runs and tasks are deleted
+                    if (_options.CloseRunTasks != null) await _options.CloseRunTasks(run.Id);
+                }
+                if (page * 100 >= active.Total) break;
+            }
         }
         await _store.DeleteFlowAsync(flow.Id, ct);
         await AuditAsync("flows.delete", caller, $"flow:{flow.Name}", $"Deleted flow {flow.Name}", new() { ["flowId"] = flow.Id, ["force"] = force }, ct);
