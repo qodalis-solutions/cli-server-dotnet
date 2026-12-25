@@ -12,7 +12,8 @@ public sealed record FlowStepCatalogEntry(
     IReadOnlyList<string> Ports, JsonObject ConfigSchema,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] JsonObject? OutputSchema,
     IReadOnlyList<string> RequiredPermissions, bool Available,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? UnavailableReason, string Plugin);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? UnavailableReason, string Plugin,
+    [property: System.Text.Json.Serialization.JsonPropertyName("actionPermissions"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? ActionPermissions = null);
 
 /// <summary>The step types flows can use: the built-in ones, and those plugins and the host add.</summary>
 public sealed class FlowStepRegistry
@@ -110,7 +111,7 @@ public sealed class FlowStepRegistry
             _catalog = all
                 .Select(x => new FlowStepCatalogEntry(
                     x.Step.Type, x.Step.Title, x.Step.Group, x.Step.Icon, x.Step.Description, Ports(x.Step.Type), x.Step.ConfigSchema, x.Step.OutputSchema,
-                    [.. x.Step.RequiredPermissions], x.Step.Available?.Invoke() ?? true, x.Step.UnavailableReason?.Invoke(), x.Plugin))
+                    [.. x.Step.RequiredPermissions], x.Step.Available?.Invoke() ?? true, x.Step.UnavailableReason?.Invoke(), x.Plugin, x.Step.ActionPermissions is { } ap ? [.. ap] : null))
                 .OrderBy(e => e.Group, StringComparer.Ordinal).ThenBy(e => e.Type, StringComparer.Ordinal)
                 .ToArray();
             _catalogSignature = signature;

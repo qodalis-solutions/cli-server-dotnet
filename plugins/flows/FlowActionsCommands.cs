@@ -114,7 +114,7 @@ internal sealed class FlowsActionsCommand : FlowActionsProcessor
             if (Flag(command, "json")) return Json(output, action);
             output.KeyValue(new List<KeyValuePair<string, object?>>
             {
-                new("Name", action.Name), new("Step type", action.Type), new("Title", action.Title), new("Group", action.Group), new("Origin", action.Origin), new("Revision", action.Revision.ToString()),
+                new("Name", action.Name), new("Step type", action.Type), new("Title", action.Title), new("Group", action.Group), new("Origin", action.Origin), new("Revision", action.Revision.ToString()), new("Permissions", string.Join(", ", FlowActionModel.PermissionsOf(action.Definition)) is { Length: > 0 } granted ? granted : "(none)"),
             });
             output.Text(action.Definition.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
             return 0;

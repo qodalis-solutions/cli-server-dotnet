@@ -107,11 +107,11 @@ internal sealed class ActionsRig : IAsyncDisposable
     public static JsonNode J(string json) => JsonNode.Parse(json)!;
 
     public static JsonObject Greet() => (JsonObject)J("""
-        {"name":"greet","title":"Greet","inputs":[{"name":"name","type":"string","required":true,"default":"world"}],"run":{"type":"command","commands":["echo Hello, {{ input.name }}"]}}
+        {"name":"greet","title":"Greet","permissions":["commands:execute"],"inputs":[{"name":"name","type":"string","required":true,"default":"world"}],"run":{"type":"command","commands":["echo Hello, {{ input.name }}"]}}
         """);
 
     public static JsonObject Ticket(string title = "Create a ticket") => (JsonObject)J($$$"""
-        {"name":"create_ticket","title":"{{{title}}}","group":"Help desk",
+        {"name":"create_ticket","title":"{{{title}}}","group":"Help desk","permissions":["http:request"],
          "inputs":[{"name":"subject","title":"Subject","type":"string","required":true},{"name":"priority","type":"select","options":["low","normal","high"],"default":"normal"}],
          "run":{"type":"http","method":"POST","url":"https://desk.example.com/api/tickets","headers":{"Authorization":"Bearer {{ secrets.desk }}"},"body":{"subject":"{{ input.subject }}","priority":"{{ input.priority }}"}},
          "output":"result.body.id"}
@@ -188,7 +188,7 @@ public sealed class FlowsActionsTests
     public async Task ACommandThatFailsIsCommandFailedWithTheOutputKept_ACommandTheFlowMayNotRunIsPermissionDenied()
     {
         await using var rig = await ActionsRig.StartAsync();
-        await rig.MakeAsync(J("""{"name":"broken","run":{"type":"command","commands":["boom"]}}"""));
+        await rig.MakeAsync(J("""{"name":"broken","permissions":["commands:execute"],"run":{"type":"command","commands":["boom"]}}"""));
         await rig.PublishAsync("fails", Flow("custom.broken", "{}", Commands));
         var failed = await rig.RunAsync("fails");
         Assert.Equal("failed", failed.Status);
@@ -269,8 +269,8 @@ public sealed class FlowsActionsTests
         await rig.PublishAsync("inner", (JsonObject)J("""
             {"schema":1,"nodes":[{"id":"trigger","type":"trigger.manual","config":{}},{"id":"done","type":"control.end","config":{"output":{"echo":"{{ trigger.input.word }}"}}}],"edges":[{"id":"e1","from":"trigger","to":"done","port":"out"}]}
             """));
-        await rig.MakeAsync(J("""{"name":"call_inner","inputs":[{"name":"word","type":"string"}],"run":{"type":"flow","flow":"inner","input":{"word":"{{ input.word }}"}}}"""));
-        await rig.MakeAsync(J("""{"name":"fire_inner","inputs":[{"name":"word","type":"string"}],"run":{"type":"flow","flow":"inner","input":{"word":"{{ input.word }}"},"wait":false}}"""));
+        await rig.MakeAsync(J("""{"name":"call_inner","permissions":["flows:run"],"inputs":[{"name":"word","type":"string"}],"run":{"type":"flow","flow":"inner","input":{"word":"{{ input.word }}"}}}"""));
+        await rig.MakeAsync(J("""{"name":"fire_inner","permissions":["flows:run"],"inputs":[{"name":"word","type":"string"}],"run":{"type":"flow","flow":"inner","input":{"word":"{{ input.word }}"},"wait":false}}"""));
         await rig.PublishAsync("outer-wait", Flow("custom.call_inner", """{"word":"hi"}""", FlowsRun));
         await rig.PublishAsync("outer-fire", Flow("custom.fire_inner", """{"word":"hi"}""", FlowsRun));
         var waited = await rig.RunAsync("outer-wait");
@@ -283,7 +283,7 @@ public sealed class FlowsActionsTests
         await rig.PublishAsync("inner-bad", (JsonObject)J("""
             {"schema":1,"nodes":[{"id":"trigger","type":"trigger.manual","config":{}},{"id":"x","type":"control.fail","config":{"message":"nope"}}],"edges":[{"id":"e1","from":"trigger","to":"x","port":"out"}]}
             """));
-        await rig.MakeAsync(J("""{"name":"call_bad","run":{"type":"flow","flow":"inner-bad"}}"""));
+        await rig.MakeAsync(J("""{"name":"call_bad","permissions":["flows:run"],"run":{"type":"flow","flow":"inner-bad"}}"""));
         await rig.PublishAsync("outer-bad", Flow("custom.call_bad", "{}", FlowsRun));
         var failed = await rig.RunAsync("outer-bad");
         Assert.Equal("failed", failed.Status);
@@ -318,7 +318,7 @@ public sealed class FlowsActionsTests
     {
         await using var rig = await ActionsRig.StartAsync();
         await rig.MakeAsync(J("""
-            {"name":"typed","inputs":[{"name":"count","type":"number","default":3},{"name":"flag","type":"boolean","default":false},{"name":"data","type":"json"},{"name":"note","type":"text"}],
+            {"name":"typed","permissions":["http:request"],"inputs":[{"name":"count","type":"number","default":3},{"name":"flag","type":"boolean","default":false},{"name":"data","type":"json"},{"name":"note","type":"text"}],
              "run":{"type":"http","method":"POST","url":"https://desk.example.com/typed","body":{"count":"{{ input.count }}","flag":"{{ input.flag }}","data":"{{ input.data }}","note":"{{ input.note }}"}}}
             """));
         await rig.PublishAsync("typed-flow", Flow("custom.typed", """{"flag":true,"data":{"a":[1,2]},"note":"line1\nline2"}""", HttpRequest));

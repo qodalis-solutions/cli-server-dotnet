@@ -81,7 +81,7 @@ public sealed class FlowsActionsApiTests
     {
         await using var rig = await StartAsync();
         await rig.Actions.CreateAsync(Qodalis.Cli.Plugin.Flows.FlowsService.SystemCaller, new FlowActionRequest { Definition = Greet() });
-        await rig.Actions.CreateAsync(Qodalis.Cli.Plugin.Flows.FlowsService.SystemCaller, new FlowActionRequest { Definition = JsonNode.Parse("""{"name":"call","run":{"type":"http","url":"https://example.test/x"}}""") });
+        await rig.Actions.CreateAsync(Qodalis.Cli.Plugin.Flows.FlowsService.SystemCaller, new FlowActionRequest { Definition = JsonNode.Parse("""{"name":"call","permissions":["http:request"],"run":{"type":"http","url":"https://example.test/x"}}""") });
         var other = Greet();
         other["name"] = "n2";
         (HttpMethod Method, string Path, string Who, string? Body)[] refused =
@@ -155,7 +155,7 @@ public sealed class FlowsActionsApiTests
         Assert.Contains("greet", (await Run(rig, "flows actions list --json", "reader")).Text);
         Assert.Equal(1, JsonNode.Parse((await Run(rig, "flows actions show greet --json", "reader")).Text)!["revision"]!.GetValue<int>());
         Assert.Contains("greet", (await Run(rig, "flows actions list", "reader")).Text);
-        const string yaml = "name: greet\ntitle: Greeter\ninputs:\n  - name: name\n    type: string\nrun:\n  type: command\n  commands: [\"echo Hi {{ input.name }}\"]\n";
+        const string yaml = "name: greet\ntitle: Greeter\npermissions: [commands:execute]\ninputs:\n  - name: name\n    type: string\nrun:\n  type: command\n  commands: [\"echo Hi {{ input.name }}\"]\n";
         var updated = JsonNode.Parse((await Run(rig, $"flows actions update greet --definition '{yaml}' --json", "editor")).Text)!;
         Assert.Equal(("Greeter", 2), (updated["title"]!.GetValue<string>(), updated["revision"]!.GetValue<int>()));
         var tested = JsonNode.Parse((await Run(rig, """flows actions test greet --input '{"name":"Ana"}' --json""", "runner")).Text)!;
@@ -186,7 +186,7 @@ public sealed class FlowsActionsApiTests
         await using var rig = await ActionsRig.StartAsync(cliConfigure: c => c.AddMcp());
         var first = await Call(rig, "flows_action_save", new { definition = Greet() }, "root");
         Assert.Equal(("greet", 1), (first["structuredContent"]!["name"]!.GetValue<string>(), first["structuredContent"]!["revision"]!.GetValue<int>()));
-        var second = await Call(rig, "flows_action_save", new { yaml = "name: greet\ntitle: Two\nrun:\n  type: command\n  commands: [\"echo two\"]\n" }, "root");
+        var second = await Call(rig, "flows_action_save", new { yaml = "name: greet\ntitle: Two\npermissions: [commands:execute]\nrun:\n  type: command\n  commands: [\"echo two\"]\n" }, "root");
         Assert.Equal(("Two", 2), (second["structuredContent"]!["title"]!.GetValue<string>(), second["structuredContent"]!["revision"]!.GetValue<int>()));
         Assert.Equal(1, (await Call(rig, "flows_actions_list", new { }, "reader"))["structuredContent"]!["total"]!.GetValue<int>());
         Assert.Equal("ui", (await Call(rig, "flows_action_get", new { name = "greet" }, "reader"))["structuredContent"]!["origin"]!.GetValue<string>());
