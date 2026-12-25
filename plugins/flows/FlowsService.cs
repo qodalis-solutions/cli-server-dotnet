@@ -918,9 +918,24 @@ public sealed partial class FlowsService
     public async Task<bool> SignalAsync(string runId, string nodeId, int visit, FlowSignalResult result, CancellationToken ct = default)
     {
         var delivered = await _store.SignalRunAsync(runId, nodeId, visit, result, Now(), ct);
+        // The step that makes a task (or any signal source) runs before the run is parked: a person who answers in that window finds the run still running.
+        // The signal then waits for the park (a few milliseconds, bounded) instead of being lost, which would leave the run parked for good.
+        if (!delivered && await _store.GetRunAsync(runId, ct) is { Status: FlowRunStatuses.Running })
+        {
+            var until = UtcNow + SignalParkWindow;
+            for (var wait = 10; !delivered && UtcNow < until; wait = Math.Min(wait * 2, 250))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(wait), _time, ct);
+                delivered = await _store.SignalRunAsync(runId, nodeId, visit, result, Now(), ct);
+                if (!delivered && await _store.GetRunAsync(runId, ct) is not { Status: FlowRunStatuses.Running }) break;
+            }
+        }
         if (delivered) _options.OnRunQueued?.Invoke();
         return delivered;
     }
+
+    /// <summary>How long a signal for a run that is still running (its step has not parked it yet) waits for the park.</summary>
+    private static readonly TimeSpan SignalParkWindow = TimeSpan.FromSeconds(10);
 
     public async Task RetryAsync(CliPrincipal caller, string id, CancellationToken ct = default)
     {
