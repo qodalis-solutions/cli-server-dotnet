@@ -2,40 +2,40 @@ using System.Text;
 using YamlDotNet.Core;
 using YamlDotNet.Core.Events;
 
-namespace Qodalis.Cli.Plugin.Flows.Yaml;
+namespace Qodalis.Cli.Definitions;
 
 /// <summary>A node of the YAML tree the reader works on: where its value starts (a UTF-16 offset into the text), not what a library resolved it to.</summary>
-internal abstract class YNode
+public abstract class YNode
 {
     public int Start { get; init; }
 }
 
-internal sealed class YScalar : YNode
+public sealed class YScalar : YNode
 {
     public required string Value { get; init; }
     public required ScalarStyle Style { get; init; }
     public bool IsPlain => Style == ScalarStyle.Plain;
 }
 
-internal sealed class YMap : YNode
+public sealed class YMap : YNode
 {
     public List<(YNode Key, YNode Value)> Items { get; } = [];
 }
 
-internal sealed class YSeq : YNode
+public sealed class YSeq : YNode
 {
     public List<YNode> Items { get; } = [];
 }
 
-internal sealed class YAlias : YNode
+public sealed class YAlias : YNode
 {
 }
 
 /// <summary>A fault found while the tree is built: the refusals of the contract (anchors, aliases, tags, merge keys, duplicate keys).</summary>
-internal readonly record struct YFault(int Offset, string Code, string Message);
+public readonly record struct YFault(int Offset, string Code, string Message);
 
 /// <summary>Builds the tree of one document from the events of YamlDotNet's parser (its low-level API: only the events and their marks are used).</summary>
-internal sealed class FlowYamlTreeBuilder(string text)
+public sealed class YamlTreeBuilder(string text)
 {
     public List<YFault> Faults { get; } = [];
 
@@ -119,11 +119,11 @@ internal sealed class FlowYamlTreeBuilder(string text)
 }
 
 /// <summary>Offsets to lines and columns, as the Node reference counts them: lines break at <c>\n</c> only, columns count UTF-16 units, both from 1.</summary>
-internal sealed class FlowYamlLines
+public sealed class YamlLines
 {
     private readonly List<int> _starts = [0];
 
-    public FlowYamlLines(string text)
+    public YamlLines(string text)
     {
         for (var i = 0; i < text.Length; i++) if (text[i] == '\n') _starts.Add(i + 1);
     }

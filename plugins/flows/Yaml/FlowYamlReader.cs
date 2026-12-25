@@ -1,8 +1,9 @@
-using System.Text;
 using System.Text.Json.Nodes;
-using Qodalis.Cli.Expressions;
 using System.Text.Json.Serialization;
-using YamlDotNet.Core;
+using Qodalis.Cli.Definitions;
+using Qodalis.Cli.Expressions;
+using Pos = Qodalis.Cli.Definitions.YamlPos;
+using Entry = Qodalis.Cli.Definitions.YamlEntry;
 
 namespace Qodalis.Cli.Plugin.Flows.Yaml;
 
@@ -20,7 +21,7 @@ public sealed record FlowYamlDefaults(string? Name = null, string? Title = null)
 
 /// <summary>
 /// Reads YAML (or JSON) into flows (contract section 8, "Reading"): flows with their definitions in canonical form, and errors with line and column.
-/// YamlDotNet's parser gives the events and their marks; plain scalars are resolved, the refusals made and the issues placed by this class.
+/// The generic half (scalars, positions, the refusals) is <see cref="YamlTreeReader"/> in the abstractions; the flow's own keys and issues are placed here.
 /// </summary>
 public static class FlowYamlReader
 {
@@ -29,8 +30,6 @@ public static class FlowYamlReader
     /// <summary>Reads <paramref name="text"/>. <paramref name="context"/> decides which permissions exist (default: all of them).</summary>
     public static FlowYamlResult Read(string text, FlowStepRegistry registry, IFlowValidationContext? context = null, FlowYamlDefaults? defaults = null) =>
         new Reader(registry, context ?? new FlowValidationContext(_ => true), defaults).Run(text);
-
-    private readonly record struct Pos(int Line, int Column);
 
     /// <summary>Where the parts of one step (or the trigger) are written, to point a validation issue at the right key.</summary>
     private sealed class NodeSource
@@ -54,170 +53,16 @@ public static class FlowYamlReader
         public Pos? Stored { get; init; }
     }
 
-    private readonly record struct Entry(string Key, YScalar KeyNode, YNode Value);
-
     private static readonly HashSet<string> Reserved = new(["steps", "runs", "schema", "yaml", "import", "sources"], StringComparer.Ordinal);
     private static readonly string[] LimitKeys = ["max_concurrent_runs", "overlap", "max_queued"];
 
-    private sealed class Reader(FlowStepRegistry registry, IFlowValidationContext context, FlowYamlDefaults? defaults)
+    private sealed class Reader(FlowStepRegistry registry, IFlowValidationContext context, FlowYamlDefaults? defaults) : YamlTreeReader
     {
-        private readonly List<FlowYamlError> _errors = [];
-        private FlowYamlLines _lines = new("");
-        private string _text = "";
-
         public FlowYamlResult Run(string source)
         {
-            var flows = new List<FlowYamlDocument>();
-            if (Encoding.UTF8.GetByteCount(source) > MaxYamlBytes)
-            {
-                Error(new Pos(1, 1), "too_large", $"a text is at most {MaxYamlBytes / 1024} KB");
-                return new(flows, Distinct());
-            }
-            _text = source.Length > 0 && source[0] == '\ufeff' ? source[1..] : source;
-            _lines = new FlowYamlLines(_text);
-            var parser = new Parser(new StringReader(_text));
-            try
-            {
-                parser.MoveNext(); // the stream start
-                while (parser.MoveNext() && parser.Current is YamlDotNet.Core.Events.DocumentStart)
-                {
-                    parser.MoveNext();
-                    var builder = new FlowYamlTreeBuilder(_text);
-                    var root = builder.ReadNode(parser);
-                    // The document is read before the parser moves past its end, so a fault further on does not take it away
-                    var before = _errors.Count;
-                    foreach (var fault in builder.Faults) Error(Pos_(fault.Offset), fault.Code, fault.Message);
-                    if (_errors.Count > before) continue;
-                    if (IsEmpty(root)) continue;
-                    if (ReadDocument(root) is { } flow) flows.Add(flow);
-                }
-            }
-            catch (YamlException e)
-            {
-                // YamlDotNet's parser stops at an anchor on a value of a flow map ({a: &x 1, b: 2}), which is valid YAML: the tokens still tell what the
-                // contract refuses, so the faults of the tokens are reported (every anchor, alias and tag on its own) instead of a syntax error
-                var tokens = TokenFaults();
-                if (tokens.Count > 0) foreach (var fault in tokens) Error(Pos_(fault.Offset), fault.Code, fault.Message);
-                else Error(Pos_((int)Math.Min(e.Start.Index, _text.Length)), "yaml_syntax", e.Message.Split('\n')[0]);
-            }
-            return new(flows, Distinct());
+            var flows = ReadDocuments(source, MaxYamlBytes, ReadDocument);
+            return new(flows, [.. DistinctErrors().Select(e => new FlowYamlError(e.Line, e.Column, e.Code, e.Message, e.Field))]);
         }
-
-        private List<YFault> TokenFaults()
-        {
-            var faults = new List<YFault>();
-            try
-            {
-                var scanner = new Scanner(new StringReader(_text), false);
-                // The scanner recovers from an error by giving error tokens for ever: stop at the first, and never read more tokens than a text can hold
-                for (var count = 0; scanner.MoveNext() && count <= _text.Length + 16; count++)
-                {
-                    switch (scanner.Current)
-                    {
-                        case YamlDotNet.Core.Tokens.Error: return faults;
-                        case YamlDotNet.Core.Tokens.Anchor a: faults.Add(new((int)a.Start.Index, "yaml_unsupported", "anchors are not supported")); break;
-                        case YamlDotNet.Core.Tokens.AnchorAlias a: faults.Add(new((int)a.Start.Index, "yaml_unsupported", "aliases are not supported")); break;
-                        case YamlDotNet.Core.Tokens.Tag t: faults.Add(new((int)t.Start.Index, "yaml_unsupported", "tags are not supported")); break;
-                    }
-                }
-            }
-            catch (YamlException)
-            {
-                // The scanner failed too: what it found before is all there is
-            }
-            return faults;
-        }
-
-        // One fault gives one error: the same error found twice (a scalar read in two ways) is reported once
-        private List<FlowYamlError> Distinct() => [.. _errors.DistinctBy(e => (e.Line, e.Column, e.Code, e.Message))];
-
-        // ------------------------------------------------------------------------------------------------ positions
-
-        private Pos Pos_(int offset)
-        {
-            var (line, column) = _lines.At(offset);
-            return new Pos(line, column);
-        }
-
-        private Pos At(YNode? node) => node == null ? new Pos(1, 1) : Pos_(node.Start);
-
-        private void Error(Pos at, string code, string message, string? field = null) => _errors.Add(new(at.Line, at.Column, code, message, field));
-
-        // ------------------------------------------------------------------------------------------------ the tree
-
-        private List<Entry> Entries(YMap map)
-        {
-            var output = new List<Entry>();
-            foreach (var (key, value) in map.Items)
-            {
-                if (key is not YScalar scalar)
-                {
-                    Error(At(key), "invalid_type", "a key must be text");
-                    continue;
-                }
-                output.Add(new(scalar.Value, scalar, value));
-            }
-            return output;
-        }
-
-        /// <summary>A scalar's value by the reading rule; <c>ok</c> is false (with an error) for <c>.inf</c> and <c>.nan</c>.</summary>
-        private bool ScalarValue(YScalar node, out JsonNode? value)
-        {
-            value = null;
-            if (!node.IsPlain)
-            {
-                value = JsonValue.Create(node.Value);
-                return true;
-            }
-            var resolved = FlowYamlScalars.ResolvePlain(node.Value);
-            if (resolved.Kind == PlainKind.Invalid)
-            {
-                Error(At(node), "invalid_type", ".inf and .nan are not allowed");
-                return false;
-            }
-            value = resolved.Value;
-            return true;
-        }
-
-        /// <summary>Any value as JSON; null when it is null (or a fault was reported).</summary>
-        private JsonNode? ToJson(YNode node)
-        {
-            switch (node)
-            {
-                case YScalar scalar:
-                    return ScalarValue(scalar, out var value) ? value : null;
-                case YSeq seq:
-                    return new JsonArray([.. seq.Items.Select(ToJson)]);
-                case YMap map:
-                {
-                    var output = new JsonObject();
-                    foreach (var e in Entries(map)) output[e.Key] = ToJson(e.Value);
-                    return output;
-                }
-                default:
-                    Error(At(node), "invalid_type", "this value cannot be read");
-                    return null;
-            }
-        }
-
-        /// <summary>A text value: a scalar that is a string (quoted or not, by the reading rule); else <c>invalid_type</c>.</summary>
-        private string? TextOf(YNode node, string what)
-        {
-            if (node is not YScalar scalar)
-            {
-                Error(At(node), "invalid_type", $"{what} must be text");
-                return null;
-            }
-            if (!ScalarValue(scalar, out var value)) return null;
-            if (!FlowExpression.IsString(value, out var text))
-            {
-                Error(At(node), "invalid_type", $"{what} must be text");
-                return null;
-            }
-            return text;
-        }
-
-        private Pos FirstKey(YMap map) => map.Items.Count > 0 ? At(map.Items[0].Key) : At(map);
 
         // ------------------------------------------------------------------------------------------------ a document
 
@@ -228,7 +73,7 @@ public static class FlowYamlReader
                 Error(At(root), "invalid_type", "a flow is a map");
                 return null;
             }
-            var start = _errors.Count;
+            var start = Errors.Count;
             var entries = Entries(rootMap);
             var stored = entries.Any(e => e.Key == "definition") && !entries.Any(e => e.Key is "trigger" or "steps");
             IReadOnlyList<string> allowed = stored ? ["name", "title", "description", "enabled", "definition"] : FlowYamlNames.DocumentKeys;
@@ -265,7 +110,7 @@ public static class FlowYamlReader
             }
 
             Built? built = stored ? ReadStored(Get("definition")!.Value) : ReadFlow(entries, docStart);
-            if (_errors.Count > start || built == null || name == null) return null;
+            if (Errors.Count > start || built == null || name == null) return null;
 
             var definition = FlowModel.Canonicalize(built.Definition, registry);
             var issues = FlowValidator.Validate(definition, registry, context);
@@ -275,7 +120,7 @@ public static class FlowYamlReader
                 if (issue.Severity == "error") Error(IssuePosition(issue, built, definition, docStart), issue.Code, issue.Message, issue.Field);
                 else warnings.Add(issue);
             }
-            if (_errors.Count > start) return null;
+            if (Errors.Count > start) return null;
             return new FlowYamlDocument(name, title ?? name, string.IsNullOrEmpty(description) ? null : description, enabled, definition, docStart.Line, warnings);
         }
 
@@ -412,9 +257,7 @@ public static class FlowYamlReader
         }
 
         // An empty value (`steps:`) is a null scalar
-        private static bool IsEmpty(YNode node) => node is YScalar { IsPlain: true, Value.Length: 0 };
-
-        /// <summary>The edge a wiring value makes: a step id or <c>end</c> (no edge, <paramref name="id"/> null). False when a fault was reported.</summary>
+                /// <summary>The edge a wiring value makes: a step id or <c>end</c> (no edge, <paramref name="id"/> null). False when a fault was reported.</summary>
         private bool Target(YNode node, HashSet<string> known, string what, bool allowEnd, out string? id)
         {
             id = null;
@@ -448,7 +291,7 @@ public static class FlowYamlReader
 
         private (JsonObject Node, NodeSource Source)? ReadTrigger(YMap map, HashSet<string> known, string? first, JsonArray edges)
         {
-            var start = _errors.Count;
+            var start = Errors.Count;
             var entries = Entries(map);
             var source = NewSource(map, entries);
             var typeEntry = entries.FirstOrDefault(e => e.Key == "type");
@@ -489,7 +332,7 @@ public static class FlowYamlReader
                 }
                 config[property] = ToJson(e.Value);
             }
-            if (_errors.Count > start) return null;
+            if (Errors.Count > start) return null;
             var node = new JsonObject { ["id"] = FlowModel.TriggerNodeId, ["type"] = type, ["config"] = config };
             if (name != null) node["name"] = name;
             var to = hasNext ? next : first;
@@ -510,7 +353,7 @@ public static class FlowYamlReader
 
         private (JsonObject Node, NodeSource Source)? ReadStep(YMap map, HashSet<string> known, string? following, JsonArray edges, HashSet<string> used)
         {
-            var start = _errors.Count;
+            var start = Errors.Count;
             var entries = Entries(map);
             var source = NewSource(map, entries);
             var idEntry = entries.FirstOrDefault(e => e.Key == "id");
@@ -647,7 +490,7 @@ public static class FlowYamlReader
                 }
                 config[property] = ToJson(e.Value);
             }
-            if (_errors.Count > start) return null;
+            if (Errors.Count > start) return null;
             if (wiring.Contains("next"))
             {
                 var to = hasNext ? explicitNext : following;

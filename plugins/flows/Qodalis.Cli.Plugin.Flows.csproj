@@ -31,10 +31,6 @@
     <ProjectReference Include="..\..\src\Qodalis.Cli\Qodalis.Cli.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <!-- Only its parser and the marks of its events: scalars, refusals and the writer are the plugin's own code (contract section 8) -->
-    <PackageReference Include="YamlDotNet" Version="18.1.2" />
-  </ItemGroup>
-  <ItemGroup>
     <!-- The package's icon on the Console's plugins page (CliInstalledPlugin.Icon) -->
     <AssemblyMetadata Include="QodalisCliIcon" Value="🔀" />
   </ItemGroup>
