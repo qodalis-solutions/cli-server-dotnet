@@ -104,7 +104,7 @@ app.Lifetime.ApplicationStopping.Register(() =>
 
 | Package | Purpose |
 |---|---|
-| [`Qodalis.Cli.Abstractions`](https://www.nuget.org/packages/Qodalis.Cli.Abstractions) | Interfaces for plugin authors (`ICliCommandProcessor`, parameters, modules, data explorer, jobs, shared definition sources, the parameter model of flows and runtime jobs) |
+| [`Qodalis.Cli.Abstractions`](https://www.nuget.org/packages/Qodalis.Cli.Abstractions) | Interfaces for plugin authors (`ICliCommandProcessor`, parameters, modules, data explorer, jobs, shared definition sources, the parameter model and the run kinds of flows and runtime jobs) |
 | [`Qodalis.Cli`](https://www.nuget.org/packages/Qodalis.Cli) | ASP.NET Core integration: controllers, `CliBuilder`, WebSockets, MCP, base classes |
 
 Plugins are published separately; see [Plugins](#plugins).
