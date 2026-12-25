@@ -25,6 +25,9 @@ public static class CliEventBusSourceExtensions
 
         public IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler) => inner.Subscribe(pattern, handler);
 
+        public IDisposable SubscribeBatch(string pattern, Func<IReadOnlyList<CliEvent>, CancellationToken, Task> handler, CliEventSubscribeOptions options) =>
+            inner.SubscribeBatch(pattern, handler, options with { Source = source });
+
         public IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler, CliEventSubscribeOptions? options) =>
             inner.Subscribe(pattern, handler, options?.Group != null ? options with { Source = source } : options);
     }

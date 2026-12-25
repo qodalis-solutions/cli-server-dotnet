@@ -41,6 +41,13 @@ public sealed class CliEvent
     public int Hops { get; init; }
 
     /// <summary>A copy of this event with other <paramref name="data"/> (what a socket sends: only the declared fields).</summary>
+    /// <summary>A copy with another audience (the copy that delivers resolves it from its own catalog).</summary>
+    public CliEvent WithAudience(CliEventAudience audience) => new()
+    {
+        Type = Type, Timestamp = Timestamp, Data = Data, Audience = audience, Local = Local, Id = Id, Source = Source,
+        CorrelationId = CorrelationId, CausationId = CausationId, Hops = Hops,
+    };
+
     public CliEvent WithData(IReadOnlyDictionary<string, object?> data) => new()
     {
         Type = Type, Timestamp = Timestamp, Data = data, Audience = Audience, Local = Local, Id = Id, Source = Source,

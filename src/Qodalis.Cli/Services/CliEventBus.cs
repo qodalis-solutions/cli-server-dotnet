@@ -30,6 +30,13 @@ public sealed class CliEventBusOptions
     public IReadOnlyDictionary<string, IReadOnlyCollection<string>>? Trusted { get; init; }
 }
 
+/// <summary>The bus refuses this event for good (it belongs to another plugin, is over a limit or too deep): retrying will never help.</summary>
+public sealed class CliEventRefusedException(string reason) : Exception($"refused: {reason}")
+{
+    /// <summary>Why the bus refused the event.</summary>
+    public string Reason { get; } = reason;
+}
+
 /// <summary>
 /// Default <see cref="ICliEventBus"/>, registered as a singleton by <c>AddCli</c>. Broadcast handlers run one after the other in
 /// subscription order; a handler's exception is logged and delivery continues with the next one.
@@ -40,7 +47,7 @@ public sealed class CliEventBusOptions
 /// <c>Hops + 1</c>), and a chain over 16 hops is dropped. Events travel over an <see cref="ICliEventTransport"/> (memory by default).
 /// </para>
 /// </summary>
-public sealed class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDisposable, IDisposable
+public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDisposable, IDisposable
 {
     /// <summary>JSON options of the event fields (camelCase, like the rest of the API).</summary>
     public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -214,6 +221,8 @@ public sealed class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDisposable,
 
     private void Remember(CliEvent e)
     {
+        // Contract 4.6/21.1: no local event and no type that opted out (log:entry would flood the ring)
+        if (e.Local || _options.Catalog?.Invoke()?.Find(e.Type) is { History: false }) return;
         lock (_lock)
         {
             _history.Add(e);
@@ -223,6 +232,10 @@ public sealed class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDisposable,
 
     private async Task DeliverFromOtherCopyAsync(CliEvent e, CancellationToken ct)
     {
+        // The copy that delivers decides who may receive, from its own catalog; only the publisher's narrowing travelled (contract 21.1), so a type
+        // changed or deleted here takes effect here whatever the publishing copy still believed
+        var declared = _options.Catalog?.Invoke()?.Find(e.Type);
+        e = e.WithAudience(CliEventPolicy.ResolveCarried(declared?.Audience, e.Audience));
         Remember(e);
         await RunBroadcastAsync(e, ct);
     }
@@ -236,46 +249,8 @@ public sealed class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDisposable,
     public async Task PublishAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(type);
-        var fields = ToFields(data);
-        var timestamp = TakeTimestamp(fields) ?? _time.GetUtcNow().UtcDateTime;
-        fields.Remove("type");
-
-        // A chain: an event published while a handler runs takes that event as its cause
-        var parent = _chain.Value;
-        var causation = string.IsNullOrEmpty(options?.CausationId) ? parent?.Id : options.CausationId;
-        var correlation = string.IsNullOrEmpty(options?.CorrelationId) ? parent == null ? null : parent.CorrelationId ?? parent.Id : options.CorrelationId;
-        var hops = options is { Hops: > 0 } ? options.Hops : parent != null ? parent.Hops + 1 : 0;
-        var source = string.IsNullOrEmpty(options?.Source) ? CliEventPublishOptions.CoreSource : options.Source;
-        if (hops > CliEventPolicy.MaxHops)
-        {
-            LogOnce($"hops:{type}", $"dropped {type}: its chain is more than {CliEventPolicy.MaxHops} events long");
-            return;
-        }
-
-        var declared = _options.Catalog?.Invoke()?.Find(type);
-        // The host's own bus reference (source core, which a plugin's view can never claim) may publish any declared type
-        if (declared != null && declared.Source != source && source != CliEventPublishOptions.CoreSource && !declared.Publishable && !IsTrusted(source, type))
-        {
-            // Delivered to nobody: the type belongs to its plugin
-            LogOnce($"owner:{type}:{source}", $"refused {type} from {source}: it belongs to {declared.Source}", true);
-            return;
-        }
-
-        var cliEvent = new CliEvent
-        {
-            Type = type,
-            Timestamp = timestamp,
-            Data = fields,
-            // The declaration decides who may see it; the publisher's audience can only narrow it
-            Audience = CliEventPolicy.Resolve(declared?.Audience, audience),
-            Id = string.IsNullOrEmpty(options?.Id) ? Guid.NewGuid().ToString() : options.Id,
-            Source = source,
-            CorrelationId = correlation,
-            CausationId = causation,
-            Hops = hops,
-            Local = options?.Local == true || declared?.Local == true,
-        };
+        var cliEvent = Prepare(type, data, audience, options, strict: false);
+        if (cliEvent == null) return;
         if (!cliEvent.Local) Remember(cliEvent);
         await RunBroadcastAsync(cliEvent, cancellationToken);
         // A local event never leaves this copy: no group, no transport
@@ -291,6 +266,117 @@ public sealed class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDisposable,
             return;
         }
         await SendAsync([cliEvent], cancellationToken);
+    }
+
+    /// <summary>
+    /// Publishes for a caller that must see a refusal (the outbox relay): the transport takes the event first, then this copy's broadcast
+    /// subscribers get it; when the transport refuses (or is not started) nothing is delivered and this throws, so the caller keeps the event and
+    /// tries again. An event the bus refuses for good (ownership, limits, hops) throws <see cref="CliEventRefusedException"/>. Not on a plugin's view of the bus.
+    /// </summary>
+    public async Task PublishDurableAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options, CancellationToken cancellationToken = default)
+    {
+        var cliEvent = Prepare(type, data, audience, options, strict: true)!;
+        if (!cliEvent.Local)
+        {
+            if (_stopped || !_transportStarted) throw new InvalidOperationException("the events transport is not started");
+            try
+            {
+                await _transport.PublishAsync([cliEvent], cancellationToken);
+                _options.Health?.ReportOk("events");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _options.Health?.ReportFailure("events", $"events transport {_transport.Name}: {ex.Message}");
+                throw;
+            }
+            Remember(cliEvent);
+        }
+        await RunBroadcastAsync(cliEvent, cancellationToken);
+    }
+
+    /// <summary>Builds the event of a publish (chain, source, ownership, limits, audience); null when it is dropped (or throws when <paramref name="strict"/>).</summary>
+    private CliEvent? Prepare(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options, bool strict)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(type);
+        var fields = ToFields(data);
+        // What a person or a flow hands over carries the server's time; server code may name a time, but only a real one
+        var timestamp = TakeTimestamp(fields, options?.ServerTime == true) ?? _time.GetUtcNow().UtcDateTime;
+        fields.Remove("type");
+
+        // A chain: an event published while a handler runs takes that event as its cause
+        var parent = _chain.Value;
+        var causation = string.IsNullOrEmpty(options?.CausationId) ? parent?.Id : options.CausationId;
+        var correlation = string.IsNullOrEmpty(options?.CorrelationId) ? parent == null ? null : parent.CorrelationId ?? parent.Id : options.CorrelationId;
+        var hops = options is { Hops: > 0 } ? options.Hops : parent != null ? parent.Hops + 1 : 0;
+        var source = string.IsNullOrEmpty(options?.Source) ? CliEventPublishOptions.CoreSource : options.Source;
+        var id = string.IsNullOrEmpty(options?.Id) ? Guid.NewGuid().ToString() : options.Id;
+
+        string? problem;
+        try
+        {
+            // Writing the data out is the exact check; most events are small, so only a field that may be large (or of an unknown shape) pays for it
+            problem = CliEventPolicy.LimitProblem(type, MayBeLarge(fields) ? JsonSerializer.SerializeToNode(fields, JsonOptions) as JsonObject : null, id, source);
+        }
+        catch (Exception)
+        {
+            problem = "the event data cannot be written as JSON";
+        }
+        if (problem != null)
+        {
+            LogOnce($"limit:{(type.Length > 60 ? type[..60] : type)}:{source}", $"refused {(type.Length > 60 ? type[..60] : type)} from {source}: {problem}", true);
+            if (strict) throw new CliEventRefusedException(problem);
+            return null;
+        }
+        if (hops > CliEventPolicy.MaxHops)
+        {
+            LogOnce($"hops:{type}", $"dropped {type}: its chain is more than {CliEventPolicy.MaxHops} events long");
+            if (strict) throw new CliEventRefusedException($"its chain is more than {CliEventPolicy.MaxHops} events long");
+            return null;
+        }
+
+        var declared = _options.Catalog?.Invoke()?.Find(type);
+        // The host's own bus reference (source core, which a plugin's view can never claim) may publish any declared type
+        if (declared != null && declared.Source != source && source != CliEventPublishOptions.CoreSource && !declared.Publishable && !IsTrusted(source, type))
+        {
+            // Delivered to nobody: the type belongs to its plugin
+            LogOnce($"owner:{type}:{source}", $"refused {type} from {source}: it belongs to {declared.Source}", true);
+            if (strict) throw new CliEventRefusedException($"{type} belongs to {declared.Source}, not to {source}");
+            return null;
+        }
+
+        return new CliEvent
+        {
+            Type = type,
+            Timestamp = timestamp,
+            Data = fields,
+            // The declaration decides who may see it; the publisher's audience can only narrow it
+            Audience = CliEventPolicy.Resolve(declared?.Audience, audience),
+            Id = id,
+            Source = source,
+            CorrelationId = correlation,
+            CausationId = causation,
+            Hops = hops,
+            Local = options?.Local == true || declared?.Local == true,
+        };
+    }
+
+    private static bool MayBeLarge(Dictionary<string, object?> fields)
+    {
+        long chars = 0;
+        foreach (var value in fields.Values)
+        {
+            switch (value)
+            {
+                case null or bool or int or long or double or float or decimal or DateTime or DateTimeOffset or Guid: chars += 32; break;
+                case string text: chars += text.Length; break;
+                case JsonElement { ValueKind: JsonValueKind.Object or JsonValueKind.Array } element: chars += element.GetRawText().Length; break;
+                case JsonElement: chars += 32; break;
+                default: return true;
+            }
+            // 3 bytes per character at most
+            if (chars > CliEventPolicy.MaxDataBytes / 3) return true;
+        }
+        return false;
     }
 
     private bool IsTrusted(string source, string type)
@@ -335,18 +421,36 @@ public sealed class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDisposable,
         return subscription;
     }
 
-    private IDisposable SubscribeGroup(string pattern, Func<CliEvent, CancellationToken, Task> handler, CliEventSubscribeOptions options)
+    /// <inheritdoc />
+    public IDisposable SubscribeBatch(string pattern, Func<IReadOnlyList<CliEvent>, CancellationToken, Task> handler, CliEventSubscribeOptions options)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
+        ArgumentNullException.ThrowIfNull(handler);
+        if (options?.Group == null) throw new ArgumentException("a batch subscription needs a group", nameof(options));
+        var maxBatch = options.MaxBatch ?? CliEventGroups.DefaultBatch;
+        if (maxBatch is < 1 or > CliEventGroups.MaxBatch) throw new ArgumentOutOfRangeException(nameof(options), $"MaxBatch is 1 to {CliEventGroups.MaxBatch}");
+        return SubscribeGroup(pattern, (_, _) => Task.CompletedTask, options, new CliEventBatch(maxBatch, async (events, ct) =>
+        {
+            // The batch runs inside the chain of its first event (an async method, so the chain stays out of the caller's context)
+            _chain.Value = events[0];
+            await handler(events, ct);
+        }));
+    }
+
+    private IDisposable SubscribeGroup(string pattern, Func<CliEvent, CancellationToken, Task> handler, CliEventSubscribeOptions options, CliEventBatch? batch = null)
     {
         var name = options.Group!;
         if (!CliEventGroups.IsValidName(name)) throw new ArgumentException($"invalid event group \"{name}\": use <plugin>.<purpose>, such as flows.triggers");
         var maxAttempts = options.MaxAttempts ?? CliEventGroups.DefaultAttempts;
         if (maxAttempts is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(options), "MaxAttempts is 1 to 10");
-        var group = new CliEventGroup(name, pattern, maxAttempts, options.Source ?? CliEventPublishOptions.CoreSource, (e, ct) =>
+        var parallel = options.Parallel ?? CliEventGroups.DefaultParallel;
+        if (parallel is < 1 or > CliEventGroups.MaxParallel) throw new ArgumentOutOfRangeException(nameof(options), $"Parallel is 1 to {CliEventGroups.MaxParallel}");
+        var group = new CliEventGroup(name, pattern, maxAttempts, options.Source ?? CliEventPublishOptions.CoreSource, async (e, ct) =>
         {
-            // The handler runs inside the event's chain, so what it publishes is caused by it
+            // The handler runs inside the event's chain, so what it publishes is caused by it (an async method, so the chain stays out of the caller's context)
             _chain.Value = e;
-            return handler(e, ct);
-        });
+            await handler(e, ct);
+        }, parallel, batch);
         lock (_lock)
         {
             if (_groups.ContainsKey(name)) throw new InvalidOperationException($"the event group {name} is already subscribed in this process");
@@ -452,20 +556,26 @@ public sealed class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDisposable,
         _ => value.Clone(),
     };
 
-    /// <summary>Removes a publisher-set <c>timestamp</c> (DateTime, DateTimeOffset, epoch milliseconds or ISO string).</summary>
-    private static DateTime? TakeTimestamp(Dictionary<string, object?> fields)
+    /// <summary>Removes a publisher-set <c>timestamp</c> (DateTime, DateTimeOffset, epoch milliseconds or an ISO 8601 string); none is honoured when <paramref name="serverTime"/>.</summary>
+    private static DateTime? TakeTimestamp(Dictionary<string, object?> fields, bool serverTime)
     {
-        if (!fields.Remove("timestamp", out var value)) return null;
+        if (!fields.Remove("timestamp", out var value) || serverTime) return null;
         return value switch
         {
             DateTime d => d.Kind == DateTimeKind.Local ? d.ToUniversalTime() : DateTime.SpecifyKind(d, DateTimeKind.Utc),
             DateTimeOffset o => o.UtcDateTime,
-            long ms => DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime,
-            int ms => DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime,
-            string s when DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var o) => o.UtcDateTime,
+            long ms => FromEpoch(ms),
+            int ms => FromEpoch(ms),
+            // Only an ISO 8601 time is a time: free-form text would reach every socket as the event's time
+            string s when s.Length <= 30 && IsoTime().IsMatch(s) && DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var o) => o.UtcDateTime,
             _ => null,
         };
     }
+
+    private static DateTime? FromEpoch(long ms) => ms is >= -62135596800000 and <= 253402300799999 ? DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime : null;
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$")]
+    private static partial System.Text.RegularExpressions.Regex IsoTime();
 
     private sealed class Host(CliEventBus bus) : ICliEventTransportHost
     {

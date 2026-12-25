@@ -12,6 +12,12 @@ public sealed record CliEventSubscribeOptions
     /// <summary>Failed deliveries before the event is a dead letter of the group (default 5, 1 to 10).</summary>
     public int? MaxAttempts { get; init; }
 
+    /// <summary>How many deliveries of the group run at once in one copy (1 to 100, default 10).</summary>
+    public int? Parallel { get; init; }
+
+    /// <summary>A batch group: the most events one handler call receives (1 to 200, default 50).</summary>
+    public int? MaxBatch { get; init; }
+
     /// <summary>Stamped by the plugin's view of the bus (the id of the plugin that subscribes); a plugin cannot set it.</summary>
     public string? Source { get; init; }
 }
@@ -20,6 +26,18 @@ public sealed record CliEventSubscribeOptions
 public static partial class CliEventGroups
 {
     public const int DefaultAttempts = 5;
+
+    /// <summary>Deliveries of one group that run at once in one copy.</summary>
+    public const int DefaultParallel = 10;
+
+    /// <summary>The most deliveries of one group that may run at once in one copy.</summary>
+    public const int MaxParallel = 100;
+
+    /// <summary>The default size of a batch group's call.</summary>
+    public const int DefaultBatch = 50;
+
+    /// <summary>The most events one batch call receives.</summary>
+    public const int MaxBatch = 200;
 
     /// <summary>A handler that runs longer than this is a failed delivery.</summary>
     public static readonly TimeSpan HandlerTimeout = TimeSpan.FromSeconds(60);
@@ -38,7 +56,10 @@ public static partial class CliEventGroups
 }
 
 /// <summary>A group as the transport knows it.</summary>
-public sealed record CliEventGroup(string Name, string Pattern, int MaxAttempts, string Source, Func<CliEvent, CancellationToken, Task> Handler);
+public sealed record CliEventGroup(string Name, string Pattern, int MaxAttempts, string Source, Func<CliEvent, CancellationToken, Task> Handler, int Parallel = CliEventGroups.DefaultParallel, CliEventBatch? Batch = null);
+
+/// <summary>A batch group's handler: it receives a list of events (at most <paramref name="MaxBatch"/>), one call at a time per copy, and succeeds or fails as a whole.</summary>
+public sealed record CliEventBatch(int MaxBatch, Func<IReadOnlyList<CliEvent>, CancellationToken, Task> Handler);
 
 public sealed record CliEventGroupStats
 {

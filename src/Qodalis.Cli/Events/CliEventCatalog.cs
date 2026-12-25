@@ -82,6 +82,7 @@ public sealed class CliEventCatalog : ICliEventCatalog
                         Deprecated = deprecated,
                         Local = declaration.Local,
                         Triggers = declaration.Triggers ?? !declaration.Local,
+                        History = declaration.History ?? true,
                         Schema = schema,
                         Sample = declaration.Sample,
                         Publishable = declaration.Publishable,
@@ -128,11 +129,12 @@ public sealed class CliEventCatalogBuilder
     /// <param name="audience">Who may receive it outside the server's own code.</param>
     /// <param name="local">Published local whatever the caller passes: it never leaves the process.</param>
     /// <param name="triggers">Whether the type may start or resume automation (default true; false for local types).</param>
+    /// <param name="history">Whether the bus keeps the type in its history ring (default true; false for high-volume plumbing).</param>
     public CliEventCatalogBuilder Add(string type, string description, string group, string? permission = null,
         System.Text.Json.Nodes.JsonObject? schema = null, System.Text.Json.Nodes.JsonObject? sample = null, bool publishable = false,
-        CliEventAudienceSpec? audience = null, bool local = false, bool? triggers = null)
+        CliEventAudienceSpec? audience = null, bool local = false, bool? triggers = null, bool? history = null)
     {
-        Entries.Add(new CliEventDeclaration(type, description, group, permission, schema, sample, publishable, audience, local, triggers));
+        Entries.Add(new CliEventDeclaration(type, description, group, permission, schema, sample, publishable, audience, local, triggers, history));
         return this;
     }
 }
