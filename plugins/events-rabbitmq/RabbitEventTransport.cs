@@ -26,6 +26,9 @@ public sealed class RabbitEventTransportOptions
     public TimeSpan HandlerTimeout { get; set; } = CliEventGroups.HandlerTimeout;
     public TimeSpan PublishTimeout { get; set; } = TimeSpan.FromSeconds(10);
     public TimeSpan ReconnectMin { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>How long a delivery that could not be moved to its retry queue waits before it goes back to the broker (no hot loop).</summary>
+    public TimeSpan RequeueDelay { get; set; } = TimeSpan.FromSeconds(2);
     public TimeSpan ReconnectMax { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>How long <c>StopAsync</c> waits for running handlers.</summary>
@@ -142,6 +145,10 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             _connection = connection;
             _publisher = await connection.CreateChannelAsync(new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true));
             _admin = await connection.CreateChannelAsync();
+            // A publisher or admin channel the broker closes on its own (the exchange was deleted, a queue declared with other arguments) is not
+            // restored by itself: closing the connection runs the reconnect, which opens every channel and declares the topology again
+            WatchChannel(_publisher, opened);
+            WatchChannel(_admin, opened);
             await _admin.ExchangeDeclareAsync(Exchange, ExchangeType.Topic, durable: true);
             await OpenInstanceQueueAsync(connection);
             Runtime[] runtimes;
@@ -159,6 +166,12 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             ScheduleReconnect();
         }
     }
+
+    private void WatchChannel(IChannel channel, IConnection owner) => channel.ChannelShutdownAsync += (_, args) =>
+    {
+        if (!_stopped && args.Initiator != ShutdownInitiator.Application) OnClosed(owner);
+        return Task.CompletedTask;
+    };
 
     private void OnClosed(IConnection connection)
     {
@@ -710,6 +723,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         {
             // The broker did not take it: it stays with the broker and is delivered again
             _host?.LogWarning($"could not move the failed delivery of {e.Type} to its retry queue: {ex.Message}", ex);
+            // Not at once: a broker that refuses the republish would hand the message back in a hot loop
+            await Task.Delay(_o.RequeueDelay, _o.Time);
             await NackAsync(channel, ea);
         }
     }

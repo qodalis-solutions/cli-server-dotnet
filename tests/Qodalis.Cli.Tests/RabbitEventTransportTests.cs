@@ -253,6 +253,27 @@ public sealed class RabbitEventTransportTests : IAsyncLifetime
         Assert.True(await UntilAsync(() => { try { a.PublishAsync("t:after").GetAwaiter().GetResult(); } catch { return false; } lock (seen) return seen.Contains("t:after"); }, 20000));
     }
 
+    [SkippableFact]
+    public async Task WhenThePublisherChannelIsClosedByTheBroker_TheTransportReconnectsAndPublishesAgain()
+    {
+        Remember("t.work");
+        var (a, _) = Copy("copy-a");
+        var seen = new List<string>();
+        a.Subscribe("t:*", (e, _) => { lock (seen) seen.Add(e.Type); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.work" });
+        await a.StartAsync();
+        await a.PublishAsync("t:before");
+        Assert.True(await UntilAsync(() => { lock (seen) return seen.Count == 1; }));
+
+        // deleting the exchange closes the publisher's channel with a 404 on its next publish; the connection stays up
+        var factory = new ConnectionFactory { Uri = new Uri(Url!) };
+        await using (var connection = await factory.CreateConnectionAsync())
+        await using (var channel = await connection.CreateChannelAsync())
+            await channel.ExchangeDeleteAsync(_exchange);
+        try { await a.PublishAsync("t:probe"); } catch { /* the channel closes with this publish */ }
+
+        Assert.True(await UntilAsync(() => { try { a.PublishAsync("t:after").GetAwaiter().GetResult(); } catch { return false; } lock (seen) return seen.Contains("t:after"); }, 30000));
+    }
+
     private sealed class NoopHost(string id) : ICliEventTransportHost
     {
         public string InstanceId => id;
