@@ -353,4 +353,51 @@ public sealed class FlowsWebhookTests
         var routes = host.Service<Qodalis.Cli.Security.CliServerOptions>().RoutePermissions;
         Assert.Contains(routes, r => r.Path == FlowWebhooks.Prefix && r.Public);
     }
+
+    // ------------------------------------------------------------------ contract 22.4
+
+    [Fact]
+    public async Task AnUnknownToken_Answers404_WithoutARateLimitEntryAndWithoutReadingTheBody()
+    {
+        var (host, id) = await SetupAsync();
+        await using var _ = host;
+        var hooks = host.Service<FlowWebhooks>();
+        var read = 0;
+        var unknown = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        for (var i = 0; i < 70; i++)
+        {
+            var (status, _) = await hooks.ReceiveAsync(unknown, new Dictionary<string, string>(), _ => { read++; return Task.FromResult(Array.Empty<byte>()); });
+            Assert.Equal(404, status);
+        }
+        Assert.Equal(0, read);
+        Assert.Equal(0, hooks.RateEntries);
+        // a known token gets an entry, and its body is read once the checks passed
+        var token = (await host.Get($"/{id}/webhook"))["token"]!.GetValue<string>();
+        var (ok, _) = await hooks.ReceiveAsync(token, new Dictionary<string, string>(), _ => { read++; return Task.FromResult(Encoding.UTF8.GetBytes("{}")); });
+        Assert.Equal(202, ok);
+        Assert.Equal((1, 1), (read, hooks.RateEntries));
+    }
+
+    [Fact]
+    public async Task TheRateLimitMapIsSweptOfExpiredEntries_OnceAMinute()
+    {
+        var time = new Qodalis.Cli.Tests.Helpers.FakeTimeProvider(new DateTimeOffset(2026, 12, 25, 10, 0, 0, TimeSpan.Zero));
+        var store = new InMemoryFlowsStore();
+        var hooks = new FlowWebhooks(store, time);
+        var flow = new FlowRecord { Id = "f1", Name = "hooked", Title = "h", CreatedAt = "t", UpdatedAt = "t", CreatedBy = "x", UpdatedBy = "x", Enabled = false, Draft = new JsonObject() };
+        await store.InsertFlowAsync(flow);
+        var tokens = new List<string>();
+        for (var i = 0; i < 5; i++)
+        {
+            var f = flow with { Id = $"f{i + 2}", Name = $"hooked{i}" };
+            await store.InsertFlowAsync(f);
+            tokens.Add(await hooks.RotateAsync(f.Id));
+        }
+        foreach (var t in tokens) await hooks.ReceiveAsync(t, new Dictionary<string, string>(), []);
+        Assert.Equal(5, hooks.RateEntries);
+        time.Advance(TimeSpan.FromMinutes(2));
+        await hooks.ReceiveAsync(tokens[0], new Dictionary<string, string>(), []);
+        // the four others expired and were swept; the one just called is the only entry
+        Assert.Equal(1, hooks.RateEntries);
+    }
 }
