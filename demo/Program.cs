@@ -29,6 +29,8 @@ using Qodalis.Cli.Plugin.Docs;
 using Qodalis.Cli.Plugin.Portal;
 using Qodalis.Cli.Plugin.Content;
 using Qodalis.Cli.Plugin.Flows;
+using Qodalis.Cli.Plugin.Events.EfCore;
+using Qodalis.Cli.Plugin.Databases.EfCore;
 using Qodalis.Cli.Plugin.Messaging;
 using Qodalis.Cli.Plugin.Messaging.Fcm;
 using Qodalis.Cli.Plugin.Messaging.Resend;
@@ -83,6 +85,17 @@ builder.Services
 
         cli.AddModule(new DemoModule());
         DemoEvents.Declare(cli);
+
+        // Events over the demo database (QCLI_DEMO_EVENTS=database): broadcast between copies and delivery groups with retries, dead letters and
+        // replay that survive a restart. Run two copies on one QCLI_DEMO_DB with different ports and QCLI_INSTANCE_ID to see them. `demo fail-event`
+        // fills a dead letter (group demo.always-fails); `events dead-letters --group demo.always-fails`, `events replay`.
+        // QCLI_DEMO_EVENTS_DB=postgres keeps them in the PostgreSQL database of QCLI_DEMO_POSTGRES instead.
+        if (Environment.GetEnvironmentVariable("QCLI_DEMO_EVENTS") == "database")
+        {
+            var eventsPostgres = Environment.GetEnvironmentVariable("QCLI_DEMO_EVENTS_DB") == "postgres" ? Environment.GetEnvironmentVariable("QCLI_DEMO_POSTGRES") : null;
+            if (!string.IsNullOrWhiteSpace(eventsPostgres)) cli.AddEventsEfCore(o => CliEfDialects.Use(o, "postgres", eventsPostgres), o => o.PollMs = 500);
+            else cli.AddEventsEfCore(o => o.UseSqlite($"Data Source={Environment.GetEnvironmentVariable("QCLI_DEMO_DB") ?? "demo.db"}"), o => o.PollMs = 500);
+        }
         cli.AddProcessor<CliHttpCommandProcessor>();
         cli.AddWeather();
         cli.AddModule(new AwsModule());
