@@ -93,7 +93,7 @@ public abstract class EventOutboxContract : IAsyncLifetime
         public OutboxHostContext NewContext() => Services.GetRequiredService<IDbContextFactory<OutboxHostContext>>().CreateDbContext();
     }
 
-    protected async Task<Copy> StartCopyAsync(SwitchTransport? transport = null, Action<DbContextOptionsBuilder>? onCreate = null)
+    protected async Task<Copy> StartCopyAsync(SwitchTransport? transport = null, Action<DbContextOptionsBuilder>? onCreate = null, TimeSpan? loopInterval = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -105,7 +105,7 @@ public abstract class EventOutboxContract : IAsyncLifetime
         transport ??= new SwitchTransport();
         var bus = new CliEventBus(null, null, new CliEventBusOptions { Catalog = () => catalog, Transport = transport });
         services.AddSingleton(bus);
-        services.AddCliEventOutbox<OutboxHostContext>(o => o.Interval = TimeSpan.FromHours(1));
+        services.AddCliEventOutbox<OutboxHostContext>(o => o.Interval = loopInterval ?? TimeSpan.FromHours(1));
         var sp = services.BuildServiceProvider();
         _providers.Add(sp);
         await bus.StartAsync();
@@ -183,6 +183,27 @@ public abstract class EventOutboxContract : IAsyncLifetime
         }
         // the next cycle runs (a held gate would wait for ever)
         Assert.Equal(0, await c.Relay.RelayOnceAsync().WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [SkippableFact]
+    public async Task TheRelayLoop_SurvivesAFailingTransport_AndRelaysWhenItRecovers()
+    {
+        var c = await StartCopyAsync(loopInterval: TimeSpan.FromMilliseconds(50));
+        await using (var db = c.NewContext())
+        {
+            db.EnqueueCliEvent("plug:thing", new { n = 1 }, null, new CliEventPublishOptions(Source: "plug"));
+            await db.SaveChangesAsync();
+        }
+        c.Transport.Refuse = true;
+        var relay = (Microsoft.Extensions.Hosting.IHostedService)c.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().Single(h => h is ICliEventOutboxRelay);
+        await relay.StartAsync(CancellationToken.None);
+        await Task.Delay(300); // several failed cycles
+        Assert.Empty(c.Seen);
+        c.Transport.Refuse = false;
+        var end = DateTime.UtcNow.AddSeconds(10);
+        while (c.Seen.Count == 0 && DateTime.UtcNow < end) await Task.Delay(20);
+        await relay.StopAsync(CancellationToken.None);
+        Assert.Single(c.Seen);
     }
 
     [SkippableFact]
