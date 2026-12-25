@@ -47,7 +47,7 @@ public sealed class DockerPermissionsTests
     {
         var (h, api, tokens) = await ProtectedServer();
         await using var _ = h;
-        foreach (var path in new[] { "/hosts", "/info", "/df", "/events", "/containers", "/containers/web", "/containers/web/logs", "/stats", "/images", "/stacks", "/stacks/shop", "/stacks/shop/logs", "/volumes", "/networks", "/operations" })
+        foreach (var path in new[] { "/hosts", "/info", "/df", "/events", "/containers", "/containers/web", "/containers/web/logs", "/stats", "/stats/history", "/events/summary", "/images", "/stacks", "/stacks/shop", "/stacks/shop/logs", "/volumes", "/networks", "/operations" })
         {
             Assert.Equal((path, 401), (path, (await api.Get(path)).Status));
             foreach (var role in new[] { "none", "exec", "admin" }) Assert.Equal((path, role, 403), (path, role, (await api.Get(path, tokens[role])).Status));
