@@ -78,6 +78,37 @@ public sealed partial class CliSqlSession
         return rows;
     }
 
+    /// <summary>
+    /// Runs a query so that the server accepts exactly one statement, whatever the text holds: as the only command of a <see cref="DbBatch"/> (Npgsql refuses a command of a batch that holds
+    /// a second statement, and a text its own reading does not split reaches the server in one Parse message, which refuses several). A connection without batches runs it as a command.
+    /// </summary>
+    public async Task<List<Dictionary<string, object?>>> QuerySingleStatementAsync(string sql, params object?[] args)
+    {
+        if (!Connection.CanCreateBatch) return await QueryAsync(sql, args);
+        await using var batch = Connection.CreateBatch();
+        batch.Transaction = Transaction;
+        var item = batch.CreateBatchCommand();
+        item.CommandText = NumberPlaceholders(sql, args.Length);
+        for (var i = 0; i < args.Length; i++)
+        {
+            var parameter = item.CreateParameter();
+            parameter.ParameterName = "@p" + i.ToString(CultureInfo.InvariantCulture);
+            parameter.Value = Value(args[i]);
+            item.Parameters.Add(parameter);
+        }
+        batch.BatchCommands.Add(item);
+        await using var reader = await batch.ExecuteReaderAsync(CancellationToken);
+        var rows = new List<Dictionary<string, object?>>();
+        while (await reader.ReadAsync(CancellationToken))
+        {
+            var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < reader.FieldCount; i++)
+                row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+            rows.Add(row);
+        }
+        return rows;
+    }
+
     /// <summary>Runs a script of several statements (SQL Server: batches separated by <c>GO</c> lines).</summary>
     public async Task ExecuteScriptAsync(string script)
     {

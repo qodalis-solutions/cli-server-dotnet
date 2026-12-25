@@ -59,61 +59,15 @@ public sealed partial class DatabasesFlowSteps(Func<CliDatabases> databases) : I
         Execute = ExecuteAsync,
     };
 
-    /// <summary>The statement without comments and quoted text (their contents cannot hide a keyword or a second statement).</summary>
-    private static string Bare(string sql)
-    {
-        var output = new StringBuilder();
-        for (var i = 0; i < sql.Length; i++)
-        {
-            var c = sql[i];
-            var next = i + 1 < sql.Length ? sql[i + 1] : '\0';
-            if (c == '-' && next == '-')
-            {
-                while (i < sql.Length && sql[i] != '\n') i++;
-                output.Append(' ');
-            }
-            else if (c == '/' && next == '*')
-            {
-                var end = sql.IndexOf("*/", i + 2, StringComparison.Ordinal);
-                i = end < 0 ? sql.Length : end + 1;
-                output.Append(' ');
-            }
-            else if (c is '\'' or '"' or '`' or '[')
-            {
-                var close = c == '[' ? ']' : c;
-                var j = i + 1;
-                while (j < sql.Length && !(sql[j] == close && !(j + 1 < sql.Length && sql[j + 1] == close))) j += sql[j] == close ? 2 : 1;
-                i = j;
-                output.Append("''");
-            }
-            else output.Append(c);
-        }
-        return output.ToString();
-    }
+    /// <summary>Why a statement is not a plain read, or null (see <see cref="SqlReadGuard"/>); the dialect selects the quoting rules.</summary>
+    public static string? NotReadOnly(string sql, string dialect) => SqlReadGuard.NotReadOnly(sql, dialect);
 
-    private static string WithoutTrailingSemicolon(string text) => Regex.Replace(text.Trim(), @";\s*$", "");
+    public static string? NotReadOnly(string sql) => SqlReadGuard.NotReadOnly(sql);
 
-    /// <summary>Why a statement is not a plain read, or null. A single SELECT-like statement only: no second statement, no writing keyword.</summary>
-    public static string? NotReadOnly(string sql, string dialect) => NotReadOnly(sql);
+    /// <summary>Why the text is not exactly one statement, or null.</summary>
+    public static string? NotOneStatement(string sql, string dialect) => SqlReadGuard.NotOneStatement(sql, dialect);
 
-    public static string? NotReadOnly(string sql)
-    {
-        var text = WithoutTrailingSemicolon(Bare(sql));
-        if (text == "") return "the statement is empty";
-        if (text.Contains(';')) return "only one statement is allowed";
-        if (!ReadStart().IsMatch(text)) return "a read-only query starts with SELECT, WITH, SHOW, DESCRIBE, EXPLAIN or VALUES (set write: true for anything else)";
-        // SET and INTO are the only words a read can contain by accident; they are refused all the same (SELECT ... INTO writes)
-        var word = WriteWords().Match(text);
-        return word.Success ? $"{word.Groups[1].Value.ToUpperInvariant()} is not allowed in a read-only query (set write: true)" : null;
-    }
-
-    /// <summary>The statement without a trailing <c>;</c>, or why it is more than one statement (a <c>;</c> outside quotes and comments).</summary>
-    public static string? NotOneStatement(string sql)
-    {
-        var text = WithoutTrailingSemicolon(Bare(sql));
-        if (text == "") return "the statement is empty";
-        return text.Contains(';') ? "only one statement is allowed" : null;
-    }
+    public static string? NotOneStatement(string sql) => SqlReadGuard.NotOneStatement(sql);
 
     /// <summary>
     /// Runs a read where the database itself refuses to write, as a second guard behind the keyword check: a read-only transaction on PostgreSQL (<c>BEGIN READ ONLY</c>) and
@@ -129,7 +83,8 @@ public sealed partial class DatabasesFlowSteps(Func<CliDatabases> databases) : I
                 await session.ExecuteAsync(session.Dialect == CliSqlDialects.Postgres ? "BEGIN READ ONLY" : "START TRANSACTION READ ONLY");
                 try
                 {
-                    return await session.QueryAsync(sql, values);
+                    // PostgreSQL gets the statement as one batch command: the server accepts exactly one statement, whatever the text holds
+                    return session.Dialect == CliSqlDialects.Postgres ? await session.QuerySingleStatementAsync(sql, values) : await session.QueryAsync(sql, values);
                 }
                 finally
                 {
@@ -197,7 +152,7 @@ public sealed partial class DatabasesFlowSteps(Func<CliDatabases> databases) : I
         if (write && !ctx.Caller.Can(DatabasesPermissions.Migrate)) throw new FlowStepException("permission_denied", $"writing needs {DatabasesPermissions.Migrate}");
         if (!ctx.Caller.Can(DatabasesPermissions.Query)) throw new FlowStepException("permission_denied", $"querying needs {DatabasesPermissions.Query}");
         var sql = Text(c["sql"]);
-        var problem = write ? NotOneStatement(sql) : NotReadOnly(sql);
+        var problem = write ? NotOneStatement(sql, db.Dialect) : NotReadOnly(sql, db.Dialect);
         if (problem != null) throw new FlowStepException("config_error", problem);
         var limit = DefaultMaxRows;
         if (c["maxRows"] != null)
