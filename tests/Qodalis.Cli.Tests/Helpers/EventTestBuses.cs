@@ -1,4 +1,5 @@
 using Qodalis.Cli.Events;
+using Qodalis.Cli.Security;
 using Qodalis.Cli.Services;
 
 namespace Qodalis.Cli.Tests;
@@ -29,6 +30,20 @@ internal static class EventTestBuses
         var bus = new CliEventBus(null, null, new CliEventBusOptions { Catalog = () => catalog });
         var manager = new CliEventSocketManager(Microsoft.Extensions.Logging.Abstractions.NullLogger<CliEventSocketManager>.Instance, bus, null, catalog);
         return (manager, bus);
+    }
+
+    /// <summary>A socket manager over a bus with these plugins' declarations (the catalog is shared).</summary>
+    public static (CliEventSocketManager Manager, CliEventBus Bus) SocketsWith(CliServerOptions? options, params (string Source, Action<CliEventCatalogBuilder> Declare)[] plugins)
+    {
+        var catalog = new CliEventCatalog();
+        foreach (var (source, declare) in plugins)
+        {
+            var builder = new CliEventCatalogBuilder();
+            declare(builder);
+            catalog.Add(source, builder.Entries);
+        }
+        var bus = new CliEventBus(null, null, new CliEventBusOptions { Catalog = () => catalog });
+        return (new CliEventSocketManager(Microsoft.Extensions.Logging.Abstractions.NullLogger<CliEventSocketManager>.Instance, bus, options, catalog), bus);
     }
 
     public static CliEventBus Jobs() => With((Qodalis.Cli.Plugin.Jobs.JobsEvents.Source, Qodalis.Cli.Plugin.Jobs.JobsEvents.Declare));
