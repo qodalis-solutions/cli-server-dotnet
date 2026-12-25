@@ -51,9 +51,13 @@ public sealed class FlowContext
     /// </summary>
     public JsonObject? Error { get; set; }
 
+    /// <summary>When set (by the engine, for the steps it runs inline), the object the expressions read: <see cref="ToJson"/> returns it instead of building a copy.</summary>
+    public JsonObject? EvaluationRoot { get; init; }
+
     /// <summary>The context as the JSON object the expressions read.</summary>
     public JsonObject ToJson()
     {
+        if (EvaluationRoot != null) return EvaluationRoot;
         var run = new JsonObject { ["id"] = Run.Id, ["correlationId"] = Run.CorrelationId, ["hops"] = Run.Hops };
         if (Run.StartedAt != null) run["startedAt"] = Run.StartedAt;
         if (Error != null) run["error"] = Error.DeepClone();
