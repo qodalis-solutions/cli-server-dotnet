@@ -909,10 +909,18 @@ public sealed class FlowEngine
                 // Woken by the look at the child (no signal came): leave by its result if it ended, else look again later
                 var childId = row.Output is JsonObject note && FlowExpression.IsString(note["runId"], out var id) ? id : null;
                 var child = childId == null ? null : await _store.GetRunAsync(childId);
-                if (child == null || !FlowRunStatuses.Finished.Contains(child.Status)) return await ParkAsync(w, Iso(Now() + ChildLook));
-                var found = FlowSubflowService.ResultOf(child);
-                delivered = new JsonObject { ["port"] = found.Port, ["output"] = found.Output?.DeepClone() };
-                if (found.Error != null) delivered["error"] = new JsonObject { ["code"] = found.Error.Code, ["message"] = found.Error.Message };
+                if (childId != null && child == null)
+                {
+                    // The child was pruned or deleted: there is nothing left to wait for, and the step fails (by its error port when it has one)
+                    delivered = new JsonObject { ["error"] = new JsonObject { ["code"] = "subflow_failed", ["message"] = "the flow it started is gone" } };
+                }
+                else if (child == null || !FlowRunStatuses.Finished.Contains(child.Status)) return await ParkAsync(w, Iso(Now() + ChildLook));
+                else
+                {
+                    var found = FlowSubflowService.ResultOf(child);
+                    delivered = new JsonObject { ["port"] = found.Port, ["output"] = found.Output?.DeepClone() };
+                    if (found.Error != null) delivered["error"] = new JsonObject { ["code"] = found.Error.Code, ["message"] = found.Error.Message };
+                }
             }
             if (delivered?["error"] is JsonObject failed)
                 return await FailStepAsync(w, node, tok, row, new StepFailure(FlowModel.Text(failed, "code") ?? "step_error", FlowModel.Text(failed, "message") ?? "the wait failed"));
