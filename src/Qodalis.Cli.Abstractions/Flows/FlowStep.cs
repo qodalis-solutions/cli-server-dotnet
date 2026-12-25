@@ -108,6 +108,9 @@ public sealed class FlowStepContext
     /// <summary>The visit of the node this run is on (<see cref="IdempotencyKey"/> ends with it); what <c>FlowsService.SignalAsync</c> addresses.</summary>
     public int Visit { get; init; }
 
+    /// <summary>For a <c>control.loop</c> only: the token comes back from the loop's own body (follow the cursor). False: the loop was entered from outside and starts over with the items rendered now. Null for other steps.</summary>
+    public bool? FromBody { get; init; }
+
     /// <summary>
     /// Reads a secret of the server by name (null: there is none); every value read is masked as <c>***</c> in the run's rows, errors and logs. For steps that
     /// render texts of their own at run time (a custom action's <c>run</c>); the step's <see cref="Config"/> is already rendered.
@@ -118,7 +121,7 @@ public sealed class FlowStepContext
     public FlowStepContext With(CliPrincipal caller) => new()
     {
         Config = Config, SourceConfig = SourceConfig, Context = Context, IdempotencyKey = IdempotencyKey, TimeoutMs = TimeoutMs, Caller = caller, Logger = Logger, Now = Now,
-        Flow = Flow, RunId = RunId, NodeId = NodeId, Visit = Visit, Secrets = Secrets,
+        Flow = Flow, RunId = RunId, NodeId = NodeId, Visit = Visit, FromBody = FromBody, Secrets = Secrets,
     };
 }
 
