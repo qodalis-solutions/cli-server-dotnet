@@ -45,18 +45,54 @@ public static class CliEventPolicy
     public static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>A schema naming these top-level fields (the ones of the data that leave the server).</summary>
+    /// <summary>The JSON Schema type of the field names the server's events share; any other field is a <c>string</c> unless written <c>name:type</c>.</summary>
+    private static readonly Dictionary<string, string> KnownFieldTypes = new(StringComparer.Ordinal)
+    {
+        ["durationMs"] = "number", ["delayMs"] = "number", ["duration"] = "number", ["count"] = "number", ["attempt"] = "number", ["maxRetries"] = "number",
+        ["version"] = "number", ["revision"] = "number", ["unreadCount"] = "number", ["progress"] = "number",
+        ["success"] = "boolean", ["requiresRestart"] = "boolean", ["startup"] = "boolean",
+        ["keys"] = "array", ["pending"] = "array", ["actors"] = "array",
+        ["item"] = "object", ["properties"] = "object", ["metadata"] = "object", ["data"] = "object", ["result"] = "object", ["detail"] = "object",
+    };
+
+    /// <summary>A schema naming the top-level fields of an event's data, each with its JSON Schema type: <c>"name"</c> (a known name keeps its type, else <c>string</c>) or <c>"name:type"</c>.</summary>
     public static JsonObject Fields(params string[] names)
     {
         var properties = new JsonObject();
-        foreach (var name in names) properties[name] = new JsonObject();
+        foreach (var entry in names)
+        {
+            var colon = entry.IndexOf(':');
+            var name = colon < 0 ? entry : entry[..colon];
+            properties[name] = new JsonObject { ["type"] = colon >= 0 ? entry[(colon + 1)..] : KnownFieldTypes.GetValueOrDefault(name, "string") };
+        }
         return new JsonObject { ["type"] = "object", ["properties"] = properties };
     }
 
-    /// <summary>The top-level property names of a schema.</summary>
     public static IReadOnlyList<string> SchemaProperties(JsonObject? schema) =>
         schema?["properties"] is JsonObject properties ? [.. properties.Select(p => p.Key)] : [];
 
     /// <summary>A schema naming the top-level keys of a sample (what a declaration without a schema gets).</summary>
+    /// <summary><paramref name="schema"/> with a <c>type</c> on every property that has none, taken from the same field of the sample (a field the sample lacks stays untyped).</summary>
+    public static JsonObject TypedSchema(JsonObject schema, JsonObject? sample)
+    {
+        if (schema["properties"] is not JsonObject properties || sample == null) return schema;
+        var copy = (JsonObject)schema.DeepClone();
+        foreach (var (key, def) in (JsonObject)copy["properties"]!)
+            if (def is JsonObject o && o["type"] == null && sample[key] is { } value || def is JsonObject { } o2 && o2["type"] == null && sample.ContainsKey(key))
+                ((JsonObject)def!)["type"] = JsonTypeOf(sample[key]);
+        return copy;
+    }
+
+    private static string JsonTypeOf(JsonNode? value) => value switch
+    {
+        JsonArray => "array",
+        JsonObject => "object",
+        null => "null",
+        JsonValue v when v.TryGetValue<bool>(out _) => "boolean",
+        JsonValue v when v.TryGetValue<string>(out _) => "string",
+        _ => "number",
+    };
+
     public static JsonObject SchemaFromSample(JsonObject? sample)
     {
         var properties = new JsonObject();

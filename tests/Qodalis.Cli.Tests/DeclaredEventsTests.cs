@@ -108,3 +108,64 @@ public sealed partial class DeclaredEventsTests
         Assert.Equal("Qodalis.Cli.Plugin.Audit", catalog.Find("audit:recorded")!.Source);
     }
 }
+
+/// <summary>The catalog is complete and typed (contract 3A.1): a type published in code is declared, and every property of a schema has a JSON Schema type.</summary>
+public sealed partial class DeclaredEventsCatalogTests
+{
+    [GeneratedRegex(@"Publish\w*\(\s*(?:[A-Za-z_.]+\s*,\s*)?""([a-z][a-z0-9-]*:[a-z0-9._-]+)""")]
+    private static partial Regex PublishedLiteral();
+
+    private static string Root()
+    {
+        var dir = AppContext.BaseDirectory;
+        while (dir != null && !(File.Exists(Path.Combine(dir, "README.md")) && Directory.Exists(Path.Combine(dir, "plugins"))))
+            dir = Path.GetDirectoryName(dir);
+        return dir ?? throw new InvalidOperationException("the repository root was not found");
+    }
+
+    private static CliBuilder Everything()
+    {
+        var cli = new CliBuilder(new ServiceCollection());
+        cli.AddUsers();
+        cli.AddAudit();
+        cli.AddAdmin();
+        cli.ConfigureJobs(_ => { });
+        cli.AddDatabases(_ => { });
+        cli.AddDocker();
+        cli.AddMessaging();
+        cli.AddReports();
+        cli.AddFlows();
+        return cli;
+    }
+
+    [Fact]
+    public void ATypePublishedByLiteralInTheCode_IsDeclared()
+    {
+        var root = Root();
+        var catalog = Everything().EventCatalog;
+        var undeclared = new SortedSet<string>();
+        foreach (var dir in new[] { "src", "plugins" })
+            foreach (var file in Directory.EnumerateFiles(Path.Combine(root, dir), "*.cs", SearchOption.AllDirectories))
+            {
+                if (file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") || file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}")) continue;
+                foreach (Match m in PublishedLiteral().Matches(File.ReadAllText(file)))
+                    if (catalog.Find(m.Groups[1].Value) == null) undeclared.Add($"{m.Groups[1].Value} ({Path.GetFileName(file)})");
+            }
+        Assert.Empty(undeclared);
+    }
+
+    [Fact]
+    public void EveryPropertyOfEveryDeclaredSchema_HasATypeAndEveryExternalTypeAnAudience()
+    {
+        var untyped = new List<string>();
+        foreach (var entry in Everything().EventCatalog.All())
+        {
+            if (entry.Audience.Kind == CliEventAudienceKind.Internal) continue;
+            Assert.NotNull(entry.Schema);
+            if (entry.Schema!["properties"] is System.Text.Json.Nodes.JsonObject properties)
+                foreach (var (name, spec) in properties)
+                    if (spec is not System.Text.Json.Nodes.JsonObject o || o["type"] == null) untyped.Add($"{entry.Type}.{name}");
+        }
+        Assert.True(untyped.Count == 0, "untyped: " + string.Join(", ", untyped));
+    }
+}
