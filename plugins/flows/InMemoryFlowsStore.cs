@@ -11,6 +11,7 @@ public sealed class InMemoryFlowsStore : IFlowsStore
 {
     private readonly object _lock = new();
     private readonly Dictionary<string, FlowRecord> _flows = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _hooks = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<int, FlowVersionRecord>> _versions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, FlowRunRecord> _runs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SortedDictionary<int, FlowRunStepRecord>> _steps = new(StringComparer.Ordinal);
@@ -320,10 +321,32 @@ public sealed class InMemoryFlowsStore : IFlowsStore
     {
         lock (_lock)
         {
+            foreach (var token in _hooks.Where(h => h.Value == id).Select(h => h.Key).ToList()) _hooks.Remove(token);
             _flows.Remove(id);
             _versions.Remove(id);
             foreach (var run in _runs.Values.Where(r => r.FlowId == id).ToList()) RemoveRun(run.Id);
             return Task.CompletedTask;
+        }
+    }
+
+    public Task<string?> FlowOfHookAsync(string token, CancellationToken ct = default)
+    {
+        lock (_lock) return Task.FromResult(_hooks.GetValueOrDefault(token));
+    }
+
+    public Task<string?> HookOfFlowAsync(string flowId, CancellationToken ct = default)
+    {
+        lock (_lock) return Task.FromResult(_hooks.FirstOrDefault(h => h.Value == flowId).Key);
+    }
+
+    public Task<bool> SetHookAsync(string flowId, string token, string at, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (_hooks.TryGetValue(token, out var owner) && owner != flowId) return Task.FromResult(false);
+            foreach (var old in _hooks.Where(h => h.Value == flowId).Select(h => h.Key).ToList()) _hooks.Remove(old);
+            _hooks[token] = flowId;
+            return Task.FromResult(true);
         }
     }
 

@@ -179,6 +179,9 @@ public static class FlowBuiltInSteps
                 ("input", J(("type", "object"), ("title", "Input"), ("description", "Fixed values passed to every run as trigger.input (the run also gets scheduledAt)")))), "cron"),
             scheduleAvailable);
 
+        Trigger("trigger.webhook", "Webhook", "🪝", "Starts when `POST /api/qcli/flows/hooks/<token>` is called (the token is the credential; `GET /flows/{id}/webhook` shows it to who may edit). The JSON body is trigger.data, the headers trigger.headers",
+            Obj(Props(("secret", Str("Secret", J(("description", "Optional: calls must carry X-Signature: sha256=<hmac of the body>. Write {{ secrets.NAME }} to use a secret of the server")))))));
+
         void Step(string type, string title, string group, string icon, string description, IReadOnlyList<string> ports, JsonObject schema, JsonObject? output = null, bool inline = false, string[]? permissions = null, Func<JsonObject, IReadOnlyList<string>>? portsOf = null) =>
             registry.Register(new FlowStepType { Type = type, Title = title, Group = group, Icon = icon, Description = description, Ports = ports, PortsOf = portsOf, Inline = inline, ConfigSchema = schema, OutputSchema = output, RequiredPermissions = permissions ?? [] });
 

@@ -503,6 +503,17 @@ public interface IFlowsStore
 
     /// <summary>Deletes finished runs completed before <paramref name="before"/>, and their steps, <paramref name="batchSize"/> runs per transaction; how many runs.</summary>
     Task<int> PruneRunsAsync(string before, int batchSize = FlowStoreLimits.PruneBatchSize, CancellationToken ct = default);
+
+    // ------------------------------------------------------------------ webhook tokens (one per flow)
+
+    /// <summary>The flow a webhook token belongs to.</summary>
+    Task<string?> FlowOfHookAsync(string token, CancellationToken ct = default);
+
+    /// <summary>The token of a flow, if it has one.</summary>
+    Task<string?> HookOfFlowAsync(string flowId, CancellationToken ct = default);
+
+    /// <summary>Gives the flow this token (replacing its old one). False when another flow has the token.</summary>
+    Task<bool> SetHookAsync(string flowId, string token, string at, CancellationToken ct = default);
 }
 
 /// <summary>The signal primitive's rules on a run's state, shared by the stores: which token a signal may be delivered to, and the result as the token keeps it.</summary>

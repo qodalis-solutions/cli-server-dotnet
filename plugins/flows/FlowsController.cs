@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.Formatters;
+using Qodalis.Cli.Expressions;
 using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Plugin.Flows;
@@ -98,7 +99,7 @@ public sealed class FlowYamlSchemaCache
 [Route(Prefix)]
 [FlowsErrors]
 [FlowsJson]
-public sealed class FlowsController(FlowsService flows, FlowActionsService actions, FlowTasksService tasks, FlowStepsCatalogCache catalog, FlowYamlSchemaCache schema) : ControllerBase
+public sealed class FlowsController(FlowsService flows, FlowActionsService actions, FlowTasksService tasks, FlowStepsCatalogCache catalog, FlowYamlSchemaCache schema, FlowWebhooks hooks) : ControllerBase
 {
     public const string Prefix = "/api/v1/qcli/flows";
 
@@ -330,6 +331,27 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
         }, ct: ct);
         return StatusCode(StatusCodes.Status201Created, created);
     }
+
+    /// <summary>The token of the flow's webhook trigger: only for who may edit the flow (it is the credential).</summary>
+    private async Task<object> HookAsync(string id, bool rotate, CancellationToken ct)
+    {
+        var caller = Caller;
+        if (!caller.Can(FlowsPermissions.Edit)) throw FlowsException.Forbidden(FlowsPermissions.Edit);
+        var flow = await flows.GetAsync(caller, id, ct);
+        var trigger = (flow.Definition?["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => FlowModel.Text(n, "id") == FlowModel.TriggerNodeId);
+        if (FlowModel.Text(trigger, "type") != "trigger.webhook") throw FlowsException.InvalidField("trigger", "the flow has no webhook trigger");
+        var token = rotate ? await hooks.RotateAsync(flow.Id, ct) : await hooks.TokenOfAsync(flow.Id, ct);
+        var path = $"{FlowWebhooks.Prefix}/{token}";
+        // `url` is what a caller posts to: the address this request came in on (behind a proxy, the forwarded headers middleware sets the scheme and host)
+        var secret = (trigger?["config"] as JsonObject)?["secret"];
+        return new { token, path, url = $"{Request.Scheme}://{Request.Host}{path}", signed = FlowExpression.IsTruthy(secret) };
+    }
+
+    [HttpGet("{id}/webhook")]
+    public async Task<IActionResult> Webhook(string id, CancellationToken ct) => Ok(await HookAsync(id, false, ct));
+
+    [HttpPost("{id}/webhook/rotate")]
+    public async Task<IActionResult> RotateWebhook(string id, CancellationToken ct) => Ok(await HookAsync(id, true, ct));
 
     [HttpGet("{id}")]
     public async Task<IActionResult> Get(string id, CancellationToken ct) => Ok(await flows.GetAsync(Caller, id, ct));

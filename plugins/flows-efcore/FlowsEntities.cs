@@ -148,3 +148,11 @@ public class FlowTaskActorEntity
     public string Kind { get; set; } = "";
     public string Value { get; set; } = "";
 }
+
+/// <summary>A row of <c>QcliFlowHooks</c>: the webhook token of a flow (one per flow; the token is the credential of the public hook route).</summary>
+public class FlowHookEntity
+{
+    public string Token { get; set; } = "";
+    public string FlowId { get; set; } = "";
+    public string CreatedAt { get; set; } = "";
+}

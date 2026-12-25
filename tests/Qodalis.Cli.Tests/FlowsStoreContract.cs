@@ -222,6 +222,30 @@ public abstract class FlowsStoreContract : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Hooks_OneTokenPerFlow_ASecondTokenReplacesIt_ATakenTokenIsRefused_DeletingTheFlowDropsIt()
+    {
+        var a = Flow();
+        var b = Flow();
+        await Store.InsertFlowAsync(a);
+        await Store.InsertFlowAsync(b);
+        Assert.Null(await Store.HookOfFlowAsync(a.Id));
+        Assert.Null(await Store.FlowOfHookAsync("t1"));
+        Assert.True(await Store.SetHookAsync(a.Id, "t1", At(1)));
+        Assert.Equal((a.Id, "t1"), (await Store.FlowOfHookAsync("t1"), await Store.HookOfFlowAsync(a.Id)));
+        // another flow may not take the token
+        Assert.False(await Store.SetHookAsync(b.Id, "t1", At(2)));
+        Assert.Null(await Store.HookOfFlowAsync(b.Id));
+        // a new token replaces the old one
+        Assert.True(await Store.SetHookAsync(a.Id, "t2", At(3)));
+        Assert.Null(await Store.FlowOfHookAsync("t1"));
+        Assert.Equal("t2", await Store.HookOfFlowAsync(a.Id));
+        // the flow's own token again is fine
+        Assert.True(await Store.SetHookAsync(a.Id, "t2", At(4)));
+        await Store.DeleteFlowAsync(a.Id);
+        Assert.Null(await Store.FlowOfHookAsync("t2"));
+    }
+
+    [Fact]
     public async Task SearchingActionsWithQ_TreatsPercentUnderscoreBangAndBackslashAsPlainCharacters()
     {
         string[] specials = ["50%off", "a_b", "wow!", "back\\slash"];

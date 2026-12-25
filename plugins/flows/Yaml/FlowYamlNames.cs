@@ -31,6 +31,7 @@ public static class FlowYamlNames
         ["manual"] = "trigger.manual",
         ["event"] = "trigger.event",
         ["schedule"] = "trigger.schedule",
+        ["webhook"] = "trigger.webhook",
     };
 
     private static readonly Dictionary<string, string> FullToShort = ShortStepTypes.Concat(ShortTriggerTypes).ToDictionary(p => p.Value, p => p.Key, StringComparer.Ordinal);

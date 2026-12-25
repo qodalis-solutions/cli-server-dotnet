@@ -21,16 +21,16 @@ public class FlowsDbContext : DbContext
 public static class FlowsModelBuilderExtensions
 {
     /// <summary>Base names of the tables (<c>QcliFlows</c>, <c>QcliFlowVersions</c>, … with the default prefix).</summary>
-    public const string Flows = "Flows", Versions = "FlowVersions", Runs = "FlowRuns", Steps = "FlowRunSteps", Actions = "FlowActions", Tasks = "FlowTasks", TaskActors = "FlowTaskActors";
+    public const string Flows = "Flows", Versions = "FlowVersions", Runs = "FlowRuns", Steps = "FlowRunSteps", Actions = "FlowActions", Tasks = "FlowTasks", TaskActors = "FlowTaskActors", Hooks = "FlowHooks";
 
     /// <summary>The base names of every table.</summary>
-    public static readonly IReadOnlyList<string> TableBaseNames = [Flows, Versions, Runs, Steps, Actions, Tasks, TaskActors];
+    public static readonly IReadOnlyList<string> TableBaseNames = [Flows, Versions, Runs, Steps, Actions, Tasks, TaskActors, Hooks];
 
     /// <summary>The name of the migration source the databases plugin runs (<c>AddFlowsSchema</c>).</summary>
     public const string MigrationSource = "qcli-flows";
 
     /// <summary>
-    /// Adds the flows tables (<c>QcliFlows</c>, <c>QcliFlowVersions</c>, <c>QcliFlowRuns</c>, <c>QcliFlowRunSteps</c>, <c>QcliFlowActions</c>, <c>QcliFlowTasks</c>, <c>QcliFlowTaskActors</c>) to <paramref name="modelBuilder"/>; call it from the
+    /// Adds the flows tables (<c>QcliFlows</c>, <c>QcliFlowVersions</c>, <c>QcliFlowRuns</c>, <c>QcliFlowRunSteps</c>, <c>QcliFlowActions</c>, <c>QcliFlowTasks</c>, <c>QcliFlowTaskActors</c>, <c>QcliFlowHooks</c>) to <paramref name="modelBuilder"/>; call it from the
     /// host's <c>OnModelCreating</c>, and give the store the same names (<c>AddFlowsEfCore&lt;THostContext&gt;(o =&gt; o.TablePrefix = …)</c>).
     /// </summary>
     /// <param name="modelBuilder">The host's model builder.</param>
@@ -163,6 +163,16 @@ public static class FlowsModelBuilderExtensions
             e.Property(a => a.TaskId).HasMaxLength(64);
             e.Property(a => a.Kind).HasMaxLength(64);
             e.Property(a => a.Value).HasMaxLength(200);
+        });
+        modelBuilder.Entity<FlowHookEntity>(e =>
+        {
+            e.ToTable(Name(Hooks), schema);
+            e.HasKey(h => h.Token);
+            // One token per flow
+            e.HasIndex(h => h.FlowId).IsUnique();
+            e.Property(h => h.Token).HasMaxLength(64);
+            e.Property(h => h.FlowId).HasMaxLength(64);
+            e.Property(h => h.CreatedAt).HasMaxLength(30);
         });
         return modelBuilder;
     }
