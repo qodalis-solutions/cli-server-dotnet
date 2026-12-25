@@ -1,0 +1,90 @@
+using System.Net;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Qodalis.Cli.Security;
+
+/// <summary>
+/// Which <c>Host</c> an unprotected server answers (contract 21.2). DNS rebinding lets any page be "same origin" with a server it reaches by a name it
+/// controls, so a server without sign-in (which treats every caller as its administrator) accepts a domain name only when it is listed
+/// (<see cref="CliServerOptions.AllowedHosts"/>, <c>QCLI_ALLOWED_HOSTS</c>, or the host of an allowed origin; <c>*</c> accepts every name, for a deployment that
+/// chose to). Loopback names and IP literals are always accepted. A protected server is not affected: a page that rebinds a name has no session.
+/// </summary>
+public static class CliHostPolicy
+{
+    /// <summary>The variable that lists the host names an unprotected server answers (comma separated).</summary>
+    public const string EnvironmentVariable = "QCLI_ALLOWED_HOSTS";
+
+    /// <summary>The host name of a <c>Host</c> header value, a URL or an origin: lower case, no port, no brackets of an IPv6 literal.</summary>
+    public static string Hostname(string? value)
+    {
+        var v = (value ?? "").Trim().ToLowerInvariant();
+        var scheme = v.IndexOf("://", StringComparison.Ordinal);
+        if (scheme > 0) v = v[(scheme + 3)..];
+        var end = v.IndexOfAny(['/', '?', '#']);
+        if (end >= 0) v = v[..end];
+        if (v.StartsWith('['))
+        {
+            var close = v.IndexOf(']');
+            return close < 0 ? v[1..] : v[1..close];
+        }
+        var colon = v.LastIndexOf(':');
+        return colon >= 0 && v[(colon + 1)..].All(char.IsDigit) ? v[..colon] : v;
+    }
+
+    /// <summary><c>localhost</c>, <c>*.localhost</c> or an IP literal: a name no other site can point at the server from a browser's point of view.</summary>
+    public static bool IsLoopbackOrIp(string hostname) =>
+        hostname == "localhost" || hostname.EndsWith(".localhost", StringComparison.Ordinal) || IPAddress.TryParse(hostname, out _);
+
+    /// <summary>The names an unprotected server accepts besides loopback and IP literals.</summary>
+    public static IReadOnlyList<string> Names(CliServerOptions options) =>
+    [
+        .. options.AllowedHosts.Concat((Environment.GetEnvironmentVariable(EnvironmentVariable) ?? "").Split(','))
+            .Concat(options.AllowedOrigins.Select(o => o.Contains('*') ? "" : o))
+            .Select(Hostname).Where(h => h.Length > 0).Distinct(StringComparer.Ordinal),
+    ];
+
+    /// <summary>Whether this server has no sign-in at all (decided live: an auth plugin may mount after the server was built).</summary>
+    public static bool Enforcing(CliServerOptions options, IServiceProvider services) =>
+        !options.RequireAuthentication && services.GetService<ICliAuthBridge>() == null;
+
+    /// <summary>Whether a host name may reach an unprotected server.</summary>
+    public static bool Knows(CliServerOptions options, string? host)
+    {
+        var name = Hostname(host);
+        if (name.Length == 0 || IsLoopbackOrIp(name)) return true;
+        foreach (var entry in Names(options))
+        {
+            if (entry == "*" || entry == name) return true;
+            if (entry.StartsWith("*.", StringComparison.Ordinal) && name.EndsWith(entry[1..], StringComparison.Ordinal) && name.Length > entry.Length - 1) return true;
+        }
+        return false;
+    }
+
+    /// <summary>The rejection of an HTTP request or upgrade made to a name an unprotected server does not answer; null when it may go on.</summary>
+    public static bool IsRefused(HttpContext context)
+    {
+        var options = context.RequestServices.GetService<CliServerOptions>();
+        return options != null && Enforcing(options, context.RequestServices) && context.Request.Host.HasValue && !Knows(options, context.Request.Host.Host);
+    }
+}
+
+/// <summary>Puts the host guard first in the pipeline whatever order the host called its middleware in (it must also cover routes mapped before <c>UseCli()</c>).</summary>
+internal sealed class CliHostGuardStartupFilter : Microsoft.AspNetCore.Hosting.IStartupFilter
+{
+    public Action<Microsoft.AspNetCore.Builder.IApplicationBuilder> Configure(Action<Microsoft.AspNetCore.Builder.IApplicationBuilder> next) => app =>
+    {
+        Microsoft.AspNetCore.Builder.UseExtensions.Use(app, async (context, nextMiddleware) =>
+        {
+            if (CliHostPolicy.IsRefused(context))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                context.Response.ContentType = "application/json; charset=utf-8";
+                await context.Response.WriteAsync("""{"error":"forbidden: this host name is not allowed on a server without sign-in (set AllowedHosts or QCLI_ALLOWED_HOSTS)","code":"host_not_allowed"}""");
+                return;
+            }
+            await nextMiddleware();
+        });
+        next(app);
+    };
+}
