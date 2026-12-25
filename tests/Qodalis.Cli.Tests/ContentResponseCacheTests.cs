@@ -71,3 +71,28 @@ public sealed class ContentResponseCacheTests
         Assert.Equal("none", XCache(await off.SendAsync(HttpMethod.Get, $"{Public}/articles")));
     }
 }
+
+/// <summary>Contract 22: an answer with the request's own scheme, host or port is cached only when the server has a public URL to build it from.</summary>
+public sealed class ContentFeedCacheTests
+{
+    private static string CacheControl(HttpResponseMessage r) => r.Headers.CacheControl?.ToString() ?? "";
+
+    [Fact]
+    public async Task FeedsAndSitemap_AreNoStoreWithoutAPublicUrl_AndTheSitemapIsCachedWithOne()
+    {
+        await using var without = await ContentTestHost.StartAsync(options: o => o.PublicBaseUrlValue = null);
+        await without.PublishedAsync("A");
+        foreach (var path in new[] { "feed.xml", "atom.xml", "sitemap.xml" })
+        {
+            var a = await without.SendAsync(HttpMethod.Get, $"{ContentTestHost.Public}/{path}");
+            var b = await without.SendAsync(HttpMethod.Get, $"{ContentTestHost.Public}/{path}");
+            Assert.Contains("no-store", CacheControl(a));
+            Assert.False(b.Headers.TryGetValues("X-Cache", out var hit) && hit.Single() == "HIT", path);
+        }
+        await using var with = await ContentTestHost.StartAsync();
+        await with.PublishedAsync("A");
+        await with.SendAsync(HttpMethod.Get, $"{ContentTestHost.Public}/sitemap.xml");
+        var second = await with.SendAsync(HttpMethod.Get, $"{ContentTestHost.Public}/sitemap.xml");
+        Assert.Equal("HIT", second.Headers.GetValues("X-Cache").Single());
+    }
+}
