@@ -89,3 +89,85 @@ public sealed class Review3StoppingHandlersTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Call(env.Waiters, "OnEventsAsync"));
     }
 }
+
+/// <summary>Contract 22 and 21.3: a publish path never forges what another plugin declared.</summary>
+public sealed class Review3OwnershipTests
+{
+    private static Qodalis.Cli.Services.CliEventBus Bus(out List<CliEvent> seen)
+    {
+        var catalog = new Qodalis.Cli.Events.CliEventCatalog();
+        var builder = new Qodalis.Cli.Events.CliEventCatalogBuilder();
+        builder.Add("acme:owned", "owned", "Acme", audience: CliEventAudienceSpec.Authenticated, schema: CliEventPolicy.Fields("n"));
+        catalog.Add("acme", builder.Entries);
+        var bus = new Qodalis.Cli.Services.CliEventBus(null, null, new Qodalis.Cli.Services.CliEventBusOptions { Catalog = () => catalog });
+        var list = new List<CliEvent>();
+        bus.Subscribe("*", (e, _) => { lock (list) list.Add(e); return Task.CompletedTask; });
+        seen = list;
+        return bus;
+    }
+
+    [Fact]
+    public async Task APublishWithNoSource_CannotForgeAPluginsType_ThePluginsOwnViewCan()
+    {
+        var bus = Bus(out var seen);
+        await bus.StartAsync();
+        await bus.PublishAsync("acme:owned", new { n = 1 }); // the host's own reference, source core
+        await bus.ForSource("acme").PublishAsync("acme:owned", new { n = 2 });
+        await bus.IdleAsync();
+        Assert.Equal(["2"], seen.Select(e => e.Data["n"]!.ToString()));
+        Assert.Equal("acme", seen[0].Source);
+    }
+
+    [Fact]
+    public async Task TheRawBroadcast_PublishesAsRawBroadcast_NeverAsCore_SoItCannotForgeAPluginsType()
+    {
+        var bus = Bus(out var seen);
+        await bus.StartAsync();
+        var sockets = new Qodalis.Cli.Services.CliEventSocketManager(Microsoft.Extensions.Logging.Abstractions.NullLogger<Qodalis.Cli.Services.CliEventSocketManager>.Instance, bus, null, null);
+#pragma warning disable CS0618
+        await sockets.BroadcastMessageAsync("""{"type":"acme:owned","n":1}""");
+        await sockets.BroadcastMessageAsync("""{"type":"free:thing","n":1}""");
+#pragma warning restore CS0618
+        await bus.IdleAsync();
+        var only = Assert.Single(seen);
+        Assert.Equal(("free:thing", "raw-broadcast"), (only.Type, only.Source));
+    }
+}
+
+/// <summary>Contract 22: the bus start has no gaps (a group, an event) and a failed add is tried again.</summary>
+public sealed class Review3BusStartTests
+{
+    [Fact]
+    public async Task AGroupAddThatFailsOnTheRunningTransport_IsTriedAgain()
+    {
+        var transport = new SwitchTransport { FailAdds = 2 };
+        var bus = new Qodalis.Cli.Services.CliEventBus(null, null, new Qodalis.Cli.Services.CliEventBusOptions { Transport = transport });
+        await bus.StartAsync();
+        bus.Subscribe("t:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "t.late" });
+        for (var i = 0; i < 200 && transport.Added.Count == 0; i++) await Task.Delay(50);
+        Assert.Equal(["t.late"], transport.Added);
+    }
+
+    [Fact]
+    public async Task GroupsSubscribedAndEventsPublishedWhileTheBusStarts_AreNeitherMissedNorLost()
+    {
+        for (var round = 0; round < 20; round++)
+        {
+            var transport = new SwitchTransport();
+            var bus = new Qodalis.Cli.Services.CliEventBus(null, null, new Qodalis.Cli.Services.CliEventBusOptions { Transport = transport });
+            var start = Task.Run(() => bus.StartAsync());
+            var work = Task.Run(async () =>
+            {
+                for (var i = 0; i < 20; i++)
+                {
+                    bus.Subscribe("t:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = $"t.g{i}" });
+                    await bus.PublishAsync($"t:{i}");
+                }
+            });
+            await Task.WhenAll(start, work);
+            for (var i = 0; i < 100 && (transport.Added.Count < 20 || transport.Published.Count < 20); i++) await Task.Delay(20);
+            Assert.Equal(20, transport.Added.Distinct().Count());
+            Assert.Equal(20, transport.Published.Select(e => e.Id).Distinct().Count());
+        }
+    }
+}
