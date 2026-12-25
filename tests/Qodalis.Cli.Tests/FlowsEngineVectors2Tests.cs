@@ -40,6 +40,8 @@ public class FlowsEngineVectors2Tests
         }
         else Assert.Null(actual["error"]);
         if (want["refusals"] != null) Assert.True(FlowVectors.Same(want["refusals"], actual["refusals"]), $"refusals: expected {Names(want["refusals"])} but got {Names(actual["refusals"])}");
+        foreach (var key in new[] { "pauses", "traces" })
+            if (want[key] != null) Assert.True(FlowVectors.Same(want[key], actual[key]), $"{key}: expected {Names(want[key])} but got {Names(actual[key])}");
         foreach (var key in new[] { "output", "vars", "steps", "tasks", "runs" })
             Assert.True(FlowVectors.Same(want[key], actual[key]), $"{key}: expected {Names(want[key])} but got {Names(actual[key])}");
         if (want["requests"] != null) Assert.True(FlowVectors.Same(want["requests"], actual["requests"]), $"requests: expected {Names(want["requests"])} but got {Names(actual["requests"])}");
@@ -75,8 +77,22 @@ public class FlowsEngineVectors2Tests
         var caller = c["permissions"] is JsonArray perms
             ? new CliPrincipal("runner", "runner", [.. perms.Select(p => (string)p!), .. FlowsServiceEnv.AllPermissions.Where(p => p is "flows:run" or "flows:edit")])
             : Root;
-        var runId = await env.Service.StartRunAsync(flowName, new FlowRunRequest { Input = c["trigger"]?["input"]?.DeepClone() ?? new JsonObject(), Draft = draft }, caller);
+        var debug = c["debug"] as JsonObject;
+        var runId = await env.Service.StartRunAsync(flowName, new FlowRunRequest
+        {
+            Input = c["trigger"]?["input"]?.DeepClone() ?? new JsonObject(), Draft = draft, Debug = debug != null,
+            Pause = debug?["pause"]?.DeepClone(), Breakpoints = debug?["breakpoints"]?.DeepClone(), Mocks = debug?["mocks"]?.DeepClone(),
+        }, caller);
         await env.SettleAsync();
+        // a debug case notes the step the run stands before after every move
+        var pauses = new JsonArray();
+        async Task NotePauseAsync()
+        {
+            if (debug == null) return;
+            var waiting = (await env.Service.RunAsync(Root, runId)).WaitingFor;
+            if (waiting is { Kind: "debugger", NodeId: not null }) pauses.Add(waiting.NodeId);
+        }
+        await NotePauseAsync();
         var refusals = new JsonArray();
         var expectsRefusals = ((JsonObject)c["expect"]!)["refusals"] != null;
         foreach (var step in (JsonArray?)c["timeline"] ?? [])
@@ -100,8 +116,10 @@ public class FlowsEngineVectors2Tests
             else if (s["cancelTask"] is JsonObject cancel)
                 await (env.CancelTask ?? throw new NotSupportedException("no cancel-task hook"))(runId, (string)cancel["nodeId"]!);
             else if (s["cancelRun"] != null) await env.Service.CancelAsync(Root, runId);
+            else if (s["debugger"] != null) await env.Service.DebugActionAsync(Root, runId, new JsonObject { ["action"] = s["debugger"]!.DeepClone(), ["breakpoints"] = s["breakpoints"]?.DeepClone(), ["mocks"] = s["mocks"]?.DeepClone() });
             // `noSettle`: the worker does not tick before the next step (an answer that comes after the due time and before any tick)
             if (!(s["noSettle"] is { } ns && (bool)ns)) await env.SettleAsync();
+            await NotePauseAsync();
         }
 
         var run = await env.Service.RunAsync(Root, runId);
@@ -135,6 +153,22 @@ public class FlowsEngineVectors2Tests
         var stored = new JsonArray([.. rows.Select(r => (JsonNode?)System.Text.Json.JsonSerializer.SerializeToNode(r))]).ToJsonString() + run.State.ToJsonString() + (run.Output?.ToJsonString() ?? "");
         summary["leaked"] = secrets.Values.Any(secret => stored.Contains(secret, StringComparison.Ordinal));
         // The list rows of a run carry no output (as in Node, where the vector's `output: null` of other flows' runs comes from): it is null here as well
+        if (debug != null)
+        {
+            summary["pauses"] = pauses;
+            summary["traces"] = new JsonArray([.. rows.Select(r =>
+            {
+                var item = new JsonObject
+                {
+                    ["nodeId"] = r.NodeId,
+                    ["evaluations"] = new JsonArray([.. (r.Trace?["evaluations"] as JsonArray ?? []).Select(e => (JsonNode?)new JsonObject { ["path"] = e!["path"]?.DeepClone(), ["value"] = e["value"]?.DeepClone() })]),
+                };
+                if (r.Trace?["decision"] is JsonObject decision) item["decision"] = decision.DeepClone();
+                if (r.Trace?["mocked"] is JsonValue m && m.TryGetValue<bool>(out var mocked) && mocked) item["mocked"] = true;
+                item["events"] = new JsonArray([.. (r.Trace?["events"] as JsonArray ?? []).Select(e => (JsonNode?)JsonValue.Create(FlowExpression.ToText(e!["what"])))]);
+                return (JsonNode?)item;
+            })]);
+        }
         summary["runs"] = new JsonArray([.. all.Where(r => r.Id != runId).OrderBy(r => r.FlowName, StringComparer.Ordinal)
             .Select(r => (JsonNode?)new JsonObject { ["flow"] = r.FlowName, ["status"] = r.Status, ["output"] = null })]);
         return summary;

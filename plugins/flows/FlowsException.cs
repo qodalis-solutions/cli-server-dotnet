@@ -24,6 +24,9 @@ public sealed class FlowsException(int status, string code, string message, stri
 
     public static FlowsException Forbidden(string permission) => new(403, "forbidden", $"requires {permission}", null, new JsonObject { ["permission"] = permission });
     public static FlowsException NotFound(string what) => new(404, "not_found", $"{what} not found");
+    public static FlowsException InvalidRequest(string message) => new(400, "invalid_request", message);
+    public static FlowsException NotPaused() => new(409, "not_paused", "the run is not paused");
+    public static FlowsException NotDebug() => new(409, "not_debug", "only a debug run can be stepped");
     public static FlowsException InvalidField(string field, string message) => new(400, "invalid_field", message, field);
     public static FlowsException NameTaken(string name) => new(409, "name_taken", $"the flow name {name} is taken", "name");
     public static FlowsException Conflict(int draftRevision) => new(409, "conflict", "the draft was changed by someone else", null, new JsonObject { ["draftRevision"] = draftRevision });

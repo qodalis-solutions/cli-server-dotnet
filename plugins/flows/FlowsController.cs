@@ -309,6 +309,10 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
         return Ok(new { runId = id, cancelRequested = true });
     }
 
+    /// <summary>The debugger's answer to a paused run: <c>{ action: step | continue | stop, breakpoints?, mocks? }</c> (23.3).</summary>
+    [HttpPost("runs/{id}/debug")]
+    public async Task<IActionResult> Debug(string id, CancellationToken ct) => Ok(await flows.DebugActionAsync(Caller, id, await BodyAsync(ct), ct));
+
     [HttpPost("runs/{id}/retry")]
     public async Task<IActionResult> Retry(string id, CancellationToken ct)
     {
@@ -423,7 +427,17 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
             else if (given is JsonValue number && number.TryGetValue<double>(out var d) && d == Math.Floor(d) && Math.Abs(d) <= int.MaxValue) version = (int)d;
             else throw FlowsException.InvalidField("version", "version must be a version number or 'draft'");
         }
-        var runId = await flows.StartRunAsync(id, new FlowRunRequest { Input = Take(body, "input"), Version = version, Draft = draft }, Caller, ct: ct);
+        string? Text(string field)
+        {
+            var v = body[field];
+            if (v == null) return null;
+            return FlowExpression.IsString(v, out var s) ? s : throw FlowsException.InvalidField(field, $"{field} must be text");
+        }
+        var runId = await flows.StartRunAsync(id, new FlowRunRequest
+        {
+            Input = Take(body, "input"), Version = version, Draft = draft, FromRun = Text("fromRun"), Debug = body["debug"] is JsonValue dbg && dbg.TryGetValue<bool>(out var on) && on,
+            Pause = Take(body, "pause"), Breakpoints = Take(body, "breakpoints"), Mocks = Take(body, "mocks"),
+        }, Caller, ct: ct);
         return StatusCode(StatusCodes.Status202Accepted, new { runId });
     }
 }

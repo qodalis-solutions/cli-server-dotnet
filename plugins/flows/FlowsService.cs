@@ -204,6 +204,21 @@ public sealed record FlowRunRequest
     public JsonNode? Input { get; init; }
     public int? Version { get; init; }
     public bool Draft { get; init; }
+
+    /// <summary>A run whose input and trigger payload are used instead of <see cref="Input"/> (also without <see cref="Debug"/>).</summary>
+    public string? FromRun { get; init; }
+
+    /// <summary>A debug run records a trace per step and can be paused (contract 23): needs <c>flows:edit</c> besides <c>flows:run</c>.</summary>
+    public bool Debug { get; init; }
+
+    /// <summary><c>first</c> or <c>each</c>.</summary>
+    public JsonNode? Pause { get; init; }
+
+    /// <summary>Step ids to pause before.</summary>
+    public JsonNode? Breakpoints { get; init; }
+
+    /// <summary>Step id to <c>{ port, output? }</c>: the step is not executed.</summary>
+    public JsonNode? Mocks { get; init; }
 }
 
 /// <summary>A flow row with the title of the source it comes from.</summary>
@@ -836,10 +851,22 @@ public sealed partial class FlowsService
         if (openRunnersOnly && flow.Runners is { IsEmpty: false }) throw FlowsException.TemplatedFlowLimited(flow.Name);
         // The runners are those of the latest published version, whatever version is run
         if (!checkedAtSave && !await CanRunAsync(caller, flow.Runners, ct)) throw FlowsException.NotRunner();
+        // A start from another run takes its input and trigger payload; the debug options are checked against the definition that runs
+        JsonNode? fromData = null;
+        var startInput = request.Input;
+        if (request.FromRun != null)
+        {
+            if (request.FromRun.Length == 0) throw FlowsException.InvalidRequest("fromRun must be a run id");
+            Require(caller, FlowsPermissions.Read);
+            var from = await _store.GetRunAsync(request.FromRun, ct) ?? throw FlowsException.NotFound("run");
+            startInput = from.Input;
+            fromData = (from.Trigger as JsonObject)?["data"];
+        }
+        var debugState = DebugOptions(caller, request, definition);
         var triggerNode = (definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => TextOf(n["id"]) == FlowModel.TriggerNodeId);
         var manual = triggerNode != null && TextOf(triggerNode["type"]) == "trigger.manual" ? triggerNode["config"] as JsonObject : null;
         var schema = manual?["inputSchema"] as JsonObject;
-        var given = FlowExpression.WholeNumbers(request.Input?.DeepClone());
+        var given = FlowExpression.WholeNumbers(startInput?.DeepClone());
         JsonNode input = given ?? new JsonObject();
         if (manual?["params"] is JsonArray parameters)
         {
@@ -866,13 +893,15 @@ public sealed partial class FlowsService
         {
             Id = Guid.NewGuid().ToString(), FlowId = flow.Id, FlowName = flow.Name, FlowVersion = flowVersion, Status = FlowRunStatuses.Queued, CorrelationId = subflow?.CorrelationId ?? Guid.NewGuid().ToString(),
             Hops = subflow?.Hops ?? 0, CancelRequested = false, StartedBy = by, CreatedAt = Now(),
-            Trigger = TriggerOf(originKind, input, by, subflow),
+            Trigger = TriggerOf(originKind, input, by, subflow, fromData),
             Input = input.DeepClone(),
+            Debug = debugState != null,
             State = new JsonObject
             {
                 ["tokens"] = new JsonArray(new JsonObject { ["id"] = Guid.NewGuid().ToString(), ["nodeId"] = FlowModel.TriggerNodeId, ["visit"] = 1, ["attempt"] = 1 }),
                 ["vars"] = definition["variables"]?.DeepClone() ?? new JsonObject(),
                 ["steps"] = new JsonObject(), ["visits"] = new JsonObject(), ["stepCount"] = 0,
+                ["debug"] = debugState?.ToJson(),
             },
             DraftDefinition = draftCopy,
             // A subflow is started once: the key is the parent's run, step and visit, so starting again (a step that ran twice) answers the child it started
@@ -889,15 +918,91 @@ public sealed partial class FlowsService
         return run.Id;
     }
 
-    private static JsonObject TriggerOf(string kind, JsonNode input, FlowStartedBy by, FlowSubflowOrigin? subflow)
+    private static JsonObject TriggerOf(string kind, JsonNode input, FlowStartedBy by, FlowSubflowOrigin? subflow, JsonNode? data = null)
     {
-        var trigger = new JsonObject { ["kind"] = kind, ["input"] = input.DeepClone(), ["data"] = input.DeepClone(), ["by"] = new JsonObject { ["userId"] = by.UserId, ["userName"] = by.UserName } };
+        var trigger = new JsonObject { ["kind"] = kind, ["input"] = input.DeepClone(), ["data"] = (data ?? input).DeepClone(), ["by"] = new JsonObject { ["userId"] = by.UserId, ["userName"] = by.UserName } };
         if (subflow != null)
         {
             trigger["parent"] = new JsonObject { ["runId"] = subflow.RunId, ["nodeId"] = subflow.NodeId, ["visit"] = subflow.Visit };
             trigger["wait"] = subflow.Wait;
         }
         return trigger;
+    }
+
+    /// <summary>Checks the debug options of a start (23.3) and builds the state of a debug run; null for an ordinary run.</summary>
+    private FlowDebugState? DebugOptions(CliPrincipal caller, FlowRunRequest request, JsonObject definition)
+    {
+        var wants = request.Pause != null || request.Breakpoints != null || request.Mocks != null;
+        if (!request.Debug)
+        {
+            if (wants) throw FlowsException.InvalidRequest("pause, breakpoints and mocks need debug: true");
+            return null;
+        }
+        Require(caller, FlowsPermissions.Edit);
+        string? pause = null;
+        if (request.Pause != null)
+        {
+            if (!(FlowExpression.IsString(request.Pause, out var text) && text is "first" or "each")) throw FlowsException.InvalidRequest("pause must be 'first' or 'each'");
+            pause = text;
+        }
+        return new FlowDebugState { Pause = pause, Breakpoints = CheckBreakpoints(request.Breakpoints, definition), Mocks = CheckMocks(request.Mocks, definition) };
+    }
+
+    private static List<string> CheckBreakpoints(JsonNode? value, JsonObject definition)
+    {
+        if (value == null) return [];
+        if (value is not JsonArray list || list.Any(b => !FlowExpression.IsString(b, out _))) throw FlowsException.InvalidRequest("breakpoints must be a list of step ids");
+        var ids = list.Select(b => FlowExpression.ToText(b)).Distinct().ToList();
+        var known = (definition["nodes"] as JsonArray)?.OfType<JsonObject>().Select(n => TextOf(n["id"])).ToHashSet() ?? [];
+        var unknown = ids.Where(id => !known.Contains(id)).ToList();
+        if (unknown.Count > 0) throw FlowsException.InvalidRequest($"no step {string.Join(", ", unknown)} in the flow");
+        return ids;
+    }
+
+    private JsonObject CheckMocks(JsonNode? value, JsonObject definition)
+    {
+        var output = new JsonObject();
+        if (value == null) return output;
+        if (value is not JsonObject mocks) throw FlowsException.InvalidRequest("mocks must be an object of step id to { port, output }");
+        foreach (var (id, mock) in mocks)
+        {
+            var node = (definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => TextOf(n["id"]) == id) ?? throw FlowsException.InvalidRequest($"no step {id} in the flow");
+            var type = TextOf(node["type"]) ?? "";
+            if (type.StartsWith("trigger.", StringComparison.Ordinal) || type is "control.end" or "control.fail") throw FlowsException.InvalidRequest($"{id} ({type}) cannot be mocked");
+            var m = mock as JsonObject;
+            var port = FlowExpression.IsString(m?["port"], out var p) ? p : "out";
+            var ports = _registry.NodePorts(type, node["config"] as JsonObject);
+            if (!ports.Contains(port)) throw FlowsException.InvalidRequest($"{id} has no port {port} (it has {string.Join(", ", ports)})");
+            var entry = new JsonObject { ["port"] = port };
+            if (m != null && m.ContainsKey("output")) entry["output"] = m["output"]?.DeepClone();
+            output[id] = entry;
+        }
+        return output;
+    }
+
+    /// <summary>The debugger's answer to a paused run (23.3): <c>step</c>, <c>continue</c> or <c>stop</c>, with the breakpoints and mocks that replace the run's.</summary>
+    public async Task<JsonObject> DebugActionAsync(CliPrincipal caller, string id, JsonObject? body, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Run);
+        Require(caller, FlowsPermissions.Edit);
+        var run = await LoadRunAsync(id, ct);
+        if (!run.Debug) throw FlowsException.NotDebug();
+        var token = (run.State["tokens"] as JsonArray)?.FirstOrDefault() as JsonObject;
+        var paused = token != null && FlowExpression.IsBool(token["pause"], out var pausedFlag) && pausedFlag;
+        if (run.Status != FlowRunStatuses.Waiting || !paused) throw FlowsException.NotPaused();
+        var action = FlowModel.Text(body, "action");
+        if (action is not ("step" or "continue" or "stop")) throw FlowsException.InvalidRequest("action must be 'step', 'continue' or 'stop'");
+        var definition = run.DraftDefinition ?? (await _store.GetVersionAsync(run.FlowId, run.FlowVersion, ct))?.Definition ?? new JsonObject { ["schema"] = 1, ["nodes"] = new JsonArray(), ["edges"] = new JsonArray() };
+        var output = new JsonObject { ["action"] = action };
+        if (body?["breakpoints"] != null) output["breakpoints"] = new JsonArray([.. CheckBreakpoints(body["breakpoints"], definition).Select(b => (JsonNode?)JsonValue.Create(b))]);
+        if (body?["mocks"] != null) output["mocks"] = CheckMocks(body["mocks"], definition);
+        var nodeId = FlowModel.Text(token, "nodeId") ?? "";
+        var visit = FlowExpression.IsNumber(token!["visit"], out var v) ? (int)v : 1;
+        var outcome = await _store.SignalRunAsync(id, nodeId, visit, new FlowSignalResult("out", output), Now(), ct);
+        if (outcome == FlowSignalOutcome.NotWaiting) throw FlowsException.NotPaused();
+        await AuditAsync("flows.run.debug", caller, $"flow:{run.FlowName}", $"Debugger {action} on run {id} of flow {run.FlowName}", new() { ["flowId"] = run.FlowId, ["runId"] = id, ["action"] = action }, ct);
+        _options.OnRunQueued?.Invoke();
+        return new JsonObject { ["runId"] = id, ["action"] = action };
     }
 
     public async Task<FlowPage<FlowRunItem>> RunsAsync(CliPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
