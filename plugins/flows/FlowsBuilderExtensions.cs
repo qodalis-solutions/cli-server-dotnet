@@ -115,6 +115,7 @@ public static class FlowsBuilderExtensions
                 Audit = audit(sp),
                 // A run queued, cancelled or retried: the worker looks at it now instead of at its next poll
                 OnRunQueued = () => sp.GetService<FlowWorker>()?.Wake(),
+                CloseRunTasks = async runId => await sp.GetRequiredService<FlowTasksService>().RunEndedAsync(runId),
             });
             // Who may start a flow: users, groups (of the users plugin) or a permission
             service.ActorMatcher = (caller, actors, ct) => sp.GetRequiredService<FlowTasksService>().MatchesAsync(caller, actors, ct);

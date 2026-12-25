@@ -199,7 +199,7 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
         Service = new FlowsService(new FlowsServiceOptions
         {
             Store = Store, Registry = Registry, EventBus = Bus, TimeProvider = Time, Settings = Settings, Logger = options.Logger,
-            HasPermission = _ => true, CommandPermissions = command => Executor.RequiredPermissions(command),
+            HasPermission = _ => true, CommandPermissions = command => Executor.RequiredPermissions(command), CloseRunTasks = id => Tasks.RunEndedAsync(id),
         });
         Service.ActorMatcher = (caller, actors, ct) => Tasks.MatchesAsync(caller, actors, ct);
         Actions = new FlowActionsService(new FlowActionsServiceOptions
