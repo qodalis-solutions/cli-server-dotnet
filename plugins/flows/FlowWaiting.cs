@@ -23,6 +23,10 @@ public sealed record FlowWaitingFor
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Detail { get; init; }
+
+    /// <summary>The facts of the wait as fields (contract 23.1): a client writes its own sentence from them.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonObject? Data { get; init; }
 }
 
 /// <summary>A run of a list with what it waits for.</summary>
@@ -83,20 +87,60 @@ public static class FlowWaiting
         }
     }
 
+    public const int MaxData = 2048;
+
+    /// <summary>The facts of the wait as fields, per kind: task <c>{ title, actors }</c>, event <c>{ type, match }</c>, retry <c>{ attempt, maxAttempts, error }</c>, subflow <c>{ flow }</c>, debugger <c>{ step }</c>; timer none.</summary>
+    public static JsonObject? DataOf(string kind, JsonNode? note, JsonObject? error, int attempt, int? retries, string stepName)
+    {
+        var o = note as JsonObject;
+        JsonObject? data = null;
+        switch (kind)
+        {
+            case FlowWaitKinds.Task:
+                if (!FlowExpression.IsString(o?["taskId"], out _)) break;
+                var actors = o!["actors"] as JsonObject;
+                var shown = new JsonObject { ["users"] = (actors?["users"] as JsonArray)?.DeepClone() ?? new JsonArray(), ["groups"] = (actors?["groups"] as JsonArray)?.DeepClone() ?? new JsonArray() };
+                if (FlowExpression.IsString(actors?["permission"], out var permission) && permission.Length > 0) shown["permission"] = permission;
+                data = new JsonObject { ["title"] = FlowExpression.ToText(o["title"]), ["actors"] = shown };
+                break;
+            case FlowWaitKinds.Event:
+                if (!FlowExpression.IsString(o?["event"], out var type)) break;
+                data = new JsonObject { ["type"] = type, ["match"] = (o!["match"] as JsonObject)?.DeepClone() ?? new JsonObject() };
+                break;
+            case FlowWaitKinds.Retry:
+                data = new JsonObject { ["attempt"] = attempt, ["maxAttempts"] = (retries ?? 0) + 1, ["error"] = error != null ? FlowExpression.ToText(error["message"]) : "the step failed" };
+                break;
+            case FlowWaitKinds.Subflow:
+                if (FlowExpression.IsString(o?["flow"], out var flow)) data = new JsonObject { ["flow"] = flow };
+                break;
+            case FlowWaitKinds.Debugger:
+                data = new JsonObject { ["step"] = stepName };
+                break;
+        }
+        // At most 2 KB: a long error or match is cut, never dropped whole
+        if (data != null && data.ToJsonString().Length > MaxData)
+        {
+            if (data["error"] != null) data["error"] = Cut(FlowExpression.ToText(data["error"]));
+            if (data.ToJsonString().Length > MaxData && data["match"] != null) data["match"] = new JsonObject { ["truncated"] = true };
+            if (data.ToJsonString().Length > MaxData && data["actors"] != null) data["actors"] = new JsonObject { ["truncated"] = true };
+        }
+        return data;
+    }
+
     /// <summary>The answer for one run, or null. <paramref name="active"/> and <paramref name="limit"/> are for a queued run (<c>queue</c>).</summary>
     public static async Task<FlowWaitingFor?> ForAsync(FlowRunListRow run, DateTimeOffset now, int? active, int? limit, IFlowsStore? childStore = null, bool withChild = false, CancellationToken ct = default)
     {
         if (run.Status == FlowRunStatuses.Queued)
         {
-            if (limit != null && active != null && active >= limit) return new FlowWaitingFor { Kind = FlowWaitKinds.Queue, Since = run.CreatedAt, Detail = $"{active} of {limit} runs of this flow are active" };
+            if (limit != null && active != null && active >= limit) return new FlowWaitingFor { Kind = FlowWaitKinds.Queue, Since = run.CreatedAt, Detail = $"{active} of {limit} runs of this flow are active", Data = new JsonObject { ["active"] = active, ["max"] = limit } };
             if (now - FlowEngine.ParseIso(run.CreatedAt) > WorkerWait) return new FlowWaitingFor { Kind = FlowWaitKinds.Worker, Since = run.CreatedAt, Detail = "no worker picked it up" };
             return null;
         }
         if (run.Status != FlowRunStatuses.Waiting || string.IsNullOrEmpty(run.WaitKind) || string.IsNullOrEmpty(run.WaitSince)) return null;
         var until = !string.IsNullOrEmpty(run.WakeAt) && run.WakeAt != FlowEngine.NoDeadline && run.WakeAt != FlowTime.Epoch ? run.WakeAt : null;
-        var result = new FlowWaitingFor { Kind = run.WaitKind, NodeId = run.WaitNodeId, Since = run.WaitSince, Until = until, Ref = run.WaitRef, Detail = run.WaitDetail };
+        var result = new FlowWaitingFor { Kind = run.WaitKind, NodeId = run.WaitNodeId, Since = run.WaitSince, Until = until, Ref = run.WaitRef, Detail = run.WaitDetail, Data = (JsonObject?)run.WaitData?.DeepClone() };
         if (withChild && run.WaitKind == FlowWaitKinds.Subflow && run.WaitRef != null && childStore != null && await childStore.GetRunAsync(run.WaitRef, ct) is { } child)
-            result = result with { Detail = $"{run.WaitDetail ?? child.FlowName} ({child.Status})" };
+            result = result with { Detail = $"{run.WaitDetail ?? child.FlowName} ({child.Status})", Data = new JsonObject { ["flow"] = (string?)run.WaitData?["flow"] ?? child.FlowName, ["status"] = child.Status } };
         return result;
     }
 }

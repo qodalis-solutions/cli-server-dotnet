@@ -530,7 +530,7 @@ public sealed class InMemoryFlowsStore : IFlowsStore
             foreach (var run in picked)
             {
                 // The run resumes: it waits for nothing now
-                var updated = run with { Status = FlowRunStatuses.Running, ClaimToken = claim.Token, LeaseUntil = claim.LeaseUntil, WaitKind = null, WaitNodeId = null, WaitSince = null, WaitRef = null, WaitDetail = null };
+                var updated = run with { Status = FlowRunStatuses.Running, ClaimToken = claim.Token, LeaseUntil = claim.LeaseUntil, WaitKind = null, WaitNodeId = null, WaitSince = null, WaitRef = null, WaitDetail = null, WaitData = null };
                 _runs[run.Id] = updated;
                 claimed.Add(updated.Copy());
             }

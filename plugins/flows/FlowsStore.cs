@@ -156,6 +156,9 @@ public record FlowRunListRow
     public string? WaitSince { get; init; }
     public string? WaitRef { get; init; }
     public string? WaitDetail { get; init; }
+
+    /// <summary>The facts of the wait as fields per kind (at most 2 KB; contract 23.1).</summary>
+    public JsonObject? WaitData { get; init; }
 }
 
 /// <summary>What a queued or waiting run waits for (contract 23.1).</summary>
@@ -201,7 +204,7 @@ public sealed record FlowRunRecord : FlowRunListRow
     {
         Id = Id, FlowId = FlowId, FlowName = FlowName, FlowVersion = FlowVersion, Status = Status, Error = (JsonObject?)Error?.DeepClone(), CorrelationId = CorrelationId, Hops = Hops,
         CancelRequested = CancelRequested, StartedBy = StartedBy, CreatedAt = CreatedAt, StartedAt = StartedAt, CompletedAt = CompletedAt,
-        Debug = Debug, WakeAt = WakeAt, WaitKind = WaitKind, WaitNodeId = WaitNodeId, WaitSince = WaitSince, WaitRef = WaitRef, WaitDetail = WaitDetail,
+        Debug = Debug, WakeAt = WakeAt, WaitKind = WaitKind, WaitNodeId = WaitNodeId, WaitSince = WaitSince, WaitRef = WaitRef, WaitDetail = WaitDetail, WaitData = WaitData,
     };
 }
 

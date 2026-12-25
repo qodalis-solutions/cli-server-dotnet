@@ -1098,14 +1098,16 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.True(await Store.SaveRunAsync(run with
         {
             Status = "waiting", WakeAt = At(500), ClaimToken = null, LeaseUntil = null, Debug = true,
-            WaitKind = "task", WaitNodeId = "review", WaitSince = At(10), WaitRef = "task-1", WaitDetail = "Finance reviews: groups finance",
+            WaitKind = "task", WaitNodeId = "review", WaitSince = At(10), WaitRef = "task-1", WaitDetail = "Finance reviews: groups finance", WaitData = new JsonObject { ["title"] = "Finance reviews" },
         }, "tok"));
         var row = (await Store.ListRunsAsync(new FlowRunQuery { Paging = Paging() })).Items.Single();
         Assert.Equal(("task", "review", At(10), "task-1", "Finance reviews: groups finance", true, At(500)), (row.WaitKind, row.WaitNodeId, row.WaitSince, row.WaitRef, row.WaitDetail, row.Debug, row.WakeAt));
+        Assert.Equal("""{"title":"Finance reviews"}""", row.WaitData!.ToJsonString());
         var read = (await Store.GetRunAsync(run.Id))!;
         Assert.Equal(("task", "review", "task-1"), (read.WaitKind, read.WaitNodeId, read.WaitRef));
         var claimed = (await Store.ClaimRunsAsync(At(600), 10, Claim(), Unlimited)).Single();
         Assert.Equal((null, null, null, null, null), (claimed.WaitKind, claimed.WaitNodeId, claimed.WaitSince, claimed.WaitRef, claimed.WaitDetail));
+        Assert.Null(claimed.WaitData);
         Assert.True(claimed.Debug);
         var after = (await Store.ListRunsAsync(new FlowRunQuery { Paging = Paging() })).Items.Single();
         Assert.Null(after.WaitKind);

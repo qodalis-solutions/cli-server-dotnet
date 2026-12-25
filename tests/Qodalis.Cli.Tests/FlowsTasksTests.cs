@@ -160,6 +160,9 @@ public sealed partial class FlowsTasksTests
         Assert.Equal((runId, "refunds", "ask", 1), (task["runId"]!.GetValue<string>(), task["flowName"]!.GetValue<string>(), task["nodeId"]!.GetValue<string>(), task["visit"]!.GetValue<int>()));
         Assert.Equal("""{"groups":["anns"]}""", task["actors"]!.ToJsonString());
         Assert.Equal(["approve", "reject"], task["outcomes"]!.AsArray().Select(o => o!["name"]!.GetValue<string>()));
+        var waiting = (await t.Flows.RunAsync(Sys, runId)).WaitingFor!;
+        Assert.Equal("task", waiting.Kind);
+        Assert.Equal("""{"title":"Approve 120","actors":{"users":[],"groups":["anns"]}}""", waiting.Data!.ToJsonString());
         Assert.Equal("waiting", (await t.Flows.RunAsync(Sys, runId)).Status);
         var id = task["id"]!.GetValue<string>();
         var mine = (await t.Get("/tasks", "ann")).Body!;

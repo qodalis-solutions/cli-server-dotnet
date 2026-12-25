@@ -235,7 +235,7 @@ public sealed partial class EfCoreFlowsStoreTests : FlowsStoreContract
         Assert.Equal(["FlowId", "Version", "DefinitionJson", "Note", "PublishedAt", "PublishedBy"], Query("SELECT name FROM pragma_table_info('QcliFlowVersions') ORDER BY cid"));
         Assert.Equal(
             ["Id", "FlowId", "FlowName", "FlowVersion", "Status", "TriggerJson", "InputJson", "StateJson", "OutputJson", "ErrorJson", "DraftDefinitionJson", "CorrelationId", "Hops", "DedupKey", "CancelRequested", "PendingJson", "StartedBy",
-             "CreatedAt", "StartedAt", "CompletedAt", "WakeAt", "ClaimToken", "LeaseUntil", "Debug", "WaitKind", "WaitNodeId", "WaitSince", "WaitRef", "WaitDetail"],
+             "CreatedAt", "StartedAt", "CompletedAt", "WakeAt", "ClaimToken", "LeaseUntil", "Debug", "WaitKind", "WaitNodeId", "WaitSince", "WaitRef", "WaitDetail", "WaitDataJson"],
             Query("SELECT name FROM pragma_table_info('QcliFlowRuns') ORDER BY cid"));
         Assert.Equal(["RunId", "Seq", "NodeId", "Type", "Status", "Visit", "Attempt", "Port", "InputJson", "OutputJson", "ErrorJson", "StartedAt", "CompletedAt", "TraceJson"], Query("SELECT name FROM pragma_table_info('QcliFlowRunSteps') ORDER BY cid"));
         Assert.Equal(["Id", "Name", "Title", "GroupName", "DefinitionJson", "Revision", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy"], Query("SELECT name FROM pragma_table_info('QcliFlowActions') ORDER BY cid"));

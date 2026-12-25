@@ -116,6 +116,7 @@ public sealed class FlowsDebugTests
         var run = await env.Service.RunAsync(Root, runId);
         Assert.Equal("waiting", run.Status);
         Assert.Equal(("debugger", "a", "paused before a"), (run.WaitingFor!.Kind, run.WaitingFor.NodeId, run.WaitingFor.Detail));
+        Assert.Equal("""{"step":"a"}""", run.WaitingFor.Data!.ToJsonString());
         Assert.Empty((await env.Service.StepsAsync(Root, runId)).Items);
         // the wait ends by itself after an hour
         Assert.Equal(FlowTime.Iso(env.Time.GetUtcNow().AddHours(1)), run.WaitingFor.Until);
