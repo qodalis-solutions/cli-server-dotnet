@@ -163,7 +163,7 @@ public sealed class SqlRecorder : DbCommandInterceptor, IDbTransactionIntercepto
 }
 
 /// <summary>The EF Core store on SQLite (a file): the contract, the tables of the spec, the statements the store sends, and two contexts on one file.</summary>
-public sealed class EfCoreFlowsStoreTests : FlowsStoreContract
+public sealed partial class EfCoreFlowsStoreTests : FlowsStoreContract
 {
     private readonly string _file = Path.Combine(Path.GetTempPath(), $"qcli-flows-ef-{Guid.NewGuid():N}.db");
     private readonly List<ServiceProvider> _providers = [];
