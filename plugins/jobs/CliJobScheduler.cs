@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Cronos;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -5,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Jobs;
 using Qodalis.Cli.Services;
+using ParameterList = Qodalis.Cli.Parameters.Parameters;
 
 namespace Qodalis.Cli.Plugin.Jobs;
 
@@ -441,12 +443,18 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
         TriggerWithOutcomeAsync(jobId, cancellationToken);
 
     /// <inheritdoc />
-    public Task<CliJobTriggerOutcome> TriggerWithOutcomeAsync(string jobId, CancellationToken cancellationToken = default)
+    public Task<CliJobTriggerOutcome> TriggerWithOutcomeAsync(string jobId, CancellationToken cancellationToken = default) =>
+        TriggerWithOutcomeAsync(jobId, null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<CliJobTriggerOutcome> TriggerWithOutcomeAsync(string jobId, JsonObject? paramValues, CancellationToken cancellationToken = default)
     {
         var reg = GetRegistration(jobId);
         if (_stopping)
             throw new InvalidOperationException("The job scheduler is stopping");
-        return RunDue(reg) switch
+        // The values are checked here, so a wrong one is refused before anything starts (ParameterValuesException names the field)
+        var values = paramValues == null ? null : ParameterList.Check(reg.Job.Params, paramValues);
+        return RunDue(reg, values) switch
         {
             DueOutcome.Started => Task.FromResult(CliJobTriggerOutcome.Started),
             DueOutcome.Queued => Task.FromResult(CliJobTriggerOutcome.Queued),
@@ -669,7 +677,7 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
     /// A run of the job is due (timer, trigger, run on start): it takes a free slot, or the overlap policy decides
     /// when <see cref="CliJobOptions.MaxConcurrentRuns"/> runs are going. Atomic per job.
     /// </summary>
-    internal DueOutcome RunDue(JobRegistration reg)
+    internal DueOutcome RunDue(JobRegistration reg, JsonObject? paramValues = null)
     {
         JobRun? cancel = null;
         DueOutcome outcome;
@@ -680,7 +688,7 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
 
             if (reg.Runs.Count < reg.Options.MaxConcurrentRuns)
             {
-                StartRunLocked(reg);
+                StartRunLocked(reg, paramValues);
                 return DueOutcome.Started;
             }
 
@@ -689,6 +697,7 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
                 case JobOverlapPolicy.Queue:
                     // At most one run waits: several due runs while full make one more run, not a backlog
                     reg.Pending = true;
+                    reg.PendingParams = paramValues;
                     outcome = DueOutcome.Queued;
                     break;
                 case JobOverlapPolicy.Cancel when reg.Runs.Count == reg.Options.MaxConcurrentRuns:
@@ -701,6 +710,7 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
                         if (cancel != null) cancel.CancelRequested = true;
                     }
                     reg.Pending = true;
+                    reg.PendingParams = paramValues;
                     outcome = DueOutcome.Queued;
                     break;
                 default:
@@ -716,10 +726,31 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
         return outcome;
     }
 
-    /// <summary>Takes a slot and starts a run in the background. Call with <see cref="JobRegistration.Gate"/> held.</summary>
-    private void StartRunLocked(JobRegistration reg)
+    /// <summary>
+    /// The values a run starts with: the given (checked) ones with the defaults, or the defaults alone (a scheduled or event run); <c>null</c> for a job without parameters.
+    /// </summary>
+    private static JsonObject? ParamsOf(JobRegistration reg, JsonObject? given)
     {
-        var run = new JobRun();
+        var list = reg.Job.Params;
+        if (list == null) return null;
+        try
+        {
+            return ParameterList.Check(list, given);
+        }
+        catch (Qodalis.Cli.Parameters.ParameterValuesException)
+        {
+            // A scheduled run of a parameter without a default (the save rule normally prevents it): the job sees what exists
+            var values = new JsonObject();
+            foreach (var p in Qodalis.Cli.Parameters.ParameterDefinition.ListFrom(list))
+                if (p.Default != null) values[p.Name] = p.Default.DeepClone();
+            return values;
+        }
+    }
+
+    /// <summary>Takes a slot and starts a run in the background. Call with <see cref="JobRegistration.Gate"/> held.</summary>
+    private void StartRunLocked(JobRegistration reg, JsonObject? paramValues = null)
+    {
+        var run = new JobRun { Params = ParamsOf(reg, paramValues) };
         reg.Runs.Add(run);
         // Off the caller's path (a timer callback, a request, the host's startup): the run may take a while
         run.Task = Task.Run(() => RunAsync(reg, run), CancellationToken.None);
@@ -730,7 +761,9 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
     {
         if (!reg.Pending || _stopping || reg.Runs.Count >= reg.Options.MaxConcurrentRuns) return;
         reg.Pending = false;
-        StartRunLocked(reg);
+        var queuedParams = reg.PendingParams;
+        reg.PendingParams = null;
+        StartRunLocked(reg, queuedParams);
     }
 
     /// <summary>
@@ -873,7 +906,8 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
 
         var logger = new CliJobLogger();
         await using var scope = _scopes?.CreateAsyncScope();
-        var context = new CliJobExecutionContext(logger, scope?.ServiceProvider ?? EmptyServices.Instance, execution.Id, retryAttempt);
+        var context = new CliJobExecutionContext(logger, scope?.ServiceProvider ?? EmptyServices.Instance, execution.Id, retryAttempt, run.Params);
+        if (run.Params is { Count: > 0 }) context.Properties["params"] = run.Params.DeepClone();
 
         await _storage.SaveExecutionAsync(execution);
         await PublishAsync("job:started", new { jobId = reg.Id, executionId = execution.Id });

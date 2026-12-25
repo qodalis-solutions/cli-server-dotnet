@@ -121,10 +121,31 @@ public class CliJobsController : ControllerBase
     public Task<IActionResult> TriggerJob(string id, CancellationToken ct) =>
         RunAsync(async () =>
         {
-            var queued = await _jobs.TriggerWithOutcomeAsync(id, ct) == CliJobTriggerOutcome.Queued;
+            var paramValues = await ReadParamsAsync(ct);
+            var queued = await _jobs.TriggerWithOutcomeAsync(id, paramValues, ct) == CliJobTriggerOutcome.Queued;
             await Events.TriggeredAsync(id);
             return new { message = queued ? "Job queued" : "Job triggered", queued };
         }, "JOB_ALREADY_RUNNING");
+
+    /// <summary>The <c>params</c> of a trigger's body (<c>{ "params": { ... } }</c>); null when there is none. Anything but an object is refused with the field.</summary>
+    private async Task<System.Text.Json.Nodes.JsonObject?> ReadParamsAsync(CancellationToken ct)
+    {
+        var request = HttpContext?.Request;
+        if (request?.Body == null || request.ContentLength == 0) return null;
+        System.Text.Json.Nodes.JsonNode? body;
+        try
+        {
+            body = await System.Text.Json.Nodes.JsonNode.ParseAsync(request.Body, cancellationToken: ct);
+        }
+        catch (JsonException)
+        {
+            // an empty or unreadable body is a trigger without values
+            return null;
+        }
+        if (body is not System.Text.Json.Nodes.JsonObject o || !o.ContainsKey("params")) return null;
+        if (o["params"] is not System.Text.Json.Nodes.JsonObject values) throw new Qodalis.Cli.Parameters.ParameterValuesException("params", "params must be an object");
+        return values;
+    }
 
     /// <summary>
     /// Pauses a job, preventing further scheduled executions.
@@ -561,6 +582,10 @@ public class CliJobsController : ControllerBase
         {
             return StatusCode(StatusCodes.Status501NotImplemented, new { error = ex.Message, code = "NOT_SUPPORTED" });
         }
+        catch (Qodalis.Cli.Parameters.ParameterValuesException ex)
+        {
+            return BadRequest(new { error = ex.Message, code = "invalid_input", field = ex.Field });
+        }
         catch (InvalidOperationException ex)
         {
             return Conflict(new { error = ex.Message, code = conflictCode });
@@ -609,6 +634,7 @@ public class CliJobsController : ControllerBase
         lastRunDuration = j.LastRunDuration,
         actions = j.Actions,
         historyRetention = j.HistoryRetention is { } h ? new HistoryRetentionDto(h) : null,
+        @params = j.Params,
         origin = j.Origin,
         kind = j.Kind,
         definitionVersion = j.DefinitionVersion,

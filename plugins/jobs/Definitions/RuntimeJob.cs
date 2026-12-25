@@ -47,7 +47,10 @@ public sealed class RuntimeJob(JsonObject definition, int? definitionVersion, Ru
     /// <summary>The caller a runtime job runs as: <c>job:&lt;name&gt;</c> with the definition's permissions.</summary>
     public static CliPrincipal CallerOf(string name, IEnumerable<string> permissions) => new($"job:{name}", $"job:{name}", [.. permissions]);
 
-    public Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken) => RunAsync(context, ParamsOf(null), cancellationToken);
+    /// <inheritdoc />
+    public JsonArray? Params => Definition["params"] as JsonArray;
+
+    public Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken) => RunAsync(context, context.Params ?? ParamsOf(null), cancellationToken);
 
     /// <summary>The values of a run: the definition's parameters with their defaults (a scheduled run has nobody to give any).</summary>
     private JsonObject ParamsOf(JsonObject? given) => ParameterList.Check(Definition["params"], given);

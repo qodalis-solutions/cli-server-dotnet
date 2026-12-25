@@ -269,12 +269,27 @@ public class FlowsPluginStepsTests
     }
 }
 
+/// <summary>A code job that declares one parameter and records the values of each run.</summary>
+internal sealed class ParamsJob : ICliJob
+{
+    public List<string?> Seen { get; } = [];
+
+    public JsonArray? Params => (JsonArray)JsonNode.Parse("""[{"name":"n","type":"number","default":2},{"name":"who","type":"string","required":true}]""")!;
+
+    public Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken)
+    {
+        lock (Seen) Seen.Add(context.Params?.ToJsonString());
+        return Task.CompletedTask;
+    }
+}
+
 /// <summary>The steps of the messaging and jobs plugins through the real <c>AddFlows</c>, <c>AddMessaging</c> and <c>AddJob</c>.</summary>
 public class FlowsPluginStepsIntegrationTests
 {
-    private static FlowStepContext Ctx(JsonObject config, string[] permissions, string key = "run1:mail:1") => new()
+    private static FlowStepContext Ctx(JsonObject config, string[] permissions, string key = "run1:mail:1", int? timeoutMs = null) => new()
     {
         Config = config,
+        TimeoutMs = timeoutMs,
         Context = new FlowContext { Run = new FlowRunRef("run1", "corr"), Flow = new FlowRef("f1", "tell", 1) },
         IdempotencyKey = key,
         Caller = new CliPrincipal("flow:tell", "flow:tell", permissions),
@@ -298,6 +313,8 @@ public class FlowsPluginStepsIntegrationTests
                 {
                     cli.AddJob(new DummyJob(), o => { o.Id = "nightly"; o.Name = "Nightly job"; });
                     cli.AddJob(new DummyJob(TimeSpan.FromMilliseconds(400)), o => { o.Id = "slow"; o.Name = "Slow job"; o.OverlapPolicy = JobOverlapPolicy.Queue; o.MaxConcurrentRuns = 1; });
+                    cli.AddJob(new DummyJob(fail: true), o => { o.Id = "broken"; o.Name = "Broken"; o.MaxRetries = 0; });
+                    cli.AddJob(new ParamsJob(), o => { o.Id = "paramed"; o.Name = "Paramed"; o.MaxRetries = 0; });
                 }
                 if (messaging) cli.AddMessaging(o =>
                 {
@@ -449,5 +466,144 @@ public class FlowsPluginStepsIntegrationTests
         // an unknown job straight through the step
         var unknown = await Assert.ThrowsAsync<FlowStepException>(() => step.Execute!(Ctx(J("""{"job":"missing"}"""), ["jobs:manage"]), CancellationToken.None));
         Assert.Equal("config_error", unknown.Code);
+    }
+
+    [Fact]
+    public async Task TheCatalogListsJobsTriggerWithItsGroupTitleAndSettings()
+    {
+        await using var s = await Server.StartAsync(jobs: true, messaging: true);
+        var catalog = s.Host.Service<FlowStepRegistry>().Catalog().ToDictionary(e => e.Type);
+        var job = catalog["jobs.trigger"];
+        Assert.Equal("Jobs", job.Group);
+        Assert.Equal("Trigger a job", job.Title);
+        Assert.True(job.Available);
+        Assert.Equal(["jobs:manage"], job.RequiredPermissions);
+        Assert.False(string.IsNullOrEmpty(job.Icon));
+        Assert.False(string.IsNullOrEmpty(job.Description));
+        var properties = (JsonObject)job.ConfigSchema["properties"]!;
+        Assert.Equal("string", (string?)properties["job"]!["type"]);
+        Assert.Equal("job", (string?)properties["job"]!["format"]);
+        Assert.Equal("object", (string?)properties["params"]!["type"]);
+        Assert.Equal("boolean", (string?)properties["wait"]!["type"]);
+        Assert.False((bool)properties["wait"]!["default"]!);
+        Assert.Equal(["job"], ((JsonArray)job.ConfigSchema["required"]!).Select(r => (string)r!));
+        Assert.Equal("Messaging", catalog["messaging.send"].Group);
+        Assert.False(catalog.ContainsKey("demo.nothing"));
+    }
+
+    private static JsonObject TriggerFlow(string job, bool wait) => ChainWith(Perms("jobs:manage"),
+        S("run", "jobs.trigger", $$"""{"job":"{{job}}","wait":{{(wait ? "true" : "false")}}}"""),
+        S("done", "control.end", """{"output":{"runId":"{{ steps.run.output.runId }}","status":"{{ coalesce(steps.run.output.status, \"started\") }}"}}"""));
+
+    [Fact]
+    public async Task AFlowUsingJobsTriggerStartsARealJob_WithWaitItFollowsTheRun_AndAFailingJobFailsTheStep()
+    {
+        await using var s = await Server.StartAsync(jobs: true);
+        var dummy = s.Host.Service<ICliJobScheduler>().Jobs["nightly"];
+        await s.PublishAsync("start-nightly", TriggerFlow("nightly", false));
+        var started = await s.RunAsync("start-nightly");
+        Assert.Equal(FlowRunStatuses.Completed, started.Status);
+        await WaitUntilAsync(() => ((DummyJob)dummy.Job).CallCount == 1);
+        await s.PublishAsync("wait-nightly", TriggerFlow("Nightly job", true));
+        var waited = await s.RunAsync("wait-nightly");
+        Assert.Equal(FlowRunStatuses.Completed, waited.Status);
+        Assert.Equal("completed", (string?)waited.Output!["status"]);
+        Assert.Equal(2, ((DummyJob)dummy.Job).CallCount);
+
+        await s.PublishAsync("wait-broken", TriggerFlow("broken", true));
+        var failed = await s.RunAsync("wait-broken");
+        Assert.Equal(FlowRunStatuses.Failed, failed.Status);
+        Assert.Equal("step_error", (string?)failed.Error!["code"]);
+        Assert.Contains("the job Broken failed: boom", (string?)failed.Error["message"]);
+        // The step's own output stays readable on the error branch
+        var row = (await s.Flows.StepsAsync(FlowsService.SystemCaller, failed.Id)).Items.Single(x => x.NodeId == "run");
+        Assert.Equal("failed", row.Status);
+        Assert.Equal("failed", (string?)row.Output!["status"]);
+    }
+
+    private static FlowStepType Step(Server s) => s.Host.Service<IEnumerable<IFlowStepProvider>>().OfType<JobsFlowSteps>().Single().Steps.Single();
+
+    [Fact]
+    public async Task JobsTrigger_WithWait_AnswersTheRunIdAndItsStatus_WithoutWaitJustTheRunId()
+    {
+        await using var s = await Server.StartAsync(jobs: true);
+        var step = Step(s);
+        var waited = Assert.IsType<FlowStepNext>(await step.Execute!(Ctx(J("""{"job":"nightly","wait":true}"""), ["jobs:manage"]), CancellationToken.None));
+        Assert.Equal("completed", (string?)waited.Output!["status"]);
+        var storage = s.Host.Service<ICliJobStorageProvider>();
+        var run = (await storage.QueryExecutionsAsync(new JobExecutionQuery { JobIds = ["nightly"], Limit = 5 })).Items.Single(e => e.Id == (string?)waited.Output["runId"]);
+        Assert.Equal(JobExecutionStatus.Completed, run.Status);
+        var plain = Assert.IsType<FlowStepNext>(await step.Execute!(Ctx(J("""{"job":"nightly"}"""), ["jobs:manage"]), CancellationToken.None));
+        Assert.False(string.IsNullOrEmpty((string?)plain.Output!["runId"]));
+        Assert.Null(plain.Output["status"]);
+    }
+
+    [Fact]
+    public async Task JobsTrigger_WithWait_AJobThatFailsOrTimesOutFailsTheStepWithItsStatus_TheStepsTimeLimitEndsTheWait()
+    {
+        await using var s = await Server.StartAsync(jobs: true);
+        var step = Step(s);
+        var failed = await Assert.ThrowsAsync<FlowStepException>(() => step.Execute!(Ctx(J("""{"job":"broken","wait":true}"""), ["jobs:manage"]), CancellationToken.None));
+        Assert.Equal("step_error", failed.Code);
+        Assert.Equal("the job Broken failed: boom", failed.Message);
+        Assert.Equal("failed", (string?)failed.Output!["status"]);
+        Assert.False(string.IsNullOrEmpty((string?)failed.Output["runId"]));
+        // the slow job takes 400 ms: a limit of 200 ms ends the wait, and the output still names the run
+        var limited = Ctx(J("""{"job":"slow","wait":true}"""), ["jobs:manage"], timeoutMs: 200);
+        var timedOut = await Assert.ThrowsAsync<FlowStepException>(() => step.Execute!(limited, CancellationToken.None));
+        Assert.Equal("step_error", timedOut.Code);
+        Assert.Equal("the run of Slow job did not finish in time", timedOut.Message);
+        Assert.False(string.IsNullOrEmpty((string?)timedOut.Output!["runId"]));
+        // a cancelled flow run stops the wait without a step error
+        using var cts = new CancellationTokenSource(80);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => step.Execute!(Ctx(J("""{"job":"slow","wait":true}"""), ["jobs:manage"], timeoutMs: 20_000), cts.Token));
+        await WaitUntilAsync(() => s.Host.Service<ICliJobScheduler>().Jobs["slow"].ActiveRuns == 0);
+    }
+
+    [Fact]
+    public async Task JobsTrigger_WithWait_AQueuedRunIsFollowedWhenItStarts_WithoutWaitItAnswersQueued()
+    {
+        await using var s = await Server.StartAsync(jobs: true);
+        var step = Step(s);
+        var first = Assert.IsType<FlowStepNext>(await step.Execute!(Ctx(J("""{"job":"slow"}"""), ["jobs:manage"]), CancellationToken.None));
+        Assert.False(string.IsNullOrEmpty((string?)first.Output!["runId"]));
+        var queued = Assert.IsType<FlowStepNext>(await step.Execute!(Ctx(J("""{"job":"slow"}"""), ["jobs:manage"]), CancellationToken.None));
+        Assert.True((bool)queued.Output!["queued"]!);
+        // another one while a run goes and one waits: with wait the step follows the run that starts after the first ended
+        var waited = Assert.IsType<FlowStepNext>(await step.Execute!(Ctx(J("""{"job":"slow","wait":true}"""), ["jobs:manage"], timeoutMs: 20_000), CancellationToken.None));
+        Assert.Equal("completed", (string?)waited.Output!["status"]);
+        Assert.NotEqual((string?)first.Output["runId"], (string?)waited.Output["runId"]);
+    }
+
+    [Fact]
+    public async Task JobsTrigger_Params_AreCheckedAgainstTheJobsOwnList_AWrongValueIsConfigError_TheDefaultsFillTheRest()
+    {
+        await using var s = await Server.StartAsync(jobs: true);
+        var step = Step(s);
+        var job = (ParamsJob)s.Host.Service<ICliJobScheduler>().Jobs["paramed"].Job;
+        var ok = Assert.IsType<FlowStepNext>(await step.Execute!(Ctx(J("""{"job":"paramed","wait":true,"params":{"who":"Ana"}}"""), ["jobs:manage"]), CancellationToken.None));
+        Assert.Equal("completed", (string?)ok.Output!["status"]);
+        Assert.Equal(["""{"n":2,"who":"Ana"}"""], job.Seen);
+        var wrong = await Assert.ThrowsAsync<FlowStepException>(() => step.Execute!(Ctx(J("""{"job":"paramed","params":{"who":"Ana","n":"x"}}"""), ["jobs:manage"]), CancellationToken.None));
+        Assert.Equal(("config_error", "n must be of type number"), (wrong.Code, wrong.Message));
+        var unknown = await Assert.ThrowsAsync<FlowStepException>(() => step.Execute!(Ctx(J("""{"job":"paramed","params":{"who":"Ana","nope":1}}"""), ["jobs:manage"]), CancellationToken.None));
+        Assert.Equal(("config_error", "nope is not a parameter"), (unknown.Code, unknown.Message));
+        var missing = await Assert.ThrowsAsync<FlowStepException>(() => step.Execute!(Ctx(J("""{"job":"paramed","params":{}}"""), ["jobs:manage"]), CancellationToken.None));
+        Assert.Equal(("config_error", "who is required"), (missing.Code, missing.Message));
+        Assert.Single(job.Seen);
+        // through a flow: the templates of params are rendered by the engine before the step sees them
+        await s.PublishAsync("pass", ChainWith(Perms("jobs:manage"), S("run", "jobs.trigger", """{"job":"paramed","wait":true,"params":{"n":"{{ trigger.input.n }}","who":"{{ trigger.input.who }}"}}""")));
+        Assert.Equal(FlowRunStatuses.Completed, (await s.RunAsync("pass", J("""{"n":9,"who":"Bo"}"""))).Status);
+        Assert.Equal("""{"n":9,"who":"Bo"}""", job.Seen[^1]);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 10_000)
+    {
+        var watch = Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(watch.ElapsedMilliseconds < timeoutMs, "the condition did not become true");
+            await Task.Delay(5);
+        }
     }
 }

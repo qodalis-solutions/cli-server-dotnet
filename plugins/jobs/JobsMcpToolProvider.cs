@@ -70,11 +70,18 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = Scoped(HistoryAsync),
             },
-            Action("jobs_trigger", "Run a job now (queued when every slot is taken and the overlap policy is queue)",
-                async (jobs, jid, ct) => await jobs.TriggerWithOutcomeAsync(jid, ct) == CliJobTriggerOutcome.Queued
-                    ? "Job queued"
-                    : "Job triggered",
-                published: (events, jid) => events.TriggeredAsync(jid)),
+            new()
+            {
+                Name = "jobs_trigger",
+                Description = "Run a job now (queued when every slot is taken and the overlap policy is queue); params gives the values of its parameters (the defaults fill the rest)",
+                InputSchema = McpSchema.Object(new JsonObject
+                {
+                    ["id"] = McpSchema.Property("string", "Job id or unique job name (see jobs_list)"),
+                    ["params"] = McpSchema.Property("object", "The values of the job's parameters (defaults fill the rest)"),
+                }, "id"),
+                RequiredPermissions = [CliRoutePolicy.JobsManage],
+                CallAsync = Scoped(TriggerAsync),
+            },
             Action("jobs_pause", "Pause a job's schedule", "Job paused", (jobs, jid, ct) => jobs.PauseAsync(jid, ct)),
             Action("jobs_resume", "Resume a paused job", "Job resumed", (jobs, jid, ct) => jobs.ResumeAsync(jid, ct)),
             Action("jobs_stop", "Stop a job (cancels a running execution and disables its schedule)", "Job stopped",
@@ -138,6 +145,31 @@ public sealed class JobsMcpToolProvider : IMcpToolProvider
             }
         }),
     };
+
+    private static async Task<McpToolResult> TriggerAsync(ICliJobManager jobs, JobEvents events, JsonObject args, CancellationToken ct)
+    {
+        var (jobId, error) = await ResolveAsync(jobs, McpSchema.GetString(args, "id")!, ct);
+        if (error != null) return error;
+        if (args["params"] != null && args["params"] is not JsonObject) return McpToolResult.Error("params must be an object");
+        try
+        {
+            var outcome = await jobs.TriggerWithOutcomeAsync(jobId!, args["params"] as JsonObject, ct);
+            await events.TriggeredAsync(jobId!);
+            return McpToolResult.Ok($"{(outcome == CliJobTriggerOutcome.Queued ? "Job queued" : "Job triggered")}: {jobId}");
+        }
+        catch (KeyNotFoundException)
+        {
+            return McpToolResult.Error($"Job not found: {jobId}");
+        }
+        catch (Qodalis.Cli.Parameters.ParameterValuesException ex)
+        {
+            return McpToolResult.Error(ex.Message);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
+        {
+            return McpToolResult.Error(ex.Message);
+        }
+    }
 
     private static async Task<McpToolResult> DeleteRunsAsync(ICliJobManager jobs, JobEvents events, JsonObject args,
         CancellationToken ct)

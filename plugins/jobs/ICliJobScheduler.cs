@@ -27,6 +27,16 @@ public interface ICliJobScheduler
         return CliJobTriggerOutcome.Started;
     }
 
+    /// <summary>
+    /// Like <see cref="TriggerWithOutcomeAsync(string, CancellationToken)"/> with the values of the job's <see cref="ICliJob.Params"/> (the defaults fill the rest): the values are
+    /// checked, <see cref="Qodalis.Cli.Parameters.ParameterValuesException"/> names the field that is wrong. The default accepts no values.
+    /// </summary>
+    Task<CliJobTriggerOutcome> TriggerWithOutcomeAsync(string jobId, System.Text.Json.Nodes.JsonObject? paramValues, CancellationToken cancellationToken = default)
+    {
+        if (paramValues != null) throw new NotSupportedException("This scheduler does not take parameters");
+        return TriggerWithOutcomeAsync(jobId, cancellationToken);
+    }
+
     /// <summary>Pauses the job's schedule.</summary>
     Task PauseAsync(string jobId, CancellationToken cancellationToken = default);
 

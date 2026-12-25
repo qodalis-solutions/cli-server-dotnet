@@ -153,7 +153,7 @@ internal sealed class JobsHost : IAsyncDisposable
     }
 
     public Task<JobsReply> Get(string path, string? who = null, string? prefix = null) => SendAsync(HttpMethod.Get, path, who, prefix: prefix);
-    public Task<JobsReply> Post(string path, object? body = null, string? who = null) => SendAsync(HttpMethod.Post, path, who, body == null ? null : body as string ?? System.Text.Json.JsonSerializer.Serialize(body));
+    public Task<JobsReply> Post(string path, object? body = null, string? who = null, string? prefix = null) => SendAsync(HttpMethod.Post, path, who, body == null ? null : body as string ?? System.Text.Json.JsonSerializer.Serialize(body), prefix: prefix);
     public Task<JobsReply> Put(string path, object body, string? who = null) => SendAsync(HttpMethod.Put, path, who, body as string ?? System.Text.Json.JsonSerializer.Serialize(body));
     public Task<JobsReply> Delete(string path, string? who = null) => SendAsync(HttpMethod.Delete, path, who);
 

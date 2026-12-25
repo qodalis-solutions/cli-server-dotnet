@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace Qodalis.Cli.Abstractions.Jobs;
 
 /// <summary>
@@ -30,6 +32,11 @@ public interface ICliJobExecutionContext
 
     /// <summary>The id of the run's execution record (what the jobs API and the history call the run); null where a context has none.</summary>
     string? ExecutionId => null;
+
+    /// <summary>
+    /// The checked values of the job's <see cref="ICliJob.Params"/> this run started with (the defaults for a scheduled run); <c>null</c> for a job without parameters.
+    /// </summary>
+    JsonObject? Params => null;
 
     /// <summary>The retry attempt of this execution: 0 for the first, 1 for the first retry.</summary>
     int RetryAttempt => 0;

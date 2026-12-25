@@ -37,6 +37,16 @@ public interface ICliJobManager
         return CliJobTriggerOutcome.Started;
     }
 
+    /// <summary>
+    /// Like <see cref="TriggerWithOutcomeAsync(string, CancellationToken)"/> with the values of the job's parameters (the defaults fill the rest). The values are checked:
+    /// <see cref="Qodalis.Cli.Parameters.ParameterValuesException"/> names the field that is wrong. The default accepts no values (<see cref="NotSupportedException"/>).
+    /// </summary>
+    Task<CliJobTriggerOutcome> TriggerWithOutcomeAsync(string jobId, System.Text.Json.Nodes.JsonObject? paramValues, CancellationToken cancellationToken)
+    {
+        if (paramValues != null) throw new NotSupportedException("This job manager does not take parameters");
+        return TriggerWithOutcomeAsync(jobId, cancellationToken);
+    }
+
     /// <summary>Pauses the job's schedule.</summary>
     Task PauseAsync(string jobId, CancellationToken cancellationToken);
 
@@ -208,6 +218,9 @@ public class CliJobInfo
     /// limits apply to it (or the manager does not prune history).
     /// </summary>
     public CliJobHistoryRetentionInfo? HistoryRetention { get; set; }
+
+    /// <summary>The parameters a trigger may take (the job's <see cref="ICliJob.Params"/>); null when it declares none.</summary>
+    public System.Text.Json.Nodes.JsonArray? Params { get; set; }
 
     /// <summary>Where the job comes from: <c>code</c> (registered by the host or a plugin), <c>ui</c> (defined at runtime from the Console, the API or the terminal) or <c>file</c> (a job file).</summary>
     public string Origin { get; set; } = "code";

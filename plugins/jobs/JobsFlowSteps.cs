@@ -6,11 +6,15 @@ namespace Qodalis.Cli.Plugin.Jobs;
 
 /// <summary>
 /// The flow step <c>jobs.trigger</c>, shared with the flows plugin as an <see cref="IFlowStepProvider"/> (the jobs plugin does not reference flows): starts a job
-/// now (by id or name) and answers the id of the execution it started (<c>runId</c>; null, with <c>queued: true</c>, while the run is only queued).
+/// now (by id or name), with the values of its parameters (<c>params</c>, checked against the job's own list; the defaults fill the rest), and answers the id of the
+/// execution it started (<c>runId</c>; null, with <c>queued: true</c>, while the run is only queued). With <c>wait</c> the step ends when the run does (<c>status</c>) and
+/// fails when the job fails or the step's time limit passes.
 /// </summary>
 public sealed class JobsFlowSteps(ICliJobScheduler scheduler, ICliJobStorageProvider storage, TimeProvider? time = null) : IFlowStepProvider
 {
     private const int Looks = 40;
+    private const int DefaultWaitMs = 300_000;
+    private static readonly TimeSpan WaitEvery = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan LookEvery = TimeSpan.FromMilliseconds(25);
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
@@ -25,7 +29,7 @@ public sealed class JobsFlowSteps(ICliJobScheduler scheduler, ICliJobStorageProv
         Title = "Trigger a job",
         Group = "Jobs",
         Icon = "⏱️",
-        Description = "Starts a job of the jobs plugin now",
+        Description = "Starts a job of the jobs plugin now. With \"Wait for the run\" the step ends when the job run does and fails when the job fails.",
         Ports = ["out"],
         ConfigSchema = new JsonObject
         {
@@ -34,10 +38,12 @@ public sealed class JobsFlowSteps(ICliJobScheduler scheduler, ICliJobStorageProv
             {
                 // `format: job`: the Console offers the server's jobs (GET /api/v1/qcli/jobs, ids and names), so jobs added at runtime are listed too
                 ["job"] = new JsonObject { ["type"] = "string", ["title"] = "Job", ["description"] = "The job to start (its id or name)", ["format"] = "job" },
+                ["params"] = new JsonObject { ["type"] = "object", ["title"] = "Parameters", ["description"] = "The values of the job's parameters (templates are rendered); the defaults fill the rest" },
+                ["wait"] = new JsonObject { ["type"] = "boolean", ["title"] = "Wait for the run", ["description"] = "End when the job run has finished; fail when it fails", ["default"] = false },
             },
             ["required"] = new JsonArray("job"),
         },
-        OutputSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject { ["runId"] = new JsonObject { ["type"] = "string" } } },
+        OutputSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject { ["runId"] = new JsonObject { ["type"] = "string" }, ["status"] = new JsonObject { ["type"] = "string" } } },
         RequiredPermissions = [Qodalis.Cli.Security.CliRoutePolicy.JobsManage],
         Execute = ExecuteAsync,
     };
@@ -53,28 +59,64 @@ public sealed class JobsFlowSteps(ICliJobScheduler scheduler, ICliJobStorageProv
             JsonValue v when v.TryGetValue<string>(out var s) => s,
             var other => other.ToJsonString(),
         };
+        var wait = ctx.Config["wait"] is JsonValue w && w.TryGetValue<bool>(out var on) && on;
         var job = scheduler.Jobs.TryGetValue(wanted, out var byId) ? byId : scheduler.Jobs.Values.FirstOrDefault(j => j.Options.Name == wanted);
         if (job == null) throw new FlowStepException("config_error", $"unknown job: {wanted}");
         var known = await ExecutionIdsAsync(job.Id, ct);
         bool queued;
         try
         {
-            queued = await scheduler.TriggerWithOutcomeAsync(job.Id, ct) == CliJobTriggerOutcome.Queued;
+            queued = await scheduler.TriggerWithOutcomeAsync(job.Id, ctx.Config["params"] as JsonObject, ct) == CliJobTriggerOutcome.Queued;
+        }
+        catch (Qodalis.Cli.Parameters.ParameterValuesException ex)
+        {
+            throw new FlowStepException("config_error", ex.Message);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw new FlowStepException("step_error", ex.Message);
         }
-        if (queued) return FlowStepResult.Next("out", new JsonObject { ["runId"] = null, ["queued"] = true });
+        if (queued && !wait) return FlowStepResult.Next("out", new JsonObject { ["runId"] = null, ["queued"] = true });
 
-        // The execution is saved as the run starts: look for the one that is new
+        // The step's own time limit (a waiting step gives the run the node's timeout, else five minutes), on the injected clock
+        using var limit = new CancellationTokenSource(wait ? TimeSpan.FromMilliseconds(ctx.TimeoutMs ?? DefaultWaitMs) : TimeSpan.FromMilliseconds(Looks * LookEvery.TotalMilliseconds), _time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+
+        // The execution is saved as the run starts (a queued one when the one before it ends): look for the one that is new
         string? runId = null;
-        for (var look = 0; look < Looks && runId == null; look++)
+        try
         {
-            if (job.CurrentExecutionId is { } current && !known.Contains(current)) runId = current;
-            else runId = (await storage.QueryExecutionsAsync(new JobExecutionQuery { JobIds = [job.Id], Limit = 5 }, ct)).Items.FirstOrDefault(e => !known.Contains(e.Id))?.Id;
-            if (runId == null) await Task.Delay(LookEvery, _time, ct);
+            while (runId == null)
+            {
+                if (!queued && job.CurrentExecutionId is { } current && !known.Contains(current)) runId = current;
+                else runId = (await storage.QueryExecutionsAsync(new JobExecutionQuery { JobIds = [job.Id], Limit = 5 }, linked.Token)).Items.FirstOrDefault(e => !known.Contains(e.Id))?.Id;
+                if (runId == null) await Task.Delay(LookEvery, _time, linked.Token);
+            }
         }
-        return FlowStepResult.Next("out", new JsonObject { ["runId"] = runId });
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // the look ran out of time
+        }
+        if (!wait) return FlowStepResult.Next("out", new JsonObject { ["runId"] = runId });
+        if (runId == null) throw new FlowStepException("step_error", $"the run of {job.Options.Name} did not start in time");
+
+        try
+        {
+            while (true)
+            {
+                var run = (await storage.QueryExecutionsAsync(new JobExecutionQuery { JobIds = [job.Id], Limit = 20 }, linked.Token)).Items.FirstOrDefault(e => e.Id == runId);
+                if (run != null && run.Status != JobExecutionStatus.Running)
+                {
+                    var status = run.Status.ToWire();
+                    if (run.Status == JobExecutionStatus.Completed) return FlowStepResult.Next("out", new JsonObject { ["runId"] = runId, ["status"] = status });
+                    throw new FlowStepException("step_error", $"the job {job.Options.Name} {status}{(string.IsNullOrEmpty(run.Error) ? "" : $": {run.Error}")}", new JsonObject { ["runId"] = runId, ["status"] = status });
+                }
+                await Task.Delay(WaitEvery, _time, linked.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new FlowStepException("step_error", $"the run of {job.Options.Name} did not finish in time", new JsonObject { ["runId"] = runId });
+        }
     }
 }
