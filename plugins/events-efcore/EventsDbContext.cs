@@ -26,7 +26,7 @@ public static class EventsModelBuilderExtensions
     /// <summary>The base names of every table.</summary>
     public static readonly IReadOnlyList<string> TableBaseNames = [Events, Groups, Deliveries];
 
-    /// <summary>The name of the migration source the databases plugin runs (<c>AddEventsSchema</c>).</summary>
+    /// <summary>The name of the migration source of the events tables. The transport creates the tables and any index they lack (<c>EnsureIndexesAsync</c>) when it starts, so the index on <c>ClaimToken</c> reaches tables of an earlier version without a separate migration step.</summary>
     public const string MigrationSource = "qcli-events";
 
     /// <summary>Adds the events tables to <paramref name="modelBuilder"/>.</summary>
@@ -63,6 +63,8 @@ public static class EventsModelBuilderExtensions
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.EventId, x.GroupName }).IsUnique();
             e.HasIndex(x => new { x.GroupName, x.Status, x.AvailableAt });
+            // The claim reads back its rows by token; without it that read scans the table
+            e.HasIndex(x => x.ClaimToken);
             e.Property(x => x.Id).HasMaxLength(64);
             e.Property(x => x.EventId).HasMaxLength(200);
             e.Property(x => x.GroupName).HasMaxLength(200);
