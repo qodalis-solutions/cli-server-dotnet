@@ -2,33 +2,229 @@ using System.Collections;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Abstractions.Health;
+using Qodalis.Cli.Events;
 
 namespace Qodalis.Cli.Services;
 
+/// <summary>Options of <see cref="CliEventBus"/>; every member is optional.</summary>
+public sealed class CliEventBusOptions
+{
+    /// <summary>The event catalog: declarations decide audience, ownership and locality (without one every type is undeclared, so internal).</summary>
+    public Func<ICliEventCatalog?>? Catalog { get; init; }
+
+    /// <summary>This copy's id (default: a new UUID); given to the transport.</summary>
+    public string? InstanceId { get; init; }
+
+    /// <summary>The transport events travel over (default: memory, one process).</summary>
+    public ICliEventTransport? Transport { get; init; }
+
+    /// <summary>Reports the service <c>events</c> as ok or failing.</summary>
+    public ICliServiceHealth? Health { get; init; }
+
+    /// <summary>Types a source may publish although another source declares them (the admin plugin publishes <c>config:changed</c>).</summary>
+    public IReadOnlyDictionary<string, IReadOnlyCollection<string>>? Trusted { get; init; }
+}
+
 /// <summary>
-/// Default <see cref="ICliEventBus"/>, registered as a singleton by <c>AddCli</c>. Handlers run one after the other in
+/// Default <see cref="ICliEventBus"/>, registered as a singleton by <c>AddCli</c>. Broadcast handlers run one after the other in
 /// subscription order; a handler's exception is logged and delivery continues with the next one.
+/// <para>
+/// The bus decides, once, who may see an event (contract 3A.1): the declaration's audience (an undeclared type is internal) narrowed by
+/// the publisher's, the owner of a declared type (a publish from another source is refused unless the type is <c>publishable</c>), and
+/// the chain: an event published while a handler runs takes that event as its cause (<c>CausationId</c>, <c>CorrelationId</c>,
+/// <c>Hops + 1</c>), and a chain over 16 hops is dropped. Events travel over an <see cref="ICliEventTransport"/> (memory by default).
+/// </para>
 /// </summary>
-public sealed class CliEventBus : ICliEventBus
+public sealed class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDisposable, IDisposable
 {
     /// <summary>JSON options of the event fields (camelCase, like the rest of the API).</summary>
     public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    /// <summary>Events published before the bus attached to its transport are held, up to this many.</summary>
+    public const int MaxHeldEvents = 10_000;
+
+    /// <summary>The events this copy saw last (published here or delivered from another copy).</summary>
+    public const int HistorySize = 1_000;
 
     private readonly object _lock = new();
     private Subscription[] _subscriptions = [];
     private readonly ILogger<CliEventBus> _logger;
     private readonly TimeProvider _time;
+    private readonly CliEventBusOptions _options;
+    private readonly AsyncLocal<CliEvent?> _chain = new();
+    private readonly Dictionary<string, DateTimeOffset> _loggedAt = new();
+    private readonly Dictionary<string, HashSet<string>> _trusted = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CliEventGroup> _groups = new(StringComparer.Ordinal);
+    private readonly List<CliEvent> _held = [];
+    private readonly List<CliEvent> _history = [];
+    private ICliEventTransport _transport;
+    private volatile bool _transportStarted;
+    private Task? _starting;
+    private volatile bool _stopped;
+    private readonly Host _host;
 
     /// <summary>Initializes a new instance of <see cref="CliEventBus"/>.</summary>
     /// <param name="logger">Logs the handlers' exceptions.</param>
     /// <param name="timeProvider">The clock of events published without a timestamp.</param>
-    public CliEventBus(ILogger<CliEventBus>? logger = null, TimeProvider? timeProvider = null)
+    /// <param name="options">The catalog, instance id, transport and health.</param>
+    public CliEventBus(ILogger<CliEventBus>? logger = null, TimeProvider? timeProvider = null, CliEventBusOptions? options = null)
     {
         _logger = logger ?? NullLogger<CliEventBus>.Instance;
         _time = timeProvider ?? TimeProvider.System;
+        _options = options ?? new CliEventBusOptions();
+        InstanceId = _options.InstanceId ?? Guid.NewGuid().ToString();
+        _host = new Host(this);
+        foreach (var (source, types) in _options.Trusted ?? new Dictionary<string, IReadOnlyCollection<string>>()) Trust(source, types);
+        // The default transport is usable at once; a transport plugin's is attached when the server starts the bus
+        _transport = _options.Transport ?? new MemoryEventTransport(new MemoryEventTransportOptions { Time = _time });
+        if (_options.Transport == null)
+        {
+            _transportStarted = true;
+            _transport.StartAsync(_host).GetAwaiter().GetResult();
+        }
+    }
+
+    /// <summary>This copy's id (the option, <c>QCLI_INSTANCE_ID</c>, or a UUID made at start).</summary>
+    public string InstanceId { get; }
+
+    /// <summary>The name of the transport (<c>memory</c>, <c>database</c>, <c>rabbitmq</c>).</summary>
+    public string TransportName => _transport.Name;
+
+    /// <summary>Whether the transport keeps groups and dead letters across a restart.</summary>
+    public bool TransportDurable => _transport.Durable;
+
+    /// <summary>Replaces the transport (a transport plugin, while mounting); events and groups wait for <see cref="StartAsync"/>.</summary>
+    public void UseTransport(ICliEventTransport transport)
+    {
+        var previous = _transport;
+        _transport = transport;
+        _transportStarted = false;
+        _starting = null;
+        _ = previous.StopAsync().ContinueWith(_ => { }, TaskScheduler.Default);
+    }
+
+    /// <summary>Lets <paramref name="source"/> publish these types although another source declares them.</summary>
+    public void Trust(string source, IEnumerable<string> types)
+    {
+        lock (_lock)
+        {
+            if (!_trusted.TryGetValue(source, out var set)) _trusted[source] = set = [];
+            foreach (var type in types) set.Add(type);
+        }
+    }
+
+    /// <summary>Attaches to the transport: the groups subscribed so far are added, the held events sent in order. Called by the server once mounting finished.</summary>
+    public Task StartAsync(CancellationToken ct = default)
+    {
+        _stopped = false;
+        return StartTransportAsync(ct);
+    }
+
+    private Task StartTransportAsync(CancellationToken ct)
+    {
+        if (_transportStarted) return Task.CompletedTask;
+        lock (_lock)
+        {
+            return _starting ??= Run();
+        }
+
+        async Task Run()
+        {
+            try
+            {
+                var transport = _transport;
+                await transport.StartAsync(_host, ct);
+                CliEventGroup[] groups;
+                lock (_lock) groups = [.. _groups.Values];
+                foreach (var group in groups) await transport.AddGroupAsync(group, ct);
+                _transportStarted = true;
+                CliEvent[] held;
+                lock (_lock)
+                {
+                    held = [.. _held];
+                    _held.Clear();
+                }
+                if (held.Length > 0) await SendAsync(held, ct);
+            }
+            catch
+            {
+                lock (_lock) _starting = null;
+                throw;
+            }
+        }
+    }
+
+    /// <summary>Stops consuming, waits for running handlers (the transport waits up to 10 s) and stops the transport.</summary>
+    public async Task StopAsync(CancellationToken ct = default)
+    {
+        _stopped = true;
+        if (!_transportStarted) return;
+        _transportStarted = false;
+        lock (_lock) _starting = null;
+        await _transport.StopAsync(ct);
+    }
+
+    /// <inheritdoc />
+    public ValueTask DisposeAsync() => new(StopAsync());
+
+    /// <inheritdoc />
+    public void Dispose() => StopAsync().GetAwaiter().GetResult();
+
+    /// <summary>Completes when no group delivery is pending or running (tests and shutdown); at once on a transport that cannot tell.</summary>
+    public Task IdleAsync() => _transport is ICliEventIdle idle ? idle.IdleAsync() : Task.CompletedTask;
+
+    /// <summary>The last events this copy saw, oldest first (a copy of the ring).</summary>
+    public IReadOnlyList<CliEvent> History()
+    {
+        lock (_lock) return [.. _history];
+    }
+
+    /// <summary>The transport's groups and counters.</summary>
+    public Task<CliEventTransportStats> TransportStatsAsync(CancellationToken ct = default) => _transport.StatsAsync(ct);
+
+    /// <summary>The dead letters of a group, newest first.</summary>
+    public Task<(IReadOnlyList<CliEventDeadLetter> Items, int Total)> DeadLettersAsync(string group, int page, int size, CancellationToken ct = default) =>
+        _transport.DeadLettersAsync(group, page, size, ct);
+
+    /// <summary>Puts dead letters of a group back (ids omitted: all of them); answers how many.</summary>
+    public Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => _transport.ReplayAsync(group, ids, ct);
+
+    /// <summary>Discards dead letters of a group (ids omitted: all of them); answers how many.</summary>
+    public Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => _transport.DiscardAsync(group, ids, ct);
+
+    private async Task SendAsync(IReadOnlyList<CliEvent> events, CancellationToken ct)
+    {
+        try
+        {
+            await _transport.PublishAsync(events, ct);
+            _options.Health?.ReportOk("events");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The event still reached this copy's broadcast subscribers; the rest of the copies miss it
+            _options.Health?.ReportFailure("events", $"events transport {_transport.Name}: {ex.Message}");
+            LogOnce("transport", $"the {_transport.Name} transport refused {events.Count} event(s): {ex.Message}", true);
+        }
+    }
+
+    private void Remember(CliEvent e)
+    {
+        lock (_lock)
+        {
+            _history.Add(e);
+            if (_history.Count > HistorySize) _history.RemoveRange(0, _history.Count - HistorySize);
+        }
+    }
+
+    private async Task DeliverFromOtherCopyAsync(CliEvent e, CancellationToken ct)
+    {
+        Remember(e);
+        await RunBroadcastAsync(e, ct);
     }
 
     /// <inheritdoc />
@@ -37,7 +233,7 @@ public sealed class CliEventBus : ICliEventBus
         PublishAsync(type, data, audience, (CliEventPublishOptions?)null, cancellationToken);
 
     /// <inheritdoc />
-    public Task PublishAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options,
+    public async Task PublishAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(type);
@@ -45,45 +241,127 @@ public sealed class CliEventBus : ICliEventBus
         var timestamp = TakeTimestamp(fields) ?? _time.GetUtcNow().UtcDateTime;
         fields.Remove("type");
 
-        return PublishAsync(new CliEvent
+        // A chain: an event published while a handler runs takes that event as its cause
+        var parent = _chain.Value;
+        var causation = string.IsNullOrEmpty(options?.CausationId) ? parent?.Id : options.CausationId;
+        var correlation = string.IsNullOrEmpty(options?.CorrelationId) ? parent == null ? null : parent.CorrelationId ?? parent.Id : options.CorrelationId;
+        var hops = options is { Hops: > 0 } ? options.Hops : parent != null ? parent.Hops + 1 : 0;
+        var source = string.IsNullOrEmpty(options?.Source) ? CliEventPublishOptions.CoreSource : options.Source;
+        if (hops > CliEventPolicy.MaxHops)
+        {
+            LogOnce($"hops:{type}", $"dropped {type}: its chain is more than {CliEventPolicy.MaxHops} events long");
+            return;
+        }
+
+        var declared = _options.Catalog?.Invoke()?.Find(type);
+        // The host's own bus reference (source core, which a plugin's view can never claim) may publish any declared type
+        if (declared != null && declared.Source != source && source != CliEventPublishOptions.CoreSource && !declared.Publishable && !IsTrusted(source, type))
+        {
+            // Delivered to nobody: the type belongs to its plugin
+            LogOnce($"owner:{type}:{source}", $"refused {type} from {source}: it belongs to {declared.Source}", true);
+            return;
+        }
+
+        var cliEvent = new CliEvent
         {
             Type = type,
             Timestamp = timestamp,
             Data = fields,
-            Audience = audience ?? CliEventAudience.Everyone,
+            // The declaration decides who may see it; the publisher's audience can only narrow it
+            Audience = CliEventPolicy.Resolve(declared?.Audience, audience),
             Id = string.IsNullOrEmpty(options?.Id) ? Guid.NewGuid().ToString() : options.Id,
-            Source = string.IsNullOrEmpty(options?.Source) ? CliEventPublishOptions.CoreSource : options.Source,
-            CorrelationId = string.IsNullOrEmpty(options?.CorrelationId) ? null : options.CorrelationId,
-            CausationId = string.IsNullOrEmpty(options?.CausationId) ? null : options.CausationId,
-            Hops = options is { Hops: > 0 } ? options.Hops : 0,
-        }, cancellationToken);
+            Source = source,
+            CorrelationId = correlation,
+            CausationId = causation,
+            Hops = hops,
+            Local = options?.Local == true || declared?.Local == true,
+        };
+        if (!cliEvent.Local) Remember(cliEvent);
+        await RunBroadcastAsync(cliEvent, cancellationToken);
+        // A local event never leaves this copy: no group, no transport
+        if (cliEvent.Local || _stopped) return;
+        if (!_transportStarted)
+        {
+            lock (_lock)
+            {
+                _held.Add(cliEvent);
+                if (_held.Count > MaxHeldEvents) _held.RemoveRange(0, _held.Count - MaxHeldEvents);
+            }
+            if (_held.Count >= MaxHeldEvents) LogOnce("held", $"more than {MaxHeldEvents} events are waiting for the events transport: the oldest were dropped");
+            return;
+        }
+        await SendAsync([cliEvent], cancellationToken);
     }
 
-    /// <summary>Publishes a built event to the subscribers whose pattern matches its type.</summary>
-    public async Task PublishAsync(CliEvent cliEvent, CancellationToken cancellationToken = default)
+    private bool IsTrusted(string source, string type)
+    {
+        lock (_lock) return _trusted.TryGetValue(source, out var set) && set.Contains(type);
+    }
+
+    private async Task RunBroadcastAsync(CliEvent cliEvent, CancellationToken cancellationToken)
     {
         foreach (var subscription in Volatile.Read(ref _subscriptions))
         {
             if (!CliEventPattern.Matches(cliEvent.Type, subscription.Pattern)) continue;
+            _chain.Value = cliEvent;
             try
             {
                 await subscription.Handler(cliEvent, cancellationToken);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Event handler ({Pattern}) failed on {Type}", subscription.Pattern, cliEvent.Type);
+                // A captured log line is an event too: failures while handling log events are not logged again
+                if (!cliEvent.Type.StartsWith("log:", StringComparison.Ordinal))
+                    _logger.LogWarning(ex, "Event handler ({Pattern}) failed on {Type}", subscription.Pattern, cliEvent.Type);
+            }
+            finally
+            {
+                _chain.Value = null;
             }
         }
     }
 
     /// <inheritdoc />
-    public IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler)
+    public IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler) => Subscribe(pattern, handler, null);
+
+    /// <inheritdoc />
+    public IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler, CliEventSubscribeOptions? options)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
         ArgumentNullException.ThrowIfNull(handler);
+        if (options?.Group != null) return SubscribeGroup(pattern, handler, options);
         var subscription = new Subscription(this, pattern, handler);
         lock (_lock) _subscriptions = [.. _subscriptions, subscription];
         return subscription;
+    }
+
+    private IDisposable SubscribeGroup(string pattern, Func<CliEvent, CancellationToken, Task> handler, CliEventSubscribeOptions options)
+    {
+        var name = options.Group!;
+        if (!CliEventGroups.IsValidName(name)) throw new ArgumentException($"invalid event group \"{name}\": use <plugin>.<purpose>, such as flows.triggers");
+        var maxAttempts = options.MaxAttempts ?? CliEventGroups.DefaultAttempts;
+        if (maxAttempts is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(options), "MaxAttempts is 1 to 10");
+        var group = new CliEventGroup(name, pattern, maxAttempts, options.Source ?? CliEventPublishOptions.CoreSource, (e, ct) =>
+        {
+            // The handler runs inside the event's chain, so what it publishes is caused by it
+            _chain.Value = e;
+            return handler(e, ct);
+        });
+        lock (_lock)
+        {
+            if (_groups.ContainsKey(name)) throw new InvalidOperationException($"the event group {name} is already subscribed in this process");
+            _groups[name] = group;
+        }
+        if (_transportStarted) _ = _transport.AddGroupAsync(group).ContinueWith(t => _logger.LogError(t.Exception?.GetBaseException(), "Adding the event group {Group} failed", name), TaskContinuationOptions.OnlyOnFaulted);
+        return new GroupSubscription(() =>
+        {
+            lock (_lock)
+            {
+                if (!_groups.TryGetValue(name, out var current) || current != group) return;
+                _groups.Remove(name);
+            }
+            if (_transportStarted) _ = _transport.RemoveGroupAsync(name).ContinueWith(_ => { }, TaskScheduler.Default);
+        });
     }
 
     private void Unsubscribe(Subscription subscription)
@@ -91,9 +369,22 @@ public sealed class CliEventBus : ICliEventBus
         lock (_lock) _subscriptions = _subscriptions.Where(s => s != subscription).ToArray();
     }
 
+    /// <summary>Logs a refusal once per key per minute (a type published in a loop must not flood the log, which is an event stream too).</summary>
+    private void LogOnce(string key, string message, bool error = false)
+    {
+        var now = _time.GetUtcNow();
+        lock (_lock)
+        {
+            if (_loggedAt.TryGetValue(key, out var last) && now - last < TimeSpan.FromMinutes(1)) return;
+            _loggedAt[key] = now;
+        }
+        if (error) _logger.LogError("{Message}", message);
+        else _logger.LogWarning("{Message}", message);
+    }
+
     /// <summary>
     /// The wire message of an event: one flat JSON object with <c>type</c>, <c>timestamp</c> (ISO 8601 UTC) and the
-    /// event's fields.
+    /// event's fields (protocol v1).
     /// </summary>
     public static string Serialize(CliEvent cliEvent) => Encoding.UTF8.GetString(SerializeToUtf8Bytes(cliEvent));
 
@@ -101,7 +392,7 @@ public sealed class CliEventBus : ICliEventBus
     public static byte[] SerializeToUtf8Bytes(CliEvent cliEvent)
     {
         using var buffer = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(buffer))
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = CliEventPolicy.WireJson.Encoder }))
         {
             writer.WriteStartObject();
             writer.WriteString("type", cliEvent.Type);
@@ -118,9 +409,7 @@ public sealed class CliEventBus : ICliEventBus
     }
 
     /// <summary>ISO 8601 UTC with milliseconds, e.g. <c>2026-11-06T10:15:00.000Z</c>.</summary>
-    public static string FormatTimestamp(DateTime timestamp) =>
-        (timestamp.Kind == DateTimeKind.Local ? timestamp.ToUniversalTime() : timestamp)
-            .ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+    public static string FormatTimestamp(DateTime timestamp) => CliEventWire.FormatTime(timestamp);
 
     /// <summary>
     /// The publisher's fields: a dictionary as given, any other object by its JSON (camelCase) properties, with
@@ -141,6 +430,10 @@ public sealed class CliEventBus : ICliEventBus
                     fields[Convert.ToString(entry.Key, CultureInfo.InvariantCulture)!] = entry.Value;
                 return fields;
             }
+            case JsonObject node:
+                return node.ToDictionary(p => p.Key, p => ToValue(JsonSerializer.SerializeToElement(p.Value, JsonOptions)));
+            case JsonElement { ValueKind: JsonValueKind.Object } objectElement:
+                return objectElement.EnumerateObject().ToDictionary(p => p.Name, p => ToValue(p.Value));
         }
 
         var element = JsonSerializer.SerializeToElement(data, data.GetType(), JsonOptions);
@@ -174,12 +467,31 @@ public sealed class CliEventBus : ICliEventBus
         };
     }
 
-    private sealed class Subscription(CliEventBus bus, string pattern, Func<CliEvent, CancellationToken, Task> handler)
-        : IDisposable
+    private sealed class Host(CliEventBus bus) : ICliEventTransportHost
+    {
+        public string InstanceId => bus.InstanceId;
+        public Task DeliverBroadcastAsync(CliEvent e, CancellationToken ct = default) => bus.DeliverFromOtherCopyAsync(e, ct);
+        public void LogWarning(string message, Exception? error = null) => bus._logger.LogWarning(error, "{Message}", message);
+        public void LogError(string message, Exception? error = null) => bus._logger.LogError(error, "{Message}", message);
+        public void HealthOk() => bus._options.Health?.ReportOk("events");
+        public void HealthFailing(string message) => bus._options.Health?.ReportFailure("events", message);
+    }
+
+    private sealed class Subscription(CliEventBus bus, string pattern, Func<CliEvent, CancellationToken, Task> handler) : IDisposable
     {
         public string Pattern { get; } = pattern;
         public Func<CliEvent, CancellationToken, Task> Handler { get; } = handler;
 
         public void Dispose() => bus.Unsubscribe(this);
+    }
+
+    private sealed class GroupSubscription(Action dispose) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0) dispose();
+        }
     }
 }

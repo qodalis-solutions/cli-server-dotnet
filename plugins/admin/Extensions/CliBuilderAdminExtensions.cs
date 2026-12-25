@@ -35,6 +35,8 @@ public static class CliBuilderAdminExtensions
     {
         builder.AddInstalledPlugin(typeof(AdminConfig).Assembly);
         builder.AddEventsOnce(AdminEvents.Source, AdminEvents.Declare);
+        // The Console plugins' settings go through config:changed, which the core declares
+        builder.TrustEventSource(AdminEvents.Source, "config:changed");
         builder.Services.AddSingleton(sp =>
         {
             var logger = sp.GetRequiredService<ILogger<AdminConfig>>();

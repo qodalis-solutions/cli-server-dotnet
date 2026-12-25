@@ -1,0 +1,351 @@
+using Qodalis.Cli.Abstractions.Events;
+
+namespace Qodalis.Cli.Events;
+
+/// <summary>Something that can tell when its background work is done (tests and shutdown).</summary>
+public interface ICliEventIdle
+{
+    /// <summary>Completes when no group delivery is pending or running.</summary>
+    Task IdleAsync();
+}
+
+/// <summary>Options of <see cref="MemoryEventTransport"/>.</summary>
+public sealed class MemoryEventTransportOptions
+{
+    /// <summary>The clock of the retry timers (default the system's).</summary>
+    public TimeProvider Time { get; init; } = TimeProvider.System;
+
+    /// <summary>Delay before the next delivery after <c>attempt</c> failed ones (default: 5 s, 30 s, 3 min, 18 min, 18 min ...).</summary>
+    public Func<int, TimeSpan> RetryDelay { get; init; } = CliEventGroups.RetryDelay;
+
+    /// <summary>A handler that runs longer is a failed delivery (default 60 s).</summary>
+    public TimeSpan HandlerTimeout { get; init; } = CliEventGroups.HandlerTimeout;
+
+    /// <summary>How long <c>StopAsync</c> waits for running handlers (default 10 s).</summary>
+    public TimeSpan StopWait { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>Dead letters kept per group; the oldest are dropped.</summary>
+    public int MaxDeadLetters { get; init; } = 1000;
+}
+
+/// <summary>
+/// The default transport: one process. Groups deliver in memory with the contract's retries and dead letters; nothing survives a
+/// restart. <c>PublishAsync</c> starts the first delivery to every group inside the call without waiting for it (a handler that does not
+/// await has finished when it returns); retries run on timers.
+/// </summary>
+public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = null) : ICliEventTransport, ICliEventIdle
+{
+    private const int MaxErrorChars = 2000;
+
+    private readonly MemoryEventTransportOptions _options = options ?? new MemoryEventTransportOptions();
+    private readonly object _lock = new();
+    private readonly Dictionary<string, GroupState> _groups = new(StringComparer.Ordinal);
+    private readonly HashSet<Task> _running = [];
+    private readonly List<TaskCompletionSource> _idleWaiters = [];
+    private int _active;
+    private ICliEventTransportHost? _host;
+    private volatile bool _stopped;
+
+    /// <inheritdoc />
+    public string Name => "memory";
+
+    /// <inheritdoc />
+    public bool Durable => false;
+
+    /// <inheritdoc />
+    public Task StartAsync(ICliEventTransportHost host, CancellationToken ct = default)
+    {
+        _host = host;
+        _stopped = false;
+        host.HealthOk();
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public async Task StopAsync(CancellationToken ct = default)
+    {
+        _stopped = true;
+        List<Entry> cancelled = [];
+        lock (_lock)
+        {
+            foreach (var state in _groups.Values)
+            {
+                foreach (var entry in state.Pending) cancelled.Add(entry);
+                state.Pending.Clear();
+            }
+        }
+        foreach (var entry in cancelled)
+        {
+            entry.Timer?.Dispose();
+            Done();
+        }
+        Task[] running;
+        lock (_lock) running = [.. _running];
+        try
+        {
+            await Task.WhenAll(running).WaitAsync(_options.StopWait, _options.Time, ct);
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            // handlers that do not finish are delivered again later (their copy is gone)
+        }
+    }
+
+    /// <inheritdoc />
+    public Task PublishAsync(IReadOnlyList<CliEvent> events, CancellationToken ct = default)
+    {
+        if (_stopped) return Task.CompletedTask;
+        foreach (var e in events)
+        {
+            List<GroupState> matching;
+            lock (_lock) matching = [.. _groups.Values.Where(s => s.Group != null && CliEventPattern.Matches(e.Type, s.Pattern))];
+            // A synchronous handler is done when this returns; an asynchronous one goes on in the background
+            foreach (var state in matching) Deliver(state, new Entry(e));
+        }
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task AddGroupAsync(CliEventGroup group, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (_groups.TryGetValue(group.Name, out var known))
+            {
+                if (known.Pattern != group.Pattern)
+                    _host?.LogWarning($"event group {group.Name} is subscribed with the pattern {group.Pattern} here and {known.Pattern} before");
+                known.Group = group;
+                known.Pattern = group.Pattern;
+                known.Source = group.Source;
+                known.MaxAttempts = group.MaxAttempts;
+            }
+            else
+            {
+                _groups[group.Name] = new GroupState
+                {
+                    Name = group.Name, Group = group, Pattern = group.Pattern, Source = group.Source,
+                    MaxAttempts = group.MaxAttempts > 0 ? group.MaxAttempts : CliEventGroups.DefaultAttempts,
+                };
+            }
+        }
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task RemoveGroupAsync(string name, CancellationToken ct = default)
+    {
+        lock (_lock)
+            if (_groups.TryGetValue(name, out var state)) state.Group = null;
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task<CliEventTransportStats> StatsAsync(CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var groups = _groups.Values.OrderBy(s => s.Name, StringComparer.Ordinal).Select(s => new CliEventGroupStats
+            {
+                Group = s.Name, Pattern = s.Pattern, Source = s.Source, Pending = s.Pending.Count, InFlight = s.InFlight, Dead = s.Dead.Count, LastDeliveredAt = s.LastDeliveredAt,
+            }).ToList();
+            return Task.FromResult(new CliEventTransportStats { Name = Name, Durable = Durable, Instances = 1, Groups = groups });
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<(IReadOnlyList<CliEventDeadLetter> Items, int Total)> DeadLettersAsync(string group, int page, int size, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var all = _groups.TryGetValue(group, out var state) ? state.Dead.Values.OrderByDescending(d => d.FailedAt, StringComparer.Ordinal).ToList() : [];
+            return Task.FromResult(((IReadOnlyList<CliEventDeadLetter>)[.. all.Skip((Math.Max(page, 1) - 1) * size).Take(size)], all.Count));
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default)
+    {
+        List<CliEventDeadLetter> chosen;
+        GroupState? state;
+        lock (_lock)
+        {
+            if (!_groups.TryGetValue(group, out state)) return Task.FromResult(0);
+            chosen = [.. state.Dead.Values.Where(d => ids == null || ids.Contains(d.Id))];
+            foreach (var letter in chosen) state.Dead.Remove(letter.Id);
+        }
+        // Delivered again from the first attempt, outside this call
+        foreach (var letter in chosen) Deliver(state, new Entry(letter.Event));
+        return Task.FromResult(chosen.Count);
+    }
+
+    /// <inheritdoc />
+    public Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_groups.TryGetValue(group, out var state)) return Task.FromResult(0);
+            var chosen = state.Dead.Values.Where(d => ids == null || ids.Contains(d.Id)).Select(d => d.Id).ToList();
+            foreach (var id in chosen) state.Dead.Remove(id);
+            return Task.FromResult(chosen.Count);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task IdleAsync()
+    {
+        lock (_lock)
+        {
+            if (_active == 0) return Task.CompletedTask;
+            var waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _idleWaiters.Add(waiter);
+            return waiter.Task;
+        }
+    }
+
+    private void Begin()
+    {
+        lock (_lock) _active++;
+    }
+
+    private void Done()
+    {
+        List<TaskCompletionSource>? release = null;
+        lock (_lock)
+        {
+            if (--_active == 0)
+            {
+                release = [.. _idleWaiters];
+                _idleWaiters.Clear();
+            }
+        }
+        if (release != null) foreach (var waiter in release) waiter.TrySetResult();
+    }
+
+    /// <summary>One delivery. A handler that finishes synchronously is done when this returns; an asynchronous one goes on in the background.</summary>
+    private void Deliver(GroupState state, Entry entry)
+    {
+        CliEventGroup? group;
+        lock (_lock) group = state.Group;
+        Begin();
+        if (group == null)
+        {
+            // Not consumed here: it waits (another copy, or this one after a restart, continues)
+            Schedule(state, entry, TimeSpan.FromSeconds(1));
+            Done();
+            return;
+        }
+        lock (_lock) state.InFlight++;
+        Task task;
+        try
+        {
+            task = group.Handler(entry.Event, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Failed(state, entry, ex);
+            Finish(state);
+            return;
+        }
+        if (task.IsCompletedSuccessfully)
+        {
+            Succeeded(state);
+            Finish(state);
+            return;
+        }
+        var run = Observe(state, entry, task);
+        lock (_lock) _running.Add(run);
+        _ = run.ContinueWith(t =>
+        {
+            lock (_lock) _running.Remove(t);
+        }, TaskScheduler.Default);
+    }
+
+    private async Task Observe(GroupState state, Entry entry, Task task)
+    {
+        try
+        {
+            await task.WaitAsync(_options.HandlerTimeout, _options.Time);
+            Succeeded(state);
+        }
+        catch (TimeoutException)
+        {
+            Failed(state, entry, new TimeoutException($"the handler took more than {(int)_options.HandlerTimeout.TotalSeconds} seconds"));
+        }
+        catch (Exception ex)
+        {
+            Failed(state, entry, ex is AggregateException a ? a.GetBaseException() : ex);
+        }
+        finally
+        {
+            Finish(state);
+        }
+    }
+
+    private void Finish(GroupState state)
+    {
+        lock (_lock) state.InFlight--;
+        Done();
+    }
+
+    private void Succeeded(GroupState state)
+    {
+        lock (_lock) state.LastDeliveredAt = CliEventWire.FormatTime(_options.Time.GetUtcNow().UtcDateTime);
+    }
+
+    private void Failed(GroupState state, Entry entry, Exception error)
+    {
+        entry.Attempts++;
+        var message = error.Message.Length > MaxErrorChars ? error.Message[..MaxErrorChars] : error.Message;
+        if (entry.Attempts >= state.MaxAttempts)
+        {
+            lock (_lock)
+            {
+                state.Dead[entry.Event.Id] = new CliEventDeadLetter
+                {
+                    Id = entry.Event.Id, Group = state.Name, Event = entry.Event, Attempts = entry.Attempts, Error = message,
+                    FailedAt = CliEventWire.FormatTime(_options.Time.GetUtcNow().UtcDateTime),
+                };
+                while (state.Dead.Count > _options.MaxDeadLetters) state.Dead.Remove(state.Dead.Values.OrderBy(d => d.FailedAt, StringComparer.Ordinal).First().Id);
+            }
+            _host?.LogError($"event {entry.Event.Type} ({entry.Event.Id}) is a dead letter of {state.Name}: {message}", error);
+        }
+        else if (!_stopped)
+        {
+            Schedule(state, entry, _options.RetryDelay(entry.Attempts));
+        }
+    }
+
+    private void Schedule(GroupState state, Entry entry, TimeSpan delay)
+    {
+        Begin();
+        lock (_lock) state.Pending.Add(entry);
+        entry.Timer = _options.Time.CreateTimer(_ =>
+        {
+            bool still;
+            lock (_lock) still = state.Pending.Remove(entry);
+            entry.Timer?.Dispose();
+            if (still && !_stopped) Deliver(state, entry);
+            if (still) Done();
+        }, null, delay, Timeout.InfiniteTimeSpan);
+    }
+
+    private sealed class Entry(CliEvent e)
+    {
+        public CliEvent Event { get; } = e;
+        public int Attempts { get; set; }
+        public ITimer? Timer { get; set; }
+    }
+
+    private sealed class GroupState
+    {
+        public required string Name { get; init; }
+        public CliEventGroup? Group { get; set; }
+        public required string Pattern { get; set; }
+        public required string Source { get; set; }
+        public int MaxAttempts { get; set; }
+        public HashSet<Entry> Pending { get; } = [];
+        public int InFlight { get; set; }
+        public Dictionary<string, CliEventDeadLetter> Dead { get; } = new(StringComparer.Ordinal);
+        public string? LastDeliveredAt { get; set; }
+    }
+}

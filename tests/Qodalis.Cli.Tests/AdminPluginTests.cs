@@ -241,7 +241,7 @@ public class LogRingBufferTests
     [Fact]
     public async Task Add_PublishesLogEntry_OnTheEventBus_ForLogsReaders()
     {
-        var bus = new CliEventBus();
+        var bus = EventTestBuses.With((Qodalis.Cli.Plugin.Admin.AdminEvents.Source, Qodalis.Cli.Plugin.Admin.AdminEvents.Declare));
         using var recorder = new EventRecorder(bus);
         var buffer = new LogRingBuffer(100);
         using var events = new LogEntryEvents(buffer, bus);

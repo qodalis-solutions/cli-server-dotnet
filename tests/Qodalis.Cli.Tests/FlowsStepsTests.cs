@@ -347,9 +347,9 @@ public sealed class FlowsStepsTests
 
     private static (CliEventBus Bus, EventRecorder Seen, Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> Step) PublishSetup(params (string Type, string Permission)[] declared)
     {
-        var bus = new CliEventBus();
         var catalog = new CliEventCatalog();
-        if (declared.Length > 0) catalog.Add("test", declared.Select(d => new CliEventDeclaration(d.Type, d.Type, "Test", d.Permission, Publishable: true)));
+        if (declared.Length > 0) catalog.Add("test", declared.Select(d => new CliEventDeclaration(d.Type, d.Type, "Test", null, CliEventPolicy.Fields("n"), Publishable: true, Audience: CliEventAudienceSpec.WithPermission(d.Permission))));
+        var bus = new CliEventBus(null, null, new CliEventBusOptions { Catalog = () => catalog });
         return (bus, new EventRecorder(bus), FlowActionSteps.PublishEvent(bus, catalog));
     }
 
@@ -365,7 +365,7 @@ public sealed class FlowsStepsTests
         Assert.Equal("ev-1", e.CausationId);
         Assert.Equal(3, e.Hops);
         Assert.Equal(7, ((JsonElement)e.Data["id"]!).GetInt32());
-        Assert.True(e.Audience.IsEveryone);
+        Assert.True(e.Audience.Internal); // an undeclared type is internal
         Assert.Equal(e.Id, (string?)result["id"]);
     }
 
@@ -389,7 +389,7 @@ public sealed class FlowsStepsTests
         await step(Ctx(J("""{"event":"free:event"}""")), default);
         var events = seen.Events.ToList();
         Assert.Equal(new CliEventAudience("jobs:read"), events[0].Audience);
-        Assert.True(events[1].Audience.IsEveryone);
+        Assert.True(events[1].Audience.Internal);
     }
 
     [Fact]

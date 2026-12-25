@@ -8,6 +8,7 @@ using Qodalis.Cli.Abstractions.DataExplorer;
 using Qodalis.Cli.Abstractions.Config;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Config;
+using Qodalis.Cli.Events;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
@@ -40,6 +41,8 @@ public static class MvcBuilderExtensions
     public static IMvcBuilder AddCli(this IMvcBuilder builder, Action<CliBuilder>? configure = null)
     {
         var cliBuilder = new CliBuilder(builder.Services);
+        // The bus attaches to its transport before every other hosted service of the plugins starts (contract 4.3)
+        builder.Services.AddHostedService(sp => new CliEventBusStartup(sp));
         configure?.Invoke(cliBuilder);
         // Notifications: their file is known now (the data directory), before the plugins publish
         ConfigureNotifications(cliBuilder);
@@ -138,7 +141,20 @@ public static class MvcBuilderExtensions
         builder.Services.AddSingleton<ICliServerInfoService, CliServerInfoService>();
         builder.Services.AddSingleton<CliMcpServer>();
         // One event bus per server; the events WebSocket subscribes to it (a host may register its own bus first)
-        builder.Services.TryAddSingleton<ICliEventBus, CliEventBus>();
+        builder.Services.TryAddSingleton(sp => CliServerInstance.From(sp.GetRequiredService<CliServerOptions>()));
+        builder.Services.TryAddSingleton(sp =>
+        {
+            var transport = CliEventTransports.Resolve(sp.GetServices<ICliEventTransport>(), sp.GetRequiredService<CliServerOptions>());
+            return new CliEventBus(sp.GetService<ILogger<CliEventBus>>(), sp.GetService<TimeProvider>(), new CliEventBusOptions
+            {
+                Catalog = () => sp.GetService<ICliEventCatalog>(),
+                InstanceId = sp.GetRequiredService<CliServerInstance>().InstanceId,
+                Transport = transport,
+                Health = sp.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(),
+                Trusted = cliBuilder.EventTrust,
+            });
+        });
+        builder.Services.TryAddSingleton<ICliEventBus>(sp => sp.GetRequiredService<CliEventBus>());
         // Outside services the host reports on and "needs attention": the built-in contributor lists the failing services
         builder.Services.TryAddSingleton<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(sp =>
             new Qodalis.Cli.Health.CliServiceHealth(sp.GetService<TimeProvider>()));
@@ -336,6 +352,28 @@ public static class CliConfigContexts
 }
 
 /// <summary>Creates the restart service when the server starts (its <c>startedAt</c>).</summary>
+/// <summary>Starts the event bus: it attaches to the transport, adds the groups subscribed while mounting and sends the events held until now.</summary>
+internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedService
+{
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        var catalog = services.GetService<ICliEventCatalog>();
+        var logger = services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Events");
+        // The first start of the host: events published while the plugins mounted were held
+        var bus = _bus = services.GetService<CliEventBus>();
+        if (bus != null) await bus.StartAsync(cancellationToken);
+        if (catalog != null && logger != null)
+            foreach (var warning in catalog.DeprecationWarnings) logger.LogWarning("{Warning}", warning);
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        if (_bus != null) await _bus.StopAsync(cancellationToken);
+    }
+
+    private CliEventBus? _bus;
+}
+
 internal sealed class CliServerRestartStartup(CliServerRestart restart) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)

@@ -13,6 +13,19 @@ public partial class CliBuilder
     /// </summary>
     public CliEventCatalog EventCatalog { get; } = new();
 
+    /// <summary>Types of other sources that sources may publish (see <see cref="TrustEventSource"/>).</summary>
+    internal Dictionary<string, IReadOnlyCollection<string>> EventTrust { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Lets one plugin publish declared types of another source (the admin plugin and the core's <c>config:changed</c>); nothing else crosses ownership.
+    /// </summary>
+    public CliBuilder TrustEventSource(string source, params string[] types)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        EventTrust[source] = [.. (EventTrust.TryGetValue(source, out var known) ? known : []), .. types];
+        return this;
+    }
+
     /// <summary>
     /// Declares the events a plugin publishes, once per <paramref name="source"/> on this builder (a plugin whose
     /// <c>Add*</c> method may run twice is declared once). Declaring a type another source already declares throws
