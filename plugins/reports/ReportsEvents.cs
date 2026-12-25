@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Events;
 
 namespace Qodalis.Cli.Plugin.Reports;
@@ -10,9 +11,13 @@ internal static class ReportsEvents
     public static readonly string Source = typeof(ReportsEvents).Assembly.GetName().Name!;
 
     public static void Declare(CliEventCatalogBuilder e) => e
-        .Add("reports:export-ready", "A handed-off export is ready (sent to the user who asked)", "Reports", sample: Sample("""{"runId":"r1","reportId":"sales","format":"pdf","name":"sales.pdf"}"""))
-        .Add("reports:export-failed", "A handed-off export failed (sent to the user who asked)", "Reports", sample: Sample("""{"runId":"r1","reportId":"sales","format":"pdf","error":"boom"}"""))
-        .Add("reports:source-error", "A report definition source failed to load", "Reports", sample: Sample("""{"source":"files","message":"bad yaml"}"""));
+        .Add("reports:export-ready", "A handed-off export is ready (sent to the user who asked)", "Reports", audience: CliEventAudienceSpec.PermissionOrUser("reports:admin"),
+            schema: CliEventPolicy.Fields("runId", "reportId", "format", "name", "user"), sample: Sample("""{"runId":"r1","reportId":"sales","format":"pdf","name":"sales.pdf","user":"ann"}"""))
+        .Add("reports:export-failed", "A handed-off export failed (sent to the user who asked)", "Reports", audience: CliEventAudienceSpec.PermissionOrUser("reports:admin"),
+            schema: CliEventPolicy.Fields("runId", "reportId", "format", "error", "user"), sample: Sample("""{"runId":"r1","reportId":"sales","format":"pdf","error":"boom","user":"ann"}"""))
+        .Add("reports:source-error", "A report definition source failed to load", "Reports", audience: CliEventAudienceSpec.WithPermission("reports:admin"),
+            schema: CliEventPolicy.Fields("source", "message", "startup"), sample: Sample("""{"source":"files","message":"bad yaml","startup":false}"""))
+        .Add("reports.schedules.changed", "The report schedules changed: every copy looks at them again", "Reports", audience: CliEventAudienceSpec.Internal, triggers: false);
 
     private static JsonObject Sample(string json) => JsonNode.Parse(json)!.AsObject();
 }

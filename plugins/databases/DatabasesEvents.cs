@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Events;
 
 namespace Qodalis.Cli.Plugin.Databases;
@@ -10,7 +11,8 @@ internal static class DatabasesEvents
     public static readonly string Source = typeof(DatabasesEvents).Assembly.GetName().Name!;
 
     public static void Declare(CliEventCatalogBuilder e) => e
-        .Add("databases:migration-run", "A migration run (up or down) finished", "Databases", "databases:read", sample: Sample("""{"database":"main","run":"r1","direction":"up","status":"completed","count":2}"""));
+        .Add("databases:migration-run", "A migration run (up or down) finished", "Databases", audience: CliEventAudienceSpec.WithPermission("databases:read"),
+            schema: CliEventPolicy.Fields("database", "run", "direction", "status", "count", "error"), sample: Sample("""{"database":"main","run":"r1","direction":"up","status":"completed","count":2}"""));
 
     private static JsonObject Sample(string json) => JsonNode.Parse(json)!.AsObject();
 }

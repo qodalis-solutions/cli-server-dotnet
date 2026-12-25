@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Events;
 
 namespace Qodalis.Cli.Plugin.Flows;
@@ -12,33 +13,37 @@ public static class FlowsEvents
 
     public static void Declare(CliEventCatalogBuilder e)
     {
-        const string group = "Flows", read = FlowsPermissions.Read;
+        const string group = "Flows";
+        var read = CliEventAudienceSpec.WithPermission(FlowsPermissions.Read);
+        var tasks = CliEventAudienceSpec.WithPermission(FlowsPermissions.Tasks);
+        var admin = CliEventAudienceSpec.WithPermission(FlowsPermissions.Admin);
+        var schema = CliEventPolicy.Fields("flowId", "name", "version", "runId", "status", "error", "taskId", "flowName", "nodeId", "title", "claimedBy", "outcome", "completedBy", "type", "revision", "source", "detail", "message", "startup", "reason", "actors");
         const string flow = """{"flowId":"f1","name":"big-orders"}""";
-        e.Add("flow:created", "A flow was created or duplicated", group, read, sample: Sample(flow))
-            .Add("flow:updated", "A flow draft was saved or restored", group, read, sample: Sample(flow))
-            .Add("flow:deleted", "A flow was deleted", group, read, sample: Sample(flow))
-            .Add("flow:published", "A version of a flow was published", group, read, sample: Sample("""{"flowId":"f1","name":"big-orders","version":2}"""))
-            .Add("flow:enabled", "A flow was enabled: its automatic triggers act", group, read, sample: Sample(flow))
-            .Add("flow:disabled", "A flow was disabled", group, read, sample: Sample(flow))
-            .Add("flow:run-started", "A run of a flow started", group, read, sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"running"}"""))
-            .Add("flow:run-waiting", "A run is waiting (a wait step or a retry)", group, read, sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"waiting"}"""))
-            .Add("flow:run-completed", "A run completed", group, read, sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"completed"}"""))
-            .Add("flow:run-failed", "A run failed or timed out (status failed or timed_out)", group, read,
+        e.Add("flow:created", "A flow was created or duplicated", group, audience: read, schema: schema, sample: Sample(flow))
+            .Add("flow:updated", "A flow draft was saved or restored", group, audience: read, schema: schema, sample: Sample(flow))
+            .Add("flow:deleted", "A flow was deleted", group, audience: read, schema: schema, sample: Sample(flow))
+            .Add("flow:published", "A version of a flow was published", group, audience: read, schema: schema, sample: Sample("""{"flowId":"f1","name":"big-orders","version":2}"""))
+            .Add("flow:enabled", "A flow was enabled: its automatic triggers act", group, audience: read, schema: schema, sample: Sample(flow))
+            .Add("flow:disabled", "A flow was disabled", group, audience: read, schema: schema, sample: Sample(flow))
+            .Add("flow:run-started", "A run of a flow started", group, audience: read, schema: schema, sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"running"}"""))
+            .Add("flow:run-waiting", "A run is waiting (a wait step or a retry)", group, audience: read, schema: schema, sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"waiting"}"""))
+            .Add("flow:run-completed", "A run completed", group, audience: read, schema: schema, sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"completed"}"""))
+            .Add("flow:run-failed", "A run failed or timed out (status failed or timed_out)", group, audience: read, schema: schema,
                 sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"failed","error":{"code":"command_failed","message":"exit 1","nodeId":"notify"}}"""))
-            .Add("flow:run-cancelled", "A run was cancelled", group, read, sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"cancelled"}"""))
-            .Add("flow:task-created", "A task for people was created (a flow waits for someone)", group, FlowsPermissions.Tasks,
+            .Add("flow:run-cancelled", "A run was cancelled", group, audience: read, schema: schema, sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"cancelled"}"""))
+            .Add("flow:task-created", "A task for people was created (a flow waits for someone)", group, audience: tasks, schema: schema,
                 sample: Sample("""{"taskId":"t1","runId":"r1","flowName":"refunds","title":"Approve the refund","actors":{"groups":["finance"]}}"""))
-            .Add("flow:task-claimed", "A person claimed a task", group, FlowsPermissions.Tasks,
+            .Add("flow:task-claimed", "A person claimed a task", group, audience: tasks, schema: schema,
                 sample: Sample("""{"taskId":"t1","runId":"r1","flowName":"refunds","claimedBy":{"id":"u1","name":"ann"}}"""))
-            .Add("flow:task-completed", "A person completed a task with an outcome", group, FlowsPermissions.Tasks,
+            .Add("flow:task-completed", "A person completed a task with an outcome", group, audience: tasks, schema: schema,
                 sample: Sample("""{"taskId":"t1","runId":"r1","flowName":"refunds","outcome":"approve","completedBy":{"id":"u1","name":"ann"}}"""))
-            .Add("flow:task-expired", "A task passed its due time unanswered", group, FlowsPermissions.Tasks, sample: Sample("""{"taskId":"t1","runId":"r1","flowName":"refunds"}"""))
-            .Add("flow:task-cancelled", "A task was cancelled (by an administrator or because its run ended)", group, FlowsPermissions.Tasks,
+            .Add("flow:task-expired", "A task passed its due time unanswered", group, audience: tasks, schema: schema, sample: Sample("""{"taskId":"t1","runId":"r1","flowName":"refunds"}"""))
+            .Add("flow:task-cancelled", "A task was cancelled (by an administrator or because its run ended)", group, audience: tasks, schema: schema,
                 sample: Sample("""{"taskId":"t1","runId":"r1","flowName":"refunds","reason":"run_ended"}"""))
-            .Add("flow:action-created", "A custom action was created", group, read, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket"}"""))
-            .Add("flow:action-updated", "A custom action was changed", group, read, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket","revision":2}"""))
-            .Add("flow:action-deleted", "A custom action was deleted", group, read, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket"}"""))
-            .Add("flow:source-error", "A flow definition source failed to load", group, FlowsPermissions.Admin,
+            .Add("flow:action-created", "A custom action was created", group, audience: read, schema: schema, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket"}"""))
+            .Add("flow:action-updated", "A custom action was changed", group, audience: read, schema: schema, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket","revision":2}"""))
+            .Add("flow:action-deleted", "A custom action was deleted", group, audience: read, schema: schema, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket"}"""))
+            .Add("flow:source-error", "A flow definition source failed to load", group, audience: admin, schema: schema,
                 sample: Sample("""{"source":"files","detail":"flows/a.flow.yaml","message":"line 3, column 1: bad key"}"""));
     }
 }

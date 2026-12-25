@@ -4,9 +4,10 @@ namespace Qodalis.Cli.Abstractions.Events;
 public static class CliEventBusSourceExtensions
 {
     /// <summary>
-    /// A view of <paramref name="bus"/> that stamps <paramref name="source"/> on every event published without one (an
-    /// explicit <see cref="CliEventPublishOptions.Source"/> wins); <c>Subscribe</c> passes through. A plugin takes its
-    /// bus from the container and keeps <c>bus.ForSource("my-plugin")</c>, so its events are identified by plugin.
+    /// A view of <paramref name="bus"/> that stamps <paramref name="source"/> on every event it publishes (an
+    /// <see cref="CliEventPublishOptions.Source"/> is ignored: a plugin cannot name another source; only the host's own bus
+    /// reference may). A plugin takes its bus from the container and keeps <c>bus.ForSource("my-plugin")</c>, so its events are
+    /// identified by plugin and cannot forge another plugin's types.
     /// </summary>
     /// <returns><paramref name="bus"/> itself when it is null or <paramref name="source"/> is empty.</returns>
     [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(bus))]
@@ -20,10 +21,11 @@ public static class CliEventBusSourceExtensions
 
         public Task PublishAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options,
             CancellationToken cancellationToken = default) =>
-            inner.PublishAsync(type, data, audience,
-                string.IsNullOrEmpty(options?.Source) ? (options ?? new CliEventPublishOptions()) with { Source = source } : options,
-                cancellationToken);
+            inner.PublishAsync(type, data, audience, (options ?? new CliEventPublishOptions()) with { Source = source }, cancellationToken);
 
         public IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler) => inner.Subscribe(pattern, handler);
+
+        public IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler, CliEventSubscribeOptions? options) =>
+            inner.Subscribe(pattern, handler, options?.Group != null ? options with { Source = source } : options);
     }
 }

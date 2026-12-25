@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Events;
 
 namespace Qodalis.Cli.Plugin.Admin;
@@ -10,10 +11,11 @@ internal static class AdminEvents
     public static readonly string Source = typeof(AdminEvents).Assembly.GetName().Name!;
 
     public static void Declare(CliEventCatalogBuilder e) => e
-        .Add("log:entry", "A server log line was captured", "Admin", "logs:read", sample: Sample("""{"level":"information","message":"started"}"""))
-        .Add("console:extensions-changed", "A Console plugin was installed, updated or removed", "Admin", "admin:access")
-        .Add("dashboard:extensions-changed", "The old name of console:extensions-changed, still published for older Consoles", "Admin", "admin:access")
-        .Add("server:plugins-changed", "A server plugin was installed, updated or removed", "Admin", "admin:access");
+        .Add("log:entry", "A server log line was captured", "Admin", audience: CliEventAudienceSpec.WithPermission("logs:read"), local: true, triggers: false,
+            schema: CliEventPolicy.Fields("level", "message", "source"), sample: Sample("""{"level":"information","message":"started"}"""))
+        .Add("console:extensions-changed", "A Console plugin was installed, updated or removed", "Admin", audience: CliEventAudienceSpec.WithPermission("admin:access"), schema: CliEventPolicy.Fields("action", "name", "version", "id"))
+        .Add("dashboard:extensions-changed", "The old name of console:extensions-changed, still published for older Consoles", "Admin", audience: CliEventAudienceSpec.WithPermission("admin:access"), schema: CliEventPolicy.Fields("action", "name", "version", "id"))
+        .Add("server:plugins-changed", "A server plugin was installed, updated or removed", "Admin", audience: CliEventAudienceSpec.WithPermission("admin:access"), local: true, schema: CliEventPolicy.Fields("action", "name", "version", "id"));
 
     private static JsonObject Sample(string json) => JsonNode.Parse(json)!.AsObject();
 }

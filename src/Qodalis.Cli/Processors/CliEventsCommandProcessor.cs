@@ -106,7 +106,7 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                 output.Info("No events.");
                 return Task.FromResult(0);
             }
-            output.Table(items.Select(e => new object?[] { e.Type, e.Group, e.Source, e.Permission ?? "", e.Description }),
+            output.Table(items.Select(e => new object?[] { e.Type, e.Group, e.Source, e.Audience.ToJson().ToJsonString(), e.Description }),
                 [Col.Code("Type"), Col.Text("Group"), Col.Text("Source"), Col.Code("Permission"), Col.Text("Description")],
                 new CliTableOptions { Page = new CliPageRequest((page - 1) * size, size), Total = all.Count });
             return Task.FromResult(0);
@@ -163,9 +163,7 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
             var declared = catalog.Find(type);
             // A type another plugin declares is its own unless it says publishable: nobody forges it by hand
             if (declared is { Publishable: false }) return Fail(output, $"the event type {type} is reserved: only the {declared.Source} plugin publishes it");
-            var permission = declared?.Permission;
-            await events.PublishAsync(type, hasData ? data : null,
-                string.IsNullOrEmpty(permission) ? null : CliEventAudience.WithPermission(permission),
+            await events.PublishAsync(type, hasData ? data : null, null,
                 new CliEventPublishOptions(Source: CliEventPublishOptions.ManualSource), cancellationToken);
             output.Success($"Published {type}.");
             return 0;

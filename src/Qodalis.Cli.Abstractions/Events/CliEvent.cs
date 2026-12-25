@@ -16,8 +16,14 @@ public sealed class CliEvent
     /// <summary>The publisher's fields (camelCase), merged into the wire message; <c>type</c> and <c>timestamp</c> are reserved.</summary>
     public IReadOnlyDictionary<string, object?> Data { get; init; } = new Dictionary<string, object?>();
 
-    /// <summary>Who receives the event over the events WebSocket (not sent on the wire).</summary>
-    public CliEventAudience Audience { get; init; } = CliEventAudience.Everyone;
+    /// <summary>
+    /// Who may receive the event outside the server's own code, as the bus resolved it from the type's declaration and the
+    /// publisher's narrowing (not sent on the wire). Empty: nobody.
+    /// </summary>
+    public CliEventAudience Audience { get; init; } = new();
+
+    /// <summary>The event never leaves this process: it reaches this copy's broadcast subscribers only.</summary>
+    public bool Local { get; init; }
 
     /// <summary>A UUID v4, unique per published event. Not part of the wire message.</summary>
     public string Id { get; init; } = Guid.NewGuid().ToString();
@@ -33,4 +39,11 @@ public sealed class CliEvent
 
     /// <summary>How many events in a chain caused this one (0 for a first event); lets a consumer stop loops.</summary>
     public int Hops { get; init; }
+
+    /// <summary>A copy of this event with other <paramref name="data"/> (what a socket sends: only the declared fields).</summary>
+    public CliEvent WithData(IReadOnlyDictionary<string, object?> data) => new()
+    {
+        Type = Type, Timestamp = Timestamp, Data = data, Audience = Audience, Local = Local, Id = Id, Source = Source,
+        CorrelationId = CorrelationId, CausationId = CausationId, Hops = Hops,
+    };
 }

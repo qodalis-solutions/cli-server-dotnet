@@ -14,7 +14,7 @@ public interface ICliEventBus
     /// <param name="type">The event type, <c>namespace:name</c>.</param>
     /// <param name="data">The fields: an anonymous object, a dictionary or a POCO; serialized camelCase and merged into
     /// the message. A <c>timestamp</c> field sets the event's time; <c>type</c> is reserved.</param>
-    /// <param name="audience">Who receives it over the events WebSocket; everyone when null.</param>
+    /// <param name="audience">Narrows who receives it over the events WebSocket (never widens the type's declaration); null: no narrowing.</param>
     /// <param name="cancellationToken">Passed to the handlers.</param>
     Task PublishAsync(string type, object? data = null, CliEventAudience? audience = null,
         CancellationToken cancellationToken = default);
@@ -31,6 +31,14 @@ public interface ICliEventBus
     /// <summary>
     /// Subscribes to the events whose type matches <paramref name="pattern"/> (see <see cref="CliEventPattern"/>).
     /// Handlers receive every matching event regardless of its audience. Dispose the result to unsubscribe.
+    /// Broadcast: every server copy that subscribes receives every matching event.
     /// </summary>
     IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler);
+
+    /// <summary>
+    /// <see cref="Subscribe(string, Func{CliEvent, CancellationToken, Task})"/> with options: with <see cref="CliEventSubscribeOptions.Group"/>
+    /// one handler among the copies that subscribe with the same group acts on each event (at least once, retried, then a dead letter).
+    /// A bus that does not know groups subscribes as broadcast.
+    /// </summary>
+    IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler, CliEventSubscribeOptions? options) => Subscribe(pattern, handler);
 }

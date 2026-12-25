@@ -9,12 +9,14 @@ namespace Qodalis.Cli.Abstractions.Events;
 /// <param name="CorrelationId">Links the events of one chain of work.</param>
 /// <param name="CausationId">The id of the event that caused this one.</param>
 /// <param name="Hops">How many events caused this one; anything but a whole number of 1 or more is 0.</param>
+/// <param name="Local">The event never leaves this process: it reaches this copy's broadcast subscribers only.</param>
 public sealed record CliEventPublishOptions(
     string? Id = null,
     string? Source = null,
     string? CorrelationId = null,
     string? CausationId = null,
-    int Hops = 0)
+    int Hops = 0,
+    bool Local = false)
 {
     /// <summary>The source of an event published without one: the server itself.</summary>
     public const string CoreSource = "core";
