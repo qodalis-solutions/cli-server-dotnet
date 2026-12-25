@@ -11,7 +11,7 @@ namespace Qodalis.Cli.Plugin.Cache.Redis;
 /// unless a delete happened while the read was in flight). A delete drops this copy's memory first, then Redis, then announces: the event <c>cache:invalidated</c>
 /// <c>{ origin, keys?, tags?, prefixes? }</c> (internal, never in the history) tells every other copy to drop those from its memory. Announced are deletes and writes that replaced an
 /// entry, never a new key, and never a delete that answers an event every copy received. When Redis refuses a delete, the keys, tags or prefixes stay pending: reads of them miss, the
-/// delete is retried with backoff until it succeeds, and the announcement goes out all the same. With the memory event transport other copies learn nothing and their memory is stale for
+/// delete is retried with backoff until it succeeds, and the announcement goes out all the same with <c>pending: true</c>: a copy that receives it treats those targets as missing for 60 seconds or until the retrying copy announces them again without <c>pending</c>. With the memory event transport other copies learn nothing and their memory is stale for
 /// 30 seconds at most.
 /// </summary>
 public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, IAsyncDisposable
@@ -29,6 +29,9 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
 
     public const int FrontEntries = 2000;
     public const int FrontSeconds = 30;
+
+    /// <summary>How long another copy's refused Redis delete is treated as missing here (contract 25), unless a follow-up announcement without <c>pending</c> comes first.</summary>
+    public const int RemotePendingSeconds = 60;
 
     /// <summary>Waits between the retries of a delete Redis refused (the last one repeats).</summary>
     public static readonly TimeSpan[] RetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30)];
@@ -76,16 +79,15 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
             foreach (var key in List(e.Data, "keys")) await _front.DeleteAsync(key);
             foreach (var tag in List(e.Data, "tags")) await _front.DeleteByTagAsync(tag);
             foreach (var prefix in List(e.Data, "prefixes")) await _front.DeleteByPrefixAsync(prefix);
-            // The origin's Redis delete was refused: the old entry is still behind, so this copy does not read or keep it either, for a while
-            if (e.Data.TryGetValue("pending", out var pending) && (pending is true || pending is JsonElement { ValueKind: JsonValueKind.True } || pending is System.Text.Json.Nodes.JsonNode { } node && node.GetValueKind() == JsonValueKind.True))
+            // The origin's Redis delete was refused: the old entry is still behind, so this copy does not read or keep it either, for 60 seconds or until the
+            // origin announces the same target again without `pending` (its retry succeeded)
+            var isPending = e.Data.TryGetValue("pending", out var pending) && (pending is true || pending is JsonElement { ValueKind: JsonValueKind.True } || pending is System.Text.Json.Nodes.JsonNode { } node && node.GetValueKind() == JsonValueKind.True);
+            var until = _time.GetUtcNow().ToUnixTimeMilliseconds() + RemotePendingSeconds * 1000L;
+            lock (_pendingLock)
             {
-                var until = _time.GetUtcNow().ToUnixTimeMilliseconds() + FrontSeconds * 1000L;
-                lock (_pendingLock)
-                {
-                    foreach (var key in List(e.Data, "keys")) _remoteKeys[key] = until;
-                    foreach (var tag in List(e.Data, "tags")) _remoteTags[tag] = until;
-                    foreach (var prefix in List(e.Data, "prefixes")) _remotePrefixes[prefix] = until;
-                }
+                Note(_remoteKeys, List(e.Data, "keys"), isPending, until);
+                Note(_remoteTags, List(e.Data, "tags"), isPending, until);
+                Note(_remotePrefixes, List(e.Data, "prefixes"), isPending, until);
             }
             Interlocked.Increment(ref _drops);
         });
@@ -102,6 +104,15 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
     }
 
     public async ValueTask DisposeAsync() => await StopAsync();
+
+    private static void Note(Dictionary<string, long> map, List<string> targets, bool pending, long until)
+    {
+        foreach (var target in targets)
+        {
+            if (pending) map[target] = until;
+            else map.Remove(target);
+        }
+    }
 
     private static List<string> List(IReadOnlyDictionary<string, object?> data, string name)
     {
@@ -135,6 +146,23 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
         if (tags != null) data["tags"] = tags.ToList();
         if (prefixes != null) data["prefixes"] = prefixes.ToList();
         return _bus.PublishAsync(CliCacheLimitsAndNames.InvalidatedEvent, data, new CliEventAudience(Internal: true), new CliEventPublishOptions(Source: "cache-redis"));
+    }
+
+    private async Task AnnounceQuietlyAsync(IEnumerable<string>? keys = null, IEnumerable<string>? tags = null, IEnumerable<string>? prefixes = null)
+    {
+        try
+        {
+            await AnnounceAsync(keys, tags, prefixes);
+        }
+        catch (Exception)
+        {
+            // the announcement is best effort: the others forget the target after 60 seconds anyway
+        }
+    }
+
+    private bool IsOwnPending(HashSet<string> set, string target)
+    {
+        lock (_pendingLock) return set.Contains(target);
     }
 
     private bool IsPending(string key, IReadOnlyList<string>? tags = null)
@@ -180,9 +208,10 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
         }
         List<string> keys, tags, prefixes;
         lock (_pendingLock) (keys, tags, prefixes) = ([.. _pendingKeys], [.. _pendingTags], [.. _pendingPrefixes]);
-        foreach (var key in keys) if (await Succeeds(() => _back.DeleteAsync(key))) lock (_pendingLock) _pendingKeys.Remove(key);
-        foreach (var tag in tags) if (await Succeeds(() => _back.DeleteByTagAsync(tag))) lock (_pendingLock) _pendingTags.Remove(tag);
-        foreach (var prefix in prefixes) if (await Succeeds(() => _back.DeleteByPrefixAsync(prefix))) lock (_pendingLock) _pendingPrefixes.Remove(prefix);
+        // A delete that went through is announced again without `pending`: the other copies read the target from Redis again
+        foreach (var key in keys) if (await Succeeds(() => _back.DeleteAsync(key))) { lock (_pendingLock) _pendingKeys.Remove(key); await AnnounceQuietlyAsync(keys: [key]); }
+        foreach (var tag in tags) if (await Succeeds(() => _back.DeleteByTagAsync(tag))) { lock (_pendingLock) _pendingTags.Remove(tag); await AnnounceQuietlyAsync(tags: [tag]); }
+        foreach (var prefix in prefixes) if (await Succeeds(() => _back.DeleteByPrefixAsync(prefix))) { lock (_pendingLock) _pendingPrefixes.Remove(prefix); await AnnounceQuietlyAsync(prefixes: [prefix]); }
         bool more;
         lock (_pendingLock)
         {
@@ -262,14 +291,14 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
     public async Task<int> DeleteByTagAsync(string tag, bool quiet = false, CancellationToken ct = default)
     {
         var n = await DropAsync(() => _front.DeleteByTagAsync(tag, true, ct), () => _back.DeleteByTagAsync(tag, true, ct), 0, () => { lock (_pendingLock) _pendingTags.Add(tag); });
-        if (!quiet) await AnnounceAsync(tags: [tag]);
+        if (!quiet || IsOwnPending(_pendingTags, tag)) await AnnounceAsync(tags: [tag]);
         return n;
     }
 
     public async Task<int> DeleteByPrefixAsync(string prefix, bool quiet = false, CancellationToken ct = default)
     {
         var n = await DropAsync(() => _front.DeleteByPrefixAsync(prefix, true, ct), () => _back.DeleteByPrefixAsync(prefix, true, ct), 0, () => { lock (_pendingLock) _pendingPrefixes.Add(prefix); });
-        if (!quiet) await AnnounceAsync(prefixes: [prefix]);
+        if (!quiet || IsOwnPending(_pendingPrefixes, prefix)) await AnnounceAsync(prefixes: [prefix]);
         return n;
     }
 
