@@ -61,6 +61,7 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         lock (_lock)
         {
             var rows = _tasks.Values
+                .Select(t => AsRead(t, query.Now))
                 .Where(t => query.Status == null || query.Status.Contains(t.Status))
                 .Where(t => string.IsNullOrEmpty(query.Flow) || t.FlowId == query.Flow || t.FlowName == query.Flow)
                 .Where(t => string.IsNullOrEmpty(query.Run) || t.RunId == query.Run)
@@ -71,11 +72,15 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         }
     }
 
-    public Task<FlowTaskCounts> CountTasksAsync(FlowTaskMine mine, CancellationToken ct = default)
+    /// <summary>An open task past its due time reads as expired (the transition itself is written by the sweep or an action).</summary>
+    private static FlowTaskRecord AsRead(FlowTaskRecord task, string? now) =>
+        now != null && task.Status == FlowTaskStatuses.Open && task.DueAt != null && string.CompareOrdinal(task.DueAt, now) <= 0 ? task with { Status = FlowTaskStatuses.Expired } : task;
+
+    public Task<FlowTaskCounts> CountTasksAsync(FlowTaskMine mine, string? now = null, CancellationToken ct = default)
     {
         lock (_lock)
         {
-            var open = _tasks.Values.Where(t => t.Status == FlowTaskStatuses.Open && Matches(t, mine)).ToList();
+            var open = _tasks.Values.Where(t => t.Status == FlowTaskStatuses.Open && !(now != null && t.DueAt != null && string.CompareOrdinal(t.DueAt, now) <= 0) && Matches(t, mine)).ToList();
             return Done(new FlowTaskCounts(open.Count, open.Count(t => t.ClaimedBy?.Id == mine.UserId)));
         }
     }

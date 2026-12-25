@@ -950,6 +950,31 @@ public abstract class FlowsStoreContract : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ReadsAtATime_AnOpenTaskPastItsDueTimeIsNotOpen_IsExpiredInTheMapping_AndNothingIsWritten()
+    {
+        await Store.InsertTaskAsync(TaskOf("t1", t => t with { Actors = new FlowActors { Users = ["ann"] }, DueAt = At(10) }));
+        await Store.InsertTaskAsync(TaskOf("t2", t => t with { Actors = new FlowActors { Users = ["ann"] }, DueAt = At(50) }));
+        await Store.InsertTaskAsync(TaskOf("t3", t => t with { Actors = new FlowActors { Users = ["ann"] } }));
+        await Store.InsertTaskAsync(TaskOf("t4", t => t with { Actors = new FlowActors { Users = ["ann"] }, Status = FlowTaskStatuses.Expired, DueAt = At(5) }));
+        await Store.InsertTaskAsync(TaskOf("t5", t => t with { Actors = new FlowActors { Users = ["ann"] }, Status = FlowTaskStatuses.Cancelled }));
+        var mine = new FlowTaskMine("u-ann", [new FlowActorKey("user", "ann")]);
+        async Task<List<string>> Ids(string[] status, string? now) =>
+            [.. (await Store.ListTasksAsync(new FlowTaskQuery { Mine = mine, Status = status, Now = now, Paging = Paging() })).Items.Select(t => $"{t.Id}:{t.Status}").Order()];
+        // at 20: t1 is past due (the stored row is still open), t2 and t3 are open
+        Assert.Equal(["t2:open", "t3:open"], await Ids(["open"], At(20)));
+        Assert.Equal(["t1:expired", "t4:expired"], await Ids(["expired"], At(20)));
+        Assert.Equal(["t1:expired", "t2:open", "t3:open", "t4:expired"], await Ids(["open", "expired"], At(20)));
+        Assert.Equal(["t5:cancelled"], await Ids(["cancelled"], At(20)));
+        Assert.Equal(2, (await Store.ListTasksAsync(new FlowTaskQuery { Mine = mine, Status = ["open"], Now = At(20), Paging = Paging() })).Total);
+        Assert.Equal(new FlowTaskCounts(2, 0), await Store.CountTasksAsync(mine, At(20)));
+        Assert.Equal(new FlowTaskCounts(1, 0), await Store.CountTasksAsync(mine, At(60)));
+        Assert.Equal(new FlowTaskCounts(3, 0), await Store.CountTasksAsync(mine));
+        // without a time the stored status is what a list shows
+        Assert.Equal(["t1:open", "t2:open", "t3:open"], await Ids(["open"], null));
+        Assert.Equal(FlowTaskStatuses.Open, (await Store.GetTaskAsync("t1"))!.Status);
+    }
+
+    [Fact]
     public async Task SurvivesDocumentsOfEveryShape_UnicodeNestedLarge()
     {
         var draft = Obj("""{"schema":1,"nodes":[{"id":"trigger","type":"trigger.manual","config":{"text":"a \"quoted\" \\ back\nslash","list":[1,{"z":null}]}}],"edges":[]}""");

@@ -67,6 +67,12 @@ public sealed record FlowTaskQuery
     /// <summary>A run id: only the tasks of that run.</summary>
     public string? Run { get; init; }
 
+    /// <summary>
+    /// The time reads are made at: an <c>open</c> task whose due time passed is not open then but <c>expired</c> (reads never write; the sweep and the actions
+    /// make it so in the store). Null: the stored status.
+    /// </summary>
+    public string? Now { get; init; }
+
     /// <summary>Null: every task. Else the open or closed tasks whose actors hold one of the keys, plus those the user claimed.</summary>
     public FlowTaskMine? Mine { get; init; }
 

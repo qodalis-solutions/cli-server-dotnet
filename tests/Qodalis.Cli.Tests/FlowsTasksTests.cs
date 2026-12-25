@@ -436,10 +436,10 @@ public sealed partial class FlowsTasksTests
     public async Task CompletingPastTheDueTimeBeforeTheSweepExpiresTheTask_AndAnswersTaskClosed()
     {
         await using var t = await Rig.StartAsync();
-        await t.MakeAsync("timed2", Obj("""{"due":"1s","form":[]}"""));
+        await t.MakeAsync("timed2", Obj("""{"due":"1h","form":[]}"""));
         await t.StartRunAsync("timed2");
         var id = (await t.FirstTask())["id"]!.GetValue<string>();
-        t.Time.Skew = TimeSpan.FromSeconds(2);
+        t.Time.Skew = TimeSpan.FromHours(2);
         var refused = await t.Post($"/tasks/{id}/complete", "ann", new { outcome = "approve" });
         Assert.Equal(("task_closed", "expired"), (refused["error"]!.GetValue<string>(), refused["status"]!.GetValue<string>()));
     }
@@ -450,14 +450,14 @@ public sealed partial class FlowsTasksTests
         // No worker, no sweep: only the claim and the ticks the test makes touch the task, so nothing can expire it first
         await using var t = await Rig.StartAsync(configure: f => f.Background(false));
         var worker = t.H.Service<FlowWorker>();
-        await t.MakeAsync("timed3", Obj("""{"due":"1s","form":[]}"""));
+        await t.MakeAsync("timed3", Obj("""{"due":"1h","form":[]}"""));
         var runId = await t.StartRunAsync("timed3");
         await worker.TickAsync();
         await worker.SettleAsync();
         var id = (await t.FirstTask())["id"]!.GetValue<string>();
         Assert.Equal("open", (await t.Get($"/tasks/{id}", "ann")).Body!["status"]!.GetValue<string>());
 
-        t.Time.Skew = TimeSpan.FromSeconds(2);
+        t.Time.Skew = TimeSpan.FromHours(2);
         var refused = await t.Post($"/tasks/{id}/claim", "ann");
         Assert.Equal((409, "task_closed", "expired"), (refused.Code, refused["error"]!.GetValue<string>(), refused["status"]!.GetValue<string>()));
         Assert.Equal("expired", (await t.Get($"/tasks/{id}", "ann")).Body!["status"]!.GetValue<string>());
@@ -467,6 +467,58 @@ public sealed partial class FlowsTasksTests
         await worker.SettleAsync();
         var run = await t.RunDone(runId);
         Assert.Equal("""{"result":"late"}""", run.Output!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task ATaskPastItsDueTimeIsClosedToEveryAction_ListsAndTheCount_EvenBeforeTheWorkerTicked_TheRunLeavesByTimeoutOnce()
+    {
+        // No worker ticking in the background and no sweep: only the action, and the ticks the test makes, can touch the task
+        await using var t = await Rig.StartAsync(configure: f => f.Background(false));
+        var worker = t.H.Service<FlowWorker>();
+        await t.MakeAsync("overdue", Obj("""{"due":"1h","form":[]}"""));
+        var actions = new (string Action, string Who, object Body)[]
+        {
+            ("claim", "ann", new { }), ("release", "ann", new { }), ("complete", "ann", new { outcome = "approve" }),
+            ("reassign", "cara", new { actors = new { users = new[] { "bob" } } }), ("cancel", "cara", new { }),
+        };
+        foreach (var (action, who, body) in actions)
+        {
+            var runId = await t.StartRunAsync("overdue", new { amount = 1 });
+            await worker.TickAsync();
+            await worker.SettleAsync();
+            var id = (await t.WaitFor<JsonNode>(async () => (await t.Get($"/tasks?scope=all&run={runId}", "cara")).Body!["items"]!.AsArray().FirstOrDefault()))["id"]!.GetValue<string>();
+            t.Time.Skew += TimeSpan.FromHours(2);
+            // the due time passed and nobody swept: the action expires the task and is refused
+            var answer = await t.Post($"/tasks/{id}/{action}", who, body);
+            Assert.Equal((action, 409, "task_closed", "expired"), (action, answer.Code, answer["error"]!.GetValue<string>(), answer["status"]!.GetValue<string>()));
+            Assert.Equal("expired", (await t.Get($"/tasks/{id}", "cara")).Body!["status"]!.GetValue<string>());
+            // the run is taken out of its wait by its timeout, once
+            await worker.TickAsync();
+            await worker.SettleAsync();
+            Assert.Equal("""{"result":"late"}""", (await t.RunDone(runId)).Output!.ToJsonString());
+        }
+        Assert.Equal(actions.Length, t.Events.OfType("flow:task-expired").Count());
+        Assert.Equal(0, (await t.Tasks.SweepAsync()).Expired);
+
+        // reads never write: a past-due open task is listed and counted as expired, and the stored row stays open
+        var late = await t.StartRunAsync("overdue", new { amount = 2 });
+        await worker.TickAsync();
+        await worker.SettleAsync();
+        var lateId = (await t.WaitFor<JsonNode>(async () => (await t.Get($"/tasks?scope=all&run={late}", "cara")).Body!["items"]!.AsArray().FirstOrDefault()))["id"]!.GetValue<string>();
+        Assert.Equal(1, (await t.Get("/tasks/count", "ann")).Body!["open"]!.GetValue<int>());
+        t.Time.Skew += TimeSpan.FromHours(2);
+        Assert.Equal(0, (await t.Get("/tasks/count", "ann")).Body!["open"]!.GetValue<int>());
+        Assert.Equal(0, (await t.Get("/tasks?status=open", "ann")).Body!["total"]!.GetValue<int>());
+        var expired = (await t.Get($"/tasks?scope=all&status=expired&run={late}", "cara")).Body!["items"]!.AsArray();
+        Assert.Equal(["expired"], expired.Select(x => x!["status"]!.GetValue<string>()));
+        Assert.Equal("expired", (await t.Get($"/tasks?scope=all&status=open,expired&run={late}", "cara")).Body!["items"]![0]!["status"]!.GetValue<string>());
+        Assert.Equal("expired", (await t.Get($"/tasks/{lateId}", "cara")).Body!["status"]!.GetValue<string>());
+        var before = t.Events.OfType("flow:task-expired").Count();
+        Assert.Equal("open", (await t.H.Service<IFlowsStore>().GetTaskAsync(lateId))!.Status);
+        Assert.Equal(before, t.Events.OfType("flow:task-expired").Count());
+        Assert.Equal(1, (await t.Tasks.SweepAsync()).Expired);
+        Assert.Equal(before + 1, t.Events.OfType("flow:task-expired").Count());
+        Assert.Equal("expired", (await t.H.Service<IFlowsStore>().GetTaskAsync(lateId))!.Status);
     }
 
     [Fact]
