@@ -277,11 +277,27 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
                 InputSchema = McpSchema.Object(Props(new JsonObject
                 {
                     ["flow"] = McpSchema.Property("string", "A flow name"), ["status"] = McpSchema.Property("string", "One status or a comma separated list"),
+                    ["waitingFor"] = McpSchema.Property("string", "Only runs that wait for these kinds (task, event, timer, retry, subflow, debugger, queue, worker; comma separated)"),
+                    ["waitingOver"] = McpSchema.Property("string", "Only runs waiting for longer than this duration (30m, 1h, 2d)"),
+                    ["debug"] = McpSchema.Property("boolean", "Only debug runs (true) or only ordinary ones (false)"),
                 }, Paging)),
                 RequiredPermissions = [FlowsPermissions.Read],
                 Annotations = McpToolAnnotations.ReadOnly,
                 CallAsync = Guarded(async (args, caller, ct) => Result(await flows.RunsAsync(caller,
-                    new FlowQuery { Flow = McpSchema.GetString(args, "flow"), Status = McpSchema.GetString(args, "status"), Page = Whole(args, "page"), Size = Whole(args, "size") }, ct))),
+                    new FlowQuery
+                    {
+                        Flow = McpSchema.GetString(args, "flow"), Status = McpSchema.GetString(args, "status"), WaitingFor = McpSchema.GetString(args, "waitingFor"), WaitingOver = McpSchema.GetString(args, "waitingOver"),
+                        Debug = McpSchema.GetBoolean(args, "debug") is { } dbg ? (dbg ? "true" : "false") : null, Page = Whole(args, "page"), Size = Whole(args, "size"),
+                    }, ct))),
+            },
+            new()
+            {
+                Name = "flows_run_explain",
+                Description = "Why a run failed or where it is stuck: its status, what it waits for (waitingFor: a task, an event, a timer, a retry, a child run, the debugger, a full queue or a missing worker), the failing step with its error and rendered input, and for a debug run the trace of every step (evaluations, variables, decision, events)",
+                InputSchema = McpSchema.Object(new JsonObject { ["id"] = McpSchema.Property("string", "The run id") }, "id"),
+                RequiredPermissions = [FlowsPermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller, ct) => Result(await flows.ExplainRunAsync(caller, McpSchema.GetString(args, "id") ?? "", ct))),
             },
             new()
             {

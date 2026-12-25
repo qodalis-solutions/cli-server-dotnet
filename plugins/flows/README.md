@@ -123,6 +123,21 @@ permission the flow lists (403 `permission_escalation`, nothing imported). Audit
 
 Prune (`flows:admin`) is `FlowsService.PruneRunsAsync` and the job `flows:prune-runs`; it has no route.
 
+## Tracing and debugging a run
+
+- **Why a run waits** (every run): `GET /runs/{id}` and each item of `GET /runs` carry `waitingFor` while a run is `queued` or `waiting`: `{ kind, nodeId?, since, until?, ref?, detail? }` with `kind` one of `task`, `event`, `timer`, `retry`,
+  `subflow`, `debugger`, `queue` (the flow has `maxConcurrentRuns` active runs) and `worker` (queued for more than 10 seconds for no other reason). The kind, the step, `since`, `ref` and `detail` are columns of the run row (`WaitKind`,
+  `WaitNodeId`, `WaitSince`, `WaitRef`, `WaitDetail`, migration 8), written when the run parks and cleared by the claim that resumes it; `queue` and `worker` are worked out when the answer is built. `GET /runs` filters with
+  `waitingFor=<kinds>` (comma separated), `waitingOver=<duration>` and `debug=true|false`, and sorts the longest-waiting first with `sort=waiting`.
+- **Debug runs**: `POST /flows/{id}/run` with `debug: true` (needs `flows:edit` besides `flows:run`, else 403 `forbidden`) makes a run that records a `trace` on each step row (column `TraceJson`, at most 64 KB, secrets masked):
+  `evaluations` (each template or expression of the step's config with the value it gave, at most 50, each value cut at 2000 characters), `vars` (at most 16 KB), `decision` (`if`, `switch`, a loop's turn, a task's outcome), `mocked` and
+  `events` (`started`, `retry scheduled`, `parked`, `resumed`, `timed out`, `aborted`, `mocked`). An ordinary run records nothing. The run has `debug: true`.
+- **Pause, step, mock**: the start also takes `pause` (`first` or `each`), `breakpoints` (step ids), `mocks` (`{ "<step>": { "port": "out", "output": {} } }`: the step is not executed; an unknown step or port is 400 `invalid_request`, and
+  a trigger, `end` and `fail` cannot be mocked) and `fromRun` (also without `debug`: the input and trigger payload of another run, which needs `flows:read`). A paused run is `waiting` with `waitingFor.kind = "debugger"` and nothing of the
+  step has run; the pause is a signal wait, so it survives a restart and works across server copies, and ends by itself after one hour: the run is cancelled with the error `debug_timeout`. `POST /runs/{id}/debug`
+  (`flows:edit` and `flows:run`) with `{ action: step | continue | stop, breakpoints?, mocks? }` answers it (409 `not_paused`, 409 `not_debug`); `step` runs the step and pauses before the next, `continue` runs to the next
+  breakpoint, a wait or the end, `stop` cancels. The options live in the run's state (`state.debug`). The demo has `debug-me` to try it on.
+
 ## Commands (`flows`)
 
 They run as the calling principal (a server without sign-in: the system) through `FlowsService`, so the API's permissions and audit apply; a refused or failed
@@ -144,7 +159,10 @@ command is one `Error:` line and exit code 1. Every subcommand takes `--json` (t
 | `flows duplicate <name> --as <new-name>` | `flows:edit` | copies the draft |
 | `flows delete <name> --yes [--force]` | `flows:edit` | `--force` cancels active runs |
 | `flows run <name> [--input <json>] [--draft] [--wait]` | `flows:run` | `--wait` prints the final status; exit code 0 only for `completed` |
-| `flows runs [list] [--flow <name>] [--status <list>] [--skip n --take n]` | `flows:read` | newest first |
+| `flows run <name> --debug [--pause first\|each] [--break <step>] [--mock '<step>=<port>[:<json>]'] [--from-run <id>]` | `flows:run`, `flows:edit` | a debug run |
+| `flows run show <id>`, `flows run trace <id> [--step <id>]` | `flows:read` | what the run waits for, in words; the trace per step |
+| `flows run debug <id> step\|continue\|stop [--break ...] [--mock ...]` | `flows:run`, `flows:edit` | answers a paused run |
+| `flows runs [list] [--flow <name>] [--status <list>] [--waiting-for <kind>] [--waiting-over 1h] [--debug] [--skip n --take n]` | `flows:read` | newest first |
 | `flows runs show <id>` | `flows:read` | the run with its steps |
 | `flows runs cancel <id>`, `flows runs retry <id>` | `flows:run` | |
 | `flows runs prune --older <30d\|12h\|90m> --yes` | `flows:admin` | finished runs only; at least 1m |
@@ -155,7 +173,7 @@ Registered with `AddFlows()` and listed when MCP is on, by the caller's permissi
 
 | Tool | Permission | |
 |---|---|---|
-| `flows_list`, `flows_get`, `flows_steps`, `flows_schema`, `flows_check_yaml`, `flows_export`, `flows_validate`, `flows_runs`, `flows_run_get` | `flows:read` | read-only hint |
+| `flows_list`, `flows_get`, `flows_steps`, `flows_schema`, `flows_check_yaml`, `flows_export`, `flows_validate`, `flows_runs`, `flows_run_get`, `flows_run_explain` (why a run failed or where it is stuck) | `flows:read` | read-only hint |
 | `flows_save_draft` (creates, or saves the draft with `expectedRevision`; `yaml` instead of `definition`) | `flows:edit` | |
 | `flows_import` (`yaml`, `overwrite`) | `flows:edit` | |
 | `flows_publish`, `flows_set_enabled` | `flows:publish` | |
@@ -279,7 +297,7 @@ Listed when the plugin is mounted (it shares them as an `IFlowStepProvider` in t
 
 ## Demo
 
-`demo/` (the demo server) loads `demo/flows/*.flow.yaml` as read-only files (`hello`, `roll-dice`, `weather-check`, `welcome-user`, `notify-on-call`, `failed-job-alert`, `nightly-report`,
+`demo/` (the demo server) loads `demo/flows/*.flow.yaml` as read-only files (`hello`, `debug-me`, `roll-dice`, `weather-check`, `welcome-user`, `notify-on-call`, `failed-job-alert`, `nightly-report`,
 `order-fulfilment`, `refund-approval`, `employee-onboarding`, `incident-response`) and one flow from code (`hello-from-code`, `AddFlow`), the host step `demo.roll_dice`, the custom actions `custom.greet` and `custom.create_account`, five example runtime jobs
 (`demo/Jobs/*.job.yaml`) and the people of the task examples: `ann` (group `finance`) and `bob` (group `it`), password `demo`, next to `root`/`root`. `scripts/flows-demo-smoke.sh`
 starts it for real and runs the examples through the API.

@@ -1073,6 +1073,37 @@ public sealed partial class FlowsService
         };
     }
 
+    /// <summary>Why a run failed or where it is stuck (23.4): its status, what it waits for, the failing step with its error and input, and the trace of every step of a debug run.</summary>
+    public async Task<JsonObject> ExplainRunAsync(CliPrincipal caller, string id, CancellationToken ct = default)
+    {
+        var run = await RunAsync(caller, id, ct);
+        var rows = new List<FlowRunStepRecord>();
+        for (var page = 1; page <= 10; page++)
+        {
+            var chunk = await StepsAsync(caller, id, new FlowQuery { Page = page.ToString(), Size = "100" }, ct);
+            rows.AddRange(chunk.Items);
+            if (page * 100 >= chunk.Total) break;
+        }
+        var failing = rows.LastOrDefault(r => r.Status is "failed" or "timed_out")
+            ?? (TextOf(run.Error?["nodeId"]) is { Length: > 0 } errorNode ? rows.LastOrDefault(r => r.NodeId == errorNode) : null);
+        var explained = new JsonObject { ["runId"] = run.Id, ["flow"] = run.FlowName, ["version"] = run.FlowVersion, ["status"] = run.Status, ["debug"] = run.Debug };
+        if (run.WaitingFor != null) explained["waitingFor"] = JsonSerializer.SerializeToNode(run.WaitingFor, FlowsJsonAttribute.Options);
+        if (run.Error != null) explained["error"] = run.Error.DeepClone();
+        if (failing != null)
+            explained["failingStep"] = new JsonObject
+            {
+                ["nodeId"] = failing.NodeId, ["type"] = failing.Type, ["status"] = failing.Status, ["attempt"] = failing.Attempt,
+                ["error"] = failing.Error?.DeepClone(), ["input"] = failing.Input?.DeepClone(), ["output"] = failing.Output?.DeepClone(),
+            };
+        explained["steps"] = new JsonArray([.. rows.Select(r =>
+        {
+            var item = new JsonObject { ["nodeId"] = r.NodeId, ["visit"] = r.Visit, ["status"] = r.Status, ["port"] = r.Port };
+            if (r.Trace != null) item["trace"] = r.Trace.DeepClone();
+            return (JsonNode?)item;
+        })]);
+        return explained;
+    }
+
     public async Task<FlowPage<FlowRunStepRecord>> StepsAsync(CliPrincipal caller, string id, FlowQuery? query = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);

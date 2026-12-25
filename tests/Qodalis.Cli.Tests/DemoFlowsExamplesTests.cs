@@ -11,7 +11,7 @@ public sealed class DemoFlowsExamplesTests
 {
     private static readonly string[] FlowFiles =
     [
-        "employee-onboarding", "failed-job-alert", "hello", "incident-response", "nightly-report", "notify-on-call",
+        "debug-me", "employee-onboarding", "failed-job-alert", "hello", "incident-response", "nightly-report", "notify-on-call",
         "order-fulfilment", "refund-approval", "roll-dice", "weather-check", "welcome-user",
     ];
 
@@ -108,6 +108,37 @@ public sealed class DemoFlowsExamplesTests
         await RunAsync(root, "hello-from-code", new { }, "completed");
         var onCall = await RunAsync(root, "notify-on-call", new { message = "disk is full" }, "completed");
         Assert.True(onCall["output"]!["sent"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Demo_DebugMe_CanBeDebugged_PauseFirstStepTraceContinue()
+    {
+        await using var factory = new WebApplicationFactory<demo::Program>();
+        var root = await SignedInAsync(factory, "root", "root");
+
+        var started = await PostAsync(root, $"{Api}/flows/debug-me/run", new { input = new { amount = 1500 }, debug = true, pause = "first" });
+        var runId = started["runId"]!.GetValue<string>();
+        var paused = await WaitAsync(async () =>
+        {
+            var run = await GetAsync(root, $"{Api}/flows/runs/{runId}");
+            return run["waitingFor"]?["kind"]?.GetValue<string>() == "debugger" ? run : null;
+        }, "the pause before the first step");
+        Assert.Equal("quote", paused["waitingFor"]!["nodeId"]!.GetValue<string>());
+        await PostAsync(root, $"{Api}/flows/runs/{runId}/debug", new { action = "step" });
+        await WaitAsync(async () => (await GetAsync(root, $"{Api}/flows/runs/{runId}"))["waitingFor"]?["nodeId"]?.GetValue<string>() == "big" ? true : null, "the pause before big");
+        await PostAsync(root, $"{Api}/flows/runs/{runId}/debug", new { action = "continue" });
+        // 1500 > 1000: the run takes the branch that waits a minute
+        var parked = await WaitAsync(async () =>
+        {
+            var run = await GetAsync(root, $"{Api}/flows/runs/{runId}");
+            return run["waitingFor"]?["kind"]?.GetValue<string>() == "timer" ? run : null;
+        }, "the wait of the long branch");
+        Assert.Equal("pause", parked["waitingFor"]!["nodeId"]!.GetValue<string>());
+        var steps = await GetAsync(root, $"{Api}/flows/runs/{runId}/steps");
+        var quote = steps["items"]!.AsArray().Single(r => r!["nodeId"]!.GetValue<string>() == "quote")!;
+        Assert.Contains("Order of 1500", quote["trace"]!["evaluations"]!.ToJsonString());
+        var big = steps["items"]!.AsArray().Single(r => r!["nodeId"]!.GetValue<string>() == "big")!;
+        Assert.Equal("true", big["trace"]!["decision"]!["port"]!.GetValue<string>());
     }
 
     [Fact]
