@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
 using Qodalis.Cli.Extensions;
 using Qodalis.Cli.Security;
@@ -39,6 +40,39 @@ public sealed class AllowedHostsTests
         Assert.Equal("host_not_allowed", JsonDocument.Parse(await refused.Content.ReadAsStringAsync()).RootElement.GetProperty("code").GetString());
         foreach (var host in new[] { "localhost:8047", "app.localhost", "127.0.0.1:8047", "10.0.0.5", "[::1]:8047" })
             Assert.Equal(HttpStatusCode.OK, (await Get(h, host)).StatusCode);
+    }
+
+    [Fact]
+    public async Task WhenForwardedHostsAreTrusted_BothTheForwardedHostAndTheHostMustBeAllowed()
+    {
+        await using var h = await ConfigTestHost.StartAsync(cli =>
+        {
+            cli.SetAllowedHosts("app.example", "internal.example");
+            cli.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(o => o.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedHost);
+        });
+        async Task<HttpStatusCode> Forwarded(string host, string forwarded)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, Version);
+            request.Headers.Host = host;
+            request.Headers.Add("X-Forwarded-Host", forwarded);
+            return (await h.Client.SendAsync(request)).StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.OK, await Forwarded("internal.example", "app.example"));
+        Assert.Equal(HttpStatusCode.Forbidden, await Forwarded("internal.example", "evil.example"));
+        Assert.Equal(HttpStatusCode.Forbidden, await Forwarded("evil.example", "app.example"));
+        // a forwarded host with a port, or a list of them (the first is the client's)
+        Assert.Equal(HttpStatusCode.OK, await Forwarded("internal.example", "app.example:443"));
+        Assert.Equal(HttpStatusCode.Forbidden, await Forwarded("internal.example", "app.example, evil.example"));
+    }
+
+    [Fact]
+    public async Task WhenForwardedHostsAreNotTrusted_TheForwardedHeaderIsIgnoredByTheGuard()
+    {
+        await using var h = await ConfigTestHost.StartAsync(cli => cli.SetAllowedHosts("app.example"));
+        var request = new HttpRequestMessage(HttpMethod.Get, Version);
+        request.Headers.Host = "app.example";
+        request.Headers.Add("X-Forwarded-Host", "evil.example");
+        Assert.Equal(HttpStatusCode.OK, (await h.Client.SendAsync(request)).StatusCode);
     }
 
     [Fact]
