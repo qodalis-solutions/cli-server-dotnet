@@ -59,6 +59,9 @@ internal sealed class FlowRunState
     public Dictionary<string, int> Visits { get; } = new(StringComparer.Ordinal);
     public int StepCount { get; set; }
 
+    /// <summary>The active time (milliseconds) the run used in earlier claims: <c>maxRunSeconds</c> counts it, so a reclaimed run does not get a new budget.</summary>
+    public long ActiveMs { get; set; }
+
     /// <summary>The last failure that was routed on (an error branch or <c>continue</c>): <c>{ step, code, message }</c>, <c>run.error</c> in the context.</summary>
     public JsonObject? LastError { get; set; }
 
@@ -71,6 +74,7 @@ internal sealed class FlowRunState
             Vars = json["vars"] is JsonObject vars ? (JsonObject)vars.DeepClone() : new JsonObject(),
             Steps = json["steps"] is JsonObject steps ? (JsonObject)steps.DeepClone() : new JsonObject(),
             StepCount = FlowExpression.IsNumber(json["stepCount"], out var count) ? (int)count : 0,
+            ActiveMs = FlowExpression.IsNumber(json["activeMs"], out var active) ? (long)active : 0,
             LastError = json["lastError"] is JsonObject lastError ? (JsonObject)lastError.DeepClone() : null,
         };
         foreach (var token in (json["tokens"] as JsonArray ?? []).OfType<JsonObject>())
@@ -108,6 +112,7 @@ internal sealed class FlowRunState
             ["visits"] = visits,
             ["stepCount"] = StepCount,
         };
+        if (ActiveMs > 0) json["activeMs"] = ActiveMs;
         if (LastError != null) json["lastError"] = LastError.DeepClone();
         return json;
     }
@@ -222,6 +227,9 @@ public sealed class FlowEngine
 
         /// <summary>When this server picked the run up (a start or a resume after a wait): <c>maxRunSeconds</c> counts from here.</summary>
         public required DateTimeOffset ResumedAt { get; init; }
+
+        /// <summary>The active time of the earlier claims, as the state said when this one began.</summary>
+        public long BaseActiveMs { get; set; }
     }
 
     private DateTimeOffset Now() => _time.GetUtcNow();
@@ -263,6 +271,7 @@ public sealed class FlowEngine
             AnnounceStart = run.StartedAt == null,
             ResumedAt = Now(),
         };
+        w.BaseActiveMs = w.State.ActiveMs;
         // A run created without reading the definition (event and schedule starts) begins with its initial variables
         if (w.State.StepCount == 0 && w.State.Tokens.Count > 0 && w.State.Tokens[0].NodeId == FlowModel.TriggerNodeId && w.State.Vars.Count == 0)
             w.State.Vars = (JsonObject)w.Graph.Variables.DeepClone();
@@ -391,7 +400,7 @@ public sealed class FlowEngine
         var now = Now();
         var started = w.Run.StartedAt != null ? ParseIso(w.Run.StartedAt) : now;
         if ((now - started).TotalMilliseconds > MaxRunDays * 86_400_000d) return "life";
-        return (now - w.ResumedAt).TotalMilliseconds > MaxRunSeconds * 1000d ? "active" : null;
+        return w.BaseActiveMs + (now - w.ResumedAt).TotalMilliseconds > MaxRunSeconds * 1000d ? "active" : null;
     }
 
     internal static DateTimeOffset ParseIso(string text) =>
@@ -908,6 +917,7 @@ public sealed class FlowEngine
     {
         if (w.Lost) return false;
         JsonObject? stateJson = null;
+        w.State.ActiveMs = w.BaseActiveMs + (long)Math.Max(0, (Now() - w.ResumedAt).TotalMilliseconds);
         if (!w.Trimmed && SizeOf(stateJson = w.State.ToJson()) > MaxStateBytes)
         {
             w.Trimmed = true;

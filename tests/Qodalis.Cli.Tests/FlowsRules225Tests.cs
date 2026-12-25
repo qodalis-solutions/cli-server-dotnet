@@ -46,4 +46,32 @@ public class FlowsRules225Tests
         var run = await env.Service.RunAsync(Root, runId);
         Assert.Equal("timed_out", run.Status);
     }
+
+    // ------------------------------------------------------------------ maxRunSeconds counts across claims
+
+    [Fact]
+    public async Task TheActiveTimeARunUsedIsKeptInItsState_SoAnotherClaimDoesNotGetANewBudget()
+    {
+        await using var env = new FlowsServiceEnv(new FlowsServiceEnvOptions { Settings = new JsonObject { ["maxRunSeconds"] = 10.0 } });
+        env.Registry.Register(new FlowStepType
+        {
+            Type = "demo.slow", Title = "Slow", Group = "demo", Ports = ["out"], ConfigSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
+            Execute = (_, _) =>
+            {
+                env.Advance(TimeSpan.FromSeconds(6));
+                return Task.FromResult(FlowStepResult.Next("out"));
+            },
+        }, "demo");
+        await env.StartAsync();
+        await PublishAsync(env, "slowpoke",
+            [Node("trigger", "trigger.manual"), Node("a", "demo.slow"), Node("w", "control.wait", new JsonObject { ["duration"] = "1h" }), Node("b", "demo.slow"), Node("done", "control.end")],
+            [Edge("trigger", "a"), Edge("a", "w"), Edge("w", "b"), Edge("b", "done")]);
+        var runId = await env.Service.StartRunAsync("slowpoke", new FlowRunRequest { Input = new JsonObject() }, Root);
+        await env.SettleAsync();
+        Assert.Equal("waiting", (await env.Raw.GetRunAsync(runId))!.Status);
+        env.Advance(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(1));
+        await env.SettleAsync();
+        // 6 s before the wait and 6 s after it are 12 s of work against a budget of 10
+        Assert.Equal("timed_out", (await env.Service.RunAsync(Root, runId)).Status);
+    }
 }
