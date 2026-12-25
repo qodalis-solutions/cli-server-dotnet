@@ -115,7 +115,7 @@ public sealed partial class FlowWebhooks
         JsonNode data;
         try
         {
-            data = raw.Length == 0 || raw.All(b => b is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n') ? new JsonObject() : JsonNode.Parse(raw)!;
+            data = raw.Length == 0 || raw.All(b => b is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n') ? new JsonObject() : FlowExpression.WholeNumbers(JsonNode.Parse(raw))!;
         }
         catch (Exception e) when (e is JsonException or ArgumentNullException)
         {

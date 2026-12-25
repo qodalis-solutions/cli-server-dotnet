@@ -29,7 +29,7 @@ public sealed class FlowExpressionVectorTests
         else
         {
             var actual = Run();
-            Assert.True(FlowExpression.DeepEqual(actual, c["result"]), $"expected {FlowExpression.CompactJson(c["result"])} but got {FlowExpression.CompactJson(actual)}");
+            Assert.True(FlowVectors.Same(c["result"], actual), $"expected {FlowExpression.CompactJson(c["result"])} but got {FlowExpression.CompactJson(actual)}");
         }
     }
 }

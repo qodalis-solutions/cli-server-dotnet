@@ -137,7 +137,7 @@ public static class HttpAction
             {
                 try
                 {
-                    parsed = JsonNode.Parse(content);
+                    parsed = Qodalis.Cli.Expressions.FlowExpression.WholeNumbers(JsonNode.Parse(content));
                 }
                 catch (JsonException)
                 {

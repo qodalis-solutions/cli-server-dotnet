@@ -710,6 +710,7 @@ public sealed class FlowEngine
     private async Task<bool> ApplyResultAsync(Work w, CompiledNode node, FlowToken tok, StepRow row, FlowStepResult result)
     {
         var state = w.State;
+        result = NormalizeNumbers(result);
 
         if (result is FlowStepWait wait)
         {
@@ -801,6 +802,15 @@ public sealed class FlowEngine
         return true;
     }
 
+    /// <summary>A step's output, note and variables leave with whole numbers without a fraction (see <see cref="FlowExpression.WholeNumbers"/>).</summary>
+    private static FlowStepResult NormalizeNumbers(FlowStepResult result) => result switch
+    {
+        FlowStepNext next => next with { Output = FlowExpression.WholeNumbers(next.Output?.DeepClone()), Vars = next.Vars == null ? null : (JsonObject?)FlowExpression.WholeNumbers(next.Vars.DeepClone()) },
+        FlowStepEnd end => end with { Output = FlowExpression.WholeNumbers(end.Output?.DeepClone()) },
+        FlowStepWait wait => wait with { Note = FlowExpression.WholeNumbers(wait.Note?.DeepClone()) },
+        _ => result,
+    };
+
     private static string Truncate(string text) => text.Length > RowPreviewChars ? text[..RowPreviewChars] : text;
 
     /// <summary>Completes the node that waited; false when the run ended instead (a failed wait with no branch) or waits again (a retry).</summary>
@@ -809,7 +819,7 @@ public sealed class FlowEngine
         var row = await LoadRowAsync(w, w.State.StepCount, node, tok.Attempt);
         if (tok.Signal)
         {
-            var delivered = tok.Result;
+            var delivered = FlowExpression.WholeNumbers(tok.Result) as JsonObject;
             if (delivered?["error"] is JsonObject failed)
                 return await FailStepAsync(w, node, tok, row, new StepFailure(FlowModel.Text(failed, "code") ?? "step_error", FlowModel.Text(failed, "message") ?? "the wait failed"));
             // Woken by a signal: its result decides the port; woken by the clock: the step timed out

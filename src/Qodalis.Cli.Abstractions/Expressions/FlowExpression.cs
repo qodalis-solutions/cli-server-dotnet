@@ -836,9 +836,48 @@ public static class FlowExpression
     /// <summary>A node to put into a new array: one that already has a parent is copied.</summary>
     private static JsonNode Parented(this JsonNode node) => node.Parent == null ? node : node.DeepClone();
 
-    /// <summary>Evaluates a parsed expression on a context (an object). Never throws.</summary>
+    /// <summary>Evaluates a parsed expression on a context (an object). Never throws. A whole number in the result has no fraction (see <see cref="WholeNumbers"/>).</summary>
     public static JsonNode? Evaluate(FlowExpressionNode expression, JsonNode? context, FlowEvalOptions? options = null) =>
-        Run(expression, context, options ?? new FlowEvalOptions());
+        WholeNumbers(Run(expression, context, options ?? new FlowEvalOptions()));
+
+    private const double MaxSafeInteger = 9007199254740991d;
+
+    /// <summary>
+    /// A number that is integral and within the safe integer range (|n| &lt;= 2^53-1) is stored and sent without a fraction or exponent (<c>1400</c>, never <c>1400.0</c>
+    /// or <c>1.4E+3</c>), as Node's <c>JSON.stringify</c> writes it. Values that come from text (a parsed body, a decimal) keep the text they were written in, so every
+    /// entry point of a value runs it through this. Containers are changed in place; the answer is the node itself, or, for a number that had to change, a new one.
+    /// </summary>
+    public static JsonNode? WholeNumbers(JsonNode? node)
+    {
+        switch (node)
+        {
+            case null:
+                return null;
+            case JsonObject obj:
+                foreach (var key in obj.Select(e => e.Key).ToList())
+                {
+                    var child = obj[key];
+                    var fixedChild = WholeNumbers(child);
+                    if (!ReferenceEquals(child, fixedChild)) obj[key] = fixedChild;
+                }
+                return obj;
+            case JsonArray array:
+                for (var i = 0; i < array.Count; i++)
+                {
+                    var child = array[i];
+                    var fixedChild = WholeNumbers(child);
+                    if (!ReferenceEquals(child, fixedChild)) array[i] = fixedChild;
+                }
+                return array;
+            default:
+                if (IsNumber(node, out var d) && d == Math.Floor(d) && Math.Abs(d) <= MaxSafeInteger)
+                {
+                    var whole = (long)d;
+                    if (node.ToJsonString() != whole.ToString(CultureInfo.InvariantCulture)) return JsonValue.Create(whole);
+                }
+                return node;
+        }
+    }
 
     /// <summary>Parses and evaluates an expression. Throws <see cref="FlowExpressionException"/> when it does not parse.</summary>
     public static JsonNode? Evaluate(string expression, JsonNode? context, FlowEvalOptions? options = null) =>

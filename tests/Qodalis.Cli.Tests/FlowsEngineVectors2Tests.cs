@@ -18,7 +18,7 @@ public class FlowsEngineVectors2Tests
     public static IEnumerable<object[]> Cases() => FlowVectors.Rows(File);
 
     [Fact]
-    public void HasThe60CasesOfTheContract() => Assert.Equal(60, ((JsonArray)FlowVectors.Load(File)["cases"]!).Count);
+    public void HasThe61CasesOfTheContract() => Assert.Equal(61, ((JsonArray)FlowVectors.Load(File)["cases"]!).Count);
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -36,12 +36,13 @@ public class FlowsEngineVectors2Tests
         {
             var got = (JsonObject?)actual["error"];
             Assert.NotNull(got);
-            foreach (var (key, value) in wantError) Assert.True(FlowExpression.DeepEqual(value, got![key]), $"error.{key}: expected {Names(value)} but got {Names(got[key])}");
+            foreach (var (key, value) in wantError) Assert.True(FlowVectors.Same(value, got![key]), $"error.{key}: expected {Names(value)} but got {Names(got[key])}");
         }
         else Assert.Null(actual["error"]);
+        if (want["refusals"] != null) Assert.True(FlowVectors.Same(want["refusals"], actual["refusals"]), $"refusals: expected {Names(want["refusals"])} but got {Names(actual["refusals"])}");
         foreach (var key in new[] { "output", "vars", "steps", "tasks", "runs" })
-            Assert.True(FlowExpression.DeepEqual(want[key], actual[key]), $"{key}: expected {Names(want[key])} but got {Names(actual[key])}");
-        if (want["requests"] != null) Assert.True(FlowExpression.DeepEqual(want["requests"], actual["requests"]), $"requests: expected {Names(want["requests"])} but got {Names(actual["requests"])}");
+            Assert.True(FlowVectors.Same(want[key], actual[key]), $"{key}: expected {Names(want[key])} but got {Names(actual[key])}");
+        if (want["requests"] != null) Assert.True(FlowVectors.Same(want["requests"], actual["requests"]), $"requests: expected {Names(want["requests"])} but got {Names(actual["requests"])}");
         if (want["leaked"] != null) Assert.Equal((bool)want["leaked"]!, (bool)actual["leaked"]!);
     }
 
@@ -76,6 +77,8 @@ public class FlowsEngineVectors2Tests
             : Root;
         var runId = await env.Service.StartRunAsync(flowName, new FlowRunRequest { Input = c["trigger"]?["input"]?.DeepClone() ?? new JsonObject(), Draft = draft }, caller);
         await env.SettleAsync();
+        var refusals = new JsonArray();
+        var expectsRefusals = ((JsonObject)c["expect"]!)["refusals"] != null;
         foreach (var step in (JsonArray?)c["timeline"] ?? [])
         {
             var s = (JsonObject)step!;
@@ -84,11 +87,21 @@ public class FlowsEngineVectors2Tests
             else if (s["signal"] is JsonObject signal)
                 await (env.Signal ?? throw new NotSupportedException("no signal hook"))(runId, (string)signal["nodeId"]!, (JsonObject?)signal["result"]);
             else if (s["completeTask"] is JsonObject complete)
-                await (env.CompleteTask ?? throw new NotSupportedException("no complete-task hook"))(runId, (string)complete["nodeId"]!, (string?)complete["by"] ?? "ann", (string)complete["outcome"]!, (JsonObject?)complete["values"]);
+            {
+                try
+                {
+                    await (env.CompleteTask ?? throw new NotSupportedException("no complete-task hook"))(runId, (string)complete["nodeId"]!, (string?)complete["by"] ?? "ann", (string)complete["outcome"]!, (JsonObject?)complete["values"]);
+                }
+                catch (FlowsException refused) when (expectsRefusals)
+                {
+                    refusals.Add(new JsonObject { ["nodeId"] = (string)complete["nodeId"]!, ["code"] = refused.Code, ["status"] = refused.Details?["status"]?.DeepClone() });
+                }
+            }
             else if (s["cancelTask"] is JsonObject cancel)
                 await (env.CancelTask ?? throw new NotSupportedException("no cancel-task hook"))(runId, (string)cancel["nodeId"]!);
             else if (s["cancelRun"] != null) await env.Service.CancelAsync(Root, runId);
-            await env.SettleAsync();
+            // `noSettle`: the worker does not tick before the next step (an answer that comes after the due time and before any tick)
+            if (!(s["noSettle"] is { } ns && (bool)ns)) await env.SettleAsync();
         }
 
         var run = await env.Service.RunAsync(Root, runId);
@@ -101,6 +114,7 @@ public class FlowsEngineVectors2Tests
             if (run.Error["nodeId"] is { } node && FlowExpression.ToText(node).Length > 0) error["nodeId"] = node.DeepClone();
             summary["error"] = error;
         }
+        summary["refusals"] = refusals;
         summary["output"] = run.Output?.DeepClone();
         summary["vars"] = run.State["vars"]?.DeepClone() ?? new JsonObject();
         summary["steps"] = new JsonArray([.. rows.Select(r =>

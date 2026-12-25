@@ -802,13 +802,14 @@ public sealed partial class FlowsService
         var triggerNode = (definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => TextOf(n["id"]) == FlowModel.TriggerNodeId);
         var manual = triggerNode != null && TextOf(triggerNode["type"]) == "trigger.manual" ? triggerNode["config"] as JsonObject : null;
         var schema = manual?["inputSchema"] as JsonObject;
-        JsonNode input = request.Input ?? new JsonObject();
+        var given = FlowExpression.WholeNumbers(request.Input?.DeepClone());
+        JsonNode input = given ?? new JsonObject();
         if (manual?["params"] is JsonArray parameters)
         {
             // Parameters: the shared check, defaults applied, no value the list does not name
             try
             {
-                input = ParameterList.Check(parameters, request.Input);
+                input = FlowExpression.WholeNumbers(ParameterList.Check(parameters, given))!;
             }
             catch (ParameterValuesException ex)
             {
