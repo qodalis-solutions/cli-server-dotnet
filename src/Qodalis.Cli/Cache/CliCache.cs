@@ -491,33 +491,39 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         return new CliCacheView(this, $"{name}:");
     }
 
-    public IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags) => InvalidateOn(pattern, tags, "");
+    public IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags) => InvalidateOn(pattern, tags, "", null);
 
-    internal IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags, string prefix) => Subscribe(pattern, e =>
+    public IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags, string? title) => InvalidateOn(pattern, tags, "", title);
+
+    internal IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags, string prefix, string? title) => Subscribe(pattern, e =>
     {
         List<string> list;
         try { list = [.. tags(e)]; } catch (Exception) { return; }
         foreach (var tag in list) _ = DeleteTag(prefix + tag, true).ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
-    });
+    }, title ?? DefaultTitle(prefix));
 
-    public IDisposable InvalidatePrefixOn(string pattern, Func<CliEvent, IEnumerable<string>> prefixes) => InvalidatePrefixOn(pattern, prefixes, "");
+    public IDisposable InvalidatePrefixOn(string pattern, Func<CliEvent, IEnumerable<string>> prefixes) => InvalidatePrefixOn(pattern, prefixes, "", null);
+
+    public IDisposable InvalidatePrefixOn(string pattern, Func<CliEvent, IEnumerable<string>> prefixes, string? title) => InvalidatePrefixOn(pattern, prefixes, "", title);
+
+    private static string DefaultTitle(string prefix) => $"Drops cached entries{(prefix.Length > 0 ? $" of {prefix.TrimEnd(':')}" : "")} when this event happens";
 
     /// <summary>Deletes the entries under the prefixes an event names (the views prepend their own).</summary>
-    internal IDisposable InvalidatePrefixOn(string pattern, Func<CliEvent, IEnumerable<string>> prefixes, string basePrefix) => Subscribe(pattern, e =>
+    internal IDisposable InvalidatePrefixOn(string pattern, Func<CliEvent, IEnumerable<string>> prefixes, string basePrefix, string? title) => Subscribe(pattern, e =>
     {
         List<string> list;
         try { list = [.. prefixes(e)]; } catch (Exception) { return; }
         foreach (var prefix in list) _ = DeletePrefix(basePrefix + prefix, true).ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
-    });
+    }, title ?? DefaultTitle(basePrefix));
 
-    private IDisposable Subscribe(string pattern, Action<CliEvent> handler)
+    private IDisposable Subscribe(string pattern, Action<CliEvent> handler, string title)
     {
         if (_bus == null) return new Noop();
         var sub = _bus.Subscribe(pattern, (e, _) =>
         {
             handler(e);
             return Task.CompletedTask;
-        });
+        }, new CliEventSubscribeOptions { Title = title });
         lock (_subscriptions) _subscriptions.Add(sub);
         return new Unsubscribe(sub, () => { lock (_subscriptions) _subscriptions.Remove(sub); });
     }
@@ -721,9 +727,13 @@ internal sealed class CliCacheView(CliCache root, string prefix) : ICliCache
         return new CliCacheView(root, $"{prefix}{name}:");
     }
 
-    public IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags) => root.InvalidateOn(pattern, tags, prefix);
+    public IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags) => root.InvalidateOn(pattern, tags, prefix, null);
 
-    public IDisposable InvalidatePrefixOn(string pattern, Func<CliEvent, IEnumerable<string>> prefixes) => root.InvalidatePrefixOn(pattern, prefixes, prefix);
+    public IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags, string? title) => root.InvalidateOn(pattern, tags, prefix, title);
+
+    public IDisposable InvalidatePrefixOn(string pattern, Func<CliEvent, IEnumerable<string>> prefixes) => root.InvalidatePrefixOn(pattern, prefixes, prefix, null);
+
+    public IDisposable InvalidatePrefixOn(string pattern, Func<CliEvent, IEnumerable<string>> prefixes, string? title) => root.InvalidatePrefixOn(pattern, prefixes, prefix, title);
 
     public ICliCache Local => root.Local is CliCache local && !ReferenceEquals(local, root) ? new CliCacheView(local, prefix) : this;
 

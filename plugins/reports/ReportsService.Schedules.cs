@@ -419,7 +419,7 @@ public sealed partial class ReportsService
     }
 
     internal IDisposable? SubscribeSchedules(ICliEventBus bus) =>
-        Registry == null || !_options.Background ? null : bus.Subscribe(SchedulesChangedEvent, async (_, ct) =>
+        Registry == null || !_options.Background ? null : bus.ForSource(ReportsEvents.Source)!.Subscribe(SchedulesChangedEvent, async (_, ct) =>
         {
             try
             {
@@ -429,7 +429,7 @@ public sealed partial class ReportsService
             {
                 Warn("reloading schedules failed", ex);
             }
-        });
+        }, new CliEventSubscribeOptions { Title = "Reloads the report schedules", System = true });
 
     internal void LogWarning(string message, Exception? ex) => Warn(message, ex);
 }

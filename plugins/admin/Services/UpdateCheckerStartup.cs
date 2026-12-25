@@ -25,11 +25,11 @@ internal sealed class UpdateCheckerStartup(UpdateChecker? checker, ICliEventBus?
         {
             foreach (var type in new[] { ServerPluginMarketplace.ChangedEvent, ConsoleMarketplace.ExtensionsChangedEvent })
             {
-                subscriptions.Add(bus.Subscribe(type, (_, _) =>
+                subscriptions.Add(bus.ForSource(AdminEvents.Source)!.Subscribe(type, (_, _) =>
                 {
                     checker.RefreshInstalled();
                     return Task.CompletedTask;
-                }));
+                }, new CliEventSubscribeOptions { Title = "Checks the installed plugins for updates again", System = true }));
             }
         }
         lock (_lock)

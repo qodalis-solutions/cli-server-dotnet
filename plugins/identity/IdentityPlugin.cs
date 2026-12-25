@@ -146,7 +146,7 @@ internal sealed class IdentityHost(IdentityService service, AuthService auth, Id
         _subscription = bus?.ForSource("identity").Subscribe(UsersEvents.UserDeleted, async (e, _) =>
         {
             if (e.Data.TryGetValue("userId", out var id) && id is string userId && userId.Length > 0) await service.OnUserDeletedAsync(userId);
-        }, new CliEventSubscribeOptions { Group = "identity.links" });
+        }, new CliEventSubscribeOptions { Group = "identity.links", Title = "Unlinks the sign-in accounts of a deleted user", System = true });
         return base.StartAsync(cancellationToken);
     }
 

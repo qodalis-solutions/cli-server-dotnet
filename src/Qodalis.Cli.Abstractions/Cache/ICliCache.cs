@@ -60,6 +60,12 @@ public interface ICliCache
     /// <summary>Deletes the tags <paramref name="tags"/> names when an event arrives (a broadcast subscription); dispose to unsubscribe.</summary>
     IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags);
 
+    /// <summary><see cref="InvalidateOn(string, Func{CliEvent, IEnumerable{string}})"/> with what it does in a few words, shown by <c>GET /events/subscribers</c> (a cache that does not list subscriptions ignores it).</summary>
+    IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags, string? title) => InvalidateOn(pattern, tags);
+
+    /// <summary><see cref="InvalidatePrefixOn(string, Func{CliEvent, IEnumerable{string}})"/> with a title, as <see cref="InvalidateOn(string, Func{CliEvent, IEnumerable{string}}, string?)"/>.</summary>
+    IDisposable InvalidatePrefixOn(string pattern, Func<CliEvent, IEnumerable<string>> prefixes, string? title) => InvalidatePrefixOn(pattern, prefixes);
+
     /// <summary>Deletes the entries under the prefixes <paramref name="prefixes"/> names (of this view) when an event arrives; dispose to unsubscribe.</summary>
     IDisposable InvalidatePrefixOn(string pattern, Func<CliEvent, IEnumerable<string>> prefixes);
 
