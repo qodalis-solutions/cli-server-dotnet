@@ -15,7 +15,7 @@ using Qodalis.Cli.Tests.Config;
 namespace Qodalis.Cli.Tests;
 
 /// <summary>Tasks for people (contract section 7c), as the Node plugin's flows-tasks tests: the step, actors, claim and complete, the API, commands, MCP, YAML, runners and lanes.</summary>
-public sealed class FlowsTasksTests
+public sealed partial class FlowsTasksTests
 {
     private static readonly CliPrincipal Sys = FlowsService.SystemCaller;
 
