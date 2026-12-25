@@ -19,6 +19,9 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
     /// <summary>Runs before every <see cref="InsertRunsAsync"/> reaches the inner store (hold it, or throw: a database that went away).</summary>
     public Func<IReadOnlyList<FlowRunRecord>, Task>? OnInsertRuns { get; set; }
 
+    /// <summary>Runs before every <see cref="GetVersionAsync"/> (throw: a database that went away).</summary>
+    public Func<Task>? OnGetVersion { get; set; }
+
     public List<string> Calls
     {
         get
@@ -114,7 +117,7 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
 
     public Task InsertVersionAsync(FlowVersionRecord version, CancellationToken ct = default) { Record(nameof(InsertVersionAsync)); return Inner.InsertVersionAsync(version, ct); }
 
-    public Task<FlowVersionRecord?> GetVersionAsync(string flowId, int version, CancellationToken ct = default) { Record(nameof(GetVersionAsync)); return Inner.GetVersionAsync(flowId, version, ct); }
+    public async Task<FlowVersionRecord?> GetVersionAsync(string flowId, int version, CancellationToken ct = default) { Record(nameof(GetVersionAsync)); if (OnGetVersion is { } hook) await hook(); return await Inner.GetVersionAsync(flowId, version, ct); }
 
     public Task<FlowPage<FlowVersionListRow>> ListVersionsAsync(string flowId, FlowPageRequest paging, CancellationToken ct = default) { Record(nameof(ListVersionsAsync)); return Inner.ListVersionsAsync(flowId, paging, ct); }
 

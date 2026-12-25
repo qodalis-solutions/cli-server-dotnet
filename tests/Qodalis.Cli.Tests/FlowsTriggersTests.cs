@@ -80,6 +80,9 @@ internal sealed class TriggersEnvOptions
     public bool Jobs { get; init; } = true;
     public IFlowsStore? Store { get; init; }
     public int? MaxPending { get; init; }
+
+    /// <summary>The event catalog the triggers and the validation read (null: every type is undeclared).</summary>
+    public Qodalis.Cli.Events.CliEventCatalog? Catalog { get; init; }
 }
 
 /// <summary>The triggers test environment (the port of Node's <c>env()</c>): a fake clock, the real bus, a store that counts its calls, the service and the triggers.</summary>
@@ -113,8 +116,13 @@ internal sealed class TriggersEnv : IAsyncDisposable
                 return Task.CompletedTask;
             },
             Wake = () => Interlocked.Increment(ref _wakes),
+            Catalog = () => options.Catalog,
         });
-        Service = new FlowsService(new FlowsServiceOptions { Store = Raw, Registry = Registry, EventBus = Bus, HasPermission = _ => true, TimeProvider = Time });
+        Service = new FlowsService(new FlowsServiceOptions
+        {
+            Store = Raw, Registry = Registry, EventBus = Bus, HasPermission = _ => true, TimeProvider = Time,
+            EventTrigger = (type, permissions) => CliEventPolicy.CheckTrigger(options.Catalog?.Find(type), p => Qodalis.Cli.Security.CliPermissionMatcher.HasPermission(permissions, p)),
+        });
     }
 
     public int Wakes => Volatile.Read(ref _wakes);
@@ -129,7 +137,7 @@ internal sealed class TriggersEnv : IAsyncDisposable
 
     public static JsonObject J(string json) => (JsonObject)JsonNode.Parse(json)!;
 
-    public static JsonObject EventDefinition(string ev, string? filter = null, JsonObject? limits = null)
+    public static JsonObject EventDefinition(string ev, string? filter = null, JsonObject? limits = null, string[]? permissions = null)
     {
         var config = new JsonObject { ["event"] = ev };
         if (filter != null) config["filter"] = filter;
@@ -140,6 +148,7 @@ internal sealed class TriggersEnv : IAsyncDisposable
             ["edges"] = new JsonArray(new JsonObject { ["id"] = "e1", ["from"] = "trigger", ["to"] = "done", ["port"] = "out" }),
         };
         if (limits != null) definition["limits"] = limits;
+        if (permissions != null) definition["permissions"] = new JsonArray([.. permissions.Select(p => (JsonNode)JsonValue.Create(p)!)]);
         return definition;
     }
 
@@ -153,10 +162,10 @@ internal sealed class TriggersEnv : IAsyncDisposable
     }
 
     /// <summary>A flow with an event trigger, published and enabled through the service.</summary>
-    public async Task<FlowView> EventFlow(string ev, string? filter = null, JsonObject? limits = null, string? name = null, bool enabled = true, bool publish = true)
+    public async Task<FlowView> EventFlow(string ev, string? filter = null, JsonObject? limits = null, string? name = null, bool enabled = true, bool publish = true, string[]? permissions = null)
     {
         name ??= $"flow-{Interlocked.Increment(ref _seq)}";
-        var flow = await Service.CreateAsync(FlowsService.SystemCaller, new FlowCreateRequest { Name = name, Definition = EventDefinition(ev, filter, limits) });
+        var flow = await Service.CreateAsync(FlowsService.SystemCaller, new FlowCreateRequest { Name = name, Definition = EventDefinition(ev, filter, limits, permissions) });
         if (publish) await Service.PublishAsync(FlowsService.SystemCaller, flow.Id);
         if (enabled && publish) await Service.SetEnabledAsync(FlowsService.SystemCaller, flow.Id, true);
         return flow;
@@ -183,6 +192,7 @@ internal sealed class TriggersEnv : IAsyncDisposable
     /// <summary>Lets the background work (syncs, checks, counter refreshes, audits) end and the writer put its starts into the store.</summary>
     public async Task Settle()
     {
+        await Bus.IdleAsync();
         await Triggers.WhenIdleAsync();
         await Triggers.FlushAsync();
         await Triggers.WhenIdleAsync();
@@ -445,7 +455,7 @@ public class FlowsTriggersTests
     }
 
     [Fact]
-    public async Task OneThousandMatchingEventsMakeAtMost10InsertBatches_AndNeverDelayPublish()
+    public async Task OneThousandMatchingEvents_AreWrittenInBatchesOfAtMost100_AndNeverDelayPublish()
     {
         await using var e = new TriggersEnv();
         var flow = await e.EventFlow("a:b", limits: J("""{"maxQueued":100000}"""));
@@ -458,26 +468,23 @@ public class FlowsTriggersTests
             await held.Task;
         };
         e.Store.ResetCalls();
-        // All 1,000 publishes resolve while no insert has happened (the writer has not started its first batch)
+        // All 1,000 publishes resolve while the first insert is held: the group handler works behind the publisher, which never waits for the store
         for (var i = 0; i < 1000; i++) await e.Emit("a:b", D(("i", i)));
-        Assert.Empty(e.Store.Calls.Where(c => c == nameof(IFlowsStore.InsertRunsAsync)));
-        Assert.Empty(sizes);
-        // The writer waits a moment after the first start, then writes; its first insert is held
         var watch = System.Diagnostics.Stopwatch.StartNew();
         while (true)
         {
             lock (sizes)
                 if (sizes.Count > 0) break;
-            e.Time.Advance(TimeSpan.FromMilliseconds(10));
             await Task.Delay(1);
             Assert.True(watch.ElapsedMilliseconds < 10_000, "the writer did not start");
         }
         Assert.Equal(0, (await e.Raw.ListRunsAsync(new FlowRunQuery { FlowId = flow.Id, Paging = new FlowPageRequest(1, 1) })).Total);
         held.SetResult();
-        await e.Triggers.FlushAsync();
+        await e.Settle();
         lock (sizes)
         {
-            Assert.True(sizes.Count <= 10, $"{sizes.Count} batches");
+            // The first delivery took what was ready (one event); the rest queued behind it and came in batches of at most 100
+            Assert.True(sizes.Count <= 12, $"{sizes.Count} batches");
             Assert.All(sizes, n => Assert.True(n <= 100));
             Assert.Equal(1000, sizes.Sum());
         }
@@ -486,36 +493,39 @@ public class FlowsTriggersTests
     }
 
     [Fact]
-    public async Task AFullStartQueueDropsAndCounts_AndRaisesOneAttentionItem()
+    public async Task ABurstLargerThanTheStartQueue_IsStoredWithoutADrop_BecauseTheGroupHandlerWritesBeforeItReturns()
     {
         await using var e = new TriggersEnv(new TriggersEnvOptions { MaxPending = 50 });
         var flow = await e.EventFlow("a:b", name: "big-orders", limits: J("""{"maxQueued":100000}"""));
         await e.Triggers.StartAsync();
         for (var i = 0; i < 1240; i++) await e.Emit("a:b", D(("i", i)));
-        Assert.Equal(1190, e.Triggers.Dropped);
-        var item = Assert.Single(e.Triggers.AttentionItems());
-        Assert.Equal($"flows.dropped:{flow.Id}", item.Id);
-        Assert.Equal("warning", item.Level);
-        Assert.Equal(1190, item.Count);
-        Assert.Equal("big-orders dropped 1,190 starts in the last hour", item.Title);
         await e.Settle();
-        Assert.Equal(50, await e.RunTotal(flow.Id));
-        // The item fades after an hour
-        e.Time.Advance(TimeSpan.FromMinutes(61));
+        Assert.Equal(0, e.Triggers.Dropped);
         Assert.Empty(e.Triggers.AttentionItems());
+        Assert.Equal(1240, await e.RunTotal(flow.Id));
     }
 
     [Fact]
-    public async Task AFailingInsertDropsItsBatchAndCountsItInsteadOfThrowingIntoTheBus()
+    public async Task AFailingInsert_IsNotDropped_TheGroupDeliversTheEventAgain_AndTheRunStartsOnce()
     {
         await using var e = new TriggersEnv();
         var flow = await e.EventFlow("a:b");
         await e.Triggers.StartAsync();
-        e.Store.OnInsertRuns = _ => throw new InvalidOperationException("database away");
+        var failures = 1;
+        e.Store.OnInsertRuns = _ => failures-- > 0 ? throw new InvalidOperationException("database away") : Task.CompletedTask;
         await e.Emit("a:b");
         await e.Settle();
         Assert.Equal(0, await e.RunTotal(flow.Id));
-        Assert.Equal(1, e.Triggers.Dropped);
+        Assert.Equal(0, e.Triggers.Dropped);
+        // the first retry of the group, on its fixed delay
+        await e.Advance(TimeSpan.FromSeconds(6));
+        await e.Settle();
+        Assert.Equal(1, await e.RunTotal(flow.Id));
+        // delivered again after it worked: the dedup key starts nothing twice
+        var event0 = e.Bus.History().Single(x => x.Type == "a:b");
+        await e.Emit("a:b", id: event0.Id);
+        await e.Settle();
+        Assert.Equal(1, await e.RunTotal(flow.Id));
     }
 
     [Fact]
@@ -608,17 +618,19 @@ public class FlowsTriggersTests
     }
 
     [Fact]
-    public async Task StopUnsubscribes_DropsWhatIsQueuedAndLeavesNoTimer()
+    public async Task StopUnsubscribes_StartsNothingAfterItAndLeavesNoTimer()
     {
         await using var e = new TriggersEnv();
         var flow = await e.EventFlow("a:b");
         await e.Triggers.StartAsync();
         await e.Emit("a:b");
+        await e.Settle();
         await e.Triggers.StopAsync();
         Assert.Equal(0, e.Time.ActiveTimers);
         await e.Emit("a:b");
         e.Time.Advance(TimeSpan.FromSeconds(60));
-        Assert.Equal(0, await e.RunTotal(flow.Id));
+        // what was delivered before the stop is stored; nothing after it is
+        Assert.Equal(1, await e.RunTotal(flow.Id));
         Assert.Equal(0, e.Time.ActiveTimers);
         Assert.Empty(e.Jobs!.Jobs);
     }

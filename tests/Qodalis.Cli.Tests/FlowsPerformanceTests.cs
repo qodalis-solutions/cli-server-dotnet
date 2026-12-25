@@ -235,12 +235,12 @@ public class FlowsPerformanceTests
             // Reads: the dedup keys of a batch, and the grouped counters of the flows it touched; never a flow, version or run row
             var reads = statements.Where(s => Kind(s) == "SELECT").ToList();
             foreach (var sql in reads) Assert.Matches(@"^SELECT ""q""\.""DedupKey""|COUNT\(", sql);
-            Assert.True(reads.Count <= 10, string.Join("\n", reads));
-            Assert.True(statements.Count(s => s.StartsWith("INSERT INTO \"QcliFlowRuns\"", StringComparison.Ordinal)) <= 90);
-            Assert.DoesNotContain("QcliFlowVersions", string.Join("\n", statements));
-            // 500 starts in batches of at most 100: a handful of transactions, never one per event; one last-run update per flow and batch
+            // The group handler writes the starts of every batch it is given before it returns: one dedup read, one counter read and one insert (or two, the driver limit) per delivered batch
             var begins = statements.Count(s => s == "BEGIN");
-            Assert.True(begins <= 10, string.Join("\n", statements));
+            Assert.True(begins is >= 1 and <= 100, $"{begins} batches for 100 events published one by one");
+            Assert.True(reads.Count <= 2 * begins, $"reads {reads.Count}, begins {begins}, inserts {statements.Count(s => s.StartsWith("INSERT INTO \"QcliFlowRuns\"", StringComparison.Ordinal))}");
+            Assert.True(statements.Count(s => s.StartsWith("INSERT INTO \"QcliFlowRuns\"", StringComparison.Ordinal)) <= 2 * begins);
+            Assert.DoesNotContain("QcliFlowVersions", string.Join("\n", statements));
             Assert.True(statements.Count(s => s.StartsWith("UPDATE \"QcliFlows\"", StringComparison.Ordinal)) <= 5 * begins);
         }
         finally
@@ -251,7 +251,7 @@ public class FlowsPerformanceTests
     }
 
     [Fact]
-    public async Task TheStartQueueHolds10000StartsAndTheWriterInsertsAtMost100AtATime()
+    public async Task ABurstOf10500Events_IsStoredInBatchesOfAtMost100_WithoutAStartDropped()
     {
         Assert.Equal(10_000, FlowTriggers.MaxPendingStarts);
         Assert.Equal(100, FlowTriggers.InsertBatchSize);
@@ -265,15 +265,14 @@ public class FlowsPerformanceTests
             lock (sizes) sizes.Add(runs.Count);
             return Task.CompletedTask;
         };
-        // The writer waits a moment (on the fake clock, which does not move) after the first start: the queue fills to its bound
+        // The group handler writes the starts of its batch before it returns, so the queue (which protects the schedule writer) never fills
         for (var i = 0; i < 10_500; i++) await e.Emit("perf:burst", TriggersEnv.D(("i", i)));
-        Assert.Equal(10_000, e.Triggers.PeakPending);
-        Assert.Equal(500, e.Triggers.Dropped);
         await e.Settle();
+        Assert.Equal(0, e.Triggers.Dropped);
         lock (sizes)
         {
             Assert.True(sizes.Max() <= 100);
-            Assert.Equal(10_000, sizes.Sum());
+            Assert.Equal(10_500, sizes.Sum());
         }
     }
 
