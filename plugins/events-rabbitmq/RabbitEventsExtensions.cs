@@ -9,7 +9,7 @@ public static class RabbitEventsExtensions
 {
     /// <summary>
     /// Sets the RabbitMQ events transport. <c>Url</c> defaults to <c>QCLI_RABBITMQ_URL</c> and <c>Secret</c> (at least 32 characters, the same on every copy) to
-    /// <c>QCLI_EVENTS_SECRET</c>; the exchange is <c>qcli.events</c>, or <c>qcli.events.&lt;id&gt;</c> with a deployment id (<c>QCLI_DEPLOYMENT_ID</c>).
+    /// <c>QCLI_EVENTS_SECRET</c>; the exchange is <c>qcli.events.&lt;id&gt;</c> (the deployment id, <c>QCLI_DEPLOYMENT_ID</c>, is <c>default</c> without the option).
     /// </summary>
     public static CliBuilder AddEventsRabbitMq(this CliBuilder builder, Action<RabbitEventTransportOptions>? configure = null)
     {
@@ -22,10 +22,10 @@ public static class RabbitEventsExtensions
         return builder.AddInstalledPlugin(typeof(RabbitEventTransport).Assembly);
     }
 
-    /// <summary>The exchange: the setting when given, else <c>qcli.events</c> with the deployment id (<c>qcli.events.&lt;id&gt;</c>) when there is one.</summary>
+    /// <summary>The exchange: the setting when given, else <c>qcli.events.&lt;id&gt;</c> (the deployment id is <c>default</c> without the option).</summary>
     public static string Exchange(string? setting, string? deploymentId)
     {
         if (!string.IsNullOrWhiteSpace(setting) && setting != "qcli.events") return setting;
-        return string.IsNullOrEmpty(deploymentId) ? "qcli.events" : $"qcli.events.{deploymentId}";
+        return $"qcli.events.{(string.IsNullOrEmpty(deploymentId) ? "default" : deploymentId)}";
     }
 }

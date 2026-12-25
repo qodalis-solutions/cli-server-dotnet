@@ -7,4 +7,4 @@ cli.AddEventsRabbitMq(o => { o.Url = "amqp://user:password@host:5672"; o.Secret 
 // or from the Console: the plugin "events-rabbitmq"; QCLI_RABBITMQ_URL and QCLI_EVENTS_SECRET are the defaults
 ```
 
-Messages are CloudEvents 1.0 documents signed with HMAC-SHA256 (`x-qcli-signature`). A message without a valid signature is never delivered: it goes to the group's dead queue (`bad signature`); a broadcast one is dropped and counted. Every deployment that shares a broker needs its own `deploymentId` (`QCLI_DEPLOYMENT_ID`): the default exchange is then `qcli.events.<id>`.
+Messages are CloudEvents 1.0 documents signed with HMAC-SHA256 (`x-qcli-signature`). A message without a valid signature is never delivered: it goes to the group's dead queue (`bad signature`); a broadcast one is dropped and counted. Every deployment that shares a broker needs its own `deploymentId` (`QCLI_DEPLOYMENT_ID`): the exchange is `qcli.events.<id>` (the id is `default` without the option).

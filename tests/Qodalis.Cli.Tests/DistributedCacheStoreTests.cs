@@ -29,6 +29,18 @@ public sealed class DistributedCacheStoreTests
     }
 
     [Fact]
+    public async Task WithoutADeploymentId_TheKeysCarryDefault_SoADefaultDeploymentSharesAndAnotherOneDoesNot()
+    {
+        var shared = Shared();
+        var bare = new CliCache(new CliCacheInit { Store = new DistributedCacheStore(shared) });
+        var named = new CliCache(new CliCacheInit { Store = new DistributedCacheStore(shared, null, "default") });
+        var other = new CliCache(new CliCacheInit { Store = new DistributedCacheStore(shared, null, "dep1") });
+        await bare.SetAsync("k", "v");
+        Assert.Equal("v", (await named.GetAsync<string>("k")).Value);
+        Assert.False((await other.GetAsync<string>("k")).Found);
+    }
+
+    [Fact]
     public async Task TwoCopies_ShareEntries_AndATagOrPrefixDeleteOnOneIsSeenByTheOther()
     {
         var shared = Shared();

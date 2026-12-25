@@ -14,7 +14,7 @@ public sealed class RabbitEventTransportOptions
     /// <summary>At least 32 characters, the same on every copy (contract 3A.5).</summary>
     public string Secret { get; set; } = "";
 
-    /// <summary>The topic exchange and the prefix of the queues; <c>qcli.events</c>, or <c>qcli.events.&lt;deployment id&gt;</c>.</summary>
+    /// <summary>The topic exchange and the prefix of the queues; <c>qcli.events</c> for a transport built by hand; the plugin sets <c>qcli.events.&lt;deployment id&gt;</c>.</summary>
     public string Exchange { get; set; } = "qcli.events";
 
     /// <summary>Unacknowledged messages per group consumer when the group sets no <c>Parallel</c>.</summary>

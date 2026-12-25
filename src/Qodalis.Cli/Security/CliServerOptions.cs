@@ -20,17 +20,20 @@ public sealed class CliServerOptions
     public string? InstanceId { get; set; }
 
     /// <summary>
-    /// This deployment's id (letters, digits, <c>-</c> and <c>_</c>, at most 32): the option, else <c>QCLI_DEPLOYMENT_ID</c>. It is part of the default key prefix of
+    /// This deployment's id (letters, digits, <c>-</c> and <c>_</c>, at most 32): the option, else <c>QCLI_DEPLOYMENT_ID</c>, else <c>default</c>. It is part of the default key prefix of
     /// the Redis cache (<c>qcli:cache:&lt;id&gt;:</c>) and of the RabbitMQ events exchange (<c>qcli.events.&lt;id&gt;</c>), so deployments that share a Redis or a broker do not
     /// read each other's data.
     /// </summary>
     public string? DeploymentId { get; set; }
 
-    /// <summary>The deployment id as set (option, else <c>QCLI_DEPLOYMENT_ID</c>), or null; throws <see cref="InvalidOperationException"/> for an id that is not letters, digits, <c>-</c> and <c>_</c>, at most 32.</summary>
-    public string? ResolveDeploymentId()
+    /// <summary>The deployment id when none is set.</summary>
+    public const string DefaultDeploymentId = "default";
+
+    /// <summary>The deployment id (option, else <c>QCLI_DEPLOYMENT_ID</c>, else <c>default</c>); never null; throws <see cref="InvalidOperationException"/> for an id that is not letters, digits, <c>-</c> and <c>_</c>, at most 32.</summary>
+    public string ResolveDeploymentId()
     {
         var id = (!string.IsNullOrWhiteSpace(DeploymentId) ? DeploymentId : Environment.GetEnvironmentVariable("QCLI_DEPLOYMENT_ID"))?.Trim();
-        if (string.IsNullOrEmpty(id)) return null;
+        if (string.IsNullOrEmpty(id)) return DefaultDeploymentId;
         if (id.Length > 32 || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
             throw new InvalidOperationException("deploymentId is letters, digits, - and _, at most 32 characters");
         return id;
