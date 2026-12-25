@@ -74,11 +74,7 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
                 state.Pending.Clear();
             }
         }
-        foreach (var entry in cancelled)
-        {
-            entry.Timer?.Dispose();
-            Done();
-        }
+        foreach (var entry in cancelled) entry.Timer?.Dispose();
         Task[] running;
         lock (_lock) running = [.. _running];
         try
@@ -226,14 +222,13 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
     {
         CliEventGroup? group;
         lock (_lock) group = state.Group;
-        Begin();
         if (group == null)
         {
             // Not consumed here: it waits (another copy, or this one after a restart, continues)
             Schedule(state, entry, TimeSpan.FromSeconds(1));
-            Done();
             return;
         }
+        Begin();
         lock (_lock) state.InFlight++;
         Task task;
         try
@@ -315,9 +310,9 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         }
     }
 
+    /// <summary>A retry waits on a timer; while it waits it is neither pending nor running for <see cref="IdleAsync"/>.</summary>
     private void Schedule(GroupState state, Entry entry, TimeSpan delay)
     {
-        Begin();
         lock (_lock) state.Pending.Add(entry);
         entry.Timer = _options.Time.CreateTimer(_ =>
         {
@@ -325,7 +320,6 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
             lock (_lock) still = state.Pending.Remove(entry);
             entry.Timer?.Dispose();
             if (still && !_stopped) Deliver(state, entry);
-            if (still) Done();
         }, null, delay, Timeout.InfiniteTimeSpan);
     }
 
