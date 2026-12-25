@@ -31,6 +31,9 @@ public sealed class CliServiceStatus
     /// <summary><see cref="CliServiceStates.Ok"/>, <see cref="CliServiceStates.Failing"/> or <see cref="CliServiceStates.Unknown"/>.</summary>
     public required string State { get; init; }
 
+    /// <summary>When the entry entered its current state (UTC): its first report for <c>ok</c> or <c>failing</c>, the time it was registered for <c>unknown</c>; a repeated report of the same state does not move it.</summary>
+    public DateTimeOffset? Since { get; init; }
+
     /// <summary>When the last success was reported (UTC).</summary>
     public DateTimeOffset? LastOkAt { get; init; }
 

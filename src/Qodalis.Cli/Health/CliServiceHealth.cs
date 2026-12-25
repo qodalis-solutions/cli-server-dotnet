@@ -19,6 +19,7 @@ public sealed class CliServiceHealth(TimeProvider? timeProvider = null) : ICliSe
         public DateTimeOffset? LastOkAt;
         public DateTimeOffset? LastFailureAt;
         public string? LastError;
+        public DateTimeOffset Since;
         public bool Failing;
         public bool Reported;
         public int FailuresInRow;
@@ -39,7 +40,7 @@ public sealed class CliServiceHealth(TimeProvider? timeProvider = null) : ICliSe
             }
             else
             {
-                _services[id] = new Entry { Id = id, Name = string.IsNullOrWhiteSpace(name) ? id : name, Description = description };
+                _services[id] = new Entry { Id = id, Name = string.IsNullOrWhiteSpace(name) ? id : name, Description = description, Since = _time.GetUtcNow() };
             }
         }
     }
@@ -60,7 +61,7 @@ public sealed class CliServiceHealth(TimeProvider? timeProvider = null) : ICliSe
         lock (_lock)
         {
             if (!_services.TryGetValue(id, out var entry))
-                _services[id] = entry = new Entry { Id = id, Name = id };
+                _services[id] = entry = new Entry { Id = id, Name = id, Since = now };
 
             var hour = HourOf(now);
             var (checks, failures) = entry.Buckets.GetValueOrDefault(hour);
@@ -68,6 +69,8 @@ public sealed class CliServiceHealth(TimeProvider? timeProvider = null) : ICliSe
             foreach (var old in entry.Buckets.Keys.Where(h => h <= hour - Hours).ToList())
                 entry.Buckets.Remove(old);
 
+            var failingNow = error != null;
+            if (!entry.Reported || entry.Failing != failingNow) entry.Since = now;
             entry.Reported = true;
             if (error == null)
             {
@@ -101,6 +104,7 @@ public sealed class CliServiceHealth(TimeProvider? timeProvider = null) : ICliSe
                         Name = e.Name,
                         Description = e.Description,
                         State = !e.Reported ? CliServiceStates.Unknown : e.Failing ? CliServiceStates.Failing : CliServiceStates.Ok,
+                        Since = e.Since,
                         LastOkAt = e.LastOkAt,
                         LastFailureAt = e.LastFailureAt,
                         LastError = e.LastError,

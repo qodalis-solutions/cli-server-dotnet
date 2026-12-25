@@ -42,11 +42,13 @@ public sealed class CliCacheApi(CliCache cache, IServiceProvider services)
     {
         Target(store);
         var (items, total) = await cache.KeysAsync(string.IsNullOrWhiteSpace(ns) ? null : ns, q ?? "", page, size, store);
-        return (items, total);
+        return ([.. items.Select(i => i with { Private = IsPrivate(i.Key) })], total);
     }
 
     /// <summary>Whether the value of an entry is never shown: every entry of the server's <c>users</c> namespace (principals) and the per-caller HTTP answers.</summary>
-    public static bool IsPrivate(string key) => key.StartsWith("users:", StringComparison.Ordinal) || key.StartsWith("http:", StringComparison.Ordinal);
+    public static bool IsPrivate(string key) =>
+        key.StartsWith("users:", StringComparison.Ordinal)
+        || key.StartsWith("http:", StringComparison.Ordinal) && key[(key.LastIndexOf('|') + 1)..].StartsWith("token:", StringComparison.Ordinal);
 
     /// <summary>One entry of a store with its value text (cut at 4,096 characters); throws a 404 <c>not_found</c>, a 400 <c>not_supported</c> for a store that cannot list.</summary>
     public async Task<CliCacheEntryAnswer> EntryAsync(string? store, string? key)

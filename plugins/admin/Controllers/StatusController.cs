@@ -40,7 +40,7 @@ public class StatusController : ControllerBase
 
     /// <summary>
     /// The outside services the host reports on (<c>ICliServiceHealth</c>), failing first, then by name:
-    /// <c>{ items: [{ id, name, description, state, lastOkAt, lastFailureAt, lastError, failuresInRow, checks24h, failures24h }] }</c>.
+    /// <c>{ items: [{ id, name, description, state, since, lastOkAt, lastFailureAt, lastError, failuresInRow, checks24h, failures24h }] }</c>.
     /// </summary>
     [HttpGet("services")]
     public IActionResult GetServices()
@@ -54,6 +54,7 @@ public class StatusController : ControllerBase
                 name = s.Name,
                 description = s.Description,
                 state = s.State,
+                since = s.Since is { } since ? TimeBuckets.Format(since) : null,
                 lastOkAt = s.LastOkAt is { } ok ? TimeBuckets.Format(ok) : null,
                 lastFailureAt = s.LastFailureAt is { } f ? TimeBuckets.Format(f) : null,
                 lastError = s.LastError,
