@@ -25,12 +25,14 @@ public sealed class FlowEventWaiters : IAsyncDisposable
     private readonly TimeProvider _time;
     private readonly ILogger? _logger;
     private readonly Func<ICliEventCatalog?>? _catalog;
+    private readonly Action<string, CliEventSubscriberOutcome>? _count;
     private readonly CancellationTokenSource _cts = new();
     private IDisposable? _subscription;
     private int _running;
     private bool _disposed;
 
-    public FlowEventWaiters(Func<FlowsService> service, IFlowsStore store, ICliEventBus bus, TimeProvider? time = null, ILogger? logger = null, Func<ICliEventCatalog?>? catalog = null)
+    public FlowEventWaiters(Func<FlowsService> service, IFlowsStore store, ICliEventBus bus, TimeProvider? time = null, ILogger? logger = null, Func<ICliEventCatalog?>? catalog = null,
+        Action<string, CliEventSubscriberOutcome>? count = null)
     {
         _service = service;
         _store = store;
@@ -38,6 +40,21 @@ public sealed class FlowEventWaiters : IAsyncDisposable
         _time = time ?? TimeProvider.System;
         _logger = logger;
         _catalog = catalog;
+        _count = count;
+    }
+
+    /// <summary>Tells the subscribers service what an event did to the flow of a run (one store read, only when something listens); counting never fails a delivery.</summary>
+    private async Task CountRunAsync(string runId, CliEventSubscriberOutcome outcome)
+    {
+        if (_count == null) return;
+        try
+        {
+            if (await _store.GetRunAsync(runId, CancellationToken.None) is { } run) _count(run.FlowId, outcome);
+        }
+        catch
+        {
+            // counting never fails a delivery
+        }
     }
 
     /// <summary>Deliveries of the group in flight right now (tests wait for it).</summary>
@@ -147,6 +164,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
                     {
                         await _service().SignalAsync(wait.RunId, wait.StepId, int.TryParse(wait.TokenId, out var visit) ? visit : 1, new FlowSignalResult("out", new JsonObject { ["event"] = json.DeepClone() }), _cts.Token);
                         done.Add(wait.Id);
+                        await CountRunAsync(wait.RunId, CliEventSubscriberOutcome.Resumed);
                     }
                     catch (OperationCanceledException) when (_cts.IsCancellationRequested)
                     {
@@ -164,6 +182,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
                         // The group delivers the batch again: the waits already answered are gone, so a repeat signals nobody twice
                         _logger?.LogWarning("flows: delivering {Type} to run {Run}: {Message}", e.Type, wait.RunId, ex.Message);
                         failure ??= ex;
+                        await CountRunAsync(wait.RunId, CliEventSubscriberOutcome.Failed);
                     }
                     break;
                 }

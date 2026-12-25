@@ -70,6 +70,9 @@ public static class FlowsBuilderExtensions
             builder.Services.AddSingleton(typeof(IFlowsStore), options.StoreType);
         }
         else builder.Services.TryAddSingleton<IFlowsStore, InMemoryFlowsStore>();
+        // What an event did to a flow, for the numbers of GET /events/stats (nothing without the events subscribers service)
+        Action<string, CliEventSubscriberOutcome>? FlowCounter(IServiceProvider sp) =>
+            sp.GetService<ICliEventSubscribers>()?.ForSource(FlowsEvents.Source) is { } registrar ? (id, outcome) => registrar.Count(id, outcome, CliEventSubscriberKinds.Flow) : null;
         Func<AuditEntry, CancellationToken, Task> audit(IServiceProvider sp) => options.Audit ?? ((entry, _) => sp.GetService<IAuditStore>()?.LogAsync(entry) ?? Task.CompletedTask);
         builder.Services.AddSingleton(sp =>
         {
@@ -94,7 +97,7 @@ public static class FlowsBuilderExtensions
         builder.Services.AddSingleton(sp => new FlowSubflowService(() => sp.GetRequiredService<FlowsService>(), sp.GetRequiredService<IFlowsStore>(), sp.GetRequiredService<TimeProvider>(),
             sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         builder.Services.AddSingleton(sp => new FlowEventWaiters(() => sp.GetRequiredService<FlowsService>(), sp.GetRequiredService<IFlowsStore>(), sp.GetRequiredService<ICliEventBus>(),
-            sp.GetRequiredService<TimeProvider>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"), () => sp.GetService<ICliEventCatalog>()));
+            sp.GetRequiredService<TimeProvider>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"), () => sp.GetService<ICliEventCatalog>(), FlowCounter(sp)));
         builder.Services.AddSingleton(sp => new FlowWebhooks(sp.GetRequiredService<IFlowsStore>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<FlowSecretResolver>(),
             () => sp.GetService<FlowWorker>()?.Wake(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         builder.Services.AddSingleton<FlowStepsCatalogCache>();
@@ -226,6 +229,7 @@ public static class FlowsBuilderExtensions
             Audit = audit(sp),
             Wake = () => sp.GetService<FlowWorker>()?.Wake(),
             Catalog = () => sp.GetService<ICliEventCatalog>(),
+            Count = FlowCounter(sp),
         }));
         // The definition sources load when the host starts, after the plugins' step types are in the registry and before the worker and the triggers look at the flows
         builder.Services.AddSingleton(sp =>

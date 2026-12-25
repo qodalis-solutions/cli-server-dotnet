@@ -15,7 +15,9 @@ internal sealed class JobDefinitionsHost(JobDefinitionsService service, JobFileS
     {
         await service.StartAsync(cancellationToken);
         service.SetEventBus(bus);
-        _registration = subscribers?.ForSource("jobs").Register(JobDefinitionsService.EventGroup, _ => Task.FromResult(service.EventSubscribers()));
+        var registrar = subscribers?.ForSource("jobs");
+        _registration = registrar?.Register(JobDefinitionsService.EventGroup, _ => Task.FromResult(service.EventSubscribers()));
+        if (registrar != null) service.Count = (id, outcome) => registrar.Count(id, outcome, CliEventSubscriberKinds.Job);
         await sources.StartAsync(cancellationToken);
     }
 

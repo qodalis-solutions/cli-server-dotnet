@@ -122,6 +122,9 @@ public sealed class FlowTriggersOptions
     /// <summary>Wakes the worker after runs were inserted.</summary>
     public Action? Wake { get; init; }
 
+    /// <summary>Tells the events subscribers service what an event did to a flow (contract 27.1): <c>Started</c> after its run is stored, <c>Failed</c> when it could not be.</summary>
+    public Action<string, CliEventSubscriberOutcome>? Count { get; init; }
+
     public int MaxPending { get; init; } = FlowTriggers.MaxPendingStarts;
     public int BatchSize { get; init; } = FlowTriggers.InsertBatchSize;
     public TimeSpan IndexCheck { get; init; } = FlowTriggers.IndexCheckInterval;
@@ -722,12 +725,14 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 try
                 {
                     await _store.InsertRunsAsync([.. batch.Select(s => s.Run)], ct);
+                    foreach (var start in batch) _options.Count?.Invoke(start.FlowId, CliEventSubscriberOutcome.Started);
                     foreach (var start in batch) start.Done.TrySetResult();
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     // Not dropped: the group delivers the events again and the dedup key makes the repeat harmless
                     Warn($"inserting {batch.Count} runs", ex);
+                    foreach (var start in batch) _options.Count?.Invoke(start.FlowId, CliEventSubscriberOutcome.Failed);
                     foreach (var start in batch) start.Done.TrySetException(ex);
                 }
                 await RefreshCountsAsync(flowIds);
