@@ -995,6 +995,11 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         var candidates = await CandidatesAsync(l.Db, now, cap, ct);
         if (candidates.Count == 0) return [];
         var queuedFlows = candidates.Where(r => r.Status == FlowRunStatuses.Queued && !r.CancelRequested).Select(r => r.FlowId).Distinct().ToList();
+        // maxConcurrentRuns holds across replicas: where writers are not serialized (PostgreSQL, MySQL, SQL Server) the slots are counted and the queued runs taken in one
+        // transaction that first locks the rows of the flows concerned, so a second replica waits for the first and counts after it. SQLite has one writer already.
+        var locked = queuedFlows.Count > 0 && !IsSqlite(l.Db.Database.ProviderName);
+        await using var tx = locked ? await l.Db.Database.BeginTransactionAsync(ct) : null;
+        if (locked) await LockFlowsAsync(l.Db, queuedFlows, ct);
         // Grouped by flow over the (Status, FlowId) index alone: a `FlowId IN (...)` filter makes planners walk each flow's whole history
         var active = queuedFlows.Count > 0 ? await ActiveCountsAsync(l.Db, null, ct) : [];
         var taken = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -1017,7 +1022,22 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         await l.Db.Set<FlowRunEntity>().Where(r => ids.Contains(r.Id)).Where(Due(now))
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, FlowRunStatuses.Running).SetProperty(r => r.ClaimToken, token).SetProperty(r => r.LeaseUntil, lease), ct);
         var rows = await l.Db.Set<FlowRunEntity>().Where(r => r.ClaimToken == token && ids.Contains(r.Id)).OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).ToListAsync(ct);
+        if (tx != null) await tx.CommitAsync(ct);
         return [.. rows.Select(ToRecord)];
+    }
+
+    /// <summary>Locks the rows of the flows (in id order, so two claims cannot deadlock) until the transaction ends: <c>FOR UPDATE</c>, or <c>UPDLOCK</c> on SQL Server.</summary>
+    private static async Task LockFlowsAsync(DbContext db, IReadOnlyList<string> flowIds, CancellationToken ct)
+    {
+        var sorted = flowIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var t = new RawTable(db, typeof(FlowEntity));
+        var sqlServer = db.Database.ProviderName?.Contains("SqlServer", StringComparison.OrdinalIgnoreCase) == true;
+        var marks = string.Join(", ", sorted.Select((_, i) => $"{{{i}}}"));
+        var id = t.Col("Id");
+        var sql = sqlServer
+            ? $"SELECT {id} AS Value FROM {t.Name} WITH (UPDLOCK, ROWLOCK) WHERE {id} IN ({marks})"
+            : $"SELECT {id} AS Value FROM {t.Name} WHERE {id} IN ({marks}) ORDER BY {id} FOR UPDATE";
+        await db.Database.SqlQueryRaw<string>(sql, [.. sorted.Cast<object>()]).ToListAsync(ct);
     }
 
     public async Task<bool> SaveRunAsync(FlowRunRecord run, string claimToken, FlowStepWrites? steps = null, CancellationToken ct = default)
@@ -1057,7 +1077,8 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                     .SetProperty(r => r.TriggerJson, e.TriggerJson).SetProperty(r => r.InputJson, e.InputJson).SetProperty(r => r.StateJson, e.StateJson).SetProperty(r => r.OutputJson, e.OutputJson)
                     .SetProperty(r => r.ErrorJson, e.ErrorJson).SetProperty(r => r.DraftDefinitionJson, e.DraftDefinitionJson).SetProperty(r => r.CorrelationId, e.CorrelationId)
                     .SetProperty(r => r.Hops, e.Hops).SetProperty(r => r.DedupKey, e.DedupKey).SetProperty(r => r.StartedBy, e.StartedBy).SetProperty(r => r.CreatedAt, e.CreatedAt)
-                    .SetProperty(r => r.StartedAt, e.StartedAt).SetProperty(r => r.CompletedAt, e.CompletedAt)// A run parked while its row has a cancel requested is due at once: the stored flag decides, in the same statement, so a cancel is never lost
+                    .SetProperty(r => r.StartedAt, e.StartedAt).SetProperty(r => r.CompletedAt, e.CompletedAt)
+                    // A run parked while its row has a cancel requested is due at once: the stored flag decides, in the same statement, so a cancel is never lost
                     .SetProperty(r => r.WakeAt, r => parks && r.CancelRequested ? FlowTime.Epoch : e.WakeAt).SetProperty(r => r.ClaimToken, e.ClaimToken)
                     .SetProperty(r => r.LeaseUntil, e.LeaseUntil);
                 // Only the signal and park paths write it, never an ordinary checkpoint
