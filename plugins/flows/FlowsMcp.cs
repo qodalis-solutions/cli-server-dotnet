@@ -113,6 +113,19 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
             },
             new()
             {
+                Name = "flows_sources",
+                Description = "The flow definition sources (code, files, directory, package, other plugins): id, title, kind, mode (code or seed), number of flows, when loaded and the error of a failed load",
+                InputSchema = McpSchema.Object(),
+                RequiredPermissions = [FlowsPermissions.Admin],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded((args, caller, ct) =>
+                {
+                    var sources = flows.ListSources(caller);
+                    return Task.FromResult(Result(new { sources }, string.Join('\n', sources.Select(o => $"{o.Id} ({o.Kind}, {o.Mode}): {o.Flows} flow(s){(o.Error != null ? $" - ERROR {o.Error}" : "")}"))));
+                }),
+            },
+            new()
+            {
                 Name = "flows_schema",
                 Description = "The JSON Schema (draft 2020-12) of a flow written as YAML, built from the step types available now: the keys of a document, the settings of every step type, the wiring (next, then, else, cases, default, on_error). Read it before writing YAML",
                 InputSchema = McpSchema.Object(),

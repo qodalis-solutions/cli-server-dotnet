@@ -87,12 +87,12 @@ public sealed class DefinitionSourceException : Exception
 /// <summary>A failed reload, answered by <see cref="DefinitionSourceSync{TItem, T}.ReloadAsync"/> (the previous set stays).</summary>
 public sealed class DefinitionReloadException(string message, string source) : Exception(message)
 {
-    public string Source { get; } = source;
+    public new string Source { get; } = source;
 }
 
 public sealed class DefinitionSourceNotFoundException(string source) : Exception($"the definition source \"{source}\" does not exist")
 {
-    public string Source { get; } = source;
+    public new string Source { get; } = source;
 }
 
 /// <summary>What a source looks like from outside.</summary>

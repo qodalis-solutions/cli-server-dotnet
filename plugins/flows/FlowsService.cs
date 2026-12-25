@@ -242,7 +242,7 @@ public sealed record FlowStepRunOptions
 }
 
 /// <summary>The flows service: everything the API, the commands, the jobs plugin and the engine do with flows, versions and runs, with the permission checks, audit and events.</summary>
-public sealed class FlowsService
+public sealed partial class FlowsService
 {
     /// <summary>Who may do everything: sources, jobs and code.</summary>
     public static readonly CliPrincipal SystemCaller = new("system", "system", ["*"]);
@@ -333,13 +333,13 @@ public sealed class FlowsService
 
     private FlowListItem Titled(FlowListRow row)
     {
-        var title = row.OriginSource != null ? _options.OriginTitle?.Invoke(row.OriginSource) : null;
+        var title = OriginTitleOf(row.OriginSource);
         return new FlowListItem(row) { OriginTitle = string.IsNullOrEmpty(title) ? null : title };
     }
 
     private FlowView View(FlowRecord flow)
     {
-        var title = flow.OriginSource != null ? _options.OriginTitle?.Invoke(flow.OriginSource) : null;
+        var title = OriginTitleOf(flow.OriginSource);
         return new FlowView(flow.ToListRow())
         {
             OriginTitle = string.IsNullOrEmpty(title) ? null : title, Definition = (JsonObject)flow.Draft.DeepClone(), DraftRevision = flow.DraftRevision, Issues = IssuesOf(flow.Draft),

@@ -21,8 +21,26 @@ public sealed class FlowsPluginEntry : ICliPluginEntry
     public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["jobs"] = "*", ["messaging"] = "*" };
 
     /// <summary>Its settings (code options of the same keys are their defaults). They apply without a restart.</summary>
-    public static IReadOnlyList<CliConfigSettingDefinition> Settings =>
+    public static IReadOnlyList<CliConfigSettingDefinition> Settings => SettingsWith(null);
+
+    /// <summary>The settings; a change of a definition setting calls <paramref name="definitionsChanged"/> (the definition sources are rebuilt).</summary>
+    internal static IReadOnlyList<CliConfigSettingDefinition> SettingsWith(Action? definitionsChanged) =>
     [
+        new()
+        {
+            Key = "definitionFiles", Label = "Definition files", Description = "Paths or globs (*, **) of *.flow.yaml, *.flow.yml and *.flow.json files, relative to the server data directory; flows are reloaded when the files change",
+            Type = CliConfigEntryTypes.StringList, Default = new System.Text.Json.Nodes.JsonArray(), Validation = new CliConfigValidation { Max = 100 }, Apply = _ => definitionsChanged?.Invoke(),
+        },
+        new()
+        {
+            Key = "definitionDirectory", Label = "Definition directory", Description = "A directory whose *.flow.yaml files are flows (relative to the server data directory); empty: none",
+            Type = CliConfigEntryTypes.String, Default = "", Validation = new CliConfigValidation { Max = 500 }, Apply = _ => definitionsChanged?.Invoke(),
+        },
+        new()
+        {
+            Key = "definitionMode", Label = "Definition mode", Description = "code: the flows of these files are read-only and follow the file; seed: new flows are imported once as editable flows",
+            Type = CliConfigEntryTypes.Enum, Default = "code", Validation = new CliConfigValidation { Options = ["code", "seed"] }, Apply = _ => definitionsChanged?.Invoke(),
+        },
         new()
         {
             Key = "httpAllowedHosts", Label = "HTTP allowed hosts", Description = "Host names the HTTP step may call (entries may start with *.); empty: any public host",
@@ -52,8 +70,24 @@ public sealed class FlowsPluginEntry : ICliPluginEntry
 
     public void Register(CliPluginContext context)
     {
-        var settings = context.BootSettings(new CliPluginSettingsOptions { Title = "Flows", Description = "Automations: triggers, commands, HTTP calls, events and notifications", Settings = [.. Settings] });
-        context.Builder.AddFlows(f => f.SetSettings(() => new FlowsRuntimeSettings
+        // A change of a definition setting rebuilds the sources made from the settings (the link is set once the plugin is built)
+        FlowDefinitionSettings? definitions = null;
+        var settings = context.BootSettings(new CliPluginSettingsOptions { Title = "Flows", Description = "Automations: triggers, commands, HTTP calls, events and notifications", Settings = [.. SettingsWith(() => definitions?.Changed())] });
+        // The sources the settings describe: paths are relative to the server's data directory, and a bad file never stops the server (FailOnError false)
+        definitions = new FlowDefinitionSettings(() =>
+        {
+            var files = settings.List("definitionFiles").ToList();
+            var directory = settings.Text("definitionDirectory");
+            var mode = settings.Text("definitionMode") == "seed" ? Qodalis.Cli.Definitions.DefinitionMode.Seed : Qodalis.Cli.Definitions.DefinitionMode.Code;
+            var sources = new List<Qodalis.Cli.Definitions.IDefinitionSource<Qodalis.Cli.Abstractions.Flows.FlowSourceItem>>();
+            if (files.Count > 0)
+                sources.Add(FlowDefinitionSources.FromFiles(files, new FlowFilesOptions { Id = "settings.files", Title = "definition files", Mode = mode, FailOnError = false, BaseDir = context.ServerDataDir }));
+            if (!string.IsNullOrWhiteSpace(directory))
+                sources.Add(FlowDefinitionSources.FromDirectory(Path.GetFullPath(directory.Trim(), context.ServerDataDir),
+                    new FlowFilesOptions { Id = "settings.directory", Title = "definition directory", Mode = mode, FailOnError = false, BaseDir = context.ServerDataDir }));
+            return (System.Text.Json.JsonSerializer.Serialize(new object[] { files, directory, mode.ToString() }), sources);
+        });
+        context.Builder.AddFlows(f => f.SetStateDir(context.DataDir).SetSettingsSources(definitions).SetSettings(() => new FlowsRuntimeSettings
         {
             MaxRunSeconds = (int)settings.Number("maxRunSeconds", FlowsServiceSettings.DefaultMaxRunSeconds),
             RunRetentionDays = (int)settings.Number("runRetentionDays", FlowsServiceSettings.DefaultRunRetentionDays),

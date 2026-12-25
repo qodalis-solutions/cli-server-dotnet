@@ -1,6 +1,9 @@
 using Qodalis.Cli.Abstractions.Actions;
 using Qodalis.Cli.Abstractions.Audit;
+using System.Reflection;
+using System.Text.Json.Nodes;
 using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Cli.Definitions;
 
 namespace Qodalis.Cli.Plugin.Flows;
 
@@ -19,6 +22,14 @@ public sealed class CliFlowsBuilder
     internal TimeProvider? Time { get; private set; }
     internal bool ConsolePage { get; private set; } = true;
     internal bool BackgroundWork { get; private set; } = true;
+    internal List<FlowSourceItem> CodeFlows { get; } = [];
+
+    /// <summary>The sources made in code: each takes the content root (where relative paths resolve from).</summary>
+    internal List<Func<string, IDefinitionSource<FlowSourceItem>>> DefinitionSources { get; } = [];
+
+    internal FlowDefinitionSettings? SettingsSources { get; private set; }
+    internal string? StateDir { get; private set; }
+    internal TimeSpan? SourceDebounce { get; private set; }
 
     /// <summary>The longest a run may take before it ends <c>timed_out</c> (default 86400).</summary>
     public int? MaxRunSeconds { get => Settings.MaxRunSeconds; set => Settings.MaxRunSeconds = value; }
@@ -126,5 +137,96 @@ public sealed class CliFlowsBuilder
     {
         BackgroundWork = enabled;
         return this;
+    }
+
+    // ---------------------------------------------------------------- definition sources
+
+    /// <summary>A flow written in code (the <c>code</c> source): YAML text, one or several documents separated by <c>---</c>. It cannot be edited in the Console.</summary>
+    public CliFlowsBuilder AddFlow(string yaml)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(yaml);
+        CodeFlows.Add(FlowSourceItem.FromText(yaml, $"code[{CodeFlows.Count}]"));
+        return this;
+    }
+
+    /// <summary>A flow written in code as an object in the document form (<c>{ name, trigger, steps }</c>).</summary>
+    public CliFlowsBuilder AddFlow(JsonNode definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        CodeFlows.Add(FlowSourceItem.FromDefinition(definition, $"code[{CodeFlows.Count}]"));
+        return this;
+    }
+
+    /// <summary>Flow files by path or glob (<c>*</c>, <c>**</c>); relative paths resolve from <see cref="FlowFilesOptions.BaseDir"/> (default: the content root). Watched.</summary>
+    public CliFlowsBuilder AddDefinitionFiles(IEnumerable<string> patterns, FlowFilesOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(patterns);
+        var list = patterns.ToList();
+        return AddSource(root => FlowDefinitionSources.FromFiles(list, Rooted(options, root)));
+    }
+
+    /// <summary>One flow file (or glob).</summary>
+    public CliFlowsBuilder AddDefinitionFile(string path, FlowFilesOptions? options = null) => AddDefinitionFiles([path], options);
+
+    /// <summary>Every flow file of a directory (its sub-directories with <see cref="FlowFilesOptions.Recursive"/>). Watched.</summary>
+    public CliFlowsBuilder AddDefinitionDirectory(string directory, FlowFilesOptions? options = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(directory);
+        return AddSource(root => FlowDefinitionSources.FromDirectory(directory, Rooted(options, root)));
+    }
+
+    /// <summary>The <c>flows/</c> folder of a package directory (the directory itself when it has none); the id is <c>embedded.&lt;name&gt;</c>.</summary>
+    public CliFlowsBuilder AddPackageFlows(string directory, FlowFilesOptions? options = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(directory);
+        return AddSource(root => FlowDefinitionSources.FromPackageDirectory(Path.GetFullPath(directory, root), Rooted(options, root)));
+    }
+
+    /// <summary>The flows an assembly carries as embedded resources (names ending <c>.flow.yaml</c>, <c>.flow.yml</c> or <c>.flow.json</c>, optionally starting with <paramref name="prefix"/>).</summary>
+    public CliFlowsBuilder AddEmbeddedFlows(Assembly assembly, string? prefix = null, FlowFilesOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(assembly);
+        return AddSource(root => FlowDefinitionSources.FromEmbedded(assembly, prefix, Rooted(options, root)));
+    }
+
+    /// <summary>Your own source: an id (not <c>code</c> or <c>ui</c>), a mode, <c>LoadAsync</c> returning items and an optional <c>Watch</c>.</summary>
+    public CliFlowsBuilder AddDefinitionSource(IDefinitionSource<FlowSourceItem> source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.Id is FlowSources.CodeSource or "ui") throw new ArgumentException($"the definition source id \"{source.Id}\" is reserved", nameof(source));
+        return AddSource(_ => source);
+    }
+
+    /// <summary>Where the plugin keeps its state (the names of seeded flows, <c>seeded.json</c>, with a database store).</summary>
+    public CliFlowsBuilder SetStateDir(string directory)
+    {
+        StateDir = directory;
+        return this;
+    }
+
+    /// <summary>The sources the plugin settings describe (files, directory), rebuilt when <see cref="FlowDefinitionSettings.Changed"/> is called.</summary>
+    public CliFlowsBuilder SetSettingsSources(FlowDefinitionSettings settings)
+    {
+        SettingsSources = settings ?? throw new ArgumentNullException(nameof(settings));
+        return this;
+    }
+
+    /// <summary>The wait before a burst of file changes is loaded (default 500 ms; tests use a shorter one).</summary>
+    public CliFlowsBuilder SetSourceDebounce(TimeSpan debounce)
+    {
+        SourceDebounce = debounce;
+        return this;
+    }
+
+    private CliFlowsBuilder AddSource(Func<string, IDefinitionSource<FlowSourceItem>> create)
+    {
+        DefinitionSources.Add(create);
+        return this;
+    }
+
+    private static FlowFilesOptions Rooted(FlowFilesOptions? options, string contentRoot)
+    {
+        options ??= new();
+        return options.BaseDir == null ? options with { BaseDir = contentRoot } : options with { BaseDir = Path.GetFullPath(options.BaseDir, contentRoot) };
     }
 }

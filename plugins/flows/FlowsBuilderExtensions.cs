@@ -150,6 +150,30 @@ public static class FlowsBuilderExtensions
             Audit = audit(sp),
             Wake = () => sp.GetService<FlowWorker>()?.Wake(),
         }));
+        // The definition sources load when the host starts, after the plugins' step types are in the registry and before the worker and the triggers look at the flows
+        builder.Services.AddSingleton(sp =>
+        {
+            var sources = new FlowSources(new FlowSourcesOptions
+            {
+                Service = sp.GetRequiredService<FlowsService>(),
+                Store = sp.GetRequiredService<IFlowsStore>(),
+                EventBus = sp.GetRequiredService<ICliEventBus>(),
+                Notifications = () => sp.GetService<ICliNotifications>(),
+                Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"),
+                TimeProvider = sp.GetRequiredService<TimeProvider>(),
+                StateDir = options.StateDir,
+                WatchDebounce = options.SourceDebounce,
+                Providers = sp.GetServices<IFlowDefinitionSourceProvider>,
+            });
+            sp.GetRequiredService<FlowsService>().SetSources(sources);
+            var root = sp.GetService<IHostEnvironment>()?.ContentRootPath ?? Directory.GetCurrentDirectory();
+            foreach (var item in options.CodeFlows) sources.AddCode(item);
+            foreach (var create in options.DefinitionSources) sources.Add(create(root));
+            if (options.SettingsSources != null) sources.UseSettingsSources(options.SettingsSources);
+            return sources;
+        });
+        builder.Services.AddHostedService(sp => new FlowSourcesHost(sp.GetRequiredService<FlowSources>(), sp.GetRequiredService<ICliEventBus>(),
+            sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         // No worker, triggers or prune (tests and tooling): the service and the API still work
         if (options.BackgroundWork)
         {

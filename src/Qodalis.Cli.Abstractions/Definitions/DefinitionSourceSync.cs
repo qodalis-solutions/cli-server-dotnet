@@ -88,6 +88,7 @@ public sealed class DefinitionSourceSync<TItem, T> : IDisposable, IAsyncDisposab
         public Task Queue { get; set; } = Task.CompletedTask;
         public bool Removed { get; set; }
         public object Gate { get; } = new();
+        public long Seq { get; init; }
     }
 
     private readonly DefinitionSourceSyncOptions<TItem, T> _options;
@@ -96,6 +97,7 @@ public sealed class DefinitionSourceSync<TItem, T> : IDisposable, IAsyncDisposab
     private readonly ConcurrentDictionary<Task, byte> _background = new();
     private readonly CancellationTokenSource _stopping = new();
     private readonly object _lock = new();
+    private long _sequence;
     private bool _disposed;
 
     public DefinitionSourceSync(DefinitionSourceSyncOptions<TItem, T> options) => _options = options;
@@ -112,7 +114,7 @@ public sealed class DefinitionSourceSync<TItem, T> : IDisposable, IAsyncDisposab
         lock (_lock)
         {
             if (_entries.ContainsKey(source.Id) || _options.ReservedIds.Contains(source.Id)) throw new ArgumentException($"the definition source id \"{source.Id}\" is already taken");
-            _entries[source.Id] = new Entry(source, group);
+            _entries[source.Id] = new Entry(source, group) { Seq = ++_sequence };
         }
     }
 
@@ -130,7 +132,7 @@ public sealed class DefinitionSourceSync<TItem, T> : IDisposable, IAsyncDisposab
     public async Task RemoveGroupAsync(string group, CancellationToken cancellationToken = default)
     {
         List<Entry> doomed;
-        lock (_lock) doomed = [.. _entries.Values.Where(e => e.Group == group)];
+        lock (_lock) doomed = [.. _entries.Values.OrderBy(e => e.Seq).Where(e => e.Group == group)];
         foreach (var e in doomed)
         {
             Stop(e);
@@ -153,7 +155,7 @@ public sealed class DefinitionSourceSync<TItem, T> : IDisposable, IAsyncDisposab
         // The watchers are armed before the first load: a file edited between the load and a later arming would never be seen until the next
         // edit. A signal that arrives during the load is debounced into one more load queued after it.
         List<Entry> entries;
-        lock (_lock) entries = [.. _entries.Values];
+        lock (_lock) entries = [.. _entries.Values.OrderBy(e => e.Seq)];
         foreach (var entry in entries) Watch(entry);
         try
         {
@@ -173,7 +175,7 @@ public sealed class DefinitionSourceSync<TItem, T> : IDisposable, IAsyncDisposab
         _disposed = true;
         try { _stopping.Cancel(); } catch (ObjectDisposedException) { }
         List<Entry> entries;
-        lock (_lock) entries = [.. _entries.Values];
+        lock (_lock) entries = [.. _entries.Values.OrderBy(e => e.Seq)];
         foreach (var e in entries)
         {
             Stop(e);
@@ -275,7 +277,7 @@ public sealed class DefinitionSourceSync<TItem, T> : IDisposable, IAsyncDisposab
 
     public IReadOnlyList<DefinitionSourceState> List()
     {
-        lock (_lock) return [.. _entries.Values.Select(State)];
+        lock (_lock) return [.. _entries.Values.OrderBy(e => e.Seq).Select(State)];
     }
 
     public DefinitionSourceState? GetState(string id) => Get(id) is { } e ? State(e) : null;
@@ -288,7 +290,7 @@ public sealed class DefinitionSourceSync<TItem, T> : IDisposable, IAsyncDisposab
     /// <summary>Sources that failed their last load, with the time of the fault.</summary>
     public IReadOnlyList<DefinitionSourceFault> Errors()
     {
-        lock (_lock) return [.. _entries.Values.Where(e => e.Error != null).Select(e => new DefinitionSourceFault(e.Source.Id, e.Title, e.Error!.Value.Message, e.Error.Value.At))];
+        lock (_lock) return [.. _entries.Values.OrderBy(e => e.Seq).Where(e => e.Error != null).Select(e => new DefinitionSourceFault(e.Source.Id, e.Title, e.Error!.Value.Message, e.Error.Value.At))];
     }
 
     /// <summary>Which <c>code</c> source holds a key, optionally ignoring one source.</summary>
@@ -296,7 +298,7 @@ public sealed class DefinitionSourceSync<TItem, T> : IDisposable, IAsyncDisposab
     {
         lock (_lock)
         {
-            foreach (var e in _entries.Values)
+            foreach (var e in _entries.Values.OrderBy(e => e.Seq))
             {
                 if (e.Source.Id == except || e.Mode != DefinitionMode.Code) continue;
                 if (e.Set.TryGetValue(key, out var d)) return (e.Source.Id, d.Detail);

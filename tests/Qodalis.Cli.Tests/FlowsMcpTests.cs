@@ -13,7 +13,7 @@ namespace Qodalis.Cli.Tests;
 public sealed class FlowsMcpTests
 {
     private static readonly string[] Tools =
-        ["flows_list", "flows_get", "flows_steps", "flows_schema", "flows_check_yaml", "flows_import", "flows_export", "flows_validate", "flows_save_draft", "flows_publish", "flows_set_enabled", "flows_run", "flows_runs", "flows_run_get", "flows_run_retry", "flows_run_cancel"];
+        ["flows_list", "flows_get", "flows_steps", "flows_sources", "flows_schema", "flows_check_yaml", "flows_import", "flows_export", "flows_validate", "flows_save_draft", "flows_publish", "flows_set_enabled", "flows_run", "flows_runs", "flows_run_get", "flows_run_retry", "flows_run_cancel"];
 
     private static readonly CliPrincipal Sys = FlowsService.SystemCaller;
 
@@ -73,9 +73,9 @@ public sealed class FlowsMcpTests
         foreach (var (name, expected) in new Dictionary<string, string>
         {
             ["flows_list"] = "flows:read", ["flows_steps"] = "flows:read", ["flows_save_draft"] = "flows:edit", ["flows_publish"] = "flows:publish", ["flows_set_enabled"] = "flows:publish",
-            ["flows_run"] = "flows:run", ["flows_run_retry"] = "flows:run", ["flows_run_cancel"] = "flows:run", ["flows_run_get"] = "flows:read",
+            ["flows_run"] = "flows:run", ["flows_run_retry"] = "flows:run", ["flows_run_cancel"] = "flows:run", ["flows_run_get"] = "flows:read", ["flows_sources"] = "flows:admin",
         }) Assert.Equal(expected, perm[name]);
-        foreach (var name in new[] { "flows_list", "flows_get", "flows_steps", "flows_schema", "flows_check_yaml", "flows_export", "flows_validate", "flows_runs", "flows_run_get" })
+        foreach (var name in new[] { "flows_list", "flows_get", "flows_steps", "flows_sources", "flows_schema", "flows_check_yaml", "flows_export", "flows_validate", "flows_runs", "flows_run_get" })
         {
             var annotations = tools.Single(t => t.Name == name).Annotations;
             Assert.True(annotations?.ReadOnlyHint);

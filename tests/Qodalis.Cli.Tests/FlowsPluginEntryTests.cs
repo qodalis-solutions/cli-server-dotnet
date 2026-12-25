@@ -129,7 +129,7 @@ public sealed class FlowsPluginEntryTests : IAsyncLifetime
 
         var view = await host.Services.GetRequiredService<ICliConfigService>().GetAsync("flows", new CliConfigContext(null, _ => true));
         var entries = view.Sections.SelectMany(sec => sec.Entries).ToDictionary(e => e.Key, e => e.Value);
-        Assert.Equal(["httpAllowedHosts", "maxRunSeconds", "runRetentionDays", "workerIntervalMs", "maxParallelRuns"], entries.Keys.ToArray());
+        Assert.Equal(["definitionFiles", "definitionDirectory", "definitionMode", "httpAllowedHosts", "maxRunSeconds", "runRetentionDays", "workerIntervalMs", "maxParallelRuns"], entries.Keys.ToArray());
         Assert.Equal(0, entries["httpAllowedHosts"]!.AsArray().Count);
         Assert.Equal([86400, 30, 2000, 10], new[] { "maxRunSeconds", "runRetentionDays", "workerIntervalMs", "maxParallelRuns" }.Select(k => entries[k]!.GetValue<int>()).ToArray());
         Assert.Equal(FlowsPluginEntry.Settings.Select(s => s.Key).ToArray(), entries.Keys.ToArray());

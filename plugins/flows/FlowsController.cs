@@ -211,6 +211,16 @@ public sealed class FlowsController(FlowsService flows, FlowStepsCatalogCache ca
         return Ok(await flows.ImportYamlAsync(Caller, Take(body, "yaml"), Take(body, "overwrite"), ct));
     }
 
+    // ---------------------------------------------------------------- definition sources (flows:admin, checked by the service)
+
+    /// <summary>The definition sources with their state: <c>[{ id, title, kind, mode, flows, lastLoadedAt?, error?, reloadable }]</c>.</summary>
+    [HttpGet("sources")]
+    public IActionResult Sources() => Ok(flows.ListSources(Caller));
+
+    /// <summary>Reloads one source now: 404 for an unknown one, 409 <c>not_reloadable</c> for code, 422 <c>source_error</c> when the load fails (the previous flows stay).</summary>
+    [HttpPost("sources/{id}/reload")]
+    public async Task<IActionResult> ReloadSource(string id, CancellationToken ct) => Ok(await flows.ReloadSourceAsync(Caller, id, ct));
+
     // ---------------------------------------------------------------- runs
 
     [HttpGet("runs")]
