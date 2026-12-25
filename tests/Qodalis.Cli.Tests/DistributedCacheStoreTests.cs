@@ -15,6 +15,20 @@ public sealed class DistributedCacheStoreTests
     private static IDistributedCache Shared() => new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
 
     [Fact]
+    public async Task TwoDeploymentsOnOneSharedCache_KeepToTheirOwnKeys_TagsAndPrefixesIncluded()
+    {
+        var shared = Shared();
+        var one = new CliCache(new CliCacheInit { Store = new DistributedCacheStore(shared, null, "dep1") });
+        var two = new CliCache(new CliCacheInit { Store = new DistributedCacheStore(shared, null, "dep2") });
+        await one.SetAsync("k", "from-one", new CliCacheOptions { Tags = ["t"] });
+        await two.SetAsync("k", "from-two", new CliCacheOptions { Tags = ["t"] });
+        Assert.Equal("from-one", (await one.GetAsync<string>("k")).Value);
+        await two.DeleteByTagAsync("t");
+        Assert.False((await two.GetAsync<string>("k")).Found);
+        Assert.Equal("from-one", (await one.GetAsync<string>("k")).Value);
+    }
+
+    [Fact]
     public async Task TwoCopies_ShareEntries_AndATagOrPrefixDeleteOnOneIsSeenByTheOther()
     {
         var shared = Shared();
