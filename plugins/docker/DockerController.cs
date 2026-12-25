@@ -222,6 +222,16 @@ public sealed class DockerController(DockerService docker) : ControllerBase
         return Json(await docker.StatsAsync(HostName, ids, Ct));
     }
 
+    [HttpGet("stats/history")]
+    public async Task<IActionResult> StatsHistory()
+    {
+        var ids = Str("ids")?.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+        return Json(await docker.StatsHistoryAsync(HostName, ids, Str("from"), Str("to"), Str("step")));
+    }
+
+    [HttpGet("events/summary")]
+    public async Task<IActionResult> EventsSummary() => Json(await docker.EventsSummaryAsync(HostName, Str("hours"), Ct));
+
     [HttpGet("compose")]
     public async Task<IActionResult> Compose() => Json(await docker.ComposeAsync(HostName, Ct));
 

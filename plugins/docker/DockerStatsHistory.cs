@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -102,14 +103,16 @@ public sealed partial class DockerStatsHistory(int historyHours)
         var fail = () => new StatsInputException($"{name} must be a whole number of seconds");
         if (value is JsonValue v)
         {
-            if (v.TryGetValue<string>(out var text))
+            if (v.GetValueKind() == JsonValueKind.String)
             {
+                var text = v.GetValue<string>();
                 if (text == "") return null;
                 if (!WholeText().IsMatch(text)) throw fail();
                 return double.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
             }
-            if (v.TryGetValue<double>(out var n))
+            if (v.GetValueKind() == JsonValueKind.Number)
             {
+                var n = double.Parse(v.ToJsonString(), System.Globalization.CultureInfo.InvariantCulture);
                 if (!double.IsFinite(n) || n != Math.Floor(n)) throw fail();
                 return n;
             }
@@ -302,13 +305,14 @@ public sealed partial class DockerStatsHistory(int historyHours)
         if (value == null) return Math.Min(defaultHours, limit);
         var fail = () => new StatsInputException($"hours must be a whole number from 1 to {limit}");
         double n;
-        if (value is JsonValue v && v.TryGetValue<string>(out var text))
+        if (value is JsonValue v && v.GetValueKind() == JsonValueKind.String)
         {
+            var text = v.GetValue<string>();
             if (text == "") return Math.Min(defaultHours, limit);
-            if (text.Length == 0 || !text.All(char.IsAsciiDigit)) throw fail();
+            if (!text.All(char.IsAsciiDigit)) throw fail();
             n = double.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
         }
-        else if (value is JsonValue num && num.TryGetValue<double>(out var d)) n = d;
+        else if (value is JsonValue num && num.GetValueKind() == JsonValueKind.Number) n = double.Parse(num.ToJsonString(), System.Globalization.CultureInfo.InvariantCulture);
         else throw fail();
         if (!double.IsFinite(n) || n != Math.Floor(n) || n < 1 || n > limit) throw fail();
         return (int)n;

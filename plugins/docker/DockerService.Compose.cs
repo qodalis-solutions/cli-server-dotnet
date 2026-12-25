@@ -27,8 +27,12 @@ public sealed partial class DockerService
     private readonly Dictionary<string, Task> _composeChecking = [];
     private readonly object _composeLock = new();
 
-    /// <summary>Kills the compose processes that are running (the server is stopping).</summary>
-    public void Dispose() => _composeProcesses.KillAll();
+    /// <summary>Stops the stats sampler and kills the compose processes that are running (the server is stopping).</summary>
+    public void Dispose()
+    {
+        StopSampler();
+        _composeProcesses.KillAll();
+    }
 
     // ---- where the files are ------------------------------------------------------------------------------------
 

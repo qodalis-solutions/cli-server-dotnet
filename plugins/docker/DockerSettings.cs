@@ -34,6 +34,12 @@ public sealed record DockerSettings
     public IReadOnlyList<string> Protect { get; init; } = [];
     public double TimeoutSeconds { get; init; } = 15;
 
+    /// <summary>Seconds between two samples of the running containers (0-3600, default 30; 0 turns the sampler off, 1-4 are used as 5).</summary>
+    public double StatsIntervalSeconds { get; init; } = 30;
+
+    /// <summary>Hours of samples and event counts kept in memory (1-168, default 24).</summary>
+    public double StatsHistoryHours { get; init; } = 24;
+
     /// <summary>Folders whose compose files may be shown; empty: no compose file is ever read.</summary>
     public IReadOnlyList<string> ComposeRoots { get; init; } = [];
 
@@ -133,6 +139,16 @@ public static class DockerSettingsReader
         },
         new()
         {
+            Key = "statsIntervalSeconds", Label = "Stats sampling interval (seconds)", Type = CliConfigEntryTypes.Number, Default = 30,
+            Description = "Seconds between two samples of the running containers (the Overview charts); 0 turns the sampler off, 1-4 are used as 5", Validation = new CliConfigValidation { Min = 0, Max = 3600 },
+        },
+        new()
+        {
+            Key = "statsHistoryHours", Label = "Stats history (hours)", Type = CliConfigEntryTypes.Number, Default = 24,
+            Description = "How long samples and event counts are kept in memory", Validation = new CliConfigValidation { Min = 1, Max = 168 },
+        },
+        new()
+        {
             Key = "timeoutSeconds", Label = "Timeout (seconds)", Type = CliConfigEntryTypes.Number, Default = 15,
             Description = "Timeout of one Engine API call (not of streams, pulls or exec)", Validation = new CliConfigValidation { Min = 1, Max = 120 },
         },
@@ -177,6 +193,8 @@ public static class DockerSettingsReader
         var composeTimeout = value("composeTimeoutSeconds") is { } ct && double.TryParse(ct.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var cn) ? cn : 0;
         return new DockerSettings
         {
+            StatsIntervalSeconds = Clamped(value("statsIntervalSeconds"), 30, 0, 3600),
+            StatsHistoryHours = Clamped(value("statsHistoryHours"), 24, 1, 168),
             Endpoint = Text(value("endpoint")),
             TlsCa = NullIfEmpty(Text(value("tlsCa"))),
             TlsCert = NullIfEmpty(Text(value("tlsCert"))),
@@ -196,6 +214,13 @@ public static class DockerSettingsReader
             AllowPrivileged = Bool(value("allowPrivileged")) == true,
             ComposeTimeoutSeconds = double.IsFinite(composeTimeout) && composeTimeout >= 10 ? Math.Min(3600, composeTimeout) : 900,
         };
+    }
+
+    /// <summary>A whole number clamped to its range; an absent, empty or invalid value is the default (0 is a value).</summary>
+    private static double Clamped(JsonNode? raw, double fallback, double min, double max)
+    {
+        if (raw == null || !double.TryParse(raw.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var n) || !double.IsFinite(n)) return fallback;
+        return Math.Min(max, Math.Max(min, Math.Floor(n)));
     }
 
     private static string? NullIfEmpty(string s) => s.Length == 0 ? null : s;
