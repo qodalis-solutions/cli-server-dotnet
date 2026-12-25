@@ -24,3 +24,24 @@ public sealed class Review3WireTests
         Assert.False(CliEventPolicy.Allows(resolved, new CliPrincipal("u1", "u1", [])));
     }
 }
+
+/// <summary>Contract 22: the memory transport drains a backlog without recursing.</summary>
+public sealed class Review3MemoryTransportTests
+{
+    [Fact]
+    public async Task ABacklogOfParallelGroupDeliveries_IsDrainedIteratively_NotOneStackLevelPerEntry()
+    {
+        var bus = new Qodalis.Cli.Services.CliEventBus();
+        var gate = new TaskCompletionSource();
+        var seen = 0;
+        bus.Subscribe("t:*", async (e, _) =>
+        {
+            if (Interlocked.Increment(ref seen) == 1) await gate.Task; // the first one holds the only slot
+        }, new CliEventSubscribeOptions { Group = "t.backlog", Parallel = 1 });
+        await bus.StartAsync();
+        for (var i = 0; i < 60_000; i++) await bus.PublishAsync($"t:{i}");
+        gate.SetResult(); // the rest finish synchronously, one after the other
+        await bus.IdleAsync();
+        Assert.Equal(60_000, Volatile.Read(ref seen));
+    }
+}

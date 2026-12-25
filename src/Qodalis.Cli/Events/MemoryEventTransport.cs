@@ -418,16 +418,35 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
     /// <summary>Starts the waiting deliveries of a plain group while it has room under <c>Parallel</c>.</summary>
     private void Pump(GroupState state)
     {
+        // A delivery that finishes synchronously calls Finish, and so Pump, from inside Deliver: only the outermost call loops, so a long backlog
+        // never nests one stack level per entry
+        lock (_lock)
+        {
+            if (state.Pumping) return;
+            state.Pumping = true;
+        }
         while (true)
         {
             Entry? next;
             lock (_lock)
             {
                 var group = state.Group;
-                if (_stopped || group == null || group.Batch != null || state.Waiting.Count == 0 || state.InFlight >= group.Parallel) return;
+                if (_stopped || group == null || group.Batch != null || state.Waiting.Count == 0 || state.InFlight >= group.Parallel)
+                {
+                    state.Pumping = false;
+                    return;
+                }
                 next = state.Waiting.Dequeue();
             }
-            Deliver(state, next);
+            try
+            {
+                Deliver(state, next);
+            }
+            catch
+            {
+                lock (_lock) state.Pumping = false;
+                throw;
+            }
         }
     }
 
@@ -494,6 +513,9 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         public int MaxAttempts { get; set; }
         public HashSet<Entry> Pending { get; } = [];
         public int InFlight { get; set; }
+
+        /// <summary>A <c>Pump</c> is running its loop (a nested call returns at once).</summary>
+        public bool Pumping { get; set; }
 
         /// <summary>A batch group: the events ready to be handed over, oldest first.</summary>
         public List<Entry> Queue { get; } = [];
