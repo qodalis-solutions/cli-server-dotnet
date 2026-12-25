@@ -155,7 +155,7 @@ public static class MvcBuilderExtensions
             });
         });
         builder.Services.TryAddSingleton<ICliEventBus>(sp => sp.GetRequiredService<CliEventBus>());
-        builder.Services.TryAddSingleton(sp => new CliEventCustomTypes(cliBuilder.EventCatalog, () => sp.GetRequiredService<ICliConfigStore>()));
+        builder.Services.TryAddSingleton(sp => new CliEventCustomTypes(cliBuilder.EventCatalog, () => sp.GetRequiredService<ICliConfigStore>(), null, () => sp.GetService<CliEventBus>()));
         builder.Services.TryAddSingleton<CliEventsApi>();
         // Outside services the host reports on and "needs attention": the built-in contributor lists the failing services
         builder.Services.TryAddSingleton<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(sp =>
@@ -366,7 +366,36 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
         if (bus != null) await bus.StartAsync(cancellationToken);
         try
         {
-            if (services.GetService<CliEventCustomTypes>() is { } custom) await custom.LoadAsync(cancellationToken);
+            if (services.GetService<CliEventCustomTypes>() is { } custom)
+            {
+                await custom.LoadAsync(cancellationToken);
+                // Every copy reads the types again when one changed them, and once a minute besides (contract 21.1)
+                async Task Reload()
+                {
+                    try
+                    {
+                        await custom.LoadAsync(CancellationToken.None);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger?.LogWarning(ex, "Reading the custom event types failed");
+                    }
+                }
+                _reload = bus?.Subscribe(CliEventCustomTypes.TypesChangedEvent, (_, _) => Reload());
+                _timerCts = new CancellationTokenSource();
+                var token = _timerCts.Token;
+                _ = Task.Run(async () =>
+                {
+                    using var timer = new PeriodicTimer(CliEventCustomTypes.ReloadInterval, services.GetService<TimeProvider>() ?? TimeProvider.System);
+                    try
+                    {
+                        while (await timer.WaitForNextTickAsync(token)) await Reload();
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                }, CancellationToken.None);
+            }
         }
         catch (Exception ex)
         {
@@ -378,10 +407,14 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        _timerCts?.Cancel();
+        _reload?.Dispose();
         if (_bus != null) await _bus.StopAsync(cancellationToken);
     }
 
     private CliEventBus? _bus;
+    private IDisposable? _reload;
+    private CancellationTokenSource? _timerCts;
 }
 
 internal sealed class CliServerRestartStartup(CliServerRestart restart) : IHostedService

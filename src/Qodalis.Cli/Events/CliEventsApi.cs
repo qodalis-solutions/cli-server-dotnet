@@ -40,6 +40,10 @@ public sealed class CliEventsApi(CliEventBus bus, CliEventCatalog catalog, CliEv
         return [.. entries.Select(e => InAudience(e, principal) ? e : e with { Schema = null, Sample = null })];
     }
 
+    /// <summary>The custom types; one the caller is not in the audience of comes without schema and sample, as in the catalog.</summary>
+    public IReadOnlyList<CliEventCatalogEntry> CustomTypes(CliPrincipal? principal) =>
+        [.. custom.List().Select(e => InAudience(e, principal) ? e : e with { Schema = null, Sample = null })];
+
     /// <summary>Publishes by hand (source <c>manual</c>): a publishable or undeclared type, its data checked against a declared schema.</summary>
     public async Task<string> PublishAsync(string type, JsonObject? data, CliPrincipal? principal, CancellationToken ct = default)
     {
@@ -52,8 +56,10 @@ public sealed class CliEventsApi(CliEventBus bus, CliEventCatalog catalog, CliEv
             var issues = CliEventPolicy.ValidateData(declared.Schema, data ?? []);
             if (issues.Count > 0) throw new CliEventsApiException(400, "invalid_data", "the data does not match the schema of the type", issues);
         }
+        if (CliEventPolicy.LimitProblem(type!, data, null, CliEventPublishOptions.ManualSource) is { } problem) throw new CliEventsApiException(400, "invalid_event", problem);
         var id = Guid.NewGuid().ToString();
-        await bus.PublishAsync(type!, data, null, new CliEventPublishOptions(Id: id, Source: CliEventPublishOptions.ManualSource), ct);
+        // No audience: the declaration decides who receives it; what a person hands over carries the server's time
+        await bus.PublishAsync(type!, data, null, new CliEventPublishOptions(Id: id, Source: CliEventPublishOptions.ManualSource, ServerTime: true), ct);
         await AuditAsync("events.publish", principal, type!);
         return id;
     }

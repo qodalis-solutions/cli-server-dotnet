@@ -34,6 +34,18 @@ public sealed class CliEventCatalog : ICliEventCatalog
         }
     }
 
+    /// <summary>Makes the entries of <paramref name="source"/> exactly <paramref name="declarations"/> (adds, changes and removes); a type another source declares is left alone.</summary>
+    public void ReplaceSource(string source, IEnumerable<CliEventDeclaration> declarations)
+    {
+        lock (_lock)
+        {
+            foreach (var type in _entries.Where(e => e.Value.Source == source).Select(e => e.Key).ToList()) _entries.Remove(type);
+            _sorted = null;
+            foreach (var declaration in declarations)
+                if (!_entries.ContainsKey(declaration.Type)) Add(source, [declaration]);
+        }
+    }
+
     /// <summary>Removes one type (a custom type being changed or deleted).</summary>
     public void RemoveType(string type)
     {
