@@ -11,54 +11,75 @@ public sealed class CliCacheApiException(int status, string code, string message
     public string Code { get; } = code;
 }
 
-/// <summary>What <c>GET /cache/entry</c> answers: the value is the JSON text, cut at 4,096 characters.</summary>
-public sealed record CliCacheEntryAnswer(string Key, int Bytes, string ExpiresAt, IReadOnlyList<string> Tags, string Value,
+/// <summary>
+/// What <c>GET /cache/entry</c> answers: the value is the JSON text, cut at 4,096 characters. A private entry (the server's <c>users</c> namespace, a per-caller HTTP answer)
+/// answers <c>{ private: true, size }</c> and no value, in every store (contract 24.1).
+/// </summary>
+public sealed record CliCacheEntryAnswer(string Key, int Bytes, string ExpiresAt, IReadOnlyList<string> Tags,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Value,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Truncated,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Private = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Private = null)
+{
+    /// <summary>The size of the value in bytes (the same as <see cref="Bytes"/>), the one field a private entry shows besides its key.</summary>
+    public int Size => Bytes;
+}
 
-/// <summary>What the cache routes and the <c>cache</c> command share (contract section 14). Permission checks are the routes' and the command's.</summary>
+/// <summary>What the cache routes and the <c>cache</c> command share (contract sections 14 and 24.1). Permission checks are the routes' and the command's.</summary>
 public sealed class CliCacheApi(CliCache cache, IServiceProvider services)
 {
     public const int ValueLimit = 4096;
 
-    public Task<CliCacheStats> StatsAsync() => cache.StatisticsAsync();
+    private CliCacheTarget Target(string? store) =>
+        cache.FindStore(store) ?? throw new CliCacheApiException(400, "unknown_store", $"unknown cache store {store}: one of {string.Join(", ", cache.StoreIds)}");
 
-    public async Task<(IReadOnlyList<CliCacheKeyInfo> Items, int Total)> KeysAsync(string? ns, string? q, int page, int size)
+    public async Task<CliCacheStats> StatsAsync(string? store = null)
     {
-        var (items, total) = await cache.KeysAsync(string.IsNullOrWhiteSpace(ns) ? null : ns, q ?? "", page, size);
+        Target(store);
+        return await cache.StatisticsAsync(store);
+    }
+
+    public async Task<(IReadOnlyList<CliCacheKeyInfo> Items, int Total)> KeysAsync(string? store, string? ns, string? q, int page, int size)
+    {
+        Target(store);
+        var (items, total) = await cache.KeysAsync(string.IsNullOrWhiteSpace(ns) ? null : ns, q ?? "", page, size, store);
         return (items, total);
     }
 
-    /// <summary>One entry with its value text (cut at 4,096 characters); throws a 404 <c>not_found</c>.</summary>
-    public async Task<CliCacheEntryAnswer> EntryAsync(string? key)
+    /// <summary>Whether the value of an entry is never shown: every entry of the server's <c>users</c> namespace (principals) and the per-caller HTTP answers.</summary>
+    public static bool IsPrivate(string key) => key.StartsWith("users:", StringComparison.Ordinal) || key.StartsWith("http:", StringComparison.Ordinal);
+
+    /// <summary>One entry of a store with its value text (cut at 4,096 characters); throws a 404 <c>not_found</c>, a 400 <c>not_supported</c> for a store that cannot list.</summary>
+    public async Task<CliCacheEntryAnswer> EntryAsync(string? store, string? key)
     {
+        var target = Target(store);
         if (string.IsNullOrEmpty(key) || CliCacheLimitsAndNames.KeyProblem(key) != null) throw new CliCacheApiException(400, "invalid_request", "key is a cache key");
-        var entry = await cache.EntryAsync(key) ?? throw new CliCacheApiException(404, "not_found", $"no cache entry {key}");
-        // A stored HTTP answer is per caller (a token, a language): its existence and size are shown, never its value (contract 22)
-        if (key.StartsWith("http:", StringComparison.Ordinal)) return new CliCacheEntryAnswer(entry.Key, entry.Bytes, entry.ExpiresAt, entry.Tags, "", null, true);
+        if (!target.Store.Lists) throw new CliCacheApiException(400, "not_supported", $"the {target.Id} store cannot show entries: it offers stats and clear only");
+        var entry = await cache.EntryAsync(key, store) ?? throw new CliCacheApiException(404, "not_found", $"no cache entry {key}");
+        if (IsPrivate(key)) return new CliCacheEntryAnswer(entry.Key, entry.Bytes, entry.ExpiresAt, entry.Tags, null, null, true);
         var cut = entry.Value.Length > ValueLimit;
         return new CliCacheEntryAnswer(entry.Key, entry.Bytes, entry.ExpiresAt, entry.Tags, cut ? entry.Value[..ValueLimit] : entry.Value, cut ? true : null);
     }
 
-    /// <summary>Clears by exactly one of <paramref name="key"/>, <paramref name="tag"/>, <paramref name="ns"/> or <paramref name="all"/>; audited as <c>cache.clear</c>.</summary>
-    public async Task<int> ClearAsync(string? key, string? tag, string? ns, bool all, CliPrincipal? principal)
+    /// <summary>Clears a store by exactly one of <paramref name="key"/>, <paramref name="tag"/>, <paramref name="ns"/> or <paramref name="all"/>; audited as <c>cache.clear</c>.</summary>
+    public async Task<int> ClearAsync(string? store, string? key, string? tag, string? ns, bool all, CliPrincipal? principal)
     {
+        var target = Target(store);
         var given = (key != null ? 1 : 0) + (tag != null ? 1 : 0) + (ns != null ? 1 : 0) + (all ? 1 : 0);
         if (given != 1) throw new CliCacheApiException(400, "invalid_request", "give exactly one of key, tag, namespace or all");
         int deleted;
         string what;
         try
         {
-            if (key != null) { deleted = await cache.DeleteAsync(key) ? 1 : 0; what = $"key {key}"; }
-            else if (tag != null) { deleted = await cache.DeleteByTagAsync(tag); what = $"tag {tag}"; }
-            else if (ns != null) { deleted = await cache.ClearNamespaceAsync(ns); what = $"namespace {ns}"; }
-            else { deleted = await cache.ClearAllAsync(); what = "everything"; }
+            if (key != null) { deleted = await cache.DeleteInAsync(target.Id, key) ? 1 : 0; what = $"key {key}"; }
+            else if (tag != null) { deleted = await cache.DeleteTagInAsync(target.Id, tag); what = $"tag {tag}"; }
+            else if (ns != null) { deleted = await cache.ClearNamespaceInAsync(target.Id, ns); what = $"namespace {ns}"; }
+            else { deleted = await cache.ClearAllInAsync(target.Id); what = "everything"; }
         }
         catch (ArgumentException e)
         {
             throw new CliCacheApiException(400, "invalid_request", e.Message);
         }
-        await AuditAsync(principal, $"{what} ({deleted})");
+        await AuditAsync(principal, $"{(target.Id == CliCache.MainStore ? "" : target.Id + ": ")}{what} ({deleted})");
         return deleted;
     }
 

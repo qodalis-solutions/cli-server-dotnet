@@ -343,16 +343,20 @@ public class CliCacheTests
     }
 
     [Fact]
-    public async Task TheLocalCache_IsProcessMemory_ItsStatsShowTheSuffix_AndAClearAllClearsIt()
+    public async Task TheLocalCache_IsProcessMemory_IsItsOwnStore_AndAClearOfMainDoesNotTouchIt()
     {
         var cache = Make();
         await cache.Namespace("users").Local.SetAsync("p:1", "x");
         Assert.False((await cache.GetAsync<string>("users:p:1")).Found);
         Assert.True((await cache.Namespace("users").Local.GetAsync<string>("p:1")).Found);
+        // the local cache is a store of its own now (contract 24.1): no suffix, its numbers under its own id
         var stats = await cache.StatisticsAsync();
-        Assert.Contains(stats.Namespaces, n => n.Name == "users (local)" && n.Entries == 1);
-        Assert.DoesNotContain(stats.Namespaces, n => n.Name == "users" && n.Entries > 0);
-        Assert.Equal(1, await cache.ClearAllAsync());
+        Assert.DoesNotContain(stats.Namespaces, n => n.Name.EndsWith("(local)"));
+        Assert.Equal(1, stats.Stores.Single(s => s.Id == "local").Entries);
+        Assert.Contains((await cache.StatisticsAsync("local")).Namespaces, n => n.Name == "users" && n.Entries == 1);
+        Assert.Equal(0, await cache.ClearAllAsync());
+        Assert.True((await cache.Namespace("users").Local.GetAsync<string>("p:1")).Found);
+        Assert.Equal(1, await cache.ClearAllInAsync("local"));
         Assert.False((await cache.Namespace("users").Local.GetAsync<string>("p:1")).Found);
     }
 

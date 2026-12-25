@@ -16,23 +16,40 @@ public class CliCacheController(CliCacheApi api) : ControllerBase
     private IActionResult Fail(CliCacheApiException e) => StatusCode(e.Status, new { error = e.Code, message = e.Message });
 
     [HttpGet("stats")]
-    public async Task<IActionResult> Stats() => Ok(await api.StatsAsync());
-
-    [HttpGet("keys")]
-    public async Task<IActionResult> Keys([FromQuery] string? ns, [FromQuery(Name = "namespace")] string? @namespace, [FromQuery] string? q)
-    {
-        CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
-        if (bad != null) return bad;
-        var (items, total) = await api.KeysAsync(@namespace ?? ns, q, page, size);
-        return Ok(new { items, total });
-    }
-
-    [HttpGet("entry")]
-    public async Task<IActionResult> Entry([FromQuery] string? key)
+    public async Task<IActionResult> Stats([FromQuery] string? store)
     {
         try
         {
-            return Ok(await api.EntryAsync(key));
+            return Ok(await api.StatsAsync(store));
+        }
+        catch (CliCacheApiException e)
+        {
+            return Fail(e);
+        }
+    }
+
+    [HttpGet("keys")]
+    public async Task<IActionResult> Keys([FromQuery] string? ns, [FromQuery(Name = "namespace")] string? @namespace, [FromQuery] string? q, [FromQuery] string? store)
+    {
+        CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
+        if (bad != null) return bad;
+        try
+        {
+            var (items, total) = await api.KeysAsync(store, @namespace ?? ns, q, page, size);
+            return Ok(new { items, total });
+        }
+        catch (CliCacheApiException e)
+        {
+            return Fail(e);
+        }
+    }
+
+    [HttpGet("entry")]
+    public async Task<IActionResult> Entry([FromQuery] string? key, [FromQuery] string? store)
+    {
+        try
+        {
+            return Ok(await api.EntryAsync(store, key));
         }
         catch (CliCacheApiException e)
         {
@@ -47,7 +64,7 @@ public class CliCacheController(CliCacheApi api) : ControllerBase
         var all = body?["all"] is JsonValue a && a.TryGetValue<bool>(out var b) && b;
         try
         {
-            return Ok(new { deleted = await api.ClearAsync(Text("key"), Text("tag"), Text("namespace"), all, HttpContext.GetCliPrincipal()) });
+            return Ok(new { deleted = await api.ClearAsync(Text("store"), Text("key"), Text("tag"), Text("namespace"), all, HttpContext.GetCliPrincipal()) });
         }
         catch (CliCacheApiException e)
         {

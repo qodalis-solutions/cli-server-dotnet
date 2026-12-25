@@ -100,6 +100,18 @@ public sealed record CliCacheStoreHost(string InstanceId, ICliEventBus Bus);
 /// <summary>The bounds of a memory store, shown by the stats.</summary>
 public sealed record CliCacheLimits(int MaxEntries, long MaxBytes);
 
+/// <summary>A store that keeps a memory level of this copy in front of a shared one (the Redis plugin's hybrid mode): the memory level is shown and managed as a store of its own (contract 24.1).</summary>
+public interface ICliTwoLevelCacheStore
+{
+    /// <summary>This copy's memory level.</summary>
+    ICliCacheStore Memory { get; }
+
+    /// <summary>Reads the memory level answered, and those it did not (what went on to the shared store).</summary>
+    long MemoryHits { get; }
+
+    long MemoryMisses { get; }
+}
+
 /// <summary>Where the cache keeps its entries (contract 11.1). A plugin replaces the store with <c>services.AddCliCacheStore&lt;T&gt;()</c>.</summary>
 public interface ICliCacheStore
 {
