@@ -186,8 +186,9 @@ public class FlowsPerformanceTests
         static int Begins(List<string> list) => list.Count(s => s == "BEGIN");
         // The start of the run and the checkpoint at the end (a claim is one conditional update, no transaction): the 50 pure steps cost no round trip of their own
         Assert.Equal(2, Begins(pureStatements));
-        Assert.True(pureStatements.Count <= 30, string.Join("\n", pureStatements));
-        Assert.Single(pureStatements.Where(s => s.StartsWith("INSERT INTO \"QcliFlowRunSteps\"", StringComparison.Ordinal)));
+        Assert.True(pureStatements.Count <= 36, string.Join("\n", pureStatements));
+        // The 51 step rows are written in multi-row inserts of 10
+        Assert.Equal(6, pureStatements.Count(s => s.StartsWith("INSERT INTO \"QcliFlowRunSteps\"", StringComparison.Ordinal)));
         // A step with side effects: a checkpoint before it (its running row) and one when it finishes, the last two merge with the end
         Assert.True(Begins(slowStatements) >= 10, string.Join("\n", slowStatements));
         Assert.True(Begins(slowStatements) <= 2 * 10 + 3);
@@ -235,7 +236,7 @@ public class FlowsPerformanceTests
             var reads = statements.Where(s => Kind(s) == "SELECT").ToList();
             foreach (var sql in reads) Assert.Matches(@"^SELECT ""q""\.""DedupKey""|COUNT\(", sql);
             Assert.True(reads.Count <= 10, string.Join("\n", reads));
-            Assert.True(statements.Count(s => s.StartsWith("INSERT INTO \"QcliFlowRuns\"", StringComparison.Ordinal)) <= 10);
+            Assert.True(statements.Count(s => s.StartsWith("INSERT INTO \"QcliFlowRuns\"", StringComparison.Ordinal)) <= 90);
             Assert.DoesNotContain("QcliFlowVersions", string.Join("\n", statements));
             // 500 starts in batches of at most 100: a handful of transactions, never one per event; one last-run update per flow and batch
             var begins = statements.Count(s => s == "BEGIN");

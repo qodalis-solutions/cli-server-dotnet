@@ -411,17 +411,17 @@ public sealed class EfCoreFlowsStoreTests : FlowsStoreContract
     }
 
     [Fact]
-    public async Task StepRows_AreWrittenInMultiRowInsertsOfAtMost100()
+    public async Task StepRows_AreWrittenInMultiRowInsertsOfAtMost10()
     {
         var (_, r, mine) = await ClaimedAsync();
         _recorder.Reset();
         Assert.True(await Store.SaveRunAsync(mine, "mine", new FlowStepWrites(Enumerable.Range(1, 50).Select(i => Step(r.Id, i)).ToList())));
-        Assert.Single(_recorder.Statements.Where(s => s.StartsWith("INSERT INTO \"QcliFlowRunSteps\"", StringComparison.Ordinal)));
+        Assert.Equal(5, _recorder.Statements.Count(s => s.StartsWith("INSERT INTO \"QcliFlowRunSteps\"", StringComparison.Ordinal)));
         _recorder.Reset();
         Assert.True(await Store.SaveRunAsync(mine, "mine", new FlowStepWrites(Enumerable.Range(1, 250).Select(i => Step(r.Id, i, s => s with { Status = "completed", Output = new JsonObject { ["n"] = i } })).ToList())));
         var inserts = _recorder.Statements.Where(s => s.StartsWith("INSERT INTO \"QcliFlowRunSteps\"", StringComparison.Ordinal)).ToList();
-        Assert.Equal(3, inserts.Count);
-        Assert.Equal([100, 100, 50], inserts.Select(s => System.Text.RegularExpressions.Regex.Matches(s, @"\), \(").Count + 1));
+        Assert.Equal(25, inserts.Count);
+        Assert.Equal(Enumerable.Repeat(10, 25), inserts.Select(s => System.Text.RegularExpressions.Regex.Matches(s, @"\), \(").Count + 1));
         Assert.Equal(250, (await Store.ListStepsAsync(r.Id, Paging(1, 1000))).Total);
         var rows = (await Store.ListStepsAsync(r.Id, Paging(1, 1000))).Items;
         Assert.Equal("completed", rows[249].Status);
@@ -430,7 +430,19 @@ public sealed class EfCoreFlowsStoreTests : FlowsStoreContract
     }
 
     [Fact]
-    public async Task ABatchOfTriggerStarts_IsMultiRowInsertsOf50_AndOneLastRunUpdatePerFlow()
+    public async Task ManyWritersAtOnceOnTheSqliteFile_AllSucceed_QueuedInProcessNotLeftToTheBusyHandler()
+    {
+        var f = Flow();
+        await Store.InsertFlowAsync(f);
+        var results = await Task.WhenAll(Enumerable.Range(0, 60).Select(i => Task.Run(() => Store.InsertRunAsync(Run(f.Id, r => r with { Id = $"w{i:D3}", CreatedAt = At(i), DedupKey = $"w{i}" })))));
+        Assert.All(results, Assert.True);
+        Assert.Equal(60, (await Store.ListRunsAsync(new FlowRunQuery { Paging = Paging(1, 1) })).Total);
+        var claimed = await Task.WhenAll(Enumerable.Range(0, 6).Select(i => Task.Run(() => Store.ClaimRunsAsync(At(1000), 10, new FlowClaim($"t{i}", At(2000)), _ => 100))));
+        Assert.Equal(60, claimed.Sum(c => c.Count));
+    }
+
+    [Fact]
+    public async Task ABatchOfTriggerStarts_IsMultiRowInsertsOf6_AndOneLastRunUpdatePerFlow()
     {
         var f = Flow();
         var g = Flow();
@@ -441,7 +453,7 @@ public sealed class EfCoreFlowsStoreTests : FlowsStoreContract
         Assert.Equal(120, await Store.InsertRunsAsync(runs));
         var statements = _recorder.Statements;
         var inserts = statements.Where(s => s.StartsWith("INSERT INTO \"QcliFlowRuns\"", StringComparison.Ordinal)).ToList();
-        Assert.Equal([50, 50, 20], inserts.Select(s => System.Text.RegularExpressions.Regex.Matches(s, @"\), \(").Count + 1));
+        Assert.Equal(Enumerable.Repeat(6, 20), inserts.Select(s => System.Text.RegularExpressions.Regex.Matches(s, @"\), \(").Count + 1));
         Assert.Equal(2, statements.Count(s => s.StartsWith("UPDATE \"QcliFlows\"", StringComparison.Ordinal)));
         Assert.Single(statements.Where(s => s == "BEGIN"));
         Assert.Single(statements.Where(s => s.StartsWith("SELECT", StringComparison.Ordinal)));

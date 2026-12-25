@@ -33,6 +33,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     private readonly IServiceProvider _services;
     private readonly bool _ensureCreated;
     private readonly SemaphoreSlim _initLock = new(1, 1);
+    private readonly SemaphoreSlim _writeGate = new(1, 1);
     private volatile bool _initialized;
 
     public EfCoreFlowsStore(IServiceProvider services, EfCoreFlowsStoreOptions? options = null)
@@ -49,9 +50,13 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     {
         public TContext Db { get; } = context;
 
+        /// <summary>The store's write gate while this lease holds it (SQLite only).</summary>
+        public SemaphoreSlim? Gate { get; set; }
+
         public async ValueTask DisposeAsync()
         {
             await Db.DisposeAsync();
+            Gate?.Release();
             if (scope != null) await scope.Value.DisposeAsync();
         }
     }
@@ -89,6 +94,28 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                 _initLock.Release();
             }
         }
+        return lease;
+    }
+
+    /// <summary>
+    /// A lease for writing. SQLite takes one writer at a time and a writer that finds the database locked sleeps and polls (1, 2, 5, 10 ... ms) instead of
+    /// being woken, so 20 runs checkpointing at once spend most of their time asleep. The store therefore queues its writes in process and lets a
+    /// waiting writer start the moment the one before it commits. Other providers lock rows and need no gate.
+    /// </summary>
+    private async Task<Lease> OpenWriteAsync(CancellationToken ct)
+    {
+        var lease = await OpenAsync(ct);
+        if (lease.Db.Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) != true) return lease;
+        try
+        {
+            await _writeGate.WaitAsync(ct);
+        }
+        catch
+        {
+            await lease.DisposeAsync();
+            throw;
+        }
+        lease.Gate = _writeGate;
         return lease;
     }
 
@@ -161,10 +188,10 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     }
 
     /// <summary>The most step rows in one insert statement (13 parameters each).</summary>
-    public const int StepInsertChunk = 100;
+    public const int StepInsertChunk = 10;
 
     /// <summary>The most run rows in one insert statement (22 parameters each).</summary>
-    public const int RunInsertChunk = 50;
+    public const int RunInsertChunk = 6;
 
     private static readonly (string Property, Func<FlowRunStepEntity, object?> Get)[] StepColumns =
     [
@@ -328,7 +355,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     public async Task InsertFlowAsync(FlowRecord flow, CancellationToken ct = default)
     {
-        await using var l = await OpenAsync(ct);
+        await using var l = await OpenWriteAsync(ct);
         try
         {
             l.Db.Set<FlowEntity>().Add(ToEntity(flow));
@@ -344,7 +371,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     public async Task<bool> UpdateFlowAsync(FlowRecord flow, int expectedRevision, CancellationToken ct = default)
     {
-        await using var l = await OpenAsync(ct);
+        await using var l = await OpenWriteAsync(ct);
         var e = ToEntity(flow);
         try
         {
@@ -368,7 +395,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     public async Task<bool> SetFlowStateAsync(string id, FlowStatePatch patch, FlowStamp stamp, CancellationToken ct = default)
     {
-        await using var l = await OpenAsync(ct);
+        await using var l = await OpenWriteAsync(ct);
         return await l.Db.Set<FlowEntity>().Where(f => f.Id == id).ExecuteUpdateAsync(s =>
         {
             if (patch.Enabled is { } enabled) s.SetProperty(f => f.Enabled, enabled);
@@ -391,7 +418,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     public async Task DeleteFlowAsync(string id, CancellationToken ct = default)
     {
-        await using var l = await OpenAsync(ct);
+        await using var l = await OpenWriteAsync(ct);
         await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
         await l.Db.Set<FlowRunStepEntity>().Where(s => l.Db.Set<FlowRunEntity>().Any(r => r.Id == s.RunId && r.FlowId == id)).ExecuteDeleteAsync(ct);
         await l.Db.Set<FlowRunEntity>().Where(r => r.FlowId == id).ExecuteDeleteAsync(ct);
@@ -412,7 +439,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     public async Task InsertVersionAsync(FlowVersionRecord v, CancellationToken ct = default)
     {
-        await using var l = await OpenAsync(ct);
+        await using var l = await OpenWriteAsync(ct);
         l.Db.Set<FlowVersionEntity>().Add(new FlowVersionEntity { FlowId = v.FlowId, Version = v.Version, DefinitionJson = v.Definition.ToJsonString(), Note = v.Note, PublishedAt = v.PublishedAt, PublishedBy = v.PublishedBy });
         await l.Db.SaveChangesAsync(ct);
     }
@@ -483,7 +510,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     public async Task<bool> InsertRunAsync(FlowRunRecord run, CancellationToken ct = default)
     {
-        await using var l = await OpenAsync(ct);
+        await using var l = await OpenWriteAsync(ct);
         try
         {
             await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
@@ -506,7 +533,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         if (runs.Count == 0) return 0;
         try
         {
-            await using var l = await OpenAsync(ct);
+            await using var l = await OpenWriteAsync(ct);
             await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
             var existing = await ExistingKeysAsync(l.Db, [.. runs.Select(r => r.DedupKey).OfType<string>()], ct);
             var added = new List<FlowRunRecord>();
@@ -582,7 +609,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     public async Task<IReadOnlyList<FlowRunRecord>> ClaimRunsAsync(string now, int limit, FlowClaim claim, Func<string, int> maxConcurrent, CancellationToken ct = default)
     {
-        await using var l = await OpenAsync(ct);
+        await using var l = await OpenWriteAsync(ct);
         var cap = Math.Max(limit * FlowStoreLimits.ClaimCandidateFactor, FlowStoreLimits.ClaimCandidateMinimum);
         // The one query of an idle tick: ids and flows of what is due, oldest first (no document column), three indexed branches cut at the cap
         var candidates = await CandidatesAsync(l.Db, now, cap, ct);
@@ -615,7 +642,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     public async Task<bool> SaveRunAsync(FlowRunRecord run, string claimToken, FlowStepWrites? steps = null, CancellationToken ct = default)
     {
-        await using var l = await OpenAsync(ct);
+        await using var l = await OpenWriteAsync(ct);
         await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
         var e = ToEntity(run);
         // The claim is the guard. CancelRequested is written only by RequestCancelAsync: a cancel made while the run works is not overwritten
@@ -656,13 +683,13 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     public async Task<bool> RenewLeaseAsync(string runId, string claimToken, string leaseUntil, CancellationToken ct = default)
     {
-        await using var l = await OpenAsync(ct);
+        await using var l = await OpenWriteAsync(ct);
         return await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId && r.ClaimToken == claimToken && r.Status == FlowRunStatuses.Running).ExecuteUpdateAsync(s => s.SetProperty(r => r.LeaseUntil, leaseUntil), ct) == 1;
     }
 
     public async Task<bool> ReleaseClaimAsync(string runId, string claimToken, CancellationToken ct = default)
     {
-        await using var l = await OpenAsync(ct);
+        await using var l = await OpenWriteAsync(ct);
         return await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId && r.ClaimToken == claimToken).ExecuteUpdateAsync(s => s.SetProperty(r => r.ClaimToken, (string?)null).SetProperty(r => r.LeaseUntil, (string?)null), ct) == 1;
     }
 
@@ -705,7 +732,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     public async Task<bool> RequestCancelAsync(string runId, CancellationToken ct = default)
     {
-        await using var l = await OpenAsync(ct);
+        await using var l = await OpenWriteAsync(ct);
         var active = FlowRunStatuses.Active.ToArray();
         // One statement: a waiting run is claimed at once, whatever its wake time (due since the epoch), so the claim query finds it by its index and never scans for a flag
         return await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId && active.Contains(r.Status))
@@ -720,7 +747,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     public async Task<FlowRunRecord?> RetryRunAsync(string runId, JsonObject state, CancellationToken ct = default)
     {
-        await using var l = await OpenAsync(ct);
+        await using var l = await OpenWriteAsync(ct);
         await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
         var stateJson = state.ToJsonString();
         var changed = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId && (r.Status == FlowRunStatuses.Failed || r.Status == FlowRunStatuses.TimedOut)).ExecuteUpdateAsync(s => s
@@ -754,7 +781,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         var finished = FlowRunStatuses.Finished.ToArray();
         for (; ; )
         {
-            await using var l = await OpenAsync(ct);
+            await using var l = await OpenWriteAsync(ct);
             await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
             var ids = await l.Db.Set<FlowRunEntity>().Where(r => finished.Contains(r.Status) && r.CompletedAt != null && string.Compare(r.CompletedAt, before) < 0)
                 .OrderBy(r => r.CompletedAt).Take(batchSize).Select(r => r.Id).ToListAsync(ct);
