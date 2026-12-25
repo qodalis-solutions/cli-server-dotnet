@@ -319,7 +319,12 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         {
             Task[] running;
             lock (_lock) running = [.. _running];
-            if (running.Length == 0) return;
+            if (running.Length == 0 && Volatile.Read(ref _broadcastsPending) == 0) return;
+            if (running.Length == 0)
+            {
+                await Task.Delay(5);
+                continue;
+            }
             await Task.WhenAll(running.Select(t => t.ContinueWith(_ => { }, TaskScheduler.Default)));
         }
     }
@@ -407,19 +412,69 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         await channel.QueueDeclareAsync(queue, durable: false, exclusive: true, autoDelete: true);
         await channel.QueueBindAsync(queue, Exchange, "#");
         var consumer = new AsyncEventingBasicConsumer(channel);
-        consumer.ReceivedAsync += (_, ea) =>
+        // Broadcasts are delivered in the order they arrive, one at a time, through a bounded queue (a burst waits at the consumer instead of
+        // running thousands of handlers at once); the body is copied because the library reuses its buffer after the callback returns
+        var inbox = EnsureBroadcastLoop();
+        consumer.ReceivedAsync += async (_, ea) =>
         {
-            Track(OnBroadcastAsync(ea));
-            return Task.CompletedTask;
+            var message = new Broadcast(ea.BasicProperties.AppId, RabbitEventCodec.HeaderText(ea.BasicProperties.Headers, RabbitEventCodec.SignatureHeader), ea.Body.ToArray());
+            Interlocked.Increment(ref _broadcastsPending);
+            try
+            {
+                await inbox.Writer.WriteAsync(message, _cts?.Token ?? CancellationToken.None);
+            }
+            catch (OperationCanceledException)
+            {
+                Interlocked.Decrement(ref _broadcastsPending); // stopping
+            }
         };
         await channel.BasicConsumeAsync(queue, autoAck: true, consumer);
     }
 
-    private async Task OnBroadcastAsync(BasicDeliverEventArgs ea)
+    private sealed record Broadcast(string? AppId, string? Signature, byte[] Body);
+
+    private System.Threading.Channels.Channel<Broadcast>? _broadcastInbox;
+    private int _broadcastsPending;
+
+    private System.Threading.Channels.Channel<Broadcast> EnsureBroadcastLoop()
     {
-        if (ea.BasicProperties.AppId == _host!.InstanceId) return;
-        var body = ea.Body.Span;
-        if (!RabbitEventCodec.ValidSignature(_o.Secret, body, RabbitEventCodec.HeaderText(ea.BasicProperties.Headers, RabbitEventCodec.SignatureHeader)))
+        lock (_lock)
+        {
+            if (_broadcastInbox != null) return _broadcastInbox;
+            var inbox = _broadcastInbox = System.Threading.Channels.Channel.CreateBounded<Broadcast>(new System.Threading.Channels.BoundedChannelOptions(1000)
+            {
+                SingleReader = true, FullMode = System.Threading.Channels.BoundedChannelFullMode.Wait,
+            });
+            // Not tracked (it lives as long as the transport); what it still has to deliver is counted in _broadcastsPending, which IdleAsync waits for
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await foreach (var message in inbox.Reader.ReadAllAsync(_cts?.Token ?? CancellationToken.None))
+                    {
+                        try
+                        {
+                            await OnBroadcastAsync(message);
+                        }
+                        finally
+                        {
+                            Interlocked.Decrement(ref _broadcastsPending);
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            });
+            return inbox;
+        }
+    }
+
+    private async Task OnBroadcastAsync(Broadcast ea)
+    {
+        if (ea.AppId == _host!.InstanceId) return;
+        var body = ea.Body.AsSpan();
+        if (!RabbitEventCodec.ValidSignature(_o.Secret, body, ea.Signature))
         {
             var n = Interlocked.Increment(ref DroppedBroadcasts);
             _host.LogWarning($"a broadcast event with a bad signature was dropped ({n} so far)");
