@@ -72,7 +72,7 @@ public sealed class CliEventCatalog : ICliEventCatalog
                 if (known == null)
                 {
                     var (audience, deprecated) = CliEventPolicy.Normalize(declaration);
-                    var schema = declaration.Schema;
+                    var schema = declaration.Schema == null ? null : CliEventPolicy.TypedSchema(declaration.Schema, declaration.Sample);
                     // A declaration without a schema (an older plugin) gets one from the keys of its sample
                     if (schema == null && audience.Kind != CliEventAudienceKind.Internal)
                     {
