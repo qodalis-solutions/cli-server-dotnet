@@ -95,6 +95,7 @@ public static class FlowModel
             var o = new JsonObject { ["id"] = node["id"]?.DeepClone(), ["type"] = node["type"]?.DeepClone(), ["config"] = node["config"] is JsonObject c ? c.DeepClone() : new JsonObject() };
             if (node["name"] != null) o["name"] = node["name"]!.DeepClone();
             if (node["position"] != null) o["position"] = node["position"]!.DeepClone();
+            if (node["lane"] != null) o["lane"] = node["lane"]!.DeepClone();
             if (CanonicalPolicy(node, hasErrorEdge.Contains(Text(node, "id") ?? "")) is { } policy) o["policy"] = policy;
             nodes.Add(o);
         }
@@ -126,6 +127,12 @@ public static class FlowModel
         if (definition["variables"] is JsonObject variables && variables.Count > 0) result["variables"] = variables.DeepClone();
         if (definition["permissions"] is JsonArray permissions && permissions.Count > 0) result["permissions"] = permissions.DeepClone();
         if (CanonicalLimits(definition["limits"]) is { } limits) result["limits"] = limits;
+        if (definition["runners"] is { } runners)
+        {
+            // A malformed value is kept as written, so validation can name it
+            if (runners is not JsonObject written || FlowActorRules.Validate(written, "runners").Count > 0) result["runners"] = runners.DeepClone();
+            else if (!(FlowActors.FromJson(written) ?? new FlowActors()).IsEmpty) result["runners"] = FlowActorRules.Canonical(written);
+        }
         return result;
     }
 

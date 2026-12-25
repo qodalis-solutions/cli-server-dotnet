@@ -79,6 +79,7 @@ public static class FlowYamlSchema
         {
             ["id"] = new JsonObject { ["type"] = "string", ["pattern"] = FlowModel.NodeIdPatternSource, ["description"] = "The step id (not end or trigger)" },
             ["name"] = new JsonObject { ["type"] = "string", ["maxLength"] = FlowModel.MaxNodeNameLength, ["description"] = "A display name" },
+            ["lane"] = new JsonObject { ["type"] = "string", ["maxLength"] = 40, ["description"] = "The role that does the step (drawn on one band; no effect on a run)" },
             ["type"] = new JsonObject { ["const"] = name, ["description"] = entry.Description ?? entry.Title },
         };
         var required = new List<string> { "id", "type" };
@@ -106,6 +107,20 @@ public static class FlowYamlSchema
             properties[key] = value;
         }
         if (type == "control.switch") properties["cases"] = Cases();
+        if (type == "human.task")
+        {
+            // One key per outcome (default approve and reject) and `timeout` (the port taken when `due` passes): a step id or end
+            foreach (var key in new[] { "approve", "reject", "timeout" })
+                properties[key] = Target(key == "timeout" ? "The step when the task is not completed in time (with due): a step id or end" : $"The step when the outcome is {key} (or the name of any outcome you define): a step id or end");
+            return new JsonObject
+            {
+                ["title"] = entry.Title,
+                ["type"] = "object",
+                ["additionalProperties"] = Target("The step for an outcome you define: a step id or end"),
+                ["required"] = new JsonArray([.. required.Select(r => (JsonNode?)JsonValue.Create(r))]),
+                ["properties"] = properties,
+            };
+        }
         properties["retry"] = Retry();
         properties["timeout"] = Duration("The time limit of one try (1s to 1h)");
         return new JsonObject
@@ -163,6 +178,16 @@ public static class FlowYamlSchema
                 ["description"] = new JsonObject { ["type"] = "string", ["maxLength"] = 2000 },
                 ["enabled"] = new JsonObject { ["type"] = "boolean", ["description"] = "Read by file sources and import" },
                 ["permissions"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "The permissions the flow runs with" },
+                ["runners"] = new JsonObject
+                {
+                    ["type"] = "object", ["additionalProperties"] = false, ["description"] = "Who may start the flow by hand (empty: anyone with flows:run); triggers are not checked",
+                    ["properties"] = new JsonObject
+                    {
+                        ["users"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" } },
+                        ["groups"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" } },
+                        ["permission"] = new JsonObject { ["type"] = "string" },
+                    },
+                },
                 ["variables"] = new JsonObject { ["type"] = "object", ["description"] = "The initial vars" },
                 ["limits"] = new JsonObject
                 {

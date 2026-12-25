@@ -1,5 +1,6 @@
 using Qodalis.Cli.Expressions;
 using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Flows;
 using Qodalis.Cli.Plugin.Flows;
 
 namespace Qodalis.Cli.Tests;
@@ -792,6 +793,100 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(new FlowLimitColumns(2, "skip", 7), (await Store.ListTriggerFlowsAsync()).Single().Limits);
         Assert.True(await Store.UpdateFlowAsync((await Store.GetFlowAsync(f.Id))! with { Limits = new FlowLimitColumns(9, "queue", 8) }, 1));
         Assert.Equal(new FlowLimitColumns(9, "queue", 8), (await Store.ListFlowsAsync(new FlowListQuery { Paging = Paging() })).Items[0].Limits);
+    }
+
+    [Fact]
+    public async Task KeepsTheRunnersWithTheFlow_AsWrittenInTheStatePatch()
+    {
+        var f = Flow();
+        await Store.InsertFlowAsync(f);
+        Assert.Null((await Store.GetFlowAsync(f.Id))!.Runners);
+        await Store.SetFlowStateAsync(f.Id, new FlowStatePatch { Runners = new FlowSet<FlowActors?>(new FlowActors { Groups = ["ops"] }) }, new FlowStamp(At(5)));
+        Assert.Equal(["ops"], (await Store.GetFlowAsync(f.Id))!.Runners!.Groups);
+        Assert.Equal(["ops"], (await Store.ListFlowsAsync(new FlowListQuery { Paging = Paging() })).Items[0].Runners!.Groups);
+        await Store.SetFlowStateAsync(f.Id, new FlowStatePatch { Runners = new FlowSet<FlowActors?>(null) }, new FlowStamp(At(6)));
+        Assert.Null((await Store.GetFlowAsync(f.Id))!.Runners);
+        Assert.True(await Store.UpdateFlowAsync((await Store.GetFlowAsync(f.Id))! with { Runners = new FlowActors { Users = ["ann"], Permission = "flows:admin" } }, 1));
+        var back = (await Store.GetFlowAsync(f.Id))!.Runners!;
+        Assert.Equal(["ann"], back.Users);
+        Assert.Equal("flows:admin", back.Permission);
+    }
+
+    private static FlowTaskRecord TaskOf(string id, Func<FlowTaskRecord, FlowTaskRecord>? over = null)
+    {
+        var task = new FlowTaskRecord
+        {
+            Id = id, RunId = $"run-{id}", FlowId = "f", FlowName = "refunds", NodeId = "approve", Visit = 1, Title = $"Task {id}",
+            Form = new JsonArray(new JsonObject { ["name"] = "note", ["type"] = "text" }), Outcomes = new JsonArray(new JsonObject { ["name"] = "approve" }, new JsonObject { ["name"] = "reject" }),
+            Actors = new FlowActors { Groups = ["finance"] }, CreatedAt = At(int.TryParse(new string(id.Where(char.IsDigit).ToArray()), out var n) ? n : 1),
+        };
+        return over?.Invoke(task) ?? task;
+    }
+
+    [Fact]
+    public async Task Tasks_InsertOncePerVisit_ListMineByActorKeysOrClaim_Count_Claim_Release_Complete_Close_Reassign_DueAndReminders()
+    {
+        var ann = new FlowTaskPerson("u-ann", "ann");
+        var bob = new FlowTaskPerson("u-bob", "bob");
+        Assert.True(await Store.InsertTaskAsync(TaskOf("t1")));
+        Assert.False(await Store.InsertTaskAsync(TaskOf("t1x", t => t with { RunId = "run-t1" })));
+        await Store.InsertTaskAsync(TaskOf("t2", t => t with { Actors = new FlowActors { Users = ["Ann"] } }));
+        await Store.InsertTaskAsync(TaskOf("t3", t => t with { Actors = new FlowActors { Permission = "flows:admin" }, DueAt = At(10), RemindAt = At(5) }));
+        await Store.InsertTaskAsync(TaskOf("t4", t => t with { Actors = new FlowActors { Groups = ["ops"] } }));
+        var t1 = (await Store.GetTaskAsync("t1"))!;
+        Assert.Equal(("t1", "Task t1", "refunds", FlowTaskStatuses.Open, null), (t1.Id, t1.Title, t1.FlowName, t1.Status, t1.ClaimedBy));
+        Assert.Equal(["finance"], t1.Actors.Groups);
+        Assert.Equal("""[{"name":"note","type":"text"}]""", t1.Form.ToJsonString());
+        Assert.Equal("t2", (await Store.GetTaskByVisitAsync("run-t2", "approve", 1))!.Id);
+        FlowTaskMine Mine(string userId, params (string Kind, string Value)[] keys) => new(userId, [.. keys.Select(k => new FlowActorKey(k.Kind, k.Value))]);
+        var mine = Mine(ann.Id, ("group", "finance"), ("user", "ann"), ("permission", "flows:admin"));
+        Task<FlowPage<FlowTaskRecord>> List(FlowTaskQuery q) => Store.ListTasksAsync(q);
+        FlowTaskQuery Q(FlowTaskMine? m = null, string? flow = null, string? run = null, string[]? status = null, int page = 1, int size = 20) => new() { Mine = m, Flow = flow, Run = run, Status = status, Paging = Paging(page, size) };
+        Assert.Equal(["t3", "t2", "t1"], (await List(Q(mine))).Items.Select(t => t.Id));
+        Assert.Equal(4, (await List(Q())).Total);
+        Assert.Equal(["t3", "t2"], (await List(Q(mine, "refunds", status: ["open"], size: 2))).Items.Select(t => t.Id));
+        Assert.Equal(0, (await List(Q(flow: "other"))).Total);
+        // by run: only that run's tasks, and the total follows
+        var byRun = await List(Q(run: "run-t2"));
+        Assert.Equal(["t2"], byRun.Items.Select(t => t.Id));
+        Assert.Equal(1, byRun.Total);
+        Assert.Equal(1, (await List(Q(mine, run: "run-t2", status: ["open"]))).Total);
+        Assert.Equal(0, (await List(Q(mine, run: "run-t4"))).Total);
+        Assert.Equal(0, (await List(Q(run: "nope"))).Total);
+        Assert.Equal(new FlowTaskCounts(3, 0), await Store.CountTasksAsync(mine));
+        Assert.Equal(["flows:admin"], (await Store.OpenTaskPermissionsAsync()).Order());
+        Assert.True(await Store.ClaimTaskAsync("t1", ann, At(20)));
+        Assert.False(await Store.ClaimTaskAsync("t1", bob, At(21)));
+        Assert.True(await Store.ClaimTaskAsync("t1", ann, At(22)));
+        Assert.Equal(ann, (await Store.GetTaskAsync("t1"))!.ClaimedBy);
+        Assert.Equal(new FlowTaskCounts(3, 1), await Store.CountTasksAsync(mine));
+        // a claim shows the task to its claimer even when the actors no longer match
+        Assert.Equal(0, (await List(Q(Mine(bob.Id)))).Total);
+        Assert.False(await Store.ReleaseTaskAsync("t1", bob.Id));
+        Assert.True(await Store.ReleaseTaskAsync("t1", ann.Id));
+        Assert.False(await Store.ReleaseTaskAsync("t1", null));
+        await Store.ClaimTaskAsync("t1", ann, At(23));
+        Assert.False(await Store.CompleteTaskAsync("t1", bob, new FlowTaskAnswer("approve", null, null), At(24)));
+        Assert.True(await Store.CompleteTaskAsync("t1", ann, new FlowTaskAnswer("approve", new JsonObject { ["note"] = "ok" }, "fine"), At(25)));
+        Assert.False(await Store.CompleteTaskAsync("t1", ann, new FlowTaskAnswer("reject", null, null), At(26)));
+        var done = (await Store.GetTaskAsync("t1"))!;
+        Assert.Equal((FlowTaskStatuses.Completed, "approve", "fine", ann, At(25)), (done.Status, done.Outcome, done.Comment, done.CompletedBy, done.CompletedAt));
+        Assert.Equal("""{"note":"ok"}""", done.Values!.ToJsonString());
+        Assert.Equal(new FlowTaskCounts(2, 0), await Store.CountTasksAsync(mine));
+        Assert.True(await Store.ReassignTaskAsync("t4", new FlowActors { Users = ["bob"] }));
+        Assert.Equal(["t4"], (await List(Q(Mine(bob.Id, ("user", "bob"))))).Items.Select(t => t.Id));
+        Assert.Equal(0, (await List(Q(Mine(ann.Id, ("group", "ops")), status: ["open"]))).Total);
+        Assert.Empty(await Store.DueTasksAsync(At(9), 10));
+        Assert.Equal(["t3"], (await Store.DueTasksAsync(At(10), 10)).Select(t => t.Id));
+        Assert.Equal(["t3"], (await Store.RemindableTasksAsync(At(6), 10)).Select(t => t.Id));
+        await Store.ClearRemindAsync("t3");
+        Assert.Empty(await Store.RemindableTasksAsync(At(6), 10));
+        Assert.True(await Store.CloseTaskAsync("t3", FlowTaskStatuses.Expired, At(11)));
+        Assert.False(await Store.CloseTaskAsync("t3", FlowTaskStatuses.Cancelled, At(12)));
+        Assert.Equal(FlowTaskStatuses.Expired, (await Store.GetTaskAsync("t3"))!.Status);
+        Assert.Equal([("t2", FlowTaskStatuses.Cancelled)], (await Store.CloseTasksOfRunAsync("run-t2", At(30))).Select(t => (t.Id, t.Status)));
+        Assert.Empty(await Store.CloseTasksOfRunAsync("run-t2", At(31)));
+        Assert.False(await Store.ReassignTaskAsync("t2", new FlowActors { Users = ["x"] }));
     }
 
     [Fact]

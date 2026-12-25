@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Flows;
 using Qodalis.Cli.Security;
 using Qodalis.Cli.Plugin.Flows.Yaml;
 
@@ -124,7 +125,7 @@ public sealed partial class FlowsService
             var flow = new FlowRecord
             {
                 Id = Guid.NewGuid().ToString(), Name = input.Name, Title = input.Title, Description = input.Description, Enabled = enabled, PublishedVersion = 1, HasDraftChanges = false,
-                Trigger = TriggerOf(definition), Limits = LimitsOf(definition), Origin = FlowOrigins.Code, OriginSource = input.Source, OriginDetail = input.Detail, ContentHash = input.Hash,
+                Trigger = TriggerOf(definition), Limits = LimitsOf(definition), Runners = RunnersOf(definition), Origin = FlowOrigins.Code, OriginSource = input.Source, OriginDetail = input.Detail, ContentHash = input.Hash,
                 Missing = false, EnabledBySource = enabledBySource, CreatedAt = now, CreatedBy = by, UpdatedAt = now, UpdatedBy = by, Draft = definition, DraftRevision = 1,
             };
             await InsertAsync(flow, ct);
@@ -150,7 +151,7 @@ public sealed partial class FlowsService
         }
         await _store.SetFlowStateAsync(existing.Id, new FlowStatePatch
         {
-            PublishedVersion = new FlowSet<int?>(version), DraftChanged = false, Trigger = TriggerOf(definition), Limits = LimitsOf(definition), ContentHash = new FlowSet<string?>(input.Hash),
+            PublishedVersion = new FlowSet<int?>(version), DraftChanged = false, Trigger = TriggerOf(definition), Limits = LimitsOf(definition), Runners = new FlowSet<FlowActors?>(RunnersOf(definition)), ContentHash = new FlowSet<string?>(input.Hash),
             Origin = FlowOrigins.Code, OriginSource = new FlowSet<string?>(input.Source), OriginDetail = new FlowSet<string?>(input.Detail), Missing = false, EnabledBySource = enabledBySource, Enabled = nowEnabled,
         }, new FlowStamp(now, new FlowSet<string?>(by)), ct);
         if (version != existing.PublishedVersion) await EmitAsync("flow:published", existing, ct, version);

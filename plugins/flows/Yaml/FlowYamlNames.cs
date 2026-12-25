@@ -18,6 +18,8 @@ public static class FlowYamlNames
         ["notify"] = "action.notify",
         ["end"] = "control.end",
         ["fail"] = "control.fail",
+        ["task"] = "human.task",
+        ["log"] = "action.log",
         ["check"] = "control.assert",
     };
 
@@ -47,15 +49,17 @@ public static class FlowYamlNames
     public static string SnakeToCamel(string name) => YamlNames.SnakeToCamel(name);
 
     /// <summary>The keys of a step that are not settings.</summary>
-    public static readonly IReadOnlyList<string> StepReservedKeys = ["id", "name", "type", "with", "next", "then", "else", "cases", "default", "retry", "timeout", "on_error"];
+    public static readonly IReadOnlyList<string> StepReservedKeys = ["id", "name", "lane", "type", "with", "next", "then", "else", "cases", "default", "retry", "timeout", "on_error"];
 
     /// <summary>The keys of a document, in the order they are written.</summary>
-    public static readonly IReadOnlyList<string> DocumentKeys = ["name", "title", "description", "enabled", "permissions", "variables", "limits", "trigger", "steps", "layout"];
+    public static readonly IReadOnlyList<string> DocumentKeys = ["name", "title", "description", "enabled", "permissions", "runners", "variables", "limits", "trigger", "steps", "layout"];
 
     /// <summary>The wiring keys of a step type (<c>next</c> unless the type has its own ports).</summary>
     public static IReadOnlyList<string> WiringKeys(string full) => full switch
     {
         "control.end" or "control.fail" => [],
+        // A task is wired by its outcomes (the names of its `outcomes`, else approve and reject) and by `timeout`, read from its settings
+        "human.task" => ["on_error"],
         "control.if" => ["then", "else", "on_error"],
         "control.switch" => ["cases", "default", "on_error"],
         _ => ["next", "on_error"],

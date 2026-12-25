@@ -28,7 +28,7 @@ internal sealed record FlowsReply(HttpStatusCode Status, JsonNode? Body, HttpRes
 internal sealed class FlowsApiHost : IAsyncDisposable
 {
     public const string Api = "/api/v1/qcli/flows";
-    public static readonly string[] All = ["flows:read", "flows:edit", "flows:publish", "flows:run", "flows:admin"];
+    public static readonly string[] All = ["flows:read", "flows:edit", "flows:publish", "flows:run", "flows:tasks", "flows:admin"];
 
     public static readonly string Hello = """
         {"schema":1,"nodes":[

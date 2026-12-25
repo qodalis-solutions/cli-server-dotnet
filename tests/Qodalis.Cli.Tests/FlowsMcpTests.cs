@@ -13,7 +13,7 @@ namespace Qodalis.Cli.Tests;
 public sealed class FlowsMcpTests
 {
     private static readonly string[] Tools =
-        ["flows_list", "flows_get", "flows_steps", "flows_sources", "flows_schema", "flows_check_yaml", "flows_import", "flows_export", "flows_validate", "flows_save_draft", "flows_publish", "flows_set_enabled", "flows_run", "flows_runs", "flows_run_get", "flows_run_retry", "flows_run_cancel", "flows_actions_list", "flows_action_get", "flows_action_save", "flows_action_delete", "flows_action_test"];
+        ["flows_list", "flows_get", "flows_steps", "flows_sources", "flows_schema", "flows_check_yaml", "flows_import", "flows_export", "flows_validate", "flows_save_draft", "flows_publish", "flows_set_enabled", "flows_run", "flows_runs", "flows_run_get", "flows_run_retry", "flows_run_cancel", "flows_actions_list", "flows_action_get", "flows_action_save", "flows_action_delete", "flows_action_test", "flows_tasks", "flows_task_get", "flows_task_complete"];
 
     private static readonly CliPrincipal Sys = FlowsService.SystemCaller;
 
@@ -21,7 +21,7 @@ public sealed class FlowsMcpTests
     {
         ["none"] = "commands:execute", ["reader"] = "commands:execute,flows:read", ["editor"] = "commands:execute,flows:read,flows:edit",
         ["publisher"] = "commands:execute,flows:read,flows:publish", ["runner"] = "commands:execute,flows:read,flows:run", ["dev"] = "commands:execute,flows:read,flows:run,flows:edit",
-        ["root"] = "commands:execute,flows:read,flows:edit,flows:publish,flows:run,flows:admin",
+        ["root"] = "commands:execute,flows:read,flows:edit,flows:publish,flows:run,flows:tasks,flows:admin",
     };
 
     private static Task<FlowsApiHost> StartAsync() => FlowsApiHost.StartAsync(cli: c => c.AddMcp());
@@ -135,7 +135,7 @@ public sealed class FlowsMcpTests
         Assert.Null(run["state"]);
 
         var listed = await Call(h, "flows_list", new { q = "hel" }, "reader");
-        Assert.True(JsonNode.DeepEquals((await h.Get("?q=hel")).Body, Structured(listed)));
+        Assert.True(JsonNode.DeepEquals((await h.Get("?q=hel", $"reader;{Users["reader"]}")).Body, Structured(listed)));
         Assert.Equal(3, Structured(await Call(h, "flows_get", new { name = "hello" }, "reader"))!["definition"]!["nodes"]!.AsArray().Count);
         Assert.Contains("control.if", Structured(await Call(h, "flows_steps", new { }, "reader"))!["items"]!.AsArray().Select(s => s!["type"]!.GetValue<string>()));
         var runs = await Call(h, "flows_runs", new { flow = "hello", status = "completed" }, "reader");

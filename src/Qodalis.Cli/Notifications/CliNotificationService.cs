@@ -79,6 +79,7 @@ public sealed class CliNotificationService : ICliNotifications
         public required string Message { get; set; }
         public string? Link { get; set; }
         public string? RequiredPermission { get; set; }
+        public IReadOnlyList<string>? AudienceUsers { get; set; }
         public JsonObject? Data { get; set; }
         public required string CreatedAt { get; init; }
         public required string UpdatedAt { get; set; }
@@ -162,8 +163,8 @@ public sealed class CliNotificationService : ICliNotifications
             var existing = _items.FirstOrDefault(x => x.Key == n.Key);
             if (existing != null)
             {
-                if (ContentOf(existing.Kind, existing.Severity, existing.Title, existing.Message, existing.Link, existing.RequiredPermission, existing.Data)
-                    == ContentOf(n.Kind, n.Severity, n.Title, n.Message, n.Link, n.RequiredPermission, n.Data))
+                if (ContentOf(existing.Kind, existing.Severity, existing.Title, existing.Message, existing.Link, existing.RequiredPermission, existing.AudienceUsers, existing.Data)
+                    == ContentOf(n.Kind, n.Severity, n.Title, n.Message, n.Link, n.RequiredPermission, n.AudienceUsers, n.Data))
                     return View(existing, null);
                 existing.Kind = n.Kind;
                 existing.Severity = n.Severity;
@@ -171,6 +172,7 @@ public sealed class CliNotificationService : ICliNotifications
                 existing.Message = n.Message;
                 existing.Link = n.Link;
                 existing.RequiredPermission = n.RequiredPermission;
+                existing.AudienceUsers = n.AudienceUsers;
                 existing.Data = n.Data;
                 existing.UpdatedAt = now;
                 // Changed: unread (and shown) again for everyone
@@ -185,7 +187,7 @@ public sealed class CliNotificationService : ICliNotifications
                 {
                     Id = $"n_{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8))}",
                     Key = n.Key, Kind = n.Kind, Severity = n.Severity, Title = n.Title, Message = n.Message, Link = n.Link,
-                    RequiredPermission = n.RequiredPermission, Data = n.Data, CreatedAt = now, UpdatedAt = now,
+                    RequiredPermission = n.RequiredPermission, AudienceUsers = n.AudienceUsers, Data = n.Data, CreatedAt = now, UpdatedAt = now,
                 };
                 _items.Add(stored);
                 Prune();
@@ -355,10 +357,13 @@ public sealed class CliNotificationService : ICliNotifications
     private static string Format(DateTimeOffset time) =>
         time.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
 
-    private static string ContentOf(string kind, string severity, string title, string message, string? link, string? permission, JsonObject? data) =>
-        new JsonArray(kind, severity, title, message, link, permission, data?.DeepClone()).ToJsonString();
+    private static string ContentOf(string kind, string severity, string title, string message, string? link, string? permission, IReadOnlyList<string>? audience, JsonObject? data) =>
+        new JsonArray(kind, severity, title, message, link, permission, audience == null ? null : new JsonArray(audience.Select(u => (JsonNode?)u).ToArray()), data?.DeepClone()).ToJsonString();
 
-    private static bool CanSee(CliNotificationViewer viewer, Stored n) => n.RequiredPermission == null || viewer.Can(n.RequiredPermission);
+    private static bool CanSee(CliNotificationViewer viewer, Stored n) =>
+        (n.RequiredPermission == null || viewer.Can(n.RequiredPermission))
+        // A server without sign-in has one shared reader, who sees everything
+        && (n.AudienceUsers == null || viewer.UserId == CliNotificationConstants.AnonymousReader || n.AudienceUsers.Contains(viewer.UserId));
 
     /// <summary>What the viewer sees, newest change first. Call with the lock held.</summary>
     private List<Stored> VisibleTo(CliNotificationViewer viewer)
@@ -374,7 +379,7 @@ public sealed class CliNotificationService : ICliNotifications
     private static CliNotification View(Stored n, string? userId) => new()
     {
         Id = n.Id, Key = n.Key, Kind = n.Kind, Severity = n.Severity, Title = n.Title, Message = n.Message, Link = n.Link,
-        RequiredPermission = n.RequiredPermission, Data = n.Data?.DeepClone().AsObject(), CreatedAt = n.CreatedAt, UpdatedAt = n.UpdatedAt,
+        RequiredPermission = n.RequiredPermission, AudienceUsers = n.AudienceUsers, Data = n.Data?.DeepClone().AsObject(), CreatedAt = n.CreatedAt, UpdatedAt = n.UpdatedAt,
         Read = userId == null ? null : n.ReadBy.Contains(userId),
     };
 
@@ -400,19 +405,30 @@ public sealed class CliNotificationService : ICliNotifications
             data["key"] = item.Key;
             if (action is not (CliNotificationChanges.Resolved or CliNotificationChanges.Cleared)) data["item"] = item;
         }
+        if (userId == null && item?.AudienceUsers is { } named)
+        {
+            // Only the named accounts hear of it (and of its resolution)
+            foreach (var id in named) Send(CliEventAudience.User(id));
+            return;
+        }
         // Read and dismiss concern one user; the rest everyone who may see the notification
         var audience = userId != null ? CliEventAudience.User(userId)
             : item?.RequiredPermission is { } permission ? CliEventAudience.WithPermission(permission)
             : CliEventAudience.Everyone;
-        try
+        Send(audience);
+
+        void Send(CliEventAudience to)
         {
-            bus.PublishAsync(CliNotificationConstants.ChangedEvent, data, audience)
-                .ContinueWith(t => Logger.LogError(t.Exception?.GetBaseException(), "Publishing {Type} failed", CliNotificationConstants.ChangedEvent),
-                    CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-        }
-        catch (Exception ex)
-        {
-            Logger.LogError(ex, "Publishing {Type} failed", CliNotificationConstants.ChangedEvent);
+            try
+            {
+                bus.PublishAsync(CliNotificationConstants.ChangedEvent, data, to)
+                    .ContinueWith(t => Logger.LogError(t.Exception?.GetBaseException(), "Publishing {Type} failed", CliNotificationConstants.ChangedEvent),
+                        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Publishing {Type} failed", CliNotificationConstants.ChangedEvent);
+            }
         }
     }
 
@@ -436,6 +452,7 @@ public sealed class CliNotificationService : ICliNotifications
                     {
                         Key = Str(raw, "key")!, Kind = Str(raw, "kind")!, Severity = Str(raw, "severity")!, Title = Str(raw, "title")!,
                         Message = Str(raw, "message") ?? "", Link = Str(raw, "link"), RequiredPermission = Str(raw, "requiredPermission"),
+                        AudienceUsers = raw["audienceUsers"] is JsonArray users ? Strings(users) : null,
                         Data = raw["data"] as JsonObject,
                     }.Normalize();
                     if (Str(raw, "id") is not { } id || Str(raw, "createdAt") is not { } created || Str(raw, "updatedAt") is not { } updated) continue;
@@ -443,7 +460,7 @@ public sealed class CliNotificationService : ICliNotifications
                     items.Add(new Stored
                     {
                         Id = id, Key = n.Key, Kind = n.Kind, Severity = n.Severity, Title = n.Title, Message = n.Message, Link = n.Link,
-                        RequiredPermission = n.RequiredPermission, Data = n.Data, CreatedAt = created, UpdatedAt = updated,
+                        RequiredPermission = n.RequiredPermission, AudienceUsers = n.AudienceUsers, Data = n.Data, CreatedAt = created, UpdatedAt = updated,
                         ReadBy = Strings(raw["readBy"]), DismissedBy = Strings(raw["dismissedBy"]),
                     });
                 }
@@ -485,6 +502,7 @@ public sealed class CliNotificationService : ICliNotifications
                 };
                 if (n.Link != null) o["link"] = n.Link;
                 if (n.RequiredPermission != null) o["requiredPermission"] = n.RequiredPermission;
+                if (n.AudienceUsers != null) o["audienceUsers"] = new JsonArray(n.AudienceUsers.Select(x => (JsonNode?)x).ToArray());
                 if (n.Data != null) o["data"] = n.Data.DeepClone();
                 o["createdAt"] = n.CreatedAt;
                 o["updatedAt"] = n.UpdatedAt;

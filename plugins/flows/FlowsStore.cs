@@ -55,6 +55,10 @@ public record FlowListRow
 
     public FlowTrigger Trigger { get; init; } = new();
     public FlowLimitColumns Limits { get; init; } = new();
+
+    /// <summary>Who may start the flow by hand (the <c>runners</c> of the published version, else of the draft); null when it names nobody.</summary>
+    public FlowActors? Runners { get; init; }
+
     public string Origin { get; init; } = FlowOrigins.Ui;
     public string? OriginSource { get; init; }
     public string? OriginDetail { get; init; }
@@ -88,7 +92,7 @@ public sealed record FlowRecord : FlowListRow
 
     public FlowListRow ToListRow() => new()
     {
-        Id = Id, Name = Name, Title = Title, Description = Description, Enabled = Enabled, PublishedVersion = PublishedVersion, HasDraftChanges = HasDraftChanges, Trigger = Trigger, Limits = Limits,
+        Id = Id, Name = Name, Title = Title, Description = Description, Enabled = Enabled, PublishedVersion = PublishedVersion, HasDraftChanges = HasDraftChanges, Trigger = Trigger, Limits = Limits, Runners = Runners,
         Origin = Origin, OriginSource = OriginSource, OriginDetail = OriginDetail, ContentHash = ContentHash, Missing = Missing, EnabledBySource = EnabledBySource, LastRun = LastRun,
         CreatedAt = CreatedAt, CreatedBy = CreatedBy, UpdatedAt = UpdatedAt, UpdatedBy = UpdatedBy,
     };
@@ -261,6 +265,7 @@ public sealed record FlowStatePatch
     public bool? DraftChanged { get; init; }
     public FlowTrigger? Trigger { get; init; }
     public FlowLimitColumns? Limits { get; init; }
+    public FlowSet<FlowActors?>? Runners { get; init; }
     public FlowSet<string?>? ContentHash { get; init; }
     public string? Origin { get; init; }
     public FlowSet<string?>? OriginSource { get; init; }
@@ -297,6 +302,9 @@ public sealed record FlowActionRecord
     /// <summary>A copy that shares no JSON with this one.</summary>
     public FlowActionRecord Copy() => this with { Definition = (JsonObject)Definition.DeepClone() };
 }
+
+/// <summary>How many open tasks a person has and how many of them they claimed.</summary>
+public sealed record FlowTaskCounts(int Open, int ClaimedByMe);
 
 /// <summary>A flow name is taken (the <c>Name</c> unique index).</summary>
 public sealed class FlowNameTakenException(string flowName) : Exception($"the flow name {flowName} is taken")
@@ -373,6 +381,49 @@ public interface IFlowsStore
 
     /// <summary>One query: how many actions there are and the latest <c>UpdatedAt</c> (another instance's change moves it).</summary>
     Task<FlowChangeStamp> ActionStampAsync(CancellationToken ct = default);
+
+    // Tasks for people (contract section 7c)
+    /// <summary>False when a task of that run, node and visit exists already (a step runs once per visit).</summary>
+    Task<bool> InsertTaskAsync(FlowTaskRecord task, CancellationToken ct = default);
+
+    Task<FlowTaskRecord?> GetTaskAsync(string id, CancellationToken ct = default);
+
+    Task<FlowTaskRecord?> GetTaskByVisitAsync(string runId, string nodeId, int visit, CancellationToken ct = default);
+
+    /// <summary>Newest first. With <see cref="FlowTaskQuery.Mine"/>: tasks whose actors hold one of the keys, plus those the user claimed.</summary>
+    Task<FlowPage<FlowTaskRecord>> ListTasksAsync(FlowTaskQuery query, CancellationToken ct = default);
+
+    /// <summary>The open tasks of the user's keys and how many of them the user claimed.</summary>
+    Task<FlowTaskCounts> CountTasksAsync(FlowTaskMine mine, CancellationToken ct = default);
+
+    /// <summary>The distinct permissions named by the actors of open tasks (a holder of a wildcard cannot be found by an index).</summary>
+    Task<IReadOnlyList<string>> OpenTaskPermissionsAsync(CancellationToken ct = default);
+
+    /// <summary>Takes an open task nobody else claimed.</summary>
+    Task<bool> ClaimTaskAsync(string id, FlowTaskPerson by, string at, CancellationToken ct = default);
+
+    /// <summary>Gives a claim up: by <paramref name="byId"/> (null: whoever holds it).</summary>
+    Task<bool> ReleaseTaskAsync(string id, string? byId, CancellationToken ct = default);
+
+    /// <summary>Completes an open task that is unclaimed or claimed by <paramref name="by"/>; false when it is not (or is closed already).</summary>
+    Task<bool> CompleteTaskAsync(string id, FlowTaskPerson by, FlowTaskAnswer done, string at, CancellationToken ct = default);
+
+    /// <summary>Closes an open task as <c>cancelled</c> or <c>expired</c>.</summary>
+    Task<bool> CloseTaskAsync(string id, string status, string at, CancellationToken ct = default);
+
+    /// <summary>Cancels the open tasks of a run and answers them.</summary>
+    Task<IReadOnlyList<FlowTaskRecord>> CloseTasksOfRunAsync(string runId, string at, CancellationToken ct = default);
+
+    /// <summary>Replaces the actors of an open task and drops its claim.</summary>
+    Task<bool> ReassignTaskAsync(string id, FlowActors actors, CancellationToken ct = default);
+
+    /// <summary>Open tasks whose due time has passed, earliest first.</summary>
+    Task<IReadOnlyList<FlowTaskRecord>> DueTasksAsync(string now, int limit, CancellationToken ct = default);
+
+    /// <summary>Open tasks whose reminder is due; <see cref="ClearRemindAsync"/> marks one as reminded.</summary>
+    Task<IReadOnlyList<FlowTaskRecord>> RemindableTasksAsync(string now, int limit, CancellationToken ct = default);
+
+    Task ClearRemindAsync(string id, CancellationToken ct = default);
 
     // Versions
     Task InsertVersionAsync(FlowVersionRecord version, CancellationToken ct = default);

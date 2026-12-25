@@ -240,7 +240,7 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
             m => m.AddFlowsSchema("cli", db => db.ApplyMigrationsOnStartup()),
             cli => cli.AddFlowsEfCore(o => o.UseSqlite(ConnectionString)));
 
-        Assert.Equal(["qcli-flows:1 applied", "qcli-flows:2 applied", "qcli-flows:3 applied"],
+        Assert.Equal(["qcli-flows:1 applied", "qcli-flows:2 applied", "qcli-flows:3 applied", "qcli-flows:4 applied", "qcli-flows:5 applied"],
             (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
         Assert.Equal("IX_QcliFlowRuns_Status_CreatedAt,IX_QcliFlowRuns_Status_FlowId",
             Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('IX_QcliFlowRuns_Status_CreatedAt', 'IX_QcliFlowRuns_Status_FlowId') ORDER BY name)"));

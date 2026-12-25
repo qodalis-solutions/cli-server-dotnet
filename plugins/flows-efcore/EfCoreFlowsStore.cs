@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Abstractions.Flows;
 using Qodalis.Cli.Abstractions.Helpers;
 using Qodalis.Cli.Plugin.Databases.EfCore;
 
@@ -81,6 +82,9 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                     await QcliEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>(), ct);
                     // The (Status, CreatedAt) and (Status, FlowId) indexes on tables of an earlier version (creating missing tables leaves existing ones as they are)
                     await QcliEfStoreSchema.EnsureIndexesAsync(lease.Db, ct);
+                    // The columns a later version added (RunnersJson) to a flows table of an earlier one
+                    if (lease.Db.Model.FindEntityType(typeof(FlowEntity))?.GetTableName() is { } flowsTable)
+                        await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, flowsTable, [nameof(FlowEntity.RunnersJson)], ct);
                     _initialized = true;
                 }
             }
@@ -270,6 +274,11 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     private static JsonNode? ReadAny(string? json) => string.IsNullOrEmpty(json) ? null : JsonNode.Parse(json);
 
+    private static FlowActors? RunnersOf(string? json) =>
+        string.IsNullOrEmpty(json) ? null : FlowActors.FromJson(JsonNode.Parse(json)) is { IsEmpty: false } actors ? actors : null;
+
+    private static string? RunnersText(FlowActors? runners) => runners == null || runners.IsEmpty ? null : runners.ToJson().ToJsonString();
+
     private static FlowTrigger TriggerOf(string type, string? ev, string? filter, string? cron, string? zone) =>
         new(type, string.IsNullOrEmpty(ev) ? null : ev, string.IsNullOrEmpty(filter) ? null : filter, string.IsNullOrEmpty(cron) ? null : cron, string.IsNullOrEmpty(zone) ? null : zone);
 
@@ -289,13 +298,14 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     private sealed record FlowColumns(
         string Id, string Name, string Title, string Description, bool Enabled, int? PublishedVersion, bool DraftChanged, string TriggerType, string? TriggerEvent, string? TriggerCron,
-        string? TriggerTimeZone, string? TriggerFilter, int MaxConcurrentRuns, string Overlap, int MaxQueued, string Origin, string? OriginSource, string? OriginDetail, string? ContentHash,
+        string? TriggerTimeZone, string? TriggerFilter, int MaxConcurrentRuns, string Overlap, int MaxQueued, string? RunnersJson, string Origin, string? OriginSource, string? OriginDetail, string? ContentHash,
         bool Missing, bool EnabledBySource, string? LastRunId, string? LastRunStatus, string? LastRunAt, string CreatedAt, string? CreatedBy, string UpdatedAt, string? UpdatedBy);
 
     private static FlowListRow ToListRow(FlowColumns f) => new()
     {
         Id = f.Id, Name = f.Name, Title = f.Title, Description = f.Description, Enabled = f.Enabled, PublishedVersion = f.PublishedVersion, HasDraftChanges = f.DraftChanged,
         Trigger = TriggerOf(f.TriggerType, f.TriggerEvent, f.TriggerFilter, f.TriggerCron, f.TriggerTimeZone), Limits = LimitsOf(f.MaxConcurrentRuns, f.Overlap, f.MaxQueued),
+        Runners = RunnersOf(f.RunnersJson),
         Origin = f.Origin == FlowOrigins.Code ? FlowOrigins.Code : FlowOrigins.Ui, OriginSource = f.OriginSource, OriginDetail = f.OriginDetail, ContentHash = f.ContentHash, Missing = f.Missing,
         EnabledBySource = f.EnabledBySource, LastRun = string.IsNullOrEmpty(f.LastRunId) ? null : new FlowLastRun(f.LastRunId, f.LastRunStatus ?? "", f.LastRunAt ?? ""),
         CreatedAt = f.CreatedAt, CreatedBy = f.CreatedBy, UpdatedAt = f.UpdatedAt, UpdatedBy = f.UpdatedBy,
@@ -303,16 +313,16 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     private static readonly Expression<Func<FlowEntity, FlowColumns>> ColumnsOf = f => new FlowColumns(
         f.Id, f.Name, f.Title, f.Description, f.Enabled, f.PublishedVersion, f.DraftChanged, f.TriggerType, f.TriggerEvent, f.TriggerCron, f.TriggerTimeZone, f.TriggerFilter, f.MaxConcurrentRuns, f.Overlap,
-        f.MaxQueued, f.Origin, f.OriginSource, f.OriginDetail, f.ContentHash, f.Missing, f.EnabledBySource, f.LastRunId, f.LastRunStatus, f.LastRunAt, f.CreatedAt, f.CreatedBy, f.UpdatedAt, f.UpdatedBy);
+        f.MaxQueued, f.RunnersJson, f.Origin, f.OriginSource, f.OriginDetail, f.ContentHash, f.Missing, f.EnabledBySource, f.LastRunId, f.LastRunStatus, f.LastRunAt, f.CreatedAt, f.CreatedBy, f.UpdatedAt, f.UpdatedBy);
 
     private static FlowRecord ToRecord(FlowEntity e)
     {
         var row = ToListRow(new FlowColumns(e.Id, e.Name, e.Title, e.Description, e.Enabled, e.PublishedVersion, e.DraftChanged, e.TriggerType, e.TriggerEvent, e.TriggerCron, e.TriggerTimeZone, e.TriggerFilter,
-            e.MaxConcurrentRuns, e.Overlap, e.MaxQueued, e.Origin, e.OriginSource, e.OriginDetail, e.ContentHash, e.Missing, e.EnabledBySource, e.LastRunId, e.LastRunStatus, e.LastRunAt, e.CreatedAt, e.CreatedBy, e.UpdatedAt, e.UpdatedBy));
+            e.MaxConcurrentRuns, e.Overlap, e.MaxQueued, e.RunnersJson, e.Origin, e.OriginSource, e.OriginDetail, e.ContentHash, e.Missing, e.EnabledBySource, e.LastRunId, e.LastRunStatus, e.LastRunAt, e.CreatedAt, e.CreatedBy, e.UpdatedAt, e.UpdatedBy));
         return new FlowRecord
         {
             Id = row.Id, Name = row.Name, Title = row.Title, Description = row.Description, Enabled = row.Enabled, PublishedVersion = row.PublishedVersion, HasDraftChanges = row.HasDraftChanges,
-            Trigger = row.Trigger, Limits = row.Limits, Origin = row.Origin, OriginSource = row.OriginSource, OriginDetail = row.OriginDetail, ContentHash = row.ContentHash, Missing = row.Missing,
+            Trigger = row.Trigger, Limits = row.Limits, Runners = row.Runners, Origin = row.Origin, OriginSource = row.OriginSource, OriginDetail = row.OriginDetail, ContentHash = row.ContentHash, Missing = row.Missing,
             EnabledBySource = row.EnabledBySource, LastRun = row.LastRun, CreatedAt = row.CreatedAt, CreatedBy = row.CreatedBy, UpdatedAt = row.UpdatedAt, UpdatedBy = row.UpdatedBy,
             Draft = Read<JsonObject>(e.DraftJson) ?? new JsonObject { ["schema"] = 1, ["nodes"] = new JsonArray(), ["edges"] = new JsonArray() },
             DraftRevision = e.DraftRevision,
@@ -323,7 +333,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     {
         Id = f.Id, Name = f.Name, Title = f.Title, Description = f.Description, Enabled = f.Enabled, DraftJson = f.Draft.ToJsonString(), DraftRevision = f.DraftRevision, PublishedVersion = f.PublishedVersion,
         DraftChanged = f.HasDraftChanges, TriggerType = f.Trigger.Type, TriggerEvent = f.Trigger.Event, TriggerCron = f.Trigger.Cron, TriggerTimeZone = f.Trigger.TimeZone, TriggerFilter = f.Trigger.Filter,
-        MaxConcurrentRuns = f.Limits.MaxConcurrentRuns, Overlap = f.Limits.Overlap, MaxQueued = f.Limits.MaxQueued, Origin = f.Origin, OriginSource = f.OriginSource, OriginDetail = f.OriginDetail,
+        MaxConcurrentRuns = f.Limits.MaxConcurrentRuns, Overlap = f.Limits.Overlap, MaxQueued = f.Limits.MaxQueued, RunnersJson = RunnersText(f.Runners), Origin = f.Origin, OriginSource = f.OriginSource, OriginDetail = f.OriginDetail,
         ContentHash = f.ContentHash, Missing = f.Missing, EnabledBySource = f.EnabledBySource, CreatedAt = f.CreatedAt, CreatedBy = f.CreatedBy, UpdatedAt = f.UpdatedAt, UpdatedBy = f.UpdatedBy,
         LastRunId = f.LastRun?.Id, LastRunStatus = f.LastRun?.Status, LastRunAt = f.LastRun?.StartedAt,
     };
@@ -395,7 +405,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                 .SetProperty(f => f.DraftJson, e.DraftJson).SetProperty(f => f.PublishedVersion, e.PublishedVersion).SetProperty(f => f.DraftChanged, e.DraftChanged)
                 .SetProperty(f => f.TriggerType, e.TriggerType).SetProperty(f => f.TriggerEvent, e.TriggerEvent).SetProperty(f => f.TriggerFilter, e.TriggerFilter)
                 .SetProperty(f => f.TriggerCron, e.TriggerCron).SetProperty(f => f.TriggerTimeZone, e.TriggerTimeZone)
-                .SetProperty(f => f.MaxConcurrentRuns, e.MaxConcurrentRuns).SetProperty(f => f.Overlap, e.Overlap).SetProperty(f => f.MaxQueued, e.MaxQueued)
+                .SetProperty(f => f.MaxConcurrentRuns, e.MaxConcurrentRuns).SetProperty(f => f.Overlap, e.Overlap).SetProperty(f => f.MaxQueued, e.MaxQueued).SetProperty(f => f.RunnersJson, e.RunnersJson)
                 .SetProperty(f => f.Origin, e.Origin).SetProperty(f => f.OriginSource, e.OriginSource).SetProperty(f => f.OriginDetail, e.OriginDetail).SetProperty(f => f.ContentHash, e.ContentHash)
                 .SetProperty(f => f.Missing, e.Missing).SetProperty(f => f.EnabledBySource, e.EnabledBySource)
                 .SetProperty(f => f.UpdatedAt, e.UpdatedAt).SetProperty(f => f.UpdatedBy, e.UpdatedBy)
@@ -421,6 +431,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                 s.SetProperty(f => f.TriggerType, trigger.Type).SetProperty(f => f.TriggerEvent, trigger.Event).SetProperty(f => f.TriggerFilter, trigger.Filter)
                     .SetProperty(f => f.TriggerCron, trigger.Cron).SetProperty(f => f.TriggerTimeZone, trigger.TimeZone);
             if (patch.Limits is { } limits) s.SetProperty(f => f.MaxConcurrentRuns, limits.MaxConcurrentRuns).SetProperty(f => f.Overlap, limits.Overlap).SetProperty(f => f.MaxQueued, limits.MaxQueued);
+            if (patch.Runners is { } runners) s.SetProperty(f => f.RunnersJson, RunnersText(runners.Value));
             if (patch.ContentHash is { } hash) s.SetProperty(f => f.ContentHash, hash.Value);
             if (patch.Origin is { } origin) s.SetProperty(f => f.Origin, origin);
             if (patch.OriginSource is { } source) s.SetProperty(f => f.OriginSource, source.Value);
@@ -447,6 +458,207 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         // One query: the count and the latest UpdatedAt (an empty table answers no group)
         var row = await l.Db.Set<FlowEntity>().GroupBy(_ => 1).Select(g => new { Count = g.Count(), Latest = g.Max(f => f.UpdatedAt) }).FirstOrDefaultAsync(ct);
         return row == null ? new FlowChangeStamp(0, null) : new FlowChangeStamp(row.Count, row.Latest);
+    }
+
+    // ---------------------------------------------------------------- tasks for people
+
+    private static FlowTaskPerson? Person(string? id, string? name) => string.IsNullOrEmpty(id) ? null : new FlowTaskPerson(id, name ?? id);
+
+    private static FlowTaskRecord ToTask(FlowTaskEntity e) => new()
+    {
+        Id = e.Id, RunId = e.RunId, FlowId = e.FlowId, FlowName = e.FlowName, NodeId = e.NodeId, Visit = e.Visit, Title = e.Title, Description = e.Description,
+        Form = Read<JsonArray>(e.FormJson) ?? [], Outcomes = Read<JsonArray>(e.OutcomesJson) ?? [], Actors = FlowActors.FromJson(Read<JsonObject>(e.ActorsJson)) ?? new FlowActors(),
+        Status = e.Status, ClaimedBy = Person(e.ClaimedBy, e.ClaimedByName), ClaimedAt = e.ClaimedAt, CompletedBy = Person(e.CompletedBy, e.CompletedByName), CompletedAt = e.CompletedAt,
+        Outcome = e.Outcome, Values = Read<JsonObject>(e.ValuesJson), Comment = e.Comment, DueAt = e.DueAt, RemindAt = e.RemindAt, CreatedAt = e.CreatedAt,
+    };
+
+    private static FlowTaskEntity ToEntity(FlowTaskRecord t) => new()
+    {
+        Id = t.Id, RunId = t.RunId, FlowId = t.FlowId, FlowName = t.FlowName, NodeId = t.NodeId, Visit = t.Visit, Title = t.Title, Description = t.Description,
+        FormJson = t.Form.Count > 0 ? t.Form.ToJsonString() : null, OutcomesJson = t.Outcomes.ToJsonString(), ActorsJson = t.Actors.ToJson().ToJsonString(), Status = t.Status,
+        ClaimedBy = t.ClaimedBy?.Id, ClaimedByName = t.ClaimedBy?.Name, ClaimedAt = t.ClaimedAt, CompletedBy = t.CompletedBy?.Id, CompletedByName = t.CompletedBy?.Name, CompletedAt = t.CompletedAt,
+        Outcome = t.Outcome, ValuesJson = Text(t.Values), Comment = t.Comment, DueAt = t.DueAt, RemindAt = t.RemindAt, CreatedAt = t.CreatedAt,
+    };
+
+    private static List<FlowTaskActorEntity> ActorRows(string taskId, FlowActors actors) =>
+        [.. FlowActorRules.Keys(actors).Select(k => new FlowTaskActorEntity { TaskId = taskId, Kind = k.Kind, Value = k.Value })];
+
+    /// <summary>The tasks of a query's filters as one <c>IQueryable</c>: statuses, flow, run, and "mine" (an actor row with one of the keys, or a claim by the user).</summary>
+    private static IQueryable<FlowTaskEntity> TasksWhere(DbContext db, IReadOnlyList<string>? status, string? flow, string? run, FlowTaskMine? mine)
+    {
+        IQueryable<FlowTaskEntity> tasks = db.Set<FlowTaskEntity>();
+        if (status is { Count: > 0 }) tasks = tasks.Where(t => status.Contains(t.Status));
+        if (!string.IsNullOrEmpty(flow)) tasks = tasks.Where(t => t.FlowId == flow || t.FlowName == flow);
+        if (!string.IsNullOrEmpty(run)) tasks = tasks.Where(t => t.RunId == run);
+        if (mine != null)
+        {
+            var user = mine.UserId;
+            var actors = db.Set<FlowTaskActorEntity>().AsQueryable();
+            Expression<Func<FlowTaskActorEntity, bool>>? any = null;
+            foreach (var key in mine.Keys)
+            {
+                var (kind, value) = (key.Kind, key.Value);
+                Expression<Func<FlowTaskActorEntity, bool>> one = a => a.Kind == kind && a.Value == value;
+                any = any == null ? one : Or(any, one);
+            }
+            if (any == null) tasks = tasks.Where(t => t.ClaimedBy == user);
+            else
+            {
+                var named = actors.Where(any);
+                tasks = tasks.Where(t => named.Any(a => a.TaskId == t.Id) || t.ClaimedBy == user);
+            }
+        }
+        return tasks;
+    }
+
+    private static Expression<Func<T, bool>> Or<T>(Expression<Func<T, bool>> a, Expression<Func<T, bool>> b)
+    {
+        var parameter = Expression.Parameter(typeof(T), "a");
+        var body = Expression.OrElse(new Replace(a.Parameters[0], parameter).Visit(a.Body)!, new Replace(b.Parameters[0], parameter).Visit(b.Body)!);
+        return Expression.Lambda<Func<T, bool>>(body, parameter);
+    }
+
+    private sealed class Replace(ParameterExpression from, Expression to) : ExpressionVisitor
+    {
+        protected override Expression VisitParameter(ParameterExpression node) => node == from ? to : base.VisitParameter(node);
+    }
+
+    public async Task<bool> InsertTaskAsync(FlowTaskRecord task, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        try
+        {
+            await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
+            l.Db.Set<FlowTaskEntity>().Add(ToEntity(task));
+            l.Db.Set<FlowTaskActorEntity>().AddRange(ActorRows(task.Id, task.Actors));
+            await l.Db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return true;
+        }
+        catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+        {
+            // One task per run, node and visit: another instance made it first
+            l.Db.ChangeTracker.Clear();
+            if (await l.Db.Set<FlowTaskEntity>().AnyAsync(t => t.RunId == task.RunId && t.NodeId == task.NodeId && t.Visit == task.Visit, ct)) return false;
+            throw;
+        }
+    }
+
+    public async Task<FlowTaskRecord?> GetTaskAsync(string id, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var e = await l.Db.Set<FlowTaskEntity>().Where(t => t.Id == id).FirstOrDefaultAsync(ct);
+        return e == null ? null : ToTask(e);
+    }
+
+    public async Task<FlowTaskRecord?> GetTaskByVisitAsync(string runId, string nodeId, int visit, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var e = await l.Db.Set<FlowTaskEntity>().Where(t => t.RunId == runId && t.NodeId == nodeId && t.Visit == visit).FirstOrDefaultAsync(ct);
+        return e == null ? null : ToTask(e);
+    }
+
+    public async Task<FlowPage<FlowTaskRecord>> ListTasksAsync(FlowTaskQuery query, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var tasks = TasksWhere(l.Db, query.Status, query.Flow, query.Run, query.Mine);
+        var total = await tasks.CountAsync(ct);
+        var rows = await tasks.OrderByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id).Skip(query.Paging.Skip).Take(query.Paging.Size).ToListAsync(ct);
+        return new FlowPage<FlowTaskRecord>([.. rows.Select(ToTask)], total);
+    }
+
+    public async Task<FlowTaskCounts> CountTasksAsync(FlowTaskMine mine, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var user = mine.UserId;
+        var row = await TasksWhere(l.Db, [FlowTaskStatuses.Open], null, null, mine).GroupBy(_ => 1)
+            .Select(g => new { Open = g.Count(), Mine = g.Count(t => t.ClaimedBy == user) }).FirstOrDefaultAsync(ct);
+        return row == null ? new FlowTaskCounts(0, 0) : new FlowTaskCounts(row.Open, row.Mine);
+    }
+
+    public async Task<IReadOnlyList<string>> OpenTaskPermissionsAsync(CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        return await l.Db.Set<FlowTaskActorEntity>().Where(a => a.Kind == "permission" && l.Db.Set<FlowTaskEntity>().Any(t => t.Id == a.TaskId && t.Status == FlowTaskStatuses.Open)).Select(a => a.Value).Distinct().ToListAsync(ct);
+    }
+
+    public async Task<bool> ClaimTaskAsync(string id, FlowTaskPerson by, string at, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        // One conditional statement: open, and nobody else holds it
+        return await l.Db.Set<FlowTaskEntity>().Where(t => t.Id == id && t.Status == FlowTaskStatuses.Open && (t.ClaimedBy == null || t.ClaimedBy == by.Id))
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.ClaimedBy, by.Id).SetProperty(t => t.ClaimedByName, by.Name).SetProperty(t => t.ClaimedAt, at), ct) == 1;
+    }
+
+    public async Task<bool> ReleaseTaskAsync(string id, string? byId, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        return await l.Db.Set<FlowTaskEntity>().Where(t => t.Id == id && t.Status == FlowTaskStatuses.Open && t.ClaimedBy != null && (byId == null || t.ClaimedBy == byId))
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.ClaimedBy, (string?)null).SetProperty(t => t.ClaimedByName, (string?)null).SetProperty(t => t.ClaimedAt, (string?)null), ct) == 1;
+    }
+
+    public async Task<bool> CompleteTaskAsync(string id, FlowTaskPerson by, FlowTaskAnswer done, string at, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        var values = Text(done.Values);
+        return await l.Db.Set<FlowTaskEntity>().Where(t => t.Id == id && t.Status == FlowTaskStatuses.Open && (t.ClaimedBy == null || t.ClaimedBy == by.Id))
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, FlowTaskStatuses.Completed).SetProperty(t => t.CompletedBy, by.Id).SetProperty(t => t.CompletedByName, by.Name)
+                .SetProperty(t => t.CompletedAt, at).SetProperty(t => t.Outcome, done.Outcome).SetProperty(t => t.ValuesJson, values).SetProperty(t => t.Comment, done.Comment)
+                .SetProperty(t => t.RemindAt, (string?)null), ct) == 1;
+    }
+
+    public async Task<bool> CloseTaskAsync(string id, string status, string at, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        return await l.Db.Set<FlowTaskEntity>().Where(t => t.Id == id && t.Status == FlowTaskStatuses.Open)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, status).SetProperty(t => t.CompletedAt, at).SetProperty(t => t.RemindAt, (string?)null), ct) == 1;
+    }
+
+    public async Task<IReadOnlyList<FlowTaskRecord>> CloseTasksOfRunAsync(string runId, string at, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
+        var open = await l.Db.Set<FlowTaskEntity>().Where(t => t.RunId == runId && t.Status == FlowTaskStatuses.Open).ToListAsync(ct);
+        if (open.Count == 0) return [];
+        await l.Db.Set<FlowTaskEntity>().Where(t => t.RunId == runId && t.Status == FlowTaskStatuses.Open)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, FlowTaskStatuses.Cancelled).SetProperty(t => t.CompletedAt, at).SetProperty(t => t.RemindAt, (string?)null), ct);
+        await tx.CommitAsync(ct);
+        return [.. open.Select(e => ToTask(e) with { Status = FlowTaskStatuses.Cancelled, CompletedAt = at, RemindAt = null })];
+    }
+
+    public async Task<bool> ReassignTaskAsync(string id, FlowActors actors, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
+        var json = actors.ToJson().ToJsonString();
+        var changed = await l.Db.Set<FlowTaskEntity>().Where(t => t.Id == id && t.Status == FlowTaskStatuses.Open)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.ActorsJson, json).SetProperty(t => t.ClaimedBy, (string?)null).SetProperty(t => t.ClaimedByName, (string?)null).SetProperty(t => t.ClaimedAt, (string?)null), ct);
+        if (changed != 1) return false;
+        await l.Db.Set<FlowTaskActorEntity>().Where(a => a.TaskId == id).ExecuteDeleteAsync(ct);
+        l.Db.Set<FlowTaskActorEntity>().AddRange(ActorRows(id, actors));
+        await l.Db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return true;
+    }
+
+    public async Task<IReadOnlyList<FlowTaskRecord>> DueTasksAsync(string now, int limit, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var rows = await l.Db.Set<FlowTaskEntity>().Where(t => t.Status == FlowTaskStatuses.Open && t.DueAt != null && string.Compare(t.DueAt, now) <= 0).OrderBy(t => t.DueAt).Take(limit).ToListAsync(ct);
+        return [.. rows.Select(ToTask)];
+    }
+
+    public async Task<IReadOnlyList<FlowTaskRecord>> RemindableTasksAsync(string now, int limit, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var rows = await l.Db.Set<FlowTaskEntity>().Where(t => t.Status == FlowTaskStatuses.Open && t.RemindAt != null && string.Compare(t.RemindAt, now) <= 0).OrderBy(t => t.RemindAt).Take(limit).ToListAsync(ct);
+        return [.. rows.Select(ToTask)];
+    }
+
+    public async Task ClearRemindAsync(string id, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        await l.Db.Set<FlowTaskEntity>().Where(t => t.Id == id).ExecuteUpdateAsync(s => s.SetProperty(t => t.RemindAt, (string?)null), ct);
     }
 
     // ---------------------------------------------------------------- custom actions

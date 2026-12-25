@@ -18,6 +18,7 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
     // Resolved when a tool is listed or called: the providers are built with the container the service's own dependencies come from
     private FlowsService flows => services.GetRequiredService<FlowsService>();
     private FlowActionsService actions => services.GetRequiredService<FlowActionsService>();
+    private FlowTasksService tasks => services.GetRequiredService<FlowTasksService>();
 
     /// <summary>The longest <c>flows_run</c> waits for the run to finish (an MCP call should not hang).</summary>
     public static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(60);
@@ -327,9 +328,58 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
                 }),
             },
             ..ActionTools(),
+            ..TaskTools(),
         ];
         return Task.FromResult(tools);
     }
+
+    private IReadOnlyList<McpToolDefinition> TaskTools() =>
+    [
+        new()
+        {
+            Name = "flows_tasks",
+            Description = "Your open tasks in flows (those for you and those you claimed); status filters, scope all (flows:admin) lists every task",
+            InputSchema = McpSchema.Object(Props(new JsonObject
+            {
+                ["status"] = McpSchema.Property("string", "open (default), completed, cancelled, expired; a comma separated list"), ["flow"] = McpSchema.Property("string", "A flow name"),
+                ["scope"] = McpSchema.Property("string", "\"all\" for every task (flows:admin)"),
+            }, Paging)),
+            RequiredPermissions = [FlowTasks.Permission],
+            Annotations = McpToolAnnotations.ReadOnly,
+            CallAsync = Guarded(async (args, caller, ct) => Result(await tasks.ListAsync(caller, new FlowQuery
+            {
+                Status = McpSchema.GetString(args, "status"), Flow = McpSchema.GetString(args, "flow"), Scope = McpSchema.GetString(args, "scope"), Page = Whole(args, "page"), Size = Whole(args, "size"),
+            }, ct))),
+        },
+        new()
+        {
+            Name = "flows_task_get",
+            Description = "One task: description, form (parameters), outcomes, actors and state",
+            InputSchema = McpSchema.Object(new JsonObject { ["id"] = McpSchema.Property("string", "The task id") }, "id"),
+            RequiredPermissions = [FlowTasks.Permission],
+            Annotations = McpToolAnnotations.ReadOnly,
+            CallAsync = Guarded(async (args, caller, ct) => Result(await tasks.GetAsync(caller, McpSchema.GetString(args, "id") ?? "", ct))),
+        },
+        new()
+        {
+            Name = "flows_task_complete",
+            Description = "Completes a task you may act on with one of its outcomes; the flow continues by that outcome. values are checked against its form",
+            InputSchema = McpSchema.Object(new JsonObject
+            {
+                ["id"] = McpSchema.Property("string", "The task id"), ["outcome"] = McpSchema.Property("string", "One of the outcomes of the task"),
+                ["values"] = McpSchema.Property("object", "The form values"), ["comment"] = McpSchema.Property("string"),
+            }, "id", "outcome"),
+            RequiredPermissions = [FlowTasks.Permission],
+            CallAsync = Guarded(async (args, caller, ct) =>
+            {
+                var body = new JsonObject();
+                if (args["outcome"] != null) body["outcome"] = args["outcome"]!.DeepClone();
+                if (args["values"] != null) body["values"] = args["values"]!.DeepClone();
+                if (args["comment"] != null) body["comment"] = args["comment"]!.DeepClone();
+                return Result(await tasks.CompleteAsync(caller, McpSchema.GetString(args, "id") ?? "", body, ct));
+            }),
+        },
+    ];
 
     private IReadOnlyList<McpToolDefinition> ActionTools()
     {

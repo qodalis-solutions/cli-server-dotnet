@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Qodalis.Cli.Parameters;
 using ParameterList = Qodalis.Cli.Parameters.Parameters;
+using Qodalis.Cli.Abstractions.Flows;
 using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Plugin.Flows;
@@ -208,6 +209,11 @@ public static class FlowValidator
                 }
             }
         }
+        if (definition["runners"] is { } runners)
+            foreach (var i in FlowActorRules.Validate(runners, "runners")) output.Add(Problem("invalid_field", i.Message, field: i.Field));
+        foreach (var node in nodes)
+            if (node["lane"] is { } lane && !(FlowExpression.IsString(lane, out var laneText) && laneText.Trim().Length > 0 && laneText.Length <= 40))
+                output.Add(Problem("invalid_field", "lane must be text of 1 to 40 characters", Str(node, "id"), field: "lane"));
         CheckLimits(definition, output);
 
         if (triggers.Count == 0) output.Add(Problem("no_trigger", "a flow needs a trigger"));
@@ -231,6 +237,7 @@ public static class FlowValidator
             var step = registry.Get(type)!;
             var config = node["config"] as JsonObject ?? new JsonObject();
             foreach (var found in FlowConfigCheck.Check(step.ConfigSchema, config)) output.Add(found with { NodeId = id });
+            if (type == "human.task") foreach (var found in FlowTasks.Validate(config)) output.Add(found with { NodeId = id });
 
             if (context.MaxRunDays is { } days)
             {
@@ -326,7 +333,7 @@ public static class FlowValidator
         }
 
         // Cycles that pass through no wait
-        var waits = unique.Where(n => Str(n, "type") == "control.wait").Select(n => Str(n, "id") ?? "").ToHashSet(StringComparer.Ordinal);
+        var waits = unique.Where(n => Str(n, "type") is "control.wait" or "control.waitForEvent" or "human.task" or "control.loop").Select(n => Str(n, "id") ?? "").ToHashSet(StringComparer.Ordinal);
         foreach (var id in CyclesWithoutWait(unique.Select(n => Str(n, "id") ?? "").ToList(), waits, validEdges.Select(e => (Str(e, "from")!, Str(e, "to")!)).ToList()))
             output.Add(Problem("cycle_without_wait", $"{id} is part of a cycle with no wait", id));
         // Two checks can find the same problem (the settings schema and a step's own rule): it is reported once

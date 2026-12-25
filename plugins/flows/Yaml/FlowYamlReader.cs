@@ -54,6 +54,9 @@ public static class FlowYamlReader
     }
 
     private static readonly HashSet<string> Reserved = new(FlowModel.ReservedFlowNames, StringComparer.Ordinal);
+    /// <summary>Words an outcome may be named but not wired by as a step key: they are keys of a step or of a task. Such an outcome is wired by <c>next</c> in its <c>outcomes</c> entry.</summary>
+    private static readonly HashSet<string> TaskCollisions = new([.. FlowYamlNames.StepReservedKeys, "title", "description", "actors", "form", "outcomes", "due", "remind"], StringComparer.Ordinal);
+
     private static readonly string[] LimitKeys = ["max_concurrent_runs", "overlap", "max_queued"];
 
     private sealed class Reader(FlowStepRegistry registry, IFlowValidationContext context, FlowYamlDefaults? defaults) : YamlTreeReader
@@ -152,6 +155,11 @@ public static class FlowYamlReader
                 var value = ToJson(permissions.Value);
                 if (value is not JsonArray list) Error(At(permissions.Value), "invalid_type", "permissions must be a list");
                 else definition["permissions"] = list;
+            }
+            if (Get("runners") is { } runners)
+            {
+                if (runners.Value is not YMap) Error(At(runners.Value), "invalid_type", "runners must be a map: users, groups, permission");
+                else definition["runners"] = ToJson(runners.Value);
             }
             if (Get("variables") is { } variables)
             {
@@ -310,12 +318,18 @@ public static class FlowYamlReader
             string? next = null;
             var hasNext = false;
             string? name = null;
+            string? lane = null;
             foreach (var e in entries)
             {
                 if (e.Key == "type") continue;
                 if (e.Key == "name")
                 {
                     name = TextOf(e.Value, "name");
+                    continue;
+                }
+                if (e.Key == "lane")
+                {
+                    lane = TextOf(e.Value, "lane");
                     continue;
                 }
                 if (e.Key == "next")
@@ -335,6 +349,7 @@ public static class FlowYamlReader
             if (Errors.Count > start) return null;
             var node = new JsonObject { ["id"] = FlowModel.TriggerNodeId, ["type"] = type, ["config"] = config };
             if (name != null) node["name"] = name;
+            if (lane != null) node["lane"] = lane;
             var to = hasNext ? next : first;
             if (to != null) edges.Add(new JsonObject { ["id"] = "", ["from"] = FlowModel.TriggerNodeId, ["to"] = to, ["port"] = "out" });
             return (node, source);
@@ -377,10 +392,24 @@ public static class FlowYamlReader
             var builtIn = FlowYamlNames.IsBuiltInType(type);
             var properties = Properties(type);
             var wiring = FlowYamlNames.WiringKeys(type);
+            // A task is wired by its outcomes (the names of its `outcomes` list, else approve and reject) and by `timeout`
+            var isTask = type == "human.task";
+            var taskKeys = new HashSet<string>(StringComparer.Ordinal);
+            if (isTask)
+            {
+                var writtenOutcomes = entries.FirstOrDefault(e => e.Key == "outcomes");
+                var list = writtenOutcomes.Key != null ? ToJson(writtenOutcomes.Value) as JsonArray : null;
+                foreach (var o in list is { Count: > 0 } ? list : FlowTasks.DefaultOutcomes())
+                    if (o is JsonObject obj && FlowExpression.IsString(obj["name"], out var outcomeName)) taskKeys.Add(outcomeName);
+                taskKeys.Add("timeout");
+            }
+            var wiredByOutcome = new HashSet<string>(StringComparer.Ordinal);
+            var wiredByKey = new List<(string Name, YNode KeyNode)>();
             var config = new JsonObject();
             var policy = new JsonObject();
             var stepEdges = new List<(string Port, string? To)>();
             string? name = null;
+            string? lane = null;
             string? explicitNext = null;
             var hasNext = false;
             string? onErrorTarget = null;
@@ -391,6 +420,11 @@ public static class FlowYamlReader
                 if (key == "name")
                 {
                     name = TextOf(e.Value, "name");
+                    continue;
+                }
+                if (key == "lane")
+                {
+                    lane = TextOf(e.Value, "lane");
                     continue;
                 }
                 if (key == "with")
@@ -424,6 +458,43 @@ public static class FlowYamlReader
                         }
                         source.RetryKeys[r.Key] = At(r.KeyNode);
                         policy[field] = ToJson(r.Value);
+                    }
+                    continue;
+                }
+                if (isTask && key == "outcomes" && e.Value is YSeq outcomeSeq)
+                {
+                    // Each outcome carries its wiring: `next` is a step id or end; the JSON model keeps it as an edge by port
+                    var outcomeList = new JsonArray();
+                    foreach (var item in outcomeSeq.Items)
+                    {
+                        if (item is not YMap itemMap)
+                        {
+                            outcomeList.Add(ToJson(item));
+                            continue;
+                        }
+                        var outcome = new JsonObject();
+                        YNode? nextNode = null;
+                        foreach (var f in Entries(itemMap))
+                        {
+                            if (f.Key == "next") nextNode = f.Value;
+                            else outcome[f.Key] = ToJson(f.Value);
+                        }
+                        outcomeList.Add(outcome);
+                        if (nextNode != null && FlowExpression.IsString(outcome["name"], out var outcomeName) && Target(nextNode, known, $"{outcomeName} next", true, out var outcomeTo))
+                        {
+                            stepEdges.Add((outcomeName, outcomeTo));
+                            wiredByOutcome.Add(outcomeName);
+                        }
+                    }
+                    config["outcomes"] = outcomeList;
+                    continue;
+                }
+                if (isTask && taskKeys.Contains(key) && !(TaskCollisions.Contains(key) && key != "timeout"))
+                {
+                    if (Target(e.Value, known, key, true, out var keyTo))
+                    {
+                        stepEdges.Add((key, keyTo));
+                        wiredByKey.Add((key, e.KeyNode));
                     }
                     continue;
                 }
@@ -490,6 +561,8 @@ public static class FlowYamlReader
                 }
                 config[property] = ToJson(e.Value);
             }
+            foreach (var (keyName, keyNode) in wiredByKey)
+                if (wiredByOutcome.Contains(keyName)) Error(At(keyNode), "invalid_field", $"{keyName} is wired by its outcome already (outcomes[].next): remove the key {keyName}");
             if (Errors.Count > start) return null;
             if (wiring.Contains("next"))
             {
@@ -501,6 +574,7 @@ public static class FlowYamlReader
                 if (edge.To != null) edges.Add(new JsonObject { ["id"] = "", ["from"] = id, ["to"] = edge.To, ["port"] = edge.Port });
             var node = new JsonObject { ["id"] = id, ["type"] = type, ["config"] = config };
             if (name != null) node["name"] = name;
+            if (lane != null) node["lane"] = lane;
             if (policy.Count > 0) node["policy"] = policy;
             return (node, source);
         }

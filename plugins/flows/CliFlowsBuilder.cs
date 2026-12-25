@@ -25,6 +25,8 @@ public sealed class CliFlowsBuilder
     internal List<FlowSourceItem> CodeFlows { get; } = [];
     internal List<JsonNode> CodeActions { get; } = [];
     internal TimeSpan? ActionRefresh { get; private set; }
+    internal Func<IFlowTaskDirectory?>? TaskDirectory { get; private set; }
+    internal TimeSpan? TaskSweep { get; private set; }
 
     /// <summary>The sources made in code: each takes the content root (where relative paths resolve from).</summary>
     internal List<Func<string, IDefinitionSource<FlowSourceItem>>> DefinitionSources { get; } = [];
@@ -115,6 +117,20 @@ public sealed class CliFlowsBuilder
     public CliFlowsBuilder SetActionRefresh(TimeSpan every)
     {
         ActionRefresh = every;
+        return this;
+    }
+
+    /// <summary>The groups and the people of the accounts, for tasks addressed to users and groups (default: the users plugin's, from the container).</summary>
+    public CliFlowsBuilder SetTaskDirectory(Func<IFlowTaskDirectory?> directory)
+    {
+        TaskDirectory = directory ?? throw new ArgumentNullException(nameof(directory));
+        return this;
+    }
+
+    /// <summary>How often tasks are swept for expiry and reminders (30 s by default; <see cref="TimeSpan.Zero"/> turns the timer off; tests).</summary>
+    public CliFlowsBuilder SetTaskSweep(TimeSpan every)
+    {
+        TaskSweep = every;
         return this;
     }
 

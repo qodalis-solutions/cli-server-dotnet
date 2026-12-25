@@ -1,3 +1,6 @@
+using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Flows;
+
 namespace Qodalis.Cli.Plugin.Flows;
 
 /// <summary>
@@ -13,6 +16,7 @@ public sealed class InMemoryFlowsStore : IFlowsStore
     private readonly Dictionary<string, SortedDictionary<int, FlowRunStepRecord>> _steps = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _dedup = new(StringComparer.Ordinal);
     private readonly Dictionary<string, FlowActionRecord> _actions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, FlowTaskRecord> _tasks = new(StringComparer.Ordinal);
 
     public string Kind => "memory";
 
@@ -21,6 +25,154 @@ public sealed class InMemoryFlowsStore : IFlowsStore
     private static Task<T> Done<T>(T value) => Task.FromResult(value);
 
     private static FlowPage<T> Page<T>(List<T> all, FlowPageRequest paging) => new([.. all.Skip(paging.Skip).Take(paging.Size)], all.Count);
+
+    // ------------------------------------------------------------------ tasks for people
+
+    private static bool Matches(FlowTaskRecord task, FlowTaskMine mine)
+    {
+        if (task.ClaimedBy?.Id == mine.UserId) return true;
+        var have = mine.Keys.ToHashSet();
+        return FlowActorRules.Keys(task.Actors).Any(have.Contains);
+    }
+
+    public Task<bool> InsertTaskAsync(FlowTaskRecord task, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (_tasks.Values.Any(t => t.RunId == task.RunId && t.NodeId == task.NodeId && t.Visit == task.Visit)) return Done(false);
+            _tasks[task.Id] = task.Copy();
+            return Done(true);
+        }
+    }
+
+    public Task<FlowTaskRecord?> GetTaskAsync(string id, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(_tasks.TryGetValue(id, out var t) ? t.Copy() : null);
+    }
+
+    public Task<FlowTaskRecord?> GetTaskByVisitAsync(string runId, string nodeId, int visit, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(_tasks.Values.FirstOrDefault(t => t.RunId == runId && t.NodeId == nodeId && t.Visit == visit)?.Copy());
+    }
+
+    public Task<FlowPage<FlowTaskRecord>> ListTasksAsync(FlowTaskQuery query, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var rows = _tasks.Values
+                .Where(t => query.Status == null || query.Status.Contains(t.Status))
+                .Where(t => string.IsNullOrEmpty(query.Flow) || t.FlowId == query.Flow || t.FlowName == query.Flow)
+                .Where(t => string.IsNullOrEmpty(query.Run) || t.RunId == query.Run)
+                .Where(t => query.Mine == null || Matches(t, query.Mine))
+                .OrderByDescending(t => t.CreatedAt, StringComparer.Ordinal).ThenByDescending(t => t.Id, StringComparer.Ordinal)
+                .Select(t => t.Copy()).ToList();
+            return Done(Page(rows, query.Paging));
+        }
+    }
+
+    public Task<FlowTaskCounts> CountTasksAsync(FlowTaskMine mine, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var open = _tasks.Values.Where(t => t.Status == FlowTaskStatuses.Open && Matches(t, mine)).ToList();
+            return Done(new FlowTaskCounts(open.Count, open.Count(t => t.ClaimedBy?.Id == mine.UserId)));
+        }
+    }
+
+    public Task<IReadOnlyList<string>> OpenTaskPermissionsAsync(CancellationToken ct = default)
+    {
+        lock (_lock) return Done<IReadOnlyList<string>>([.. _tasks.Values.Where(t => t.Status == FlowTaskStatuses.Open && !string.IsNullOrEmpty(t.Actors.Permission)).Select(t => t.Actors.Permission!).Distinct(StringComparer.Ordinal)]);
+    }
+
+    public Task<bool> ClaimTaskAsync(string id, FlowTaskPerson by, string at, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_tasks.TryGetValue(id, out var t) || t.Status != FlowTaskStatuses.Open || (t.ClaimedBy != null && t.ClaimedBy.Id != by.Id)) return Done(false);
+            _tasks[id] = t with { ClaimedBy = by, ClaimedAt = at };
+            return Done(true);
+        }
+    }
+
+    public Task<bool> ReleaseTaskAsync(string id, string? byId, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_tasks.TryGetValue(id, out var t) || t.Status != FlowTaskStatuses.Open || t.ClaimedBy == null || (byId != null && t.ClaimedBy.Id != byId)) return Done(false);
+            _tasks[id] = t with { ClaimedBy = null, ClaimedAt = null };
+            return Done(true);
+        }
+    }
+
+    public Task<bool> CompleteTaskAsync(string id, FlowTaskPerson by, FlowTaskAnswer done, string at, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_tasks.TryGetValue(id, out var t) || t.Status != FlowTaskStatuses.Open || (t.ClaimedBy != null && t.ClaimedBy.Id != by.Id)) return Done(false);
+            _tasks[id] = t with
+            {
+                Status = FlowTaskStatuses.Completed, CompletedBy = by, CompletedAt = at, Outcome = done.Outcome, Values = (JsonObject?)done.Values?.DeepClone(), Comment = done.Comment, RemindAt = null,
+            };
+            return Done(true);
+        }
+    }
+
+    public Task<bool> CloseTaskAsync(string id, string status, string at, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_tasks.TryGetValue(id, out var t) || t.Status != FlowTaskStatuses.Open) return Done(false);
+            _tasks[id] = t with { Status = status, CompletedAt = at, RemindAt = null };
+            return Done(true);
+        }
+    }
+
+    public Task<IReadOnlyList<FlowTaskRecord>> CloseTasksOfRunAsync(string runId, string at, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var closed = new List<FlowTaskRecord>();
+            foreach (var t in _tasks.Values.Where(t => t.RunId == runId && t.Status == FlowTaskStatuses.Open).ToList())
+            {
+                var next = t with { Status = FlowTaskStatuses.Cancelled, CompletedAt = at, RemindAt = null };
+                _tasks[t.Id] = next;
+                closed.Add(next.Copy());
+            }
+            return Done<IReadOnlyList<FlowTaskRecord>>(closed);
+        }
+    }
+
+    public Task<bool> ReassignTaskAsync(string id, FlowActors actors, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_tasks.TryGetValue(id, out var t) || t.Status != FlowTaskStatuses.Open) return Done(false);
+            _tasks[id] = t with { Actors = actors, ClaimedBy = null, ClaimedAt = null };
+            return Done(true);
+        }
+    }
+
+    public Task<IReadOnlyList<FlowTaskRecord>> DueTasksAsync(string now, int limit, CancellationToken ct = default)
+    {
+        lock (_lock)
+            return Done<IReadOnlyList<FlowTaskRecord>>([.. _tasks.Values.Where(t => t.Status == FlowTaskStatuses.Open && t.DueAt != null && string.CompareOrdinal(t.DueAt, now) <= 0)
+                .OrderBy(t => t.DueAt, StringComparer.Ordinal).Take(limit).Select(t => t.Copy())]);
+    }
+
+    public Task<IReadOnlyList<FlowTaskRecord>> RemindableTasksAsync(string now, int limit, CancellationToken ct = default)
+    {
+        lock (_lock)
+            return Done<IReadOnlyList<FlowTaskRecord>>([.. _tasks.Values.Where(t => t.Status == FlowTaskStatuses.Open && t.RemindAt != null && string.CompareOrdinal(t.RemindAt, now) <= 0).Take(limit).Select(t => t.Copy())]);
+    }
+
+    public Task ClearRemindAsync(string id, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (_tasks.TryGetValue(id, out var t)) _tasks[id] = t with { RemindAt = null };
+            return Task.CompletedTask;
+        }
+    }
 
     // ------------------------------------------------------------------ custom actions
 
@@ -152,6 +304,7 @@ public sealed class InMemoryFlowsStore : IFlowsStore
                 HasDraftChanges = patch.DraftChanged ?? f.HasDraftChanges,
                 Trigger = patch.Trigger ?? f.Trigger,
                 Limits = patch.Limits ?? f.Limits,
+                Runners = patch.Runners is { } rn ? rn.Value : f.Runners,
                 ContentHash = patch.ContentHash is { } ch ? ch.Value : f.ContentHash,
                 Origin = patch.Origin ?? f.Origin,
                 OriginSource = patch.OriginSource is { } os ? os.Value : f.OriginSource,

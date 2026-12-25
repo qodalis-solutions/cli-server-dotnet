@@ -69,6 +69,9 @@ public sealed class FlowActionsServiceOptions
 
     /// <summary>Called after the registry changed (the compiled graphs hold the old settings of a type).</summary>
     public Action? OnChanged { get; init; }
+
+    /// <summary>Whether the saver may start a flow by hand (the flows service's <c>MayRunAsync</c>; null: no such flow). An action of kind flow is checked when it is saved.</summary>
+    public Func<CliPrincipal, string, CancellationToken, Task<bool?>>? MayRun { get; init; }
 }
 
 /// <summary>
@@ -307,10 +310,19 @@ public sealed class FlowActionsService : IAsyncDisposable
         return Task.FromResult<IReadOnlyList<FlowIssue>>(FlowActionModel.Validate(body.Definition));
     }
 
+    /// <summary>An action of kind flow starts its flow as the flow's caller: the saver must be allowed to start it themselves.</summary>
+    private async Task CheckRunnerAsync(CliPrincipal caller, JsonObject def, CancellationToken ct)
+    {
+        var run = def["run"] as JsonObject;
+        if (FlowExpression.ToText(run?["type"]) != "flow" || !FlowExpression.IsString(run?["flow"], out var flow) || flow.Length == 0 || flow.Contains("{{", StringComparison.Ordinal)) return;
+        if (_options.MayRun != null && await _options.MayRun(caller, flow, ct) == false) throw FlowsException.RunnerEscalation(flow);
+    }
+
     public async Task<FlowActionView> CreateAsync(CliPrincipal caller, FlowActionRequest body, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Edit);
         var def = DefinitionOf(new JsonObject { ["definition"] = body.Definition?.DeepClone() });
+        await CheckRunnerAsync(caller, def, ct);
         var name = FlowExpression.ToText(def["name"]);
         if (_code.ContainsKey(name)) throw FlowsException.ActionNameTaken(name);
         var now = Now();
@@ -353,6 +365,7 @@ public sealed class FlowActionsService : IAsyncDisposable
         var def = DefinitionOf(new JsonObject { ["definition"] = body.Definition?.DeepClone() });
         var name = FlowExpression.ToText(def["name"]);
         if (name != current.Name) throw FlowsException.InvalidField("name", "the name of an action cannot change");
+        await CheckRunnerAsync(caller, def, ct);
         var record = stored with { Title = FlowActionModel.Title(def, name), Group = FlowActionModel.Group(def), Definition = def, UpdatedAt = Now(), UpdatedBy = Actor(caller) };
         if (!await _store.UpdateActionAsync(record, expected, ct))
         {
@@ -482,7 +495,7 @@ public sealed class FlowActionsService : IAsyncDisposable
 internal sealed class FlowActionFlows(FlowsService flows) : IFlowActionFlows
 {
     public Task<string> StartAsync(string flow, JsonObject input, CliPrincipal caller, CancellationToken ct) =>
-        flows.StartRunAsync(flow, new FlowRunRequest { Input = input.DeepClone() }, caller, ct: ct);
+        flows.StartRunAsync(flow, new FlowRunRequest { Input = input.DeepClone() }, caller, checkedAtSave: true, ct: ct);
 
     public async Task<FlowActionRunOutcome> WaitAsync(string runId, CancellationToken ct)
     {

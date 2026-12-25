@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Flows;
 using Qodalis.Cli.Definitions;
 using Qodalis.Cli.Expressions;
 
@@ -30,6 +31,17 @@ public static class FlowYamlWriter
         return null;
     }
 
+    /// <summary>An outcome as written: name, title, style, the others by code units, then <c>next</c>.</summary>
+    private static YamlOrdered OutcomeMap(JsonObject outcome, string next)
+    {
+        var m = new YamlOrdered();
+        string[] first = ["name", "title", "style"];
+        foreach (var k in first) if (outcome[k] != null) m.Set(k, outcome[k]);
+        foreach (var k in outcome.Select(p => p.Key).Where(k => !first.Contains(k) && k != "next" && outcome[k] != null).OrderBy(k => k, StringComparer.Ordinal)) m.Set(k, outcome[k]);
+        m.Set("next", next);
+        return m;
+    }
+
     private static YamlOrdered StepMap(JsonObject node, int index, List<JsonObject> steps, JsonArray edges, FlowStepRegistry? registry)
     {
         var id = FlowModel.Text(node, "id") ?? "";
@@ -37,13 +49,21 @@ public static class FlowYamlWriter
         var m = new YamlOrdered();
         m.Set("id", node["id"]);
         if (node.ContainsKey("name")) m.Set("name", node["name"]);
+        if (node["lane"] != null) m.Set("lane", node["lane"]);
         m.Set("type", FlowYamlNames.ShortTypeName(type));
         var config = node["config"] as JsonObject ?? new JsonObject();
         var following = index + 1 < steps.Count ? FlowModel.Text(steps[index + 1], "id") : null;
         if (FlowYamlNames.IsBuiltInType(type))
         {
             var skip = type == "control.switch" ? new[] { "cases" } : [];
-            foreach (var (k, v) in OrderedConfig(type, config, registry, skip)) m.Set(FlowYamlNames.CamelToSnake(k), v);
+            var taskOutcomes = type == "human.task" && config["outcomes"] is JsonArray { Count: > 0 } written ? written : null;
+            foreach (var (k, v) in OrderedConfig(type, config, registry, skip))
+            {
+                // The wiring of a task is part of each outcome; its place among the settings stays the schema's
+                if (taskOutcomes != null && k == "outcomes")
+                    m.Set(k, taskOutcomes.Select(o => (object?)OutcomeMap(o as JsonObject ?? new JsonObject(), Target(edges, id, o is JsonObject obj ? FlowModel.Text(obj, "name") ?? "" : "") ?? "end")).ToList());
+                else m.Set(FlowYamlNames.CamelToSnake(k), v);
+            }
         }
         else
         {
@@ -63,6 +83,14 @@ public static class FlowYamlWriter
             m.Set("cases", map);
             m.Set("default", Target(edges, id, "default") ?? "end");
         }
+        else if (type == "human.task")
+        {
+            var written = config["outcomes"] is JsonArray { Count: > 0 };
+            var ports = FlowTasks.Ports(config);
+            // The wiring is part of each outcome (written above); the timeout port stays a step key
+            if (written) { if (ports.Contains("timeout")) m.Set("timeout", Target(edges, id, "timeout") ?? "end"); }
+            else foreach (var port in ports) m.Set(port, Target(edges, id, port) ?? "end");
+        }
         else if (type is not ("control.end" or "control.fail"))
         {
             var next = Target(edges, id, "out");
@@ -80,7 +108,7 @@ public static class FlowYamlWriter
             if (policy.ContainsKey("retryDelay")) retry.Set("delay", policy["retryDelay"]);
             if (policy.ContainsKey("retryStrategy")) retry.Set("strategy", policy["retryStrategy"]);
             if (retry.Count > 0) m.Set("retry", retry);
-            if (policy.ContainsKey("timeout")) m.Set("timeout", policy["timeout"]);
+            if (policy.ContainsKey("timeout") && type != "human.task" && type != "control.waitForEvent") m.Set("timeout", policy["timeout"]);
         }
         if (type is not ("control.end" or "control.fail"))
         {
@@ -104,6 +132,7 @@ public static class FlowYamlWriter
         var m = new YamlOrdered();
         m.Set("type", FlowYamlNames.ShortTypeName(type));
         if (node.ContainsKey("name")) m.Set("name", node["name"]);
+        if (node["lane"] != null) m.Set("lane", node["lane"]);
         foreach (var (k, v) in OrderedConfig(type, node["config"] as JsonObject ?? new JsonObject(), registry)) m.Set(FlowYamlNames.CamelToSnake(k), v);
         var next = Target(edges, FlowModel.Text(node, "id") ?? "", "out");
         if (next != null)
@@ -123,6 +152,7 @@ public static class FlowYamlWriter
         if (!string.IsNullOrEmpty(flow.Description)) doc.Set("description", flow.Description);
         if (flow.Enabled != null) doc.Set("enabled", flow.Enabled.Value);
         if (definition["permissions"] is JsonArray { Count: > 0 } permissions) doc.Set("permissions", permissions);
+        if (definition["runners"] is JsonObject runners && !(FlowActors.FromJson(runners) ?? new FlowActors()).IsEmpty) doc.Set("runners", FlowActorRules.Canonical(runners));
         if (definition["variables"] is JsonObject { Count: > 0 } variables) doc.Set("variables", variables);
         if (definition["limits"] is JsonObject { Count: > 0 } limits)
         {
