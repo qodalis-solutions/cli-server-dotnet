@@ -444,6 +444,10 @@ public sealed class FlowActionsService : IAsyncDisposable
         Require(caller, FlowsPermissions.Run);
         var (found, _) = await FindAsync(idOrName, ct);
         foreach (var permission in FlowActionModel.RequiredPermissions(found.Definition)) Require(caller, permission);
+        // An action of kind flow starts its flow: the tester must be allowed to start it as a manual start would
+        if (found.Definition["run"] is JsonObject target && FlowExpression.ToText(target["type"]) == "flow" && FlowExpression.IsString(target["flow"], out var targetFlow)
+            && targetFlow.Length > 0 && !targetFlow.Contains("{{", StringComparison.Ordinal) && _options.MayRun != null && await _options.MayRun(caller, targetFlow, ct) == false)
+            throw FlowsException.NotRunner();
         var values = input as JsonObject ?? new JsonObject();
         var step = _registry.Get(FlowActionModel.TypeOf(found.Name));
         if (step?.Execute == null) throw FlowsException.NotFound("action");

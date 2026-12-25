@@ -67,4 +67,19 @@ public sealed class FlowsRules221Tests
         Assert.Equal((403, "not_runner"), (refused.Code, Error(refused)));
         Assert.Equal(200, (await h.Post($"/runs/{runId}/retry", null, Bob)).Code);
     }
+
+    [Fact]
+    public async Task TestingAnActionOfKindFlow_ChecksTheTesterAgainstTheTargetsRunners_AsAManualStartWould()
+    {
+        await using var rig = await ActionsRig.StartAsync();
+        await rig.PublishAsync("gated", (JsonObject)JsonNode.Parse("""
+            {"schema":1,"nodes":[{"id":"trigger","type":"trigger.manual","config":{}},{"id":"done","type":"control.end","config":{}}],"edges":[{"id":"e1","from":"trigger","to":"done","port":"out"}],"runners":{"permission":"gated:run"}}
+            """)!);
+        await rig.MakeAsync(JsonNode.Parse("""{"name":"call_gated","run":{"type":"flow","flow":"gated"}}""")!);
+        var runner = FlowsApiHost.User("runner", ["commands:execute", "flows:read", "flows:run"]);
+        var refused = await rig.Host.SendAsync(HttpMethod.Post, "/actions/call_gated/test", runner, "{}");
+        Assert.Equal((403, "not_runner"), (refused.Code, refused["error"]?.GetValue<string>()));
+        var allowed = FlowsApiHost.User("runner2", ["commands:execute", "flows:read", "flows:run", "gated:run"]);
+        Assert.Equal(200, (await rig.Host.SendAsync(HttpMethod.Post, "/actions/call_gated/test", allowed, "{}")).Code);
+    }
 }
