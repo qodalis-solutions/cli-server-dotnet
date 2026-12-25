@@ -489,6 +489,27 @@ public static class FlowYamlReader
                     config["outcomes"] = outcomeList;
                     continue;
                 }
+                if (FlowYamlNames.PortKeys.TryGetValue(type, out var portKeys))
+                {
+                    if (key == portKeys.PrimaryKey && portKeys.PrimaryKey != "next")
+                    {
+                        hasNext = true;
+                        Target(e.Value, known, key, true, out explicitNext);
+                        continue;
+                    }
+                    var other = portKeys.Others.FirstOrDefault(o => o.Key == key);
+                    if (other.Key != null)
+                    {
+                        if (Target(e.Value, known, key, true, out var otherTo)) stepEdges.Add((other.Port, otherTo));
+                        continue;
+                    }
+                }
+                if (key == "timeout" && type == "control.waitForEvent")
+                {
+                    // For this step `timeout` is the setting (how long to wait); the port is wired by `on_timeout`
+                    config["timeout"] = ToJson(e.Value);
+                    continue;
+                }
                 if (isTask && taskKeys.Contains(key) && !(TaskCollisions.Contains(key) && key != "timeout"))
                 {
                     if (Target(e.Value, known, key, true, out var keyTo))
@@ -564,10 +585,11 @@ public static class FlowYamlReader
             foreach (var (keyName, keyNode) in wiredByKey)
                 if (wiredByOutcome.Contains(keyName)) Error(At(keyNode), "invalid_field", $"{keyName} is wired by its outcome already (outcomes[].next): remove the key {keyName}");
             if (Errors.Count > start) return null;
-            if (wiring.Contains("next"))
+            var primary = FlowYamlNames.PortKeys.TryGetValue(type, out var pk) ? (Key: pk.PrimaryKey, Port: pk.PrimaryPort) : (Key: "next", Port: "out");
+            if (wiring.Contains(primary.Key))
             {
                 var to = hasNext ? explicitNext : following;
-                if (to != null) stepEdges.Add(("out", to));
+                if (to != null) stepEdges.Add((primary.Port, to));
             }
             if (onErrorTarget != null) stepEdges.Add(("error", onErrorTarget));
             foreach (var edge in stepEdges)

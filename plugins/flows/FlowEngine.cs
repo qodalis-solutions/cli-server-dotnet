@@ -36,13 +36,14 @@ public sealed class FlowEngineOptions
     /// <summary>Called with the delay when a run waits for a time due within the worker interval.</summary>
     public Action<TimeSpan>? Wake { get; init; }
 
-    /// <summary>A run ended: told only for runs that can have something to clean up (a graph with a task step); never awaited.</summary>
+    /// <summary>A run ended: told only for runs that can have something to clean up (a graph with a task or subflow step, or a run another run started); never awaited.</summary>
     public Action<FlowRunRecord, FlowRunEndFlags>? OnRunEnd { get; init; }
 }
 
 /// <summary>What a finished run's graph holds that needs cleaning up when the run ends.</summary>
 /// <param name="Task">The graph has a <c>human.task</c> step: its open tasks are cancelled.</param>
-public sealed record FlowRunEndFlags(bool Task);
+/// <param name="Subflow">The graph has a <c>control.subflow</c> step: the runs it waits for are cancelled.</param>
+public sealed record FlowRunEndFlags(bool Task, bool Subflow = false);
 
 /// <summary>A token of a run: where it is, which visit of that node, which attempt, and whether it waits.</summary>
 /// <param name="Signal">The wait is for a signal: resuming by time is the port <c>timeout</c>.</param>
@@ -822,8 +823,9 @@ public sealed class FlowEngine
         if (ok) await EmitAsync(w, status == FlowRunStatuses.TimedOut ? "flow:run-failed" : $"flow:run-{status}");
         if (ok && _options.OnRunEnd != null)
         {
-            var flags = new FlowRunEndFlags(w.Graph.Nodes.Values.Any(n => n.Type == FlowTaskStep.StepType));
-            if (flags.Task) _options.OnRunEnd(w.Run, flags);
+            var flags = new FlowRunEndFlags(w.Graph.Nodes.Values.Any(n => n.Type == FlowTaskStep.StepType), w.Graph.Nodes.Values.Any(n => n.Type == "control.subflow"));
+            var child = w.Run.Trigger is JsonObject trigger && FlowModel.Text(trigger, "kind") == "flow";
+            if (flags.Task || flags.Subflow || child) _options.OnRunEnd(w.Run, flags);
         }
     }
 

@@ -44,6 +44,9 @@ public static class FlowYamlSchema
                 case "else": output["else"] = Target("The step when the condition is false: a step id or end"); break;
                 case "cases": output["cases"] = Cases(); break;
                 case "default": output["default"] = Target("The step when no case matches: a step id or end"); break;
+                case "each": output["each"] = Target("The first step of the loop body, which leads back to this step: a step id or end"); break;
+                case "done": output["done"] = Target("The step after the last item: a step id or end (the following step in the list when left out)"); break;
+                case "on_timeout": output["on_timeout"] = Target("The step when the timeout passes: a step id or end"); break;
                 case "on_error": output["on_error"] = new JsonObject { ["type"] = "string", ["description"] = "A step id to go to on error, or continue, or fail" }; break;
             }
         }

@@ -9,52 +9,19 @@ namespace Qodalis.Cli.Tests;
 /// <summary>
 /// The second set of shared engine vectors (<c>flows-engine-vectors-2.json</c>) at the SERVICE level: every case is published (the other flows, the custom actions, then the
 /// subject), started as the system or as the case's <c>permissions</c>, and driven by its timeline on the fake clock of <see cref="FlowsServiceEnv"/>. Port of Node's
-/// <c>vectors-2-engine</c> test. Cases that need the primitives of the parts not ported yet are listed by name in <see cref="Pending"/>, with the part that unlocks them;
-/// the theory skips exactly those.
+/// <c>vectors-2-engine</c> test. Every case runs.
 /// </summary>
 public class FlowsEngineVectors2Tests
 {
     public const string File = "2026-12-24-flows-engine-vectors-2.json";
 
-    /// <summary>The cases that cannot pass before the later parts of the port: their name prefix (or whole name) and the part that adds what they need.</summary>
-    public static readonly IReadOnlyDictionary<string, string> Pending = new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        ["life: maxRunSteps ends a run that enters more steps"] = "3d: the loop block (the limit itself is tested in 3b with a cycle of control.set steps)",
-        ["life: a run within maxRunSteps completes"] = "3d: the loop block",
-        ["loop:"] = "3d: the loop block",
-        ["event wait:"] = "3d: the event wait block",
-        ["subflow:"] = "3d: the run_flow block (subflow runs)",
-        ["log:"] = "3d: the log block",
-    };
-
-    private static string? PendingPart(string name) => Pending.FirstOrDefault(p => name.StartsWith(p.Key, StringComparison.Ordinal)).Value;
-
-    public static IEnumerable<object[]> Cases() => FlowVectors.Rows(File).Where(r => PendingPart(((FlowVectorCase)r[0]).Name) == null);
-
-    private static IEnumerable<object[]> PendingOf(string part) => FlowVectors.Rows(File).Where(r => PendingPart(((FlowVectorCase)r[0]).Name)?.StartsWith(part, StringComparison.Ordinal) == true);
-
-    public static IEnumerable<object[]> Pending3b() => PendingOf("3b");
-
-    public static IEnumerable<object[]> Pending3d() => PendingOf("3d");
+    public static IEnumerable<object[]> Cases() => FlowVectors.Rows(File);
 
     [Fact]
     public void HasThe59CasesOfTheContract() => Assert.Equal(59, ((JsonArray)FlowVectors.Load(File)["cases"]!).Count);
 
-    [Fact]
-    public void EveryPendingEntryNamesACase_AndWhyItWaits()
-    {
-        var names = ((JsonArray)FlowVectors.Load(File)["cases"]!).Select(c => (string)c!["name"]!).ToList();
-        foreach (var (prefix, reason) in Pending)
-        {
-            Assert.Contains(names, n => n.StartsWith(prefix, StringComparison.Ordinal));
-            Assert.False(string.IsNullOrWhiteSpace(reason));
-        }
-    }
-
     [Theory]
     [MemberData(nameof(Cases))]
-    [MemberData(nameof(Pending3b), Skip = "pending 3b: signals, run limits, run.error")]
-    [MemberData(nameof(Pending3d), Skip = "pending 3d: the blocks loop, event wait, subflow, log, check")]
     public async Task Vector(FlowVectorCase vector) => await RunAndCompareAsync(vector.Case);
 
     private static string Names(JsonNode? n) => FlowExpression.CompactJson(n);

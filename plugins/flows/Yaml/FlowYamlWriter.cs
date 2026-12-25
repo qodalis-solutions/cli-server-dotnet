@@ -83,6 +83,16 @@ public static class FlowYamlWriter
             m.Set("cases", map);
             m.Set("default", Target(edges, id, "default") ?? "end");
         }
+        else if (FlowYamlNames.PortKeys.TryGetValue(type, out var keys))
+        {
+            foreach (var o in keys.Others) m.Set(o.Key, Target(edges, id, o.Port) ?? "end");
+            var next = Target(edges, id, keys.PrimaryPort);
+            if (next != null)
+            {
+                if (next != following) m.Set(keys.PrimaryKey, next);
+            }
+            else if (following != null) m.Set(keys.PrimaryKey, "end");
+        }
         else if (type == "human.task")
         {
             var written = config["outcomes"] is JsonArray { Count: > 0 };

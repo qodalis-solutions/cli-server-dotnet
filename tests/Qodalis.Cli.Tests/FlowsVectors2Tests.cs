@@ -64,55 +64,22 @@ public sealed class FlowsVectors2Tests
     /// <summary>Validation cases that wait for a later part, by name: they fail today for want of the block they test.</summary>
     public static readonly IReadOnlyDictionary<string, string> PendingValidation = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["a cycle through wait_for_event is allowed"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["log: a level that does not exist"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["log: a message at a level"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["log: the message is required"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["loop: a back edge from the body to the loop is the one allowed cycle"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["loop: a cycle that does not go through the loop is still cycle_without_wait"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["loop: an unreachable body"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["loop: as is a valid variable name"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["loop: as must be a variable name"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["loop: both ports wired to different steps, no cycle"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["loop: items missing"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["loop: items that is not an expression text"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["loop: the port out does not exist"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["run_flow: a flow name and input"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["run_flow: the flow is required"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["run_flow: wait that is not a boolean"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["run_flow: without flows:run granted the flow is refused (missing_permission)"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["wait_for_event: a filter that does not parse"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["wait_for_event: a timeout longer than maxRunDays"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["wait_for_event: match is a map"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["wait_for_event: match that is a list"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["wait_for_event: match that is text"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["wait_for_event: the event is required"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["wait_for_event: the timeout is required"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["webhook trigger: a secret and a note"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["webhook trigger: a secret that is not text"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["webhook trigger: an unknown setting"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["webhook trigger: no settings is valid"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
+        ["webhook trigger: a secret and a note"] = "3d: the webhook trigger",
+        ["webhook trigger: a secret that is not text"] = "3d: the webhook trigger",
+        ["webhook trigger: an unknown setting"] = "3d: the webhook trigger",
+        ["webhook trigger: no settings is valid"] = "3d: the webhook trigger",
     };
 
     /// <summary>YAML read cases that wait for a later part, by name.</summary>
     public static readonly IReadOnlyDictionary<string, string> PendingYamlRead = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["err-loop-each-unknown-step"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["err-unknown-key-on-run_flow"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["err-wait-for-event-on-timeout-unknown-step"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["r-loop with each and done, a body that leads back"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["r-run_flow, log and check"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["r-wait_for_event with match, filter, timeout as a setting and on_timeout as the port"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["r-webhook trigger"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
+        ["r-webhook trigger"] = "3d: the webhook trigger",
     };
 
     /// <summary>YAML write cases that wait for a later part, by name.</summary>
     public static readonly IReadOnlyDictionary<string, string> PendingYamlWrite = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["w-loop with each and done, a body that leads back"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["w-run_flow, log and check"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["w-wait_for_event with match, filter, timeout as a setting and on_timeout as the port"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["w-webhook trigger"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
+        ["w-webhook trigger"] = "3d: the webhook trigger",
     };
 
     private static string? PartOf(IReadOnlyDictionary<string, string> table, string name) => table.GetValueOrDefault(name);
@@ -175,7 +142,7 @@ public sealed class FlowsVectors2Tests
 
     [Theory]
     [MemberData(nameof(ValidationCases))]
-    [MemberData(nameof(ValidationPending3d), Skip = "pending 3d: the blocks loop, event wait, run_flow, log, check, webhook")]
+    [MemberData(nameof(ValidationPending3d), Skip = "pending 3d: the webhook trigger")]
     public void ValidationVector(FlowVectorCase vector)
     {
         var c = vector.Case;
@@ -200,7 +167,7 @@ public sealed class FlowsVectors2Tests
 
     [Theory]
     [MemberData(nameof(YamlWriteCases))]
-    [MemberData(nameof(YamlWritePending3d), Skip = "pending 3d: the blocks loop, event wait, run_flow, log, check, webhook")]
+    [MemberData(nameof(YamlWritePending3d), Skip = "pending 3d: the webhook trigger")]
     public void YamlWriterVector(FlowYaml2Case vector)
     {
         var c = vector.Case;
@@ -210,7 +177,7 @@ public sealed class FlowsVectors2Tests
 
     [Theory]
     [MemberData(nameof(YamlWriteCases))]
-    [MemberData(nameof(YamlWritePending3d), Skip = "pending 3d: the blocks loop, event wait, run_flow, log, check, webhook")]
+    [MemberData(nameof(YamlWritePending3d), Skip = "pending 3d: the webhook trigger")]
     public void YamlWriteCase_ReadsBackToTheSameFlow(FlowYaml2Case vector)
     {
         var c = vector.Case;
@@ -230,7 +197,7 @@ public sealed class FlowsVectors2Tests
 
     [Theory]
     [MemberData(nameof(YamlReadCases))]
-    [MemberData(nameof(YamlReadPending3d), Skip = "pending 3d: the blocks loop, event wait, run_flow, log, check, webhook")]
+    [MemberData(nameof(YamlReadPending3d), Skip = "pending 3d: the webhook trigger")]
     public void YamlReaderVector(FlowYaml2Case vector)
     {
         var c = vector.Case;

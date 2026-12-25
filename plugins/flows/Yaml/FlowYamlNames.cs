@@ -21,6 +21,9 @@ public static class FlowYamlNames
         ["task"] = "human.task",
         ["log"] = "action.log",
         ["check"] = "control.assert",
+        ["run_flow"] = "control.subflow",
+        ["loop"] = "control.loop",
+        ["wait_for_event"] = "control.waitForEvent",
     };
 
     public static readonly IReadOnlyDictionary<string, string> ShortTriggerTypes = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -54,6 +57,17 @@ public static class FlowYamlNames
     /// <summary>The keys of a document, in the order they are written.</summary>
     public static readonly IReadOnlyList<string> DocumentKeys = ["name", "title", "description", "enabled", "permissions", "runners", "variables", "limits", "trigger", "steps", "layout"];
 
+    /// <summary>
+    /// Steps whose ports are not the usual <c>out</c>: the key that wires the primary port (the one that defaults to the following step in the list) and the keys of the
+    /// other ports (each written always, <c>end</c> when unwired).
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, (string PrimaryKey, string PrimaryPort, IReadOnlyList<(string Key, string Port)> Others)> PortKeys =
+        new Dictionary<string, (string, string, IReadOnlyList<(string, string)>)>(StringComparer.Ordinal)
+        {
+            ["control.loop"] = ("done", "done", [("each", "each")]),
+            ["control.waitForEvent"] = ("next", "out", [("on_timeout", "timeout")]),
+        };
+
     /// <summary>The wiring keys of a step type (<c>next</c> unless the type has its own ports).</summary>
     public static IReadOnlyList<string> WiringKeys(string full) => full switch
     {
@@ -62,6 +76,8 @@ public static class FlowYamlNames
         "human.task" => ["on_error"],
         "control.if" => ["then", "else", "on_error"],
         "control.switch" => ["cases", "default", "on_error"],
+        "control.loop" => ["done", "each", "on_error"],
+        "control.waitForEvent" => ["next", "on_timeout", "on_error"],
         _ => ["next", "on_error"],
     };
 }

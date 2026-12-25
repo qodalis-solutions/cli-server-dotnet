@@ -237,6 +237,11 @@ public static class FlowValidator
             var step = registry.Get(type)!;
             var config = node["config"] as JsonObject ?? new JsonObject();
             foreach (var found in FlowConfigCheck.Check(step.ConfigSchema, config)) output.Add(found with { NodeId = id });
+            if (type == "control.waitForEvent" && FlowExpression.IsString(config["filter"], out var filter) && filter.Trim().Length > 0 && !filter.Contains("{{", StringComparison.Ordinal)
+                && FlowExpression.Check(filter) is { } filterError)
+                output.Add(Problem("invalid_expression", $"filter: {filterError.Message} (position {filterError.Position})", id, field: "filter"));
+            if (type == "control.loop" && FlowExpression.IsString(config["as"], out var loopVar) && loopVar.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(loopVar, @"^[a-z][a-zA-Z0-9_]{0,39}\z"))
+                output.Add(Problem("invalid_field", "as must be a variable name: a letter, then letters, digits and _", id, field: "as"));
             if (type == "human.task") foreach (var found in FlowTasks.Validate(config)) output.Add(found with { NodeId = id });
 
             if (context.MaxRunDays is { } days)
