@@ -135,7 +135,7 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
         JsonNode? node;
         try
         {
-            node = JsonNode.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length).Span);
+            node = FlowExpression.WholeNumbers(JsonNode.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length).Span));
         }
         catch (JsonException)
         {

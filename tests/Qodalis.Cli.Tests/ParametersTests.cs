@@ -78,7 +78,7 @@ public class ParametersTests
     {
         var c = row.Case;
         var result = Params.Canonicalize((JsonArray)c["params"]!);
-        Assert.True(FlowExpression.DeepEqual(c["result"], result), result.ToJsonString());
+        Assert.True(FlowVectors.Same(c["result"], result), result.ToJsonString());
         // The member order is part of the form
         Assert.Equal(((JsonArray)c["result"]!).Select(o => string.Join(",", ((JsonObject)o!).Select(p => p.Key))), result.Select(o => string.Join(",", ((JsonObject)o!).Select(p => p.Key))));
     }
@@ -89,7 +89,7 @@ public class ParametersTests
     {
         var c = row.Case;
         var schema = Params.ToSchema(c["params"]);
-        Assert.True(FlowExpression.DeepEqual(c["schema"], schema), schema.ToJsonString());
+        Assert.True(FlowVectors.Same(c["schema"], schema), schema.ToJsonString());
     }
 
     [Theory]
@@ -106,7 +106,7 @@ public class ParametersTests
         else
         {
             var result = Params.Check(c["params"], c["values"]);
-            Assert.True(FlowExpression.DeepEqual(c["result"], result), result.ToJsonString());
+            Assert.True(FlowVectors.Same(c["result"], result), result.ToJsonString());
         }
     }
 

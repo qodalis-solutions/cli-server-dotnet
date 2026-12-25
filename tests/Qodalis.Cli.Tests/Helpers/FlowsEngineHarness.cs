@@ -289,7 +289,7 @@ public static class FlowsTestKit
 
     public static void SetPolicy(JsonObject definition, int nodeIndex, string policy) => ((JsonObject)((JsonArray)definition["nodes"]!)[nodeIndex]!)["policy"] = J(policy);
 
-    public static bool Same(JsonNode? a, JsonNode? b) => FlowExpression.DeepEqual(a, b);
+    public static bool Same(JsonNode? a, JsonNode? b) => FlowVectors.Same(a, b);
 
     public static string Text(JsonNode? n) => FlowExpression.CompactJson(n);
 }

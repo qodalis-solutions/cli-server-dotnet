@@ -138,7 +138,7 @@ public sealed class FlowsVectors2Tests
             var expected = (JsonObject)flows[i].DeepClone();
             if (expected["description"] is { } d && (string)d! == "") expected.Remove("description");
             var actual = FlowYamlVectors.Shape(back.Flows[i]);
-            Assert.True(FlowExpression.DeepEqual(expected, actual), $"expected {expected.ToJsonString()} got {actual.ToJsonString()}");
+            Assert.True(FlowVectors.Same(expected, actual), $"expected {expected.ToJsonString()} got {actual.ToJsonString()}");
         }
     }
 
@@ -174,7 +174,7 @@ public sealed class FlowsVectors2Tests
             for (var i = 0; i < expectedFlows.Count; i++)
             {
                 var actual = FlowYamlVectors.Shape(result.Flows[i]);
-                Assert.True(FlowExpression.DeepEqual(expectedFlows[i], actual), $"expected {expectedFlows[i].ToJsonString()} got {actual.ToJsonString()}");
+                Assert.True(FlowVectors.Same(expectedFlows[i], actual), $"expected {expectedFlows[i].ToJsonString()} got {actual.ToJsonString()}");
             }
         }
     }
