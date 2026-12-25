@@ -240,13 +240,16 @@ public class CliEventSocketManager : ICliEventSocketManager
                     Interlocked.Decrement(ref client.Pending);
                     continue;
                 }
-                var dropped = Interlocked.Exchange(ref client.DroppedSinceNotice, 0);
-                if (dropped > 0 && client.ProtocolVersion == 2 && !item.Control)
-                    await SendAsync(client, Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { op = "lagged", dropped })));
                 if (client.QueuedEvents == 0) client.LagSince = null;
                 var sent = await SendAsync(client, item.Bytes);
                 Interlocked.Decrement(ref client.Pending);
                 if (!sent) break;
+                // The queue drained: a v2 socket that lost events is told how many
+                if (client.ProtocolVersion == 2 && Volatile.Read(ref client.Pending) == 0)
+                {
+                    var dropped = Interlocked.Exchange(ref client.DroppedSinceNotice, 0);
+                    if (dropped > 0 && !await SendAsync(client, Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { op = "lagged", dropped })))) break;
+                }
             }
         }
         catch (Exception ex)
