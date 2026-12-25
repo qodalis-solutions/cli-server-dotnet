@@ -231,7 +231,8 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         lock (_lock)
         {
             _subscribed[group.Name] = group;
-            _slots[group.Name] = new SemaphoreSlim(Math.Max(1, group.Parallel));
+            // A batch group runs one batch at a time per copy, whatever its parallel (contract 22)
+            _slots[group.Name] = new SemaphoreSlim(group.Batch != null ? 1 : Math.Max(1, group.Parallel));
         }
         Wake();
     }
@@ -470,21 +471,26 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
 
     private async Task ConsumeInstanceAsync(CancellationToken ct)
     {
-        var claimed = await ClaimAsync(_instanceGroup, MaxClaim, ct);
-        if (claimed.Count == 0) return;
-        foreach (var c in claimed)
+        // Broadcasts are not rationed: every pending one is taken at this poll, in pages (a kick or a cache drop is never late behind a backlog)
+        while (true)
         {
-            try
+            var claimed = await ClaimAsync(_instanceGroup, MaxClaim, ct);
+            if (claimed.Count == 0) return;
+            foreach (var c in claimed)
             {
-                if (_host != null) await _host.DeliverBroadcastAsync(ToEvent(c.Event), ct);
+                try
+                {
+                    if (_host != null) await _host.DeliverBroadcastAsync(ToEvent(c.Event), ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Broadcast is best effort: one attempt, no dead letters
+                    _host?.LogWarning($"a broadcast of {c.Event.Type} failed here: {ex.Message}", ex);
+                }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // Broadcast is best effort: one attempt, no dead letters
-                _host?.LogWarning($"a broadcast of {c.Event.Type} failed here: {ex.Message}", ex);
-            }
+            await DeleteDeliveriesAsync(claimed.Select(c => c.DeliveryId).ToList(), ct);
+            if (claimed.Count < MaxClaim) return;
         }
-        await DeleteDeliveriesAsync(claimed.Select(c => c.DeliveryId).ToList(), ct);
     }
 
     private async Task ConsumeGroupAsync(CliEventGroup group, CancellationToken ct)
