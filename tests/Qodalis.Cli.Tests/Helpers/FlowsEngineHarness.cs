@@ -199,6 +199,12 @@ public sealed class FlowsEnv
         throw new InvalidOperationException("the run did not finish");
     }
 
+    /// <summary>
+    /// False: <see cref="Drive"/> never pushes the fake clock to the next timer. For a test that counts what the engine reads while a step works and has no wait of its own:
+    /// a quiet moment of a slow machine is then not mistaken for a step that is waiting on a timer (the cancel lookout's poll would fire).
+    /// </summary>
+    public bool AdvanceClock { get; set; } = true;
+
     private long Progress() => Store.Calls.Count + Bus.Events.Count + Logger.Entries.Count;
 
     /// <summary>
@@ -223,7 +229,7 @@ public sealed class FlowsEnv
             }
             if (++quiet < 15) continue;
             quiet = 0;
-            if (Time.NextDue is { } due) Time.Advance(due > Time.Peek ? due - Time.Peek : TimeSpan.Zero);
+            if (AdvanceClock && Time.NextDue is { } due) Time.Advance(due > Time.Peek ? due - Time.Peek : TimeSpan.Zero);
             if (watch.ElapsedMilliseconds > timeoutMs) throw new TimeoutException("stuck: the task did not settle");
         }
         await task;
