@@ -143,8 +143,16 @@ public sealed class DemoFlowsExamplesTests
 
         async Task<JsonNode> CompleteOpenTaskAsync(HttpClient who, string outcome)
         {
-            var task = await WaitAsync(async () =>
-                (await GetAsync(who, $"{Api}/flows/tasks?status=open"))["items"]!.AsArray().FirstOrDefault(t => t!["runId"]!.GetValue<string>() == runId), "an open task");
+            JsonNode task;
+            try
+            {
+                task = await WaitAsync(async () =>
+                    (await GetAsync(who, $"{Api}/flows/tasks?status=open"))["items"]!.AsArray().FirstOrDefault(t => t!["runId"]!.GetValue<string>() == runId), "an open task");
+            }
+            catch (Xunit.Sdk.XunitException e)
+            {
+                throw new Xunit.Sdk.XunitException($"{e.Message}; the run: {await GetAsync(root, $"{Api}/flows/runs/{runId}")}; its tasks: {await GetAsync(root, $"{Api}/flows/tasks?status=open")}");
+            }
             return await PostAsync(who, $"{Api}/flows/tasks/{task!["id"]!.GetValue<string>()}/complete", new { outcome });
         }
 
