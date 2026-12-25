@@ -148,7 +148,10 @@ public class EventSocketTests
         using var cts = new CancellationTokenSource();
         var sockets = Enumerable.Range(0, 12).Select(_ => new ScriptedSocket()).ToList();
         var connections = sockets.Select(s => Task.Run(() => manager.HandleConnectionAsync(s, cts.Token, "x", Person("same")))).ToList();
-        await Task.Delay(500);
+        // wait for the refusals themselves (9 of 12), not for a margin of time
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (sockets.Count(s => s.SentCloseStatus == WebSocketCloseStatus.PolicyViolation) < 9 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        await Task.Delay(50); // and a moment in which a tenth refusal, or a wrong admission, would show
         var accepted = sockets.Count(s => s.SentCloseStatus != WebSocketCloseStatus.PolicyViolation);
         cts.Cancel();
         await Task.WhenAll(connections);

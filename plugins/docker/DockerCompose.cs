@@ -540,8 +540,10 @@ public static partial class DockerCompose
                 // the process did not wait for input
             }
 
-            var channel = Channel.CreateUnbounded<(int Kind, string Chunk)>();
-            async Task ReadAsync(int kind, Stream stream)
+            var channel = Channel.CreateUnbounded<(int Kind, string Chunk, long Stamp)>();
+            // One thread of its own per pipe, blocking reads, each chunk stamped the moment it is read: the two pipes have no common order, so the
+            // order is the time the bytes arrived, and a busy thread pool (the host under load) must not make a late read look like a late write
+            void Read(int kind, Stream stream)
             {
                 var decoder = Encoding.UTF8.GetDecoder();
                 var buffer = new byte[4096];
@@ -549,8 +551,9 @@ public static partial class DockerCompose
                 try
                 {
                     int read;
-                    while ((read = await stream.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+                    while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
                     {
+                        var stamp = Stopwatch.GetTimestamp();
                         var n = decoder.GetChars(buffer, 0, read, chars, 0);
                         if (n > 0)
                         {
@@ -562,7 +565,7 @@ public static partial class DockerCompose
                                     if (stdout.Length < MaxStdout) stdout.Append(chunk);
                                 }
                             }
-                            channel.Writer.TryWrite((kind, chunk));
+                            channel.Writer.TryWrite((kind, chunk, stamp));
                         }
                     }
                 }
@@ -571,7 +574,8 @@ public static partial class DockerCompose
                     // the pipe closed under a kill
                 }
             }
-            var readers = Task.WhenAll(ReadAsync(0, process.StandardOutput.BaseStream), ReadAsync(1, process.StandardError.BaseStream))
+            var readers = Task.WhenAll(Task.Factory.StartNew(() => Read(0, process.StandardOutput.BaseStream), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default),
+                    Task.Factory.StartNew(() => Read(1, process.StandardError.BaseStream), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default))
                 .ContinueWith(_ => channel.Writer.TryComplete(), TaskScheduler.Default);
 
             async Task ConsumeAsync()
@@ -580,12 +584,12 @@ public static partial class DockerCompose
                 {
                     // let what was written together arrive together, then order it
                     await Task.Delay(3).ConfigureAwait(false);
-                    var batch = new List<(int Kind, string Chunk)>();
+                    var batch = new List<(int Kind, string Chunk, long Stamp)>();
                     while (channel.Reader.TryRead(out var item)) batch.Add(item);
                     lock (gate)
                     {
                         if (settled) return;
-                        foreach (var (kind, chunk) in batch.OrderBy(i => i.Kind)) Feed(kind, chunk);
+                        foreach (var (kind, chunk, _) in batch.OrderBy(i => i.Stamp).ThenBy(i => i.Kind)) Feed(kind, chunk);
                     }
                 }
             }

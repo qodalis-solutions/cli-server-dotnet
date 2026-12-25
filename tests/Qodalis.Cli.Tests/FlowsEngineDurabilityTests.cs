@@ -292,7 +292,7 @@ public class FlowsEngineDurabilityTests
     [Fact]
     public async Task APureRunDoesNotReadTheCancelFlag_ARunWithOneCommandReadsItOnce()
     {
-        var e = new FlowsEnv();
+        var e = new FlowsEnv { AdvanceClock = false }; // no wait in these runs: the fake clock must not move, or a slow step would meet the cancel lookout's poll
         e.Executors["run"] = Cmd();
         var pure = await e.AddFlowAsync(Chain(S("a", "control.set", """{"values":{"a":1}}"""), S("done", "control.end")));
         e.Store.ResetCalls();
