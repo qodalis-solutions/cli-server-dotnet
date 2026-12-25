@@ -384,8 +384,19 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         Func<Task>? release = null;
         if (Store.Shared && Store.CanLock)
         {
-            release = await Guard(() => Store.LockAsync(key, (int)_lockFor.TotalMilliseconds), null);
-            if (release == null && rereadAfterWait)
+            // A store that cannot be reached is not a lock someone else holds (contract 23): the factory runs at once and the caller is served uncached
+            var unreachable = false;
+            try
+            {
+                release = await Store.LockAsync(key, (int)_lockFor.TotalMilliseconds);
+                Ok();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Fail(ex);
+                unreachable = true;
+            }
+            if (release == null && rereadAfterWait && !unreachable)
             {
                 // Another copy is producing it: wait for its entry (up to the lock's time), then produce it ourselves
                 var end = Now + (long)_lockFor.TotalMilliseconds;

@@ -237,3 +237,43 @@ public sealed class Review3CatalogTests
         Assert.Empty(catalog.DeprecationWarnings);
     }
 }
+
+/// <summary>Contract 23: a cache store that cannot be reached is not a lock another copy holds.</summary>
+public sealed class Review3UnreachableStoreTests
+{
+    private sealed class DownLockStore(Qodalis.Cli.Abstractions.Cache.ICliCacheStore inner) : Qodalis.Cli.Abstractions.Cache.ICliCacheStore
+    {
+        public string Name => "down";
+        public bool Shared => true;
+        public bool Lists => inner.Lists;
+        public Qodalis.Cli.Abstractions.Cache.CliCacheLimits? Limits => inner.Limits;
+        public Action<string>? EvictionListener { get => inner.EvictionListener; set => inner.EvictionListener = value; }
+        public bool CanLock => true;
+        public Task<Qodalis.Cli.Abstractions.Cache.CliCacheStored?> GetAsync(string key, CancellationToken ct = default) => inner.GetAsync(key, ct);
+        public Task SetAsync(string key, Qodalis.Cli.Abstractions.Cache.CliCacheStored entry, CancellationToken ct = default) => inner.SetAsync(key, entry, ct);
+        public Task<bool> DeleteAsync(string key, CancellationToken ct = default) => inner.DeleteAsync(key, ct);
+        public Task<int> DeleteByTagAsync(string tag, bool quiet = false, CancellationToken ct = default) => inner.DeleteByTagAsync(tag, quiet, ct);
+        public Task<int> DeleteByPrefixAsync(string prefix, bool quiet = false, CancellationToken ct = default) => inner.DeleteByPrefixAsync(prefix, quiet, ct);
+        public Task<(IReadOnlyList<Qodalis.Cli.Abstractions.Cache.CliCacheKeyInfo> Items, int Total)> KeysAsync(string prefix, string q, int page, int size, CancellationToken ct = default) => inner.KeysAsync(prefix, q, page, size, ct);
+        public Task<Qodalis.Cli.Abstractions.Cache.CliCacheStoreStats> StatsAsync(CancellationToken ct = default) => inner.StatsAsync(ct);
+        public Task<Func<Task>?> LockAsync(string key, int milliseconds, CancellationToken ct = default) => throw new IOException("the cache server is away");
+    }
+
+    [Fact]
+    public async Task GetOrCreate_WhenTheLockCannotBeTaken_RunsTheFactoryAtOnce_NotAfterTheLockTime()
+    {
+        var cache = new Qodalis.Cli.Cache.CliCache(new Qodalis.Cli.Cache.CliCacheInit { Store = new DownLockStore(new Qodalis.Cli.Cache.MemoryCacheStore()) });
+        var started = DateTime.UtcNow;
+        Assert.Equal(7, await cache.GetOrCreateAsync("k:a", () => Task.FromResult(7)));
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(2), $"took {(DateTime.UtcNow - started).TotalSeconds} s");
+    }
+
+    [Fact]
+    public void TheRedisClientTimeouts_AreTwoSecondsUnlessTheConfigurationSetsItsOwn()
+    {
+        var url = Qodalis.Cli.Plugin.Cache.Redis.RedisCacheStore.ParseUrl("redis://localhost:6379");
+        Assert.Equal((2000, 2000, 2000), (url.ConnectTimeout, url.SyncTimeout, url.AsyncTimeout));
+        var own = Qodalis.Cli.Plugin.Cache.Redis.RedisCacheStore.ParseUrl("localhost:6379,connectTimeout=700,syncTimeout=800,asyncTimeout=900");
+        Assert.Equal((700, 800, 900), (own.ConnectTimeout, own.SyncTimeout, own.AsyncTimeout));
+    }
+}
