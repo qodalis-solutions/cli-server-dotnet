@@ -30,7 +30,53 @@ public sealed class EchoExecutor : ICliPluginCommandExecutor
         if (missing.Count > 0) return Task.FromResult(new CliServerResponse { ExitCode = 1, Outputs = [new TextOutput { Value = $"permission_denied: {string.Join(",", missing)}" }] });
         var parts = rawCommand.Trim().Split(' ', 2);
         if (parts[0] != "echo") return Task.FromResult(new CliServerResponse { ExitCode = 1, Outputs = [new TextOutput { Value = $"unknown command {parts[0]}" }] });
-        return Task.FromResult(new CliServerResponse { ExitCode = 0, Outputs = [new TextOutput { Value = parts.Length > 1 ? parts[1] : "" }] });
+        // echo prints its words as a shell would: quotes removed, one space between words
+        return Task.FromResult(new CliServerResponse { ExitCode = 0, Outputs = [new TextOutput { Value = parts.Length > 1 ? string.Join(' ', SplitWords(parts[1])) : "" }] });
+    }
+
+    /// <summary>Splits text into words like a shell: whitespace separates, quotes are removed, a backslash escapes outside quotes, and <c>\"</c> and <c>\\</c> inside double quotes.</summary>
+    public static List<string> SplitWords(string text)
+    {
+        var words = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var inWord = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (ch == '\\' && i + 1 < text.Length)
+            {
+                current.Append(text[++i]);
+                inWord = true;
+                continue;
+            }
+            var end = -1;
+            if (ch is '"' or '\'')
+                for (var j = i + 1; j < text.Length; j++)
+                {
+                    if (ch == '"' && text[j] == '\\' && j + 1 < text.Length && text[j + 1] is '"' or '\\') j++;
+                    else if (text[j] == ch) { end = j; break; }
+                }
+            if (end != -1)
+            {
+                var inner = text.Substring(i + 1, end - i - 1);
+                current.Append(ch == '"' ? System.Text.RegularExpressions.Regex.Replace(inner, @"\\([""\\])", "$1") : inner);
+                inWord = true;
+                i = end;
+            }
+            else if (char.IsWhiteSpace(ch))
+            {
+                if (inWord) words.Add(current.ToString());
+                current.Clear();
+                inWord = false;
+            }
+            else
+            {
+                current.Append(ch);
+                inWord = true;
+            }
+        }
+        if (inWord) words.Add(current.ToString());
+        return words;
     }
 }
 
@@ -97,6 +143,16 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
     public readonly FlowStepRegistry Registry = new();
     public readonly CompiledCache Compiled;
     public readonly CliEventBus Bus = new();
+
+    /// <summary>The event catalog of the server: the core declares its events (none publishable), as a real server does.</summary>
+    public readonly Qodalis.Cli.Events.CliEventCatalog EventCatalog = MakeCatalog();
+
+    private static Qodalis.Cli.Events.CliEventCatalog MakeCatalog()
+    {
+        var catalog = new Qodalis.Cli.Events.CliEventCatalog();
+        catalog.Add("core", [new Qodalis.Cli.Abstractions.Events.CliEventDeclaration("command:executed", "A command ran", "Commands", "audit:read")]);
+        return catalog;
+    }
     public readonly EchoExecutor Executor = new();
     public readonly HttpStub Http;
     public readonly FlowsServiceSettings Settings;
@@ -153,7 +209,7 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
             MaxRunSeconds = (int?)options.Settings?["maxRunSeconds"]?.GetValue<double>() ?? options.MaxRunSeconds, WorkerIntervalMs = 2000, MaxParallelRuns = 10,
             MaxRunDays = (int?)options.Settings?["maxRunDays"]?.GetValue<double>(), MaxRunSteps = (int?)options.Settings?["maxRunSteps"]?.GetValue<double>(),
         };
-        FlowBuiltInSteps.Register(Registry, () => true, new FlowStepDeps { Executor = Executor, Http = httpDeps, EventBus = Bus });
+        FlowBuiltInSteps.Register(Registry, () => true, new FlowStepDeps { Executor = Executor, Http = httpDeps, EventBus = Bus, Catalog = EventCatalog });
         Registry.Register(new FlowStepType
         {
             Type = "demo.park", Title = "Park", Group = "demo", Ports = ["out"], ConfigSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
