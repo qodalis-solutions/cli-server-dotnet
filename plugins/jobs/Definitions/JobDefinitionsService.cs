@@ -22,6 +22,9 @@ public sealed class JobDefinitionsOptions
     public required ICliJobDefinitionStore Store { get; init; }
     public required RuntimeJobDeps Deps { get; init; }
     public ICliEventBus? EventBus { get; init; }
+
+    /// <summary>The event catalog: what a type's audience says about the jobs that may be started by it (contract 3A.1).</summary>
+    public Func<ICliEventCatalog?>? Catalog { get; init; }
     public Func<AuditEntry, CancellationToken, Task>? Audit { get; init; }
     public ILogger? Logger { get; init; }
     public TimeProvider? TimeProvider { get; init; }
@@ -270,13 +273,19 @@ public sealed class JobDefinitionsService : IDisposable
         }
     }
 
+    /// <summary>The group the <c>on_event</c> jobs are started through.</summary>
+    public const string EventGroup = "jobs.events";
+
+    private readonly HashSet<string> _warnedSkips = [];
+
     /// <summary>Subscribes the <c>on_event</c> jobs to the server's event bus (once per bus).</summary>
     public void SetEventBus(ICliEventBus? bus)
     {
         if (bus == null || ReferenceEquals(_subscribedTo, bus)) return;
         StopListening();
         _subscribedTo = bus;
-        _subscription = bus.Subscribe("*", OnEventAsync);
+        // One handler of the group acts on each event, whichever copy took it (contract 8); a failure delivers the event again
+        _subscription = bus.ForSource("jobs").Subscribe("*", OnEventAsync, new CliEventSubscribeOptions { Group = EventGroup });
     }
 
     private void StopListening()
@@ -291,17 +300,8 @@ public sealed class JobDefinitionsService : IDisposable
         StopListening();
     }
 
-    private async Task OnEventAsync(CliEvent e, CancellationToken ct)
-    {
-        try
-        {
-            await HandleEventAsync(e, ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _options.Logger?.LogWarning("jobs: the event {Type} was not handled: {Message}", e.Type, ex.Message);
-        }
-    }
+    /// <summary>The group handler: returns when the jobs were handed to the scheduler; a failure of the scheduler throws and the event is delivered again.</summary>
+    private Task OnEventAsync(CliEvent e, CancellationToken ct) => HandleEventAsync(e, ct);
 
     private async Task HandleEventAsync(CliEvent e, CancellationToken ct)
     {
@@ -319,6 +319,9 @@ public sealed class JobDefinitionsService : IDisposable
         }
         List<(string Name, Registered Job)> jobs;
         lock (_lock) jobs = [.. _runtimes.Select(r => (r.Key, r.Value))];
+        var declared = _options.Catalog?.Invoke()?.Find(e.Type);
+        // Types that never start automation (triggers: false, one user's) start no job
+        if (declared != null && (!CliEventPolicy.Triggers(declared) || !CliEventPolicy.TriggerRequirement(declared).Ok)) return;
         foreach (var (name, registered) in jobs)
         {
             var def = registered.Job.Definition;
@@ -327,6 +330,15 @@ public sealed class JobDefinitionsService : IDisposable
             if (!CliEventPattern.Matches(e.Type, pattern)) continue;
             // a job does not start itself through its own events
             if (eventJobId == id) continue;
+            // A type whose audience names a permission (an internal one: events:admin) starts only a job that holds it
+            var jobPermissions = def["permissions"] is JsonArray held ? held.Select(p => FlowExpression.IsString(p, out var text) ? text : "").Where(t => t.Length > 0).ToList() : [];
+            if (CliEventPolicy.CheckTrigger(declared, p => Qodalis.Cli.Security.CliPermissionMatcher.HasPermission(jobPermissions, p)) is { } refused)
+            {
+                bool first;
+                lock (_lock) first = _warnedSkips.Add($"{name}:{e.Type}");
+                if (first) _options.Logger?.LogWarning("jobs: {Name} is not started by {Type}: {Message}", name, e.Type, refused.Message);
+                continue;
+            }
             if (!_scheduler.Jobs.TryGetValue(id, out var reg) || reg.Status != JobStatus.Active) continue;
             if (FlowExpression.IsString(def["filter"], out var filter))
             {
@@ -356,8 +368,9 @@ public sealed class JobDefinitionsService : IDisposable
             {
                 await _scheduler.TriggerAsync(id, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (InvalidOperationException ex)
             {
+                // The scheduler refused (the job is running, the scheduler is stopping): not a failure to deliver again
                 _options.Logger?.LogDebug("jobs: {Name} was not started by {Type}: {Message}", name, e.Type, ex.Message);
             }
         }
