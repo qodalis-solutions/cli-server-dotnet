@@ -111,7 +111,8 @@ public sealed class CliEventsApi(CliEventBus bus, CliEventCatalog catalog, CliEv
     public IReadOnlyList<object> Connections() => [.. sockets.GetClients().OrderByDescending(c => c.ConnectedAt, StringComparer.Ordinal).Select(c => (object)new
     {
         id = c.Id, connectedAt = c.ConnectedAt, protocol = c.Protocol, userId = c.UserId, userName = c.UserName, address = c.RemoteAddress,
-        subscriptions = c.Subscriptions, sent = c.Sent, dropped = c.Dropped,
+        // How many subscriptions: a version-1 socket has the one it opened with
+        subscriptions = c.Protocol == 2 ? c.Subscriptions.Count : 1, sent = c.Sent, dropped = c.Dropped,
     })];
 
     /// <summary>Dead letters of a group (<c>group</c> is required, an unknown group is a 404).</summary>
