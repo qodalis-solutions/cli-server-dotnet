@@ -29,6 +29,10 @@ internal static class CliCoreEvents
         .Add("server:restart-required", "A change needs a restart of the server to take effect", "Server", audience: P("admin:access"), local: true,
             schema: F("pending"),
             sample: JsonNode.Parse("""{"pending":[]}""")!.AsObject())
+        // Every copy reloads the custom types on it; never shown to a socket, never kept
+        .Add("events:types-changed", "The custom event types changed; every copy reads them again", "Events", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
+            schema: F(),
+            sample: new JsonObject())
         .Add("server:restarting", "The server accepted a restart and is shutting down", "Server", audience: P("admin:access"),
             schema: F("by", "pending", "mode"),
             sample: JsonNode.Parse("""{"by":"root","pending":[],"mode":"supervisor"}""")!.AsObject());

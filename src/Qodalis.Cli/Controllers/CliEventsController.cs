@@ -52,7 +52,7 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
     {
         CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
-        return Ok(CliListPage.Of(api.Custom.List(), page, size));
+        return Ok(CliListPage.Of(api.CustomTypes(Caller), page, size));
     }
 
     /// <summary>Declares a custom type.</summary>

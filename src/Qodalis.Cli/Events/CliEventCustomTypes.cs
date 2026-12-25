@@ -20,7 +20,7 @@ public sealed class CliCustomTypeException(int status, string code, string messa
 /// Custom event types (contract 3A.2): declared at runtime by an administrator, kept in the config store (provider <c>events</c>, section
 /// <c>types</c>) and listed in the catalog under the source <c>custom</c>, group "Custom". Always publishable.
 /// </summary>
-public sealed partial class CliEventCustomTypes(CliEventCatalog catalog, Func<ICliConfigStore> store, Action<string, string>? audit = null)
+public sealed partial class CliEventCustomTypes(CliEventCatalog catalog, Func<ICliConfigStore> store, Action<string, string>? audit = null, Func<ICliEventBus?>? bus = null)
 {
     /// <summary>At most this many custom types.</summary>
     public const int MaxTypes = 200;
@@ -85,16 +85,37 @@ public sealed partial class CliEventCustomTypes(CliEventCatalog catalog, Func<IC
         return null;
     }
 
-    /// <summary>Reads the stored declarations into the catalog (the store may not be ready when the server is built).</summary>
+    /// <summary>
+    /// Reads the stored declarations into the catalog (the store may not be ready when the server is built). The catalog's custom types become exactly the
+    /// stored ones: another copy's change (an addition, a changed audience, a deletion) takes effect here (contract 21.1).
+    /// </summary>
     public async Task LoadAsync(CancellationToken ct = default)
     {
         var stored = await store().ReadAsync(Provider, Section, ct);
+        var declarations = new List<CliEventDeclaration>();
         foreach (var value in stored.Values.Values)
+            if (Validate(value, []) is { } declaration) declarations.Add(declaration);
+        catalog.ReplaceSource(CliEventCatalog.CustomSource, declarations);
+    }
+
+    /// <summary>Tells every copy (the broadcast event <c>events:types-changed</c>, internal) that the stored types changed.</summary>
+    private async Task AnnounceAsync()
+    {
+        try
         {
-            var declaration = Validate(value, []);
-            if (declaration != null && catalog.Find(declaration.Type) == null) catalog.Add(CliEventCatalog.CustomSource, [declaration]);
+            if (bus?.Invoke() is { } events) await events.PublishAsync(TypesChangedEvent);
+        }
+        catch
+        {
+            // the one-minute reload catches up
         }
     }
+
+    /// <summary>How often a copy reads the stored types again whatever it was told.</summary>
+    public static readonly TimeSpan ReloadInterval = TimeSpan.FromMinutes(1);
+
+    /// <summary>The event every copy reloads the custom types on.</summary>
+    public const string TypesChangedEvent = "events:types-changed";
 
     /// <summary>The custom types, sorted by type.</summary>
     public IReadOnlyList<CliEventCatalogEntry> List() => [.. catalog.All().Where(e => e.Custom)];
@@ -110,6 +131,7 @@ public sealed partial class CliEventCustomTypes(CliEventCatalog catalog, Func<IC
         await store().WriteAsync(Provider, Section, new Dictionary<string, JsonNode?> { [declaration.Type] = Stored(declaration) }, null, ct);
         catalog.Add(CliEventCatalog.CustomSource, [declaration]);
         audit?.Invoke("events.type.created", $"{actor}: {declaration.Type}");
+        await AnnounceAsync();
         return catalog.Find(declaration.Type)!;
     }
 
@@ -125,6 +147,7 @@ public sealed partial class CliEventCustomTypes(CliEventCatalog catalog, Func<IC
         catalog.RemoveType(type);
         catalog.Add(CliEventCatalog.CustomSource, [declaration]);
         audit?.Invoke("events.type.updated", $"{actor}: {type}");
+        await AnnounceAsync();
         return catalog.Find(type)!;
     }
 
@@ -135,6 +158,7 @@ public sealed partial class CliEventCustomTypes(CliEventCatalog catalog, Func<IC
         await store().WriteAsync(Provider, Section, new Dictionary<string, JsonNode?> { [type] = null }, null, ct);
         catalog.RemoveType(type);
         audit?.Invoke("events.type.deleted", $"{actor}: {type}");
+        await AnnounceAsync();
     }
 
     private static JsonNode Stored(CliEventDeclaration d)

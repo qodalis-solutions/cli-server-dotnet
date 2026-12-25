@@ -31,9 +31,9 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
     public CliEventsCommandProcessor(ICliEventCatalog catalog, Func<ICliEventBus?> bus, Func<CliPrincipal?>? caller = null, Func<Events.CliEventsApi?>? api = null)
     {
         _caller = caller ?? (() => null);
-        _catalog = new CatalogProcessor(catalog);
+        _catalog = new CatalogProcessor(catalog, api, _caller);
         var who = _caller;
-        var list = new List<ICliCommandProcessor> { _catalog, new PublishProcessor(catalog, bus) };
+        var list = new List<ICliCommandProcessor> { _catalog, new PublishProcessor(catalog, bus, api, _caller) };
         if (api != null)
         {
             Events.CliEventsApi Api() => api() ?? throw new InvalidOperationException("the events service is not available");
@@ -98,7 +98,7 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
             }));
             list.Add(new Sub("types", "The custom event types (events types [--json])", [ReadPermission], [P("json", "Print the result as JSON", CommandParameterType.Boolean)], (c, o, ct) =>
             {
-                var items = Api().Custom.List();
+                var items = Api().CustomTypes(who());
                 if (Flag(c, "json")) { o.Json(new { items, total = items.Count }); return Task.FromResult(0); }
                 if (items.Count == 0) { o.Info("No custom types."); return Task.FromResult(0); }
                 o.Table(items.Select(e => new object?[] { e.Type, e.Audience.ToJson().ToJsonString(), e.Description }), [Col.Code("Type"), Col.Code("Audience"), Col.Text("Description")]);
@@ -182,7 +182,7 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
         int.TryParse(Arg(command, name), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) && n >= min && n <= max
             ? n : fallback;
 
-    private sealed class CatalogProcessor(ICliEventCatalog catalog) : CliCommandProcessor, ICliOutputCommandProcessor
+    private sealed class CatalogProcessor(ICliEventCatalog catalog, Func<Events.CliEventsApi?>? api, Func<CliPrincipal?> caller) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         public override string Command { get; set; } = "catalog";
         public override string Description { get; set; } = "Lists the event types the server and its plugins publish, sorted by type";
@@ -201,7 +201,8 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
             var q = Arg(command, "q");
             var page = Int(command, "page", 1, 1, 1_000_000);
             var size = Int(command, "size", 20, 1, 100);
-            var all = catalog.Search(q is "true" ? null : q);
+            // An event type the caller is not in the audience of is listed without its schema and sample
+            var all = api?.Invoke() is { } service ? service.Catalog(q is "true" ? null : q, null, caller()) : catalog.Search(q is "true" ? null : q);
             var items = all.Skip((page - 1) * size).Take(size).ToList();
             if (Flag(command, "json"))
             {
@@ -220,7 +221,7 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
         }
     }
 
-    private sealed class PublishProcessor(ICliEventCatalog catalog, Func<ICliEventBus?> bus) : CliCommandProcessor, ICliOutputCommandProcessor
+    private sealed class PublishProcessor(ICliEventCatalog catalog, Func<ICliEventBus?> bus, Func<Events.CliEventsApi?>? api, Func<CliPrincipal?> caller) : CliCommandProcessor, ICliOutputCommandProcessor
     {
         private static readonly Regex TypePattern = new(@"^[^\s:*]+:[^\s*]+$", RegexOptions.CultureInvariant);
 
@@ -265,13 +266,27 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                     hasData = true;
                 }
             }
+            if (api?.Invoke() is { } service)
+            {
+                // The same checks as the HTTP route: ownership, the schema, the limits; no audience, the declaration decides
+                try
+                {
+                    await service.PublishAsync(type, hasData ? JsonNode.Parse(data.GetRawText()) as JsonObject : null, caller(), cancellationToken);
+                    output.Success($"Published {type}.");
+                    return 0;
+                }
+                catch (Events.CliEventsApiException e)
+                {
+                    return Fail(output, e.Code == "invalid_data" ? $"{e.Message}: {string.Join("; ", (e.Details as IEnumerable<CliEventDataIssue> ?? []).Select(i => i.Message))}" : e.Message);
+                }
+            }
             var events = bus();
             if (events == null) return Fail(output, "the event bus is not available");
             var declared = catalog.Find(type);
             // A type another plugin declares is its own unless it says publishable: nobody forges it by hand
             if (declared is { Publishable: false }) return Fail(output, $"the event type {type} is reserved: only the {declared.Source} plugin publishes it");
             await events.PublishAsync(type, hasData ? data : null, null,
-                new CliEventPublishOptions(Source: CliEventPublishOptions.ManualSource), cancellationToken);
+                new CliEventPublishOptions(Source: CliEventPublishOptions.ManualSource, ServerTime: true), cancellationToken);
             output.Success($"Published {type}.");
             return 0;
         }

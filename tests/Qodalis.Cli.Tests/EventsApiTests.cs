@@ -157,4 +157,59 @@ public sealed class EventsApiTests
         var hello = await ok.UntilAsync(m => m.TryGetProperty("op", out var op) && op.GetString() == "hello");
         Assert.Equal(2, hello.GetProperty("v").GetInt32());
     }
+
+    [Fact]
+    public async Task Publish_AnEventOverTheLimitsIs400InvalidEvent_AndItTakesTheServersTime()
+    {
+        await using var h = await Host();
+        var (status, body) = await Call(h, HttpMethod.Post, "/publish", new { type = "free:" + new string('x', 300) });
+        Assert.Equal((400, "invalid_event"), (status, body.GetProperty("error").GetString()));
+        Assert.Equal(400, (await Call(h, HttpMethod.Post, "/publish", new { type = "free:big", data = new { blob = new string('y', 300_000) } })).Status);
+        Assert.Equal(200, (await Call(h, HttpMethod.Post, "/publish", new { type = "free:timed", data = new { timestamp = "2001-02-03T04:05:06Z" } })).Status);
+        var timed = h.Service<CliEventBus>().History().Single(e => e.Type == "free:timed");
+        Assert.True(timed.Timestamp > DateTime.UtcNow.AddMinutes(-1));
+        Assert.DoesNotContain("timestamp", timed.Data.Keys);
+    }
+
+    [Fact]
+    public async Task CustomTypes_AChangeMadeThroughAnotherCopyOnTheSameStore_TakesEffectHereOnReload_AndAnnouncesItself()
+    {
+        await using var h = await Host();
+        var types = h.Service<CliEventCustomTypes>();
+        var catalog = h.Service<CliEventCatalog>();
+        var bus = h.Service<CliEventBus>();
+        var announced = 0;
+        bus.Subscribe(CliEventCustomTypes.TypesChangedEvent, (_, _) => { announced++; return Task.CompletedTask; });
+        await types.CreateAsync(JsonNode.Parse("""{"type":"app:one","description":"One","audience":"authenticated"}"""), "t");
+        Assert.Equal(1, announced);
+        // another copy shares the store: here a second catalog over the same config store
+        var other = new CliEventCatalog();
+        var otherTypes = new CliEventCustomTypes(other, () => h.Service<Qodalis.Cli.Abstractions.Config.ICliConfigStore>());
+        await otherTypes.LoadAsync();
+        Assert.Equal(CliEventAudienceKind.Authenticated, other.Find("app:one")!.Audience.Kind);
+        await types.UpdateAsync("app:one", JsonNode.Parse("""{"description":"One","audience":"orders:read"}"""), "t");
+        await otherTypes.LoadAsync();
+        Assert.Equal("orders:read", other.Find("app:one")!.Audience.Permission);
+        await types.RemoveAsync("app:one", "t");
+        await otherTypes.LoadAsync();
+        Assert.Null(other.Find("app:one"));
+        Assert.Equal(3, announced);
+        Assert.Null(catalog.Find("app:one"));
+        Assert.True(catalog.Find(CliEventCustomTypes.TypesChangedEvent)!.Audience.Kind == CliEventAudienceKind.Internal);
+        Assert.False(catalog.Find(CliEventCustomTypes.TypesChangedEvent)!.History);
+    }
+
+    [Fact]
+    public async Task TheTypesRoute_HidesSchemaAndSampleOfATypeTheCallerIsNotIn_AsTheCatalogDoes()
+    {
+        await using var h = await Host();
+        await h.Service<CliEventCustomTypes>().CreateAsync(JsonNode.Parse("""{"type":"app:secret","description":"S","audience":"orders:read","schema":{"type":"object","properties":{"id":{"type":"string"}}}}"""), "t");
+        var api = h.Service<CliEventsApi>();
+        var reader = new CliPrincipal("u1", "reader", ["events:read"]);
+        var seen = api.CustomTypes(reader).Single();
+        Assert.Null(seen.Schema);
+        Assert.Null(seen.Sample);
+        Assert.NotNull(api.CustomTypes(new CliPrincipal("u2", "orders", ["events:read", "orders:read"])).Single().Schema);
+        Assert.NotNull(api.CustomTypes(new CliPrincipal("u3", "admin", ["events:admin"])).Single().Schema);
+    }
 }
