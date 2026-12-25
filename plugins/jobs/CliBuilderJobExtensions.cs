@@ -299,7 +299,7 @@ public static class CliBuilderJobExtensions
             if (state.SettingsSources != null) sources.UseSettingsSources(state.SettingsSources);
             return sources;
         });
-        builder.Services.AddSingleton<IHostedService>(sp => new JobDefinitionsHost(sp.GetRequiredService<JobDefinitionsService>(), sp.GetRequiredService<JobFileSources>(), sp.GetRequiredService<ICliEventBus>()));
+        builder.Services.AddSingleton<IHostedService>(sp => new JobDefinitionsHost(sp.GetRequiredService<JobDefinitionsService>(), sp.GetRequiredService<JobFileSources>(), sp.GetRequiredService<ICliEventBus>(), sp.GetService<ICliEventSubscribers>()));
         builder.Services.AddSingleton<ICliAttentionProvider, JobSourcesAttentionProvider>();
         // The `jobs` command: list, trigger, definitions ... (as the calling principal)
         builder.AddProcessor<JobsCommands>();

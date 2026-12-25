@@ -109,6 +109,7 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
     public Task<IReadOnlyList<FlowEventWaitRow>> ListEventWaitsAsync(IReadOnlyCollection<string> types, CancellationToken ct = default) { Record(nameof(ListEventWaitsAsync)); return Inner.ListEventWaitsAsync(types, ct); }
     public Task<int> DeleteEventWaitsAsync(IReadOnlyCollection<string> ids, CancellationToken ct = default) { Record(nameof(DeleteEventWaitsAsync)); return Inner.DeleteEventWaitsAsync(ids, ct); }
     public Task<int> DeleteEventWaitsOfRunAsync(string runId, string? stepId = null, CancellationToken ct = default) { Record(nameof(DeleteEventWaitsOfRunAsync)); return Inner.DeleteEventWaitsOfRunAsync(runId, stepId, ct); }
+    public Task<IReadOnlyList<FlowEventWaitCount>> EventWaitCountsAsync(int limit, CancellationToken ct = default) { Record(nameof(EventWaitCountsAsync)); return Inner.EventWaitCountsAsync(limit, ct); }
     public Task<int> CountEventWaitsAsync(string? runId = null, CancellationToken ct = default) { Record(nameof(CountEventWaitsAsync)); return Inner.CountEventWaitsAsync(runId, ct); }
 
     public Task<FlowChangeStamp> ActionStampAsync(CancellationToken ct = default) { Record(nameof(ActionStampAsync)); return Inner.ActionStampAsync(ct); }

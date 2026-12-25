@@ -499,6 +499,18 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         return await l.Db.Set<FlowEventWaitEntity>().Where(w => w.RunId == runId && (stepId == null || w.StepId == stepId)).ExecuteDeleteAsync(ct);
     }
 
+    public async Task<IReadOnlyList<FlowEventWaitCount>> EventWaitCountsAsync(int limit, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var rows = await (from w in l.Db.Set<FlowEventWaitEntity>().AsNoTracking()
+                          join r in l.Db.Set<FlowRunEntity>() on w.RunId equals r.Id
+                          join f in l.Db.Set<FlowEntity>() on r.FlowId equals f.Id
+                          group w by new { FlowId = f.Id, FlowName = f.Name, w.Type } into g
+                          select new { g.Key.FlowId, g.Key.FlowName, g.Key.Type, N = g.Count() }).ToListAsync(ct);
+        // Ordered here, ordinally, so every store and every database lists the same way
+        return [.. rows.OrderBy(r => r.FlowName, StringComparer.Ordinal).ThenBy(r => r.Type, StringComparer.Ordinal).Take(limit).Select(r => new FlowEventWaitCount(r.FlowId, r.FlowName, r.Type, r.N))];
+    }
+
     public async Task<int> CountEventWaitsAsync(string? runId = null, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);

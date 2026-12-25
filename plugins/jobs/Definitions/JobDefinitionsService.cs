@@ -288,6 +288,23 @@ public sealed class JobDefinitionsService : IDisposable
         _subscription = bus.ForSource("jobs").Subscribe("*", OnEventAsync, new CliEventSubscribeOptions { Group = EventGroup });
     }
 
+    /// <summary>What the group <c>jobs.events</c> does, for <c>GET /events/subscribers</c>: one entry per enabled job with an event trigger (read on every request).</summary>
+    public IReadOnlyList<CliEventSubscriberDraft> EventSubscribers()
+    {
+        List<(string Name, Registered Job)> jobs;
+        lock (_lock) jobs = [.. _runtimes.Select(r => (r.Key, r.Value))];
+        var list = new List<CliEventSubscriberDraft>();
+        foreach (var (name, registered) in jobs.OrderBy(j => j.Name, StringComparer.Ordinal))
+        {
+            var def = registered.Job.Definition;
+            if (!FlowExpression.IsString(def["onEvent"], out var pattern) || (def["enabled"] is { } en && FlowExpression.IsBool(en, out var enabled) && !enabled)) continue;
+            var id = JobDefinitionModel.JobIdOf(name);
+            var title = FlowExpression.IsString(def["title"], out var t) && t.Length > 0 ? t : name;
+            list.Add(new CliEventSubscriberDraft(CliEventSubscriberKinds.Job, pattern, id, title, $"/jobs/{Uri.EscapeDataString(id)}", ReadPermission: JobsPermissions.Read));
+        }
+        return list;
+    }
+
     private void StopListening()
     {
         _subscription?.Dispose();

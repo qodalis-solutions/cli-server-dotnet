@@ -215,6 +215,7 @@ public static class FlowsBuilderExtensions
         // container, so they reach flows however the plugin was added (as an entry or directly) and in either order
         builder.Services.AddHostedService(sp => new FlowPluginStepsStarter(sp.GetRequiredService<FlowPluginSteps>(), sp.GetRequiredService<ICliEventBus>(),
             sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
+        builder.Services.AddHostedService(sp => new FlowSubscribersHost(sp.GetRequiredService<IFlowsStore>(), sp.GetService<ICliEventSubscribers>()));
         builder.Services.AddSingleton(sp => new FlowTriggers(new FlowTriggersOptions
         {
             Store = sp.GetRequiredService<IFlowsStore>(),

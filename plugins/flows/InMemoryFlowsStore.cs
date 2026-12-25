@@ -391,6 +391,20 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         }
     }
 
+    public Task<IReadOnlyList<FlowEventWaitCount>> EventWaitCountsAsync(int limit, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var counts = new Dictionary<(string FlowId, string Type), FlowEventWaitCount>();
+            foreach (var w in _eventWaits.Values)
+            {
+                if (!_runs.TryGetValue(w.RunId, out var run) || !_flows.TryGetValue(run.FlowId, out var flow)) continue;
+                counts[(flow.Id, w.Type)] = counts.TryGetValue((flow.Id, w.Type), out var known) ? known with { Count = known.Count + 1 } : new(flow.Id, flow.Name, w.Type, 1);
+            }
+            return Task.FromResult<IReadOnlyList<FlowEventWaitCount>>([.. counts.Values.OrderBy(c => c.FlowName, StringComparer.Ordinal).ThenBy(c => c.Type, StringComparer.Ordinal).Take(limit)]);
+        }
+    }
+
     public Task<int> CountEventWaitsAsync(string? runId = null, CancellationToken ct = default)
     {
         lock (_lock) return Task.FromResult(_eventWaits.Values.Count(w => runId == null || w.RunId == runId));

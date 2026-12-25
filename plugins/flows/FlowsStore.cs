@@ -98,6 +98,9 @@ public sealed record FlowRecord : FlowListRow
     };
 }
 
+/// <summary>Runs waiting for an event type, counted per flow (<c>GET /events/subscribers</c>).</summary>
+public sealed record FlowEventWaitCount(string FlowId, string FlowName, string Type, int Count);
+
 /// <summary>What the trigger index needs of a published, enabled flow.</summary>
 public sealed record FlowTriggerRow(string Id, string Name, int PublishedVersion, FlowTrigger Trigger, FlowLimitColumns Limits);
 
@@ -588,6 +591,9 @@ public interface IFlowsStore
 
     /// <summary>How many waits the store holds, for one run or all (tests, "needs attention").</summary>
     Task<int> CountEventWaitsAsync(string? runId = null, CancellationToken ct = default);
+
+    /// <summary>The waits there are, per flow and awaited type, at most <paramref name="limit"/> (by flow name, then type; ordinal): what <c>GET /events/subscribers</c> lists as <c>flow-wait</c>.</summary>
+    Task<IReadOnlyList<FlowEventWaitCount>> EventWaitCountsAsync(int limit, CancellationToken ct = default);
 }
 
 /// <summary>
