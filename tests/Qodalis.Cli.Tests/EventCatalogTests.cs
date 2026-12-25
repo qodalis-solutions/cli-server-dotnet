@@ -84,7 +84,7 @@ public sealed class EventCatalogTests
         Assert.Equal(types[2], page.GetProperty("items")[0].GetProperty("type").GetString());
         var q = await Json(host, $"{V1}/events/catalog?q=NEEDLE");
         Assert.Equal(1, q.GetProperty("total").GetInt32());
-        Assert.Equal("""{"type":"mine:b","description":"Needle here","group":"Test","source":"mine","permission":"mine:read","sample":{"n":1}}""",
+        Assert.Equal("""{"type":"mine:b","description":"Needle here","group":"Test","source":"mine","audience":{"permission":"mine:read"},"triggers":true,"schema":{"type":"object","properties":{"n":{"type":"number"}}},"sample":{"n":1}}""",
             q.GetProperty("items")[0].GetRawText());
         Assert.Equal(400, (int)(await host.Client.GetAsync($"{V1}/events/catalog?size=500")).StatusCode);
         Assert.Equal(400, (int)(await host.Client.GetAsync($"{V1}/events/catalog?page=0")).StatusCode);
@@ -104,11 +104,11 @@ public sealed class EventCatalogTests
     }
 
     [Fact]
-    public async Task TheTwoPermissions_AreInTheCatalogInGroupEvents()
+    public async Task ThePermissions_AreInTheCatalogInGroupEvents()
     {
         await using var host = await ConfigTestHost.StartAsync();
         var names = host.Service<ICliPermissionCatalog>().All.Where(p => p.Group == "Events").Select(p => p.Name);
-        Assert.Equal(["events:read", "events:publish"], names);
+        Assert.Equal(["events:read", "events:publish", "events:admin"], names);
     }
 
     // ----- the events command
@@ -131,7 +131,7 @@ public sealed class EventCatalogTests
     }
 
     [Fact]
-    public async Task Publish_PublishesWithSourceManualAndTheCatalogEntrysAudience()
+    public async Task Publish_PublishesWithSourceManualAndTheDeclarationsAudience()
     {
         await using var host = await ConfigTestHost.StartAsync(cli => cli.AddEventsOnce("mine", e => e.Add("mine:secret", "Secret", "Mine", "mine:read", publishable: true)));
         using var recorder = new EventRecorder(host.Service<ICliEventBus>());
@@ -141,7 +141,7 @@ public sealed class EventCatalogTests
         Assert.Equal(("mine:secret", "manual", "mine:read", 0), (events[0].Type, events[0].Source, events[0].Audience.Permission, events[0].Hops));
         Assert.Equal(1L, events[0].Data["a"]);
         Assert.Equal(("free:thing", "manual"), (events[1].Type, events[1].Source));
-        Assert.True(events[1].Audience.IsEveryone);
+        Assert.True(events[1].Audience.Internal); // undeclared types are internal: no socket sees them
         Assert.Equal(1, (await Run(host.Client, null, "events", ["publish"], ["nonsense"], [])).GetProperty("exitCode").GetInt32());
         Assert.Equal(1, (await Run(host.Client, null, "events", ["publish"], ["a:b"], new() { ["data"] = "[1]" })).GetProperty("exitCode").GetInt32());
         Assert.Equal(1, (await Run(host.Client, null, "events", ["publish"], ["a:b"], new() { ["data"] = "{nope" })).GetProperty("exitCode").GetInt32());

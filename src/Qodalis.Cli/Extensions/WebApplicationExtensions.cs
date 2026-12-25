@@ -33,7 +33,7 @@ public static class WebApplicationExtensions
             var options = context.RequestServices.GetService<CliServerOptions>() ?? new CliServerOptions();
             var kind = path switch
             {
-                "/ws/v1/qcli/events" or "/ws/qcli/events" => "events",
+                "/ws/v1/qcli/events" or "/ws/qcli/events" or "/ws/v2/qcli/events" => "events",
                 "/ws/v1/qcli/shell" or "/ws/qcli/shell" => "shell",
                 "/ws/v1/qcli/logs" or "/ws/qcli/logs" => "logs",
                 "/ws/v1/qcli" or "/ws/qcli" => "terminal",
@@ -42,6 +42,13 @@ public static class WebApplicationExtensions
 
             CliPluginSocket? pluginSocket = null;
             if (kind == null && path != null && options.PluginSockets.TryGetValue(path, out pluginSocket)) kind = "plugin";
+
+            // An unknown path under the socket prefixes is answered at once, with no upgrade
+            if (kind == null && path != null && IsUnknownSocketPath(path))
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
 
             if (kind == null)
             {
@@ -67,7 +74,10 @@ public static class WebApplicationExtensions
             }
 
             var origin = context.Request.Headers.Origin.FirstOrDefault();
-            if (options.AllowedOrigins.Count > 0 && !string.IsNullOrEmpty(origin) && !options.IsOriginAllowed(origin, context.Request))
+            // A browser sends its Origin on every upgrade: it must be this server's own or a listed one, signed in or not
+            // (the shell and plugin sockets keep their rule: checked when origins are listed, else their own close code)
+            var originChecked = kind is "events" or "logs" || options.AllowedOrigins.Count > 0;
+            if (originChecked && !string.IsNullOrEmpty(origin) && !options.IsOriginAllowed(origin, context.Request))
             {
                 logger.LogWarning("WebSocket upgrade rejected for {Path}: origin not allowed", path);
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -87,6 +97,18 @@ public static class WebApplicationExtensions
             }
 
             var principal = context.GetCliPrincipal();
+            // The events socket needs a ticket whenever the server has a sign-in at all (an unprotected server with an auth plugin too)
+            var eventsNeedSignIn = kind == "events" && (options.RequireAuthentication || context.RequestServices.GetService<ICliAuthBridge>() != null);
+            if (eventsNeedSignIn && principal == null)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return;
+            }
+            if (kind == "events" && !context.RequestServices.GetRequiredService<ICliEventSocketManager>().CanAccept(principal))
+            {
+                context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                return;
+            }
             if (options.RequireAuthentication)
             {
                 var rule = CliRoutePolicy.Resolve(context.Request.Method, path, options.RoutePermissions);
@@ -110,7 +132,7 @@ public static class WebApplicationExtensions
                     logger.LogDebug("Event WebSocket connection accepted");
                     var manager = context.RequestServices.GetRequiredService<ICliEventSocketManager>();
                     var socket = await context.WebSockets.AcceptWebSocketAsync();
-                    await manager.HandleConnectionAsync(socket, context.RequestAborted, remoteAddress, principal);
+                    await manager.HandleConnectionAsync(socket, context.RequestAborted, remoteAddress, principal, path!.Contains("/ws/v2/", StringComparison.Ordinal) ? 2 : 1);
                     break;
                 }
                 case "logs":
@@ -127,6 +149,10 @@ public static class WebApplicationExtensions
 
         return app;
     }
+
+    /// <summary>Whether <paramref name="path"/> is under a socket prefix (<c>/ws/v&lt;n&gt;/qcli/</c>, <c>/ws/qcli/</c>) but no socket of this server.</summary>
+    private static bool IsUnknownSocketPath(string path) =>
+        System.Text.RegularExpressions.Regex.IsMatch(path, @"^/ws/(v\d+/)?qcli/.+", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
     /// Shell sockets (C1/C5): the upgrade is accepted and failures are reported with a close code

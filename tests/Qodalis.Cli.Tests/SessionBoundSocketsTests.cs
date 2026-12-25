@@ -84,7 +84,8 @@ public class SessionBoundSocketsTests
     [Fact]
     public async Task EventSocket_SessionEnded_ClosesWith4401AndStopsDelivery()
     {
-        using var manager = new CliEventSocketManager(NullLogger<CliEventSocketManager>.Instance);
+        var (manager, _) = EventTestBuses.Sockets("after");
+        using var _m = manager;
         var ended = new RecordingWebSocket();
         var alive = new RecordingWebSocket();
         using var cts = new CancellationTokenSource();
@@ -100,8 +101,8 @@ public class SessionBoundSocketsTests
         await c1;
 
         await manager.BroadcastMessageAsync("{\"type\":\"after\"}");
+        await WaitForAsync(() => alive.Sent.Count == 2);
         Assert.Single(ended.Sent);
-        Assert.Equal(2, alive.Sent.Count);
         Assert.DoesNotContain(manager.GetClients(), c => c.UserId == "u1");
 
         cts.Cancel();
@@ -148,7 +149,8 @@ public class SessionBoundSocketsTests
     [Fact]
     public async Task EventSocket_CloseDoesNotOverlapSends()
     {
-        using var manager = new CliEventSocketManager(NullLogger<CliEventSocketManager>.Instance);
+        var (manager, _) = EventTestBuses.Sockets(Enumerable.Range(0, 20).Select(i => $"m-{i}").ToArray());
+        using var _m = manager;
         var socket = new RecordingWebSocket();
         using var cts = new CancellationTokenSource();
         var connection = manager.HandleConnectionAsync(socket, cts.Token, "127.0.0.1", Principal("u1", "s1"));

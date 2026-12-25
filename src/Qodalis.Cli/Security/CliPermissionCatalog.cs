@@ -146,6 +146,7 @@ internal sealed class CliPermissionCatalog : ICliPermissionCatalog
         .Add(CliRoutePolicy.AuditRead, "Read the audit log")
         .Add(CliRoutePolicy.AuditClear, "Clear the audit log")
         .Group("Events")
-        .Add(CliRoutePolicy.EventsRead, "See the catalog of events the server and its plugins publish")
-        .Add(Processors.CliEventsCommandProcessor.PublishPermission, "Publish an event on the server (events publish)");
+        .Add(CliRoutePolicy.EventsRead, "See the event catalog, the delivery state and the history of events")
+        .Add(CliRoutePolicy.EventsPublish, "Publish an event by hand")
+        .Add(CliRoutePolicy.EventsAdmin, "Custom event types, dead letters, connected sockets and every internal event");
 }

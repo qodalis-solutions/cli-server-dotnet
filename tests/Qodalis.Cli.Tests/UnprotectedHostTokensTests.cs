@@ -141,10 +141,12 @@ public class UnprotectedHostTokensTests : IAsyncLifetime
             Assert.Contains("403", ex.Message);
         }
 
-        // Control: the events socket still opens anonymously and with a cli token on an unprotected server.
-        await UsersTestHost.CloseAsync(await ShellTestClient.ConnectAsync(_h.Host, "/ws/v1/qcli/events"));
-        await UsersTestHost.CloseAsync(await ShellTestClient.ConnectAsync(_h.Host, "/ws/v1/qcli/events",
-            r => r.Headers.Authorization = $"Bearer {_cli}"));
+        // An unprotected server with a sign-in still needs a ticket on the events socket (3A.4): neither anonymous nor a bearer opens it
+        foreach (var headers in new Action<Microsoft.AspNetCore.Http.HttpRequest>?[] { null, r => r.Headers.Authorization = $"Bearer {_cli}" })
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ShellTestClient.ConnectAsync(_h.Host, "/ws/v1/qcli/events", headers));
+            Assert.Contains("401", refused.Message);
+        }
     }
 
     [Fact]

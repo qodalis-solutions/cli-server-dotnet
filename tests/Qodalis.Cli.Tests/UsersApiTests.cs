@@ -30,7 +30,7 @@ public class UsersApiTests
     public UsersApiTests()
     {
         _authService = new AuthService(_userStore, _sessionStore, _credentialStore, _auditStore, _groupStore,
-            new UsersModuleOptions(), _events, _time);
+            new UsersModuleOptions(), _events, _time, eventBus: _events.NewBus());
     }
 
     private async Task<(User admin, string token)> SeedAdminAndLogin()

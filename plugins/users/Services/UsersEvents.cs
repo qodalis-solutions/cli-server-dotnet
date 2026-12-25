@@ -43,12 +43,17 @@ public sealed class UsersEvents
     /// <summary><c>token:created</c> or <c>token:revoked</c>, to <c>tokens:read</c> and the token's owner.</summary>
     public Task TokenAsync(string type, ApiToken token, string? actor) =>
         PublishAsync(type, new() { ["tokenId"] = token.Id, ["name"] = token.Name, ["userId"] = token.UserId },
-            new CliEventAudience(UsersPermissions.TokensRead, token.UserId), actor);
+            CliEventAudience.User(token.UserId), actor);
 
     /// <summary><c>session:opened</c> or <c>session:closed</c> (sign-out, expiry, revocation).</summary>
     public Task SessionAsync(string type, Session session, string? actor = null) =>
         PublishAsync(type, new() { ["userId"] = session.UserId, ["username"] = session.UserName, ["sessionId"] = session.Id },
             SessionsAudience, actor);
+
+    /// <summary><c>session-kicked</c>: the user's own sockets are told that a session was revoked (declared <c>{user:true}</c>, so only that user sees it).</summary>
+    public Task SessionKickedAsync(string userId, string sessionId, string reason) =>
+        PublishAsync("session-kicked", new() { ["data"] = new Dictionary<string, object?> { ["sessionId"] = sessionId, ["userId"] = userId, ["reason"] = reason } },
+            CliEventAudience.User(userId), null);
 
     private Task PublishAsync(string type, Dictionary<string, object?> data, CliEventAudience audience, string? actor)
     {

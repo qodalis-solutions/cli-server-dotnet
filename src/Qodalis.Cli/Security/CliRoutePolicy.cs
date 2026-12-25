@@ -75,6 +75,10 @@ public static class CliRoutePolicy
     /// <summary>See the event catalog (<c>GET /api/v1/qcli/events/catalog</c>).</summary>
     public const string EventsRead = "events:read";
     public const string AuditClear = "audit:clear";
+    /// <summary>Publish an event by hand (<c>POST /api/v1/qcli/events/publish</c>, <c>events publish</c>).</summary>
+    public const string EventsPublish = "events:publish";
+    /// <summary>Custom event types, the transport, history, connections and dead letters of the event bus.</summary>
+    public const string EventsAdmin = "events:admin";
     public const string ShellExecute = "shell:execute";
     public const string AdminAccess = "admin:access";
     /// <summary>Install, update and remove Console plugins from the marketplace (the admin plugin).</summary>
@@ -172,7 +176,7 @@ public static class CliRoutePolicy
 
         if (path.StartsWith("/ws/", StringComparison.Ordinal))
         {
-            if (path is "/ws/v1/qcli/events" or "/ws/qcli/events") return new(true, false, null, true);
+            if (path is "/ws/v1/qcli/events" or "/ws/qcli/events" or "/ws/v2/qcli/events") return new(true, false, null, true);
             if (path is "/ws/v1/qcli/logs" or "/ws/qcli/logs") return new(true, false, LogsRead, true);
             if (path is "/ws/v1/qcli/shell" or "/ws/qcli/shell" or "/ws/v1/qcli" or "/ws/qcli")
                 return new(true, false, ShellExecute, true);
@@ -195,7 +199,18 @@ public static class CliRoutePolicy
         }
         if (IsUnder(path, "/api/qcli/data-explorer")) return new(true, false, DataQuery, false);
         if (IsUnder(path, "/api/v1/qcli/jobs")) return new(true, false, isGet ? JobsRead : JobsManage, false);
-        if (IsUnder(path, "/api/v1/qcli/events")) return new(true, false, EventsRead, false);
+        if (IsUnder(path, "/api/v1/qcli/events"))
+        {
+            var rest = path.Length > "/api/v1/qcli/events/".Length ? path["/api/v1/qcli/events/".Length..] : "";
+            var first = rest.Split('/')[0];
+            if (first == "publish") return new(true, false, EventsPublish, false);
+            if (first is "connections" or "dead-letters") return new(true, false, EventsAdmin, false);
+            // Custom types: read to list, admin to change; catalog, transport and history are read
+            if (first == "types" && !isGet) return new(true, false, EventsAdmin, false);
+            return new(true, false, EventsRead, false);
+        }
+        // The connected sockets (the old name of events/connections)
+        if (IsUnder(path, "/api/v1/qcli/ws/clients")) return new(true, false, EventsAdmin, false);
         if (IsUnder(path, "/api/v1/qcli/audit")) return new(true, false, isGet ? AuditRead : AuditClear, false);
         // Config providers: config:read to see, config:write to change (the admin plugin's auth also applies)
         if (IsUnder(path, "/api/v1/qcli/config"))
