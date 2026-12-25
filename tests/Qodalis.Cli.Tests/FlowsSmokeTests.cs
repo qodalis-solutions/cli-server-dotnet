@@ -98,6 +98,7 @@ public class FlowsSmokeTests(ITestOutputHelper output)
             peak = Math.Max(peak, rig.Triggers.QueuedStarts);
         }
         var published = total.ElapsedMilliseconds;
+        await rig.Bus.IdleAsync();
         await rig.Triggers.FlushAsync();
         await rig.IdleAsync(600_000);
         total.Stop();

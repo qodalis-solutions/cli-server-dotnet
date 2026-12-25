@@ -433,6 +433,8 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 if (need != null && !await HoldsAsync(trigger.Row, need, e.Type, ct)) continue;
                 var start = Consider(trigger, e, ref json);
                 if (start != null) (mine ??= []).Add(start);
+                // One event can start a run of every flow: write as the queue fills, so it never reaches its bound
+                if (_queue.Reader.Count >= _options.BatchSize) await DrainAsync(ct);
             }
         }
         if (mine == null) return;
