@@ -41,7 +41,7 @@ public sealed record CliCacheStats(string Backend, bool Shared, bool Lists, int 
 /// The cache of the server (contract section 11): serialization, namespaces, single flight, stale-while-revalidate and counters over a store. A store that fails is never
 /// thrown to the caller: the cache behaves as empty and the health entry <c>cache</c> fails.
 /// </summary>
-public sealed class CliCache : ICliCache, IAsyncDisposable
+public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
 {
     public const string HealthId = "cache";
 
@@ -590,6 +590,9 @@ public sealed class CliCache : ICliCache, IAsyncDisposable
     }
 
     public async ValueTask DisposeAsync() => await StopAsync();
+
+    /// <summary>For a container disposed synchronously.</summary>
+    public void Dispose() => StopAsync().GetAwaiter().GetResult();
 }
 
 /// <summary>A namespace of the cache: its keys, prefixes and tags carry <c>name:</c> in front.</summary>

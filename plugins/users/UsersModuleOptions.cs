@@ -116,6 +116,13 @@ public class UsersModuleOptions
     public string? ServerAccessPermission { get; set; }
 
     /// <summary>
+    /// Seconds a resolved caller (user, permissions, session or token row) is kept in the process memory so a request does not read the stores again
+    /// (0 turns it off, at most 60). Default 10. A change to an account, a group, a session or a token drops it at once on this copy; other copies honour it
+    /// within this many seconds (sooner with a shared event transport).
+    /// </summary>
+    public int PrincipalCacheSeconds { get; set; } = 10;
+
+    /// <summary>
     /// When the plugin authenticates a CLI request itself (session, API token, WebSocket ticket), also set
     /// <c>HttpContext.User</c> to the caller (<see cref="Authorization.CliHostUser"/>), so the host's services that read
     /// the signed-in user the usual way see them, e.g. a host command run from a terminal linked with an API token.

@@ -27,11 +27,11 @@ public class UsersService
         IAuditStore auditStore,
         AuthService authService)
     {
-        _userStore = userStore;
-        _groupStore = groupStore;
+        _auth = authService;
+        _userStore = authService.Guarded(userStore);
+        _groupStore = authService.Guarded(groupStore);
         _credentialStore = credentialStore;
         _auditStore = auditStore;
-        _auth = authService;
     }
 
     // =========================================================================
