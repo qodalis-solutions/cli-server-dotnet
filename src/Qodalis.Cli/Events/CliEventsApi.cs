@@ -1,0 +1,157 @@
+using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Audit;
+using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Security;
+using Qodalis.Cli.Services;
+
+namespace Qodalis.Cli.Events;
+
+/// <summary>A refused call of the events API: the HTTP status, the error code and its details.</summary>
+public sealed class CliEventsApiException(int status, string code, string message, object? details = null) : Exception(message)
+{
+    public int Status { get; } = status;
+    public string Code { get; } = code;
+    public object? Details { get; } = details;
+}
+
+/// <summary>One event as the history and <c>events list</c> show it.</summary>
+public sealed record CliEventView(string Id, string Type, string Timestamp, string Source, string? CorrelationId, string? CausationId, int Hops, IReadOnlyDictionary<string, object?> Data);
+
+/// <summary>
+/// What the events routes and the <c>events</c> command share (contract section 9): the catalog as a caller may see it, publishing by hand,
+/// the history shown by audience, the transport, the connected sockets and the dead letters. Permission checks are the routes'.
+/// </summary>
+public sealed class CliEventsApi(CliEventBus bus, CliEventCatalog catalog, CliEventCustomTypes custom, ICliEventSocketManager sockets, CliServerOptions options, IServiceProvider services)
+{
+    /// <summary>Whether the caller holds <paramref name="permission"/> (a server without sign-in: every one but those that need it).</summary>
+    public bool Can(CliPrincipal? principal, string permission) =>
+        principal != null ? principal.Can(permission) : !options.RequireAuthentication && CliCommandPermissions.AnonymousCan(options, permission);
+
+    /// <summary>Whether the caller is in the audience of a declared type.</summary>
+    public bool InAudience(CliEventCatalogEntry entry, CliPrincipal? principal) =>
+        Can(principal, CliRoutePolicy.EventsAdmin)
+        || (entry.Audience.Kind != CliEventAudienceKind.Internal
+            && CliEventPolicy.Allows(CliEventPolicy.Resolve(entry.Audience, null), principal, options.RequireAuthentication));
+
+    /// <summary>The catalog, sorted by type; a type the caller is not in the audience of is listed without its schema and sample.</summary>
+    public IReadOnlyList<CliEventCatalogEntry> Catalog(string? q, string? source, CliPrincipal? principal)
+    {
+        var entries = catalog.Search(q).Where(e => string.IsNullOrEmpty(source) || e.Source == source);
+        return [.. entries.Select(e => InAudience(e, principal) ? e : e with { Schema = null, Sample = null })];
+    }
+
+    /// <summary>Publishes by hand (source <c>manual</c>): a publishable or undeclared type, its data checked against a declared schema.</summary>
+    public async Task<string> PublishAsync(string type, JsonObject? data, CliPrincipal? principal, CancellationToken ct = default)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(type ?? "", @"^[^\s:*]+:[^\s*]+$")) throw new CliEventsApiException(400, "invalid_type", $"invalid event type: {type} (namespace:name)");
+        var declared = catalog.Find(type!);
+        if (declared is { Publishable: false })
+            throw new CliEventsApiException(403, "reserved_event_type", $"the event type {type} is reserved: only the {declared.Source} plugin publishes it");
+        if (declared?.Schema != null)
+        {
+            var issues = CliEventPolicy.ValidateData(declared.Schema, data ?? []);
+            if (issues.Count > 0) throw new CliEventsApiException(400, "invalid_data", "the data does not match the schema of the type", issues);
+        }
+        var id = Guid.NewGuid().ToString();
+        await bus.PublishAsync(type!, data, null, new CliEventPublishOptions(Id: id, Source: CliEventPublishOptions.ManualSource), ct);
+        await AuditAsync("events.publish", principal, type!);
+        return id;
+    }
+
+    /// <summary>The history, newest first, each event shown by its audience and with its schema's fields only (<c>events:admin</c> sees everything).</summary>
+    public (IReadOnlyList<CliEventView> Items, int Total) History(string? type, string? q, string? correlationId, CliPrincipal? principal, int page, int size)
+    {
+        var admin = Can(principal, CliRoutePolicy.EventsAdmin);
+        var signIn = options.RequireAuthentication;
+        var events = bus.History().AsEnumerable().Reverse()
+            .Where(e => string.IsNullOrEmpty(type) || CliEventPattern.Matches(e.Type, type))
+            .Where(e => string.IsNullOrEmpty(q) || e.Type.Contains(q, StringComparison.OrdinalIgnoreCase) || e.Source.Contains(q, StringComparison.OrdinalIgnoreCase))
+            .Where(e => string.IsNullOrEmpty(correlationId) || e.CorrelationId == correlationId)
+            .Where(e => admin || CliEventPolicy.Allows(e.Audience, principal, signIn))
+            .ToList();
+        var items = events.Skip((page - 1) * size).Take(size).Select(e => View(e, admin)).ToList();
+        return (items, events.Count);
+    }
+
+    /// <summary>One event as shown to a caller (all of its data for <c>events:admin</c>, else the fields of its schema).</summary>
+    public CliEventView View(CliEvent e, bool admin)
+    {
+        IReadOnlyDictionary<string, object?> data = e.Data;
+        if (!admin)
+        {
+            var wire = new JsonObject();
+            foreach (var (key, value) in e.Data) wire[key] = value == null ? null : System.Text.Json.JsonSerializer.SerializeToNode(value, value.GetType(), CliEventBus.JsonOptions);
+            var limited = CliEventPolicy.LimitWireData(catalog.Find(e.Type)?.Schema, wire);
+            data = limited.ToDictionary(p => p.Key, p => (object?)p.Value?.DeepClone());
+        }
+        return new(e.Id, e.Type, CliEventWire.FormatTime(e.Timestamp), e.Source, e.CorrelationId, e.CausationId, e.Hops, data);
+    }
+
+    /// <summary>The transport, this copy's id and the groups with their counters.</summary>
+    public async Task<object> TransportAsync(CancellationToken ct = default)
+    {
+        var stats = await bus.TransportStatsAsync(ct);
+        return new { name = stats.Name, durable = stats.Durable, instanceId = bus.InstanceId, instances = stats.Instances, groups = stats.Groups.OrderBy(g => g.Group, StringComparer.Ordinal) };
+    }
+
+    /// <summary>The connected events sockets, newest first.</summary>
+    public IReadOnlyList<object> Connections() => [.. sockets.GetClients().OrderByDescending(c => c.ConnectedAt, StringComparer.Ordinal).Select(c => (object)new
+    {
+        id = c.Id, connectedAt = c.ConnectedAt, protocol = c.Protocol, userId = c.UserId, userName = c.UserName, address = c.RemoteAddress,
+        subscriptions = c.Subscriptions, sent = c.Sent, dropped = c.Dropped,
+    })];
+
+    /// <summary>Dead letters of a group (<c>group</c> is required, an unknown group is a 404).</summary>
+    public async Task<(IReadOnlyList<CliEventDeadLetter> Items, int Total)> DeadLettersAsync(string? group, int page, int size, CancellationToken ct = default)
+    {
+        await KnownGroupAsync(group, ct);
+        return await bus.DeadLettersAsync(group!, page, size, ct);
+    }
+
+    /// <summary>Puts dead letters of a group back; audited.</summary>
+    public async Task<int> ReplayAsync(string? group, IReadOnlyList<string>? ids, CliPrincipal? principal, CancellationToken ct = default)
+    {
+        await KnownGroupAsync(group, ct);
+        var count = await bus.ReplayAsync(group!, ids, ct);
+        await AuditAsync("events.replay", principal, $"{group}: {count}");
+        return count;
+    }
+
+    /// <summary>Discards dead letters of a group; audited.</summary>
+    public async Task<int> DiscardAsync(string? group, IReadOnlyList<string>? ids, CliPrincipal? principal, CancellationToken ct = default)
+    {
+        await KnownGroupAsync(group, ct);
+        var count = await bus.DiscardAsync(group!, ids, ct);
+        await AuditAsync("events.discard", principal, $"{group}: {count}");
+        return count;
+    }
+
+    private async Task KnownGroupAsync(string? group, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(group)) throw new CliEventsApiException(400, "group_required", "group is required");
+        var stats = await bus.TransportStatsAsync(ct);
+        if (!stats.Groups.Any(g => g.Group == group)) throw new CliEventsApiException(404, "unknown_group", $"unknown event group {group}");
+    }
+
+    /// <summary>The custom types.</summary>
+    public CliEventCustomTypes Custom => custom;
+
+    /// <summary>Audits a change made by a person.</summary>
+    public async Task AuditAsync(string eventName, CliPrincipal? principal, string target)
+    {
+        try
+        {
+            var store = services.GetService(typeof(IAuditStore)) as IAuditStore;
+            if (store == null) return;
+            await store.LogAsync(new AuditEntry
+            {
+                Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Event = eventName, Username = principal?.UserName ?? "anonymous", UserId = principal?.UserId,
+                Actor = principal?.UserName, ActorId = principal?.UserId, Target = target,
+            });
+        }
+        catch
+        {
+            // an audit that fails never fails the call
+        }
+    }
+}
