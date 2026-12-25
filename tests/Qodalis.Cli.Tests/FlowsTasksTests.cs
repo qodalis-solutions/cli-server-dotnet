@@ -551,6 +551,31 @@ public sealed partial class FlowsTasksTests
     }
 
     [Fact]
+    public async Task ATaskCreatedForARunThatEndedMeanwhile_IsClosedAtOnce_AndItsNotificationToo()
+    {
+        await using var t = await Rig.StartAsync();
+        await t.MakeAsync("refunds");
+        var runId = await t.StartRunAsync("refunds");
+        await t.FirstTask();
+        await t.Flows.CancelAsync(Sys, runId);
+        await t.RunDone(runId);
+        // the run's end closed the tasks it had; a step that was still making its task when the run ended finishes now
+        await t.WaitFor(async () => (await t.Tasks.CancelForRunAsync(runId)) == 0 ? "ok" : null);
+        var run = await t.Flows.RunAsync(Sys, runId);
+        var flow = new Qodalis.Cli.Abstractions.Flows.FlowRef(run.FlowId, "refunds", 1);
+        var ctx = new Qodalis.Cli.Abstractions.Flows.FlowStepContext
+        {
+            Config = new JsonObject { ["title"] = "Late", ["actors"] = new JsonObject { ["users"] = new JsonArray("cara") } },
+            Context = new Qodalis.Cli.Abstractions.Flows.FlowContext { Run = new Qodalis.Cli.Abstractions.Flows.FlowRunRef(runId, "c"), Flow = flow },
+            IdempotencyKey = $"{runId}:late:1", Caller = Sys, Flow = flow, RunId = runId, NodeId = "late", Visit = 1,
+        };
+        var late = await t.Tasks.CreateForStepAsync(ctx);
+        var stored = (await t.Get($"/tasks/{late.Id}", "cara")).Body!;
+        Assert.Equal("cancelled", stored["status"]!.GetValue<string>());
+        Assert.Null(t.Notifications.Get($"flows:task:{late.Id}"));
+    }
+
+    [Fact]
     public async Task Audit_ClaimReleaseCompleteReassignAndCancelAreRecorded()
     {
         await using var t = await Rig.StartAsync();

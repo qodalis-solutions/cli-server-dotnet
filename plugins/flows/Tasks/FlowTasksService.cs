@@ -289,9 +289,29 @@ public sealed class FlowTasksService : IAsyncDisposable
             CreatedAt = FlowTime.Iso(now),
         };
         if (!await _store.InsertTaskAsync(task, ct)) return await _store.GetTaskByVisitAsync(ctx.RunId, ctx.NodeId, visit, ct) ?? task;
+        // The run may have ended while the step made its task (the end closed the tasks it found, this one was not there yet): close it at once, with no notification
+        if (await RunEndedAsync(ctx.RunId)) return await CloseLateAsync(task, false);
         await TellAsync(task, false, ct);
         await EmitAsync("flow:task-created", task, new() { ["actors"] = task.Actors.ToJson(), ["dueAt"] = task.DueAt }, ct);
+        // ... or while it was being told: the end's Untell may have come before the notification
+        if (await RunEndedAsync(ctx.RunId)) return await CloseLateAsync(task, true);
         return task;
+    }
+
+    private async Task<bool> RunEndedAsync(string runId)
+    {
+        var run = await _store.GetRunAsync(runId, CancellationToken.None);
+        return run == null || FlowRunStatuses.Finished.Contains(run.Status);
+    }
+
+    private async Task<FlowTaskRecord> CloseLateAsync(FlowTaskRecord task, bool told)
+    {
+        var at = Now();
+        if (!await _store.CloseTaskAsync(task.Id, FlowTaskStatuses.Cancelled, at, CancellationToken.None)) return await _store.GetTaskAsync(task.Id, CancellationToken.None) ?? task;
+        Untell(task);
+        var closed = task with { Status = FlowTaskStatuses.Cancelled, CompletedAt = at, RemindAt = null };
+        if (told) await EmitAsync("flow:task-cancelled", closed, new() { ["reason"] = "run_ended" }, CancellationToken.None);
+        return closed;
     }
 
     // ------------------------------------------------------------------ the API
