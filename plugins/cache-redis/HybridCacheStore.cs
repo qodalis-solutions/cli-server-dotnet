@@ -28,6 +28,9 @@ public sealed class HybridCacheStore : ICliCacheStore, IAsyncDisposable
     private readonly TimeSpan[] _retry;
     private readonly object _pendingLock = new();
     private readonly HashSet<string> _pendingKeys = [], _pendingTags = [], _pendingPrefixes = [];
+
+    /// <summary>What another copy announced as still in Redis (its delete was refused): reads of it miss here too until then (<see cref="FrontSeconds"/> seconds, or the copy's retry).</summary>
+    private readonly Dictionary<string, long> _remoteKeys = [], _remoteTags = [], _remotePrefixes = [];
     private ICliEventBus? _bus;
     private string _instanceId = "";
     private IDisposable? _subscription;
@@ -62,6 +65,17 @@ public sealed class HybridCacheStore : ICliCacheStore, IAsyncDisposable
             foreach (var key in List(e.Data, "keys")) await _front.DeleteAsync(key);
             foreach (var tag in List(e.Data, "tags")) await _front.DeleteByTagAsync(tag);
             foreach (var prefix in List(e.Data, "prefixes")) await _front.DeleteByPrefixAsync(prefix);
+            // The origin's Redis delete was refused: the old entry is still behind, so this copy does not read or keep it either, for a while
+            if (e.Data.TryGetValue("pending", out var pending) && (pending is true || pending is JsonElement { ValueKind: JsonValueKind.True } || pending is System.Text.Json.Nodes.JsonNode { } node && node.GetValueKind() == JsonValueKind.True))
+            {
+                var until = _time.GetUtcNow().ToUnixTimeMilliseconds() + FrontSeconds * 1000L;
+                lock (_pendingLock)
+                {
+                    foreach (var key in List(e.Data, "keys")) _remoteKeys[key] = until;
+                    foreach (var tag in List(e.Data, "tags")) _remoteTags[tag] = until;
+                    foreach (var prefix in List(e.Data, "prefixes")) _remotePrefixes[prefix] = until;
+                }
+            }
             Interlocked.Increment(ref _drops);
         });
     }
@@ -102,6 +116,10 @@ public sealed class HybridCacheStore : ICliCacheStore, IAsyncDisposable
     {
         if (_bus == null) return Task.CompletedTask;
         var data = new Dictionary<string, object?> { ["origin"] = _instanceId };
+        bool pending;
+        lock (_pendingLock)
+            pending = (keys?.Any(_pendingKeys.Contains) ?? false) || (tags?.Any(_pendingTags.Contains) ?? false) || (prefixes?.Any(_pendingPrefixes.Contains) ?? false);
+        if (pending) data["pending"] = true;
         if (keys != null) data["keys"] = keys.ToList();
         if (tags != null) data["tags"] = tags.ToList();
         if (prefixes != null) data["prefixes"] = prefixes.ToList();
@@ -114,8 +132,21 @@ public sealed class HybridCacheStore : ICliCacheStore, IAsyncDisposable
         {
             if (_pendingKeys.Contains(key)) return true;
             if (tags != null && tags.Any(_pendingTags.Contains)) return true;
-            return _pendingPrefixes.Any(p => key.StartsWith(p, StringComparison.Ordinal));
+            if (_pendingPrefixes.Any(p => key.StartsWith(p, StringComparison.Ordinal))) return true;
+            if (_remoteKeys.Count + _remoteTags.Count + _remotePrefixes.Count == 0) return false;
+            var now = _time.GetUtcNow().ToUnixTimeMilliseconds();
+            Prune(_remoteKeys, now);
+            Prune(_remoteTags, now);
+            Prune(_remotePrefixes, now);
+            if (_remoteKeys.ContainsKey(key)) return true;
+            if (tags != null && tags.Any(_remoteTags.ContainsKey)) return true;
+            return _remotePrefixes.Keys.Any(p => key.StartsWith(p, StringComparison.Ordinal));
         }
+    }
+
+    private static void Prune(Dictionary<string, long> map, long now)
+    {
+        foreach (var key in map.Where(kv => kv.Value <= now).Select(kv => kv.Key).ToList()) map.Remove(key);
     }
 
     private void ScheduleRetry()

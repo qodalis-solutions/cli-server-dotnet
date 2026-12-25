@@ -35,7 +35,7 @@ internal static class CliCoreEvents
             sample: new JsonObject())
         // The two-level cache store of the cache-redis plugin tells every other copy to drop what it kept in memory; never shown to a socket, never kept
         .Add("cache:invalidated", "Entries of the cache changed; the other copies drop them from memory", "Cache", audience: CliEventAudienceSpec.Internal, triggers: false, history: false, publishable: true,
-            schema: F("origin", "keys", "tags", "prefixes"),
+            schema: F("origin", "keys", "tags", "prefixes", "pending"),
             sample: JsonNode.Parse("""{"origin":"instance-1","keys":["users:principal:s1"]}""")!.AsObject())
         .Add("server:restarting", "The server accepted a restart and is shutting down", "Server", audience: P("admin:access"),
             schema: F("by", "pending", "mode"),
