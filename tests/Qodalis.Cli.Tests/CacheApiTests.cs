@@ -81,6 +81,18 @@ public sealed class CacheApiTests
     }
 
     [Fact]
+    public async Task EntryOfAStoredHttpAnswer_ShowsThatItExistsAndItsSize_NeverItsValue()
+    {
+        await using var h = await ConfigTestHost.StartAsync();
+        var cache = h.Service<ICliCache>();
+        await cache.SetAsync("http:GET:host:/x?|en|tok1", new { secret = "for token one" });
+        var body = (await Call(h, HttpMethod.Get, "/entry?key=" + Uri.EscapeDataString("http:GET:host:/x?|en|tok1"))).Body;
+        Assert.True(body.GetProperty("bytes").GetInt32() > 0);
+        Assert.Equal("", body.GetProperty("value").GetString());
+        Assert.True(body.GetProperty("private").GetBoolean());
+    }
+
+    [Fact]
     public async Task Clear_TakesExactlyOneOfKeyTagNamespaceAll_AndAnythingElseIs400()
     {
         await using var h = await ConfigTestHost.StartAsync();

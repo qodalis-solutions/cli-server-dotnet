@@ -13,7 +13,8 @@ public sealed class CliCacheApiException(int status, string code, string message
 
 /// <summary>What <c>GET /cache/entry</c> answers: the value is the JSON text, cut at 4,096 characters.</summary>
 public sealed record CliCacheEntryAnswer(string Key, int Bytes, string ExpiresAt, IReadOnlyList<string> Tags, string Value,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Truncated);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Truncated,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Private = null);
 
 /// <summary>What the cache routes and the <c>cache</c> command share (contract section 14). Permission checks are the routes' and the command's.</summary>
 public sealed class CliCacheApi(CliCache cache, IServiceProvider services)
@@ -33,6 +34,8 @@ public sealed class CliCacheApi(CliCache cache, IServiceProvider services)
     {
         if (string.IsNullOrEmpty(key) || CliCacheLimitsAndNames.KeyProblem(key) != null) throw new CliCacheApiException(400, "invalid_request", "key is a cache key");
         var entry = await cache.EntryAsync(key) ?? throw new CliCacheApiException(404, "not_found", $"no cache entry {key}");
+        // A stored HTTP answer is per caller (a token, a language): its existence and size are shown, never its value (contract 22)
+        if (key.StartsWith("http:", StringComparison.Ordinal)) return new CliCacheEntryAnswer(entry.Key, entry.Bytes, entry.ExpiresAt, entry.Tags, "", null, true);
         var cut = entry.Value.Length > ValueLimit;
         return new CliCacheEntryAnswer(entry.Key, entry.Bytes, entry.ExpiresAt, entry.Tags, cut ? entry.Value[..ValueLimit] : entry.Value, cut ? true : null);
     }
