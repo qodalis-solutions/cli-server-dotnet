@@ -3,6 +3,10 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## 1.0.0-beta.57
+
+- **Same version as the Node and Python servers** (their fix for a databases plugin mounted from code, which the .NET server did not need); a test now covers the case here.
+
 ## 1.0.0-beta.56
 
 - **Docker: stats history and an events summary for the Console's Overview tab** (Console 1.0.0-beta.47, qodalis-console#99): the docker plugin samples the running, visible containers of each host every `statsIntervalSeconds` (new setting, default 30; 0 turns the sampler off) and keeps the samples in memory for `statsHistoryHours` (new setting, default 24, up to 168): full resolution for an hour, 5-minute buckets after that. It also counts the engine's container events per hour (start, stop, die, oom, restart, health changes). `GET /api/v1/qcli/docker/stats/history?host=&ids=&from=&to=&step=` answers each container's series and the host's totals (CPU, memory, network and block totals); `GET /api/v1/qcli/docker/events/summary?host=&hours=` answers the counts per hour and the containers with the most out-of-memory kills, deaths and restarts (counted on demand from the engine when the sampler is off). Both need `docker:read`. Hidden containers are never sampled or counted; a host that does not answer is retried less often and never stops the server. The history restarts empty after a server restart. The contract and the test vectors shared by the three servers are in `plugins/docker/fixtures/overview/`. The admin plugin embeds Console 1.0.0-beta.47: the Docker Overview tab with charts, a richer Docker card on the Overview, and pinned table columns that are no longer see-through in the dark theme.
