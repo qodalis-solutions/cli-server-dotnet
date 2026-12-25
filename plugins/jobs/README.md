@@ -332,13 +332,38 @@ A definition is also a YAML (or JSON) document, as in the flows design (section 
 a column and a code (`unknown_key`, `invalid_field`, `missing_field`, `yaml_syntax`, `too_large`, ...); `JobYaml.Write(definitions)` writes the same bytes as the Node and Python servers
 (keys in snake_case and in a fixed order, several jobs as several documents separated by `---`).
 
+### Service, API, commands and MCP tools
+
+`JobDefinitionsService` keeps the definitions in `ICliJobDefinitionStore` (memory, `<dataDir>/jobs/definitions.json`, or the database of `AddEfCoreJobStorage`) and registers every enabled one on the scheduler as `def:<name>`
+(origin `ui`, or `file` for a job file; the list and detail answers of `/api/v1/qcli/jobs` carry `origin`, `kind` and `definitionVersion`). A job runs as `job:<name>` with the permissions of its definition.
+`run.type` `flow` and any action step need the flows plugin (the seam is `IRunActionHost` in the abstractions); without it only `command` and `http` exist.
+
+| Method | Endpoint (`/api/v1/qcli/jobs/definitions`) | Permission |
+|---|---|---|
+| GET | `/schema` (ETag, 304), `/`, `/{id}`, `/{id}/versions`, `/{id}/versions/{n}` | `jobs:read` |
+| POST | `/yaml/check`, `/yaml` (export) | `jobs:read` |
+| POST | `/`, `/import`, `/{id}/versions/{n}/restore` | `jobs:edit` |
+| PUT, DELETE | `/{id}` (PUT with `expectedRevision`) | `jobs:edit` |
+| POST | `/{id}/test` (`{ params }`) | `jobs:manage` |
+
+Terminal: `jobs list`, `jobs trigger <job>`, `jobs definitions [list|show|create|update|delete --yes|test|versions|restore|check|import|export]`, all with `--json`. MCP tools: `jobs_definitions_list`, `_get`, `_schema`, `_check_yaml`
+(`jobs:read`), `_save`, `_delete` (`jobs:edit`) and `_test` (`jobs:manage`).
+
+**Permission `jobs:edit`** (group Jobs) is new: it is needed to create, change or delete a job defined at runtime. Administrators (`*`) have it. A group or API token that holds only `jobs:manage` (or `jobs:read`) does **not**
+gain it by itself: add `jobs:edit` where people should write definitions. `jobs:manage` still runs and tests jobs.
+
+### Job files
+
+`builder.AddJobFiles(["jobs/*.job.yaml"])`, `AddJobDirectory("jobs")`, `AddJobSource(...)` (or the settings `definitionFiles` and `definitionDirectory` of the plugin) read `.job.yaml`, `.job.yml` and `.job.json` files. A file job has origin `file`
+and is always read-only (there is no `definitionMode` for jobs); a changed file re-registers the job, a broken one keeps the last good job and is shown as an attention item, a notification and the event `job:source-error`.
+
 ## Console page
 
 The Qodalis Console's Jobs page (`@qodalis/console-module-jobs`, `jobs:read`) comes with this package, with its cards on the Console's Overview (active jobs, runs of the last 24 hours, failing jobs), the command palette's entries (jump to a job) and its job search. It is embedded in the package at build (from the sibling qodalis-console (or cli-server-dashboard) repo, else the npm package) and served at `/qcli/modules/jobs` outside the API; `cli.ConfigureConsoleModule("jobs", files)` serves another build, `null` leaves it out (see the root README's [Console modules](../../README.md#console-modules)).
 
 ## Terminal commands
 
-The plugin has no server-side command: the web CLI plugin [`@qodalis/cli-server-jobs`](https://www.npmjs.com/package/@qodalis/cli-server-jobs)
+The `jobs` command of the server (`jobs list`, `jobs trigger`, `jobs definitions ...`, see above) works on the definitions; the web CLI plugin [`@qodalis/cli-server-jobs`](https://www.npmjs.com/package/@qodalis/cli-server-jobs)
 drives its REST API as `server jobs`. Permissions on a protected server: `jobs:read` for reading, `jobs:manage` for
 changes.
 

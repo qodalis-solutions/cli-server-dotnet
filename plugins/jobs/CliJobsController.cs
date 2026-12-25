@@ -609,6 +609,9 @@ public class CliJobsController : ControllerBase
         lastRunDuration = j.LastRunDuration,
         actions = j.Actions,
         historyRetention = j.HistoryRetention is { } h ? new HistoryRetentionDto(h) : null,
+        origin = j.Origin,
+        kind = j.Kind,
+        definitionVersion = j.DefinitionVersion,
     };
 }
 

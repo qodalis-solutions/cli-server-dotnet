@@ -11,7 +11,6 @@ using Qodalis.Cli.Abstractions.Jobs;
 using Qodalis.Cli.Abstractions.Notifications;
 using Qodalis.Cli.Definitions;
 using Qodalis.Cli.Plugin.Jobs.Definitions;
-using Qodalis.Cli.Plugin.Jobs.Definitions;
 using Qodalis.Cli.Security;
 using Qodalis.Cli.Extensions;
 using Qodalis.Cli.Mcp;
@@ -183,6 +182,7 @@ public static class CliBuilderJobExtensions
         builder.AddEventsOnce(JobsEvents.Source, JobsEvents.Declare);
         // Writing a definition is jobs:edit; the service checks it (and jobs:manage for a test), the route gate only needs jobs:read: reading the YAML needs nothing more
         builder.AddPermissionsOnce("jobs", p => p.Group("Jobs").Add(JobsPermissions.Edit, "Create, edit and delete jobs defined at runtime"));
+        builder.AddRoutePermission(JobDefinitionsController.Prefix, JobsPermissions.Read, JobsPermissions.Read);
 
         // Register the jobs plugin controller assembly
         builder.AddApplicationPart(typeof(CliJobsController).Assembly);
@@ -254,6 +254,7 @@ public static class CliBuilderJobExtensions
 
         // MCP tools (jobs_*), listed when the MCP endpoint is enabled
         builder.Services.AddMcpToolProvider<JobsMcpToolProvider>();
+        builder.Services.AddMcpToolProvider<JobDefinitionsMcpToolProvider>();
 
         // Jobs defined at runtime: the definitions' store (memory, the data directory's JSON file, or the database of AddEfCoreJobStorage), the service, the job files
         builder.Services.TryAddSingleton<ICliJobDefinitionStore>(sp =>
@@ -300,6 +301,7 @@ public static class CliBuilderJobExtensions
         builder.Services.AddSingleton<IHostedService>(sp => new JobDefinitionsHost(sp.GetRequiredService<JobDefinitionsService>(), sp.GetRequiredService<JobFileSources>(), sp.GetRequiredService<ICliEventBus>()));
         builder.Services.AddSingleton<ICliAttentionProvider, JobSourcesAttentionProvider>();
         // The `jobs` command: list, trigger, definitions ... (as the calling principal)
+        builder.AddProcessor<JobsCommands>();
 
         // The jobs config provider: history retention defaults, changeable at runtime
         builder.AddConfigProvider(sp => JobsConfigProvider.Create(sp.GetRequiredService<CliJobScheduler>())
