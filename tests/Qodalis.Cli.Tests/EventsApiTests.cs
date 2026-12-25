@@ -1,0 +1,130 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Events;
+using Qodalis.Cli.Extensions;
+using Qodalis.Cli.Security;
+using Qodalis.Cli.Services;
+using Qodalis.Cli.Tests.Config;
+using Qodalis.Cli.Tests.Helpers;
+
+namespace Qodalis.Cli.Tests;
+
+/// <summary>The events API of contract section 9: publish, custom types, transport, history, connections and dead letters.</summary>
+public sealed class EventsApiTests
+{
+    private const string Events = "/api/v1/qcli/events";
+
+    private static Task<ConfigTestHost> Host() => ConfigTestHost.StartAsync(cli => cli.AddEventsOnce("shop", e => e
+        .Add("shop:order", "An order", "Shop", audience: CliEventAudienceSpec.WithPermission("orders:read"), schema: new JsonObject { ["type"] = "object", ["properties"] = new JsonObject { ["id"] = new JsonObject { ["type"] = "string" } }, ["required"] = new JsonArray("id") }, publishable: true)
+        .Add("shop:internal", "Reserved", "Shop", audience: CliEventAudienceSpec.Authenticated)));
+
+    private static async Task<(int Status, JsonElement Body)> Call(ConfigTestHost h, HttpMethod method, string path, object? body = null)
+    {
+        var request = new HttpRequestMessage(method, Events + path) { Content = body == null ? null : JsonContent.Create(body) };
+        var response = await h.Client.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        return ((int)response.StatusCode, text.Length == 0 ? default : JsonDocument.Parse(text).RootElement.Clone());
+    }
+
+    [Fact]
+    public async Task Publish_ARealTypeIsCheckedAgainstItsSchema_AReservedOneIsRefused_AnUndeclaredOneIsInternal()
+    {
+        await using var h = await Host();
+        var (ok, body) = await Call(h, HttpMethod.Post, "/publish", new { type = "shop:order", data = new { id = "o1" } });
+        Assert.Equal(200, ok);
+        Assert.False(string.IsNullOrEmpty(body.GetProperty("id").GetString()));
+        Assert.Equal("invalid_data", (await Call(h, HttpMethod.Post, "/publish", new { type = "shop:order", data = new { } })).Body.GetProperty("error").GetString());
+        var (reserved, reservedBody) = await Call(h, HttpMethod.Post, "/publish", new { type = "shop:internal" });
+        Assert.Equal((403, "reserved_event_type"), (reserved, reservedBody.GetProperty("error").GetString()));
+        Assert.Equal(200, (await Call(h, HttpMethod.Post, "/publish", new { type = "free:thing" })).Status);
+        Assert.Equal(400, (await Call(h, HttpMethod.Post, "/publish", new { type = "nonsense" })).Status);
+        var history = h.Service<CliEventBus>().History();
+        Assert.Equal("manual", history.First(e => e.Type == "shop:order").Source);
+    }
+
+    [Fact]
+    public async Task CustomTypes_AreCreatedChangedAndDeleted_AreInTheCatalogAsCustom_AndPublishable()
+    {
+        await using var h = await Host();
+        var (created, entry) = await Call(h, HttpMethod.Post, "/types", new { type = "app:order.paid", description = "Paid", audience = "authenticated" });
+        Assert.Equal(201, created);
+        Assert.Equal(("custom", "Custom", true), (entry.GetProperty("source").GetString(), entry.GetProperty("group").GetString(), entry.GetProperty("custom").GetBoolean()));
+        Assert.Equal(409, (await Call(h, HttpMethod.Post, "/types", new { type = "app:order.paid", description = "x", audience = "internal" })).Status);
+        var (bad, badBody) = await Call(h, HttpMethod.Post, "/types", new { type = "wrong", description = "", audience = 3 });
+        Assert.Equal((400, "invalid_type"), (bad, badBody.GetProperty("error").GetString()));
+        Assert.Equal(1, (await Call(h, HttpMethod.Get, "/types")).Body.GetProperty("total").GetInt32());
+        Assert.Equal(200, (await Call(h, HttpMethod.Post, "/publish", new { type = "app:order.paid" })).Status);
+
+        Assert.Equal(200, (await Call(h, HttpMethod.Put, "/types/app:order.paid", new { description = "Paid now", audience = "orders:read" })).Status);
+        Assert.Equal("Paid now", h.Service<CliEventCatalog>().Find("app:order.paid")!.Description);
+        Assert.Equal(404, (await Call(h, HttpMethod.Put, "/types/shop:order", new { description = "x", audience = "internal" })).Status);
+        Assert.Equal(204, (await Call(h, HttpMethod.Delete, "/types/app:order.paid")).Status);
+        Assert.Null(h.Service<CliEventCatalog>().Find("app:order.paid"));
+    }
+
+    [Fact]
+    public async Task TheHistory_ShowsTheEventsNewestFirst_FilteredByTypeAndQ()
+    {
+        await using var h = await Host();
+        await Call(h, HttpMethod.Post, "/publish", new { type = "shop:order", data = new { id = "a" } });
+        await Call(h, HttpMethod.Post, "/publish", new { type = "free:thing" });
+        var all = (await Call(h, HttpMethod.Get, "/history?type=shop:*")).Body;
+        Assert.Equal(1, all.GetProperty("total").GetInt32());
+        Assert.Equal("shop:order", all.GetProperty("items")[0].GetProperty("type").GetString());
+        Assert.Equal("manual", all.GetProperty("items")[0].GetProperty("source").GetString());
+        Assert.Equal(1, (await Call(h, HttpMethod.Get, "/history?q=FREE")).Body.GetProperty("total").GetInt32());
+    }
+
+    [Fact]
+    public async Task Transport_TellsItsNameTheInstanceAndTheGroups()
+    {
+        await using var h = await Host();
+        h.Service<ICliEventBus>().Subscribe("*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "test.group" });
+        await Task.Delay(30);
+        var body = (await Call(h, HttpMethod.Get, "/transport")).Body;
+        Assert.Equal(("memory", false), (body.GetProperty("name").GetString(), body.GetProperty("durable").GetBoolean()));
+        Assert.Equal(h.Service<CliEventBus>().InstanceId, body.GetProperty("instanceId").GetString());
+        Assert.Contains(body.GetProperty("groups").EnumerateArray(), g => g.GetProperty("group").GetString() == "test.group");
+    }
+
+    [Fact]
+    public async Task DeadLetters_NeedAKnownGroup_CanBeListedReplayedAndDiscarded()
+    {
+        await using var h = await Host();
+        Assert.Equal("group_required", (await Call(h, HttpMethod.Get, "/dead-letters")).Body.GetProperty("error").GetString());
+        Assert.Equal((404, "unknown_group"), ((await Call(h, HttpMethod.Get, "/dead-letters?group=no.such")).Status, (await Call(h, HttpMethod.Get, "/dead-letters?group=no.such")).Body.GetProperty("error").GetString()));
+        var bus = h.Service<CliEventBus>();
+        var fail = true;
+        bus.Subscribe("fail:*", (_, _) => fail ? throw new InvalidOperationException("nope") : Task.CompletedTask, new CliEventSubscribeOptions { Group = "test.dead", MaxAttempts = 1 });
+        await Call(h, HttpMethod.Post, "/publish", new { type = "fail:once" });
+        var list = (await Call(h, HttpMethod.Get, "/dead-letters?group=test.dead")).Body;
+        Assert.Equal(1, list.GetProperty("total").GetInt32());
+        Assert.Equal("nope", list.GetProperty("items")[0].GetProperty("error").GetString());
+        fail = false;
+        Assert.Equal(1, (await Call(h, HttpMethod.Post, "/dead-letters/replay", new { group = "test.dead" })).Body.GetProperty("replayed").GetInt32());
+        await bus.IdleAsync();
+        Assert.Equal(0, (await Call(h, HttpMethod.Get, "/dead-letters?group=test.dead")).Body.GetProperty("total").GetInt32());
+        Assert.Equal(0, (await Call(h, HttpMethod.Post, "/dead-letters/discard", new { group = "test.dead" })).Body.GetProperty("discarded").GetInt32());
+    }
+
+    [Fact]
+    public void TheRoutesNeedTheirPermissions()
+    {
+        string? Need(string method, string path) => CliRoutePolicy.Resolve(method, path).Permission;
+        Assert.Equal("events:read", Need("GET", $"{Events}/catalog"));
+        Assert.Equal("events:read", Need("GET", $"{Events}/history"));
+        Assert.Equal("events:read", Need("GET", $"{Events}/transport"));
+        Assert.Equal("events:read", Need("GET", $"{Events}/types"));
+        Assert.Equal("events:publish", Need("POST", $"{Events}/publish"));
+        Assert.Equal("events:admin", Need("POST", $"{Events}/types"));
+        Assert.Equal("events:admin", Need("DELETE", $"{Events}/types/app:x"));
+        Assert.Equal("events:admin", Need("GET", $"{Events}/connections"));
+        Assert.Equal("events:admin", Need("GET", $"{Events}/dead-letters"));
+        Assert.Equal("events:admin", Need("POST", $"{Events}/dead-letters/replay"));
+        Assert.Equal("events:admin", Need("GET", "/api/v1/qcli/ws/clients"));
+    }
+}

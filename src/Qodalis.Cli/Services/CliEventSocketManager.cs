@@ -37,6 +37,13 @@ public class CliWebSocketClientInfo
     /// <summary>Events dropped because the queue was full.</summary>
     public long Dropped { get; set; }
 
+    /// <summary>Events sent to the socket.</summary>
+    public long Sent { get; set; }
+
+    /// <summary>The signed-in user's name, when known.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? UserName { get; set; }
+
     /// <summary>The ids of a v2 socket's subscriptions.</summary>
     public List<string> Subscriptions { get; set; } = [];
 
@@ -127,7 +134,7 @@ public class CliEventSocketManager : ICliEventSocketManager
             Info = new CliWebSocketClientInfo
             {
                 ConnectedAt = DateTime.UtcNow.ToString("o"), RemoteAddress = remoteAddress ?? "unknown", Type = "events",
-                UserId = principal?.UserId, Protocol = protocol,
+                UserId = principal?.UserId, UserName = principal?.UserName, Protocol = protocol,
             },
         };
         client.Info.Id = client.Id;
@@ -265,6 +272,7 @@ public class CliEventSocketManager : ICliEventSocketManager
         {
             using var timeout = new CancellationTokenSource(SendTimeout, _time);
             await client.Sender.SendTextAsync(bytes, timeout.Token);
+            client.Info.Sent++;
             return true;
         }
         catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException or OperationCanceledException)

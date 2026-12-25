@@ -155,6 +155,8 @@ public static class MvcBuilderExtensions
             });
         });
         builder.Services.TryAddSingleton<ICliEventBus>(sp => sp.GetRequiredService<CliEventBus>());
+        builder.Services.TryAddSingleton(sp => new CliEventCustomTypes(cliBuilder.EventCatalog, () => sp.GetRequiredService<ICliConfigStore>()));
+        builder.Services.TryAddSingleton<CliEventsApi>();
         // Outside services the host reports on and "needs attention": the built-in contributor lists the failing services
         builder.Services.TryAddSingleton<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(sp =>
             new Qodalis.Cli.Health.CliServiceHealth(sp.GetService<TimeProvider>()));
@@ -362,6 +364,14 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
         // The first start of the host: events published while the plugins mounted were held
         var bus = _bus = services.GetService<CliEventBus>();
         if (bus != null) await bus.StartAsync(cancellationToken);
+        try
+        {
+            if (services.GetService<CliEventCustomTypes>() is { } custom) await custom.LoadAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "Reading the custom event types failed");
+        }
         if (catalog != null && logger != null)
             foreach (var warning in catalog.DeprecationWarnings) logger.LogWarning("{Warning}", warning);
     }

@@ -34,6 +34,15 @@ public sealed class CliEventCatalog : ICliEventCatalog
         }
     }
 
+    /// <summary>Removes one type (a custom type being changed or deleted).</summary>
+    public void RemoveType(string type)
+    {
+        lock (_lock)
+        {
+            if (_entries.Remove(type)) _sorted = null;
+        }
+    }
+
     /// <inheritdoc />
     public void Add(string source, IEnumerable<CliEventDeclaration> declarations)
     {

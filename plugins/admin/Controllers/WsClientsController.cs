@@ -31,7 +31,12 @@ public class WsClientsController : ControllerBase
         if (bad != null) return bad;
         var q = CliListPage.QueryOf(this)["q"].ToString();
         var clients = _eventSocketManager.GetClients().Where(c => CliListPage.Matches(q, c.Id, c.RemoteAddress, c.Type)).ToList();
-        var views = clients.Select(c => new { id = c.Id, connectedAt = c.ConnectedAt, remoteAddress = c.RemoteAddress, type = c.Type }).ToList();
+        // Deprecated: the same as GET /api/v1/qcli/events/connections (events:admin), with the old field names kept
+        var views = clients.Select(c => new
+        {
+            id = c.Id, connectedAt = c.ConnectedAt, remoteAddress = c.RemoteAddress, address = c.RemoteAddress, type = c.Type,
+            protocol = c.Protocol, userId = c.UserId, userName = c.UserName, subscriptions = c.Subscriptions, sent = c.Sent, dropped = c.Dropped,
+        }).ToList();
         // without a page the answer is what it always was
         if (!paged) return Ok(new { clients = views, total = views.Count });
         // newest connection first

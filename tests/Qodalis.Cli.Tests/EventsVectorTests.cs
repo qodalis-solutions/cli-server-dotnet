@@ -123,4 +123,19 @@ public class EventsVectorTests
         }
         Assert.True(count > 0);
     }
+
+    [Fact]
+    public void CustomTypes_EveryVector()
+    {
+        foreach (var node in EventsVectors.Section("customTypes"))
+        {
+            var c = (JsonObject)node!;
+            var input = EventsVectors.Expand(c["input"]);
+            var issues = new List<Qodalis.Cli.Events.CliCustomTypeIssue>();
+            var declaration = Qodalis.Cli.Events.CliEventCustomTypes.Validate(input, issues);
+            Assert.True((bool)c["valid"]! == (declaration != null), (string)c["name"]!);
+            if (c["fields"] is JsonArray fields)
+                Assert.True(fields.Select(f => (string)f!).SequenceEqual(issues.Select(x => x.Field).Distinct()), $"{c["name"]}: {string.Join(",", issues.Select(x => x.Field))}");
+        }
+    }
 }
