@@ -221,4 +221,49 @@ public class FlowsRules225Tests
         var row = (await env.Raw.ListStepsAsync(runId, new FlowPageRequest(1, 100))).Items.Single(r => r.NodeId == "boom");
         Assert.Equal(how, row.Status);
     }
+
+    // ------------------------------------------------------------------ an inline plugin step has the timeout and the abort signal
+
+    [Fact]
+    public async Task AnInlinePluginStep_HasTheStepTimeout_AndAnAbortSignalThatFiresWithIt()
+    {
+        await using var env = new FlowsServiceEnv();
+        var signalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        env.Registry.Register(new FlowStepType
+        {
+            Type = "demo.inlinehang", Title = "Inline hang", Group = "demo", Ports = ["out"], Inline = true, ConfigSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
+            Execute = async (_, ct) =>
+            {
+                started.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    signalled.TrySetResult();
+                    throw;
+                }
+                return FlowStepResult.Next("out");
+            },
+        }, "demo");
+        await env.StartAsync();
+        var hang = Node("hang", "demo.inlinehang");
+        hang["policy"] = new JsonObject { ["timeout"] = "5s" };
+        await PublishAsync(env, "inliner", [Node("trigger", "trigger.manual"), hang, Node("done", "control.end")], [Edge("trigger", "hang"), Edge("hang", "done")]);
+        var runId = await env.Service.StartRunAsync("inliner", new FlowRunRequest { Input = new JsonObject() }, Root);
+        await env.Worker.TickAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        for (var i = 0; i < 400 && !signalled.Task.IsCompleted; i++)
+        {
+            env.Advance(TimeSpan.FromSeconds(6));
+            await Task.Delay(5);
+        }
+        await signalled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await env.Worker.SettleAsync();
+        var run = await env.Service.RunAsync(Root, runId);
+        Assert.Equal("failed", run.Status);
+        Assert.Equal("step_timeout", run.Error?["code"]?.GetValue<string>());
+    }
 }
