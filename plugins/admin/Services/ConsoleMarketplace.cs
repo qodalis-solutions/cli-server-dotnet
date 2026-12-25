@@ -1492,9 +1492,12 @@ public sealed partial class ConsoleMarketplace : IDisposable
         }
         var response = context.Response;
         var etag = $"\"{file.Integrity}\"";
-        response.Headers.CacheControl = "no-cache";
+        // The file is asked for with its content hash (?v=): immutable only when v is the hash of the file this copy serves. During a rolling update
+        // one copy can get the URL of the new build and hold the old file: that answer must not be kept for a year
+        var current = Convert.ToHexStringLower(SHA256.HashData(bytes))[..12];
+        response.Headers.CacheControl = request.Query["v"].ToString() == current ? Qodalis.Cli.Abstractions.Http.CliCacheControl.Immutable : "no-cache";
         response.Headers.ETag = etag;
-        if (request.Headers.IfNoneMatch.Any(v => v != null && v.Split(',').Select(t => t.Trim()).Contains(etag)))
+        if (Qodalis.Cli.Http.CliHttpCacheExtensions.IsNotModified(request, new Qodalis.Cli.Abstractions.Http.CliValidators(etag)))
         {
             response.StatusCode = StatusCodes.Status304NotModified;
             return true;

@@ -77,11 +77,7 @@ public sealed class JobDefinitionsController(JobDefinitionsService jobs) : Contr
     /// <summary>A version number of a path: a whole number, else -1 (there is no such version).</summary>
     private static int VersionOf(string value) => value.Length > 0 && value.All(char.IsAsciiDigit) && int.TryParse(value, out var n) ? n : -1;
 
-    private bool NotModified(string etag)
-    {
-        var given = Request.Headers.IfNoneMatch.ToString();
-        return given.Length > 0 && given.Split(',').Select(t => t.Trim()).Any(t => t == etag || t == $"W/{etag}" || t == "*");
-    }
+    private bool NotModified(string etag) => Qodalis.Cli.Http.CliHttpCacheExtensions.IsNotModified(Request, new Qodalis.Cli.Abstractions.Http.CliValidators(etag));
 
     // ---------------------------------------------------------------- literal segments first: they win over {id}
 
@@ -92,7 +88,7 @@ public sealed class JobDefinitionsController(JobDefinitionsService jobs) : Contr
         var text = jobs.Schema(Caller).ToJsonString();
         var etag = $"\"{Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant()[..20]}\"";
         Response.Headers.ETag = etag;
-        Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
+        Response.Headers.CacheControl = Qodalis.Cli.Abstractions.Http.CliCacheControl.Revalidate;
         if (NotModified(etag)) return StatusCode(StatusCodes.Status304NotModified);
         return Content(text, "application/json");
     }
