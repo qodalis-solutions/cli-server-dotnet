@@ -7,17 +7,21 @@ namespace Qodalis.Cli.Plugin.Jobs.Definitions;
 /// Starts the jobs defined at runtime with the server: the stored definitions are registered on the scheduler, the job files are loaded (a fault of a source with
 /// <c>FailOnError</c> stops the host) and the <c>on_event</c> jobs listen to the event bus. Stops the watchers and the listening with it.
 /// </summary>
-internal sealed class JobDefinitionsHost(JobDefinitionsService service, JobFileSources sources, ICliEventBus bus) : IHostedService
+internal sealed class JobDefinitionsHost(JobDefinitionsService service, JobFileSources sources, ICliEventBus bus, ICliEventSubscribers? subscribers = null) : IHostedService
 {
+    private IDisposable? _registration;
+
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         await service.StartAsync(cancellationToken);
         service.SetEventBus(bus);
+        _registration = subscribers?.ForSource("jobs").Register(JobDefinitionsService.EventGroup, _ => Task.FromResult(service.EventSubscribers()));
         await sources.StartAsync(cancellationToken);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        _registration?.Dispose();
         service.Dispose();
         await sources.DisposeAsync();
     }

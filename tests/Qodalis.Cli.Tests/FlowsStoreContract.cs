@@ -397,6 +397,32 @@ public abstract class FlowsStoreContract : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task EventWaitCounts_CountTheWaitsPerFlowAndType_OrderedByFlowNameThenType_UpToTheLimit_AndSkipWaitsWithoutARunOrFlow()
+    {
+        var a = Flow(f => f with { Name = "alpha" });
+        var b = Flow(f => f with { Name = "beta" });
+        await Store.InsertFlowAsync(a);
+        await Store.InsertFlowAsync(b);
+        var ra = Run(a.Id);
+        var rb = Run(b.Id);
+        var rb2 = Run(b.Id);
+        await Store.InsertRunsAsync([ra, rb, rb2]);
+        Task Wait(string id, string runId, string type) => Store.AddEventWaitAsync(new FlowEventWaitRow(id, runId, "s" + id, "t" + id, type, null, At(1)));
+        await Wait("w1", rb.Id, "order:paid");
+        await Wait("w2", rb2.Id, "order:paid");
+        await Wait("w3", rb.Id, "a:b");
+        await Wait("w4", ra.Id, "order:paid");
+        await Wait("w5", "no-such-run", "x:y");
+        var counts = await Store.EventWaitCountsAsync(10);
+        Assert.Equal([("alpha", "order:paid", 1), ("beta", "a:b", 1), ("beta", "order:paid", 2)], counts.Select(c => (c.FlowName, c.Type, c.Count)));
+        Assert.Equal([a.Id, b.Id, b.Id], counts.Select(c => c.FlowId));
+        Assert.Equal(["alpha", "beta"], (await Store.EventWaitCountsAsync(2)).Select(c => c.FlowName));
+        Assert.Empty(await Store.EventWaitCountsAsync(0));
+        await Store.DeleteEventWaitsOfRunAsync(rb.Id);
+        Assert.Equal(1, (await Store.EventWaitCountsAsync(10)).Single(c => c.FlowName == "beta").Count);
+    }
+
+    [SkippableFact]
     public async Task CancellingAWaitingRun_SetsItsWakeAtToTheEpoch_SoItIsDueAtOnce_ARunInAnotherStatusKeepsItsWakeAt()
     {
         var f = Flow();
