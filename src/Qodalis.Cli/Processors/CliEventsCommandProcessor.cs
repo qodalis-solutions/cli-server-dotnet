@@ -58,11 +58,14 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                 var seconds = Int(c, "seconds", 30, 1, 300);
                 var pattern = Arg(c, "type") is { Length: > 0 } t && t != "true" ? t : "*";
                 var events = bus() ?? throw new InvalidOperationException("the event bus is not available");
-                var channel = System.Threading.Channels.Channel.CreateUnbounded<Qodalis.Cli.Abstractions.Events.CliEvent>();
-                using var subscription = events.Subscribe(pattern, (e, _) => { channel.Writer.TryWrite(e); return Task.CompletedTask; });
+                // Bounded: a burst the terminal cannot print is dropped (and counted), never kept without limit
+                var channel = System.Threading.Channels.Channel.CreateBounded<Qodalis.Cli.Abstractions.Events.CliEvent>(new System.Threading.Channels.BoundedChannelOptions(1000) { FullMode = System.Threading.Channels.BoundedChannelFullMode.DropWrite });
+                var skipped = 0;
+                using var subscription = events.Subscribe(pattern, (e, _) => { if (!channel.Writer.TryWrite(e)) Interlocked.Increment(ref skipped); return Task.CompletedTask; });
                 var apiNow = Api();
                 var principal = who();
                 var admin = apiNow.Can(principal, CliRoutePolicy.EventsAdmin);
+                var checkedAt = Environment.TickCount64;
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 limit.CancelAfter(TimeSpan.FromSeconds(seconds));
                 o.Info($"Listening for {seconds} s ({pattern}) ...");
@@ -70,6 +73,16 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                 {
                     await foreach (var e in channel.Reader.ReadAllAsync(limit.Token))
                     {
+                        // The listener's rights are read again every 5 seconds: a session that ended, or a permission taken away, stops what it sees
+                        if (principal != null && Environment.TickCount64 - checkedAt >= 5000)
+                        {
+                            checkedAt = Environment.TickCount64;
+                            principal = await apiNow.RevalidateAsync(principal);
+                            if (principal == null) { o.Error("Your session ended."); return 1; }
+                            admin = apiNow.Can(principal, CliRoutePolicy.EventsAdmin);
+                            if (!apiNow.Can(principal, ReadPermission)) { o.Error("You can no longer read events."); return 1; }
+                        }
+                        if (Interlocked.Exchange(ref skipped, 0) is > 0 and var lost) o.Info($"{lost} events were skipped: too many at once.");
                         if (!admin && !Qodalis.Cli.Abstractions.Events.CliEventPolicy.Allows(e.Audience, principal, false)) continue;
                         var view = apiNow.View(e, admin);
                         o.Text($"{view.Timestamp} {view.Type} ({view.Source}) {System.Text.Json.JsonSerializer.Serialize(view.Data)}");

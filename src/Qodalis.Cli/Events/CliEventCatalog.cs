@@ -40,6 +40,8 @@ public sealed class CliEventCatalog : ICliEventCatalog
         lock (_lock)
         {
             foreach (var type in _entries.Where(e => e.Value.Source == source).Select(e => e.Key).ToList()) _entries.Remove(type);
+            // The warnings of the old declarations go with them: replaced ones are checked afresh by the Add below
+            _warnings.Remove(source);
             _sorted = null;
             foreach (var declaration in declarations)
                 if (!_entries.ContainsKey(declaration.Type)) Add(source, [declaration]);

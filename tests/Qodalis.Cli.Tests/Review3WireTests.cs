@@ -222,3 +222,18 @@ public sealed class Review3DecodeTests
         Assert.Null(CliEventWire.FromCloudEvent(Doc(hops: 2147483648d), Now));
     }
 }
+
+/// <summary>Contract 22 (31): the catalog forgets the warnings of a source it replaces.</summary>
+public sealed class Review3CatalogTests
+{
+    [Fact]
+    public void ReplacingASource_DropsItsOldDeprecationWarnings()
+    {
+        var catalog = new Qodalis.Cli.Events.CliEventCatalog();
+        // a declaration with no audience and no schema (an older plugin) is a deprecation
+        catalog.Add("old", [new CliEventDeclaration("old:thing", "d", "Old", null, null, null, false, null, false, true)]);
+        Assert.NotEmpty(catalog.DeprecationWarnings);
+        catalog.ReplaceSource("old", [new CliEventDeclaration("old:thing", "d", "Old", null, CliEventPolicy.Fields("n"), null, false, CliEventAudienceSpec.Authenticated, false, true)]);
+        Assert.Empty(catalog.DeprecationWarnings);
+    }
+}

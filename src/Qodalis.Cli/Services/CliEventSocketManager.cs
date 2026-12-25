@@ -115,6 +115,11 @@ public class CliEventSocketManager : ICliEventSocketManager
         _watch = _time.CreateTimer(_ => Watch(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
     }
 
+    private readonly object _admit = new();
+
+    /// <summary>Revalidations that run at once: a <c>group:*</c> event touches every socket, and that must not become one burst of reads.</summary>
+    private readonly SemaphoreSlim _revalidating = new(16, 16);
+
     private CliSocketLimits Limits => _serverOptions?.Sockets ?? new CliSocketLimits();
 
     /// <inheritdoc />
@@ -142,7 +147,26 @@ public class CliEventSocketManager : ICliEventSocketManager
             },
         };
         client.Info.Id = client.Id;
-        _clients.TryAdd(client.Id, client);
+        // The limit is checked again here, with the add, under one lock: the check a caller made before is not a place (contract 22)
+        bool admitted;
+        lock (_admit)
+        {
+            admitted = CanAccept(principal);
+            if (admitted) _clients.TryAdd(client.Id, client);
+        }
+        if (!admitted)
+        {
+            _logger.LogWarning("Event WebSocket client refused: the connection limit was reached while it connected");
+            try
+            {
+                await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "too many connections", CancellationToken.None);
+            }
+            catch (Exception)
+            {
+                // gone already
+            }
+            return;
+        }
         _logger.LogInformation("Event WebSocket client connected (id={ClientId}, v{Protocol})", client.Id, protocol);
 
         var writer = Task.Run(() => WriteLoopAsync(client));
@@ -346,7 +370,16 @@ public class CliEventSocketManager : ICliEventSocketManager
             if (bridge == null || client.Principal == null) return;
             try
             {
-                var fresh = await bridge.RevalidateAsync(client.Principal, false);
+                CliPrincipal? fresh;
+                await _revalidating.WaitAsync();
+                try
+                {
+                    fresh = await bridge.RevalidateAsync(client.Principal, false);
+                }
+                finally
+                {
+                    _revalidating.Release();
+                }
                 if (fresh == null) await CloseAsync(client, 4401, SessionBoundSockets.SessionEndedReason);
                 else client.Principal = fresh;
             }

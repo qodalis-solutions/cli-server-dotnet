@@ -138,6 +138,23 @@ public class EventSocketTests
         Assert.Equal((20, 1000), (options.Sockets.PerUser, options.Sockets.Total));
     }
 
+    [Fact]
+    public async Task ManySocketsConnectingAtOnce_NeverGoPastThePerUserLimit()
+    {
+        var options = new CliServerOptions();
+        options.Sockets.PerUser = 3;
+        var (manager, _) = EventTestBuses.SocketsWith(options, Jobs);
+        using var _m = manager;
+        using var cts = new CancellationTokenSource();
+        var sockets = Enumerable.Range(0, 12).Select(_ => new ScriptedSocket()).ToList();
+        var connections = sockets.Select(s => Task.Run(() => manager.HandleConnectionAsync(s, cts.Token, "x", Person("same")))).ToList();
+        await Task.Delay(500);
+        var accepted = sockets.Count(s => s.SentCloseStatus != WebSocketCloseStatus.PolicyViolation);
+        cts.Cancel();
+        await Task.WhenAll(connections);
+        Assert.Equal(3, accepted);
+    }
+
     /// <summary>A socket a test drives: frames it receives are queued by <see cref="Receive"/>, what the server sends is listed, and a <see cref="Gate"/> can hold the sends.</summary>
     private sealed class SwitchBridge : ICliAuthBridge
     {
