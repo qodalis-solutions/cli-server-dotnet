@@ -20,12 +20,12 @@ public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCo
         _caller = caller ?? (() => null);
         Processors =
         [
-            new Sub("stats", "The cache's backend, size and counters per namespace", [CliRoutePolicy.CacheRead], [P("namespace", "Only this namespace"), P("json", "Print the result as JSON", CommandParameterType.Boolean)], Stats),
+            new Sub("stats", "The cache's backend, size and counters per namespace", [CliRoutePolicy.CacheRead], [P("namespace", "Only this namespace"), P("store", "main (default), memory (this copy's level in two-level mode) or local"), P("json", "Print the result as JSON", CommandParameterType.Boolean)], Stats),
             new Sub("keys", "The keys of a namespace (cache keys [--namespace <n>] [--q <text>])", [CliRoutePolicy.CacheRead],
-                [P("namespace", "Only this namespace"), P("q", "Text in the key"), P("page", "Page, from 1", CommandParameterType.Number), P("size", "Rows per page (1 to 100)", CommandParameterType.Number), P("json", "Print the result as JSON", CommandParameterType.Boolean)], Keys),
-            new Sub("get", "One entry with its value (cache get <key>)", [CliRoutePolicy.CacheManage], [P("key", "The key")], Get),
+                [P("namespace", "Only this namespace"), P("store", "main (default), memory or local"), P("q", "Text in the key"), P("page", "Page, from 1", CommandParameterType.Number), P("size", "Rows per page (1 to 100)", CommandParameterType.Number), P("json", "Print the result as JSON", CommandParameterType.Boolean)], Keys),
+            new Sub("get", "One entry with its value (cache get <key>)", [CliRoutePolicy.CacheManage], [P("key", "The key"), P("store", "main (default), memory or local")], Get),
             new Sub("clear", "Deletes entries (cache clear --key <k> | --tag <t> | --namespace <n> | --all)", [CliRoutePolicy.CacheManage],
-                [P("key", "One key"), P("tag", "Every entry of a tag"), P("namespace", "A whole namespace"), P("all", "Everything", CommandParameterType.Boolean), P("yes", "Do not ask to confirm", CommandParameterType.Boolean)], Clear),
+                [P("store", "main (default), memory or local: memory and local clear this copy only"), P("key", "One key"), P("tag", "Every entry of a tag"), P("namespace", "A whole namespace"), P("all", "Everything", CommandParameterType.Boolean), P("yes", "Do not ask to confirm", CommandParameterType.Boolean)], Clear),
         ];
     }
 
@@ -52,6 +52,8 @@ public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCo
 
     private static string? Arg(CliProcessCommand c, string name) => CliEventsCommandProcessor.Arg(c, name);
 
+    private static string? Text(CliProcessCommand c, string name) => Arg(c, name) is { Length: > 0 } v && v != "true" ? v : null;
+
     private static bool Flag(CliProcessCommand c, string name) => CliEventsCommandProcessor.Flag(c, name);
 
     private static int Int(CliProcessCommand c, string name, int fallback, int min, int max) =>
@@ -61,11 +63,18 @@ public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCo
 
     private async Task<int> Stats(CliProcessCommand c, ICliOutput o, CancellationToken ct)
     {
-        var stats = await Api().StatsAsync();
+        var store = Text(c, "store");
+        CliCacheStats stats;
+        try
+        {
+            stats = await Api().StatsAsync(store);
+        }
+        catch (CliCacheApiException e) { o.Error($"Error: {e.Message}"); return 1; }
         var only = Arg(c, "namespace") is { Length: > 0 } n && n != "true" ? n : null;
-        var rows = stats.Namespaces.Where(x => only == null || x.Name == only || x.Name == only + " (local)").ToList();
-        if (Flag(c, "json")) { o.Json(new { stats.Backend, stats.Shared, stats.Lists, stats.Entries, stats.Bytes, stats.MaxEntries, stats.MaxBytes, stats.DefaultTtl, namespaces = rows }); return 0; }
-        o.Text($"Backend {stats.Backend} ({(stats.Shared ? "shared" : "this copy only")}), {stats.Entries} entries, {Kb(stats.Bytes)}, default ttl {stats.DefaultTtl} s");
+        var rows = stats.Namespaces.Where(x => only == null || x.Name == only).ToList();
+        if (Flag(c, "json")) { o.Json(new { stats.Backend, stats.Shared, stats.Lists, stats.Entries, stats.Bytes, stats.MaxEntries, stats.MaxBytes, stats.DefaultTtl, namespaces = rows, stores = stats.Stores }); return 0; }
+        o.Text($"Store {store ?? "main"}: {stats.Backend} ({(stats.Shared ? "shared" : "this copy only")}), {stats.Entries} entries, {Kb(stats.Bytes)}, default ttl {stats.DefaultTtl} s");
+        if (stats.Stores.Count > 1) o.Text("Stores: " + string.Join(", ", stats.Stores.Select(x => $"{x.Id} ({x.Kind}, {x.Entries} entries)")));
         if (rows.Count == 0) { o.Info("No namespaces."); return 0; }
         o.Table(rows.Select(x => new object?[] { x.Name, x.Entries, Kb(x.Bytes), x.Hits, x.Misses, x.Hits + x.Misses == 0 ? "" : $"{100.0 * x.Hits / (x.Hits + x.Misses):F0}%", x.Evictions }),
             [Col.Code("Namespace"), Col.Text("Entries"), Col.Text("Size"), Col.Text("Hits"), Col.Text("Misses"), Col.Text("Hit rate"), Col.Text("Evictions")]);
@@ -77,7 +86,13 @@ public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCo
         var (page, size) = (Int(c, "page", 1, 1, 1_000_000), Int(c, "size", 20, 1, 100));
         var ns = Arg(c, "namespace") is { Length: > 0 } n && n != "true" ? n : null;
         var q = Arg(c, "q") is { Length: > 0 } t && t != "true" ? t : null;
-        var (items, total) = await Api().KeysAsync(ns, q, page, size);
+        (IReadOnlyList<Qodalis.Cli.Abstractions.Cache.CliCacheKeyInfo> items, int total) found;
+        try
+        {
+            found = await Api().KeysAsync(Text(c, "store"), ns, q, page, size);
+        }
+        catch (CliCacheApiException e) { o.Error($"Error: {e.Message}"); return 1; }
+        var (items, total) = found;
         if (Flag(c, "json")) { o.Json(new { items, total }); return 0; }
         if (items.Count == 0) { o.Info("No keys."); return 0; }
         o.Table(items.Select(k => new object?[] { k.Key, k.Bytes, k.ExpiresAt, string.Join(", ", k.Tags) }), [Col.Code("Key"), Col.Text("Bytes"), Col.Text("Expires"), Col.Text("Tags")],
@@ -90,9 +105,9 @@ public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCo
         var key = Arg(c, "key") is { Length: > 0 } k && k != "true" ? k : c.Value;
         try
         {
-            var entry = await Api().EntryAsync(key);
+            var entry = await Api().EntryAsync(Text(c, "store"), key);
             o.Text($"{entry.Key}  {entry.Bytes} bytes, expires {entry.ExpiresAt}{(entry.Tags.Count > 0 ? ", tags " + string.Join(", ", entry.Tags) : "")}");
-            o.Text(entry.Private == true ? "(the value of a stored HTTP answer is not shown)" : entry.Value + (entry.Truncated == true ? " ..." : ""));
+            o.Text(entry.Private == true ? $"(private: the value is never shown, {entry.Size} bytes)" : entry.Value + (entry.Truncated == true ? " ..." : ""));
             return 0;
         }
         catch (CliCacheApiException e) { o.Error($"Error: {e.Message}"); return 1; }
@@ -104,7 +119,7 @@ public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCo
         var all = Flag(c, "all");
         try
         {
-            var deleted = await Api().ClearAsync(Text("key"), Text("tag"), Text("namespace"), all, _caller());
+            var deleted = await Api().ClearAsync(Text("store"), Text("key"), Text("tag"), Text("namespace"), all, _caller());
             o.Success($"Deleted {deleted} {(deleted == 1 ? "entry" : "entries")}.");
             return 0;
         }

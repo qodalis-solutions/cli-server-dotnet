@@ -14,8 +14,19 @@ namespace Qodalis.Cli.Plugin.Cache.Redis;
 /// delete is retried with backoff until it succeeds, and the announcement goes out all the same. With the memory event transport other copies learn nothing and their memory is stale for
 /// 30 seconds at most.
 /// </summary>
-public sealed class HybridCacheStore : ICliCacheStore, IAsyncDisposable
+public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, IAsyncDisposable
 {
+    private long _memoryHits, _memoryMisses;
+
+    /// <inheritdoc />
+    public ICliCacheStore Memory => _front;
+
+    /// <inheritdoc />
+    public long MemoryHits => Interlocked.Read(ref _memoryHits);
+
+    /// <inheritdoc />
+    public long MemoryMisses => Interlocked.Read(ref _memoryMisses);
+
     public const int FrontEntries = 2000;
     public const int FrontSeconds = 30;
 
@@ -198,7 +209,12 @@ public sealed class HybridCacheStore : ICliCacheStore, IAsyncDisposable
     {
         if (IsPending(key)) return null;
         var near = await _front.GetAsync(key, ct);
-        if (near != null) return near;
+        if (near != null)
+        {
+            Interlocked.Increment(ref _memoryHits);
+            return near;
+        }
+        Interlocked.Increment(ref _memoryMisses);
         var before = Interlocked.Read(ref _drops);
         var stored = await _back.GetAsync(key, ct);
         if (stored == null || IsPending(key, stored.Tags)) return null;

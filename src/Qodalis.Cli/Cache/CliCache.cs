@@ -34,8 +34,14 @@ public sealed class CliCacheInit
 /// <summary>What the stats say of one namespace.</summary>
 public sealed record CliCacheNamespaceStats(string Name, int Entries, long Bytes, long Hits, long Misses, long Sets, long Evictions, long Rejected, long FactoryCount, long FactoryMs);
 
-/// <summary>What <c>GET /cache/stats</c> answers.</summary>
-public sealed record CliCacheStats(string Backend, bool Shared, bool Lists, int Entries, long Bytes, int? MaxEntries, long? MaxBytes, int DefaultTtl, IReadOnlyList<CliCacheNamespaceStats> Namespaces);
+/// <summary>One cache the server holds (contract 24.1): <c>main</c>, this copy's <c>memory</c> level in two-level mode, and <c>local</c>.</summary>
+public sealed record CliCacheStoreRow(string Id, string Kind, bool Shared, bool Lists, int Entries, long Bytes, int? MaxEntries, long? MaxBytes, long Hits, long Misses, long Evictions);
+
+/// <summary>What <c>GET /cache/stats</c> answers: the totals and namespaces of the asked store (<c>main</c> by default) and every store the server holds.</summary>
+public sealed record CliCacheStats(string Backend, bool Shared, bool Lists, int Entries, long Bytes, int? MaxEntries, long? MaxBytes, int DefaultTtl, IReadOnlyList<CliCacheNamespaceStats> Namespaces, IReadOnlyList<CliCacheStoreRow> Stores);
+
+/// <summary>A store of the server as the API reaches it: the store, and the cache that owns its counters and invalidation (none for a memory level).</summary>
+public sealed record CliCacheTarget(string Id, ICliCacheStore Store, CliCache? Owner, ICliTwoLevelCacheStore? Level);
 
 /// <summary>
 /// The cache of the server (contract section 11): serialization, namespaces, single flight, stale-while-revalidate and counters over a store. A store that fails is never
@@ -532,65 +538,141 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
 
     // ------------------------------------------------------------------ for the API and the commands
 
-    private static CliCacheNamespaceStats Row(string name, string suffix, CliCacheStoreNamespace? size, Counters? c) =>
-        new(name + suffix, size?.Entries ?? 0, size?.Bytes ?? 0, c?.Hits ?? 0, c?.Misses ?? 0, c?.Sets ?? 0, c?.Evictions ?? 0, c?.Rejected ?? 0, c?.FactoryCount ?? 0, c?.FactoryMs ?? 0);
+    private static CliCacheNamespaceStats Row(string name, CliCacheStoreNamespace? size, Counters? c) =>
+        new(name, size?.Entries ?? 0, size?.Bytes ?? 0, c?.Hits ?? 0, c?.Misses ?? 0, c?.Sets ?? 0, c?.Evictions ?? 0, c?.Rejected ?? 0, c?.FactoryCount ?? 0, c?.FactoryMs ?? 0);
 
-    public async Task<CliCacheStats> StatisticsAsync()
+    public const string MainStore = "main", MemoryStore = "memory", LocalStore = "local";
+
+    /// <summary>The ids of the stores this server holds: main always, memory in two-level mode, local when there is one.</summary>
+    public IReadOnlyList<string> StoreIds => [MainStore, .. Store is ICliTwoLevelCacheStore ? new[] { MemoryStore } : [], .. _local != null ? new[] { LocalStore } : []];
+
+    /// <summary>The store with this id (<c>main</c> when null or empty); null for an unknown one.</summary>
+    public CliCacheTarget? FindStore(string? id) => (string.IsNullOrEmpty(id) ? MainStore : id) switch
     {
-        var stored = await Guard(() => Store.StatsAsync(), new CliCacheStoreStats(0, 0, []));
-        var names = stored.Namespaces.Select(n => n.Name).Concat(_counters.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
-        var rows = names.Select(name => Row(name, "", stored.Namespaces.FirstOrDefault(n => n.Name == name), _counters.GetValueOrDefault(name))).ToList();
-        if (_local is { } local)
+        MainStore => new CliCacheTarget(MainStore, Store, this, null),
+        MemoryStore when Store is ICliTwoLevelCacheStore level => new CliCacheTarget(MemoryStore, level.Memory, null, level),
+        LocalStore when _local != null => new CliCacheTarget(LocalStore, _local.Store, _local, null),
+        _ => null,
+    };
+
+    private Task<T> GuardOf<T>(CliCacheTarget target, Func<Task<T>> call, T fallback) => target.Owner != null ? target.Owner.Guard(call, fallback) : Quietly(call, fallback);
+
+    private static async Task<T> Quietly<T>(Func<Task<T>> call, T fallback)
+    {
+        try
         {
-            var sizes = (await local.Store.StatsAsync()).Namespaces;
-            var localNames = sizes.Select(n => n.Name).Concat(local._counters.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
-            rows.AddRange(localNames.Select(name => Row(name, " (local)", sizes.FirstOrDefault(n => n.Name == name), local._counters.GetValueOrDefault(name))));
+            return await call();
         }
-        return new CliCacheStats(Store.Name, Store.Shared, Store.Lists, stored.Entries, stored.Bytes, Store.Limits?.MaxEntries, Store.Limits?.MaxBytes, DefaultTtl, rows);
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return fallback;
+        }
+    }
+
+    private static string KindOf(ICliCacheStore store) => store.Name switch { "hybrid" => "redis", var name => name };
+
+    private async Task<(CliCacheStoreRow Row, CliCacheStoreStats Stored)> StoreRowAsync(CliCacheTarget target)
+    {
+        // each store reports its own health: the local one answering must not clear the main store's failure
+        var empty = new CliCacheStoreStats(0, 0, []);
+        var stored = target.Owner != null ? await target.Owner.Guard(() => target.Store.StatsAsync(), empty) : await Quietly(() => target.Store.StatsAsync(), empty);
+        long hits = target.Level?.MemoryHits ?? 0, misses = target.Level?.MemoryMisses ?? 0, evictions = 0;
+        if (target.Owner != null)
+            foreach (var c in target.Owner._counters.Values) { hits += Interlocked.Read(ref c.Hits); misses += Interlocked.Read(ref c.Misses); evictions += Interlocked.Read(ref c.Evictions); }
+        // a two-level main is shown as the shared store behind it; the memory level is its own row
+        var row = new CliCacheStoreRow(target.Id, KindOf(target.Store), target.Store.Shared, target.Store.Lists, stored.Entries, stored.Bytes, target.Store.Limits?.MaxEntries, target.Store.Limits?.MaxBytes, hits, misses, evictions);
+        return (row, stored);
+    }
+
+    public async Task<CliCacheStats> StatisticsAsync(string? store = null)
+    {
+        var asked = FindStore(store) ?? throw new ArgumentException($"unknown store {store}", nameof(store));
+        var stores = new List<CliCacheStoreRow>();
+        (CliCacheStoreRow Row, CliCacheStoreStats Stored) chosen = default;
+        foreach (var id in StoreIds)
+        {
+            var one = await StoreRowAsync(FindStore(id)!);
+            stores.Add(one.Row);
+            if (id == asked.Id) chosen = one;
+        }
+        var counters = asked.Owner?._counters ?? new ConcurrentDictionary<string, Counters>();
+        var names = chosen.Stored.Namespaces.Select(n => n.Name).Concat(counters.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+        var rows = names.Select(name => Row(name, chosen.Stored.Namespaces.FirstOrDefault(n => n.Name == name), counters.GetValueOrDefault(name))).ToList();
+        var r = chosen.Row;
+        return new CliCacheStats(asked.Store.Name, r.Shared, r.Lists, r.Entries, r.Bytes, r.MaxEntries, r.MaxBytes, DefaultTtl, rows, stores);
     }
 
     /// <summary>The keys of a namespace (all when null), sorted, filtered by text, paged; empty when the store cannot list.</summary>
-    public async Task<(IReadOnlyList<CliCacheKeyInfo> Items, int Total)> KeysAsync(string? ns, string q, int page, int size)
+    public async Task<(IReadOnlyList<CliCacheKeyInfo> Items, int Total)> KeysAsync(string? ns, string q, int page, int size, string? store = null)
     {
         IReadOnlyList<CliCacheKeyInfo> none = [];
-        if (!Store.Lists) return (none, 0);
+        var target = FindStore(store) ?? throw new ArgumentException($"unknown store {store}", nameof(store));
+        if (!target.Store.Lists) return (none, 0);
         if (ns == "default")
         {
             // Keys without a `:`: the store filters by prefix only, so read them all and cut here
-            var all = await Guard(() => Store.KeysAsync("", q, 1, int.MaxValue), (none, 0));
+            var all = await GuardOf(target, () => target.Store.KeysAsync("", q, 1, int.MaxValue), (none, 0));
             var own = all.Item1.Where(k => !k.Key.Contains(':')).ToList();
             var from = Math.Max(0, (page - 1) * size);
             return ([.. own.Skip(from).Take(size)], own.Count);
         }
-        return await Guard(() => Store.KeysAsync(string.IsNullOrEmpty(ns) ? "" : $"{ns}:", q, page, size), (none, 0));
+        return await GuardOf(target, () => target.Store.KeysAsync(string.IsNullOrEmpty(ns) ? "" : $"{ns}:", q, page, size), (none, 0));
     }
 
     public sealed record CliCacheEntryView(string Key, int Bytes, string ExpiresAt, IReadOnlyList<string> Tags, string Value);
 
-    /// <summary>One entry with its value text; null when not there.</summary>
-    public async Task<CliCacheEntryView?> EntryAsync(string key)
+    /// <summary>One entry of a store with its value text; null when not there.</summary>
+    public async Task<CliCacheEntryView?> EntryAsync(string key, string? store = null)
     {
         Check(key);
-        var stored = await Read(key);
+        var target = FindStore(store) ?? throw new ArgumentException($"unknown store {store}", nameof(store));
+        var stored = await GuardOf(target, () => target.Store.GetAsync(key), null);
         if (stored == null || Now >= stored.StaleUntil) return null;
         return new CliCacheEntryView(key, Encoding.UTF8.GetByteCount(stored.Value), CliCacheTime.Iso(stored.ExpiresAt), stored.Tags, stored.Value);
     }
 
-    /// <summary>Deletes a namespace; answers how many entries went.</summary>
-    public async Task<int> ClearNamespaceAsync(string ns)
+    /// <summary>Deletes a key in a store (this copy only for <c>memory</c> and <c>local</c>).</summary>
+    public async Task<bool> DeleteInAsync(string? store, string key)
     {
-        var local = _local != null ? await _local.ClearNamespaceAsync(ns) : 0;
+        var target = FindStore(store) ?? throw new ArgumentException($"unknown store {store}", nameof(store));
+        if (target.Owner != null) return await target.Owner.DeleteAsync(key);
+        Check(key);
+        return await GuardOf(target, () => target.Store.DeleteAsync(key), false);
+    }
+
+    /// <summary>Deletes a tag in a store.</summary>
+    public async Task<int> DeleteTagInAsync(string? store, string tag)
+    {
+        var target = FindStore(store) ?? throw new ArgumentException($"unknown store {store}", nameof(store));
+        if (target.Owner != null) return await target.Owner.DeleteByTagAsync(tag);
+        return await GuardOf(target, () => target.Store.DeleteByTagAsync(tag, true), 0);
+    }
+
+    /// <summary>Deletes a namespace of a store; answers how many entries went.</summary>
+    public async Task<int> ClearNamespaceInAsync(string? store, string ns)
+    {
+        var target = FindStore(store) ?? throw new ArgumentException($"unknown store {store}", nameof(store));
         if (ns == "default")
         {
             var n = 0;
-            foreach (var k in (await KeysAsync("default", "", 1, int.MaxValue)).Items)
-                if (await DeleteAsync(k.Key)) n++;
-            return n + local;
+            foreach (var k in (await KeysAsync("default", "", 1, int.MaxValue, target.Id)).Items)
+                if (await DeleteInAsync(target.Id, k.Key)) n++;
+            return n;
         }
-        return await DeleteByPrefixAsync($"{ns}:") + local;
+        return target.Owner != null ? await target.Owner.DeleteByPrefixAsync($"{ns}:") : await GuardOf(target, () => target.Store.DeleteByPrefixAsync($"{ns}:", true), 0);
     }
 
-    public async Task<int> ClearAllAsync() => await DeleteByPrefixAsync("") + (_local != null ? await _local.ClearAllAsync() : 0);
+    /// <summary>Deletes everything of a store. Clearing <c>main</c> in two-level mode clears the shared store and every copy drops its memory level.</summary>
+    public async Task<int> ClearAllInAsync(string? store)
+    {
+        var target = FindStore(store) ?? throw new ArgumentException($"unknown store {store}", nameof(store));
+        return target.Owner != null ? await target.Owner.DeleteByPrefixAsync("") : await GuardOf(target, () => target.Store.DeleteByPrefixAsync("", true), 0);
+    }
+
+    /// <summary>Deletes a namespace of the main store; answers how many entries went.</summary>
+    public Task<int> ClearNamespaceAsync(string ns) => ClearNamespaceInAsync(MainStore, ns);
+
+    public Task<int> ClearAllAsync() => ClearAllInAsync(MainStore);
 
     public async Task StartAsync(string instanceId, ICliEventBus bus, CancellationToken ct = default)
     {
