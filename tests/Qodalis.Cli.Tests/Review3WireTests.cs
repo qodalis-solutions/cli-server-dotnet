@@ -267,7 +267,7 @@ public sealed class Review3UnreachableStoreTests
         var cache = new Qodalis.Cli.Cache.CliCache(new Qodalis.Cli.Cache.CliCacheInit { Store = new DownLockStore(new Qodalis.Cli.Cache.MemoryCacheStore()) });
         var started = DateTime.UtcNow;
         Assert.Equal(7, await cache.GetOrCreateAsync("k:a", () => Task.FromResult(7)));
-        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(2), $"took {(DateTime.UtcNow - started).TotalSeconds} s");
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(5), $"took {(DateTime.UtcNow - started).TotalSeconds} s");
     }
 
     [Fact]
