@@ -68,6 +68,27 @@ public sealed class FlowStepsCatalogCache(FlowStepRegistry registry)
     }
 }
 
+/// <summary>The JSON Schema of <c>GET /schema</c>: serialized (and its ETag made) once per registry signature.</summary>
+public sealed class FlowYamlSchemaCache
+{
+    private readonly object _lock = new();
+    private (string Signature, string Text, string ETag)? _cached;
+
+    public (string Text, string ETag) Get((JsonObject Schema, string Signature) built)
+    {
+        lock (_lock)
+        {
+            if (_cached is not { } c || c.Signature != built.Signature)
+            {
+                var text = built.Schema.ToJsonString();
+                var etag = $"\"{Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant()[..20]}\"";
+                _cached = c = (built.Signature, text, etag);
+            }
+            return (c.Text, c.ETag);
+        }
+    }
+}
+
 /// <summary>
 /// The flows API (<c>/api/v1/qcli/flows</c>): thin over <see cref="FlowsService"/>, which makes every decision (permissions, limits, errors). The
 /// gate is <c>flows:read</c>; the service checks <c>edit</c>, <c>publish</c> and <c>run</c> per action. A caller without a sign-in (a server
@@ -77,12 +98,15 @@ public sealed class FlowStepsCatalogCache(FlowStepRegistry registry)
 [Route(Prefix)]
 [FlowsErrors]
 [FlowsJson]
-public sealed class FlowsController(FlowsService flows, FlowStepsCatalogCache catalog) : ControllerBase
+public sealed class FlowsController(FlowsService flows, FlowStepsCatalogCache catalog, FlowYamlSchemaCache schema) : ControllerBase
 {
     public const string Prefix = "/api/v1/qcli/flows";
 
     /// <summary>The most a body takes (2 MB, as Node's <c>json({ limit: '2mb' })</c>).</summary>
     public const int BodyLimit = 2 * 1024 * 1024;
+
+    /// <summary>The most the YAML routes take (256 KB).</summary>
+    public const int YamlBodyLimit = 256 * 1024;
 
     private CliPrincipal Caller => HttpContext.GetCliPrincipal() ?? FlowsService.SystemCaller;
 
@@ -94,7 +118,7 @@ public sealed class FlowsController(FlowsService flows, FlowStepsCatalogCache ca
     private string? Q(string name) => Request.Query.TryGetValue(name, out var v) ? v.FirstOrDefault() : null;
 
     /// <summary>The JSON object of the body: {} without one or for anything but an object (a body that is not JSON is 400, one over the limit 413).</summary>
-    private async Task<JsonObject> BodyAsync(CancellationToken ct)
+    private async Task<JsonObject> BodyAsync(CancellationToken ct, int limit = BodyLimit)
     {
         if (!Request.HasJsonContentType()) return [];
         using var buffer = new MemoryStream();
@@ -102,7 +126,8 @@ public sealed class FlowsController(FlowsService flows, FlowStepsCatalogCache ca
         int read;
         while ((read = await Request.Body.ReadAsync(chunk, ct)) > 0)
         {
-            if (buffer.Length + read > BodyLimit) throw new FlowsException(413, "too_large", "the body is too large");
+            if (buffer.Length + read > limit)
+                throw new FlowsException(413, "too_large", limit == BodyLimit ? "the body is too large" : $"the body is at most {limit / 1024} KB");
             buffer.Write(chunk, 0, read);
         }
         if (buffer.Length == 0) return [];
@@ -127,6 +152,12 @@ public sealed class FlowsController(FlowsService flows, FlowStepsCatalogCache ca
 
     private static bool Flag(string? value) => value is "true" or "1";
 
+    private bool NotModified(string etag)
+    {
+        var given = Request.Headers.IfNoneMatch.ToString();
+        return given.Length > 0 && given.Split(',').Select(t => t.Trim()).Any(t => t == etag || t == $"W/{etag}" || t == "*");
+    }
+
     // ---------------------------------------------------------------- the step catalog
 
     /// <summary>The step catalog, with an <c>ETag</c> the Console keeps it by for the session (304 to <c>If-None-Match</c>).</summary>
@@ -136,9 +167,48 @@ public sealed class FlowsController(FlowsService flows, FlowStepsCatalogCache ca
         var (text, etag) = catalog.Get(flows.StepCatalog(Caller));
         Response.Headers.ETag = etag;
         Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
-        var given = Request.Headers.IfNoneMatch.ToString();
-        if (given.Length > 0 && given.Split(',').Select(t => t.Trim()).Any(t => t == etag || t == $"W/{etag}" || t == "*")) return StatusCode(StatusCodes.Status304NotModified);
+        if (NotModified(etag)) return StatusCode(StatusCodes.Status304NotModified);
         return Content(text, "application/json");
+    }
+
+    // ---------------------------------------------------------------- YAML (literal segments: they win over {id})
+
+    /// <summary>The JSON Schema of a flow written as YAML, built from the step types available now (<c>ETag</c> like the step catalog).</summary>
+    [HttpGet("schema")]
+    public IActionResult Schema()
+    {
+        var (text, etag) = schema.Get(flows.YamlSchema(Caller));
+        Response.Headers.ETag = etag;
+        Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
+        if (NotModified(etag)) return StatusCode(StatusCodes.Status304NotModified);
+        return Content(text, "application/json");
+    }
+
+    /// <summary>Reads a text and answers <c>{ flows, errors }</c>; nothing is written.</summary>
+    [HttpPost("yaml/check")]
+    public async Task<IActionResult> YamlCheck(CancellationToken ct)
+    {
+        var body = await BodyAsync(ct, YamlBodyLimit);
+        return Ok(await flows.YamlCheckAsync(Caller, Take(body, "yaml"), Take(body, "defaults"), ct));
+    }
+
+    /// <summary>YAML text of stored flows (<c>ids</c>) or of the definition in the body.</summary>
+    [HttpPost("yaml")]
+    public async Task<IActionResult> Yaml(CancellationToken ct)
+    {
+        var body = await BodyAsync(ct, YamlBodyLimit);
+        return Ok(await flows.ToYamlAsync(Caller, new FlowYamlExportRequest
+        {
+            Ids = Take(body, "ids"), Name = Take(body, "name"), Title = Take(body, "title"), Description = Take(body, "description"), Enabled = Take(body, "enabled"), Definition = Take(body, "definition"),
+        }, ct));
+    }
+
+    /// <summary>Imports the flows of a text as drafts, all or none.</summary>
+    [HttpPost("import")]
+    public async Task<IActionResult> Import(CancellationToken ct)
+    {
+        var body = await BodyAsync(ct, YamlBodyLimit);
+        return Ok(await flows.ImportYamlAsync(Caller, Take(body, "yaml"), Take(body, "overwrite"), ct));
     }
 
     // ---------------------------------------------------------------- runs

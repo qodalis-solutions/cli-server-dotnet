@@ -6,15 +6,16 @@ using Qodalis.Cli.Abstractions;
 using Qodalis.Cli.Abstractions.Helpers;
 using Qodalis.Cli.Expressions;
 using Qodalis.Cli.Models;
+using Qodalis.Cli.Plugin.Flows.Yaml;
 using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Plugin.Flows;
 
 /// <summary>
 /// The <c>flows</c> terminal commands (output v2): <c>list</c>, <c>show</c>, <c>validate</c>, <c>publish</c>, <c>enable</c>, <c>disable</c>,
-/// <c>duplicate</c>, <c>delete</c>, <c>run</c>, <c>steps</c> and <c>runs [list|show|cancel|retry|prune]</c>. They run as the calling principal (a server
+/// <c>duplicate</c>, <c>delete</c>, <c>run</c>, <c>steps</c>, <c>runs [list|show|cancel|retry|prune]</c> and the YAML ones: <c>check</c>, <c>export</c>, <c>import</c> (and <c>show --yaml</c>). They run as the calling principal (a server
 /// without sign-in: the system) and call <see cref="FlowsService"/>, so the API's permissions and audit apply; a refused or failed command is one
-/// <c>Error:</c> line and exit code 1. The YAML commands come with their own part.
+/// <c>Error:</c> line and exit code 1.
 /// </summary>
 public sealed class FlowsCommands : FlowsProcessor
 {
@@ -28,6 +29,7 @@ public sealed class FlowsCommands : FlowsProcessor
             new FlowsList(services), new FlowsShow(services), new FlowsValidate(services), new FlowsPublish(services),
             new FlowsEnable(services, "enable"), new FlowsEnable(services, "disable"), new FlowsDuplicate(services), new FlowsDelete(services),
             new FlowsRun(services), new FlowsRuns(services), new FlowsSteps(services),
+            new FlowsCheck(services), new FlowsExport(services), new FlowsImport(services),
         ];
     }
 
@@ -175,11 +177,18 @@ internal sealed class FlowsShow : FlowsProcessor
     {
         TakesValue();
         RequiredPermissions = [FlowsPermissions.Read];
-        Parameters = [JsonParam()];
+        Parameters = [Param("yaml", "Print the flow as YAML", CommandParameterType.Boolean), JsonParam()];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
     {
+        if (Flag(command, "yaml"))
+        {
+            var text = await Service.ToYamlAsync(caller, new FlowYamlExportRequest { Ids = new JsonArray(NameOf(command, "flows show <name> --yaml")) }, ct);
+            if (Flag(command, "json")) return Json(output, text);
+            output.Text(text.Yaml.TrimEnd('\n'));
+            return 0;
+        }
         var flow = await Service.GetAsync(caller, NameOf(command, "flows show <name>"), ct);
         if (Flag(command, "json")) return Json(output, flow);
         output.Heading($"{flow.Name}: {flow.Title}", icon: "file");
@@ -374,6 +383,77 @@ internal sealed class FlowsSteps : FlowsProcessor
             catalog.Select(s => new object?[] { s.Type, s.Group, s.Title, s.Available, string.Join(", ", s.RequiredPermissions) }).ToList(),
             [Col.Code("Type"), Col.Text("Group"), Col.Text("Title"), Col.Bool("Available"), Col.Text("Permissions")]);
         return Task.FromResult(0);
+    }
+}
+
+internal sealed class FlowsCheck : FlowsProcessor
+{
+    public FlowsCheck(IServiceProvider services) : base(services, "check", "Checks YAML text and lists the problems as line:column code message; nothing is saved (exit 1 when there are any)")
+    {
+        RequiredPermissions = [FlowsPermissions.Read];
+        Parameters = [Param("definition", "The flow as YAML or JSON text", CommandParameterType.String, required: true), JsonParam()];
+        Examples = [new CliCommandExample("flows check --definition 'name: x\\ntrigger:\\n  type: manual'")];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var yaml = Text(command, "definition");
+        var result = await Service.YamlCheckAsync(caller, yaml == null ? null : JsonValue.Create(yaml), null, ct);
+        if (Flag(command, "json")) Json(output, result);
+        else if (result.Errors.Count == 0)
+            output.Success($"{result.Flows.Count} flow(s) read without problems{(result.Flows.Count > 0 ? $": {string.Join(", ", result.Flows.Select(f => f.Name))}" : "")}.");
+        else foreach (var e in result.Errors) output.Error($"{e.Line}:{e.Column} {e.Code} {e.Message}");
+        return result.Errors.Count == 0 ? 0 : 1;
+    }
+}
+
+internal sealed class FlowsExport : FlowsProcessor
+{
+    public FlowsExport(IServiceProvider services) : base(services, "export", "Prints a flow as YAML (--json: { yaml })")
+    {
+        TakesValue();
+        RequiredPermissions = [FlowsPermissions.Read];
+        Parameters = [JsonParam()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var result = await Service.ToYamlAsync(caller, new FlowYamlExportRequest { Ids = new JsonArray(NameOf(command, "flows export <name>")) }, ct);
+        if (Flag(command, "json")) return Json(output, result);
+        output.Text(result.Yaml.TrimEnd('\n'));
+        return 0;
+    }
+}
+
+internal sealed class FlowsImport : FlowsProcessor
+{
+    public FlowsImport(IServiceProvider services) : base(services, "import", "Imports the flows of YAML or JSON text as drafts, all or none (--overwrite replaces the draft of an existing flow)")
+    {
+        RequiredPermissions = [FlowsPermissions.Edit];
+        Parameters =
+        [
+            Param("definition", "The flow as YAML or JSON text", CommandParameterType.String, required: true),
+            Param("overwrite", "Replace the draft of a flow of the same name", CommandParameterType.Boolean), JsonParam(),
+        ];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        try
+        {
+            var yaml = Text(command, "definition");
+            var result = await Service.ImportYamlAsync(caller, yaml == null ? null : JsonValue.Create(yaml), JsonValue.Create(Flag(command, "overwrite")), ct);
+            if (Flag(command, "json")) return Json(output, result);
+            foreach (var f in result.Flows) output.Success($"{f.Name} {(f.Created ? "created" : "replaced")}.");
+            return 0;
+        }
+        catch (FlowsException ex) when (ex.Code == "invalid_yaml" && !Flag(command, "json"))
+        {
+            foreach (var e in ex.Details?["errors"] as JsonArray ?? [])
+                output.Error($"{e?["line"]}:{e?["column"]} {e?["code"]} {e?["message"]}");
+            output.Error("Error: nothing was imported");
+            return 1;
+        }
     }
 }
 

@@ -1,15 +1,16 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Qodalis.Cli.Expressions;
+using System.Text.Json.Serialization;
 using YamlDotNet.Core;
 
 namespace Qodalis.Cli.Plugin.Flows.Yaml;
 
 /// <summary>One problem of a text: <c>Line</c> and <c>Column</c> count from 1 from the start of the whole text.</summary>
-public sealed record FlowYamlError(int Line, int Column, string Code, string Message, string? Field = null);
+public sealed record FlowYamlError(int Line, int Column, string Code, string Message, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Field = null);
 
 /// <summary>A flow read from YAML: the stored shape plus the line of its document and the warnings of its validation.</summary>
-public sealed record FlowYamlDocument(string Name, string Title, string? Description, bool? Enabled, JsonObject Definition, int Line, IReadOnlyList<FlowIssue> Issues);
+public sealed record FlowYamlDocument(string Name, string Title, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Description, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Enabled, JsonObject Definition, int Line, IReadOnlyList<FlowIssue> Issues);
 
 /// <summary>What <see cref="FlowYamlReader.Read"/> gives: the flows of the documents without errors, and every error. A document with errors has no entry in <c>Flows</c>.</summary>
 public sealed record FlowYamlResult(IReadOnlyList<FlowYamlDocument> Flows, IReadOnlyList<FlowYamlError> Errors);

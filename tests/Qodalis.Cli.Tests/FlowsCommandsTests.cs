@@ -250,4 +250,64 @@ public sealed class FlowsCommandsTests
         var gone = await Assert.ThrowsAsync<FlowsException>(() => service.GetAsync(Sys, "nightly"));
         Assert.Equal("not_found", gone.Code);
     }
+
+    private const string ShoutYaml = "name: shout\ntitle: Shout\ntrigger:\n  type: manual\nsteps:\n  - id: a\n    type: set\n    values: {n: 1}\n  - id: done\n    type: end\n";
+
+    [Fact]
+    public async Task Check_PrintsLineColumnCodeMessageAndExits1OnProblems_JsonIsTheApiAnswer()
+    {
+        await using var h = await StartAsync();
+        var service = h.Service<FlowsService>();
+        var ok = await Run(h, $"flows check --definition '{ShoutYaml}'");
+        Assert.Equal(0, ok.ExitCode);
+        Assert.Contains("shout", ok.Text);
+        var bad = await Run(h, "flows check --definition 'name: x\ntrigger:\n  type: manual\n  foo: 1\nsteps:\n  - id: a\n    type: end'");
+        Assert.Equal(1, bad.ExitCode);
+        Assert.Matches("4:3 unknown_key ", bad.Text);
+        var json = Parsed((await Run(h, $"flows check --definition '{ShoutYaml}' --json")).Text);
+        Assert.True(JsonNode.DeepEquals(json, JsonSerializer.SerializeToNode(await service.YamlCheckAsync(Sys, JsonValue.Create(ShoutYaml)), FlowsJsonAttribute.Options)));
+        Assert.Equal(0, (await service.ListAsync(Sys, new FlowQuery())).Total);
+    }
+
+    [Fact]
+    public async Task ImportExportAndShowYaml_ARoundTrip_Overwrite_ProblemsPrintAndImportNothing()
+    {
+        await using var h = await StartAsync();
+        var service = h.Service<FlowsService>();
+        var imported = await Run(h, $"flows import --definition '{ShoutYaml}'");
+        Assert.Equal(0, imported.ExitCode);
+        Assert.Contains("shout created", imported.Text);
+        var shout = await service.GetAsync(Sys, "shout");
+        Assert.Equal(("Shout", false), (shout.Title, shout.Enabled));
+        var exported = await Run(h, "flows export shout");
+        Assert.Equal(0, exported.ExitCode);
+        var expected = await service.ToYamlAsync(Sys, new FlowYamlExportRequest { Ids = new JsonArray("shout") });
+        Assert.Equal(expected.Yaml.TrimEnd('\n'), exported.Text);
+        Assert.True(JsonNode.DeepEquals(JsonSerializer.SerializeToNode(expected, FlowsJsonAttribute.Options), Parsed((await Run(h, "flows export shout --json")).Text)));
+        Assert.Equal(exported.Text, (await Run(h, "flows show shout --yaml")).Text);
+        Assert.Equal(1, (await Run(h, $"flows import --definition '{ShoutYaml}'")).ExitCode);
+        Assert.Contains("\"created\": false", (await Run(h, $"flows import --definition '{ShoutYaml}' --overwrite --json")).Text);
+        var bad = await Run(h, "flows import --definition 'name: y\ntrigger: manual'");
+        Assert.Equal(1, bad.ExitCode);
+        Assert.Matches("2:10 invalid_type", bad.Text);
+        var gone = await Assert.ThrowsAsync<FlowsException>(() => service.GetAsync(Sys, "y"));
+        Assert.Equal("not_found", gone.Code);
+    }
+
+    [Fact]
+    public async Task YamlPermissions_CheckAndExportNeedFlowsRead_ImportFlowsEdit()
+    {
+        var users = new Dictionary<string, string>
+        {
+            ["reader"] = "commands:execute,flows:read", ["editor"] = "commands:execute,flows:edit", ["none"] = "commands:execute",
+        };
+        string Who(string name) => FlowsApiHost.User(name, users[name].Split(','));
+        await using var h = await StartAsync();
+        Assert.Equal(403, (await Run(h, $"flows check --definition '{ShoutYaml}'", Who("none"))).Status);
+        Assert.Equal(200, (await Run(h, $"flows check --definition '{ShoutYaml}'", Who("reader"))).Status);
+        Assert.Equal(403, (await Run(h, "flows export x", Who("none"))).Status);
+        Assert.Equal(403, (await Run(h, $"flows import --definition '{ShoutYaml}'", Who("reader"))).Status);
+        Assert.Equal(200, (await Run(h, $"flows import --definition '{ShoutYaml}'", Who("editor"))).Status);
+    }
 }
+

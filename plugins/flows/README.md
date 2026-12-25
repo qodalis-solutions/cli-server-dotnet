@@ -82,6 +82,15 @@ Errors are `{ error, message, field? }` (403: `{ error: "forbidden", message, pe
 | `GET /runs/{id}`, `GET /runs/{id}/steps` | `flows:read` | the run with its `definition`; paged step rows |
 | `POST /runs/{id}/cancel`, `POST /runs/{id}/retry` | `flows:run` | `{ runId, cancelRequested }`, `{ runId }` |
 | `GET /steps` | `flows:read` | the step catalog, with an `ETag` (304 to `If-None-Match`) |
+| `GET /schema` | `flows:read` | the JSON Schema of a flow as YAML for the step types available now, with an `ETag` from the registry signature (304 to `If-None-Match`) |
+| `POST /yaml/check` `{ yaml, defaults?: { name?, title? } }` | `flows:read` | `{ flows, errors }` (each error `line`, `column`, `code`, `message`); writes nothing |
+| `POST /yaml` `{ ids: [id or name] }` or `{ name?, title?, description?, enabled?, definition }` | `flows:read` | `{ yaml }` |
+| `POST /import` `{ yaml, overwrite? }` | `flows:edit` (`flows:publish` for a flow with `enabled: true`) | `{ flows: [{ id, name, created }] }`; all or none |
+
+The three YAML routes take at most 256 KB (413 `too_large`). Import: any problem of the text is 400 `invalid_yaml` with `errors` and nothing is imported; a
+taken name (also twice in one text) is 409 `name_taken`; `overwrite: true` replaces the draft of an existing flow of the Console (a new draft revision) and a
+flow of a file or of code is 409 `code_flow`; flows are drafts and disabled, `enabled: true` publishes and enables them and the importer must hold every
+permission the flow lists (403 `permission_escalation`, nothing imported). Audit entry `flows.import` per flow, and the `flow:created` / `flow:updated` events.
 
 Prune (`flows:admin`) is `FlowsService.PruneRunsAsync` and the job `flows:prune-runs`; it has no route.
 
@@ -94,7 +103,11 @@ command is one `Error:` line and exit code 1. Every subcommand takes `--json` (t
 |---|---|---|
 | `flows list [--q <text>] [--enabled true\|false] [--skip n --take n]` | `flows:read` | table: name, title, state, version (`*`: the draft has changes), trigger, last run |
 | `flows show <name>` | `flows:read` | state, trigger, steps and the problems of the draft |
+| `flows show <name> --yaml` | `flows:read` | the flow as YAML |
 | `flows validate <name>` | `flows:read` | exit code 1 when the draft has errors |
+| `flows check --definition <yaml>` | `flows:read` | `line:column code message` per problem, exit code 1 when there are any; saves nothing |
+| `flows export <name>` | `flows:read` | the flow as YAML (`--json`: `{ yaml }`) |
+| `flows import --definition <yaml> [--overwrite]` | `flows:edit` | drafts, all or none; problems print as `line:column code message` and exit code 1 |
 | `flows steps` | `flows:read` | the step catalog |
 | `flows publish <name> [--note <text>]` | `flows:publish` | |
 | `flows enable <name>`, `flows disable <name>` | `flows:publish` | |
@@ -112,8 +125,9 @@ Registered with `AddFlows()` and listed when MCP is on, by the caller's permissi
 
 | Tool | Permission | |
 |---|---|---|
-| `flows_list`, `flows_get`, `flows_steps`, `flows_validate`, `flows_runs`, `flows_run_get` | `flows:read` | read-only hint |
-| `flows_save_draft` (creates, or saves the draft with `expectedRevision`) | `flows:edit` | |
+| `flows_list`, `flows_get`, `flows_steps`, `flows_schema`, `flows_check_yaml`, `flows_export`, `flows_validate`, `flows_runs`, `flows_run_get` | `flows:read` | read-only hint |
+| `flows_save_draft` (creates, or saves the draft with `expectedRevision`; `yaml` instead of `definition`) | `flows:edit` | |
+| `flows_import` (`yaml`, `overwrite`) | `flows:edit` | |
 | `flows_publish`, `flows_set_enabled` | `flows:publish` | |
 | `flows_run` (`input`, `draft`, `wait`: up to 60 s), `flows_run_retry`, `flows_run_cancel` | `flows:run` | a draft run also needs `flows:edit` |
 
@@ -127,5 +141,5 @@ left out until it does.
 
 ## Still missing
 
-The routes, commands and tools for YAML (`/schema`, `/yaml/check`, `/yaml`, `/import`), definition sources (`/sources`: code, files, directory,
+Definition sources (`/sources`: code, files, directory,
 packages) and custom actions.
