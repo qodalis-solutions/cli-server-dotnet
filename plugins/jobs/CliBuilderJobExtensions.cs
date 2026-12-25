@@ -3,8 +3,14 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Abstractions.Audit;
+using Qodalis.Cli.Abstractions.Commands;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Cli.Abstractions.Notifications;
+using Qodalis.Cli.Definitions;
+using Qodalis.Cli.Plugin.Jobs.Definitions;
+using Qodalis.Cli.Security;
 using Qodalis.Cli.Extensions;
 using Qodalis.Cli.Mcp;
 using Qodalis.Cli.Models;
@@ -114,6 +120,15 @@ public static class CliBuilderJobExtensions
         return builder;
     }
 
+    /// <summary>Keeps the definitions of jobs defined at runtime in <paramref name="store"/> (<c>AddEfCoreJobStorage</c> sets a database one).</summary>
+    public static CliBuilder SetJobDefinitionStore(this CliBuilder builder, ICliJobDefinitionStore store)
+    {
+        EnsureJobInfrastructure(builder);
+        RemoveService(builder.Services, typeof(ICliJobDefinitionStore));
+        builder.Services.AddSingleton(store);
+        return builder;
+    }
+
     private static void EnsureJobInfrastructure(CliBuilder builder)
     {
         // Check if already initialized by looking for the state marker
@@ -127,6 +142,8 @@ public static class CliBuilderJobExtensions
         builder.Services.AddSingleton(CliJobsCapabilities.Default);
         builder.AddInstalledPlugin(typeof(CliJobsController).Assembly);
         builder.AddEventsOnce(JobsEvents.Source, JobsEvents.Declare);
+        // Writing a definition is jobs:edit; the service checks it (and jobs:manage for a test)
+        builder.AddPermissionsOnce("jobs", p => p.Group("Jobs").Add(JobsPermissions.Edit, "Create, edit and delete jobs defined at runtime"));
 
         // Register the jobs plugin controller assembly
         builder.AddApplicationPart(typeof(CliJobsController).Assembly);
@@ -198,6 +215,33 @@ public static class CliBuilderJobExtensions
 
         // MCP tools (jobs_*), listed when the MCP endpoint is enabled
         builder.Services.AddMcpToolProvider<JobsMcpToolProvider>();
+
+        // Jobs defined at runtime: the definitions' store (memory, the data directory's JSON file, or the database of AddEfCoreJobStorage) and the service
+        builder.Services.TryAddSingleton<ICliJobDefinitionStore>(sp =>
+            sp.GetRequiredService<CliJobsOptions>().DataDir is { Length: > 0 } dir ? new JsonJobDefinitionStore(dir) : new InMemoryJobDefinitionStore());
+        builder.Services.AddSingleton(sp =>
+        {
+            var jobsOptions = sp.GetRequiredService<CliJobsOptions>();
+            var audit = sp.GetService<IAuditStore>();
+            return new JobDefinitionsService(new JobDefinitionsOptions
+            {
+                Scheduler = sp.GetRequiredService<CliJobScheduler>(),
+                Store = sp.GetRequiredService<ICliJobDefinitionStore>(),
+                Deps = new RuntimeJobDeps
+                {
+                    Executor = () => sp.GetService<ICliPluginCommandExecutor>(),
+                    Flows = () => sp.GetService<IRunActionHost>(),
+                    Notifications = () => sp.GetService<ICliNotifications>(),
+                    HttpAllowedHosts = jobsOptions.HttpAllowedHosts ?? (() => []),
+                    Http = jobsOptions.HttpAction,
+                },
+                EventBus = sp.GetService<ICliEventBus>(),
+                Audit = audit == null ? null : (entry, _) => audit.LogAsync(entry),
+                Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Jobs"),
+                TimeProvider = sp.GetService<TimeProvider>(),
+            });
+        });
+        builder.Services.AddSingleton<IHostedService>(sp => new JobDefinitionsHost(sp.GetRequiredService<JobDefinitionsService>(), sp.GetRequiredService<ICliEventBus>()));
 
         // The jobs config provider: history retention defaults, changeable at runtime
         builder.AddConfigProvider(sp => JobsConfigProvider.Create(sp.GetRequiredService<CliJobScheduler>())

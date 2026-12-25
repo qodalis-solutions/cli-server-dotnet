@@ -13,6 +13,7 @@ using Qodalis.Cli.Plugin.Flows;
 using Qodalis.Cli.Mcp;
 using Qodalis.Cli.Security;
 using Qodalis.Cli.Abstractions.Actions;
+using Qodalis.Cli.Definitions;
 
 namespace Qodalis.Cli.Extensions;
 
@@ -101,6 +102,9 @@ public static class FlowsBuilderExtensions
             });
         });
         builder.Services.AddSingleton(sp => new CompiledCache(sp.GetRequiredService<FlowStepRegistry>()));
+        // What the jobs plugin (runtime jobs) and custom actions use of this plugin, through the seam of the abstractions
+        builder.Services.AddSingleton<IRunActionHost>(sp => new FlowsRunActionHost(sp.GetRequiredService<FlowsService>(), sp.GetRequiredService<FlowStepRegistry>(), sp.GetRequiredService<FlowSecretResolver>()));
+        builder.Services.AddSingleton<Qodalis.Cli.Definitions.IRunActionRegistry>(sp => sp.GetRequiredService<IRunActionHost>());
         builder.Services.AddSingleton(sp =>
         {
             var host = sp.GetRequiredService<FlowsServiceSettings>().HostSecrets;

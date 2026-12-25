@@ -22,7 +22,9 @@ internal static class JobsEvents
         .Add("job:triggered", "A job was started by hand (API or MCP)", "Jobs", "jobs:read", sample: Sample("""{"jobId":"cleanup"}"""))
         .Add("job:updated", "A job's settings were changed", "Jobs", "jobs:read", sample: Sample("""{"jobId":"cleanup"}"""))
         .Add("job:runs-deleted", "One run or several runs of a job were deleted", "Jobs", "jobs:read", sample: Sample("""{"jobId":"cleanup","count":4}"""))
-        .Add("job:unregistered", "A job was removed from the scheduler", "Jobs", "jobs:read", sample: Sample("""{"jobId":"cleanup"}"""));
+        .Add("job:unregistered", "A job was removed from the scheduler", "Jobs", "jobs:read", sample: Sample("""{"jobId":"cleanup"}"""))
+        .Add("job:created", "A job was defined at runtime (the Console, API, terminal or an import)", "Jobs", "jobs:read", sample: Sample("""{"jobId":"def:prune-flow-runs","name":"prune-flow-runs","kind":"command"}"""))
+        .Add("job:deleted", "A job defined at runtime was deleted", "Jobs", "jobs:read", sample: Sample("""{"jobId":"def:prune-flow-runs","name":"prune-flow-runs"}"""));
 
     private static JsonObject Sample(string json) => JsonNode.Parse(json)!.AsObject();
 }

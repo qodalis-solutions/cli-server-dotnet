@@ -873,7 +873,7 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
 
         var logger = new CliJobLogger();
         await using var scope = _scopes?.CreateAsyncScope();
-        var context = new CliJobExecutionContext(logger, scope?.ServiceProvider ?? EmptyServices.Instance);
+        var context = new CliJobExecutionContext(logger, scope?.ServiceProvider ?? EmptyServices.Instance, execution.Id, retryAttempt);
 
         await _storage.SaveExecutionAsync(execution);
         await PublishAsync("job:started", new { jobId = reg.Id, executionId = execution.Id });

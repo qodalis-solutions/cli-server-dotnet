@@ -24,6 +24,19 @@ public class CliJobsOptions
     /// host's store for the provider's id (<c>cli.SetConfigStore(store, "jobs")</c>) still wins. Set in code only.
     /// </summary>
     public ICliConfigStore? ConfigStore { get; set; }
+
+    /// <summary>
+    /// The server's data directory: the definitions of jobs defined at runtime are kept in <c>&lt;dataDir&gt;/jobs/definitions.json</c> (the plugin entry sets it). Without it, and without
+    /// <c>AddEfCoreJobStorage</c>, they are kept in memory.
+    /// </summary>
+    public string? DataDir { get; set; }
+
+    /// <summary>The hosts an HTTP job may call (entries may start with <c>*.</c>); empty: any public host. Read at every run.</summary>
+    public Func<IReadOnlyList<string>>? HttpAllowedHosts { get; set; }
+
+    /// <summary>What the HTTP kind sends through (tests reach a local server with it); default: the guarded client.</summary>
+    public Qodalis.Cli.Abstractions.Actions.HttpActionDeps? HttpAction { get; set; }
+
 }
 
 /// <summary>The global history retention (<see cref="CliJobsOptions.History"/>) and how often it is applied.</summary>
