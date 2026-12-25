@@ -106,7 +106,7 @@ public static class CliRoutePolicy
     /// <summary>The MCP endpoint (Streamable HTTP, stateless).</summary>
     public const string McpPath = "/api/qcli/mcp";
 
-    private static readonly string[] CliPrefixes = ["/api/v1/qcli", "/api/v2/qcli", "/api/qcli", "/api/cli", "/ws/v1/qcli", "/ws/qcli"];
+    private static readonly string[] CliPrefixes = ["/api/v1/qcli", "/api/v2/qcli", "/api/qcli", "/api/cli", "/ws/v1/qcli", "/ws/qcli", "/ws/v2/qcli/events"];
 
     private static readonly string[] PublicGet =
     [
