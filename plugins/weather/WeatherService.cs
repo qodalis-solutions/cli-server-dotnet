@@ -20,6 +20,7 @@ public sealed class WeatherService
     // Insertion order = age: the first entry is the oldest
     private readonly Dictionary<string, LinkedListNode<Entry>> _entries = new(StringComparer.Ordinal);
     private readonly LinkedList<Entry> _order = new();
+    private volatile Qodalis.Cli.Abstractions.Cache.ICliCache? _shared;
 
     private sealed record Entry(string Key, WeatherAnswer Answer, DateTimeOffset FetchedAt);
 
@@ -32,6 +33,12 @@ public sealed class WeatherService
         _defaultLocation = defaultLocation;
         _time = time ?? TimeProvider.System;
     }
+
+    /// <summary>
+    /// Keeps the answers in the server's cache (key <c>place:&lt;place&gt;</c> in the namespace <c>weather</c>, <see cref="CacheDuration"/>, one fetch at a time per place, failures not
+    /// kept, the server's limits apply). Without it (a service used alone) the small cache below serves.
+    /// </summary>
+    public void UseCache(Qodalis.Cli.Abstractions.Cache.ICliCache? cache) => _shared = cache;
 
     /// <summary>The place asked for, trimmed, or the default place when it is missing or blank.</summary>
     public string Resolve(string? location) =>
@@ -54,6 +61,9 @@ public sealed class WeatherService
     private async Task<WeatherAnswer> GetAsync(string query, CancellationToken cancellationToken)
     {
         var key = query.Trim().ToLowerInvariant();
+        if (_shared is { } shared)
+            return await shared.GetOrCreateAsync($"place:{Uri.EscapeDataString(key)}", () => WeatherData.FetchAsync(_http, query.Trim(), CancellationToken.None),
+                new Qodalis.Cli.Abstractions.Cache.CliCacheOptions { Ttl = (int)CacheDuration.TotalSeconds }, cancellationToken);
         lock (_lock)
         {
             if (_entries.TryGetValue(key, out var node))
