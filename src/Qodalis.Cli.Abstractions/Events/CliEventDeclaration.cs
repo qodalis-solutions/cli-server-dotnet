@@ -27,7 +27,8 @@ public sealed record CliEventDeclaration(
     bool Publishable = false,
     CliEventAudienceSpec? Audience = null,
     bool Local = false,
-    bool? Triggers = null);
+    bool? Triggers = null,
+    bool? History = null);
 
 /// <summary>A declaration in the catalog: what was declared and by whom.</summary>
 public sealed record CliEventCatalogEntry
@@ -53,6 +54,10 @@ public sealed record CliEventCatalogEntry
     /// <summary>Whether the type may start or resume automation.</summary>
     [JsonPropertyName("triggers")]
     public bool Triggers { get; init; } = true;
+
+    /// <summary>Whether the bus keeps the type in its history ring (false for high-volume plumbing such as <c>cache:invalidated</c>).</summary>
+    [JsonIgnore]
+    public bool History { get; init; } = true;
 
     /// <summary>Declared by an administrator at runtime (<c>events.types</c>).</summary>
     [JsonPropertyName("custom")]

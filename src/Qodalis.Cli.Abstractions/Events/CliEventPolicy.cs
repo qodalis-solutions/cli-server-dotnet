@@ -22,6 +22,26 @@ public static class CliEventPolicy
     public const int MaxWireDataBytes = 16 * 1024;
 
     /// <summary>JSON as the wire carries it (no escaping of non-ASCII or HTML characters, like <c>JSON.stringify</c>).</summary>
+    /// <summary>Limits the bus checks before a transport sees an event (contract 21.3).</summary>
+    public const int MaxTypeChars = 200, MaxIdChars = 64, MaxSourceChars = 100, MaxDataBytes = 256 * 1024;
+
+    /// <summary>Why an event is beyond the limits (null when it is within them). The bus refuses such an event; the route and the command answer 400 <c>invalid_event</c>.</summary>
+    public static string? LimitProblem(string type, JsonObject? data, string? id = null, string? source = null)
+    {
+        if (type.Length > MaxTypeChars) return $"the event type is longer than {MaxTypeChars} characters";
+        if (id != null && id.Length > MaxIdChars) return $"the event id is longer than {MaxIdChars} characters";
+        if (source != null && source.Length > MaxSourceChars) return $"the event source is longer than {MaxSourceChars} characters";
+        try
+        {
+            if (Encoding.UTF8.GetByteCount((data ?? []).ToJsonString(WireJson)) > MaxDataBytes) return $"the event data is larger than {MaxDataBytes / 1024} KB";
+        }
+        catch (Exception)
+        {
+            return "the event data cannot be written as JSON";
+        }
+        return null;
+    }
+
     public static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>A schema naming these top-level fields (the ones of the data that leave the server).</summary>
@@ -81,13 +101,16 @@ public static class CliEventPolicy
     public static CliEventAudience Resolve(CliEventAudienceSpec? spec, CliEventAudience? published)
     {
         if (spec == null || spec.Kind == CliEventAudienceKind.Internal) return new CliEventAudience(Internal: true);
-        var named = published?.AllUserIds().ToList() ?? [];
+        // A narrowing that is present but empty (an empty id, an empty list) narrows to nobody; it never widens
+        var narrows = published != null && (published.UserId != null || published.UserIds != null);
+        var named = published?.AllUserIds().Where(id => id.Length > 0).ToList() ?? [];
         var rule = spec.Kind == CliEventAudienceKind.Rule;
         // For { user: true } the publisher's users say who receives it; otherwise they narrow what the declaration allows
         var narrowUsers = rule && spec.User ? [] : named;
+        var narrowsUsers = narrows && !(rule && spec.User);
         // A permission the declaration already requires narrows nothing
         var narrowPermission = !string.IsNullOrEmpty(published?.Permission) && !(rule && spec.Permission == published!.Permission) ? published!.Permission : null;
-        var narrow = narrowUsers.Count > 0 || narrowPermission != null ? new CliEventNarrowing(narrowUsers.Count > 0 ? narrowUsers : null, narrowPermission) : null;
+        var narrow = narrowsUsers || narrowPermission != null ? new CliEventNarrowing(narrowsUsers ? narrowUsers : null, narrowPermission) : null;
         if (spec.Kind == CliEventAudienceKind.Authenticated) return new CliEventAudience(Authenticated: true, Narrow: narrow);
         var users = spec.User ? named : [];
         // { user: true } without a user (and no permission) admits nobody
@@ -103,6 +126,16 @@ public static class CliEventPolicy
     /// Whether a principal may receive an event with this audience. <paramref name="signInRequired"/> is false on a server without any auth
     /// provider (a development server: the connection is the local administrator and receives everything that is not internal).
     /// </summary>
+    /// <summary>
+    /// The audience a copy that <em>delivers</em> an event applies (contract 21.1): from its own catalog's declaration, with only what travelled with the
+    /// event, the publisher's narrowing (and, for <c>{ user: true }</c>, the user it named). So a type changed or deleted here takes effect here.
+    /// </summary>
+    public static CliEventAudience ResolveCarried(CliEventAudienceSpec? spec, CliEventAudience carried)
+    {
+        IReadOnlyList<string>? users = spec is { User: true } ? [.. carried.AllUserIds()] : carried.Narrow?.UserIds;
+        return Resolve(spec, new CliEventAudience(Permission: carried.Narrow?.Permission, UserIds: users));
+    }
+
     public static bool Allows(CliEventAudience audience, CliPrincipal? principal, bool signInRequired = true)
     {
         if (audience.Internal) return false;

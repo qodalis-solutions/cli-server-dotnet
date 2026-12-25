@@ -41,4 +41,13 @@ public interface ICliEventBus
     /// A bus that does not know groups subscribes as broadcast.
     /// </summary>
     IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler, CliEventSubscribeOptions? options) => Subscribe(pattern, handler);
+
+    /// <summary>
+    /// A group whose handler receives a list of events (at most <c>MaxBatch</c>, 1 to 200, default 50; one call at a time per copy) and succeeds
+    /// or fails as a whole: when it throws, every event of the call is delivered again by the group's rules, each counting an attempt. A transport
+    /// hands over what is ready, without waiting to fill a batch. <c>options.Group</c> is required. A bus that cannot do groups calls the handler
+    /// for each event as a broadcast subscription.
+    /// </summary>
+    IDisposable SubscribeBatch(string pattern, Func<IReadOnlyList<CliEvent>, CancellationToken, Task> handler, CliEventSubscribeOptions options) =>
+        Subscribe(pattern, (e, ct) => handler([e], ct));
 }

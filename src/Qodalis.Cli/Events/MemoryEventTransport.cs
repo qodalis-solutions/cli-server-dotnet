@@ -37,6 +37,9 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
 {
     private const int MaxErrorChars = 2000;
 
+    /// <summary>Events kept for a group nobody consumes in this process (the oldest are dropped).</summary>
+    private const int MaxHeldEvents = 10_000;
+
     private readonly MemoryEventTransportOptions _options = options ?? new MemoryEventTransportOptions();
     private readonly object _lock = new();
     private readonly Dictionary<string, GroupState> _groups = new(StringComparer.Ordinal);
@@ -91,19 +94,40 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
     public Task PublishAsync(IReadOnlyList<CliEvent> events, CancellationToken ct = default)
     {
         if (_stopped) return Task.CompletedTask;
+        HashSet<GroupState>? touched = null;
         foreach (var e in events)
         {
             List<GroupState> matching;
-            lock (_lock) matching = [.. _groups.Values.Where(s => s.Group != null && CliEventPattern.Matches(e.Type, s.Pattern))];
-            // A synchronous handler is done when this returns; an asynchronous one goes on in the background
-            foreach (var state in matching) Deliver(state, new Entry(e));
+            lock (_lock) matching = [.. _groups.Values.Where(s => CliEventPattern.Matches(e.Type, s.Pattern))];
+            foreach (var state in matching)
+            {
+                CliEventGroup? group;
+                lock (_lock) group = state.Group;
+                if (group == null)
+                {
+                    // Nobody consumes the group here (unsubscribed): the event waits for a subscriber, without a timer, as it does on a durable transport
+                    Hold(state, new Entry(e));
+                    continue;
+                }
+                if (group.Batch != null)
+                {
+                    lock (_lock) state.Queue.Add(new Entry(e));
+                    (touched ??= []).Add(state);
+                    continue;
+                }
+                // A synchronous handler is done when this returns; an asynchronous one goes on in the background
+                Deliver(state, new Entry(e));
+            }
         }
+        // A batch group gets what is queued for it now, in one call
+        if (touched != null) foreach (var state in touched) DrainBatch(state);
         return Task.CompletedTask;
     }
 
     /// <inheritdoc />
     public Task AddGroupAsync(CliEventGroup group, CancellationToken ct = default)
     {
+        GroupState state;
         lock (_lock)
         {
             if (_groups.TryGetValue(group.Name, out var known))
@@ -114,16 +138,18 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
                 known.Pattern = group.Pattern;
                 known.Source = group.Source;
                 known.MaxAttempts = group.MaxAttempts;
+                state = known;
             }
             else
             {
-                _groups[group.Name] = new GroupState
+                state = _groups[group.Name] = new GroupState
                 {
                     Name = group.Name, Group = group, Pattern = group.Pattern, Source = group.Source,
                     MaxAttempts = group.MaxAttempts > 0 ? group.MaxAttempts : CliEventGroups.DefaultAttempts,
                 };
             }
         }
+        Release(state);
         return Task.CompletedTask;
     }
 
@@ -131,7 +157,13 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
     public Task RemoveGroupAsync(string name, CancellationToken ct = default)
     {
         lock (_lock)
-            if (_groups.TryGetValue(name, out var state)) state.Group = null;
+        {
+            if (!_groups.TryGetValue(name, out var state)) return Task.CompletedTask;
+            state.Group = null;
+            // What waited for a free slot waits for a subscriber now
+            while (state.Waiting.Count > 0) state.Held.Add(state.Waiting.Dequeue());
+            if (state.Held.Count > MaxHeldEvents) state.Held.RemoveRange(0, state.Held.Count - MaxHeldEvents);
+        }
         return Task.CompletedTask;
     }
 
@@ -142,7 +174,7 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         {
             var groups = _groups.Values.OrderBy(s => s.Name, StringComparer.Ordinal).Select(s => new CliEventGroupStats
             {
-                Group = s.Name, Pattern = s.Pattern, Source = s.Source, Pending = s.Pending.Count, InFlight = s.InFlight, Dead = s.Dead.Count, LastDeliveredAt = s.LastDeliveredAt,
+                Group = s.Name, Pattern = s.Pattern, Source = s.Source, Pending = s.Pending.Count + s.Queue.Count + s.Waiting.Count + s.Held.Count, InFlight = s.InFlight, Dead = s.Dead.Count, LastDeliveredAt = s.LastDeliveredAt,
             }).ToList();
             return Task.FromResult(new CliEventTransportStats { Name = Name, Durable = Durable, Instances = 1, Groups = groups });
         }
@@ -170,7 +202,7 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
             foreach (var letter in chosen) state.Dead.Remove(letter.Id);
         }
         // Delivered again from the first attempt, outside this call
-        foreach (var letter in chosen) Deliver(state, new Entry(letter.Event));
+        foreach (var letter in chosen) Redeliver(state, new Entry(letter.Event));
         return Task.FromResult(chosen.Count);
     }
 
@@ -217,19 +249,64 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         if (release != null) foreach (var waiter in release) waiter.TrySetResult();
     }
 
-    /// <summary>One delivery. A handler that finishes synchronously is done when this returns; an asynchronous one goes on in the background.</summary>
-    private void Deliver(GroupState state, Entry entry)
+    private void Redeliver(GroupState state, Entry entry)
     {
         CliEventGroup? group;
         lock (_lock) group = state.Group;
+        if (group?.Batch != null)
+        {
+            lock (_lock) state.Queue.Add(entry);
+            DrainBatch(state);
+        }
+        else Deliver(state, entry);
+    }
+
+    /// <summary>An event of a group nobody consumes here waits for a subscriber (no timer); at most 10,000 wait, the oldest dropped.</summary>
+    private void Hold(GroupState state, Entry entry)
+    {
+        lock (_lock)
+        {
+            state.Held.Add(entry);
+            if (state.Held.Count > MaxHeldEvents) state.Held.RemoveRange(0, state.Held.Count - MaxHeldEvents);
+        }
+    }
+
+    /// <summary>A subscriber came back: what waited for it is delivered.</summary>
+    private void Release(GroupState state)
+    {
+        List<Entry> held;
+        bool batch;
+        lock (_lock)
+        {
+            held = [.. state.Held];
+            state.Held.Clear();
+            batch = state.Group?.Batch != null;
+            if (batch) state.Queue.AddRange(held);
+        }
+        if (batch) DrainBatch(state);
+        else foreach (var entry in held) Deliver(state, entry);
+    }
+
+    /// <summary>One delivery. A handler that finishes synchronously is done when this returns; an asynchronous one goes on in the background. At most the group's <c>Parallel</c> run at once; the rest wait their turn.</summary>
+    private void Deliver(GroupState state, Entry entry)
+    {
+        CliEventGroup? group;
+        lock (_lock)
+        {
+            group = state.Group;
+            if (group != null && state.InFlight >= group.Parallel)
+            {
+                state.Waiting.Enqueue(entry);
+                return;
+            }
+            if (group != null) state.InFlight++;
+        }
         if (group == null)
         {
-            // Not consumed here: it waits (another copy, or this one after a restart, continues)
-            Schedule(state, entry, TimeSpan.FromSeconds(1));
+            Hold(state, entry);
             return;
         }
         Begin();
-        lock (_lock) state.InFlight++;
         Task task;
         try
         {
@@ -247,7 +324,7 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
             Finish(state);
             return;
         }
-        var run = Observe(state, entry, task);
+        var run = Observe(state, task, error => Failed(state, entry, error), () => Finish(state));
         lock (_lock) _running.Add(run);
         _ = run.ContinueWith(t =>
         {
@@ -255,7 +332,62 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         }, TaskScheduler.Default);
     }
 
-    private async Task Observe(GroupState state, Entry entry, Task task)
+    /// <summary>One call of a batch group's handler with what is queued (at most <c>MaxBatch</c>); one at a time, the next starts when it ends.</summary>
+    private void DrainBatch(GroupState state)
+    {
+        CliEventGroup? group;
+        List<Entry> take;
+        lock (_lock)
+        {
+            group = state.Group;
+            if (group?.Batch == null || state.BatchRunning || state.Queue.Count == 0 || _stopped) return;
+            take = state.Queue.GetRange(0, Math.Min(group.Batch.MaxBatch, state.Queue.Count));
+            state.Queue.RemoveRange(0, take.Count);
+            state.BatchRunning = true;
+            state.InFlight += take.Count;
+        }
+        Begin();
+        void FinishBatch()
+        {
+            lock (_lock)
+            {
+                state.BatchRunning = false;
+                state.InFlight -= take.Count;
+            }
+            DrainBatch(state);
+            Done();
+        }
+        void FailedBatch(Exception error)
+        {
+            // Every event of the call is delivered again by the group's rules, each counting an attempt
+            foreach (var entry in take) Failed(state, entry, error, batch: true);
+        }
+        Task task;
+        try
+        {
+            task = group!.Batch!.Handler([.. take.Select(t => t.Event)], CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            FailedBatch(ex);
+            FinishBatch();
+            return;
+        }
+        if (task.IsCompletedSuccessfully)
+        {
+            Succeeded(state);
+            FinishBatch();
+            return;
+        }
+        var run = Observe(state, task, FailedBatch, FinishBatch);
+        lock (_lock) _running.Add(run);
+        _ = run.ContinueWith(t =>
+        {
+            lock (_lock) _running.Remove(t);
+        }, TaskScheduler.Default);
+    }
+
+    private async Task Observe(GroupState state, Task task, Action<Exception> failed, Action finish)
     {
         try
         {
@@ -264,22 +396,39 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         }
         catch (TimeoutException)
         {
-            Failed(state, entry, new TimeoutException($"the handler took more than {(int)_options.HandlerTimeout.TotalSeconds} seconds"));
+            failed(new TimeoutException($"the handler took more than {(int)_options.HandlerTimeout.TotalSeconds} seconds"));
         }
         catch (Exception ex)
         {
-            Failed(state, entry, ex is AggregateException a ? a.GetBaseException() : ex);
+            failed(ex is AggregateException a ? a.GetBaseException() : ex);
         }
         finally
         {
-            Finish(state);
+            finish();
         }
     }
 
     private void Finish(GroupState state)
     {
         lock (_lock) state.InFlight--;
+        Pump(state);
         Done();
+    }
+
+    /// <summary>Starts the waiting deliveries of a plain group while it has room under <c>Parallel</c>.</summary>
+    private void Pump(GroupState state)
+    {
+        while (true)
+        {
+            Entry? next;
+            lock (_lock)
+            {
+                var group = state.Group;
+                if (_stopped || group == null || group.Batch != null || state.Waiting.Count == 0 || state.InFlight >= group.Parallel) return;
+                next = state.Waiting.Dequeue();
+            }
+            Deliver(state, next);
+        }
     }
 
     private void Succeeded(GroupState state)
@@ -287,7 +436,7 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         lock (_lock) state.LastDeliveredAt = CliEventWire.FormatTime(_options.Time.GetUtcNow().UtcDateTime);
     }
 
-    private void Failed(GroupState state, Entry entry, Exception error)
+    private void Failed(GroupState state, Entry entry, Exception error, bool batch = false)
     {
         entry.Attempts++;
         var message = error.Message.Length > MaxErrorChars ? error.Message[..MaxErrorChars] : error.Message;
@@ -306,12 +455,12 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         }
         else if (!_stopped)
         {
-            Schedule(state, entry, _options.RetryDelay(entry.Attempts));
+            Schedule(state, entry, _options.RetryDelay(entry.Attempts), batch);
         }
     }
 
     /// <summary>A retry waits on a timer; while it waits it is neither pending nor running for <see cref="IdleAsync"/>.</summary>
-    private void Schedule(GroupState state, Entry entry, TimeSpan delay)
+    private void Schedule(GroupState state, Entry entry, TimeSpan delay, bool batch = false)
     {
         lock (_lock) state.Pending.Add(entry);
         entry.Timer = _options.Time.CreateTimer(_ =>
@@ -319,7 +468,13 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
             bool still;
             lock (_lock) still = state.Pending.Remove(entry);
             entry.Timer?.Dispose();
-            if (still && !_stopped) Deliver(state, entry);
+            if (!still || _stopped) return;
+            if (batch)
+            {
+                lock (_lock) state.Queue.Add(entry);
+                DrainBatch(state);
+            }
+            else Deliver(state, entry);
         }, null, delay, Timeout.InfiniteTimeSpan);
     }
 
@@ -339,6 +494,18 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         public int MaxAttempts { get; set; }
         public HashSet<Entry> Pending { get; } = [];
         public int InFlight { get; set; }
+
+        /// <summary>A batch group: the events ready to be handed over, oldest first.</summary>
+        public List<Entry> Queue { get; } = [];
+
+        public bool BatchRunning { get; set; }
+
+        /// <summary>A plain group: the deliveries over its <c>Parallel</c> limit wait here, oldest first.</summary>
+        public Queue<Entry> Waiting { get; } = new();
+
+        /// <summary>Events of a group this copy does not consume: they wait without timers.</summary>
+        public List<Entry> Held { get; } = [];
+
         public Dictionary<string, CliEventDeadLetter> Dead { get; } = new(StringComparer.Ordinal);
         public string? LastDeliveredAt { get; set; }
     }
