@@ -45,6 +45,8 @@ public class LogRingBuffer : ILoggerProvider, ILogStore
     /// <param name="entry">The log entry to add.</param>
     public void Add(LogEntry entry)
     {
+        // A safety net: entries are served to the Console and sent to sockets
+        entry.Message = Qodalis.Cli.Logging.CliLogRedaction.Redact(entry.Message);
         lock (_lock)
         {
             var rank = IndexOfLevel(entry.Level);
