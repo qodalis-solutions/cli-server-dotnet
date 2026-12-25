@@ -455,10 +455,15 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
     /// </summary>
     public ICliCache NamespaceFor(string name, string owner)
     {
+        // What the server's own plugins keep (the principals of the users plugin among them) is out of reach of a plugin of the Plugin store or of the host's code
+        if (HostNamespaces.Contains(name) && owner != "core") throw new InvalidOperationException($"the cache namespace {name} belongs to the server: {owner} cannot use it");
         var current = _namespaceOwners.GetOrAdd(name, owner);
         if (current != owner) throw new InvalidOperationException($"the cache namespace {name} is used by {current} and {owner}: give one of the plugins another id");
         return Namespace(name);
     }
+
+    /// <summary>The namespaces the server's own plugins keep (<see cref="NamespaceFor"/> refuses them to any other owner).</summary>
+    public static readonly IReadOnlySet<string> HostNamespaces = new HashSet<string>(["admin", "content", "data-explorer", "default", "public-api", "users", "weather"], StringComparer.Ordinal);
 
     public ICliCache Namespace(string name)
     {

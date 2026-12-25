@@ -171,3 +171,19 @@ public sealed class Review3BusStartTests
         }
     }
 }
+
+/// <summary>Contract 22: a plugin reaches only its own cache namespace, its local part included.</summary>
+public sealed class Review3CacheNamespaceTests
+{
+    [Fact]
+    public async Task APluginsNamespace_IsItsOwn_TheServersAreRefused_AndLocalStaysInside()
+    {
+        var cache = new Qodalis.Cli.Cache.CliCache(new Qodalis.Cli.Cache.CliCacheInit { Store = new Qodalis.Cli.Cache.MemoryCacheStore() });
+        var mine = cache.NamespaceFor("acme", "acme");
+        Assert.Throws<InvalidOperationException>(() => cache.NamespaceFor("users", "acme"));
+        Assert.Throws<InvalidOperationException>(() => cache.NamespaceFor("acme", "other"));
+        await mine.Local.SetAsync("k", 1);
+        Assert.True((await cache.Namespace("acme").Local.GetAsync<int>("k")).Found);
+        Assert.False((await cache.Namespace("users").Local.GetAsync<int>("k")).Found);
+    }
+}
