@@ -22,11 +22,17 @@ public interface IFlowValidationContext
 
     /// <summary>True when an event type is declared by a plugin that does not let flows publish it (a literal type in <c>publish_event</c> is then <c>reserved_event_type</c>).</summary>
     bool ReservedEventType(string type) => false;
+
+    /// <summary>Why a literal event type may not start or resume a flow that holds these permissions (<c>event_not_triggerable</c>, <c>event_permission</c>), or null (contract 3A.1).</summary>
+    (string Code, string Message)? EventTrigger(string type, IReadOnlyList<string> permissions) => null;
 }
 
 /// <summary>A validation context from two delegates.</summary>
-public sealed class FlowValidationContext(Func<string, bool> hasPermission, Func<string, IReadOnlyList<string>>? commandPermissions = null, int? maxRunDays = null, Func<string, bool>? reservedEventType = null) : IFlowValidationContext
+public sealed class FlowValidationContext(Func<string, bool> hasPermission, Func<string, IReadOnlyList<string>>? commandPermissions = null, int? maxRunDays = null, Func<string, bool>? reservedEventType = null,
+    Func<string, IReadOnlyList<string>, (string Code, string Message)?>? eventTrigger = null) : IFlowValidationContext
 {
+    public (string Code, string Message)? EventTrigger(string type, IReadOnlyList<string> permissions) => eventTrigger?.Invoke(type, permissions);
+
     public bool ReservedEventType(string type) => reservedEventType?.Invoke(type) ?? false;
 
     public int? MaxRunDays => maxRunDays;
@@ -45,6 +51,9 @@ public static class FlowValidator
 
     private static FlowIssue Problem(string code, string message, string? nodeId = null, string? edgeId = null, string? field = null, string severity = "error") =>
         new(code, message, severity, nodeId, edgeId, field);
+
+    private static IReadOnlyList<string> FlowPermissionsOf(JsonObject definition) =>
+        definition["permissions"] is JsonArray list ? [.. list.Select(p => FlowExpression.IsString(p, out var text) ? text : "").Where(t => t.Length > 0)] : [];
 
     private static string? Str(JsonNode? o, string key) => FlowModel.Text(o, key);
 
@@ -246,6 +255,11 @@ public static class FlowValidator
             if (type == "trigger.webhook" && FlowSecretRules.WebhookSecretIssue(config["secret"]) is { } literal) output.Add(literal with { NodeId = id });
             if (type == "action.publishEvent" && FlowExpression.IsString(config["event"], out var eventType) && !eventType.Contains("{{", StringComparison.Ordinal) && context.ReservedEventType(eventType))
                 output.Add(Problem("reserved_event_type", $"{eventType} is an event of another plugin: a flow cannot publish it", id, field: "event"));
+            if (type == "control.waitForEvent" && FlowExpression.IsString(config["event"], out var waitEvent) && waitEvent.Contains('*'))
+                output.Add(Problem("invalid_field", "event is one event type, not a pattern", id, field: "event"));
+            if (type is "trigger.event" or "control.waitForEvent" && FlowExpression.IsString(config["event"], out var literalEvent) && !literalEvent.Contains("{{", StringComparison.Ordinal) && !literalEvent.Contains('*')
+                && context.EventTrigger(literalEvent, FlowPermissionsOf(definition)) is { } refused)
+                output.Add(Problem(refused.Code, refused.Message, id, field: "event"));
             if (type == "databases.query" && FlowExpression.IsString(config["sql"], out var sql) && sql.Contains("{{", StringComparison.Ordinal))
                 output.Add(Problem("sql_template", "sql is not a template: write @name in the statement and give the value in parameters", id, field: "sql"));
             if (type == "control.waitForEvent" && FlowExpression.IsString(config["filter"], out var filter) && filter.Trim().Length > 0 && !filter.Contains("{{", StringComparison.Ordinal)

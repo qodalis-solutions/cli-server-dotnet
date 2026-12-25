@@ -388,7 +388,7 @@ public sealed class FlowsBlocksTests
         Assert.Equal(("acme:order", 9), (done.Output!["type"]!.GetValue<string>(), Num(done.Output["n"]!)));
         // a later event does nothing and the waiter is gone
         await PublishEventAsync(r, "acme:order", new { n = 99 });
-        Assert.Equal(0, r.Env.Waiters.Size);
+        Assert.Equal(0, await r.Env.Store.CountEventWaitsAsync());
     }
 
     [Fact]
@@ -411,21 +411,27 @@ public sealed class FlowsBlocksTests
         var done = await r.RunOfAsync(runId);
         Assert.Equal(("acme:order", 9), (done.Output!["type"]!.GetValue<string>(), Num(done.Output["n"]!)));
         // alone: a number equals its text, `event.` in front of the path is allowed, the type is a path too
-        var alone = await StartWaitingAsync(r, "match-alone", """{"event":"acme:*","match":{"event.data.n":7,"type":"acme:seven"},"timeout":"1h"}""");
+        var alone = await StartWaitingAsync(r, "match-alone", """{"event":"acme:seven","match":{"event.data.n":7,"type":"acme:seven"},"timeout":"1h"}""");
         await PublishEventAsync(r, "acme:eight", new { n = 7 });
+        await PublishEventAsync(r, "acme:seven", new { n = "8" });
+        Assert.Equal("waiting", (await r.RunOfAsync(alone)).Status);
         await PublishEventAsync(r, "acme:seven", new { n = "7" });
         var second = await r.RunOfAsync(alone);
         Assert.Equal(("acme:seven", "7"), (second.Output!["type"]!.GetValue<string>(), second.Output["n"]!.GetValue<string>()));
     }
 
     [Fact]
-    public async Task WaitForEvent_ANamespacePatternMatchesEveryTypeInIt()
+    public async Task WaitForEvent_WaitsForOneExactType_AnEventOfAnotherTypeOfTheNamespaceDoesNotSatisfyIt_AndAPatternIsInvalid()
     {
         await using var r = await NewRigAsync();
-        var runId = await StartWaitingAsync(r, "ns", """{"event":"shop:*","timeout":"1h"}""");
+        var runId = await StartWaitingAsync(r, "exact", """{"event":"shop:refund","timeout":"1h"}""");
+        await PublishEventAsync(r, "shop:other", new { n = 1 });
+        Assert.Equal("waiting", (await r.RunOfAsync(runId)).Status);
         await PublishEventAsync(r, "shop:refund", new { n = 3 });
         var done = await r.RunOfAsync(runId);
         Assert.Equal(("shop:refund", 3), (done.Output!["type"]!.GetValue<string>(), Num(done.Output["n"]!)));
+        var flow = await r.Env.Service.CreateAsync(Root, new FlowCreateRequest { Name = JsonValue.Create("ns" + Guid.NewGuid().ToString("N")[..6]), Definition = WaitFlow("""{"event":"shop:*","timeout":"1h"}""") });
+        Assert.Contains(flow.Issues, i => i.Code == "invalid_field" && i.Field == "event" && i.NodeId == "wait");
     }
 
     [Fact]
@@ -467,20 +473,17 @@ public sealed class FlowsBlocksTests
     }
 
     [Fact]
-    public async Task WaitForEvent_AWaiterIsRebuiltFromTheWaitingRowsAtStart_AnEventCostsNoStoreStatementWhenNobodyWaitsForIt()
+    public async Task WaitForEvent_AWaitIsARowInTheStore_WithItsRunsPermissions_AndTheRowGoesWithTheEvent()
     {
         await using var r = await NewRigAsync();
-        var runId = await StartWaitingAsync(r, "rebuilt", """{"event":"acme:wake","timeout":"1h"}""");
-        await using (var fresh = new FlowEventWaiters(() => r.Env.Service, r.Env.Store, r.Env.Bus, r.Env.Time))
-        {
-            await fresh.StartAsync();
-            Assert.Equal(1, fresh.Size);
-        }
-        // no waiter for these: the events touch the store only through the other parts of the plugin, never a read per event for waiters
-        r.Env.Store.ResetCalls();
+        var runId = await StartWaitingAsync(r, "rowed", """{"event":"acme:wake","timeout":"1h"}""");
+        var row = (await r.Env.Store.ListEventWaitsAsync(["acme:wake"])).Single();
+        Assert.Equal((runId, "acme:wake"), (row.RunId, row.Type));
+        Assert.NotNull(JsonNode.Parse(row.MatchJson!)!["permissions"]);
+        // nothing is kept in memory: the row is all there is
         for (var i = 0; i < 50; i++) await r.Env.Bus.PublishAsync("acme:noise", new { i });
-        await Task.Delay(100);
-        Assert.Empty(r.Env.Store.Calls.Where(c => c is not (nameof(IFlowsStore.ClaimRunsAsync) or nameof(IFlowsStore.DueTasksAsync) or nameof(IFlowsStore.RemindableTasksAsync))));
+        await Task.Delay(50);
+        Assert.Equal(1, await r.Env.Store.CountEventWaitsAsync(runId));
         await PublishEventAsync(r, "acme:wake", new { n = 1 });
         Assert.Equal("completed", (await r.RunOfAsync(runId)).Status);
     }

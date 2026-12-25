@@ -128,6 +128,9 @@ public sealed class FlowsServiceOptions
     /// <summary>True for an event type another plugin declares and does not let flows publish (<c>publishable</c> unset): a literal one in <c>publish_event</c> is then <c>reserved_event_type</c>.</summary>
     public Func<string, bool>? ReservedEventType { get; init; }
 
+    /// <summary>Why a literal event type may not start or resume a flow that holds these permissions (<c>event_not_triggerable</c>, <c>event_permission</c>), or null (contract 3A.1).</summary>
+    public Func<string, IReadOnlyList<string>, (string Code, string Message)?>? EventTrigger { get; init; }
+
     /// <summary>Closes the open tasks of a run, with their notifications (deleting a flow with <c>force</c> does it before the runs go). Null: there is no tasks service.</summary>
     public Func<string, Task>? CloseRunTasks { get; init; }
 
@@ -403,7 +406,7 @@ public sealed partial class FlowsService
     private static bool IsCode(FlowListRow flow) => flow.Origin == FlowOrigins.Code;
 
     private List<FlowIssue> IssuesOf(JsonObject definition) =>
-        FlowValidator.Validate(definition, _registry, new FlowValidationContext(_options.HasPermission, _options.CommandPermissions, _options.Settings?.MaxRunDays, _options.ReservedEventType));
+        FlowValidator.Validate(definition, _registry, new FlowValidationContext(_options.HasPermission, _options.CommandPermissions, _options.Settings?.MaxRunDays, _options.ReservedEventType, _options.EventTrigger));
 
     private FlowListItem Titled(FlowListRow row)
     {
@@ -1195,7 +1198,7 @@ public sealed partial class FlowsService
     private FlowYamlResult ReadYaml(JsonNode? yaml, FlowYamlDefaults? defaults)
     {
         if (!FlowExpression.IsString(yaml, out var text)) throw FlowsException.InvalidField("yaml", "yaml must be text");
-        return FlowYamlReader.Read(text, _registry, new FlowValidationContext(_options.HasPermission, _options.CommandPermissions, null, _options.ReservedEventType), defaults);
+        return FlowYamlReader.Read(text, _registry, new FlowValidationContext(_options.HasPermission, _options.CommandPermissions, null, _options.ReservedEventType, _options.EventTrigger), defaults);
     }
 
     /// <summary>The JSON Schema of a flow as YAML for the step types available now, with the registry signature it was built for (<c>GET /schema</c>).</summary>

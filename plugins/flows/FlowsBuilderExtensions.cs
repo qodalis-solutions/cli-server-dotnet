@@ -94,7 +94,7 @@ public static class FlowsBuilderExtensions
         builder.Services.AddSingleton(sp => new FlowSubflowService(() => sp.GetRequiredService<FlowsService>(), sp.GetRequiredService<IFlowsStore>(), sp.GetRequiredService<TimeProvider>(),
             sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         builder.Services.AddSingleton(sp => new FlowEventWaiters(() => sp.GetRequiredService<FlowsService>(), sp.GetRequiredService<IFlowsStore>(), sp.GetRequiredService<ICliEventBus>(),
-            sp.GetRequiredService<TimeProvider>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
+            sp.GetRequiredService<TimeProvider>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"), () => sp.GetService<ICliEventCatalog>()));
         builder.Services.AddSingleton(sp => new FlowWebhooks(sp.GetRequiredService<IFlowsStore>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<FlowSecretResolver>(),
             () => sp.GetService<FlowWorker>()?.Wake(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         builder.Services.AddSingleton<FlowStepsCatalogCache>();
@@ -116,6 +116,7 @@ public static class FlowsBuilderExtensions
                 // A run queued, cancelled or retried: the worker looks at it now instead of at its next poll
                 OnRunQueued = () => sp.GetService<FlowWorker>()?.Wake(),
                 ReservedEventType = type => sp.GetService<ICliEventCatalog>()?.Find(type) is { Publishable: false },
+                EventTrigger = (type, permissions) => CliEventPolicy.CheckTrigger(sp.GetService<ICliEventCatalog>()?.Find(type), p => CliPermissionMatcher.HasPermission(permissions, p)),
                 CloseRunTasks = async runId => await sp.GetRequiredService<FlowTasksService>().RunEndedAsync(runId),
             });
             // Who may start a flow: users, groups (of the users plugin) or a permission

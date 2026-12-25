@@ -329,7 +329,11 @@ public sealed class InMemoryFlowsStore : IFlowsStore
             foreach (var token in _hooks.Where(h => h.Value == id).Select(h => h.Key).ToList()) _hooks.Remove(token);
             _flows.Remove(id);
             _versions.Remove(id);
-            foreach (var run in _runs.Values.Where(r => r.FlowId == id).ToList()) RemoveRun(run.Id);
+            foreach (var run in _runs.Values.Where(r => r.FlowId == id).ToList())
+            {
+                foreach (var wait in _eventWaits.Values.Where(w => w.RunId == run.Id).Select(w => w.Id).ToList()) _eventWaits.Remove(wait);
+                RemoveRun(run.Id);
+            }
             return Task.CompletedTask;
         }
     }
@@ -353,6 +357,43 @@ public sealed class InMemoryFlowsStore : IFlowsStore
             _hooks[token] = flowId;
             return Task.FromResult(true);
         }
+    }
+
+    private readonly Dictionary<string, FlowEventWaitRow> _eventWaits = new(StringComparer.Ordinal);
+
+    public Task AddEventWaitAsync(FlowEventWaitRow wait, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            foreach (var old in _eventWaits.Values.Where(w => w.RunId == wait.RunId && w.StepId == wait.StepId && w.TokenId == wait.TokenId).Select(w => w.Id).ToList()) _eventWaits.Remove(old);
+            _eventWaits[wait.Id] = wait;
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<FlowEventWaitRow>> ListEventWaitsAsync(IReadOnlyCollection<string> types, CancellationToken ct = default)
+    {
+        lock (_lock) return Task.FromResult<IReadOnlyList<FlowEventWaitRow>>([.. _eventWaits.Values.Where(w => types.Contains(w.Type)).OrderBy(w => w.CreatedAt, StringComparer.Ordinal)]);
+    }
+
+    public Task<int> DeleteEventWaitsAsync(IReadOnlyCollection<string> ids, CancellationToken ct = default)
+    {
+        lock (_lock) return Task.FromResult(ids.Count(id => _eventWaits.Remove(id)));
+    }
+
+    public Task<int> DeleteEventWaitsOfRunAsync(string runId, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var ids = _eventWaits.Values.Where(w => w.RunId == runId).Select(w => w.Id).ToList();
+            foreach (var id in ids) _eventWaits.Remove(id);
+            return Task.FromResult(ids.Count);
+        }
+    }
+
+    public Task<int> CountEventWaitsAsync(string? runId = null, CancellationToken ct = default)
+    {
+        lock (_lock) return Task.FromResult(_eventWaits.Values.Count(w => runId == null || w.RunId == runId));
     }
 
     public Task<FlowChangeStamp> ChangeStampAsync(CancellationToken ct = default)

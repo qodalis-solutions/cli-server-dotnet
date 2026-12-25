@@ -129,14 +129,14 @@ public sealed partial class EfCoreFlowsStoreTests
         SqliteConnection.ClearAllPools();
         // the file as the first release left it: the flows, versions, runs and steps tables, no status indexes, no runners column, none of the later tables
         // (the later tables' rows are written back below, so the first release's rows are the ones that must survive)
-        Sql("DROP TABLE QcliFlowTaskActors; DROP TABLE QcliFlowTasks; DROP TABLE QcliFlowHooks; DROP TABLE QcliFlowActions; " +
+        Sql("DROP TABLE QcliFlowTaskActors; DROP TABLE QcliFlowTasks; DROP TABLE QcliFlowHooks; DROP TABLE QcliFlowActions; DROP TABLE QcliFlowEventWaits; " +
             "DROP INDEX IX_QcliFlowRuns_Status_CreatedAt; DROP INDEX IX_QcliFlowRuns_Status_FlowId; ALTER TABLE QcliFlows DROP COLUMN RunnersJson");
         Assert.Equal(["QcliFlowRunSteps", "QcliFlowRuns", "QcliFlowVersions", "QcliFlows"], Query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"));
         Assert.DoesNotContain("RunnersJson", Query("SELECT name FROM pragma_table_info('QcliFlows')"));
 
         var upgraded = Open();
         await upgraded.ReadyAsync();
-        Assert.Equal(["QcliFlowActions", "QcliFlowHooks", "QcliFlowRunSteps", "QcliFlowRuns", "QcliFlowTaskActors", "QcliFlowTasks", "QcliFlowVersions", "QcliFlows"],
+        Assert.Equal(["QcliFlowActions", "QcliFlowEventWaits", "QcliFlowHooks", "QcliFlowRunSteps", "QcliFlowRuns", "QcliFlowTaskActors", "QcliFlowTasks", "QcliFlowVersions", "QcliFlows"],
             Query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"));
         Assert.Contains("RunnersJson", Query("SELECT name FROM pragma_table_info('QcliFlows')"));
         Assert.Equal(["IX_QcliFlowRuns_Status_CreatedAt", "IX_QcliFlowRuns_Status_FlowId"], Query("SELECT name FROM pragma_index_list('QcliFlowRuns') WHERE name IN ('IX_QcliFlowRuns_Status_CreatedAt', 'IX_QcliFlowRuns_Status_FlowId') ORDER BY name"));

@@ -21,10 +21,10 @@ public class FlowsDbContext : DbContext
 public static class FlowsModelBuilderExtensions
 {
     /// <summary>Base names of the tables (<c>QcliFlows</c>, <c>QcliFlowVersions</c>, … with the default prefix).</summary>
-    public const string Flows = "Flows", Versions = "FlowVersions", Runs = "FlowRuns", Steps = "FlowRunSteps", Actions = "FlowActions", Tasks = "FlowTasks", TaskActors = "FlowTaskActors", Hooks = "FlowHooks";
+    public const string Flows = "Flows", Versions = "FlowVersions", Runs = "FlowRuns", Steps = "FlowRunSteps", Actions = "FlowActions", Tasks = "FlowTasks", TaskActors = "FlowTaskActors", Hooks = "FlowHooks", EventWaits = "FlowEventWaits";
 
     /// <summary>The base names of every table.</summary>
-    public static readonly IReadOnlyList<string> TableBaseNames = [Flows, Versions, Runs, Steps, Actions, Tasks, TaskActors, Hooks];
+    public static readonly IReadOnlyList<string> TableBaseNames = [Flows, Versions, Runs, Steps, Actions, Tasks, TaskActors, Hooks, EventWaits];
 
     /// <summary>The name of the migration source the databases plugin runs (<c>AddFlowsSchema</c>).</summary>
     public const string MigrationSource = "qcli-flows";
@@ -179,6 +179,19 @@ public static class FlowsModelBuilderExtensions
             e.Property(h => h.Token).HasMaxLength(64);
             e.Property(h => h.FlowId).HasMaxLength(64);
             e.Property(h => h.CreatedAt).HasMaxLength(30);
+        });
+        modelBuilder.Entity<FlowEventWaitEntity>(e =>
+        {
+            e.ToTable(Name(EventWaits), schema);
+            e.HasKey(w => w.Id);
+            e.HasIndex(w => w.Type);
+            e.HasIndex(w => w.RunId);
+            e.Property(w => w.Id).HasMaxLength(64);
+            e.Property(w => w.RunId).HasMaxLength(64);
+            e.Property(w => w.StepId).HasMaxLength(64);
+            e.Property(w => w.TokenId).HasMaxLength(64);
+            e.Property(w => w.Type).HasMaxLength(200);
+            e.Property(w => w.CreatedAt).HasMaxLength(30);
         });
         return modelBuilder;
     }
