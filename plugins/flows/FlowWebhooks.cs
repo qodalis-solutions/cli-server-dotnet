@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Expressions;
 
@@ -153,10 +155,28 @@ public sealed partial class FlowWebhooks
     internal void LogFailure(Exception ex) => _logger?.LogWarning("flows: a webhook call failed: {Message}", ex.Message);
 }
 
+/// <summary>
+/// Keeps MVC from reading a form-typed body (<c>application/x-www-form-urlencoded</c>, <c>multipart/form-data</c>) while it builds the value providers: that would use up the
+/// request body before the hook reads its raw bytes, and the signature (an HMAC of the raw bytes, whatever the content type) could never match.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
+internal sealed class RawBodyAttribute : Attribute, IResourceFilter
+{
+    public void OnResourceExecuting(ResourceExecutingContext context)
+    {
+        foreach (var factory in context.ValueProviderFactories.Where(f => f is FormValueProviderFactory or FormFileValueProviderFactory or JQueryFormValueProviderFactory).ToList()) context.ValueProviderFactories.Remove(factory);
+    }
+
+    public void OnResourceExecuted(ResourceExecutedContext context)
+    {
+    }
+}
+
 /// <summary><c>POST /api/qcli/flows/hooks/{token}</c>: public (the token is the credential, a <c>secret</c> adds a signature of the body).</summary>
 [ApiController]
 [Route(FlowWebhooks.Prefix)]
 [FlowsJson]
+[RawBody]
 public sealed class FlowsHooksController(FlowWebhooks hooks) : ControllerBase
 {
     [HttpPost("{token}")]
