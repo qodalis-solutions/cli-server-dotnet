@@ -153,11 +153,7 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
 
     private static bool Flag(string? value) => value is "true" or "1";
 
-    private bool NotModified(string etag)
-    {
-        var given = Request.Headers.IfNoneMatch.ToString();
-        return given.Length > 0 && given.Split(',').Select(t => t.Trim()).Any(t => t == etag || t == $"W/{etag}" || t == "*");
-    }
+    private bool NotModified(string etag) => Qodalis.Cli.Http.CliHttpCacheExtensions.IsNotModified(Request, new Qodalis.Cli.Abstractions.Http.CliValidators(etag));
 
     // ---------------------------------------------------------------- the step catalog
 
@@ -167,7 +163,7 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
     {
         var (text, etag) = catalog.Get(flows.StepCatalog(Caller));
         Response.Headers.ETag = etag;
-        Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
+        Response.Headers.CacheControl = Qodalis.Cli.Abstractions.Http.CliCacheControl.Revalidate;
         if (NotModified(etag)) return StatusCode(StatusCodes.Status304NotModified);
         return Content(text, "application/json");
     }
@@ -180,7 +176,7 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
     {
         var (text, etag) = schema.Get(flows.YamlSchema(Caller));
         Response.Headers.ETag = etag;
-        Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
+        Response.Headers.CacheControl = Qodalis.Cli.Abstractions.Http.CliCacheControl.Revalidate;
         if (NotModified(etag)) return StatusCode(StatusCodes.Status304NotModified);
         return Content(text, "application/json");
     }

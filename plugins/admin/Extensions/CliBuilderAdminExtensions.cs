@@ -284,6 +284,7 @@ public static class CliBuilderAdminExtensions
                         if (indexFile.Exists)
                         {
                             context.Response.ContentType = "text/html";
+                            context.Response.Headers.CacheControl = "no-cache";
                             await using var stream = indexFile.CreateReadStream();
                             await stream.CopyToAsync(context.Response.Body);
                             return;
@@ -298,6 +299,13 @@ public static class CliBuilderAdminExtensions
             {
                 FileProvider = fileProvider,
                 RequestPath = "/qcli/admin",
+                // The Console's assets have hashed names: kept for a year; index.html is read again every time
+                OnPrepareResponse = ctx =>
+                {
+                    var path = ctx.Context.Request.Path.Value ?? "";
+                    if (path.StartsWith("/qcli/admin/assets/", StringComparison.Ordinal)) ctx.Context.Response.Headers.CacheControl = Qodalis.Cli.Abstractions.Http.CliCacheControl.Immutable;
+                    else if (path.EndsWith("index.html", StringComparison.Ordinal)) ctx.Context.Response.Headers.CacheControl = "no-cache";
+                },
             });
         }
 

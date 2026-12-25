@@ -211,7 +211,19 @@ public partial class CliBuilder
                 {
                     FileProvider = files,
                     RequestPath = module.ResolvedPrefix,
-                    OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
+                    // Immutable only when v is the hash of the file this copy serves: during a rolling update one copy can get the URL of the new build and hold
+                    // the old file, and that answer must not be kept for a year (contract 20.3)
+                    OnPrepareResponse = context =>
+                    {
+                        var asked = context.Context.Request.Query["v"].ToString();
+                        string? current = null;
+                        if (asked.Length > 0)
+                        {
+                            using var stream = context.File.CreateReadStream();
+                            current = Convert.ToHexStringLower(SHA256.HashData(stream))[..12];
+                        }
+                        context.Context.Response.Headers.CacheControl = asked.Length > 0 && asked == current ? Qodalis.Cli.Abstractions.Http.CliCacheControl.Immutable : "no-cache";
+                    },
                 });
             }
             next(app);

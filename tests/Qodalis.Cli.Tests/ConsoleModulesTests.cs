@@ -300,6 +300,10 @@ public sealed class ConsoleModulesTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, js.StatusCode);
         Assert.Equal("no-cache", js.Headers.CacheControl?.ToString());
         Assert.Equal("export default 'jobs';", await js.Content.ReadAsStringAsync());
+        // With its own content hash the file is immutable; with another (a rolling update: the URL of a build this copy does not have) it is not
+        var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("export default 'jobs';")))[..12];
+        Assert.Equal("public, max-age=31536000, immutable", (await client.GetAsync($"/qcli/modules/jobs/extension.js?v={hash}")).Headers.CacheControl?.ToString());
+        Assert.Equal("no-cache", (await client.GetAsync("/qcli/modules/jobs/extension.js?v=000000000000")).Headers.CacheControl?.ToString());
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/qcli/modules/tokens/extension.css")).StatusCode);
         // One build, two prefixes
         Assert.Equal("export default 'users';", await client.GetStringAsync("/qcli/modules/users/extension.js"));

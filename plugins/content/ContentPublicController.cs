@@ -57,13 +57,10 @@ public sealed class ContentPublicController(ContentService content) : Controller
     {
         var etag = "\"" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body)))[..32].ToLowerInvariant() + "\"";
         Response.Headers.ETag = etag;
-        Response.Headers.CacheControl = isPrivate ? "private, no-store" : $"public, max-age={content.Options.MaxAgeSeconds}";
-        if (Request.Headers.IfNoneMatch.Count > 0 && Request.Headers.IfNoneMatch.Any(v => Matches(v, etag))) return StatusCode(StatusCodes.Status304NotModified);
+        Response.Headers.CacheControl = isPrivate ? Qodalis.Cli.Abstractions.Http.CliCacheControl.NoStore : $"public, max-age={content.Options.MaxAgeSeconds}";
+        if (Qodalis.Cli.Http.CliHttpCacheExtensions.IsNotModified(Request, new Qodalis.Cli.Abstractions.Http.CliValidators(etag))) return StatusCode(StatusCodes.Status304NotModified);
         return new ContentResult { Content = body, ContentType = contentType, StatusCode = 200 };
     }
-
-    private static bool Matches(string? header, string etag) =>
-        header != null && header.Split(',').Select(t => t.Trim()).Any(t => t == "*" || (t.StartsWith("W/", StringComparison.Ordinal) ? t[2..] : t) == etag);
 
     private IActionResult CachedJson(object value) => Cached("application/json; charset=utf-8", JsonSerializer.Serialize(value, Json));
 
