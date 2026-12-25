@@ -105,7 +105,7 @@ public static class MvcBuilderExtensions
             if (cliBuilder.ServerOptions.CliRoutes && registry.FindProcessor("events") == null)
             {
                 registry.Register(new CliEventsCommandProcessor(cliBuilder.EventCatalog, () => sp.GetService<ICliEventBus>(),
-                    () => sp.GetService<IHttpContextAccessor>().GetCliPrincipal()));
+                    () => sp.GetService<IHttpContextAccessor>().GetCliPrincipal(), () => sp.GetService<CliEventsApi>()));
             }
             return registry;
         });

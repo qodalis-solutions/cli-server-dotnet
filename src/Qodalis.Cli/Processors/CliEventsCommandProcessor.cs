@@ -28,11 +28,118 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
     /// <param name="catalog">The event catalog.</param>
     /// <param name="bus">The server's bus (null: <c>publish</c> fails).</param>
     /// <param name="caller">The command's caller (the signed-in user of the request or the ambient caller); null: not signed in.</param>
-    public CliEventsCommandProcessor(ICliEventCatalog catalog, Func<ICliEventBus?> bus, Func<CliPrincipal?>? caller = null)
+    public CliEventsCommandProcessor(ICliEventCatalog catalog, Func<ICliEventBus?> bus, Func<CliPrincipal?>? caller = null, Func<Events.CliEventsApi?>? api = null)
     {
         _caller = caller ?? (() => null);
         _catalog = new CatalogProcessor(catalog);
-        Processors = [_catalog, new PublishProcessor(catalog, bus)];
+        var who = _caller;
+        var list = new List<ICliCommandProcessor> { _catalog, new PublishProcessor(catalog, bus) };
+        if (api != null)
+        {
+            Events.CliEventsApi Api() => api() ?? throw new InvalidOperationException("the events service is not available");
+            Task<int> Done(ICliOutput o, string text) { o.Success(text); return Task.FromResult(0); }
+            string? Group(CliProcessCommand c) => Arg(c, "group");
+            IReadOnlyList<string>? Ids(CliProcessCommand c) => Arg(c, "id") is { Length: > 0 } id && id != "true" ? id.Split(',', StringSplitOptions.RemoveEmptyEntries) : null;
+            CliCommandParameterDescriptor P(string name, string description, CommandParameterType type = CommandParameterType.String) => new() { Name = name, Description = description, Type = type };
+            var paging = new ICliCommandParameterDescriptor[] { P("page", "Page, from 1", CommandParameterType.Number), P("size", "Rows per page (1 to 100)", CommandParameterType.Number), P("json", "Print the result as JSON", CommandParameterType.Boolean) };
+
+            list.Add(new Sub("list", "The last events this copy saw, newest first (events list [--type <pattern>] [--q <text>])", [ReadPermission], [P("type", "A type or pattern such as shop:*"), P("q", "Text in the type or source"), P("correlation", "A correlation id"), .. paging], (c, o, ct) =>
+            {
+                var (page, size) = (Int(c, "page", 1, 1, 1_000_000), Int(c, "size", 20, 1, 100));
+                var (items, total) = Api().History(Arg(c, "type"), Arg(c, "q"), Arg(c, "correlation"), who(), page, size);
+                if (Flag(c, "json")) { o.Json(new { items, total }); return Task.FromResult(0); }
+                if (items.Count == 0) { o.Info("No events."); return Task.FromResult(0); }
+                o.Table(items.Select(e => new object?[] { e.Timestamp, e.Type, e.Source, e.Hops, e.CorrelationId ?? "" }), [Col.Text("Time"), Col.Code("Type"), Col.Text("Source"), Col.Text("Hops"), Col.Code("Correlation")],
+                    new CliTableOptions { Page = new CliPageRequest((page - 1) * size, size), Total = total });
+                return Task.FromResult(0);
+            }));
+            list.Add(new Sub("tail", "Prints the events as they happen until the time is up (events tail [--seconds <n>] [--type <pattern>])", [ReadPermission], [P("seconds", "How long to listen (1 to 300, default 30)", CommandParameterType.Number), P("type", "A type or pattern such as shop:*")], async (c, o, ct) =>
+            {
+                var seconds = Int(c, "seconds", 30, 1, 300);
+                var pattern = Arg(c, "type") is { Length: > 0 } t && t != "true" ? t : "*";
+                var events = bus() ?? throw new InvalidOperationException("the event bus is not available");
+                var channel = System.Threading.Channels.Channel.CreateUnbounded<Qodalis.Cli.Abstractions.Events.CliEvent>();
+                using var subscription = events.Subscribe(pattern, (e, _) => { channel.Writer.TryWrite(e); return Task.CompletedTask; });
+                var apiNow = Api();
+                var principal = who();
+                var admin = apiNow.Can(principal, CliRoutePolicy.EventsAdmin);
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                limit.CancelAfter(TimeSpan.FromSeconds(seconds));
+                o.Info($"Listening for {seconds} s ({pattern}) ...");
+                try
+                {
+                    await foreach (var e in channel.Reader.ReadAllAsync(limit.Token))
+                    {
+                        if (!admin && !Qodalis.Cli.Abstractions.Events.CliEventPolicy.Allows(e.Audience, principal, false)) continue;
+                        var view = apiNow.View(e, admin);
+                        o.Text($"{view.Timestamp} {view.Type} ({view.Source}) {System.Text.Json.JsonSerializer.Serialize(view.Data)}");
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // the time is up (or the caller left)
+                }
+                return 0;
+            }));
+            list.Add(new Sub("transport", "The events transport, this copy's id and the delivery groups", [ReadPermission], [P("json", "Print the result as JSON", CommandParameterType.Boolean)], async (c, o, ct) =>
+            {
+                var transport = await Api().TransportAsync(ct);
+                if (Flag(c, "json")) { o.Json(transport); return 0; }
+                o.Text(System.Text.Json.JsonSerializer.Serialize(transport, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web) { WriteIndented = true }));
+                return 0;
+            }));
+            list.Add(new Sub("connections", "The connected events sockets", [Qodalis.Cli.Security.CliRoutePolicy.EventsAdmin], paging, (c, o, ct) =>
+            {
+                var items = Api().Connections();
+                if (Flag(c, "json")) { o.Json(new { items, total = items.Count }); return Task.FromResult(0); }
+                o.Table(items.Select(i => { var j = System.Text.Json.JsonSerializer.SerializeToElement(i); return new object?[] { j.GetProperty("id").GetString(), j.GetProperty("protocol").GetInt32(), j.TryGetProperty("userName", out var u) ? u.ToString() : "", j.GetProperty("address").GetString(), j.GetProperty("sent").GetInt64(), j.GetProperty("dropped").GetInt64() }; }),
+                    [Col.Code("Id"), Col.Text("Protocol"), Col.Text("User"), Col.Text("Address"), Col.Text("Sent"), Col.Text("Dropped")]);
+                return Task.FromResult(0);
+            }));
+            list.Add(new Sub("types", "The custom event types (events types [--json])", [ReadPermission], [P("json", "Print the result as JSON", CommandParameterType.Boolean)], (c, o, ct) =>
+            {
+                var items = Api().Custom.List();
+                if (Flag(c, "json")) { o.Json(new { items, total = items.Count }); return Task.FromResult(0); }
+                if (items.Count == 0) { o.Info("No custom types."); return Task.FromResult(0); }
+                o.Table(items.Select(e => new object?[] { e.Type, e.Audience.ToJson().ToJsonString(), e.Description }), [Col.Code("Type"), Col.Code("Audience"), Col.Text("Description")]);
+                return Task.FromResult(0);
+            }));
+            list.Add(new Sub("dead-letters", "The events a group gave up on (events dead-letters --group <name>)", [Qodalis.Cli.Security.CliRoutePolicy.EventsAdmin], [P("group", "The group, such as flows.triggers"), .. paging], async (c, o, ct) =>
+            {
+                var (page, size) = (Int(c, "page", 1, 1, 1_000_000), Int(c, "size", 20, 1, 100));
+                try
+                {
+                    var (items, total) = await Api().DeadLettersAsync(Group(c), page, size, ct);
+                    if (Flag(c, "json")) { o.Json(new { items, total }); return 0; }
+                    if (items.Count == 0) { o.Info("No dead letters."); return 0; }
+                    o.Table(items.Select(d => new object?[] { d.Id, d.Event.Type, d.Attempts, d.FailedAt, d.Error }), [Col.Code("Id"), Col.Code("Type"), Col.Text("Attempts"), Col.Text("Failed"), Col.Text("Error")],
+                        new CliTableOptions { Page = new CliPageRequest((page - 1) * size, size), Total = total });
+                    return 0;
+                }
+                catch (Events.CliEventsApiException e) { o.Error($"Error: {e.Message}"); return 1; }
+            }));
+            list.Add(new Sub("replay", "Puts the dead letters of a group back (events replay --group <name> [--id <a,b>])", [Qodalis.Cli.Security.CliRoutePolicy.EventsAdmin], [P("group", "The group"), P("id", "Dead letter ids, comma separated (default all)")], async (c, o, ct) =>
+            {
+                try { return await Done(o, $"Replayed {await Api().ReplayAsync(Group(c), Ids(c), who(), ct)}."); }
+                catch (Events.CliEventsApiException e) { o.Error($"Error: {e.Message}"); return 1; }
+            }));
+            list.Add(new Sub("discard", "Discards the dead letters of a group (events discard --group <name> [--id <a,b>])", [Qodalis.Cli.Security.CliRoutePolicy.EventsAdmin], [P("group", "The group"), P("id", "Dead letter ids, comma separated (default all)")], async (c, o, ct) =>
+            {
+                try { return await Done(o, $"Discarded {await Api().DiscardAsync(Group(c), Ids(c), who(), ct)}."); }
+                catch (Events.CliEventsApiException e) { o.Error($"Error: {e.Message}"); return 1; }
+            }));
+        }
+        Processors = list;
+    }
+
+    private sealed class Sub(string name, string description, string[] permissions, IEnumerable<ICliCommandParameterDescriptor> parameters, Func<CliProcessCommand, ICliOutput, CancellationToken, Task<int>> run)
+        : CliCommandProcessor, ICliOutputCommandProcessor
+    {
+        public override string Command { get; set; } = name;
+        public override string Description { get; set; } = description;
+        public override IEnumerable<string>? RequiredPermissions { get; set; } = permissions;
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = parameters;
+        public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken) => run(command, output, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -69,7 +176,7 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
         };
     }
 
-    private static bool Flag(CliProcessCommand command, string name) => Arg(command, name) is "true" or "True" or "";
+    internal static bool Flag(CliProcessCommand command, string name) => Arg(command, name) is "true" or "True" or "";
 
     private static int Int(CliProcessCommand command, string name, int fallback, int min, int max) =>
         int.TryParse(Arg(command, name), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) && n >= min && n <= max

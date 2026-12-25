@@ -167,6 +167,24 @@ public sealed class EventCatalogTests
         Assert.Equal(1, denied.GetProperty("exitCode").GetInt32());
     }
 
+    [Fact]
+    public async Task TheEventsCommands_ListTransportTypesConnectionsAndDeadLetters()
+    {
+        await using var host = await ConfigTestHost.StartAsync(cli => cli.AddEventsOnce("mine", e => e.Add("mine:ping", "Ping", "Mine", audience: CliEventAudienceSpec.Authenticated, publishable: true)));
+        Assert.Equal(0, (await Run(host.Client, null, "events", ["publish"], ["mine:ping"], [])).GetProperty("exitCode").GetInt32());
+        var list = await Run(host.Client, null, "events", ["list"], [], new() { ["json"] = true });
+        Assert.Equal(0, list.GetProperty("exitCode").GetInt32());
+        Assert.Contains("mine:ping", list.GetRawText());
+        var transport = await Run(host.Client, null, "events", ["transport"], [], new() { ["json"] = true });
+        Assert.Contains("memory", transport.GetRawText());
+        Assert.Equal(0, (await Run(host.Client, null, "events", ["types"], [])).GetProperty("exitCode").GetInt32());
+        Assert.Equal(0, (await Run(host.Client, null, "events", ["connections"], [])).GetProperty("exitCode").GetInt32());
+        var missing = await Run(host.Client, null, "events", ["dead-letters"], []);
+        Assert.Equal(1, missing.GetProperty("exitCode").GetInt32());
+        Assert.Contains("group is required", missing.GetRawText());
+        Assert.Equal(1, (await Run(host.Client, null, "events", ["replay"], [], new() { ["group"] = "no.such" })).GetProperty("exitCode").GetInt32());
+    }
+
     // ----- helpers
 
     private static async Task<JsonElement> Json(ConfigTestHost host, string path) =>
