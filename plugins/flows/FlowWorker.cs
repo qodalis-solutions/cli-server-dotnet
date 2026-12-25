@@ -26,6 +26,9 @@ public sealed class FlowWorker : BackgroundService
 {
     public const int MaxClaimPerTick = 10;
 
+    /// <summary>A claim is the run and the token it was claimed with: the token is shared by the runs of one tick, and a run can be claimed again (its lease lapsed) under a new one.</summary>
+    private static string ClaimKey(string runId, string token) => $"{token}:{runId}";
+
     private sealed class InFlight(string runId, string token, CancellationTokenSource cts)
     {
         public string RunId { get; } = runId;
@@ -145,7 +148,7 @@ public sealed class FlowWorker : BackgroundService
     private void Launch(FlowRunRecord run, string token)
     {
         var flight = new InFlight(run.Id, token, new CancellationTokenSource());
-        lock (_lock) _inFlight[run.Id] = flight;
+        lock (_lock) _inFlight[ClaimKey(run.Id, token)] = flight;
         _ = RunAsync(run, flight);
     }
 
@@ -162,7 +165,7 @@ public sealed class FlowWorker : BackgroundService
         }
         finally
         {
-            lock (_lock) _inFlight.Remove(run.Id);
+            lock (_lock) _inFlight.Remove(ClaimKey(run.Id, flight.Token));
             flight.Done.TrySetResult();
             // A slot is free and the last claim found more work than it could take: refill it without waiting for the poll
             if (_backlog) Wake();

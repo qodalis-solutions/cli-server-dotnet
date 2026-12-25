@@ -37,4 +37,40 @@ public class FlowsWorkerTests
         await Until(() => env.Store.Count("ClaimRunsAsync") > before);
         await env.Worker.StopAsync(CancellationToken.None);
     }
+
+    [Fact]
+    public async Task ARunClaimedAgainByTheSameWorker_IsTrackedByItsClaim_BothAreInFlight()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        await using var env = new FlowsServiceEnv();
+        env.Registry.Register(new FlowStepType
+        {
+            Type = "demo.gate", Title = "Gate", Group = "demo", Ports = ["out"], ConfigSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
+            Execute = async (_, _) =>
+            {
+                Interlocked.Increment(ref started);
+                await gate.Task;
+                return FlowStepResult.Next("out");
+            },
+        }, "demo");
+        await env.StartAsync();
+        var made = await env.Service.CreateAsync(Root, new FlowCreateRequest
+        {
+            Name = JsonValue.Create("gated"),
+            Definition = JsonNode.Parse("""{"schema":1,"nodes":[{"id":"trigger","type":"trigger.manual","config":{}},{"id":"g","type":"demo.gate","config":{}},{"id":"done","type":"control.end","config":{}}],"edges":[{"id":"e1","from":"trigger","to":"g","port":"out"},{"id":"e2","from":"g","to":"done","port":"out"}]}""")!.AsObject(),
+        });
+        await env.Service.PublishAsync(Root, made.Id);
+        var runId = await env.Service.StartRunAsync("gated", new FlowRunRequest { Input = new JsonObject() }, Root);
+        await env.Worker.TickAsync();
+        await Until(() => Volatile.Read(ref started) == 1);
+        // its lease lapses (renewals failed for a minute): the next tick of the same process claims the run again
+        var first = (await env.Raw.GetRunAsync(runId))!;
+        Assert.True(await env.Raw.RenewLeaseAsync(runId, first.ClaimToken!, "1970-01-01T00:00:01.000Z"));
+        Assert.Equal(1, await env.Worker.TickAsync());
+        Assert.Equal(2, env.Worker.Running);
+        gate.SetResult();
+        await env.Worker.SettleAsync();
+        Assert.Equal(0, env.Worker.Running);
+    }
 }
