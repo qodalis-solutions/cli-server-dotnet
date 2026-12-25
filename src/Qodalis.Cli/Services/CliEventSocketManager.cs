@@ -85,6 +85,7 @@ public class CliEventSocketManager : ICliEventSocketManager
     private readonly TimeProvider _time;
     private readonly string _instanceId;
     private readonly IDisposable? _subscription;
+    private readonly IDisposable[] _accountSubscriptions = [];
     private readonly ITimer _watch;
     private readonly ConcurrentDictionary<string, Func<CliEvent, CliPrincipal?, CliEvent?>> _personalizers = new();
 
@@ -108,6 +109,8 @@ public class CliEventSocketManager : ICliEventSocketManager
         _time = timeProvider ?? TimeProvider.System;
         _instanceId = instance?.InstanceId ?? Guid.NewGuid().ToString();
         _subscription = eventBus?.Subscribe("*", (e, _) => SendEventAsync(e));
+        if (eventBus != null)
+            _accountSubscriptions = [.. new[] { "user:*", "group:*", "token:*", "session:*" }.Select(p => eventBus.Subscribe(p, (e, _) => OnAccountEventAsync(e)))];
         _watch = _time.CreateTimer(_ => Watch(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
     }
 
@@ -324,21 +327,42 @@ public class CliEventSocketManager : ICliEventSocketManager
         }
     }
 
+    /// <summary>
+    /// Resolves a socket's principal again. The revalidations of one socket run one at a time and the newest wins: an older one that finishes last never
+    /// writes back what it read before a change. A principal that cannot be resolved any more (user disabled or deleted, token revoked, session ended) closes the socket at once.
+    /// </summary>
     private async Task RefreshAsync(Client client)
     {
-        client.RefreshedAt = _time.GetUtcNow();
-        var bridge = _bridge ??= _services?.GetService<ICliAuthBridge>();
-        if (bridge == null || client.Principal == null) return;
+        var ticket = Interlocked.Increment(ref client.RefreshTicket);
+        await client.RefreshGate.WaitAsync();
         try
         {
-            var fresh = await bridge.RevalidateAsync(client.Principal, false);
-            if (fresh == null) await CloseAsync(client, 4401, SessionBoundSockets.SessionEndedReason);
-            else client.Principal = fresh;
+            if (client.Closed || ticket < Volatile.Read(ref client.RefreshTicket)) return; // a newer revalidation is waiting behind this one
+            client.RefreshedAt = _time.GetUtcNow();
+            var bridge = _bridge ??= _services?.GetService<ICliAuthBridge>();
+            if (bridge == null || client.Principal == null) return;
+            try
+            {
+                var fresh = await bridge.RevalidateAsync(client.Principal, false);
+                if (fresh == null) await CloseAsync(client, 4401, SessionBoundSockets.SessionEndedReason);
+                else client.Principal = fresh;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Reading the permissions of WebSocket client {ClientId} again failed; keeping them", client.Id);
+            }
         }
-        catch (Exception ex)
+        finally
         {
-            _logger.LogDebug(ex, "Reading the permissions of WebSocket client {ClientId} again failed; keeping them", client.Id);
+            client.RefreshGate.Release();
         }
+    }
+
+    /// <summary>The users plugin's events (a broadcast, so on every copy) make the sockets of the user resolve their principal again at once.</summary>
+    private Task OnAccountEventAsync(CliEvent e)
+    {
+        var userId = e.Data.TryGetValue("userId", out var u) ? u as string : null;
+        return string.IsNullOrEmpty(userId) ? PrincipalsChangedAsync() : PrincipalChangedAsync(userId);
     }
 
     /// <inheritdoc />
@@ -555,6 +579,7 @@ public class CliEventSocketManager : ICliEventSocketManager
     {
         _watch.Dispose();
         _subscription?.Dispose();
+        foreach (var account in _accountSubscriptions) account.Dispose();
         foreach (var client in _clients.Values)
         {
             client.Closed = true;
@@ -586,6 +611,8 @@ public class CliEventSocketManager : ICliEventSocketManager
         public long DroppedSinceNotice;
         public DateTimeOffset? LagSince;
         public DateTimeOffset RefreshedAt = time.GetUtcNow();
+        public readonly SemaphoreSlim RefreshGate = new(1, 1);
+        public int RefreshTicket;
 
         public bool AllowFrame(TimeSpan window, int max)
         {
