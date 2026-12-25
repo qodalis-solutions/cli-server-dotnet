@@ -270,6 +270,34 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
         await using (var db = await factory.CreateDbContextAsync()) await db.Set<EventGroupEntity>().Where(g => g.Name == "t.kept").ExecuteDeleteAsync();
         Assert.True(await UntilAsync(() => Rows().Result == 1), "the group row was not registered again");
     }
+
+    [SkippableFact]
+    public async Task ACopyThatPublishesAllTheTime_StillReceivesAnotherCopysBroadcastWithinTwoPollIntervals()
+    {
+        // contract 23: a poll never depends on silence
+        var (a, _) = Copy("copy-a", o => o.PollMs = 300);
+        var (b, _) = Copy("copy-b", o => o.PollMs = 300);
+        var got = new TaskCompletionSource<DateTime>();
+        a.Subscribe("t:from-b", (_, _) => { got.TrySetResult(DateTime.UtcNow); return Task.CompletedTask; });
+        await a.StartAsync();
+        await b.StartAsync();
+        using var stop = new CancellationTokenSource();
+        var busy = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                await a.PublishAsync("t:noise");
+                await Task.Delay(20);
+            }
+        });
+        await Task.Delay(100);
+        var sent = DateTime.UtcNow;
+        await b.PublishAsync("t:from-b");
+        var arrived = await got.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        stop.Cancel();
+        await busy;
+        Assert.True(arrived - sent < TimeSpan.FromMilliseconds(2 * 300 + 400), $"took {(arrived - sent).TotalMilliseconds} ms");
+    }
 }
 
 public sealed class EfCoreSqliteEventTransportTests : EfCoreEventTransportContract
