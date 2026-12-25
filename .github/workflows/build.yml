@@ -9,6 +9,17 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # PostgreSQL for the tests that need a server (QCLI_TEST_POSTGRES): the flows EF store and databases.query
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: qcli_test
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
 
     steps:
       - uses: actions/checkout@v4
@@ -25,4 +36,6 @@ jobs:
         run: dotnet build src/Qodalis.Cli.sln --configuration Release --no-restore
 
       - name: Test
+        env:
+          QCLI_TEST_POSTGRES: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/qcli_test
         run: dotnet test tests/Qodalis.Cli.Tests/Qodalis.Cli.Tests.csproj --configuration Release --no-build --verbosity normal

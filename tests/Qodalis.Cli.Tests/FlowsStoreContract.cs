@@ -86,7 +86,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
 
     // ------------------------------------------------------------------ flows
 
-    [Fact]
+    [SkippableFact]
     public async Task GetFlow_FindsAFlowByIdAndByName_AndAnswersNullForNeither()
     {
         var f = Flow(x => x with { Name = "big-orders" });
@@ -97,7 +97,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         SameFlow(f, await Store.GetFlowAsync(f.Id));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task InsertFlow_WithATakenName_ThrowsNameTaken_AlsoWhenUpdateFlowRenamesIntoIt()
     {
         await Store.InsertFlowAsync(Flow(x => x with { Name = "taken" }));
@@ -108,7 +108,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal("other", (await Store.GetFlowAsync(other.Id))?.Name);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task UpdateFlow_WithAStaleRevision_ReturnsFalse_AndChangesNothing()
     {
         var f = Flow();
@@ -118,7 +118,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(1, (await Store.GetFlowAsync(f.Id))?.DraftRevision);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task UpdateFlow_BumpsTheRevision_AndKeepsTheVersions()
     {
         var f = Flow();
@@ -136,7 +136,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal("first", (await Store.GetVersionAsync(f.Id, 1))?.Note);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Versions_GetVersion_AndListVersionsNewestFirstWithoutTheDefinition_Paged()
     {
         var f = Flow();
@@ -152,7 +152,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         await Assert.ThrowsAnyAsync<Exception>(() => Store.InsertVersionAsync(new FlowVersionRecord { FlowId = f.Id, Version = 5, Definition = Definition(), PublishedAt = At(9) }));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ListFlows_FiltersByQOnNameAndTitle_EnabledAndOrigin_PagesWithTotals()
     {
         await Store.InsertFlowAsync(Flow(x => x with { Name = "alpha-sync", Title = "Sync the stock", Enabled = true }));
@@ -193,7 +193,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         return over?.Invoke(action) ?? action;
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Actions_InsertGetByIdAndName_ListByNameWithQAndPaging_StaleUpdateRefused_Delete_TheStampMoves()
     {
         Assert.Equal(new FlowChangeStamp(0, null), await Store.ActionStampAsync());
@@ -221,7 +221,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(1, (await Store.ActionStampAsync()).Count);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Hooks_OneTokenPerFlow_ASecondTokenReplacesIt_ATakenTokenIsRefused_DeletingTheFlowDropsIt()
     {
         var a = Flow();
@@ -245,7 +245,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Null(await Store.FlowOfHookAsync("t2"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SearchingActionsWithQ_TreatsPercentUnderscoreBangAndBackslashAsPlainCharacters()
     {
         string[] specials = ["50%off", "a_b", "wow!", "back\\slash"];
@@ -257,7 +257,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Empty(await Titles("a_c"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SetFlowState_ChangesStateColumns_NotTheDraftOrItsRevision_AndMovesUpdatedAt()
     {
         var f = Flow();
@@ -287,7 +287,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal("bob", read.UpdatedBy);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ListTriggerFlows_AnswersEnabledFlowsWithAPublishedVersion_TriggerColumnsOnly()
     {
         var lim = new FlowLimitColumns(3, "skip", 50);
@@ -302,7 +302,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(new FlowTriggerRow(rows[1].Id, "d", 1, new FlowTrigger("trigger.schedule", Cron: "*/5 * * * *", TimeZone: "UTC"), new FlowLimitColumns()), rows[1]);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TheChangeStamp_MovesOnEveryWriteThatMattersToTriggers_AndNotOnRunActivity()
     {
         Assert.Equal(new FlowChangeStamp(0, null), await Store.ChangeStampAsync());
@@ -325,7 +325,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
 
     // ------------------------------------------------------------------ runs
 
-    [Fact]
+    [SkippableFact]
     public async Task InsertRun_WithAnExistingDedupKey_ReturnsFalse()
     {
         var f = Flow();
@@ -337,7 +337,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(3, (await Store.ListRunsAsync(new FlowRunQuery { Paging = Paging() })).Total);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task InsertRuns_SkipsExistingDedupKeysAndRepeatsInTheBatch_AndCountsTheNewOnes()
     {
         var f = Flow();
@@ -349,7 +349,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(0, await Store.InsertRunsAsync([]));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ClaimRuns_TakesQueuedDueWaitingAndLeaseExpiredRunningRuns_NotFutureWaits()
     {
         var f = Flow();
@@ -376,7 +376,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal("waiting", (await Store.GetRunAsync(futureWait.Id))?.Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ARunWithACancelRequested_IsClaimedAtOnce_AWaitingOneWhateverItsWakeAt_AndNeedsNoSlot()
     {
         var f = Flow();
@@ -396,7 +396,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Empty(await Store.ClaimRunsAsync(At(100), 10, Claim("t2"), _ => 1));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task CancellingAWaitingRun_SetsItsWakeAtToTheEpoch_SoItIsDueAtOnce_ARunInAnotherStatusKeepsItsWakeAt()
     {
         var f = Flow();
@@ -415,7 +415,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal([waiting.Id, queued.Id], (await Store.ClaimRunsAsync(At(10), 10, Claim(), Unlimited)).Select(r => r.Id));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ARunsListFilteredByStatuses_IsPagedAndCountedAsOneList_NewestFirst()
     {
         var f = Flow();
@@ -442,7 +442,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ABatchOfRuns_MovesTheLastRunOfEachFlowToItsNewestRun()
     {
         var f = Flow();
@@ -455,7 +455,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(new FlowLastRun("b117", "queued", At(117)), (await Store.GetFlowAsync(g.Id))?.LastRun);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RunCounts_AnswersQueuedAndHeldRunsOfTheGivenFlowsOnly_FinishedOnesNot()
     {
         var a = Flow(x => x with { Name = "a" });
@@ -473,7 +473,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Empty(await Store.RunCountsAsync([]));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ClaimRuns_TakesTheOldestFirst_AndNoMoreThanTheLimit()
     {
         var f = Flow();
@@ -485,7 +485,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal([At(3), At(4), At(5)], second.Select(r => r.CreatedAt));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ClaimRuns_RespectsTheFreeSlotsOfEachFlow_RunningAndWaitingCount_AQueuedRunNeedsASlot()
     {
         var a = Flow(x => x with { Name = "a" });
@@ -518,7 +518,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(4, await Store.UnfinishedRunCountAsync(a.Id));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AFlowAtItsLimit_DoesNotStarveTheOthers_OlderQueuedRunsBehindItAreLookedPast()
     {
         var a = Flow(x => x with { Name = "a" });
@@ -534,7 +534,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal([b.Id], claimed.Select(r => r.FlowId));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AClaimedRun_IsReclaimedOnceItsLeaseExpires_AndAtOnceAfterReleaseClaim()
     {
         var f = Flow();
@@ -554,7 +554,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(["t3"], (await Store.ClaimRunsAsync(At(72), 5, new FlowClaim("t3", At(140)), Unlimited)).Select(x => x.ClaimToken!));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RenewLease_NeedsTheClaimAndARunningRun()
     {
         var f = Flow();
@@ -579,7 +579,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         return (f, r, mine);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SaveRun_WithALostClaim_ReturnsFalse_AndWritesNeitherTheRunNorAnyStep()
     {
         var (f, r, mine) = await ClaimedRunAsync();
@@ -592,7 +592,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal("queued", (await Store.GetFlowAsync(f.Id))?.LastRun?.Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SaveRun_IsOneCheckpoint_TheRunStepInsertsAndUpdates_AnInsertedSeqThatExistsIsReplaced_AndTheLastRun()
     {
         var (f, r, mine) = await ClaimedRunAsync();
@@ -611,7 +611,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(new FlowLastRun(r.Id, "running", At(10)), (await Store.GetFlowAsync(f.Id))?.LastRun);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SaveRun_WritesTheFlowsLastRunWhenARunStartsAndEnds_NotAtEveryCheckpoint()
     {
         var (f, r, mine) = await ClaimedRunAsync();
@@ -625,7 +625,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal("completed", (await Store.GetFlowAsync(f.Id))?.LastRun?.Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ListStepsByStatus_ReadsEveryRowOfTheStatus_WhateverItsPositionAmongTheRows()
     {
         var (_, r, mine) = await ClaimedRunAsync();
@@ -642,7 +642,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Id = Uid("t"), RunId = r.Id, FlowId = f.Id, FlowName = f.Name, NodeId = node, Visit = 1, Title = node, Status = FlowTaskStatuses.Open, Actors = new FlowActors { Users = ["ann"] }, CreatedAt = At(3),
     };
 
-    [Fact]
+    [SkippableFact]
     public async Task PruningRuns_DeletesTheTasksAndTaskActorsOfThoseRuns_AndOthersStay()
     {
         var f = Flow();
@@ -661,7 +661,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal([kept.Id], mine.Items.Select(t => t.Id));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task DeletingAFlow_DeletesTheTasksOfItsRuns()
     {
         var f = Flow();
@@ -675,7 +675,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Empty((await Store.ListTasksAsync(new FlowTaskQuery { Mine = new FlowTaskMine("u-ann", [new FlowActorKey("user", "ann")]), Paging = Paging() })).Items);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ListSteps_PagesBySeq()
     {
         var (_, r, mine) = await ClaimedRunAsync();
@@ -685,7 +685,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal([3, 4], page.Items.Select(s => s.Seq));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TheLastRunColumns_FollowTheNewestRunOfAFlow()
     {
         var f = Flow();
@@ -698,7 +698,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(new FlowLastRun(newer.Id, "queued", At(5)), (await Store.ListFlowsAsync(new FlowListQuery { Paging = Paging() })).Items[0].LastRun);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ListRuns_FiltersByFlowStatusAndDates_Pages_NewestFirst_AndCarriesNoDocuments()
     {
         var a = Flow(x => x with { Name = "a" });
@@ -728,7 +728,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.False(row is FlowRunRecord);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RequestCancel_SetsTheFlagOnAnUnfinishedRun_AndIsFalseForAFinishedOrUnknownOne()
     {
         var f = Flow();
@@ -743,7 +743,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.False(await Store.RequestCancelAsync("nope"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SaveRun_NeverOverwritesACancelRequestedMeanwhile_AndIsCancelRequestedReadsIt()
     {
         var (_, r, mine) = await ClaimedRunAsync();
@@ -758,7 +758,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.False(await Store.IsCancelRequestedAsync("nope"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task CloseTasksOfRun_AnswersOnlyTheTasksItClosed_ATaskAlreadyCompletedIsNotReportedAsCancelled()
     {
         var f = Flow();
@@ -780,7 +780,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Empty(await Store.CloseTasksOfRunAsync(r.Id, At(7)));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ARunSavedAsWaitingWhileACancelWasRequestedOnItsRow_IsDueAtOnce_ForTheClaimQueryAndTheConditionalUpdate()
     {
         var (_, r, mine) = await ClaimedRunAsync();
@@ -793,7 +793,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.True(claimed[0].CancelRequested);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SignalRun_DeliversAResultToARunParkedForASignal_Once_AndMakesItDue()
     {
         var f = Flow();
@@ -820,7 +820,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         SameJson(Obj("{\"port\":\"yes\",\"output\":{\"a\":1}}"), ((JsonArray)read.State["tokens"]!)[0]!["result"]);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SignalRun_KeepsASignalForAStepThatIsStillExecuting_SaveRunHandsItOverAsTheRunParks_OrDropsItWithAFinishedRun()
     {
         var f = Flow();
@@ -856,7 +856,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(FlowSignalOutcome.NotWaiting, await Store.SignalRunAsync("k2", "ask", 1, approve, At(80)));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RetryRun_PutsAFailedOrTimedOutRunBackToQueuedWithANewState_AndNothingElse()
     {
         var f = Flow();
@@ -891,7 +891,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal("queued", (await Store.GetFlowAsync(f.Id))?.LastRun?.Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task PruneRuns_RemovesFinishedRunsAndTheirStepsOlderThanTheCutoff_InBatches_AndLeavesActiveRuns()
     {
         var f = Flow();
@@ -915,7 +915,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(0, await Store.PruneRunsAsync(At(50)));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task DeleteFlow_RemovesItsVersionsRunsAndSteps_AndNoOtherFlows()
     {
         var a = Flow(x => x with { Name = "a" });
@@ -940,7 +940,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.True(await Store.InsertRunAsync(Run(b.Id, r => r with { DedupKey = "ka" })));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task KeepsTheFilterAndTheLimitsWithTheFlow_SetFlowStateAndUpdateFlowWriteThem_ListsReadThem()
     {
         var f = Flow(x => x with { Enabled = true, PublishedVersion = 1 });
@@ -954,7 +954,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(new FlowLimitColumns(9, "queue", 8), (await Store.ListFlowsAsync(new FlowListQuery { Paging = Paging() })).Items[0].Limits);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task KeepsTheRunnersWithTheFlow_AsWrittenInTheStatePatch()
     {
         var f = Flow();
@@ -982,7 +982,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         return over?.Invoke(task) ?? task;
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Tasks_InsertOncePerVisit_ListMineByActorKeysOrClaim_Count_Claim_Release_Complete_Close_Reassign_DueAndReminders()
     {
         var ann = new FlowTaskPerson("u-ann", "ann");
@@ -1048,7 +1048,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.False(await Store.ReassignTaskAsync("t2", new FlowActors { Users = ["x"] }));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ReadsAtATime_AnOpenTaskPastItsDueTimeIsNotOpen_IsExpiredInTheMapping_AndNothingIsWritten()
     {
         await Store.InsertTaskAsync(TaskOf("t1", t => t with { Actors = new FlowActors { Users = ["ann"] }, DueAt = At(10) }));
@@ -1073,7 +1073,7 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(FlowTaskStatuses.Open, (await Store.GetTaskAsync("t1"))!.Status);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SurvivesDocumentsOfEveryShape_UnicodeNestedLarge()
     {
         var draft = Obj("""{"schema":1,"nodes":[{"id":"trigger","type":"trigger.manual","config":{"text":"a \"quoted\" \\ back\nslash","list":[1,{"z":null}]}}],"edges":[]}""");

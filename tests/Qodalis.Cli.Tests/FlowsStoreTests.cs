@@ -717,3 +717,156 @@ public sealed partial class EfCoreFlowsStoreTests : FlowsStoreContract
         }
     }
 }
+
+
+/// <summary>The contract on the EF Core store on PostgreSQL (the claim lock across replicas, the lost-cancel rule, the close-tasks update): runs when <c>QCLI_TEST_POSTGRES</c> is set.</summary>
+public sealed class EfCorePostgresFlowsStoreTests : FlowsStoreContract
+{
+    private readonly List<ServiceProvider> _providers = [];
+    private Func<Task>? _drop;
+    private string _connectionString = "";
+
+    internal IFlowsStore Open(SqlRecorder? recorder = null)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddControllers().AddCli(cli => cli.AddFlowsEfCore(o =>
+        {
+            o.UseNpgsql(_connectionString);
+            if (recorder != null) o.AddInterceptors(recorder);
+        }));
+        var sp = services.BuildServiceProvider();
+        _providers.Add(sp);
+        return sp.GetRequiredService<IFlowsStore>();
+    }
+
+    protected override async Task<IFlowsStore> MakeAsync()
+    {
+        (_connectionString, _drop) = await PostgresTestSupport.NewDatabaseAsync();
+        return Open();
+    }
+
+    // ------------------------------------------------------------------ replicas: two stores on one database (the claim lock of contract section 9a)
+
+    [SkippableFact]
+    public async Task ARunIsClaimedByExactlyOne_TwoReplicas()
+    {
+        var a = Open();
+        var b = Open();
+        var f = Flow();
+        await a.InsertFlowAsync(f);
+        await a.InsertRunsAsync(Enumerable.Range(0, 30).Select(i => Run(f.Id, r => r with { CreatedAt = At(i) })).ToList());
+        var fromA = await a.ClaimRunsAsync(At(100), 20, new FlowClaim("A", At(200)), Unlimited);
+        var fromB = await b.ClaimRunsAsync(At(100), 20, new FlowClaim("B", At(200)), Unlimited);
+        Assert.Equal(20, fromA.Count);
+        Assert.Equal(10, fromB.Count);
+        Assert.Equal(30, fromA.Concat(fromB).Select(r => r.Id).Distinct().Count());
+        Assert.False(await b.SaveRunAsync(fromA[0] with { Status = "completed" }, "B"));
+        Assert.True(await b.SaveRunAsync(fromA[0] with { Status = "completed" }, "A"));
+    }
+
+    [SkippableFact]
+    public async Task OneRunTwoReplicasAtOnce_ExactlyOneWins()
+    {
+        var a = Open();
+        var b = Open();
+        var f = Flow();
+        await a.InsertFlowAsync(f);
+        for (var round = 0; round < 25; round++)
+        {
+            var r = Run(f.Id, x => x with { CreatedAt = At(round) });
+            await a.InsertRunAsync(r);
+            using var gate = new ManualResetEventSlim(false);
+            Task<IReadOnlyList<FlowRunRecord>> Go(IFlowsStore s, string token) => Task.Run(() =>
+            {
+                gate.Wait();
+                return s.ClaimRunsAsync(At(1000 + round), 1, new FlowClaim(token, At(5000)), Unlimited);
+            });
+            var ta = Go(a, $"A{round}");
+            var tb = Go(b, $"B{round}");
+            gate.Set();
+            var winners = (await Task.WhenAll(ta, tb)).SelectMany(x => x).Where(x => x.Id == r.Id).ToList();
+            Assert.Single(winners);
+            var read = (await a.GetRunAsync(r.Id))!;
+            Assert.Equal(winners[0].ClaimToken, read.ClaimToken);
+            await a.SaveRunAsync(read with { Status = "completed", CompletedAt = At(2000), ClaimToken = null, LeaseUntil = null }, read.ClaimToken!);
+        }
+    }
+
+    [SkippableFact]
+    public async Task TheCapOfAFlow_HoldsAcrossReplicasClaimingAtOnce()
+    {
+        var a = Open();
+        var b = Open();
+        var f = Flow();
+        await a.InsertFlowAsync(f);
+        for (var round = 0; round < 20; round++)
+        {
+            await a.InsertRunsAsync(Enumerable.Range(0, 4).Select(i => Run(f.Id, r => r with { CreatedAt = At(round * 10 + i) })).ToList());
+            using var gate = new ManualResetEventSlim(false);
+            // each replica asks for as many as it may: the flow allows 2 running at once in all
+            Task<IReadOnlyList<FlowRunRecord>> Go(IFlowsStore s, string token) => Task.Run(() =>
+            {
+                gate.Wait();
+                return s.ClaimRunsAsync(At(5000 + round), 10, new FlowClaim(token, At(9000)), _ => 2);
+            });
+            var ta = Go(a, $"A{round}");
+            var tb = Go(b, $"B{round}");
+            gate.Set();
+            var claimed = (await Task.WhenAll(ta, tb)).SelectMany(x => x).ToList();
+            Assert.True(claimed.Count <= 2, $"round {round}: {claimed.Count} runs of a flow capped at 2 were claimed");
+            foreach (var run in claimed) await a.SaveRunAsync(run with { Status = "completed", CompletedAt = At(6000), ClaimToken = null, LeaseUntil = null }, run.ClaimToken!);
+            // the rest are finished so the next round starts clean
+            foreach (var left in (await a.ListRunsAsync(new FlowRunQuery { Status = ["queued"], Paging = Paging(1, 100) })).Items)
+            {
+                var got = await a.ClaimRunsAsync(At(7000), 10, new FlowClaim("sweep", At(9000)), Unlimited);
+                foreach (var run in got) await a.SaveRunAsync(run with { Status = "completed", CompletedAt = At(6000), ClaimToken = null, LeaseUntil = null }, "sweep");
+                break;
+            }
+        }
+    }
+
+    [SkippableFact]
+    public async Task AReplicaThatClaimsWhileAnotherIsClaiming_WaitsForTheClaimLock_AndTakesWhatIsLeft()
+    {
+        var recorder = new SqlRecorder();
+        var a = Open(recorder);
+        var b = Open();
+        var f = Flow();
+        await a.InsertFlowAsync(f);
+        await a.InsertRunsAsync(Enumerable.Range(0, 5).Select(i => Run(f.Id, r => r with { CreatedAt = At(i) })).ToList());
+        Task<IReadOnlyList<FlowRunRecord>>? other = null;
+        // After A has read its candidates and before its update runs, B starts to claim: the lock A holds makes it wait (it is not awaited here, or A would wait for B)
+        recorder.BeforeWrite = sql =>
+        {
+            if (other == null && sql.StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase) && sql.Contains("ClaimToken")) other = Task.Run(() => b.ClaimRunsAsync(At(100), 50, new FlowClaim("B", At(200)), Unlimited));
+            return Task.CompletedTask;
+        };
+        var fromA = await a.ClaimRunsAsync(At(100), 50, new FlowClaim("A", At(200)), Unlimited);
+        Assert.NotNull(other);
+        var fromB = await other!.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal(5, fromA.Count);
+        Assert.Empty(fromB);
+    }
+
+    [SkippableFact]
+    public async Task AScheduleThatFiresOnBothReplicas_CreatesOneRun_TheDedupKey()
+    {
+        var a = Open();
+        var b = Open();
+        var f = Flow();
+        await a.InsertFlowAsync(f);
+        var key = $"schedule:{f.Id}:2026-12-24T10:00";
+        Assert.True(await a.InsertRunAsync(Run(f.Id, r => r with { DedupKey = key })));
+        Assert.False(await b.InsertRunAsync(Run(f.Id, r => r with { DedupKey = key })));
+        var key2 = "event:f:2";
+        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(i => Task.Run(() => (i % 2 == 0 ? a : b).InsertRunAsync(Run(f.Id, r => r with { DedupKey = key2 })))));
+        Assert.Single(results.Where(x => x));
+    }
+
+    protected override async Task CleanupAsync()
+    {
+        foreach (var sp in _providers) await sp.DisposeAsync();
+        if (_drop != null) await _drop();
+    }
+}
