@@ -318,6 +318,16 @@ as the one running run, and with `ActiveRuns` 0 it reports at least the count of
 `CliJobInfo.Actions` so clients hide what a job does not offer. Throw `KeyNotFoundException` for an unknown job
 (404) and `InvalidOperationException` when the job's state refuses the action (409).
 
+## Runtime job definitions
+
+Jobs that are data, not code (spec section 17 of the flows design): a definition is a JSON object (YAML in snake_case) with `name`, `title`, `description`,
+`enabled`, one of `schedule` (cron, with `timeZone`), `interval` (at least `10s`) or `onEvent` (with a `filter` while the flows plugin is installed), `permissions`
+(what the job may do: it runs as `job:<name>`), `params`, `run`, `retry`, `timeout` (default `5m`, at most `24h`), `overlap`, `notifyOnFailure`, `group` and `tags`.
+`run.type` is `command`, `http`, `flow` or any action of the flows registry (`messaging.send`, with its settings under `with`); every text of `run` is a template over
+`params`, `job`, `run`, `event` (an `onEvent` job) and `secrets` (with the flows plugin). `JobDefinitionModel` (`Qodalis.Cli.Plugin.Jobs.Definitions`) holds the keys,
+`Canonicalize` and `Validate(definition, RunKindContext)`; the flows registry is passed in as the `IRunActionRegistry` of the context, so this package does not
+reference the flows package.
+
 ## Console page
 
 The Qodalis Console's Jobs page (`@qodalis/console-module-jobs`, `jobs:read`) comes with this package, with its cards on the Console's Overview (active jobs, runs of the last 24 hours, failing jobs), the command palette's entries (jump to a job) and its job search. It is embedded in the package at build (from the sibling qodalis-console (or cli-server-dashboard) repo, else the npm package) and served at `/qcli/modules/jobs` outside the API; `cli.ConfigureConsoleModule("jobs", files)` serves another build, `null` leaves it out (see the root README's [Console modules](../../README.md#console-modules)).

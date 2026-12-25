@@ -923,6 +923,55 @@ public static class FlowExpression
         }
     }
 
+    /// <summary>Every root name an expression reads (<c>input</c>, <c>result</c>, ...), in the order they are first met.</summary>
+    /// <param name="node">The parsed expression.</param>
+    /// <param name="into">The set to add to (a new one when null).</param>
+    public static ISet<string> ExpressionRoots(FlowExpressionNode node, ISet<string>? into = null)
+    {
+        into ??= new HashSet<string>(StringComparer.Ordinal);
+        switch (node)
+        {
+            case Name n:
+                into.Add(n.Key);
+                break;
+            case Member m:
+                ExpressionRoots(m.Object, into);
+                break;
+            case Index i:
+                ExpressionRoots(i.Object, into);
+                ExpressionRoots(i.Key, into);
+                break;
+            case Call c:
+                foreach (var a in c.Args) ExpressionRoots(a, into);
+                break;
+            case ArrayLit a:
+                foreach (var item in a.Items) ExpressionRoots(item, into);
+                break;
+            case Not n:
+                ExpressionRoots(n.Operand, into);
+                break;
+            case Neg n:
+                ExpressionRoots(n.Operand, into);
+                break;
+            case Or o:
+                foreach (var operand in o.Operands) ExpressionRoots(operand, into);
+                break;
+            case And a:
+                foreach (var operand in a.Operands) ExpressionRoots(operand, into);
+                break;
+            case Chain ch:
+                ExpressionRoots(ch.First, into);
+                foreach (var (_, rest) in ch.Rest) ExpressionRoots(rest, into);
+                break;
+            case Cond cond:
+                ExpressionRoots(cond.Test, into);
+                ExpressionRoots(cond.Then, into);
+                ExpressionRoots(cond.Else, into);
+                break;
+        }
+        return into;
+    }
+
     /// <summary>Renders a template: a string that is exactly one placeholder answers the value itself, any other joins the texts.</summary>
     public static JsonNode? RenderTemplate(string template, JsonNode? context, FlowEvalOptions? options = null)
     {
