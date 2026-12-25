@@ -216,6 +216,19 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
         // one poll takes all 130 (50 per poll would need three polls, 7.5 s)
         Assert.True(await UntilAsync(() => Volatile.Read(ref got) == 130, 4500), $"only {got} of 130 broadcasts after one poll");
     }
+
+    [SkippableFact]
+    public async Task APublishToAStoppedTransport_Fails_AndAPublishInFlightAtStopNeverWaitsForEver()
+    {
+        var (a, t) = Copy("copy-a");
+        await a.StartAsync();
+        var inFlight = Enumerable.Range(0, 200).Select(i => t.PublishAsync([new CliEvent { Type = $"t:{i}", Id = Guid.NewGuid().ToString(), Timestamp = DateTime.UtcNow }])).ToList();
+        await t.StopAsync();
+        // every publisher that was waiting is answered (stored, cancelled or failed), none hangs
+        var finished = Task.WhenAll(inFlight.Select(async p => { try { await p; } catch (Exception) { } }));
+        Assert.Same(finished, await Task.WhenAny(finished, Task.Delay(10000)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => t.PublishAsync([new CliEvent { Type = "t:late", Id = "late", Timestamp = DateTime.UtcNow }]));
+    }
 }
 
 public sealed class EfCoreSqliteEventTransportTests : EfCoreEventTransportContract

@@ -264,14 +264,15 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
     /// <inheritdoc />
     public Task PublishAsync(IReadOnlyList<CliEvent> events, CancellationToken ct = default)
     {
-        if (_stopped) return Task.CompletedTask;
         if (events.Count == 0) return Task.CompletedTask;
+        // A publish that was not stored fails (contract 22): the outbox keeps its row, the caller sees the refusal
+        if (_stopped) return Task.FromException(new InvalidOperationException("the events database transport is stopped"));
         var pending = new PendingPublish(events, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
         Interlocked.Increment(ref _queued);
         if (!_queue.Writer.TryWrite(pending))
         {
             Interlocked.Decrement(ref _queued);
-            return Task.CompletedTask;
+            return Task.FromException(new InvalidOperationException("the events database transport is stopped"));
         }
         return pending.Done.Task;
     }
@@ -282,11 +283,12 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
     /// </summary>
     private async Task WriterLoopAsync(CancellationToken ct)
     {
+        List<PendingPublish>? batch = null;
         try
         {
             while (await _queue.Reader.WaitToReadAsync(ct))
             {
-                var batch = new List<PendingPublish>();
+                batch = [];
                 var count = 0;
                 while (count < MaxPublishBatch && _queue.Reader.TryRead(out var next))
                 {
@@ -330,6 +332,8 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         }
         finally
         {
+            // The batch being written when the writer was cancelled: its publishers must not wait for ever
+            if (batch != null) foreach (var b in batch) b.Done.TrySetCanceled();
             while (_queue.Reader.TryRead(out var left))
             {
                 Interlocked.Decrement(ref _queued);
