@@ -63,7 +63,7 @@ public abstract class JobsProcessor : CliCommandProcessor, ICliOutputCommandProc
             var caller = Services.GetService<IHttpContextAccessor>().GetCliPrincipal() ?? JobDefinitionsService.SystemCaller;
             return await RunAsync(command, output, caller, cancellationToken);
         }
-        catch (Exception ex) when (ex is JobDefinitionException or ArgumentException or InvalidOperationException or JsonException)
+        catch (Exception ex) when (ex is JobDefinitionException or ArgumentException or InvalidOperationException or JsonException or Qodalis.Cli.Parameters.ParameterValuesException)
         {
             output.Error($"Error: {ex.Message}");
             return 1;
@@ -91,6 +91,24 @@ public abstract class JobsProcessor : CliCommandProcessor, ICliOutputCommandProc
         new() { Name = name, Description = description, Type = type, Required = required };
 
     protected static CliCommandParameterDescriptor JsonParam() => Param("json", "Print the result as JSON", CommandParameterType.Boolean);
+
+    protected static CliCommandParameterDescriptor ParamsParam() => Param("params", "The job's parameters as JSON: --params '{\"name\":\"Ana\"}'");
+
+    /// <summary><c>--params &lt;json&gt;</c>: an object, or null when it is not given.</summary>
+    protected static JsonObject? ParamsOf(CliProcessCommand command)
+    {
+        if (Text(command, "params") is not { } text) return null;
+        JsonNode? values;
+        try
+        {
+            values = JsonNode.Parse(text);
+        }
+        catch (JsonException)
+        {
+            throw new JobDefinitionException(400, "invalid_input", "--params must be JSON", "params");
+        }
+        return values as JsonObject ?? throw new JobDefinitionException(400, "invalid_input", "--params must be a JSON object", "params");
+    }
 
     protected static CliCommandParameterDescriptor YesParam() => Param("yes", "Confirm the action", CommandParameterType.Boolean);
 
@@ -163,20 +181,20 @@ internal sealed class JobsList : JobsProcessor
 
 internal sealed class JobsTrigger : JobsProcessor
 {
-    public JobsTrigger(IServiceProvider services) : base(services, "trigger", "Runs a job now (its id or name)")
+    public JobsTrigger(IServiceProvider services) : base(services, "trigger", "Runs a job now (its id or name); --params <json> gives the values of its parameters (defaults fill the rest)")
     {
         TakesValue();
         RequiredPermissions = [JobsPermissions.Manage];
-        Parameters = [JsonParam()];
+        Parameters = [ParamsParam(), JsonParam()];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
     {
-        var wanted = NameOf(command, "jobs trigger <id|name>");
+        var wanted = NameOf(command, "jobs trigger <id|name> [--params <json>]");
         var scheduler = Services.GetRequiredService<CliJobScheduler>();
         var job = scheduler.Jobs.TryGetValue(wanted, out var byId) ? byId : scheduler.Jobs.Values.FirstOrDefault(j => j.Options.Name == wanted)
             ?? throw new JobDefinitionException(404, "not_found", $"job {wanted} not found");
-        var outcome = await scheduler.TriggerWithOutcomeAsync(job.Id, ct);
+        var outcome = await scheduler.TriggerWithOutcomeAsync(job.Id, ParamsOf(command), ct);
         await new JobEvents(Services.GetService<ICliEventBus>(), caller.UserName).TriggeredAsync(job.Id);
         if (Flag(command, "json")) return Json(output, new JsonObject { ["ok"] = true, ["id"] = job.Id, ["queued"] = outcome == CliJobTriggerOutcome.Queued });
         output.Success(outcome == CliJobTriggerOutcome.Queued ? $"{job.Id} queued." : $"{job.Id} triggered.");
@@ -338,24 +356,12 @@ internal sealed class DefinitionsTest : JobsProcessor
     {
         TakesValue();
         RequiredPermissions = [JobsPermissions.Manage];
-        Parameters = [Param("params", "The job's parameters as JSON: --params '{\"name\":\"Ana\"}'"), JsonParam()];
+        Parameters = [ParamsParam(), JsonParam()];
     }
 
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
     {
-        JsonNode? values = null;
-        if (Text(command, "params") is { } text)
-        {
-            try
-            {
-                values = JsonNode.Parse(text);
-            }
-            catch (JsonException)
-            {
-                throw new JobDefinitionException(400, "invalid_input", "--params must be JSON", "params");
-            }
-            if (values is not JsonObject) throw new JobDefinitionException(400, "invalid_input", "--params must be a JSON object", "params");
-        }
+        var values = ParamsOf(command);
         var result = await Service.TestAsync(caller, NameOf(command, "jobs definitions test <name> [--params <json>]"), values, ct);
         if (Flag(command, "json")) Json(output, result.ToJson());
         else

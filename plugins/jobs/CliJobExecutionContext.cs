@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Qodalis.Cli.Abstractions.Jobs;
 
 namespace Qodalis.Cli.Plugin.Jobs;
@@ -7,8 +8,9 @@ namespace Qodalis.Cli.Plugin.Jobs;
 /// </summary>
 internal class CliJobExecutionContext : ICliJobExecutionContext
 {
-    public CliJobExecutionContext(CliJobLogger logger, IServiceProvider services, string? executionId = null, int retryAttempt = 0)
+    public CliJobExecutionContext(CliJobLogger logger, IServiceProvider services, string? executionId = null, int retryAttempt = 0, JsonObject? paramValues = null)
     {
+        Params = paramValues;
         Logger = logger;
         Services = services;
         ExecutionId = executionId;
@@ -17,6 +19,9 @@ internal class CliJobExecutionContext : ICliJobExecutionContext
 
     /// <inheritdoc />
     public string? ExecutionId { get; }
+
+    /// <inheritdoc />
+    public JsonObject? Params { get; }
 
     /// <inheritdoc />
     public int RetryAttempt { get; }

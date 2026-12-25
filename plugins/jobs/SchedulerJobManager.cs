@@ -37,6 +37,10 @@ public sealed class SchedulerJobManager : ICliJobManager
         _scheduler.TriggerWithOutcomeAsync(jobId, cancellationToken);
 
     /// <inheritdoc />
+    public Task<CliJobTriggerOutcome> TriggerWithOutcomeAsync(string jobId, System.Text.Json.Nodes.JsonObject? paramValues, CancellationToken cancellationToken) =>
+        _scheduler.TriggerWithOutcomeAsync(jobId, paramValues, cancellationToken);
+
+    /// <inheritdoc />
     public Task PauseAsync(string jobId, CancellationToken cancellationToken) =>
         _scheduler.PauseAsync(jobId, cancellationToken);
 
@@ -132,6 +136,7 @@ public sealed class SchedulerJobManager : ICliJobManager
             LastRunStatus = r.LastRunStatus,
             LastRunDuration = r.LastRunDuration,
             HistoryRetention = historyRetention,
+            Params = r.Job.Params?.DeepClone() as System.Text.Json.Nodes.JsonArray,
             Origin = r.Job is Definitions.RuntimeJob runtime ? runtime.Origin : Definitions.JobOrigins.Code,
             Kind = (r.Job as Definitions.RuntimeJob)?.Kind,
             DefinitionVersion = (r.Job as Definitions.RuntimeJob)?.DefinitionVersion,

@@ -224,7 +224,7 @@ All endpoints are mounted at `/api/v1/qcli/jobs`.
 |--------|----------|-------------|
 | GET | `/` | List the jobs; `?tag=a&tag=b` (repeatable or comma-separated) lists only those that have every tag, ignoring case |
 | GET | `/{id}` | Get job details |
-| POST | `/{id}/trigger` | Trigger immediate execution: `{ message, queued }` (`queued: true` when the run waits for a slot) |
+| POST | `/{id}/trigger` | Trigger immediate execution, optionally `{ "params": { ... } }`: `{ message, queued }` (`queued: true` when the run waits for a slot); wrong values are `400 invalid_input` with the `field` |
 | POST | `/{id}/pause` | Pause scheduled execution |
 | POST | `/{id}/resume` | Resume a paused job |
 | POST | `/{id}/stop` | Stop job: cancel every running run, drop a queued one, disable the schedule |
@@ -346,7 +346,11 @@ a column and a code (`unknown_key`, `invalid_field`, `missing_field`, `yaml_synt
 | PUT, DELETE | `/{id}` (PUT with `expectedRevision`) | `jobs:edit` |
 | POST | `/{id}/test` (`{ params }`) | `jobs:manage` |
 
-Terminal: `jobs list`, `jobs trigger <job>`, `jobs definitions [list|show|create|update|delete --yes|test|versions|restore|check|import|export]`, all with `--json`. MCP tools: `jobs_definitions_list`, `_get`, `_schema`, `_check_yaml`
+**Parameters on a trigger.** A job declares `params` (the shared parameter list: a runtime job in its definition, a code job through `ICliJob.Params`). A trigger gives the values (`POST /{id}/trigger` with `{ "params": { ... } }`, `jobs trigger <job> --params '{"name":"Ana"}'`, MCP `jobs_trigger` with `params`, `ICliJobScheduler.TriggerWithOutcomeAsync(id, values)`): they are checked against the list (`ParameterValuesException`, `invalid_input`, naming the field; a job without parameters takes none), the defaults fill the rest, the run's context has them as `ICliJobExecutionContext.Params`, and a runtime job's templates read them as `params.<name>`. The run records them in its `properties.params`. A scheduled, interval or event run, and a trigger without values, run with the defaults. A run queued by the `Queue` policy keeps the values of the last trigger that joined it. The jobs list and detail answers carry the declared `params`.
+
+**The flow step `jobs.trigger`** (shared with the flows plugin; needs `jobs:manage`): settings `job` (id or name), `params` (the values; templates are rendered by the flow) and `wait` (default false). It answers `{ runId }` (`{ runId: null, queued: true }` while a queued run has not started; with `wait` it follows the queued run). With `wait` the step ends when the run does with `{ runId, status: "completed" }` and fails with `step_error` (`the job <name> failed: <error>`, the output `{ runId, status }` stays readable on an error branch) when the job does not complete or does not finish within the node's timeout (default five minutes); wrong `params` are `config_error`.
+
+Terminal: `jobs list`, `jobs trigger <job> [--params <json>]`, `jobs definitions [list|show|create|update|delete --yes|test|versions|restore|check|import|export]`, all with `--json`. MCP tools: `jobs_definitions_list`, `_get`, `_schema`, `_check_yaml`
 (`jobs:read`), `_save`, `_delete` (`jobs:edit`) and `_test` (`jobs:manage`).
 
 **Permission `jobs:edit`** (group Jobs) is new: it is needed to create, change or delete a job defined at runtime. Administrators (`*`) have it. A group or API token that holds only `jobs:manage` (or `jobs:read`) does **not**

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Qodalis.Cli.Abstractions.Jobs;
 
 namespace Qodalis.Cli.Plugin.Jobs;
@@ -91,6 +92,9 @@ public class JobRegistration
     /// <summary>A queued run waits for a slot; several due runs while full coalesce into this one.</summary>
     internal bool Pending { get; set; }
 
+    /// <summary>The values of the waiting run (the last trigger that joined it); null for the defaults.</summary>
+    internal JsonObject? PendingParams { get; set; }
+
     /// <summary>Bumped whenever the timer is replaced or stopped, so a callback of an old timer does nothing.</summary>
     internal int TimerGeneration;
 }
@@ -98,6 +102,9 @@ public class JobRegistration
 /// <summary>One run of a job: its first attempt and its retries, with one cancellation for all of them.</summary>
 internal sealed class JobRun
 {
+    /// <summary>The checked values this run starts with (its retries too); null for a job without parameters.</summary>
+    public JsonObject? Params { get; init; }
+
     /// <summary>The execution of the attempt executing now; null before the first and between attempts.</summary>
     public string? ExecutionId { get; set; }
 
