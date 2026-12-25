@@ -4,13 +4,22 @@ using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Events;
 using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Cli.Security;
 using Qodalis.Cli.Services;
 using Xunit;
 
 namespace Qodalis.Cli.Tests;
 
-public class OutboxHostContext(DbContextOptions<OutboxHostContext> options) : DbContext(options)
+public class OutboxHostContext : DbContext
 {
+    /// <summary>Set in a test's own async flow: creating a context fails there (a database that is away).</summary>
+    public static readonly AsyncLocal<bool> FailCreate = new();
+
+    public OutboxHostContext(DbContextOptions<OutboxHostContext> options) : base(options)
+    {
+        if (FailCreate.Value) throw new InvalidOperationException("database away");
+    }
+
     public DbSet<OutboxThing> Things => Set<OutboxThing>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -44,7 +53,16 @@ public sealed class SwitchTransport : ICliEventTransport
         lock (Published) Published.AddRange(events);
     }
 
-    public Task AddGroupAsync(CliEventGroup group, CancellationToken ct = default) => Task.CompletedTask;
+    public int FailAdds;
+    public readonly List<string> Added = [];
+
+    public Task AddGroupAsync(CliEventGroup group, CancellationToken ct = default)
+    {
+        if (Interlocked.Decrement(ref FailAdds) >= 0) throw new IOException("the database blinked");
+        lock (Added) Added.Add(group.Name);
+        return Task.CompletedTask;
+    }
+
     public Task RemoveGroupAsync(string name, CancellationToken ct = default) => Task.CompletedTask;
     public Task<CliEventTransportStats> StatsAsync(CancellationToken ct = default) => Task.FromResult(new CliEventTransportStats { Name = Name });
     public Task<(IReadOnlyList<CliEventDeadLetter> Items, int Total)> DeadLettersAsync(string group, int page, int size, CancellationToken ct = default) => Task.FromResult(((IReadOnlyList<CliEventDeadLetter>)[], 0));
@@ -75,11 +93,11 @@ public abstract class EventOutboxContract : IAsyncLifetime
         public OutboxHostContext NewContext() => Services.GetRequiredService<IDbContextFactory<OutboxHostContext>>().CreateDbContext();
     }
 
-    protected async Task<Copy> StartCopyAsync(SwitchTransport? transport = null)
+    protected async Task<Copy> StartCopyAsync(SwitchTransport? transport = null, Action<DbContextOptionsBuilder>? onCreate = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddDbContextFactory<OutboxHostContext>(o => Configure(o, Connection));
+        services.AddDbContextFactory<OutboxHostContext>(o => { onCreate?.Invoke(o); Configure(o, Connection); });
         var catalog = new CliEventCatalog();
         var declared = new CliEventCatalogBuilder();
         declared.Add("plug:thing", "A thing changed", "Test", audience: CliEventAudienceSpec.Authenticated);
@@ -148,6 +166,39 @@ public abstract class EventOutboxContract : IAsyncLifetime
         c.Transport.Refuse = false;
         Assert.Equal(5, await c.Relay.RelayOnceAsync());
         Assert.Equal(ids, c.Seen.Select(e => e.Id));
+    }
+
+    [SkippableFact]
+    public async Task ARelayWhoseContextCannotBeOpened_DoesNotLeaveTheGateHeld()
+    {
+        var c = await StartCopyAsync();
+        OutboxHostContext.FailCreate.Value = true;
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => c.Relay.RelayOnceAsync());
+        }
+        finally
+        {
+            OutboxHostContext.FailCreate.Value = false;
+        }
+        // the next cycle runs (a held gate would wait for ever)
+        Assert.Equal(0, await c.Relay.RelayOnceAsync().WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [SkippableFact]
+    public async Task ARowWithAnEmptyUserIdsList_IsRelayedAsNobody_NotAsEveryone()
+    {
+        var c = await StartCopyAsync();
+        await using (var db = c.NewContext())
+        {
+            db.EnqueueCliEvent("plug:thing", new { n = 1 }, new CliEventAudience(UserIds: []), new CliEventPublishOptions(Source: "plug"));
+            await db.SaveChangesAsync();
+        }
+        await c.Relay.RelayOnceAsync();
+        var seen = Assert.Single(c.Seen);
+        Assert.NotNull(seen.Audience.Narrow?.UserIds);
+        Assert.Empty(seen.Audience.Narrow!.UserIds!);
+        Assert.False(CliEventPolicy.Allows(seen.Audience, new CliPrincipal("u1", "u1", [])));
     }
 
     [SkippableFact]
