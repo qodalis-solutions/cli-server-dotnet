@@ -218,8 +218,20 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         {
             // One sample at a time: a slow transport must not pile them up
             if (Interlocked.Exchange(ref _sampling, 1) == 1) return;
-            _ = SampleAsync().ContinueWith(_ => Interlocked.Exchange(ref _sampling, 0), TaskScheduler.Default);
+            _ = TickAsync();
         }, null, interval, interval);
+    }
+
+    private async Task TickAsync()
+    {
+        try
+        {
+            await SampleAsync();
+        }
+        finally
+        {
+            Volatile.Write(ref _sampling, 0);
+        }
     }
 
     private void StopSampler()
