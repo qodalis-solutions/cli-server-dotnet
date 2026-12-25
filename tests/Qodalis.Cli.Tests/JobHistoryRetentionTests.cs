@@ -507,6 +507,18 @@ public class JobHistoryRetentionSchedulerTests : IDisposable
         Assert.Equal(JsonValueKind.Null, JsonDocument.Parse(json).RootElement.GetProperty("historyRetention").ValueKind);
     }
 
+    [Fact]
+    public async Task JobInfo_NoLimits_HistoryRetentionIsWrittenAsNull_EvenWhenTheHostOmitsNulls()
+    {
+        _scheduler.Register(new DummyJob(), new CliJobOptions { Name = "a" });
+        var controller = new CliJobsController(new SchedulerJobManager(_scheduler, _storage));
+
+        var result = await controller.GetJob("a");
+        var json = JsonSerializer.Serialize(((ObjectResult)result).Value, new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
+        // The Console shows "kept forever" for null and hides the section for an absent key (an older server)
+        Assert.Equal(JsonValueKind.Null, JsonDocument.Parse(json).RootElement.GetProperty("historyRetention").ValueKind);
+    }
+
     private static CliJobScheduler BuildScheduler(Action<CliBuilder> configure, Dictionary<string, string?>? config = null)
     {
         var services = new ServiceCollection();
