@@ -20,7 +20,14 @@ public class FlowsRules225Tests
         var def = new JsonObject { ["schema"] = 1, ["nodes"] = nodes, ["edges"] = edges };
         if (permissions != null) def["permissions"] = permissions;
         var made = await env.Service.CreateAsync(Root, new FlowCreateRequest { Name = JsonValue.Create(name), Definition = def });
-        await env.Service.PublishAsync(Root, made.Id);
+        try
+        {
+            await env.Service.PublishAsync(Root, made.Id);
+        }
+        catch (FlowsException ex)
+        {
+            throw new InvalidOperationException(ex.Message + " " + ex.Details?.ToJsonString(), ex);
+        }
         return made.Id;
     }
 
@@ -184,5 +191,34 @@ public class FlowsRules225Tests
         await env.SettleAsync();
         Assert.Equal("cancelled", (await env.Service.RunAsync(Root, parentId)).Status);
         Assert.Equal("cancelled", (await env.Service.RunAsync(Root, child.Id)).Status);
+    }
+
+    // ------------------------------------------------------------------ steps closed with their run include one waiting for a retry
+
+    [Theory]
+    [InlineData("cancelled")]
+    [InlineData("timed_out")]
+    public async Task ARunThatEndsWhileAStepWaitsForItsRetry_ClosesThatStepWithIt(string how)
+    {
+        await using var env = new FlowsServiceEnv(new FlowsServiceEnvOptions { Settings = new JsonObject { ["maxRunDays"] = 2.0 } });
+        env.Registry.Register(new FlowStepType
+        {
+            Type = "demo.boom", Title = "Boom", Group = "demo", Ports = ["out"], ConfigSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
+            Execute = (_, _) => throw new FlowStepException("boom", "it failed"),
+        }, "demo");
+        await env.StartAsync();
+        var boom = Node("boom", "demo.boom");
+        boom["policy"] = new JsonObject { ["retries"] = 3, ["retryDelay"] = "1h" };
+        await PublishAsync(env, "retrier", [Node("trigger", "trigger.manual"), boom, Node("done", "control.end")], [Edge("trigger", "boom"), Edge("boom", "done")]);
+        var runId = await env.Service.StartRunAsync("retrier", new FlowRunRequest { Input = new JsonObject() }, Root);
+        await env.SettleAsync();
+        Assert.Equal("waiting", (await env.Raw.GetRunAsync(runId))!.Status);
+        if (how == "cancelled") await env.Service.CancelAsync(Root, runId);
+        else env.Advance(TimeSpan.FromDays(3));
+        await env.SettleAsync();
+        var ended = await env.Service.RunAsync(Root, runId);
+        Assert.True(how == ended.Status, $"{ended.Status} wake {(await env.Raw.GetRunAsync(runId))!.WakeAt} now {env.Time.GetUtcNow()}");
+        var row = (await env.Raw.ListStepsAsync(runId, new FlowPageRequest(1, 100))).Items.Single(r => r.NodeId == "boom");
+        Assert.Equal(how, row.Status);
     }
 }

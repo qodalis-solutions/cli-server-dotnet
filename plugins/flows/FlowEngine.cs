@@ -929,11 +929,12 @@ public sealed class FlowEngine
         if (ok && cleanUp) _options.OnRunEnd?.Invoke(w.Run, flags);
     }
 
-    /// <summary>A run that ends while a step waits closes that step with it: <c>cancelled</c> for a cancelled run, <c>timed_out</c> (with the run's error) for a run limit.</summary>
+    /// <summary>A run that ends while a step waits (for a signal, a time or a retry) closes that step with it: <c>cancelled</c> for a cancelled run, <c>timed_out</c> (with the run's error) for a run limit.</summary>
     private async Task CloseWaitingRowAsync(Work w, string status, JsonObject? error)
     {
         var tok = w.State.Tokens.FirstOrDefault();
-        if (tok is not { Wait: true } || !w.Graph.Nodes.TryGetValue(tok.NodeId, out var node)) return;
+        // A step waiting for a signal or a time, or for its next attempt (a retry token does not wait, its row does)
+        if (tok == null || !w.Graph.Nodes.TryGetValue(tok.NodeId, out var node)) return;
         var row = await LoadRowAsync(w, w.State.StepCount, node, tok.Attempt);
         if (row.Status != FlowRunStepStatuses.Waiting || row.NodeId != node.Id) return;
         row.Status = status == FlowRunStatuses.Cancelled ? FlowRunStepStatuses.Cancelled : FlowRunStepStatuses.TimedOut;
