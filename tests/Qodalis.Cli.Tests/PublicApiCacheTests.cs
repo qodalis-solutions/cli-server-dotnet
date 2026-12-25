@@ -23,6 +23,19 @@ public class CachedPublicController : ControllerBase
     public IActionResult SharedEntry() => Ok(new { n = Interlocked.Increment(ref Shared) });
 }
 
+/// <summary>A controller guard and an action guard with a shared cache: the cache sits after both.</summary>
+[ApiController]
+[Route("v1/mvc-cache-stacked")]
+[RequirePublicApi("banks:read")]
+public class StackedCachedController : ControllerBase
+{
+    public static int Runs;
+
+    [HttpGet]
+    [RequirePublicApi("rates:read", CacheSeconds = 60, CacheShared = true)]
+    public IActionResult Get() => Ok(new { n = Interlocked.Increment(ref Runs) });
+}
+
 /// <summary>The guard's <c>cache</c> option (contract section 20.2): after every guard, token-scoped by default, counted on every hit.</summary>
 [Collection("PublicApiCache")]
 public class PublicApiCacheTests
@@ -80,5 +93,21 @@ public class PublicApiCacheTests
             Assert.Equal("none", XCache(await h.Client.SendAsync(request)));
         }
         Assert.Equal(2, CachedPublicController.Own);
+    }
+
+    [Fact]
+    public async Task StackedGuards_AreAllCheckedBeforeACachedAnswerIsServed()
+    {
+        StackedCachedController.Runs = 0;
+        await using var h = await PublicApiTestHost.StartAsync();
+        var (userId, both) = await h.HostTokenAsync("alice", "rates:read", "banks:read");
+        var ratesOnly = await h.NewHostTokenAsync(userId, "rates", "rates:read");
+        Assert.Equal("MISS", XCache(await h.GetAsync("/v1/mvc-cache-stacked", both)));
+        Assert.Equal("HIT", XCache(await h.GetAsync("/v1/mvc-cache-stacked", both)));
+        // the controller's guard needs banks:read: the entry the first token made is never served to a token without it
+        var refused = await h.GetAsync("/v1/mvc-cache-stacked", ratesOnly);
+        Assert.Equal(403, (int)refused.StatusCode);
+        Assert.Equal("none", XCache(refused));
+        Assert.Equal(1, StackedCachedController.Runs);
     }
 }

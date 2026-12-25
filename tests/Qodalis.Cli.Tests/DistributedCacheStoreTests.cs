@@ -1,0 +1,53 @@
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Qodalis.Cli.Abstractions.Cache;
+using Qodalis.Cli.Cache;
+
+namespace Qodalis.Cli.Tests;
+
+/// <summary>The cache over <c>IDistributedCache</c>: entries shared, tags and prefixes by versions.</summary>
+public sealed class DistributedCacheStoreTests
+{
+    private static CliCache Copy(IDistributedCache shared) => new(new CliCacheInit { Store = new DistributedCacheStore(shared) });
+
+    private static IDistributedCache Shared() => new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
+
+    [Fact]
+    public async Task TwoCopies_ShareEntries_AndATagOrPrefixDeleteOnOneIsSeenByTheOther()
+    {
+        var shared = Shared();
+        var a = Copy(shared);
+        var b = Copy(shared);
+        await a.SetAsync("shop:one", "1", new CliCacheOptions { Tags = ["t"] });
+        await a.SetAsync("shop:two", "2");
+        Assert.Equal("1", (await b.GetAsync<string>("shop:one")).Value);
+        await b.DeleteByTagAsync("t");
+        Assert.False((await a.GetAsync<string>("shop:one")).Found);
+        Assert.True((await a.GetAsync<string>("shop:two")).Found);
+        // an entry written with the tag after the delete reads again
+        await a.SetAsync("shop:one", "again", new CliCacheOptions { Tags = ["t"] });
+        Assert.Equal("again", (await b.GetAsync<string>("shop:one")).Value);
+        await Task.Delay(5);
+        await a.DeleteByPrefixAsync("shop:");
+        Assert.False((await b.GetAsync<string>("shop:one")).Found);
+        Assert.False((await b.GetAsync<string>("shop:two")).Found);
+        await Task.Delay(5);
+        await b.SetAsync("shop:two", "fresh");
+        Assert.Equal("fresh", (await a.GetAsync<string>("shop:two")).Value);
+        Assert.True(await a.DeleteAsync("shop:two"));
+        Assert.False((await b.GetAsync<string>("shop:two")).Found);
+    }
+
+    [Fact]
+    public void TheStoreIsNamedDistributed_ListsNothing_AndMountsThroughTheExtension()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(Shared());
+        services.AddCliCacheOverDistributedCache();
+        using var provider = services.BuildServiceProvider();
+        var store = Assert.IsType<DistributedCacheStore>(provider.GetRequiredService<ICliCacheStore>());
+        Assert.Equal(("distributed", true, false), (store.Name, store.Shared, store.Lists));
+    }
+}

@@ -107,6 +107,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Cli.Plugin.Events.E
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Cli.Plugin.Events.RabbitMq", "..\plugins\events-rabbitmq\Qodalis.Cli.Plugin.Events.RabbitMq.csproj", "{E00B8921-1ECC-4387-9546-10B919543795}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Cli.Plugin.Cache.Redis", "..\plugins\cache-redis\Qodalis.Cli.Plugin.Cache.Redis.csproj", "{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -741,6 +743,18 @@ Global
 		{E00B8921-1ECC-4387-9546-10B919543795}.Release|x64.Build.0 = Release|Any CPU
 		{E00B8921-1ECC-4387-9546-10B919543795}.Release|x86.ActiveCfg = Release|Any CPU
 		{E00B8921-1ECC-4387-9546-10B919543795}.Release|x86.Build.0 = Release|Any CPU
+		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Debug|x64.Build.0 = Debug|Any CPU
+		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Debug|x86.Build.0 = Debug|Any CPU
+		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Release|x64.ActiveCfg = Release|Any CPU
+		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Release|x64.Build.0 = Release|Any CPU
+		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Release|x86.ActiveCfg = Release|Any CPU
+		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
