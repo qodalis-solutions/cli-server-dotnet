@@ -18,6 +18,7 @@ public static class FlowControlSteps
             ["control.if"] = (ctx, _) => Task.FromResult(If(ctx)),
             ["control.switch"] = (ctx, _) => Task.FromResult(Switch(ctx)),
             ["control.wait"] = (ctx, _) => Task.FromResult(Wait(ctx)),
+            ["control.assert"] = (ctx, _) => Task.FromResult(Assert(ctx)),
             ["control.end"] = (ctx, _) => Task.FromResult(End(ctx)),
             ["control.fail"] = (ctx, _) => Task.FromResult(Fail(ctx)),
         };
@@ -67,6 +68,14 @@ public static class FlowControlSteps
         // A time in the past resumes at once
         if (at <= current) return FlowStepResult.Next("out", new JsonObject { ["resumedAt"] = FlowTime.Iso(current) });
         return FlowStepResult.Wait(FlowTime.Iso(at));
+    }
+
+    /// <summary>The check: continues by <c>out</c> when the condition is true, else fails the step with <c>check_failed</c> (the message, or "the check failed").</summary>
+    public static FlowStepResult Assert(FlowStepContext ctx)
+    {
+        if (!FlowExpression.IsTruthy(ctx.Config["condition"]))
+            throw new FlowStepException("check_failed", FlowExpression.IsString(ctx.Config["message"], out var message) && message.Length > 0 ? message : "the check failed");
+        return FlowStepResult.Next("out", new JsonObject { ["result"] = true });
     }
 
     public static FlowStepResult End(FlowStepContext ctx) => FlowStepResult.Complete(ctx.Config["output"]?.DeepClone());

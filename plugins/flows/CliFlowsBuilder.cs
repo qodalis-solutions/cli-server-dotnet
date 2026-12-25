@@ -33,8 +33,14 @@ public sealed class CliFlowsBuilder
     internal string? StateDir { get; private set; }
     internal TimeSpan? SourceDebounce { get; private set; }
 
-    /// <summary>The longest a run may take before it ends <c>timed_out</c> (default 86400).</summary>
+    /// <summary>The longest a run may be active (waits do not count) before it ends <c>timed_out</c> (default 86400).</summary>
     public int? MaxRunSeconds { get => Settings.MaxRunSeconds; set => Settings.MaxRunSeconds = value; }
+
+    /// <summary>The whole life of a run, waits included, before it ends <c>timed_out</c> (default 30, at most 365).</summary>
+    public int? MaxRunDays { get => Settings.MaxRunDays; set => Settings.MaxRunDays = value; }
+
+    /// <summary>The steps one run may enter, each pass of a loop counting (default 10000, at most 100000).</summary>
+    public int? MaxRunSteps { get => Settings.MaxRunSteps; set => Settings.MaxRunSteps = value; }
 
     /// <summary>Finished runs older than this many days are deleted once a day (default 30).</summary>
     public int? RunRetentionDays { get => Settings.RunRetentionDays; set => Settings.RunRetentionDays = value; }

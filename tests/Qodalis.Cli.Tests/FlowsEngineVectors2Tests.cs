@@ -19,17 +19,13 @@ public class FlowsEngineVectors2Tests
     /// <summary>The cases that cannot pass before the later parts of the port: their name prefix (or whole name) and the part that adds what they need.</summary>
     public static readonly IReadOnlyDictionary<string, string> Pending = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["signal:"] = "3b: the signal wait (demo.park, the signal of a step result and of a timeline step)",
-        ["life:"] = "3b: the run limits (maxRunDays, maxRunSteps) and waits that do not use up maxRunSeconds",
-        ["run.error: is the last failure"] = "3b: run.error in the expressions of a run",
-        ["run.error: a second failure"] = "3b: run.error in the expressions of a run",
-        ["custom action of kind http: a status outside expectStatus"] = "3b: the error branch reads run.error.code (run.error in the expressions of a run)",
+        ["life: maxRunSteps ends a run that enters more steps"] = "3d: the loop block (the limit itself is tested in 3b with a cycle of control.set steps)",
+        ["life: a run within maxRunSteps completes"] = "3d: the loop block",
         ["task:"] = "3c: people (tasks, actors, outcomes)",
         ["loop:"] = "3d: the loop block",
         ["event wait:"] = "3d: the event wait block",
         ["subflow:"] = "3d: the run_flow block (subflow runs)",
         ["log:"] = "3d: the log block",
-        ["check:"] = "3d: the check block",
     };
 
     private static string? PendingPart(string name) => Pending.FirstOrDefault(p => name.StartsWith(p.Key, StringComparison.Ordinal)).Value;

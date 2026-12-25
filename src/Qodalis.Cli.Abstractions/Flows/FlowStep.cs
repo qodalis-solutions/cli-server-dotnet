@@ -45,11 +45,18 @@ public sealed class FlowContext
     /// <summary>Only while a step's config is rendered.</summary>
     public JsonObject? Secrets { get; set; }
 
+    /// <summary>
+    /// The last failure that was routed on (an error branch or <c>continue</c>) as <c>{ step, code, message }</c>: <c>run.error</c> in the expressions, so one shared handler can
+    /// say what went wrong. Null until a failure was routed on; it stays after a later success and is not set when the failure ends the run.
+    /// </summary>
+    public JsonObject? Error { get; set; }
+
     /// <summary>The context as the JSON object the expressions read.</summary>
     public JsonObject ToJson()
     {
         var run = new JsonObject { ["id"] = Run.Id, ["correlationId"] = Run.CorrelationId, ["hops"] = Run.Hops };
         if (Run.StartedAt != null) run["startedAt"] = Run.StartedAt;
+        if (Error != null) run["error"] = Error.DeepClone();
         var root = new JsonObject
         {
             ["trigger"] = Trigger?.DeepClone(),
@@ -91,6 +98,9 @@ public sealed class FlowStepContext
 
     public required string NodeId { get; init; }
 
+    /// <summary>The visit of the node this run is on (<see cref="IdempotencyKey"/> ends with it); what <c>FlowsService.SignalAsync</c> addresses.</summary>
+    public int Visit { get; init; }
+
     /// <summary>
     /// Reads a secret of the server by name (null: there is none); every value read is masked as <c>***</c> in the run's rows, errors and logs. For steps that
     /// render texts of their own at run time (a custom action's <c>run</c>); the step's <see cref="Config"/> is already rendered.
@@ -107,6 +117,13 @@ public abstract record FlowStepResult
     /// <summary>Wait until <paramref name="until"/> (ISO 8601 UTC).</summary>
     public static FlowStepResult Wait(string until) => new FlowStepWait(until);
 
+    /// <summary>
+    /// Park the run until <c>FlowsService.SignalAsync</c> delivers a <see cref="FlowSignalResult"/> to this node: it then completes by the result's port. When
+    /// <paramref name="until"/> (ISO 8601 UTC) passes first the node completes by the port <c>timeout</c> with the output <c>{ timedOut: true }</c>; without it the wait lasts
+    /// until the signal (or the end of the run). <paramref name="note"/> is shown as the output of the waiting step row (what the run waits for).
+    /// </summary>
+    public static FlowStepResult WaitForSignal(string? until = null, JsonNode? note = null) => new FlowStepWait(until, true, note);
+
     /// <summary>End the run as <c>completed</c> with <paramref name="output"/>.</summary>
     public static FlowStepResult Complete(JsonNode? output = null) => new FlowStepEnd(true, output, null);
 
@@ -120,8 +137,15 @@ public abstract record FlowStepResult
 /// <summary>The step finished and the run follows <see cref="Port"/>.</summary>
 public sealed record FlowStepNext(string Port, JsonNode? Output, JsonObject? Vars) : FlowStepResult;
 
-/// <summary>The step waits until <see cref="Until"/>.</summary>
-public sealed record FlowStepWait(string Until) : FlowStepResult;
+/// <summary>The step waits until <see cref="Until"/> (a time wait), or for a signal (<see cref="Signal"/>, with <see cref="Until"/> as its deadline when set).</summary>
+public sealed record FlowStepWait(string? Until, bool Signal = false, JsonNode? Note = null) : FlowStepResult;
+
+/// <summary>What a signal delivers to a waiting step: the port it leaves by, its output and variables, or the error it fails with.</summary>
+/// <param name="Port">The port the node completes by (ignored when <paramref name="Error"/> is set).</param>
+/// <param name="Output">The node's output.</param>
+/// <param name="Vars">Variables merged into the run's.</param>
+/// <param name="Error">The wait failed (a task was cancelled): the node fails with this error, so its <c>on_error</c> decides.</param>
+public sealed record FlowSignalResult(string? Port = null, JsonNode? Output = null, JsonObject? Vars = null, FlowStepErrorInfo? Error = null);
 
 /// <summary>The step ends the run (<see cref="Completed"/> or failed).</summary>
 public sealed record FlowStepEnd(bool Completed, JsonNode? Output, FlowStepErrorInfo? Error) : FlowStepResult;

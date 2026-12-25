@@ -52,7 +52,8 @@ public sealed class FlowsVectors2Tests
         var permissions = FlowsVectorSteps.Permissions(first, FlowsVectorSteps.Validation2);
         var commandPermissions = (JsonObject)FlowVectors.Load(first)["commandPermissions"]!;
         var context = new FlowValidationContext(permissions.Contains,
-            command => commandPermissions[command.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? ""] is JsonArray list ? list.Select(p => (string)p!).ToList() : []);
+            command => commandPermissions[command.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? ""] is JsonArray list ? list.Select(p => (string)p!).ToList() : [],
+            (int?)FlowVectors.Load(FlowsVectorSteps.Validation2)["maxRunDays"]);
         return (registry, context);
     });
 
@@ -65,9 +66,6 @@ public sealed class FlowsVectors2Tests
     {
         ["a cycle through a human task is allowed"] = "3c: people (tasks, runners, lanes)",
         ["a cycle through wait_for_event is allowed"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["check: a condition and a message"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["check: a condition that does not parse"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["check: the condition is required"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
         ["lane: 41 characters"] = "3c: people (tasks, runners, lanes)",
         ["lane: a number"] = "3c: people (tasks, runners, lanes)",
         ["lane: empty"] = "3c: people (tasks, runners, lanes)",
@@ -122,7 +120,6 @@ public sealed class FlowsVectors2Tests
         ["task: the port timeout needs a due"] = "3c: people (tasks, runners, lanes)",
         ["task: the port timeout with a due"] = "3c: people (tasks, runners, lanes)",
         ["task: the smallest valid task wired by its default outcomes"] = "3c: people (tasks, runners, lanes)",
-        ["wait: a duration longer than maxRunDays"] = "3b: the maxRunDays limit in the validation context",
         ["wait_for_event: a filter that does not parse"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
         ["wait_for_event: a timeout longer than maxRunDays"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
         ["wait_for_event: match is a map"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
@@ -188,7 +185,6 @@ public sealed class FlowsVectors2Tests
     }
 
     public static IEnumerable<object[]> ValidationCases() => ValidationRows(null);
-    public static IEnumerable<object[]> ValidationPending3b() => ValidationRows("3b");
     public static IEnumerable<object[]> ValidationPending3c() => ValidationRows("3c");
     public static IEnumerable<object[]> ValidationPending3d() => ValidationRows("3d");
 
@@ -236,7 +232,6 @@ public sealed class FlowsVectors2Tests
 
     [Theory]
     [MemberData(nameof(ValidationCases))]
-    [MemberData(nameof(ValidationPending3b), Skip = "pending 3b: the maxRunDays limit in the validation context")]
     [MemberData(nameof(ValidationPending3c), Skip = "pending 3c: people (tasks, runners, lanes)")]
     [MemberData(nameof(ValidationPending3d), Skip = "pending 3d: the blocks loop, event wait, run_flow, log, check, webhook")]
     public void ValidationVector(FlowVectorCase vector)

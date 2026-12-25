@@ -76,6 +76,8 @@ public sealed class FlowsEnvOptions
 {
     public DateTimeOffset Start { get; init; } = new(2026, 12, 24, 10, 0, 0, TimeSpan.Zero);
     public int MaxRunSeconds { get; init; } = 86_400;
+    public int? MaxRunDays { get; init; }
+    public int? MaxRunSteps { get; init; }
     public int MaxParallelRuns { get; init; } = 10;
     public Dictionary<string, string>? Secrets { get; init; }
     public Dictionary<string, FlowStepExecutor>? Executors { get; init; }
@@ -118,7 +120,7 @@ public sealed class FlowsEnv
         options.Register?.Invoke(Registry);
         Compiled = new CompiledCache(Registry);
         Executors = options.Executors ?? [];
-        Settings = new FlowsServiceSettings { MaxRunSeconds = options.MaxRunSeconds, WorkerIntervalMs = 2000, MaxParallelRuns = options.MaxParallelRuns };
+        Settings = new FlowsServiceSettings { MaxRunSeconds = options.MaxRunSeconds, MaxRunDays = options.MaxRunDays, MaxRunSteps = options.MaxRunSteps, WorkerIntervalMs = 2000, MaxParallelRuns = options.MaxParallelRuns };
         FlowWorker? worker = null;
         FlowSecretResolver? secrets = null;
         if (options.Secrets != null)

@@ -65,7 +65,7 @@ public sealed class FlowsServiceEnvOptions
     public DateTimeOffset Start { get; init; } = new(2026, 12, 24, 10, 0, 0, TimeSpan.Zero);
     public int MaxRunSeconds { get; init; } = 86_400;
 
-    /// <summary>The settings of the case (<c>maxRunSeconds</c>, <c>maxRunDays</c>, <c>maxRunSteps</c>): the ones the service knows are applied, see <see cref="FlowsServiceEnv.UnsupportedSettings"/>.</summary>
+    /// <summary>The settings of the case: <c>maxRunSeconds</c>, <c>maxRunDays</c> and <c>maxRunSteps</c>.</summary>
     public JsonObject? Settings { get; init; }
 
     public JsonObject? Http { get; init; }
@@ -103,10 +103,7 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
     public readonly IReadOnlyDictionary<string, string> Secrets;
     public readonly IReadOnlyDictionary<string, List<string>> People;
 
-    /// <summary>The settings of the case this environment does not apply yet (the service has no such setting): the part that adds them applies them.</summary>
-    public readonly List<string> UnsupportedSettings = [];
-
-    /// <summary>Delivers a signal result <c>{ port?, output?, error? }</c> to the waiting step of a node (part 3b). Null until then.</summary>
+    /// <summary>Delivers a signal result <c>{ port?, output?, vars?, error?: { code, message } }</c> to the waiting step of a node of a run (the visit it is parked at).</summary>
     public Func<string, string, JsonObject?, Task>? Signal { get; set; }
 
     /// <summary>The user <c>by</c> completes the task of a node (part 3c). Null until then.</summary>
@@ -130,14 +127,16 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
         People = options.People ?? [];
         Http = new HttpStub(options.Http);
         var httpDeps = new FlowHttpDeps { Action = new HttpActionDeps { Handler = Http }, AllowedHosts = () => ["stub.test"] };
-        Settings = new FlowsServiceSettings { MaxRunSeconds = (int?)options.Settings?["maxRunSeconds"]?.GetValue<double>() ?? options.MaxRunSeconds, WorkerIntervalMs = 2000, MaxParallelRuns = 10 };
-        foreach (var (key, _) in options.Settings ?? [])
-            if (key != "maxRunSeconds") UnsupportedSettings.Add(key);
+        Settings = new FlowsServiceSettings
+        {
+            MaxRunSeconds = (int?)options.Settings?["maxRunSeconds"]?.GetValue<double>() ?? options.MaxRunSeconds, WorkerIntervalMs = 2000, MaxParallelRuns = 10,
+            MaxRunDays = (int?)options.Settings?["maxRunDays"]?.GetValue<double>(), MaxRunSteps = (int?)options.Settings?["maxRunSteps"]?.GetValue<double>(),
+        };
         FlowBuiltInSteps.Register(Registry, () => true, new FlowStepDeps { Executor = Executor, Http = httpDeps, EventBus = Bus });
         Registry.Register(new FlowStepType
         {
             Type = "demo.park", Title = "Park", Group = "demo", Ports = ["out"], ConfigSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
-            Execute = (_, _) => throw new NotSupportedException("pending 3b: demo.park waits for a signal and the service has none yet"),
+            Execute = (_, _) => Task.FromResult(FlowStepResult.WaitForSignal(note: new JsonObject { ["parked"] = true })),
         }, "demo");
         Compiled = new CompiledCache(Registry);
         var secrets = FlowSecrets.CreateResolver(new FlowSecretSources { Host = name => Secrets.GetValueOrDefault(name), Env = new Dictionary<string, string?>() });
@@ -159,7 +158,19 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
         });
     }
 
-    public Task StartAsync() => Actions.StartAsync(TimeSpan.Zero);
+    public Task StartAsync()
+    {
+        Signal = async (runId, nodeId, result) =>
+        {
+            var rows = (await Service.StepsAsync(SystemCaller, runId, new FlowQuery { Size = "100" })).Items;
+            var visit = rows.LastOrDefault(r => r.NodeId == nodeId && r.Status == FlowRunStepStatuses.Waiting)?.Visit ?? 1;
+            var error = result?["error"] is JsonObject e ? new FlowStepErrorInfo((string)e["code"]!, (string)e["message"]!) : null;
+            await Service.SignalAsync(runId, nodeId, visit, new FlowSignalResult((string?)result?["port"], result?["output"]?.DeepClone(), (JsonObject?)result?["vars"]?.DeepClone(), error));
+        };
+        return Actions.StartAsync(TimeSpan.Zero);
+    }
+
+    private static readonly CliPrincipal SystemCaller = FlowsService.SystemCaller;
 
     public async ValueTask DisposeAsync()
     {

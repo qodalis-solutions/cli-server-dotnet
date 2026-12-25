@@ -14,7 +14,8 @@ See the flows contract in the web-cli repository (`docs/superpowers/specs/2026-1
 - **Custom actions (7a):** a stored definition `{ name, inputs?, run, output? }` becomes the step `custom.<name>`, see below.
 - **Flow parameters (7b):** `trigger.manual` takes `params` (or `inputSchema`), `trigger.schedule` a fixed `input`, see below.
 - **Triggers:** manual, event and schedule (`FlowTriggers`; schedules need the jobs plugin).
-- **Steps:** `control.*` and `action.*` (command, HTTP, publish event, notify).
+- **Steps:** `control.*` and `action.*` (command, HTTP, publish event, notify); `control.assert` (YAML `check`) fails the step with `check_failed` when its condition is false.
+- **Run limits and signals:** `MaxRunSeconds` counts active time, `MaxRunDays` the whole life, `MaxRunSteps` the steps one run enters; a step can park its run for a signal (`FlowStepResult.WaitForSignal`, delivered by `FlowsService.SignalAsync`); cancelling a run aborts the step that is executing; see below.
 - **Steps from plugins:** a plugin shares step types, without referencing this package, by registering an `IFlowStepProvider` in DI
   (`services.AddSingleton<IFlowStepProvider, MySteps>()`). Types are named `<pluginId>.<name>` (the id `^[a-z][a-z0-9-]{0,39}$`, the name
   `^[a-z][a-zA-Z0-9_]{0,39}$`; `trigger`, `control` and `action` are reserved). They are collected when the host starts (a wrong name stops it, naming
@@ -45,7 +46,9 @@ was added and in either order.
 
 | Option | Meaning |
 |---|---|
-| `MaxRunSeconds` | A run older than this ends `timed_out` (default 86400) |
+| `MaxRunSeconds` | A run that was active (since it started or was last resumed after a wait; waiting does not use it up) for longer than this ends `timed_out` (default 86400) |
+| `MaxRunDays` | A run older than this, waits included, ends `timed_out`; a `wait` longer than this (and a task `due` or event wait) is an issue at publish (default 30, at most 365) |
+| `MaxRunSteps` | The steps one run may enter (each pass of a loop counts); a run over it fails with `step_limit` (default 10000, at most 100000) |
 | `RunRetentionDays` | Finished runs older than this are deleted once a day (default 30) |
 | `WorkerIntervalMs` | How often an instance looks for runs to advance (default 2000) |
 | `MaxParallelRuns` | Runs one instance advances at a time (default 10) |
@@ -68,7 +71,15 @@ was added and in either order.
 ### Plugin settings (`FlowsPluginEntry`, applied without a restart)
 
 `definitionFiles` (list of paths or globs relative to the server data directory), `definitionDirectory` (a directory, relative to the data directory), `definitionMode`
-(`code` or `seed`, for both), `httpAllowedHosts` (list), `maxRunSeconds` (1 to 31536000, 86400), `runRetentionDays` (1 to 3650, 30), `workerIntervalMs` (200 to 60000, 2000), `maxParallelRuns` (1 to 100, 10).
+(`code` or `seed`, for both), `httpAllowedHosts` (list), `maxRunSeconds` (1 to 31536000, 86400), `maxRunDays` (1 to 365, 30), `maxRunSteps` (10 to 100000, 10000), `runRetentionDays` (1 to 3650, 30), `workerIntervalMs` (200 to 60000, 2000), `maxParallelRuns` (1 to 100, 10).
+
+### Signals, run errors, run limits and cancelling
+
+- **Signal primitive.** A step answers `FlowStepResult.WaitForSignal(until?, note?)`: the run is `waiting` (no deadline without `until`) and its step row `waiting`. `FlowsService.SignalAsync(runId, nodeId, visit, new FlowSignalResult(port, output, vars, error))` stores the result in the token (`IFlowsStore.SignalRunAsync`, once, only for that node and visit) and makes the run due at once; the node then completes by the result's port with its output (a result with `Error` fails the step, so `on_error` decides). If `until` passes first the node completes by the port `timeout` with `{ timedOut: true }`. `FlowStepContext.Visit` is the visit to address. It is a service method for plugins and tasks, not an API route.
+- **`run.error`.** After a failure that is routed to an error branch or continued past, expressions read `run.error` as `{ step, code, message }`; it stays after a later success and is not set when the failure ends the run (the run's own `error` has it).
+- **Steps closed with their run.** A run that ends while a step waits closes that row: `cancelled` for a cancelled run, `timed_out` (with the run's error `code` and `message`) for a run limit.
+- **Cancel of a running step.** While a step that is not inline executes, the worker looks for a cancel request every 2 seconds (on the injected `TimeProvider`), cancels that step's `CancellationToken` and discards whatever it returns; the step row and the run end `cancelled`. A step that ignores its token is left to finish.
+- **One list of reserved flow names** (`FlowModel.ReservedFlowNames`: `steps`, `runs`, `schema`, `yaml`, `import`, `sources`, `actions`, `tasks`, `hooks`, `validate`) serves the service and the YAML reader; a validation issue found by two checks is reported once.
 
 ## API (`/api/v1/qcli/flows`)
 
