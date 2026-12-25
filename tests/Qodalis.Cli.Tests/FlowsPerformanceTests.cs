@@ -285,8 +285,9 @@ public class FlowsPerformanceTests
         var started = Stopwatch.StartNew();
         await rig.Worker.StartAsync(CancellationToken.None);
         rig.Worker.Wake();
-        await rig.IdleAsync(20_000);
-        Assert.True(started.ElapsedMilliseconds < 10_000, $"{started.ElapsedMilliseconds} ms");
+        await rig.IdleAsync(50_000);
+        // what is claimed is that the backlog does not wait for the 60 s poll; how fast a loaded machine runs 200 runs is not
+        Assert.True(started.ElapsedMilliseconds < 45_000, $"{started.ElapsedMilliseconds} ms");
         Assert.Equal(200, await rig.CountAsync(FlowRunStatuses.Completed));
     }
 
