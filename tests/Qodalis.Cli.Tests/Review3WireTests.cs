@@ -64,3 +64,28 @@ public sealed class Review3DataLimitTests
         Assert.Equal(["t:small"], delivered);
     }
 }
+
+/// <summary>Contract 22: a handler that is stopping throws, so the event is delivered again.</summary>
+public sealed class Review3StoppingHandlersTests
+{
+    private static Task Call(object target, string method) =>
+        (Task)target.GetType().GetMethod(method, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(target, [new List<Qodalis.Cli.Abstractions.Events.CliEvent> { new() { Type = "t:x" } }, CancellationToken.None])!;
+
+    [Fact]
+    public async Task TheFlowTriggersHandler_ThrowsOnceStopped()
+    {
+        await using var e = new TriggersEnv();
+        await e.Triggers.StartAsync();
+        await e.Triggers.StopAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Call(e.Triggers, "OnEventsAsync"));
+    }
+
+    [Fact]
+    public async Task TheFlowWaitsHandler_ThrowsOnceDisposed()
+    {
+        await using var env = new Qodalis.Cli.Tests.Helpers.FlowsServiceEnv();
+        await env.Waiters.DisposeAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Call(env.Waiters, "OnEventsAsync"));
+    }
+}

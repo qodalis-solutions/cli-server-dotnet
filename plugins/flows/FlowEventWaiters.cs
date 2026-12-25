@@ -114,7 +114,8 @@ public sealed class FlowEventWaiters : IAsyncDisposable
 
     private async Task OnEventsAsync(IReadOnlyList<CliEvent> events, CancellationToken ct)
     {
-        if (_disposed) return;
+        // A handler that is stopping throws, so the group delivers the batch again; returning would acknowledge events nobody acted on
+        if (_disposed) throw new OperationCanceledException("the flow waits are stopping");
         Interlocked.Increment(ref _running);
         try
         {
@@ -149,7 +150,9 @@ public sealed class FlowEventWaiters : IAsyncDisposable
                     }
                     catch (OperationCanceledException) when (_cts.IsCancellationRequested)
                     {
-                        return;
+                        // The waits already answered are gone; the rest of the batch is delivered again
+                        if (done.Count > 0) await _store.DeleteEventWaitsAsync(done, CancellationToken.None);
+                        throw;
                     }
                     catch (FlowsException ex) when (ex.Status == 404)
                     {

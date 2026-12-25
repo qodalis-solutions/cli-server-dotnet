@@ -415,7 +415,8 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
     /// </summary>
     private async Task OnEventsAsync(IReadOnlyList<CliEvent> events, CancellationToken ct)
     {
-        if (_stopped) return;
+        // A handler that is stopping throws, so the group delivers the batch again; returning would acknowledge events nobody acted on
+        if (_stopped) throw new OperationCanceledException("the flow triggers are stopping");
         List<PendingStart>? mine = null;
         var catalog = _options.Catalog?.Invoke();
         foreach (var e in events)
