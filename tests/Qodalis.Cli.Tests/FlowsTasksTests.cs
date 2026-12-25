@@ -469,7 +469,8 @@ public sealed partial class FlowsTasksTests
         await t.Flows.CancelAsync(Sys, runId);
         await t.RunDone(runId);
         await t.WaitFor(async () => (await t.Get($"/tasks/{id}", "cara")).Body!["status"]!.GetValue<string>() == "cancelled" ? "ok" : null);
-        Assert.Null(t.Notifications.Get($"flows:task:{id}"));
+        // the notification is resolved a moment after the store write that closes the task
+        await t.WaitFor(async () => t.Notifications.Get($"flows:task:{id}") == null ? "ok" : null);
     }
 
     [Fact]
