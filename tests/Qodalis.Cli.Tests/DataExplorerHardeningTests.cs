@@ -976,7 +976,7 @@ public class PostgresReadOnlyTests
 {
     private static async Task<DataExplorerResult?> RunAsync(string query, bool readOnly)
     {
-        var connectionString = Environment.GetEnvironmentVariable("QCLI_TEST_POSTGRES");
+        var connectionString = PostgresTestSupport.Configured;
         if (string.IsNullOrEmpty(connectionString)) return null;
         var options = new DataExplorerProviderOptions { Name = "pg", Description = "Test", ReadOnly = readOnly };
         try
