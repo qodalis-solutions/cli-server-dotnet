@@ -127,4 +127,34 @@ public sealed class EventsApiTests
         Assert.Equal("events:admin", Need("POST", $"{Events}/dead-letters/replay"));
         Assert.Equal("events:admin", Need("GET", "/api/v1/qcli/ws/clients"));
     }
+
+    [Fact]
+    public async Task TheCapabilities_ListTheEventSocketVersions_AndTheStatusTheInstanceId()
+    {
+        await using var h = await ConfigTestHost.StartAsync(admin: true);
+        await h.SignInAdminAsync();
+        var capabilities = JsonDocument.Parse(await h.Client.GetStringAsync("/api/v1/qcli/capabilities")).RootElement;
+        Assert.Equal([1, 2], capabilities.GetProperty("sockets").GetProperty("events").EnumerateArray().Select(v => v.GetInt32()));
+        var status = JsonDocument.Parse(await h.Client.GetStringAsync("/api/v1/qcli/status")).RootElement;
+        Assert.Equal(h.Service<CliEventBus>().InstanceId, status.GetProperty("instanceId").GetString());
+    }
+
+    [Fact]
+    public async Task AnUnknownPathUnderTheSocketPrefixes_Is404AtOnce()
+    {
+        await using var h = await Host();
+        foreach (var path in new[] { "/ws/v9/qcli/events", "/ws/v1/qcli/nope", "/ws/qcli/whatever", "/ws/v2/qcli/logs" })
+            Assert.Equal(HttpStatusCode.NotFound, (await h.Client.GetAsync(path)).StatusCode);
+    }
+
+    [Fact]
+    public async Task AnEventsUpgradeFromAnotherSite_IsRefusedWith403_EvenWithoutSignIn()
+    {
+        await using var h = await Host();
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WsSession.OpenAsync(h.Host, "/ws/v1/qcli/events", "https://evil.example"));
+        Assert.Contains("403", refused.Message);
+        await using var ok = await WsSession.OpenAsync(h.Host, "/ws/v2/qcli/events", "http://localhost");
+        var hello = await ok.UntilAsync(m => m.TryGetProperty("op", out var op) && op.GetString() == "hello");
+        Assert.Equal(2, hello.GetProperty("v").GetInt32());
+    }
 }

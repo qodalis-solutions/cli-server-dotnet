@@ -62,6 +62,10 @@ public sealed class StatusSnapshot
     public int RegisteredCommands { get; init; }
     [JsonPropertyName("registeredJobs")]
     public int RegisteredJobs { get; init; }
+    /// <summary>This copy's id among the copies of a server (also in the events hello and the transport).</summary>
+    [JsonPropertyName("instanceId")]
+    public string? InstanceId { get; init; }
+
     [JsonPropertyName("enabledFeatures")]
     public required List<string> EnabledFeatures { get; init; }
 
@@ -114,6 +118,7 @@ public sealed class ServerStatus(ICliEventSocketManager eventSocketManager, ICli
             RegisteredCommands = commandRegistry.Processors.Count,
             RegisteredJobs = registeredJobs,
             EnabledFeatures = EnabledFeatures(hasJobs),
+            InstanceId = services.GetService<Qodalis.Cli.Events.CliServerInstance>()?.InstanceId,
             CpuUsagePercent = services.GetService<StatusHistory>()?.Latest?.CpuPercent,
         };
     }
