@@ -1048,9 +1048,10 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         for (var attempt = 0; ; attempt++)
         {
             await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
-            var held = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == run.Id && r.ClaimToken == claimToken).Select(r => new { r.PendingJson }).ToListAsync(ct);
+            var held = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == run.Id && r.ClaimToken == claimToken).Select(r => new { r.PendingJson, r.StartedAt }).ToListAsync(ct);
             if (held.Count == 0) return false;
             var pending = held[0].PendingJson;
+            var starting = held[0].StartedAt == null;
             var next = pending;
             var write = run;
             if (pending != null && Read<JsonArray>(pending) is { } kept)
@@ -1107,7 +1108,8 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                     .SetProperty(x => x.Port, s.Port).SetProperty(x => x.InputJson, s.InputJson).SetProperty(x => x.OutputJson, s.OutputJson).SetProperty(x => x.ErrorJson, s.ErrorJson)
                     .SetProperty(x => x.StartedAt, s.StartedAt).SetProperty(x => x.CompletedAt, s.CompletedAt), ct);
             }
-            await TouchLastRunAsync(l.Db, run, ct);
+            // The flow's row is written when a run starts and when it ends, not at every checkpoint
+            if (starting || FlowRunStatuses.Finished.Contains(run.Status)) await TouchLastRunAsync(l.Db, run, ct);
             await tx.CommitAsync(ct);
             return true;
         }

@@ -561,7 +561,8 @@ public sealed class InMemoryFlowsStore : IFlowsStore
             }
             if (!_steps.TryGetValue(run.Id, out var rows)) _steps[run.Id] = rows = [];
             foreach (var step in (steps?.Insert ?? []).Concat(steps?.Update ?? [])) rows[step.Seq] = step.Copy();
-            TouchLastRun(run);
+            // The flow's row is written when a run starts and when it ends, not at every checkpoint
+            if (current.StartedAt == null || FlowRunStatuses.Finished.Contains(run.Status)) TouchLastRun(run);
             Trim();
             return Done(true);
         }
