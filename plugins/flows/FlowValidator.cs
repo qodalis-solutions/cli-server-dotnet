@@ -19,11 +19,16 @@ public interface IFlowValidationContext
 
     /// <summary>The setting <c>maxRunDays</c>: a task's <c>due</c>, a wait or an event wait longer than this can never finish inside the run's life (null: not checked).</summary>
     int? MaxRunDays => null;
+
+    /// <summary>True when an event type is declared by a plugin that does not let flows publish it (a literal type in <c>publish_event</c> is then <c>reserved_event_type</c>).</summary>
+    bool ReservedEventType(string type) => false;
 }
 
 /// <summary>A validation context from two delegates.</summary>
-public sealed class FlowValidationContext(Func<string, bool> hasPermission, Func<string, IReadOnlyList<string>>? commandPermissions = null, int? maxRunDays = null) : IFlowValidationContext
+public sealed class FlowValidationContext(Func<string, bool> hasPermission, Func<string, IReadOnlyList<string>>? commandPermissions = null, int? maxRunDays = null, Func<string, bool>? reservedEventType = null) : IFlowValidationContext
 {
+    public bool ReservedEventType(string type) => reservedEventType?.Invoke(type) ?? false;
+
     public int? MaxRunDays => maxRunDays;
 
     public bool HasPermission(string name) => hasPermission(name);

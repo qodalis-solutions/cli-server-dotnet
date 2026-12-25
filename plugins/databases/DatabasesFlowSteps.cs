@@ -93,6 +93,8 @@ public sealed partial class DatabasesFlowSteps(Func<CliDatabases> databases) : I
     private static string WithoutTrailingSemicolon(string text) => Regex.Replace(text.Trim(), @";\s*$", "");
 
     /// <summary>Why a statement is not a plain read, or null. A single SELECT-like statement only: no second statement, no writing keyword.</summary>
+    public static string? NotReadOnly(string sql, string dialect) => NotReadOnly(sql);
+
     public static string? NotReadOnly(string sql)
     {
         var text = WithoutTrailingSemicolon(Bare(sql));
