@@ -829,14 +829,22 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
     /// </summary>
     private async Task RunAsync(JobRegistration reg, JobRun run)
     {
+        ExecutedAttempt? last = null;
         try
         {
             for (var attempt = 0; ; attempt++)
             {
-                var execution = await ExecuteOnceAsync(reg, run, attempt);
+                var executed = await ExecuteOnceAsync(reg, run, attempt);
+                var execution = executed.Execution;
+                // The last attempt stays unsaved: its slot is released first, then it is saved and announced
                 if (execution.Status != JobExecutionStatus.Failed || attempt >= reg.Options.MaxRetries
                     || run.Cancellation.IsCancellationRequested)
-                    return;
+                {
+                    last = executed;
+                    break;
+                }
+                // Will be retried: the job has not finished, so it is announced at once with the slot held
+                await FinishAttemptAsync(reg, executed);
 
                 var delay = reg.Options.RetryStrategy switch
                 {
@@ -878,10 +886,26 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
                 StartPendingLocked(reg);
             }
         }
+
+        // The slot is free: whoever hears that the run ended (a handler of job:completed, a waiter) can trigger the job again
+        if (last != null)
+        {
+            try
+            {
+                await FinishAttemptAsync(reg, last);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Finishing job {JobId} failed", reg.Id);
+            }
+        }
     }
 
+    /// <summary>One attempt that ran but is not saved or announced yet.</summary>
+    private sealed record ExecutedAttempt(JobExecution Execution, bool Discarded, string FinishedEvent, object FinishedData);
+
     /// <summary>One attempt of a run, in its own service scope (disposed when the attempt ends, before any retry).</summary>
-    private async Task<JobExecution> ExecuteOnceAsync(JobRegistration reg, JobRun run, int retryAttempt)
+    private async Task<ExecutedAttempt> ExecuteOnceAsync(JobRegistration reg, JobRun run, int retryAttempt)
     {
         var execution = new JobExecution
         {
@@ -912,7 +936,6 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
         await _storage.SaveExecutionAsync(execution);
         await PublishAsync("job:started", new { jobId = reg.Id, executionId = execution.Id });
 
-        // Published once the run is saved, so a client reloading on the event sees the finished run.
         string finishedEvent;
         object? finishedData = null;
         try
@@ -953,15 +976,19 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
             reg.LastRunAt = execution.StartedAt;
             reg.LastRunStatus = execution.Status.ToWire();
             reg.LastRunDuration = execution.Duration;
-
-            await SaveFinishedAsync(execution, context.Discarded);
-            await TryPersistStateAsync(reg);
         }
 
         finishedData ??= new { jobId = reg.Id, executionId = execution.Id, duration = execution.Duration };
-        await PublishAsync(finishedEvent, finishedData);
+        return new ExecutedAttempt(execution, context.Discarded, finishedEvent, finishedData);
+    }
 
-        return execution;
+    /// <summary>Saves the finished attempt, persists the job's state and announces it (after the slot is released, for the last attempt of a run).</summary>
+    private async Task FinishAttemptAsync(JobRegistration reg, ExecutedAttempt attempt)
+    {
+        await SaveFinishedAsync(attempt.Execution, attempt.Discarded);
+        await TryPersistStateAsync(reg);
+        // Published once the run is saved, so a client reloading on the event sees the finished run.
+        await PublishAsync(attempt.FinishedEvent, attempt.FinishedData);
     }
 
     /// <summary>
