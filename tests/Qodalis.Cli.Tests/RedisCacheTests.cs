@@ -90,10 +90,13 @@ public sealed class RedisCacheTests : IAsyncLifetime
     public async Task AnEntryPastItsStaleLimit_IsGone_AndKeysStartingWithATildeAreRefused()
     {
         Skip.If(Url == null, "QCLI_TEST_REDIS names a Redis");
-        var s = Store();
-        await s.SetAsync("k", new CliCacheStored { Value = "1", WrittenAt = Now(), ExpiresAt = Now() + 600, StaleUntil = Now() + 600 });
+        // The store's clock is the test's: an hour of life in Redis (so the real expiry never races the test), and the clock moves past the stale limit
+        var clock = new Qodalis.Cli.Tests.Helpers.FakeTimeProvider(DateTimeOffset.UtcNow);
+        var s = Store(make: o => new RedisCacheStore(new RedisCacheStoreOptions { Url = o.Url, KeyPrefix = o.KeyPrefix, Time = clock }));
+        long At() => clock.GetUtcNow().ToUnixTimeMilliseconds();
+        await s.SetAsync("k", new CliCacheStored { Value = "1", WrittenAt = At(), ExpiresAt = At() + 3_600_000, StaleUntil = At() + 3_600_000 });
         Assert.NotNull(await s.GetAsync("k"));
-        await Task.Delay(900);
+        clock.Advance(TimeSpan.FromHours(2));
         Assert.Null(await s.GetAsync("k"));
         await Assert.ThrowsAsync<ArgumentException>(() => s.SetAsync("~tag:x", Entry()));
         Assert.Null(await s.GetAsync("~tag:x"));
@@ -106,12 +109,14 @@ public sealed class RedisCacheTests : IAsyncLifetime
     {
         Skip.If(Url == null, "QCLI_TEST_REDIS names a Redis");
         var prefix = NewPrefix();
-        var s = Store(prefix);
+        var clock = new Qodalis.Cli.Tests.Helpers.FakeTimeProvider(DateTimeOffset.UtcNow);
+        var s = Store(prefix, o => new RedisCacheStore(new RedisCacheStoreOptions { Url = o.Url, KeyPrefix = o.KeyPrefix, Time = clock }));
+        long At() => clock.GetUtcNow().ToUnixTimeMilliseconds();
         var db = await RawAsync();
-        for (var i = 0; i < 3; i++) await s.SetAsync($"short:{i}", new CliCacheStored { Value = "1", WrittenAt = Now(), ExpiresAt = Now() + 600, StaleUntil = Now() + 600, Tags = ["t"] });
+        for (var i = 0; i < 3; i++) await s.SetAsync($"short:{i}", new CliCacheStored { Value = "1", WrittenAt = At(), ExpiresAt = At() + 3_600_000, StaleUntil = At() + 3_600_000, Tags = ["t"] });
         Assert.Equal(3, await db.SortedSetLengthAsync($"{prefix}~tag:t"));
-        await Task.Delay(900);
-        await s.SetAsync("fresh", Entry("1", 60, "t")); // the write removes the members whose time passed
+        clock.Advance(TimeSpan.FromHours(2));
+        await s.SetAsync("fresh", new CliCacheStored { Value = "1", WrittenAt = At(), ExpiresAt = At() + 3_600_000, StaleUntil = At() + 3_600_000, Tags = ["t"] }); // the write removes the members whose time passed
         Assert.Equal(1, await db.SortedSetLengthAsync($"{prefix}~tag:t"));
         Assert.Equal(1, await s.DeleteByTagAsync("t"));
 
@@ -119,7 +124,7 @@ public sealed class RedisCacheTests : IAsyncLifetime
         var batch = db.CreateBatch();
         await Parallel.ForAsync(0, 8, async (w, _) =>
         {
-            for (var i = w; i < n; i += 8) await s.SetAsync($"big:{i}", Entry("1", 120, "big"));
+            for (var i = w; i < n; i += 8) await s.SetAsync($"big:{i}", new CliCacheStored { Value = "1", WrittenAt = At(), ExpiresAt = At() + 120_000, StaleUntil = At() + 120_000, Tags = ["big"] });
         });
         Assert.Equal(n, await db.SortedSetLengthAsync($"{prefix}~tag:big"));
         Assert.Equal(n, await s.DeleteByTagAsync("big"));
