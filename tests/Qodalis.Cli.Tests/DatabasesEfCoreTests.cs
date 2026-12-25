@@ -241,14 +241,14 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
             m => m.AddFlowsSchema("cli", db => db.ApplyMigrationsOnStartup()),
             cli => cli.AddFlowsEfCore(o => o.UseSqlite(ConnectionString)));
 
-        Assert.Equal(["qcli-flows:1 applied", "qcli-flows:2 applied", "qcli-flows:3 applied", "qcli-flows:4 applied", "qcli-flows:5 applied", "qcli-flows:6 applied", "qcli-flows:7 applied"],
+        Assert.Equal(["qcli-flows:1 applied", "qcli-flows:2 applied", "qcli-flows:3 applied", "qcli-flows:4 applied", "qcli-flows:5 applied", "qcli-flows:6 applied", "qcli-flows:7 applied", "qcli-flows:8 applied"],
             (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
         Assert.Equal("IX_QcliFlowRuns_Status_CreatedAt,IX_QcliFlowRuns_Status_FlowId",
             Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('IX_QcliFlowRuns_Status_CreatedAt', 'IX_QcliFlowRuns_Status_FlowId') ORDER BY name)"));
     }
 
     [Fact]
-    public async Task TheFlowsSchemaSource_RunsMigrationsOneToSeven_OnADatabaseOfTheFirstRelease_KeepingItsRows()
+    public async Task TheFlowsSchemaSource_RunsMigrationsOneToEight_OnADatabaseOfTheFirstRelease_KeepingItsRows()
     {
         // A database of the first release: written by the store, then cut back to the tables, indexes and columns of that release
         string flowId;
@@ -264,14 +264,14 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
         }
         SqliteConnection.ClearAllPools();
         Sql("DROP TABLE QcliFlowTaskActors; DROP TABLE QcliFlowTasks; DROP TABLE QcliFlowHooks; DROP TABLE QcliFlowActions; " +
-            "DROP INDEX IX_QcliFlowRuns_Status_CreatedAt; DROP INDEX IX_QcliFlowRuns_Status_FlowId; ALTER TABLE QcliFlows DROP COLUMN RunnersJson; ALTER TABLE QcliFlowRuns DROP COLUMN PendingJson");
+            "DROP INDEX IX_QcliFlowRuns_Status_CreatedAt; DROP INDEX IX_QcliFlowRuns_Status_FlowId; ALTER TABLE QcliFlows DROP COLUMN RunnersJson; ALTER TABLE QcliFlowRuns DROP COLUMN PendingJson; ALTER TABLE QcliFlowRuns DROP COLUMN Debug; ALTER TABLE QcliFlowRuns DROP COLUMN WaitKind; ALTER TABLE QcliFlowRuns DROP COLUMN WaitNodeId; ALTER TABLE QcliFlowRuns DROP COLUMN WaitSince; ALTER TABLE QcliFlowRuns DROP COLUMN WaitRef; ALTER TABLE QcliFlowRuns DROP COLUMN WaitDetail; ALTER TABLE QcliFlowRunSteps DROP COLUMN TraceJson");
         Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('QcliFlowTasks', 'QcliFlowHooks', 'QcliFlowActions', 'QcliFlowTaskActors')"));
 
         var migrations = await StartAsync(
             m => m.AddFlowsSchema("cli", db => db.ApplyMigrationsOnStartup()),
             cli => cli.AddFlowsEfCore(o => o.UseSqlite(ConnectionString)));
 
-        Assert.Equal(["qcli-flows:1 applied", "qcli-flows:2 applied", "qcli-flows:3 applied", "qcli-flows:4 applied", "qcli-flows:5 applied", "qcli-flows:6 applied", "qcli-flows:7 applied"],
+        Assert.Equal(["qcli-flows:1 applied", "qcli-flows:2 applied", "qcli-flows:3 applied", "qcli-flows:4 applied", "qcli-flows:5 applied", "qcli-flows:6 applied", "qcli-flows:7 applied", "qcli-flows:8 applied"],
             (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
         // what each migration added, checked on the file before the store touched it
         Assert.Equal("QcliFlowActions,QcliFlowHooks,QcliFlowRunSteps,QcliFlowRuns,QcliFlowTaskActors,QcliFlowTasks,QcliFlowVersions,QcliFlows",
@@ -280,6 +280,8 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
             Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('IX_QcliFlowRuns_Status_CreatedAt', 'IX_QcliFlowRuns_Status_FlowId') ORDER BY name)"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QcliFlows') WHERE name = 'RunnersJson'"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QcliFlowRuns') WHERE name = 'PendingJson'"));
+        Assert.Equal(6L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QcliFlowRuns') WHERE name IN ('Debug', 'WaitKind', 'WaitNodeId', 'WaitSince', 'WaitRef', 'WaitDetail')"));
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM pragma_table_info('QcliFlowRunSteps') WHERE name = 'TraceJson'"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'IX_QcliFlowTaskActors_Kind_Value'"));
         Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'IX_QcliFlowHooks_FlowId'"));
         // the first release's rows survived; the later tables start empty

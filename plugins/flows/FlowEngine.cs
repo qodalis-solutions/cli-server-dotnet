@@ -54,7 +54,7 @@ public sealed record FlowRunEndFlags(bool Task, bool Subflow = false);
 /// <summary>A token of a run: where it is, which visit of that node, which attempt, and whether it waits.</summary>
 /// <param name="Signal">The wait is for a signal: resuming by time is the port <c>timeout</c>.</param>
 /// <param name="Result">What <c>IFlowsStore.SignalRunAsync</c> delivered (<c>{ port?, output?, vars?, error? }</c>): the node completes with it when the run resumes.</param>
-internal sealed record FlowToken(string Id, string NodeId, int Visit, int Attempt, bool Wait = false, bool Signal = false, JsonObject? Result = null, string? From = null, string? Via = null);
+internal sealed record FlowToken(string Id, string NodeId, int Visit, int Attempt, bool Wait = false, bool Signal = false, JsonObject? Result = null, string? From = null, string? Via = null, bool Pause = false);
 
 /// <summary>The engine's view of <c>FlowRunRecord.State</c>: <c>{ tokens, vars, steps, visits, stepCount }</c>.</summary>
 internal sealed class FlowRunState
@@ -92,7 +92,8 @@ internal sealed class FlowRunState
                 FlowExpression.IsBool(token["wait"], out var wait) && wait,
                 FlowExpression.IsBool(token["signal"], out var signal) && signal,
                 token["result"] is JsonObject result ? (JsonObject)result.DeepClone() : null,
-                FlowModel.Text(token, "from"), FlowModel.Text(token, "via")));
+                FlowModel.Text(token, "from"), FlowModel.Text(token, "via"),
+                FlowExpression.IsBool(token["pause"], out var pause) && pause));
         }
         if (json["visits"] is JsonObject visits)
             foreach (var (key, value) in visits)
@@ -113,6 +114,7 @@ internal sealed class FlowRunState
                 if (t.Signal) o["signal"] = true;
                 if (t.Result != null) o["result"] = t.Result.DeepClone();
                 if (t.From != null) { o["from"] = t.From; o["via"] = t.Via; }
+                if (t.Pause) o["pause"] = true;
                 return (JsonNode?)o;
             })]),
             ["vars"] = Vars.DeepClone(),
@@ -958,7 +960,21 @@ public sealed class FlowEngine
         // maxRunDays bounds every wait: a run is due at the latest the moment it is older than the days it may live (then it ends timed_out)
         var lifeEnd = Iso((w.Run.StartedAt != null ? ParseIso(w.Run.StartedAt) : Now()).AddMilliseconds(MaxRunDays * 86_400_000d + 1));
         if (string.CompareOrdinal(lifeEnd, wakeAt) < 0) wakeAt = lifeEnd;
-        if (!await CheckpointAsync(w, n => n with { Status = FlowRunStatuses.Waiting, WakeAt = wakeAt, ClaimToken = null, LeaseUntil = null })) return false;
+        // What it waits for, written with the park and cleared by the claim that resumes it (contract 23.1)
+        var tok = w.State.Tokens.FirstOrDefault();
+        var waitNode = tok != null && w.Graph.Nodes.TryGetValue(tok.NodeId, out var found) ? found : null;
+        var kind = tok == null ? FlowWaitKinds.Timer
+            : tok.Pause ? FlowWaitKinds.Debugger
+            : !tok.Wait ? FlowWaitKinds.Retry
+            : waitNode?.Type switch { "human.task" => FlowWaitKinds.Task, "control.waitForEvent" => FlowWaitKinds.Event, "control.subflow" => FlowWaitKinds.Subflow, _ => FlowWaitKinds.Timer };
+        var stepName = tok == null ? "" : (w.Graph.Definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => FlowModel.Text(n, "id") == tok.NodeId) is { } definitionNode && FlowModel.Text(definitionNode, "title") is { Length: > 0 } title ? title : tok?.NodeId ?? "";
+        var row = tok != null && w.Rows.TryGetValue(w.State.StepCount, out var parked) ? parked : null;
+        var (waitRef, waitDetail) = FlowWaiting.Describe(kind, row?.Output, row?.Error, tok != null ? tok.Attempt - 1 : 0, waitNode?.Policy.Retries, wakeAt, stepName);
+        var waitSince = Iso();
+        if (!await CheckpointAsync(w, n => n with
+            {
+                Status = FlowRunStatuses.Waiting, WakeAt = wakeAt, ClaimToken = null, LeaseUntil = null, WaitKind = kind, WaitNodeId = tok?.NodeId, WaitSince = waitSince, WaitRef = waitRef, WaitDetail = waitDetail,
+            })) return false;
         await EmitAsync(w, "flow:run-waiting");
         var delay = ParseIso(wakeAt) - Now();
         // A signal wait may have been handed a signal that came before the park (the store did it in the checkpoint): look at once
@@ -979,7 +995,7 @@ public sealed class FlowEngine
         var completedAt = Iso();
         Func<FlowRunRecord, FlowRunRecord> ending = n => n with
         {
-            Status = status, Output = maskedOutput, Error = masked, CompletedAt = completedAt, WakeAt = null, ClaimToken = null, LeaseUntil = null,
+            Status = status, Output = maskedOutput, Error = masked, CompletedAt = completedAt, WakeAt = null, ClaimToken = null, LeaseUntil = null, WaitKind = null, WaitNodeId = null, WaitSince = null, WaitRef = null, WaitDetail = null,
         };
         var flags = new FlowRunEndFlags(w.Graph.Nodes.Values.Any(n => n.Type == FlowTaskStep.StepType), w.Graph.Nodes.Values.Any(n => n.Type == "control.subflow"));
         var child = w.Run.Trigger is JsonObject trigger && FlowModel.Text(trigger, "kind") == "flow";
@@ -1047,6 +1063,7 @@ public sealed class FlowEngine
         var next = w.Run with
         {
             Status = FlowRunStatuses.Running, State = stateJson ?? w.State.ToJson(), WakeAt = null, ClaimToken = w.Token, LeaseUntil = Iso(Now() + Lease),
+            WaitKind = null, WaitNodeId = null, WaitSince = null, WaitRef = null, WaitDetail = null,
         };
         if (patch != null) next = patch(next);
         if (!await _store.SaveRunAsync(next, w.Token, new FlowStepWrites(insert, update)))

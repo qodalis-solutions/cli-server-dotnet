@@ -54,7 +54,7 @@ public static class EfCoreFlowsExtensions
     /// The flows tables as source <c>qcli-flows</c> of <paramref name="database"/> in the databases plugin (registered on the store's connection when the
     /// database is not added yet): migration <c>1</c> creates the tables with the provider's SQL, <c>2</c> adds the <c>(Status, CreatedAt)</c> and <c>(Status, FlowId)</c> indexes of the
     /// runs table to tables of the first release, <c>3</c> the custom actions table (<c>QcliFlowActions</c>) to tables of an earlier version, <c>4</c> the tables of
-    /// the tasks for people (<c>QcliFlowTasks</c>, <c>QcliFlowTaskActors</c>) and <c>5</c> the column <c>RunnersJson</c> of the flows table (who may start a flow) <c>6</c> the webhook tokens table (<c>QcliFlowHooks</c>) and <c>7</c> the column <c>PendingJson</c> of the runs table (signals that came before their step parked). Call
+    /// the tasks for people (<c>QcliFlowTasks</c>, <c>QcliFlowTaskActors</c>) and <c>5</c> the column <c>RunnersJson</c> of the flows table (who may start a flow) <c>6</c> the webhook tokens table (<c>QcliFlowHooks</c>) <c>7</c> the column <c>PendingJson</c> of the runs table (signals that came before their step parked) and <c>8</c> the columns that say why a run waits and whether it is a debug run (<c>WaitKind</c>, <c>WaitNodeId</c>, <c>WaitSince</c>, <c>WaitRef</c>, <c>WaitDetail</c>, <c>Debug</c>) and the <c>TraceJson</c> column of the step rows. Call
     /// <see cref="AddFlowsEfCore(CliBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreFlowsStoreOptions}?)"/> too.
     /// </summary>
     public static CliDatabasesBuilder AddFlowsSchema(this CliDatabasesBuilder builder, string database, Action<CliMigrationDatabaseOptions>? configure = null) =>
@@ -64,5 +64,8 @@ public static class EfCoreFlowsExtensions
             QcliEfStoreSchema.TableUpgrade<FlowsDbContext>("4", "Tasks for people tables"),
             QcliEfStoreSchema.ColumnUpgrade<FlowsDbContext>("5", "Who may start a flow", typeof(FlowEntity), nameof(FlowEntity.RunnersJson)),
             QcliEfStoreSchema.TableUpgrade<FlowsDbContext>("6", "Webhook tokens table"),
-            QcliEfStoreSchema.ColumnUpgrade<FlowsDbContext>("7", "Signals that came before their step parked", typeof(FlowRunEntity), nameof(FlowRunEntity.PendingJson)));
+            QcliEfStoreSchema.ColumnUpgrade<FlowsDbContext>("7", "Signals that came before their step parked", typeof(FlowRunEntity), nameof(FlowRunEntity.PendingJson)),
+            QcliEfStoreSchema.ColumnsUpgrade<FlowsDbContext>("8", "Why a run waits, debug runs and the trace of a step",
+                (typeof(FlowRunEntity), [nameof(FlowRunEntity.Debug), nameof(FlowRunEntity.WaitKind), nameof(FlowRunEntity.WaitNodeId), nameof(FlowRunEntity.WaitSince), nameof(FlowRunEntity.WaitRef), nameof(FlowRunEntity.WaitDetail)]),
+                (typeof(FlowRunStepEntity), [nameof(FlowRunStepEntity.TraceJson)])));
 }

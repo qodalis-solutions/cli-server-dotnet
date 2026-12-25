@@ -142,6 +142,31 @@ public record FlowRunListRow
     public string CreatedAt { get; init; } = "";
     public string? StartedAt { get; init; }
     public string? CompletedAt { get; init; }
+
+    /// <summary>A debug run records a trace per step and can be paused (contract section 23).</summary>
+    public bool Debug { get; init; }
+
+    /// <summary>When a waiting run is due.</summary>
+    public string? WakeAt { get; init; }
+
+    /// <summary>What the run waits for, since when, and why: columns written when it parks and cleared when it resumes (contract 23.1). <c>queue</c> and <c>worker</c> are never stored.</summary>
+    public string? WaitKind { get; init; }
+
+    public string? WaitNodeId { get; init; }
+    public string? WaitSince { get; init; }
+    public string? WaitRef { get; init; }
+    public string? WaitDetail { get; init; }
+}
+
+/// <summary>What a queued or waiting run waits for (contract 23.1).</summary>
+public static class FlowWaitKinds
+{
+    public const string Task = "task", Event = "event", Timer = "timer", Retry = "retry", Subflow = "subflow", Debugger = "debugger", Queue = "queue", Worker = "worker";
+
+    /// <summary>The kinds written with a park.</summary>
+    public static readonly IReadOnlyList<string> Stored = [Task, Event, Timer, Retry, Subflow, Debugger];
+
+    public static readonly IReadOnlyList<string> All = [.. Stored, Queue, Worker];
 }
 
 public sealed record FlowRunRecord : FlowRunListRow
@@ -160,7 +185,6 @@ public sealed record FlowRunRecord : FlowRunListRow
     /// <summary>Unique among runs; null when the run has none.</summary>
     public string? DedupKey { get; init; }
 
-    public string? WakeAt { get; init; }
     public string? ClaimToken { get; init; }
     public string? LeaseUntil { get; init; }
 
@@ -177,6 +201,7 @@ public sealed record FlowRunRecord : FlowRunListRow
     {
         Id = Id, FlowId = FlowId, FlowName = FlowName, FlowVersion = FlowVersion, Status = Status, Error = (JsonObject?)Error?.DeepClone(), CorrelationId = CorrelationId, Hops = Hops,
         CancelRequested = CancelRequested, StartedBy = StartedBy, CreatedAt = CreatedAt, StartedAt = StartedAt, CompletedAt = CompletedAt,
+        Debug = Debug, WakeAt = WakeAt, WaitKind = WaitKind, WaitNodeId = WaitNodeId, WaitSince = WaitSince, WaitRef = WaitRef, WaitDetail = WaitDetail,
     };
 }
 
@@ -205,7 +230,10 @@ public sealed record FlowRunStepRecord
     public string StartedAt { get; init; } = "";
     public string? CompletedAt { get; init; }
 
-    public FlowRunStepRecord Copy() => this with { Input = Input?.DeepClone(), Output = Output?.DeepClone(), Error = (JsonObject?)Error?.DeepClone() };
+    /// <summary>Only a debug run has one (contract 23.2): <c>{ evaluations, vars, decision, mocked, events, truncated }</c>.</summary>
+    public JsonObject? Trace { get; init; }
+
+    public FlowRunStepRecord Copy() => this with { Input = Input?.DeepClone(), Output = Output?.DeepClone(), Error = (JsonObject?)Error?.DeepClone(), Trace = (JsonObject?)Trace?.DeepClone() };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -245,6 +273,23 @@ public sealed record FlowRunQuery
     public string? From { get; init; }
 
     public string? To { get; init; }
+
+    /// <summary>
+    /// Only runs that wait for one of these kinds; <c>queue</c> (queued, the flow is at its <c>maxConcurrentRuns</c>) and <c>worker</c> (queued before <see cref="WorkerBefore"/>, the flow has room)
+    /// are read from the queued runs.
+    /// </summary>
+    public IReadOnlyList<string>? WaitingFor { get; init; }
+
+    /// <summary>The time before which a queued run counts as waiting for a worker.</summary>
+    public string? WorkerBefore { get; init; }
+
+    /// <summary>Only runs waiting since this time or before (ISO).</summary>
+    public string? WaitingBefore { get; init; }
+
+    public bool? Debug { get; init; }
+
+    /// <summary><c>waiting</c>: the longest-waiting first.</summary>
+    public string? Sort { get; init; }
 
     public FlowPageRequest Paging { get; init; } = new(1, 20);
 }

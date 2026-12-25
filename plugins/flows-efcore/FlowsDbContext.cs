@@ -100,6 +100,11 @@ public static class FlowsModelBuilderExtensions
             e.Property(r => r.WakeAt).HasMaxLength(30);
             e.Property(r => r.ClaimToken).HasMaxLength(64);
             e.Property(r => r.LeaseUntil).HasMaxLength(30);
+            e.Property(r => r.WaitKind).HasMaxLength(32);
+            e.Property(r => r.WaitNodeId).HasMaxLength(64);
+            e.Property(r => r.WaitSince).HasMaxLength(30);
+            e.Property(r => r.WaitRef).HasMaxLength(200);
+            e.Property(r => r.WaitDetail).HasMaxLength(400);
         });
         modelBuilder.Entity<FlowRunStepEntity>(e =>
         {

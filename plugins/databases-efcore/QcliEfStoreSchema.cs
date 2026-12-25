@@ -336,6 +336,22 @@ public static class QcliEfStoreSchema
             }),
         };
 
+    /// <summary>A migration that adds columns to the tables of several entities (each target is an entity and the columns of its table that may be missing).</summary>
+    public static CliMigration ColumnsUpgrade<TContext>(string id, string description, params (Type Entity, string[] Columns)[] targets) where TContext : DbContext =>
+        new()
+        {
+            Id = id,
+            Name = description,
+            Transaction = false,
+            Up = CliMigrationStep.FromCode(async session =>
+            {
+                await using var lease = await CliEfCoreContexts.CreateAsync<TContext>(session);
+                foreach (var (entity, columns) in targets)
+                    if (lease.Context.Model.FindEntityType(entity)?.GetTableName() is { } table)
+                        await EnsureColumnsAsync(lease.Context, table, columns, session.CancellationToken);
+            }),
+        };
+
     /// <summary>
     /// A migration that creates the tables of <typeparamref name="TContext"/>'s model that the database lacks (<see cref="EnsureAsync"/> without renames), for a store
     /// that adds tables to a database of an earlier version.
