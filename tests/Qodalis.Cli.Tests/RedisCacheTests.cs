@@ -182,7 +182,7 @@ public sealed class RedisCacheTests : IAsyncLifetime
     }
 
     /// <summary>A copy: its own bus (instance id) over the shared transport, and its own cache over the shared Redis.</summary>
-    private async Task<(CliCache Cache, CliEventBus Bus)> CopyAsync(string id, string mode, string prefix, string? bridge, Func<RedisCacheStoreOptions, RedisCacheStore>? back = null)
+    private async Task<(CliCache Cache, CliEventBus Bus)> CopyAsync(string id, string mode, string prefix, string? bridge, Func<RedisCacheStoreOptions, RedisCacheStore>? back = null, TimeSpan[]? retry = null)
     {
         CliEventBus bus;
         if (bridge == null)
@@ -205,7 +205,7 @@ public sealed class RedisCacheTests : IAsyncLifetime
         }
         _disposables.Add(bus);
         var redis = back != null ? Store(prefix, back) : Store(prefix);
-        ICliCacheStore store = mode == "redis" ? redis : new HybridCacheStore(redis, new MemoryCacheStore(new MemoryCacheStoreOptions { MaxEntries = 2000 }));
+        ICliCacheStore store = mode == "redis" ? redis : new HybridCacheStore(redis, new MemoryCacheStore(new MemoryCacheStoreOptions { MaxEntries = 2000 }), null, retry);
         var cache = new CliCache(new CliCacheInit { Store = store, Bus = bus });
         _disposables.Add(cache);
         await bus.StartAsync();
@@ -345,6 +345,27 @@ public sealed class RedisCacheTests : IAsyncLifetime
         // the retry (1 s) removes it from Redis for good: another copy that reads Redis now misses too
         Assert.True(await UntilAsync(async () => !(await (await RawAsync()).KeyExistsAsync(prefix + "s:k")), 10_000), "the refused delete was never retried");
         Assert.False((await b.GetAsync<string>("s:k")).Found);
+    }
+
+    [SkippableFact]
+    public async Task ADeleteRedisRefused_IsAnnouncedAsPending_SoTheOtherCopiesDoNotReadOrKeepTheOldEntryEither()
+    {
+        Skip.If(Url == null, "QCLI_TEST_REDIS names a Redis");
+        var prefix = NewPrefix();
+        var bridge = NewBridge();
+        RefusingRedis? refusing = null;
+        // a retry that never comes inside the test, so the old entry stays in Redis
+        var (a, _) = await CopyAsync("copy-a", "hybrid", prefix, bridge, o => refusing = new RefusingRedis(o), retry: [TimeSpan.FromMinutes(10)]);
+        var (b, busB) = await CopyAsync("copy-b", "hybrid", prefix, bridge);
+        var announced = 0;
+        busB.Subscribe("cache:invalidated", (_, _) => { Interlocked.Increment(ref announced); return Task.CompletedTask; });
+        await a.SetAsync("s:k", "1");
+        refusing!.Refuse = 1;
+        await a.DeleteAsync("s:k");
+        Assert.True(await UntilAsync(() => Task.FromResult(Volatile.Read(ref announced) >= 1)));
+        Assert.True(await (await RawAsync()).KeyExistsAsync(prefix + "s:k")); // still behind: the delete was refused
+        // b's handler of the announcement may run just after the test's own subscriber: wait for the miss
+        Assert.True(await UntilAsync(async () => !(await b.GetAsync<string>("s:k")).Found), "b still reads the entry Redis kept");
     }
 
     [SkippableFact]
