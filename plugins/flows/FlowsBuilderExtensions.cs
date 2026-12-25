@@ -183,10 +183,14 @@ public static class FlowsBuilderExtensions
                 Secrets = sp.GetRequiredService<FlowSecretResolver>(),
                 Wake = after => worker?.Wake(after),
                 // A run that ends cancels its open tasks and the runs its subflow steps wait for, and tells the run that waits for it
+                BeforeRunEnd = async (run, flags) =>
+                {
+                    if (flags.Task) await sp.GetRequiredService<FlowTasksService>().RunEndedAsync(run.Id);
+                    await sp.GetRequiredService<FlowSubflowService>().RunEndedAsync(run, flags);
+                },
                 OnRunEnd = (run, flags) =>
                 {
                     if (flags.Task) sp.GetRequiredService<FlowTasksService>().RunEnded(run.Id);
-                    sp.GetRequiredService<FlowSubflowService>().RunEnded(run, flags);
                 },
             });
             var compiled = sp.GetRequiredService<CompiledCache>();

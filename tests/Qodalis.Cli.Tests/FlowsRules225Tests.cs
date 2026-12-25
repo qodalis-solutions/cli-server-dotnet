@@ -74,4 +74,43 @@ public class FlowsRules225Tests
         // 6 s before the wait and 6 s after it are 12 s of work against a budget of 10
         Assert.Equal("timed_out", (await env.Service.RunAsync(Root, runId)).Status);
     }
+
+    // ------------------------------------------------------------------ ending a run is repeatable
+
+    private static async Task<string> PublishChildAndParentAsync(FlowsServiceEnv env, bool parkingChild)
+    {
+        await PublishAsync(env, "child", parkingChild
+            ? [Node("trigger", "trigger.manual"), Node("park", "demo.park"), Node("done", "control.end", new JsonObject { ["output"] = "kid" })]
+            : [Node("trigger", "trigger.manual"), Node("done", "control.end", new JsonObject { ["output"] = "kid" })],
+            parkingChild ? [Edge("trigger", "park"), Edge("park", "done")] : [Edge("trigger", "done")]);
+        await PublishAsync(env, "parent",
+            [Node("trigger", "trigger.manual"), Node("call", "control.subflow", new JsonObject { ["flow"] = "child" }), Node("done", "control.end", new JsonObject { ["output"] = "{{ steps.call.output }}" })],
+            [Edge("trigger", "call"), Edge("call", "done")], new JsonArray("flows:run"));
+        return await env.Service.StartRunAsync("parent", new FlowRunRequest { Input = new JsonObject() }, Root);
+    }
+
+    [Fact]
+    public async Task TheParentIsToldBeforeTheChildsFinalSave_SoACrashBetweenTheTwoDoesNotStrandIt()
+    {
+        await using var env = new FlowsServiceEnv();
+        await env.StartAsync();
+        var thrown = 0;
+        env.Store.BeforeSaveRun = run =>
+        {
+            // the child's end is saved last: the process dies there
+            if (run.FlowName == "child" && run.Status == "completed" && Interlocked.Exchange(ref thrown, 1) == 0) throw new IOException("the process died");
+            return Task.CompletedTask;
+        };
+        var parentId = await PublishChildAndParentAsync(env, false);
+        // the dead child stays claimed until its lease lapses, so the runs never fully settle: give it a moment
+        try
+        {
+            await env.SettleAsync(3000);
+        }
+        catch (TimeoutException)
+        {
+        }
+        Assert.Equal(1, thrown);
+        Assert.Equal("completed", (await env.Service.RunAsync(Root, parentId)).Status);
+    }
 }

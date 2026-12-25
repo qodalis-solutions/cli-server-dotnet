@@ -63,8 +63,8 @@ public sealed class FlowSubflowService : IAsyncDisposable
         return FlowStepResult.WaitForSignal(note: new JsonObject { ["runId"] = runId });
     }
 
-    /// <summary>A run ended: tell the run that waits for it, and cancel the runs it was still waiting for. The engine calls it without waiting; <see cref="DisposeAsync"/> waits for it.</summary>
-    public void RunEnded(FlowRunRecord run, FlowRunEndFlags flags) => Track(Task.Run(async () =>
+    /// <summary>A run is about to end: tell the run that waits for it, and cancel the runs it was still waiting for. Idempotent (a signal to a parent that moved on is refused, a cancel of an ended run is a no-op).</summary>
+    public async Task RunEndedAsync(FlowRunRecord run, FlowRunEndFlags flags)
     {
         try
         {
@@ -80,17 +80,20 @@ public sealed class FlowSubflowService : IAsyncDisposable
         {
             _logger?.LogWarning("flows: after the run {Run} ended: {Message}", run.Id, ex.Message);
         }
-    }));
+    }
+
+    /// <summary>What a finished child hands its parent: its output by <c>out</c>, or the failure.</summary>
+    internal static FlowSignalResult ResultOf(FlowRunRecord child) => child.Status == FlowRunStatuses.Completed
+        ? new FlowSignalResult("out", child.Output?.DeepClone())
+        : new FlowSignalResult(Error: new FlowStepErrorInfo("subflow_failed",
+            $"the flow {child.FlowName} {(child.Status == FlowRunStatuses.TimedOut ? "timed out" : child.Status)}{(child.Error != null ? $" ({FlowModel.Text(child.Error, "code")}: {FlowModel.Text(child.Error, "message")})" : "")}"));
 
     private async Task TellParentAsync(FlowRunRecord child, JsonObject parent)
     {
         var parentRun = FlowModel.Text(parent, "runId") ?? "";
         var node = FlowModel.Text(parent, "nodeId") ?? "";
         var visit = FlowExpression.IsNumber(parent["visit"], out var v) ? (int)v : 1;
-        var result = child.Status == FlowRunStatuses.Completed
-            ? new FlowSignalResult("out", child.Output?.DeepClone())
-            : new FlowSignalResult(Error: new FlowStepErrorInfo("subflow_failed",
-                $"the flow {child.FlowName} {(child.Status == FlowRunStatuses.TimedOut ? "timed out" : child.Status)}{(child.Error != null ? $" ({FlowModel.Text(child.Error, "code")}: {FlowModel.Text(child.Error, "message")})" : "")}"));
+        var result = ResultOf(child);
         // A parent that has not parked yet keeps the signal for its park (the store does it); false means the parent ended or moved on
         await _service().SignalAsync(parentRun, node, visit, result, _cts.Token);
     }

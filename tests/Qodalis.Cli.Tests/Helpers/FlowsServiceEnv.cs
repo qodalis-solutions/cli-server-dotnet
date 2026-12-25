@@ -185,10 +185,14 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
         Engine = new FlowEngine(new FlowEngineOptions
         {
             Store = Store, Registry = Registry, Compiled = Compiled, EventBus = Bus, TimeProvider = Time, Settings = Settings, Secrets = secrets, Wake = after => worker?.Wake(after), Logger = options.Logger,
+            BeforeRunEnd = async (run, flags) =>
+            {
+                if (flags.Task) await Tasks.RunEndedAsync(run.Id);
+                await Subflows.RunEndedAsync(run, flags);
+            },
             OnRunEnd = (run, flags) =>
             {
                 if (flags.Task) Tasks.RunEnded(run.Id);
-                Subflows.RunEnded(run, flags);
             },
         });
         Worker = worker = new FlowWorker(new FlowWorkerOptions { Store = Store, Engine = Engine, TimeProvider = Time, Settings = Settings, Limits = Compiled.MaxConcurrentRuns });
