@@ -36,7 +36,13 @@ public sealed class FlowEngineOptions
     /// <summary>Called with the delay when a run waits for a time due within the worker interval.</summary>
     public Action<TimeSpan>? Wake { get; init; }
 
-    /// <summary>A run ended: told only for runs that can have something to clean up (a graph with a task or subflow step, or a run another run started); never awaited.</summary>
+    /// <summary>
+    /// A run is about to end (contract 22.5, ending a run is repeatable): awaited before the final save, only for runs that can have something to clean up (a graph with a task or
+    /// subflow step, or a run another run started), with the run as it will be saved. It closes tasks, cancels children and tells the parent; idempotent, so a crash before the save repeats it.
+    /// </summary>
+    public Func<FlowRunRecord, FlowRunEndFlags, Task>? BeforeRunEnd { get; init; }
+
+    /// <summary>A run ended and was saved: told for the same runs, never awaited. Catches what a step still running (abandoned by a cancel) made after the first pass.</summary>
     public Action<FlowRunRecord, FlowRunEndFlags>? OnRunEnd { get; init; }
 }
 
@@ -884,17 +890,28 @@ public sealed class FlowEngine
         if (status is FlowRunStatuses.Cancelled or FlowRunStatuses.TimedOut) await CloseWaitingRowAsync(w, status, masked);
         var maskedOutput = w.Masker.Size > 0 ? w.Masker.Value(output) : output?.DeepClone();
         var completedAt = Iso();
-        var ok = await CheckpointAsync(w, n => n with
+        Func<FlowRunRecord, FlowRunRecord> ending = n => n with
         {
             Status = status, Output = maskedOutput, Error = masked, CompletedAt = completedAt, WakeAt = null, ClaimToken = null, LeaseUntil = null,
-        });
-        if (ok) await EmitAsync(w, status == FlowRunStatuses.TimedOut ? "flow:run-failed" : $"flow:run-{status}");
-        if (ok && _options.OnRunEnd != null)
+        };
+        var flags = new FlowRunEndFlags(w.Graph.Nodes.Values.Any(n => n.Type == FlowTaskStep.StepType), w.Graph.Nodes.Values.Any(n => n.Type == "control.subflow"));
+        var child = w.Run.Trigger is JsonObject trigger && FlowModel.Text(trigger, "kind") == "flow";
+        var cleanUp = flags.Task || flags.Subflow || child;
+        // Closing tasks, cancelling children and telling the parent come before the final save, so a crash in between repeats them when the run is reclaimed
+        if (cleanUp && _options.BeforeRunEnd != null && !w.Lost)
         {
-            var flags = new FlowRunEndFlags(w.Graph.Nodes.Values.Any(n => n.Type == FlowTaskStep.StepType), w.Graph.Nodes.Values.Any(n => n.Type == "control.subflow"));
-            var child = w.Run.Trigger is JsonObject trigger && FlowModel.Text(trigger, "kind") == "flow";
-            if (flags.Task || flags.Subflow || child) _options.OnRunEnd(w.Run, flags);
+            try
+            {
+                await _options.BeforeRunEnd(ending(w.Run), flags);
+            }
+            catch (Exception failure) when (failure is not OperationCanceledException)
+            {
+                _options.Logger?.LogWarning("flows: closing up run {RunId} before its end failed: {Message}", w.Run.Id, failure.Message);
+            }
         }
+        var ok = await CheckpointAsync(w, n => ending(n));
+        if (ok) await EmitAsync(w, status == FlowRunStatuses.TimedOut ? "flow:run-failed" : $"flow:run-{status}");
+        if (ok && cleanUp) _options.OnRunEnd?.Invoke(w.Run, flags);
     }
 
     /// <summary>A run that ends while a step waits closes that step with it: <c>cancelled</c> for a cancelled run, <c>timed_out</c> (with the run's error) for a run limit.</summary>

@@ -290,15 +290,15 @@ public sealed class FlowTasksService : IAsyncDisposable
         };
         if (!await _store.InsertTaskAsync(task, ct)) return await _store.GetTaskByVisitAsync(ctx.RunId, ctx.NodeId, visit, ct) ?? task;
         // The run may have ended while the step made its task (the end closed the tasks it found, this one was not there yet): close it at once, with no notification
-        if (await RunEndedAsync(ctx.RunId)) return await CloseLateAsync(task, false);
+        if (await HasEndedAsync(ctx.RunId)) return await CloseLateAsync(task, false);
         await TellAsync(task, false, ct);
         await EmitAsync("flow:task-created", task, new() { ["actors"] = task.Actors.ToJson(), ["dueAt"] = task.DueAt }, ct);
         // ... or while it was being told: the end's Untell may have come before the notification
-        if (await RunEndedAsync(ctx.RunId)) return await CloseLateAsync(task, true);
+        if (await HasEndedAsync(ctx.RunId)) return await CloseLateAsync(task, true);
         return task;
     }
 
-    private async Task<bool> RunEndedAsync(string runId)
+    private async Task<bool> HasEndedAsync(string runId)
     {
         var run = await _store.GetRunAsync(runId, CancellationToken.None);
         return run == null || FlowRunStatuses.Finished.Contains(run.Status);
@@ -518,6 +518,19 @@ public sealed class FlowTasksService : IAsyncDisposable
             _options.Logger?.LogWarning("flows: closing the tasks of run {Run}: {Message}", runId, ex.Message);
         }
     }));
+
+    /// <summary>The run is about to end: its open tasks are cancelled, awaited (the engine does it before the final save). Failures are logged, not thrown.</summary>
+    public async Task RunEndedAsync(string runId)
+    {
+        try
+        {
+            await CancelForRunAsync(runId);
+        }
+        catch (Exception ex)
+        {
+            _options.Logger?.LogWarning("flows: closing the tasks of run {Run}: {Message}", runId, ex.Message);
+        }
+    }
 
     public async Task<int> CancelForRunAsync(string runId, CancellationToken ct = default)
     {
