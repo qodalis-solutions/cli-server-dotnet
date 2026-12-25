@@ -40,6 +40,7 @@ public sealed class FlowWorker : BackgroundService
     private readonly Channel<bool> _signal = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
     private readonly object _lock = new();
     private ITimer? _wakeTimer;
+    private DateTimeOffset _wakeDue;
     private volatile bool _draining;
     private int _ticking;
 
@@ -76,7 +77,11 @@ public sealed class FlowWorker : BackgroundService
         }
         lock (_lock)
         {
+            // A nearer wake-up that is still pending stays: a later one never replaces it (the poll covers the later one)
+            var due = _time.GetUtcNow() + after;
+            if (_wakeTimer != null && _wakeDue > _time.GetUtcNow() && _wakeDue <= due) return;
             _wakeTimer?.Dispose();
+            _wakeDue = due;
             _wakeTimer = _time.CreateTimer(_ => _signal.Writer.TryWrite(true), null, after, Timeout.InfiniteTimeSpan);
         }
     }
