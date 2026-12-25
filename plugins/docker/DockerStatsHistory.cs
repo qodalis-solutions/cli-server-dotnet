@@ -195,9 +195,13 @@ public sealed partial class DockerStatsHistory(int historyHours)
     /// <summary>One tick: record, then compact and drop with <c>now</c> = <paramref name="t"/>.</summary>
     public void Tick(double t, IEnumerable<StatsSampleInput> samples)
     {
-        Record(t, samples);
-        Compact(t);
-        Drop(t);
+        // the lock is re-entrant: a reader never sees the buffer between the three steps
+        lock (_lock)
+        {
+            Record(t, samples);
+            Compact(t);
+            Drop(t);
+        }
     }
 
     public void Clear()

@@ -506,6 +506,42 @@ public class DockerOverviewTests
     }
 
     [Fact]
+    public async Task RequestsDuringTicks_NeverSeeAHalfUpdatedBufferOrThrow()
+    {
+        var (c, h) = await Start();
+        await using var _ = h;
+        var done = false;
+        var writer = Task.Run(async () =>
+        {
+            try
+            {
+                for (var i = 0; i < 120; i++) await c.Tick(T0 + 30L * i);
+            }
+            finally
+            {
+                done = true;
+            }
+        });
+        var reader = Task.Run(async () =>
+        {
+            var calls = 0;
+            while (!Volatile.Read(ref done) || calls < 20)
+            {
+                var history = await c.Get($"/stats/history?from={T0 - 600}&to={T0 + 30L * 130}&step=30");
+                Assert.Equal(200, history.Status);
+                Assert.IsType<JsonArray>(history.Body!["series"]);
+                Assert.IsType<JsonArray>(history.Body["totals"]);
+                foreach (var s in history.Body["series"]!.AsArray()) Assert.Equal(8, s!["points"]![0]!.AsArray().Count);
+                var summary = await c.Get("/events/summary?hours=3");
+                Assert.Equal(200, summary.Status);
+                Assert.Equal(3, summary.Body!["buckets"]!.AsArray().Count);
+                calls++;
+            }
+        });
+        await Task.WhenAll(writer, reader);
+    }
+
+    [Fact]
     public async Task AnUnknownHost_NeverThrowsOutOfATick()
     {
         var (c, h) = await Start();
