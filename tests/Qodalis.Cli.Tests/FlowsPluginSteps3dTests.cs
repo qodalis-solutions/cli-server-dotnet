@@ -207,6 +207,64 @@ public sealed class FlowsPluginSteps3dTests
         Assert.Equal(4, await rig.CountAsync());
     }
 
+    [Theory]
+    [InlineData("WITH x AS (SELECT id FROM orders) DELETE FROM orders WHERE id IN (SELECT id FROM x)", "a data-modifying CTE")]
+    [InlineData("WITH x AS (SELECT 1) INSERT INTO orders (customer, total) SELECT 'z', 1 FROM x", "a CTE that inserts")]
+    [InlineData("DELETE FROM orders RETURNING id", "DELETE ... RETURNING")]
+    [InlineData("INSERT INTO orders (customer, total) VALUES ('z', 1) RETURNING id", "INSERT ... RETURNING")]
+    [InlineData("UPDATE orders SET total = 0 RETURNING id", "UPDATE ... RETURNING")]
+    [InlineData("REPLACE INTO orders (id, customer, total) VALUES (1, 'z', 1)", "REPLACE")]
+    [InlineData("/* harmless */ DELETE FROM orders", "a write behind a block comment")]
+    [InlineData("-- harmless\nDELETE FROM orders", "a write behind a line comment")]
+    [InlineData("SELECT 1; DELETE FROM orders", "a second statement")]
+    [InlineData("SELECT 1 /* ; */ ; DELETE FROM orders", "a second statement after a comment")]
+    [InlineData("PRAGMA writable_schema = 1", "PRAGMA writable_schema")]
+    [InlineData("PRAGMA query_only = 0", "PRAGMA query_only (the database guard itself)")]
+    [InlineData("ATTACH DATABASE ':memory:' AS evil", "ATTACH")]
+    [InlineData("DROP TABLE orders", "DROP")]
+    public async Task DatabasesQuery_OnARealSqlite_EveryHiddenWriteIsRefusedByTheKeywordAndStatementCheck_WithTheRowsLeftIntact(string sql, string what)
+    {
+        await using var rig = await DatabasesRig.StartAsync();
+        var run = await RunFlowAsync(rig.Services, "q-hostile", Single("databases.query", new JsonObject { ["connection"] = "main", ["sql"] = sql }.ToJsonString(), "databases:query"));
+        Assert.True("config_error" == (string?)run.Output?["error"], $"{what}: expected config_error, got {run.Output}");
+        Assert.Equal(3, await rig.CountAsync());
+    }
+
+    [Theory]
+    [InlineData("WITH x AS (SELECT 1) DELETE FROM orders")]
+    [InlineData("DELETE FROM orders RETURNING id")]
+    [InlineData("INSERT INTO orders (customer, total) VALUES ('z', 1) RETURNING id")]
+    [InlineData("/* x */ DELETE FROM orders")]
+    [InlineData("-- x\nUPDATE orders SET total = 0")]
+    [InlineData("REPLACE INTO orders (id, customer, total) VALUES (1, 'z', 1)")]
+    [InlineData("DROP TABLE orders")]
+    public async Task DatabasesQuery_OnARealSqlite_ThePragmaQueryOnlyLayerAloneRefusesEveryWrite_EvenWhenTheKeywordCheckIsBypassed(string sql)
+    {
+        await using var rig = await DatabasesRig.StartAsync();
+        var main = rig.Services.GetRequiredService<CliDatabases>().Database("main")!;
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => main.WithSessionAsync(s => DatabasesFlowSteps.RunReadOnlyAsync(s, sql, []), default));
+        Assert.Matches("(?i)readonly|read-only|query_only", failure.Message);
+        Assert.Equal(3, await rig.CountAsync());
+    }
+
+    [Fact]
+    public async Task DatabasesQuery_OnARealSqlite_WhatTheDatabaseDoesNotStop_OnlyTheKeywordCheckDoes_AndPlainReadsAndReadOnlyCtesSucceed()
+    {
+        await using var rig = await DatabasesRig.StartAsync();
+        var main = rig.Services.GetRequiredService<CliDatabases>().Database("main")!;
+        // PRAGMA writable_schema and ATTACH are not writes to a query_only connection: the database layer lets them run, so only the start-of-statement check (a read starts
+        // with SELECT, WITH, SHOW, DESCRIBE, EXPLAIN or VALUES) keeps them out of databases.query
+        await main.WithSessionAsync(s => DatabasesFlowSteps.RunReadOnlyAsync(s, "PRAGMA writable_schema = 1", []), default);
+        Assert.NotNull(DatabasesFlowSteps.NotReadOnly("PRAGMA writable_schema = 1"));
+        Assert.NotNull(DatabasesFlowSteps.NotReadOnly("ATTACH DATABASE ':memory:' AS evil"));
+        // a plain SELECT and a read-only CTE run, through the step
+        var plain = await RunFlowAsync(rig.Services, "q-plain", Single("databases.query", """{"connection":"main","sql":"SELECT COUNT(*) AS n FROM orders"}""", "databases:query"));
+        Assert.True(Qodalis.Cli.Expressions.FlowExpression.DeepEqual(J("""{"rows":[{"n":3}],"rowCount":1,"truncated":false}"""), plain.Output));
+        var cte = await RunFlowAsync(rig.Services, "q-cte", Single("databases.query", """{"connection":"main","sql":"WITH ann AS (SELECT total FROM orders WHERE customer = 'ann') SELECT SUM(total) AS sum FROM ann"}""", "databases:query"));
+        Assert.True(Qodalis.Cli.Expressions.FlowExpression.DeepEqual(J("""{"rows":[{"sum":50}],"rowCount":1,"truncated":false}"""), cte.Output));
+        Assert.Equal(3, await rig.CountAsync());
+    }
+
     [Fact(Skip = "needs a real PostgreSQL (the Node twin runs it with FLOWS_TEST_PG): not covered here, the begin/rollback statements are covered by the fake-session test")]
     public Task DatabasesQuery_OnARealPostgreSql_AWriteInsideTheReadOnlyTransactionIsRefusedByTheServerItself_AndTheConnectionIsCleanAfterwards() => Task.CompletedTask;
 
