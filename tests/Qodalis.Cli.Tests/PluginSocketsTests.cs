@@ -52,6 +52,15 @@ public sealed class PluginSocketsTests
     }
 
     [Fact]
+    public async Task ForeignOrigin_IsRefusedWith403_EvenWhenNoOriginsAreListed()
+    {
+        // contract 23: the origin rule holds for every socket, on a server that lists no origins too
+        await using var h = await Start(cli => cli.AddSocket(EchoSocket()));
+        Assert.Equal(403, await h.RejectedUpgradeStatusAsync(Echo, "https://evil.example"));
+        Assert.Equal("{\"hello\":\"anonymous\"}", await FirstAsync(h, Echo));
+    }
+
+    [Fact]
     public async Task ForeignOrigin_IsRefusedWith403_LikeTheServersOwnSockets()
     {
         await using var h = await Start(cli => cli.SetAllowedOrigins("https://console.example").AddSocket(EchoSocket()));

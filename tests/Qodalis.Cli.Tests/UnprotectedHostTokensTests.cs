@@ -147,6 +147,8 @@ public class UnprotectedHostTokensTests : IAsyncLifetime
             var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ShellTestClient.ConnectAsync(_h.Host, "/ws/v1/qcli/events", headers));
             Assert.Contains("401", refused.Message);
         }
+        // contract 23: the ticket rule holds for every socket, the logs socket included
+        Assert.Equal(401, await _h.RejectedUpgradeStatusAsync("/ws/v1/qcli/logs"));
     }
 
     [Fact]

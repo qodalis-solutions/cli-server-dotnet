@@ -119,9 +119,9 @@ public sealed class DockerSocketReviewTests
     public async Task M3_TheExecSocket_RefusesACrossSiteOriginWithoutASignedInCaller_4403()
     {
         await using var h = await DockerHarness.StartAsync();
-        await using var s = await Open(h, "container=web", "https://evil.example");
-        Assert.Equal((4403, "cross-site requests are refused"), await s.ClosedAsync());
-        Assert.Empty(s.Messages);
+        // the server refuses the upgrade itself now (HTTP 403, contract 3A.4 and 23); the plugin's own check stays as a second line
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(async () => await Open(h, "container=web", "https://evil.example"));
+        Assert.Contains("403", refused.Message);
         Assert.Empty(h.Engine.Calls("POST", "/containers/"));
         // the same site and an absent Origin pass
         await using var same = await Open(h, "container=web", "http://localhost");
