@@ -30,6 +30,7 @@ using Qodalis.Cli.Plugin.Portal;
 using Qodalis.Cli.Plugin.Content;
 using Qodalis.Cli.Plugin.Flows;
 using Qodalis.Cli.Plugin.Events.EfCore;
+using Qodalis.Cli.Plugin.Cache.Redis;
 using Qodalis.Cli.Plugin.Events.RabbitMq;
 using Qodalis.Cli.Plugin.Databases.EfCore;
 using Qodalis.Cli.Plugin.Messaging;
@@ -99,6 +100,9 @@ builder.Services
                 o.Url = Environment.GetEnvironmentVariable("QCLI_RABBITMQ_URL") ?? "amqp://guest:guest@localhost:5672";
                 o.Secret = Environment.GetEnvironmentVariable("QCLI_EVENTS_SECRET") ?? "demo-events-secret-of-at-least-32-characters";
             });
+        // The cache in Redis (QCLI_CACHE_REDIS_URL, e.g. localhost:6379; QCLI_CACHE_BACKEND=redis|hybrid, default hybrid): every copy shares the entries.
+        // `docker run --rm -d -p 6379:6379 redis:7`. Run two copies with a shared events transport so the memory in front stays consistent.
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("QCLI_CACHE_REDIS_URL"))) cli.AddCacheRedis();
         if (Environment.GetEnvironmentVariable("QCLI_DEMO_EVENTS") == "database")
         {
             var eventsPostgres = Environment.GetEnvironmentVariable("QCLI_DEMO_EVENTS_DB") == "postgres" ? Environment.GetEnvironmentVariable("QCLI_DEMO_POSTGRES") : null;

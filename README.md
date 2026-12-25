@@ -910,6 +910,8 @@ in the plugin store but never installed.
 | database-postgres, database-mssql | `PostgresDatabasePluginEntry`, `SqlServerDatabasePluginEntry` | 1 | connectionString* (used by the databases plugin and the EF Core stores of that dialect without a connection of their own) |
 | users-efcore, audit-efcore, jobs-efcore, public-api-efcore, config-efcore | `UsersEfCorePluginEntry`, ... | 5 / 50 / 50 / 50 / 20 | dialect (sqlite, postgres, mssql), connectionString (empty: the driver plugin's), tablePrefix |
 | config-redis | `RedisConfigPluginEntry` | 20 | url*, keyPrefix, ttlSeconds (kept in `plugin-settings.json`, never in Redis) |
+| cache-redis | `CacheRedisPluginEntry` | 50 | url* (default `QCLI_CACHE_REDIS_URL`), keyPrefix, mode (`hybrid` or `redis`) |
+| events-rabbitmq | `EventsRabbitMqPluginEntry` | 50 | url* (default `QCLI_RABBITMQ_URL`), secret* (default `QCLI_EVENTS_SECRET`, 32+ characters), exchange, prefetch |
 | databases | `DatabasesPluginEntry` | 30 | name, dialect, connectionString (empty: the driver plugin's), migrationsFolder, applyOnStartup |
 | jobs | `JobsPluginEntry` | 50 | its `jobs` provider (history retention) |
 | public-api | `PublicApiPluginEntry` | 50 | basePath, title, serverUrl, requestsPerDay, requestsPerMinute, usageRetentionDays (needs the users plugin) |
@@ -1150,6 +1152,35 @@ catch (CliActionException e)
 - `HttpAction.RunAsync`: `Method` defaults to `GET`; a string `Body` is sent as is, any other value as JSON (`Content-Type: application/json` unless `Headers` set one), none for null; `IdempotencyKey` is sent as `Idempotency-Key`. Only `http` and `https`; every address the name resolves to is checked (no loopback, private or link-local), redirects are not followed (a 3xx is the answer), and `AllowedHosts`, when not empty, must match the host (`*.example.com` matches `sub.example.com`, not `example.com`). The answer has lower-case `Headers`, a `Body` parsed from JSON when the content type says so (else text) and at most 256 KB of it (`Truncated` beyond). `ExpectStatus` (default `["2xx"]`) lists codes or classes, as strings or numbers; another status is `http_status` and the answer is the error's `Output`. `http_blocked` is a refused target, `http_error` a network failure or a timeout (`TimeoutMs`, default 30000). `HttpActionDeps` injects a handler (tests) or `AllowPrivate` / a resolver for the default guarded one.
 - `CliGuardedHttp` (the guarded client the messaging webhooks use) and `CliAddressGuard` live in the abstractions now; messaging uses them from there.
 
+### Transports, groups and dead letters
+
+The bus runs over a **transport** (`ICliEventTransport`). `memory` (default) keeps everything in the process. Two plugins let several copies of a server see each other's events:
+
+| Transport | Plugin | Setup |
+|---|---|---|
+| `database` | `events-efcore` (`Qodalis.Cli.Plugin.Events.EfCore`) | `cli.AddEventsEfCore(o => o.UseNpgsql(cs))`: the tables `QcliEvents`, `QcliEventGroups`, `QcliEventDeliveries` (SQLite, PostgreSQL, MySQL, SQL Server) |
+| `rabbitmq` | `events-rabbitmq` (`Qodalis.Cli.Plugin.Events.RabbitMq`) | `cli.AddEventsRabbitMq(o => { o.Url = "amqp://..."; o.Secret = "32+ characters"; })`: a topic exchange, a queue per group with retry queues (5 s, 30 s, 3 min, 18 min) and a dead queue, signed CloudEvents 1.0 messages |
+
+A plain subscription (`Subscribe(pattern, handler)`) is a **broadcast**: every copy sees every event. A subscription with a `Group` (`CliEventSubscribeOptions { Group, MaxAttempts, Parallel, MaxBatch }`) is a **group**: one copy of the group acts once on each event, at least once, with the retries above and a dead letter after `MaxAttempts` (default 5). `SubscribeBatch` gives the handler the list of what is ready (at most `MaxBatch`, 1 to 200); it succeeds or fails as a whole. The flows triggers and waits, the `on_event` jobs and the identity links are groups. `events dead-letters --group <g>`, `events replay` and `events discard` (API `/api/v1/qcli/events/dead-letters`, permission `events:admin`) handle what failed for good. `QCLI_EVENTS_TRANSPORT=memory|database|rabbitmq` picks the transport: `memory` ignores the plugins, the others fail the start when their plugin is not mounted. Every copy has an instance id (`QCLI_INSTANCE_ID`, shown in `GET /status`).
+
+**The outbox**: write an event in the same transaction as your own change with `db.EnqueueCliEvent("shop:order-placed", data)` (package `Qodalis.Cli.Plugin.Databases.EfCore`: `modelBuilder.AddCliEventOutbox()` for the table, `services.AddCliEventOutbox<TContext>()` for the relay). A relay publishes the rows in order, one copy at a time, as the plugin that enqueued them; a row the bus refuses for good is removed and counted. **Every deployment that shares a broker or a Redis with another needs its own `QCLI_DEPLOYMENT_ID`** (it is part of the default RabbitMQ exchange and of the default Redis key prefix).
+
+## Cache
+
+Every server has one cache, `ICliCache` (`Qodalis.Cli.Abstractions.Cache`, registered by `AddCli`): JSON values under keys of 1 to 512 characters, **namespaces** (the text before the first `:`; a plugin takes `cache.Namespace("my-plugin")`), **tags**, `Ttl` and `SlidingTtl`, `GetOrCreateAsync` with single flight (one factory run per key, with a store lock across copies when the store can lock) and stale-while-revalidate, `DeleteByTagAsync`, `DeleteByPrefixAsync`, `InvalidateOn(pattern, tags)` (drops tags when an event arrives) and counters per namespace. A value read before an invalidation is never stored after it. `cache.Local` is the same namespace in the **process memory** whatever store is mounted: it is never shared with another copy and never listed; the users plugin keeps who a caller is there (`PrincipalCacheSeconds`, default 10, at most 60, 0 turns it off: a change made on the same copy takes effect at once, another copy honours a revoked session for up to that many seconds unless the event transport is shared).
+
+```csharp
+var cache = services.GetRequiredService<ICliCache>().Namespace("shop");
+var rates = await cache.GetOrCreateAsync("rates", () => LoadRatesAsync(), new CliCacheOptions { Ttl = 60, Tags = ["rates"] });
+await cache.DeleteByTagAsync("rates");
+```
+
+The store is memory (bounded by entries and bytes, least recently used out first) unless a plugin mounts another: `cache-redis` (`cli.AddCacheRedis()`, modes `redis` and `hybrid`, see its README) or `services.AddCliCacheOverDistributedCache()` over the host's `IDistributedCache` (tags and prefixes by versions, no key list, no lock). `QCLI_CACHE_BACKEND=memory|redis|hybrid|distributed` picks it. Used by the server itself: principals (above), the public content API (response cache, dropped by `content:changed`), the Plugin store's lists and details (300 s, `?refresh=1`, at most once every 10 s), data source schemas (600 s, `?refresh=1`), weather, and any public API route: `[RequirePublicApi("rates:read", CacheSeconds = 60, CacheTags = ["rates"])]` keeps a controller action's answer after every guard (one entry per token unless `CacheShared`; every hit still counts in the quota).
+
+**HTTP helpers** (`Qodalis.Cli.Abstractions.Http`): `CliHttpCache.Etag`/`WeakEtag`, `CliCacheControl`, `CliHttpCache.NotModified`, and `Response.SendCachedAsync` for a hand-written ETag answer. **`[CliResponseCache(Ttl = 60, Tags = [...])]`** keeps the GET and HEAD answers of a route: it never stores or serves a request with `Authorization`, `Cookie`, `X-Api-Key` or a signed-in caller, only keeps 200 answers without cookies, and replays the handler's headers and `ETag` (`X-Cache: HIT|MISS`, `Age`). Console files are `immutable` only under their own hash (`?v=`).
+
+**API, command and permissions**: `GET /api/v1/qcli/cache/stats`, `GET /keys?namespace&q&page&size` (`cache:read`), `GET /entry?key` and `POST /clear` with exactly one of `key`, `tag`, `namespace` or `all` (`cache:manage`, audited as `cache.clear`); the terminal command `cache stats|keys|get|clear`. A failing store is reported on the health entry `cache` and the cache behaves as empty meanwhile.
+
 ## Plugins
 
 | Package | Description | Setup |
@@ -1171,6 +1202,9 @@ catch (CliActionException e)
 | [`Qodalis.Cli.Plugin.Databases`](plugins/databases) | Databases (PostgreSQL, MySQL, SQL Server, SQLite): size, connections, load and largest tables, and migrations applied under a lock, tracked, run from the Console, terminal, MCP and API; the flow step `databases.query` (`databases:query`) | `cli.AddDatabases(...)` |
 | [`Qodalis.Cli.Plugin.Config.EfCore`](plugins/config-efcore) | The config providers' settings in a database (table `QcliConfig`) | `cli.AddEfCoreConfigStore(..., providerId?)` |
 | [`Qodalis.Cli.Plugin.Config.Redis`](plugins/config-redis) | The config providers' settings in Redis: one hash per section, versioned writes checked atomically | `cli.AddRedisConfigStore(o => o.Url = ..., providerId?)` |
+| [`Qodalis.Cli.Plugin.Cache.Redis`](plugins/cache-redis) | The server cache in Redis: every copy shares entries, tags and the single-flight lock; a two-level mode with a memory in front | `cli.AddCacheRedis(o => o.Url = "redis://cache:6379/0")` |
+| [`Qodalis.Cli.Plugin.Events.EfCore`](plugins/events-efcore) | The events transport over a database: copies see each other, groups act once with retries and dead letters | `cli.AddEventsEfCore(o => o.UseNpgsql(cs))` |
+| [`Qodalis.Cli.Plugin.Events.RabbitMq`](plugins/events-rabbitmq) | The events transport over RabbitMQ with retry and dead queues and signed messages | `cli.AddEventsRabbitMq(o => { o.Url = "amqp://..."; o.Secret = "..."; })` |
 | [`Qodalis.Cli.Plugin.Database.Postgres`](plugins/database-postgres) | The PostgreSQL driver of the databases plugin and the EF Core stores installed from the plugin store (Npgsql and its EF Core provider) | `cli.AddPlugin<PostgresDatabasePluginEntry>(...)` |
 | [`Qodalis.Cli.Plugin.Database.SqlServer`](plugins/database-mssql) | The SQL Server driver of the databases plugin and the EF Core stores installed from the plugin store (Microsoft.Data.SqlClient and its EF Core provider) | `cli.AddPlugin<SqlServerDatabasePluginEntry>(...)` |
 | [`Qodalis.Cli.Plugin.Databases.EfCore`](plugins/databases-efcore) | A DbContext's EF Core migrations in the databases plugin; the EF Core stores' schemas as sources | `d.AddEfCore<AppDbContext>("main")` |
@@ -1383,6 +1417,39 @@ old name keeps working (spec: web-cli `docs/superpowers/specs/2026-12-02-qodalis
 
 Obsolete members are warnings, never errors. Service, controller and internal classes of the admin plugin
 (`DashboardMarketplace`, `DashboardPluginConfig*`, `DashboardResolver`, the controllers) were renamed without aliases.
+
+## Environment variables
+
+The one table: every `QCLI_*` variable of the server, its plugins and the demo.
+
+| Variable | Default | Description |
+|---|---|---|
+| `QCLI_ALLOWED_ORIGINS` | none | Comma-separated origins allowed for CORS and WebSockets (the demo) |
+| `QCLI_ALLOWED_HOSTS` | none | Comma-separated host names (`app.example.com`, `*.example.com`, `*` for every name; option `AllowedHosts`) a server **without sign-in** answers besides `localhost`, `*.localhost` and IP addresses; any other domain `Host` gets 403 `host_not_allowed` on HTTP and socket upgrades (DNS rebinding makes any page "same origin" with a server it reaches by its own name). The host of an allowed origin counts too. A server with sign-in is not affected |
+| `QCLI_SHELL_TOKEN` | none | Enables the remote shell in token mode |
+| `QCLI_INSTANCE_ID` | a UUID made at start | This copy's id (option `InstanceId`); in `GET /status` and the v2 events `hello`; never in an event |
+| `QCLI_EVENTS_TRANSPORT` | the mounted transport plugin, else `memory` | `memory`, `database` or `rabbitmq`: `memory` ignores transport plugins, the others fail the start when their plugin is not mounted |
+| `QCLI_DEPLOYMENT_ID` | none | This deployment's id (option `DeploymentId`; letters, digits, `-` and `_`, at most 32): part of `cache-redis`'s default key prefix and `events-rabbitmq`'s default exchange. **Every deployment that shares a Redis or a broker with another needs its own** |
+| `QCLI_RABBITMQ_URL` | none | Broker url of the `events-rabbitmq` plugin (setting `url`) |
+| `QCLI_EVENTS_SECRET` | none | Signing secret of the `events-rabbitmq` plugin, at least 32 characters, the same on every copy (setting `secret`) |
+| `QCLI_CACHE_BACKEND` | the mounted store plugin, else `memory` | `memory`, `redis`, `hybrid` or `distributed`: `memory` ignores store plugins; the others fail the start without their plugin and set its mode |
+| `QCLI_CACHE_MAX_ENTRIES` / `QCLI_CACHE_MAX_BYTES` | 10,000 / 64 MB | Bounds of the memory store (least recently used out first) |
+| `QCLI_CACHE_DEFAULT_TTL` | 300 | Seconds an entry lives when the caller gives no `Ttl` |
+| `QCLI_CACHE_REDIS_URL` | none | Redis url of the `cache-redis` plugin (setting `url`) |
+| `QCLI_DATA_DIR` | `./qcli-data` | The server's data directory: runtime-installed server plugins, Console plugins, plugin data and settings. Must be writable |
+| `QCLI_APP_VERSION` / `QCLI_APP_BUILT_AT` | none | The version and the build time (ISO 8601) of the application the server runs in, shown by the health and status routes |
+| `QCLI_ADMIN_USERNAME` / `QCLI_ADMIN_PASSWORD` | `admin` / generated | Credentials of the standalone admin plugin (without the users plugin) |
+| `QCLI_ADMIN_JWT_SECRET` | random per start | Signing secret of the admin plugin's tokens |
+| `QCLI_FLOW_SECRET_<NAME>` | none | The value of the secret `NAME` for flows and jobs (`secrets.NAME`) |
+| `QCLI_IDENTITY_PUBLIC_URL` / `QCLI_IDENTITY_SECRET` / `QCLI_IDENTITY_RETURN_ORIGINS` | none | The identity plugin: the server's public address (for provider callbacks), the secret that signs its state, and the origins a sign-in may return to |
+| `QCLI_DOCKER_ENDPOINT` | none | Demo: the Docker endpoint the Docker plugin uses; also `QCLI_DOCKER_COMPOSE_ROOTS` and `QCLI_DOCKER_ALLOW_UNPROTECTED` (`true`) |
+| `QCLI_GITHUB_CLIENT_ID` / `QCLI_GITHUB_CLIENT_SECRET` | none | Demo: a GitHub OAuth app that turns on "Continue with GitHub" (`QCLI_IDENTITY_SIGNUP=true` lets a new person sign up) |
+| `QCLI_DEMO_DB` / `QCLI_DEMO_CONFIG` | a file in the temp folder | Demo: the SQLite file (flows, jobs, events, outbox) and the JSON file of the settings |
+| `QCLI_DEMO_EVENTS` | `memory` | Demo: `database` runs the events over the demo database, `rabbitmq` over RabbitMQ (with `QCLI_RABBITMQ_URL` and `QCLI_EVENTS_SECRET`) |
+| `QCLI_DEMO_EVENTS_DB` | `sqlite` | Demo: `postgres` keeps the database transport's tables in the PostgreSQL database of `QCLI_DEMO_POSTGRES` |
+| `QCLI_DEMO_POSTGRES` / `QCLI_DEMO_REDIS_URL` / `QCLI_DEMO_CHROMIUM` / `QCLI_DEMO_CONSOLE_DIST` | none | Demo: a PostgreSQL connection string, a Redis url for the demo's settings, the path of a Chromium for the PDF reports, a local Console build |
+| `QCLI_TEST_POSTGRES` / `QCLI_TEST_RABBITMQ` / `QCLI_TEST_REDIS` | none | Tests only: a PostgreSQL connection string, a broker url, a Redis (`localhost:6379`); `QCLI_TEST_RABBITMQ_CONTAINER` (the broker's docker container) enables the reconnect test. The tests that need them skip without them |
+| `QCLI_SHELL_ID` | set by the server | Marker in the environment of every remote shell, used to collect processes that escaped it on cleanup; not a setting |
 
 ## Docker
 
