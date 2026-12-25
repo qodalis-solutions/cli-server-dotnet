@@ -461,6 +461,20 @@ public sealed class FlowsBlocksTests
     }
 
     [Fact]
+    public async Task WaitForEvent_TheRowOfAStepThatLeftByItsTimeout_IsDeleted_WhileTheRunGoesOn()
+    {
+        await using var r = await NewRigAsync();
+        var def = Def("""{"id":"wait","type":"control.waitForEvent","config":{"event":"acme:never","timeout":"1s"}},{"id":"nap","type":"control.wait","config":{"duration":"1h"}},{"id":"done","type":"control.end","config":{}}""",
+            string.Join(",", E("e1", "trigger", "out", "wait"), E("e2", "wait", "timeout", "nap"), E("e3", "nap", "out", "done"), E("e4", "wait", "out", "done")));
+        var runId = await r.StartAsync("rowgone", def);
+        Assert.Equal(1, await r.Env.Store.CountEventWaitsAsync(runId));
+        r.Env.Advance(TimeSpan.FromSeconds(2));
+        await r.Env.SettleAsync();
+        Assert.Equal("waiting", (await r.RunOfAsync(runId)).Status); // asleep on the next step
+        Assert.Equal(0, await r.Env.Store.CountEventWaitsAsync(runId));
+    }
+
+    [Fact]
     public async Task WaitForEvent_LeavesByTheTimeoutPortWhenNothingMatchesInTime_AndAnEventAfterItIsIgnored()
     {
         await using var r = await NewRigAsync();
