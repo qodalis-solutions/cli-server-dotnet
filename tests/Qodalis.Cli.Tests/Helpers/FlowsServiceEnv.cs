@@ -159,6 +159,16 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
             Type = "demo.park", Title = "Park", Group = "demo", Ports = ["out"], ConfigSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
             Execute = (_, _) => Task.FromResult(FlowStepResult.WaitForSignal(note: new JsonObject { ["parked"] = true })),
         }, "demo");
+        // Like demo.park, but the signal arrives while the step still executes (before the run is parked): the step signals itself
+        Registry.Register(new FlowStepType
+        {
+            Type = "demo.park_early", Title = "Park after an early signal", Group = "demo", Ports = ["out"], ConfigSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
+            Execute = async (ctx, ct) =>
+            {
+                await Service!.SignalAsync(ctx.RunId, ctx.NodeId, Math.Max(ctx.Visit, 1), new FlowSignalResult("out", new JsonObject { ["early"] = true }), ct);
+                return FlowStepResult.WaitForSignal(note: new JsonObject { ["parked"] = true });
+            },
+        }, "demo");
         Tasks = new FlowTasksService(new FlowTasksServiceOptions
         {
             Store = Store, EventBus = Bus, TimeProvider = Time, Directory = () => new PeopleDirectory(People),

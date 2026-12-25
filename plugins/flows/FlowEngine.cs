@@ -846,8 +846,10 @@ public sealed class FlowEngine
         if (!await CheckpointAsync(w, n => n with { Status = FlowRunStatuses.Waiting, WakeAt = wakeAt, ClaimToken = null, LeaseUntil = null })) return false;
         await EmitAsync(w, "flow:run-waiting");
         var delay = ParseIso(wakeAt) - Now();
-        if (_options.Wake != null && delay.TotalMilliseconds <= (_options.Settings.WorkerIntervalMs ?? FlowsServiceSettings.DefaultWorkerIntervalMs))
-            _options.Wake(delay < TimeSpan.Zero ? TimeSpan.Zero : delay);
+        // A signal wait may have been handed a signal that came before the park (the store did it in the checkpoint): look at once
+        var signalWait = w.State.Tokens.Count > 0 && w.State.Tokens[0].Signal;
+        if (_options.Wake != null && (signalWait || delay.TotalMilliseconds <= (_options.Settings.WorkerIntervalMs ?? FlowsServiceSettings.DefaultWorkerIntervalMs)))
+            _options.Wake(signalWait || delay < TimeSpan.Zero ? TimeSpan.Zero : delay);
         return false;
     }
 

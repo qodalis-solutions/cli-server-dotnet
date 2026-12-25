@@ -28,12 +28,9 @@ public sealed class FlowEventWaiters : IAsyncDisposable
 
         /// <summary>The deadline: after it the run leaves by <c>timeout</c> on its own and the waiter is dropped.</summary>
         public required DateTimeOffset Until { get; init; }
-
-        public int Tries;
     }
 
     private static readonly TimeSpan SweepEvery = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan[] RetryDelays = [TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(2)];
 
     private readonly Func<FlowsService> _service;
     private readonly IFlowsStore _store;
@@ -261,16 +258,8 @@ public sealed class FlowEventWaiters : IAsyncDisposable
         {
             try
             {
-                while (true)
-                {
-                    var result = new FlowSignalResult("out", new JsonObject { ["event"] = json.DeepClone() });
-                    if (await _service().SignalAsync(waiter.RunId, waiter.NodeId, waiter.Visit, result, _cts.Token)) return;
-                    if (_disposed || waiter.Tries >= RetryDelays.Length) return;
-                    // The run may still be parking its step: try again shortly while it is alive
-                    var run = await _store.GetRunAsync(waiter.RunId, _cts.Token);
-                    if (run == null || FlowRunStatuses.Finished.Contains(run.Status)) return;
-                    await Task.Delay(RetryDelays[waiter.Tries++], _time, _cts.Token);
-                }
+                // A run that has not parked yet keeps the signal for its park (the store does it)
+                await _service().SignalAsync(waiter.RunId, waiter.NodeId, waiter.Visit, new FlowSignalResult("out", new JsonObject { ["event"] = json.DeepClone() }), _cts.Token);
             }
             catch (OperationCanceledException) when (_cts.IsCancellationRequested)
             {

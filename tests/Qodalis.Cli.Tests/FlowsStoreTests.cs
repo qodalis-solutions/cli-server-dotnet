@@ -215,7 +215,7 @@ public sealed partial class EfCoreFlowsStoreTests : FlowsStoreContract
             Query("SELECT name FROM pragma_table_info('QcliFlows') ORDER BY cid"));
         Assert.Equal(["FlowId", "Version", "DefinitionJson", "Note", "PublishedAt", "PublishedBy"], Query("SELECT name FROM pragma_table_info('QcliFlowVersions') ORDER BY cid"));
         Assert.Equal(
-            ["Id", "FlowId", "FlowName", "FlowVersion", "Status", "TriggerJson", "InputJson", "StateJson", "OutputJson", "ErrorJson", "DraftDefinitionJson", "CorrelationId", "Hops", "DedupKey", "CancelRequested", "StartedBy",
+            ["Id", "FlowId", "FlowName", "FlowVersion", "Status", "TriggerJson", "InputJson", "StateJson", "OutputJson", "ErrorJson", "DraftDefinitionJson", "CorrelationId", "Hops", "DedupKey", "CancelRequested", "PendingJson", "StartedBy",
              "CreatedAt", "StartedAt", "CompletedAt", "WakeAt", "ClaimToken", "LeaseUntil"],
             Query("SELECT name FROM pragma_table_info('QcliFlowRuns') ORDER BY cid"));
         Assert.Equal(["RunId", "Seq", "NodeId", "Type", "Status", "Visit", "Attempt", "Port", "InputJson", "OutputJson", "ErrorJson", "StartedAt", "CompletedAt"], Query("SELECT name FROM pragma_table_info('QcliFlowRunSteps') ORDER BY cid"));
@@ -305,11 +305,10 @@ public sealed partial class EfCoreFlowsStoreTests : FlowsStoreContract
         Assert.Equal("BEGIN", statements[0]);
         Assert.Equal("COMMIT", statements[^1]);
         Assert.DoesNotContain("ROLLBACK", statements);
-        // A lost claim writes no step and moves no last-run column
+        // A lost claim writes nothing: no run update, no step, no last-run column (the claim is read first, in the same transaction that keeps the signals)
         _recorder.Reset();
         Assert.False(await Store.SaveRunAsync(mine with { Status = "completed" }, "lost", new FlowStepWrites([Step(r.Id, 3)])));
-        Assert.DoesNotContain(_recorder.Statements, s => s.StartsWith("INSERT", StringComparison.OrdinalIgnoreCase) || s.StartsWith("DELETE", StringComparison.OrdinalIgnoreCase));
-        Assert.Single(_recorder.Statements.Where(s => s.StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase)));
+        Assert.DoesNotContain(_recorder.Statements, s => s.StartsWith("INSERT", StringComparison.OrdinalIgnoreCase) || s.StartsWith("DELETE", StringComparison.OrdinalIgnoreCase) || s.StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task<(FlowRecord Flow, FlowRunRecord Run, FlowRunRecord Mine)> ClaimedAsync()

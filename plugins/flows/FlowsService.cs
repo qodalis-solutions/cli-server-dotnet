@@ -913,29 +913,15 @@ public sealed partial class FlowsService
     /// <summary>
     /// The signal primitive: delivers <paramref name="result"/> to a run that waits for a signal at <paramref name="nodeId"/> and <paramref name="visit"/> (a step that answered
     /// <see cref="FlowStepResult.WaitForSignal"/>): the run is due at once and the node completes by the result's port (or fails with its error). For plugins and the tasks of
-    /// people, not an API route. False when the run is not parked there (finished, cancelled, already signalled, another node or visit, unknown).
+    /// people, not an API route. True when it was delivered or kept for the step to take as it parks; false when the run is finished, gone, past that step or already signalled.
     /// </summary>
     public async Task<bool> SignalAsync(string runId, string nodeId, int visit, FlowSignalResult result, CancellationToken ct = default)
     {
-        var delivered = await _store.SignalRunAsync(runId, nodeId, visit, result, Now(), ct);
-        // The step that makes a task (or any signal source) runs before the run is parked: a person who answers in that window finds the run still running.
-        // The signal then waits for the park (a few milliseconds, bounded) instead of being lost, which would leave the run parked for good.
-        if (!delivered && await _store.GetRunAsync(runId, ct) is { Status: FlowRunStatuses.Running })
-        {
-            var until = UtcNow + SignalParkWindow;
-            for (var wait = 10; !delivered && UtcNow < until; wait = Math.Min(wait * 2, 250))
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(wait), _time, ct);
-                delivered = await _store.SignalRunAsync(runId, nodeId, visit, result, Now(), ct);
-                if (!delivered && await _store.GetRunAsync(runId, ct) is not { Status: FlowRunStatuses.Running }) break;
-            }
-        }
-        if (delivered) _options.OnRunQueued?.Invoke();
-        return delivered;
+        var outcome = await _store.SignalRunAsync(runId, nodeId, visit, result, Now(), ct);
+        if (outcome == FlowSignalOutcome.Delivered) _options.OnRunQueued?.Invoke();
+        // Recorded: the step has not parked yet; the store gives the signal to it as it parks
+        return outcome != FlowSignalOutcome.NotWaiting;
     }
-
-    /// <summary>How long a signal for a run that is still running (its step has not parked it yet) waits for the park.</summary>
-    private static readonly TimeSpan SignalParkWindow = TimeSpan.FromSeconds(10);
 
     public async Task RetryAsync(CliPrincipal caller, string id, CancellationToken ct = default)
     {
