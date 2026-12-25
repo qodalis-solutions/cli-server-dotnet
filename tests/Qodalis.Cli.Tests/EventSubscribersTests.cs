@@ -55,6 +55,23 @@ public sealed class EventSubscribersTests
         Assert.True(JsonNode.DeepEquals(expected, actual), $"{name}\nexpected {expected.ToJsonString()}\nactual   {actual.ToJsonString()}");
     }
 
+    public static IEnumerable<object[]> DedupeCases() => ((JsonArray)((JsonObject)Vectors()["dedupe"]!)["cases"]!).Select((c, i) => new object[] { i, (string)c!["name"]! });
+
+    [Theory]
+    [MemberData(nameof(DedupeCases))]
+    public void TheDedupeVectorsSharedWithTheOtherServers(int index, string name)
+    {
+        var section = (JsonObject)Vectors()["dedupe"]!;
+        var entries = ((JsonArray)section["entries"]!).Select(e => Entry(e!)).ToList();
+        var c = (JsonObject)((JsonArray)section["cases"]!)[index]!;
+        var can = ((JsonArray)c["can"]!).Select(p => (string)p!).ToHashSet();
+        var q = (JsonObject)c["query"]!;
+        var (items, total) = CliEventSubscribers.Query(entries, new CliEventSubscribersQuery((int)q["page"]!, (int)q["size"]!, (string?)q["type"], (string?)q["kind"], (string?)q["q"]), can.Contains);
+        var expected = (JsonObject)c["expected"]!;
+        var actual = new JsonObject { ["items"] = JsonSerializer.SerializeToNode(items, Web), ["total"] = total };
+        Assert.True(JsonNode.DeepEquals(expected, actual), $"{name}\nexpected {expected.ToJsonString()}\nactual   {actual.ToJsonString()}");
+    }
+
     // ------------------------------------------------------------------ the rules
 
     [Fact]
@@ -78,9 +95,9 @@ public sealed class EventSubscribersTests
         var (items, total) = CliEventSubscribers.Query([H("First"), H("Second"), H(null)], new(1, 20), _ => true);
         Assert.Equal(1, total);
         Assert.Equal(("First", 3, "flows~server%3Aplugins-changed"), (items[0].Title, items[0].Count, items[0].Key));
-        // a count an entry already carries is added; entries without a key (hidden flows) are never merged
+        // only handlers are merged (a flow-wait or socket keeps its own count); entries without a key (hidden flows) are never merged
         var (waits, _) = CliEventSubscribers.Query([new() { Kind = "flow-wait", Pattern = "a:b", Source = "flows", Id = "f", Count = 2 }, new() { Kind = "flow-wait", Pattern = "a:b", Source = "flows", Id = "f", Count = 3 }], new(1, 20), _ => true);
-        Assert.Equal(5, waits.Single().Count);
+        Assert.Equal([2, 3], waits.Select(w => w.Count!.Value));
         var hidden = new CliEventSubscriber { Kind = "flow", Pattern = "a:b", Source = "flows", Id = "f", ReadPermission = "flows:read" };
         Assert.Equal(2, CliEventSubscribers.Query([hidden, hidden with { Id = "g" }], new(1, 20), _ => false).Total);
         // a single subscription has no count

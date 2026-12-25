@@ -115,6 +115,29 @@ public class EventSocketTests
     }
 
     [Fact]
+    public async Task TheEventNumbers_CountTheFramesQueuedForSocketsAndTheOnesDropped()
+    {
+        var options = new CliServerOptions();
+        options.Sockets.QueueEvents = 5;
+        var (manager, bus) = EventTestBuses.SocketsWith(options, Jobs);
+        using var _m = manager;
+        var socket = new ScriptedSocket { Gate = new TaskCompletionSource() };
+        using var cts = new CancellationTokenSource();
+        var connection = manager.HandleConnectionAsync(socket, cts.Token, "x", null, 2);
+        socket.Receive("""{"op":"subscribe","id":"a","patterns":["*"]}""");
+        for (var i = 0; i < 400 && manager.GetClients().SingleOrDefault()?.Subscriptions.Count != 1; i++) await Task.Delay(25);
+        for (var i = 0; i < 50; i++) await bus.PublishAsync("job:started", new { jobId = "j" + i });
+        var stats = bus.Stats!;
+        // the control frames (hello, subscribed) are not events; every event is queued or dropped
+        Assert.Equal(50, stats.SocketsSent + stats.SocketsDropped);
+        Assert.True(stats.SocketsDropped >= 40 && stats.SocketsSent >= 1);
+        Assert.Equal(manager.GetClients().Single().Dropped, stats.SocketsDropped);
+        socket.Gate.SetResult();
+        cts.Cancel();
+        await connection;
+    }
+
+    [Fact]
     public async Task MoreThan20FramesIn10Seconds_CloseTheSocketWith4408()
     {
         var (manager, _) = EventTestBuses.SocketsWith(null, Jobs);
