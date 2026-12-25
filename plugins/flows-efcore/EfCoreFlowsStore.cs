@@ -87,7 +87,9 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                         await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, flowsTable, [nameof(FlowEntity.RunnersJson)], ct);
                     // PendingJson (signals kept for a step that has not parked yet) on a runs table of an earlier version
                     if (lease.Db.Model.FindEntityType(typeof(FlowRunEntity))?.GetTableName() is { } runsTable)
-                        await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, runsTable, [nameof(FlowRunEntity.PendingJson)], ct);
+                        await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, runsTable, [nameof(FlowRunEntity.PendingJson), nameof(FlowRunEntity.Debug), nameof(FlowRunEntity.WaitKind), nameof(FlowRunEntity.WaitNodeId), nameof(FlowRunEntity.WaitSince), nameof(FlowRunEntity.WaitRef), nameof(FlowRunEntity.WaitDetail)], ct);
+                    if (lease.Db.Model.FindEntityType(typeof(FlowRunStepEntity))?.GetTableName() is { } stepsTable)
+                        await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, stepsTable, [nameof(FlowRunStepEntity.TraceJson)], ct);
                     _initialized = true;
                 }
             }
@@ -219,7 +221,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         (nameof(FlowRunStepEntity.RunId), s => s.RunId), (nameof(FlowRunStepEntity.Seq), s => s.Seq), (nameof(FlowRunStepEntity.NodeId), s => s.NodeId), (nameof(FlowRunStepEntity.Type), s => s.Type),
         (nameof(FlowRunStepEntity.Status), s => s.Status), (nameof(FlowRunStepEntity.Visit), s => s.Visit), (nameof(FlowRunStepEntity.Attempt), s => s.Attempt), (nameof(FlowRunStepEntity.Port), s => s.Port),
         (nameof(FlowRunStepEntity.InputJson), s => s.InputJson), (nameof(FlowRunStepEntity.OutputJson), s => s.OutputJson), (nameof(FlowRunStepEntity.ErrorJson), s => s.ErrorJson),
-        (nameof(FlowRunStepEntity.StartedAt), s => s.StartedAt), (nameof(FlowRunStepEntity.CompletedAt), s => s.CompletedAt),
+        (nameof(FlowRunStepEntity.StartedAt), s => s.StartedAt), (nameof(FlowRunStepEntity.CompletedAt), s => s.CompletedAt), (nameof(FlowRunStepEntity.TraceJson), s => s.TraceJson),
     ];
 
     private static readonly (string Property, Func<FlowRunEntity, object?> Get)[] RunColumns =
@@ -230,6 +232,8 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         (nameof(FlowRunEntity.CorrelationId), r => r.CorrelationId), (nameof(FlowRunEntity.Hops), r => r.Hops), (nameof(FlowRunEntity.DedupKey), r => r.DedupKey), (nameof(FlowRunEntity.CancelRequested), r => r.CancelRequested),
         (nameof(FlowRunEntity.StartedBy), r => r.StartedBy), (nameof(FlowRunEntity.CreatedAt), r => r.CreatedAt), (nameof(FlowRunEntity.StartedAt), r => r.StartedAt), (nameof(FlowRunEntity.CompletedAt), r => r.CompletedAt),
         (nameof(FlowRunEntity.WakeAt), r => r.WakeAt), (nameof(FlowRunEntity.ClaimToken), r => r.ClaimToken), (nameof(FlowRunEntity.LeaseUntil), r => r.LeaseUntil),
+        (nameof(FlowRunEntity.Debug), r => r.Debug ?? false), (nameof(FlowRunEntity.WaitKind), r => r.WaitKind), (nameof(FlowRunEntity.WaitNodeId), r => r.WaitNodeId), (nameof(FlowRunEntity.WaitSince), r => r.WaitSince),
+        (nameof(FlowRunEntity.WaitRef), r => r.WaitRef), (nameof(FlowRunEntity.WaitDetail), r => r.WaitDetail),
     ];
 
     /// <summary>A row of the claim's candidate query (ids and flows of what is due, no document column).</summary>
@@ -851,6 +855,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         OutputJson = Text(r.Output), ErrorJson = Text(r.Error), DraftDefinitionJson = Text(r.DraftDefinition), CorrelationId = r.CorrelationId, Hops = r.Hops, DedupKey = r.DedupKey, CancelRequested = r.CancelRequested,
         StartedBy = r.StartedBy == null ? null : new JsonObject { ["userId"] = r.StartedBy.UserId, ["userName"] = r.StartedBy.UserName }.ToJsonString(),
         CreatedAt = r.CreatedAt, StartedAt = r.StartedAt, CompletedAt = r.CompletedAt, WakeAt = r.WakeAt, ClaimToken = r.ClaimToken, LeaseUntil = r.LeaseUntil,
+        Debug = r.Debug ? true : null, WaitKind = r.WaitKind, WaitNodeId = r.WaitNodeId, WaitSince = r.WaitSince, WaitRef = r.WaitRef, WaitDetail = r.WaitDetail,
     };
 
     private static FlowStartedBy? StartedByOf(string? json) =>
@@ -860,6 +865,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     {
         Id = e.Id, FlowId = e.FlowId, FlowName = e.FlowName, FlowVersion = e.FlowVersion, Status = e.Status, Error = Read<JsonObject>(e.ErrorJson), CorrelationId = e.CorrelationId, Hops = e.Hops,
         CancelRequested = e.CancelRequested, StartedBy = StartedByOf(e.StartedBy), CreatedAt = e.CreatedAt, StartedAt = e.StartedAt, CompletedAt = e.CompletedAt,
+        Debug = e.Debug == true, WakeAt = e.WakeAt, WaitKind = e.WaitKind, WaitNodeId = e.WaitNodeId, WaitSince = e.WaitSince, WaitRef = e.WaitRef, WaitDetail = e.WaitDetail,
     };
 
     private static FlowRunRecord ToRecord(FlowRunEntity e)
@@ -869,8 +875,9 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         {
             Id = row.Id, FlowId = row.FlowId, FlowName = row.FlowName, FlowVersion = row.FlowVersion, Status = row.Status, Error = row.Error, CorrelationId = row.CorrelationId, Hops = row.Hops,
             CancelRequested = row.CancelRequested, StartedBy = row.StartedBy, CreatedAt = row.CreatedAt, StartedAt = row.StartedAt, CompletedAt = row.CompletedAt,
+            Debug = row.Debug, WaitKind = row.WaitKind, WaitNodeId = row.WaitNodeId, WaitSince = row.WaitSince, WaitRef = row.WaitRef, WaitDetail = row.WaitDetail,
             Trigger = ReadAny(e.TriggerJson), Input = ReadAny(e.InputJson), State = Read<JsonObject>(e.StateJson) ?? FlowRunRecord.EmptyState(), Output = ReadAny(e.OutputJson),
-            DraftDefinition = Read<JsonObject>(e.DraftDefinitionJson), DedupKey = e.DedupKey, WakeAt = e.WakeAt, ClaimToken = e.ClaimToken, LeaseUntil = e.LeaseUntil,
+            DraftDefinition = Read<JsonObject>(e.DraftDefinitionJson), DedupKey = e.DedupKey, WakeAt = row.WakeAt, ClaimToken = e.ClaimToken, LeaseUntil = e.LeaseUntil,
         };
     }
 
@@ -879,6 +886,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     {
         Id = r.Id, FlowId = r.FlowId, FlowName = r.FlowName, FlowVersion = r.FlowVersion, Status = r.Status, ErrorJson = r.ErrorJson, CorrelationId = r.CorrelationId, Hops = r.Hops,
         CancelRequested = r.CancelRequested, StartedBy = r.StartedBy, CreatedAt = r.CreatedAt, StartedAt = r.StartedAt, CompletedAt = r.CompletedAt,
+        WakeAt = r.WakeAt, Debug = r.Debug, WaitKind = r.WaitKind, WaitNodeId = r.WaitNodeId, WaitSince = r.WaitSince, WaitRef = r.WaitRef, WaitDetail = r.WaitDetail,
     };
 
     /// <summary>The flow's last-run columns follow the newest run (moved inside the write's own transaction).</summary>
@@ -1023,7 +1031,9 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         var token = claim.Token;
         var lease = claim.LeaseUntil;
         await l.Db.Set<FlowRunEntity>().Where(r => ids.Contains(r.Id)).Where(Due(now))
-            .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, FlowRunStatuses.Running).SetProperty(r => r.ClaimToken, token).SetProperty(r => r.LeaseUntil, lease), ct);
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, FlowRunStatuses.Running).SetProperty(r => r.ClaimToken, token).SetProperty(r => r.LeaseUntil, lease)
+                // The run resumes: it waits for nothing now
+                .SetProperty(r => r.WaitKind, (string?)null).SetProperty(r => r.WaitNodeId, (string?)null).SetProperty(r => r.WaitSince, (string?)null).SetProperty(r => r.WaitRef, (string?)null).SetProperty(r => r.WaitDetail, (string?)null), ct);
         var rows = await l.Db.Set<FlowRunEntity>().Where(r => r.ClaimToken == token && ids.Contains(r.Id)).OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).ToListAsync(ct);
         if (tx != null) await tx.CommitAsync(ct);
         return [.. rows.Select(ToRecord)];
@@ -1084,7 +1094,8 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                     .SetProperty(r => r.StartedAt, e.StartedAt).SetProperty(r => r.CompletedAt, e.CompletedAt)
                     // A run parked while its row has a cancel requested is due at once: the stored flag decides, in the same statement, so a cancel is never lost
                     .SetProperty(r => r.WakeAt, r => parks && r.CancelRequested ? FlowTime.Epoch : e.WakeAt).SetProperty(r => r.ClaimToken, e.ClaimToken)
-                    .SetProperty(r => r.LeaseUntil, e.LeaseUntil);
+                    .SetProperty(r => r.LeaseUntil, e.LeaseUntil).SetProperty(r => r.Debug, e.Debug)
+                    .SetProperty(r => r.WaitKind, e.WaitKind).SetProperty(r => r.WaitNodeId, e.WaitNodeId).SetProperty(r => r.WaitSince, e.WaitSince).SetProperty(r => r.WaitRef, e.WaitRef).SetProperty(r => r.WaitDetail, e.WaitDetail);
                 // Only the signal and park paths write it, never an ordinary checkpoint
                 if (touch) s.SetProperty(r => r.PendingJson, next);
             }, ct);
@@ -1109,7 +1120,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                 await l.Db.Set<FlowRunStepEntity>().Where(x => x.RunId == s.RunId && x.Seq == s.Seq).ExecuteUpdateAsync(u => u
                     .SetProperty(x => x.NodeId, s.NodeId).SetProperty(x => x.Type, s.Type).SetProperty(x => x.Status, s.Status).SetProperty(x => x.Visit, s.Visit).SetProperty(x => x.Attempt, s.Attempt)
                     .SetProperty(x => x.Port, s.Port).SetProperty(x => x.InputJson, s.InputJson).SetProperty(x => x.OutputJson, s.OutputJson).SetProperty(x => x.ErrorJson, s.ErrorJson)
-                    .SetProperty(x => x.StartedAt, s.StartedAt).SetProperty(x => x.CompletedAt, s.CompletedAt), ct);
+                    .SetProperty(x => x.StartedAt, s.StartedAt).SetProperty(x => x.CompletedAt, s.CompletedAt).SetProperty(x => x.TraceJson, s.TraceJson), ct);
             }
             // The flow's row is written when a run starts and when it ends, not at every checkpoint
             if (starting || FlowRunStatuses.Finished.Contains(run.Status)) await TouchLastRunAsync(l.Db, run, ct);
@@ -1121,7 +1132,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     private static FlowRunStepEntity ToEntity(FlowRunStepRecord s) => new()
     {
         RunId = s.RunId, Seq = s.Seq, NodeId = s.NodeId, Type = s.Type, Status = s.Status, Visit = s.Visit, Attempt = s.Attempt, Port = s.Port, InputJson = Text(s.Input), OutputJson = Text(s.Output),
-        ErrorJson = Text(s.Error), StartedAt = s.StartedAt, CompletedAt = s.CompletedAt,
+        ErrorJson = Text(s.Error), StartedAt = s.StartedAt, CompletedAt = s.CompletedAt, TraceJson = Text(s.Trace),
     };
 
     public async Task<bool> RenewLeaseAsync(string runId, string claimToken, string leaseUntil, CancellationToken ct = default)
@@ -1158,6 +1169,38 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         if (!string.IsNullOrEmpty(query.From)) { var from = query.From; runs = runs.Where(r => string.Compare(r.CreatedAt, from) >= 0); }
         if (!string.IsNullOrEmpty(query.To)) { var to = query.To; runs = runs.Where(r => string.Compare(r.CreatedAt, to) < 0); }
         var statuses = query.Status?.Distinct().ToArray() ?? [];
+        var plain = true;
+        if (query.WaitingFor is { Count: > 0 } kinds)
+        {
+            plain = false;
+            var stored = kinds.Where(k => FlowWaitKinds.Stored.Contains(k)).ToArray();
+            string[] atLimit = [];
+            if (kinds.Contains(FlowWaitKinds.Queue) || kinds.Contains(FlowWaitKinds.Worker))
+            {
+                // The flows whose active runs fill their maxConcurrentRuns: read once, then the queued runs are told apart by their flow
+                var counts = await ActiveCountsAsync(l.Db, null, ct);
+                var limits = await l.Db.Set<FlowEntity>().Where(f => counts.Keys.Contains(f.Id)).Select(f => new { f.Id, f.MaxConcurrentRuns }).ToListAsync(ct);
+                atLimit = [.. limits.Where(f => counts[f.Id] >= f.MaxConcurrentRuns).Select(f => f.Id)];
+            }
+            var queue = kinds.Contains(FlowWaitKinds.Queue);
+            var worker = kinds.Contains(FlowWaitKinds.Worker);
+            var before = query.WorkerBefore;
+            var queued = FlowRunStatuses.Queued;
+            runs = runs.Where(r => (r.WaitKind != null && stored.Contains(r.WaitKind))
+                || (queue && r.Status == queued && atLimit.Contains(r.FlowId))
+                || (worker && r.Status == queued && !atLimit.Contains(r.FlowId) && (before == null || string.Compare(r.CreatedAt, before) < 0)));
+        }
+        if (!string.IsNullOrEmpty(query.WaitingBefore)) { plain = false; var wb = query.WaitingBefore; runs = runs.Where(r => r.WaitSince != null && string.Compare(r.WaitSince, wb) <= 0); }
+        if (query.Debug is { } debug) { plain = false; runs = debug ? runs.Where(r => r.Debug == true) : runs.Where(r => r.Debug != true); }
+        if (query.Sort == "waiting") plain = false;
+        if (!plain)
+        {
+            if (statuses.Length > 0) runs = runs.Where(r => statuses.Contains(r.Status));
+            var count = await runs.CountAsync(ct);
+            var ordered = query.Sort == "waiting" ? runs.OrderBy(r => r.WaitSince == null).ThenBy(r => r.WaitSince).ThenBy(r => r.Id) : runs.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id);
+            var found = await ordered.Skip(query.Paging.Skip).Take(query.Paging.Size).Select(RunListColumns).ToListAsync(ct);
+            return new FlowPage<FlowRunListRow>([.. found.Select(ToListRow)], count);
+        }
         if (statuses.Length >= 2)
         {
             // One query per status, each on the (Status, CreatedAt) index and cut at what the page can need, then the cut of the union: the cost follows the page and not
@@ -1260,7 +1303,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         return new FlowPage<FlowRunStepRecord>([.. rows.Select(s => new FlowRunStepRecord
         {
             RunId = s.RunId, Seq = s.Seq, NodeId = s.NodeId, Type = s.Type, Status = s.Status, Visit = s.Visit, Attempt = s.Attempt, Port = s.Port, Input = ReadAny(s.InputJson), Output = ReadAny(s.OutputJson),
-            Error = Read<JsonObject>(s.ErrorJson), StartedAt = s.StartedAt, CompletedAt = s.CompletedAt,
+            Error = Read<JsonObject>(s.ErrorJson), StartedAt = s.StartedAt, CompletedAt = s.CompletedAt, Trace = Read<JsonObject>(s.TraceJson),
         })], total);
     }
 
@@ -1272,7 +1315,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         return [.. rows.Select(s => new FlowRunStepRecord
         {
             RunId = s.RunId, Seq = s.Seq, NodeId = s.NodeId, Type = s.Type, Status = s.Status, Visit = s.Visit, Attempt = s.Attempt, Port = s.Port, Input = ReadAny(s.InputJson), Output = ReadAny(s.OutputJson),
-            Error = Read<JsonObject>(s.ErrorJson), StartedAt = s.StartedAt, CompletedAt = s.CompletedAt,
+            Error = Read<JsonObject>(s.ErrorJson), StartedAt = s.StartedAt, CompletedAt = s.CompletedAt, Trace = Read<JsonObject>(s.TraceJson),
         })];
     }
 

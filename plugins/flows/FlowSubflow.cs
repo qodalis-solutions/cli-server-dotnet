@@ -64,7 +64,7 @@ public sealed class FlowSubflowService : IAsyncDisposable
             throw new FlowStepException(ex.Code, ex.Message);
         }
         if (!wait) return FlowStepResult.Next("out", new JsonObject { ["runId"] = runId });
-        return FlowStepResult.WaitForSignal(note: new JsonObject { ["runId"] = runId });
+        return FlowStepResult.WaitForSignal(note: new JsonObject { ["runId"] = runId, ["flow"] = flow });
     }
 
     /// <summary>A run is about to end: tell the run that waits for it, and cancel the runs it was still waiting for. Idempotent (a signal to a parent that moved on is refused, a cancel of an ended run is a no-op).</summary>

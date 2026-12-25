@@ -1085,4 +1085,83 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         await Store.InsertRunAsync(r);
         SameJson(big, (await Store.GetRunAsync(r.Id))?.Input);
     }
+
+    // ------------------------------------------------------------------ 23.1 why a run waits; 23.2 the trace of a step
+
+    [SkippableFact]
+    public async Task TheWaitColumns_AreSavedWithThePark_ComeBackOnTheRow_AndAreClearedByTheClaim()
+    {
+        var f = Flow();
+        await Store.InsertFlowAsync(f);
+        var run = Run(f.Id, r => r with { Status = "running", ClaimToken = "tok", LeaseUntil = At(900), CreatedAt = At(1) });
+        await Store.InsertRunAsync(run);
+        Assert.True(await Store.SaveRunAsync(run with
+        {
+            Status = "waiting", WakeAt = At(500), ClaimToken = null, LeaseUntil = null, Debug = true,
+            WaitKind = "task", WaitNodeId = "review", WaitSince = At(10), WaitRef = "task-1", WaitDetail = "Finance reviews: groups finance",
+        }, "tok"));
+        var row = (await Store.ListRunsAsync(new FlowRunQuery { Paging = Paging() })).Items.Single();
+        Assert.Equal(("task", "review", At(10), "task-1", "Finance reviews: groups finance", true, At(500)), (row.WaitKind, row.WaitNodeId, row.WaitSince, row.WaitRef, row.WaitDetail, row.Debug, row.WakeAt));
+        var read = (await Store.GetRunAsync(run.Id))!;
+        Assert.Equal(("task", "review", "task-1"), (read.WaitKind, read.WaitNodeId, read.WaitRef));
+        var claimed = (await Store.ClaimRunsAsync(At(600), 10, Claim(), Unlimited)).Single();
+        Assert.Equal((null, null, null, null, null), (claimed.WaitKind, claimed.WaitNodeId, claimed.WaitSince, claimed.WaitRef, claimed.WaitDetail));
+        Assert.True(claimed.Debug);
+        var after = (await Store.ListRunsAsync(new FlowRunQuery { Paging = Paging() })).Items.Single();
+        Assert.Null(after.WaitKind);
+    }
+
+    [SkippableFact]
+    public async Task TheRunsList_FiltersByWaitKind_WaitingSince_Debug_AndSortsByWaiting_QueueAndWorkerFromTheQueuedRuns()
+    {
+        var f = Flow();
+        await Store.InsertFlowAsync(f);
+        FlowRunRecord Waiting(string kind, int since, bool debug = false) => Run(f.Id, r => r with { Status = "waiting", WakeAt = At(9000), CreatedAt = At(since), WaitKind = kind, WaitNodeId = "n", WaitSince = At(since), Debug = debug });
+        var timer = Waiting("timer", 10);
+        var task = Waiting("task", 20, debug: true);
+        var event_ = Waiting("event", 30);
+        var queued = Run(f.Id, r => r with { Status = "queued", CreatedAt = At(5) });
+        await Store.InsertRunsAsync([timer, task, event_, queued]);
+        async Task<List<string>> Ids(FlowRunQuery q) => [.. (await Store.ListRunsAsync(q with { Paging = Paging() })).Items.Select(r => r.Id)];
+        Assert.Equal([event_.Id, task.Id], await Ids(new FlowRunQuery { WaitingFor = ["task", "event"] }));
+        Assert.Equal([task.Id], await Ids(new FlowRunQuery { WaitingFor = ["task", "event"], Debug = true }));
+        Assert.Equal([event_.Id, timer.Id, queued.Id], await Ids(new FlowRunQuery { Debug = false }));
+        // waiting since 20 or before
+        Assert.Equal([task.Id, timer.Id], await Ids(new FlowRunQuery { WaitingBefore = At(20) }));
+        // the longest-waiting first (a run that waits for nothing last)
+        Assert.Equal([timer.Id, task.Id, event_.Id, queued.Id], await Ids(new FlowRunQuery { Sort = "waiting" }));
+        // the flow has room: its queued run waits for a worker (once older than WorkerBefore), never for the queue
+        Assert.Equal([queued.Id], await Ids(new FlowRunQuery { WaitingFor = ["worker"], WorkerBefore = At(100) }));
+        Assert.Empty(await Ids(new FlowRunQuery { WaitingFor = ["worker"], WorkerBefore = At(1) }));
+        Assert.Empty(await Ids(new FlowRunQuery { WaitingFor = ["queue"] }));
+        // the total is the filtered one
+        Assert.Equal(2, (await Store.ListRunsAsync(new FlowRunQuery { WaitingFor = ["task", "event"], Paging = Paging(1, 1) })).Total);
+        // a flow at its limit: its queued run waits for the queue
+        var full = Flow(x => x with { Limits = new FlowLimitColumns(1, "queue", 1000) });
+        await Store.InsertFlowAsync(full);
+        var busy = Run(full.Id, r => r with { Status = "running", ClaimToken = "x", LeaseUntil = At(900), CreatedAt = At(40) });
+        var stuck = Run(full.Id, r => r with { Status = "queued", CreatedAt = At(41) });
+        await Store.InsertRunsAsync([busy, stuck]);
+        Assert.Equal([stuck.Id], await Ids(new FlowRunQuery { WaitingFor = ["queue"] }));
+        Assert.DoesNotContain(stuck.Id, await Ids(new FlowRunQuery { WaitingFor = ["worker"], WorkerBefore = At(1000) }));
+    }
+
+    [SkippableFact]
+    public async Task TheTraceOfAStep_IsSavedWithItsRow_AndReadBack()
+    {
+        var f = Flow();
+        await Store.InsertFlowAsync(f);
+        var run = Run(f.Id, r => r with { Status = "running", ClaimToken = "tok", LeaseUntil = At(900), Debug = true });
+        await Store.InsertRunAsync(run);
+        var trace = new JsonObject { ["evaluations"] = new JsonArray(new JsonObject { ["path"] = "url", ["source"] = "{{ a }}", ["value"] = 1 }), ["mocked"] = false, ["events"] = new JsonArray() };
+        var step = new FlowRunStepRecord { RunId = run.Id, Seq = 1, NodeId = "n", Type = "control.set", Status = "completed", Visit = 1, Attempt = 1, StartedAt = At(1), Trace = trace };
+        Assert.True(await Store.SaveRunAsync(run, "tok", new FlowStepWrites([step], [])));
+        var read = (await Store.ListStepsAsync(run.Id, Paging())).Items.Single();
+        Assert.Equal(trace.ToJsonString(), read.Trace!.ToJsonString());
+        Assert.True(await Store.SaveRunAsync(run, "tok", new FlowStepWrites([], [step with { Trace = new JsonObject { ["mocked"] = true } }])));
+        Assert.True((bool)(await Store.ListStepsAsync(run.Id, Paging())).Items.Single().Trace!["mocked"]!);
+        var plain = new FlowRunStepRecord { RunId = run.Id, Seq = 2, NodeId = "m", Type = "control.set", Status = "completed", Visit = 1, Attempt = 1, StartedAt = At(2) };
+        Assert.True(await Store.SaveRunAsync(run, "tok", new FlowStepWrites([plain], [])));
+        Assert.Null((await Store.ListStepsAsync(run.Id, Paging())).Items.Single(s => s.Seq == 2).Trace);
+    }
 }

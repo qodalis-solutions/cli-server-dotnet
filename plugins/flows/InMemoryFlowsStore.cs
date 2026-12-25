@@ -529,7 +529,8 @@ public sealed class InMemoryFlowsStore : IFlowsStore
             var claimed = new List<FlowRunRecord>();
             foreach (var run in picked)
             {
-                var updated = run with { Status = FlowRunStatuses.Running, ClaimToken = claim.Token, LeaseUntil = claim.LeaseUntil };
+                // The run resumes: it waits for nothing now
+                var updated = run with { Status = FlowRunStatuses.Running, ClaimToken = claim.Token, LeaseUntil = claim.LeaseUntil, WaitKind = null, WaitNodeId = null, WaitSince = null, WaitRef = null, WaitDetail = null };
                 _runs[run.Id] = updated;
                 claimed.Add(updated.Copy());
             }
@@ -604,16 +605,33 @@ public sealed class InMemoryFlowsStore : IFlowsStore
     {
         lock (_lock)
         {
+            // The flows whose active runs fill their maxConcurrentRuns (for the kinds queue and worker)
+            var atLimit = new HashSet<string>(StringComparer.Ordinal);
+            if (query.WaitingFor?.Any(k => k is FlowWaitKinds.Queue or FlowWaitKinds.Worker) == true)
+                foreach (var (id, n) in Active(null))
+                    if (n >= (_flows.TryGetValue(id, out var f) ? f.Limits.MaxConcurrentRuns : int.MaxValue)) atLimit.Add(id);
             var rows = _runs.Values
                 .Where(r => string.IsNullOrEmpty(query.FlowId) || r.FlowId == query.FlowId)
                 .Where(r => query.Status == null || query.Status.Contains(r.Status))
                 .Where(r => string.IsNullOrEmpty(query.From) || string.CompareOrdinal(r.CreatedAt, query.From) >= 0)
                 .Where(r => string.IsNullOrEmpty(query.To) || string.CompareOrdinal(r.CreatedAt, query.To) < 0)
-                .OrderByDescending(r => r.CreatedAt, StringComparer.Ordinal).ThenByDescending(r => r.Id, StringComparer.Ordinal)
-                .Select(r => r.ToListRow())
+                .Where(r => query.WaitingFor == null || WaitMatches(r, query.WaitingFor, query.WorkerBefore, atLimit))
+                .Where(r => string.IsNullOrEmpty(query.WaitingBefore) || (r.WaitSince != null && string.CompareOrdinal(r.WaitSince, query.WaitingBefore) <= 0))
+                .Where(r => query.Debug == null || r.Debug == query.Debug)
                 .ToList();
-            return Done(Page(rows, query.Paging));
+            rows = query.Sort == "waiting"
+                ? [.. rows.OrderBy(r => r.WaitSince ?? "9999", StringComparer.Ordinal).ThenBy(r => r.Id, StringComparer.Ordinal)]
+                : [.. rows.OrderByDescending(r => r.CreatedAt, StringComparer.Ordinal).ThenByDescending(r => r.Id, StringComparer.Ordinal)];
+            return Done(Page([.. rows.Select(r => r.ToListRow())], query.Paging));
         }
+    }
+
+    private static bool WaitMatches(FlowRunRecord r, IReadOnlyList<string> kinds, string? workerBefore, HashSet<string> atLimit)
+    {
+        if (r.WaitKind != null && kinds.Contains(r.WaitKind)) return true;
+        if (r.Status != FlowRunStatuses.Queued) return false;
+        if (kinds.Contains(FlowWaitKinds.Queue) && atLimit.Contains(r.FlowId)) return true;
+        return kinds.Contains(FlowWaitKinds.Worker) && !atLimit.Contains(r.FlowId) && (workerBefore == null || string.CompareOrdinal(r.CreatedAt, workerBefore) < 0);
     }
 
     public Task<bool> RequestCancelAsync(string runId, CancellationToken ct = default)

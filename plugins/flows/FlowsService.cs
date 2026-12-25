@@ -152,6 +152,18 @@ public sealed record FlowQuery
     public string? From { get; init; }
     public string? To { get; init; }
 
+    /// <summary>Runs list: kinds the runs wait for, comma-separated (contract 23.1).</summary>
+    public string? WaitingFor { get; init; }
+
+    /// <summary>Runs list: a duration (<c>1h</c>, <c>2d</c>): only runs waiting longer than that.</summary>
+    public string? WaitingOver { get; init; }
+
+    /// <summary>Runs list: <c>true</c> or <c>false</c>, debug runs or the others.</summary>
+    public string? Debug { get; init; }
+
+    /// <summary>Runs list: <c>waiting</c> puts the longest-waiting first.</summary>
+    public string? Sort { get; init; }
+
     /// <summary>A run id: the tasks of that run only (the tasks list).</summary>
     public string? Run { get; init; }
 
@@ -237,8 +249,11 @@ public sealed record FlowRunView : FlowRunListRow
     public JsonObject State { get; init; } = FlowRunRecord.EmptyState();
     public JsonNode? Output { get; init; }
     public string? DedupKey { get; init; }
-    public string? WakeAt { get; init; }
     public JsonObject? Definition { get; init; }
+
+    /// <summary>Why a queued or waiting run stands still (contract 23.1).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FlowWaitingFor? WaitingFor { get; init; }
 }
 
 /// <summary>The result of <see cref="FlowsService.Validate"/>.</summary>
@@ -885,7 +900,7 @@ public sealed partial class FlowsService
         return trigger;
     }
 
-    public async Task<FlowPage<FlowRunListRow>> RunsAsync(CliPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
+    public async Task<FlowPage<FlowRunItem>> RunsAsync(CliPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         query ??= new FlowQuery();
@@ -905,7 +920,30 @@ public sealed partial class FlowsService
             if (string.IsNullOrEmpty(raw)) return null;
             return FlowTime.Normalize(raw) ?? throw FlowsException.InvalidField(field, $"{field} must be an ISO date and time");
         }
-        return await _store.ListRunsAsync(new FlowRunQuery { FlowId = flowId, Status = status, From = Time("from", query.From), To = Time("to", query.To), Paging = paging }, ct);
+        var kinds = string.IsNullOrEmpty(query.WaitingFor) ? null : query.WaitingFor.Split(',');
+        if (kinds != null && kinds.Any(k => !FlowWaitKinds.All.Contains(k))) throw FlowsException.InvalidField("waitingFor", $"waitingFor must be some of {string.Join(", ", FlowWaitKinds.All)}");
+        string? waitingBefore = null;
+        if (!string.IsNullOrEmpty(query.WaitingOver))
+        {
+            var ms = FlowModel.ParseDuration(query.WaitingOver) ?? throw FlowsException.InvalidField("waitingOver", "waitingOver must be a duration such as 30m, 1h or 2d");
+            waitingBefore = FlowTime.Iso(UtcNow.AddMilliseconds(-ms));
+        }
+        bool? debug = query.Debug switch { "true" => true, "false" => false, _ => null };
+        if (!string.IsNullOrEmpty(query.Sort) && query.Sort != "waiting") throw FlowsException.InvalidField("sort", "sort must be waiting");
+        // queue and worker are read from the queued runs inside the query, so the total is right for paging
+        var result = await _store.ListRunsAsync(new FlowRunQuery
+        {
+            FlowId = flowId, Status = status, From = Time("from", query.From), To = Time("to", query.To), WaitingFor = kinds, WorkerBefore = FlowTime.Iso(UtcNow - FlowWaiting.WorkerWait),
+            WaitingBefore = waitingBefore, Debug = debug, Sort = query.Sort == "waiting" ? "waiting" : null, Paging = paging,
+        }, ct);
+        var queuedFlows = result.Items.Where(r => r.Status == FlowRunStatuses.Queued).Select(r => r.FlowId).Distinct().ToList();
+        var active = queuedFlows.Count > 0 ? await _store.ActiveRunCountsAsync(queuedFlows, ct) : new Dictionary<string, int>();
+        var limits = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var id in queuedFlows) limits[id] = (await _store.GetFlowAsync(id, ct))?.Limits.MaxConcurrentRuns ?? int.MaxValue;
+        var items = new List<FlowRunItem>();
+        foreach (var r in result.Items)
+            items.Add(new FlowRunItem(r) { WaitingFor = await FlowWaiting.ForAsync(r, UtcNow, active.GetValueOrDefault(r.FlowId), limits.GetValueOrDefault(r.FlowId, int.MaxValue), ct: ct) });
+        return new FlowPage<FlowRunItem>(items, result.Total);
     }
 
     private async Task<FlowRunRecord> LoadRunAsync(string id, CancellationToken ct) =>
@@ -916,9 +954,16 @@ public sealed partial class FlowsService
         Require(caller, FlowsPermissions.Read);
         var run = await LoadRunAsync(id, ct);
         var definition = run.DraftDefinition ?? (await _store.GetVersionAsync(run.FlowId, run.FlowVersion, ct))?.Definition;
+        int? active = null, limit = null;
+        if (run.Status == FlowRunStatuses.Queued)
+        {
+            active = (await _store.ActiveRunCountsAsync([run.FlowId], ct)).GetValueOrDefault(run.FlowId);
+            limit = (await _store.GetFlowAsync(run.FlowId, ct))?.Limits.MaxConcurrentRuns;
+        }
         return new FlowRunView(run.ToListRow())
         {
-            Trigger = run.Trigger?.DeepClone(), Input = run.Input?.DeepClone(), State = (JsonObject)run.State.DeepClone(), Output = run.Output?.DeepClone(), DedupKey = run.DedupKey, WakeAt = run.WakeAt,
+            WaitingFor = await FlowWaiting.ForAsync(run, UtcNow, active, limit, _store, true, ct),
+            Trigger = run.Trigger?.DeepClone(), Input = run.Input?.DeepClone(), State = (JsonObject)run.State.DeepClone(), Output = run.Output?.DeepClone(), DedupKey = run.DedupKey,
             Definition = (JsonObject?)definition?.DeepClone(),
         };
     }

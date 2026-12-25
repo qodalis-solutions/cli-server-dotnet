@@ -113,7 +113,7 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
 
     private FlowQuery Query() => new()
     {
-        Page = Q("page"), Size = Q("size"), Q = Q("q"), Enabled = Q("enabled"), Origin = Q("origin"), Flow = Q("flow"), Status = Q("status"), From = Q("from"), To = Q("to"), Run = Q("run"), Scope = Q("scope"),
+        Page = Q("page"), Size = Q("size"), Q = Q("q"), Enabled = Q("enabled"), Origin = Q("origin"), Flow = Q("flow"), Status = Q("status"), From = Q("from"), To = Q("to"), Run = Q("run"), Scope = Q("scope"), WaitingFor = Q("waitingFor"), WaitingOver = Q("waitingOver"), Debug = Q("debug"), Sort = Q("sort"),
     };
 
     private string? Q(string name) => Request.Query.TryGetValue(name, out var v) ? v.FirstOrDefault() : null;

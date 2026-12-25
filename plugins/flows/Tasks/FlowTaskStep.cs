@@ -69,6 +69,6 @@ public static class FlowTaskStep
     public static FlowStepType Create(FlowTasksService tasks) => Create(async (ctx, ct) =>
     {
         var task = await tasks.CreateForStepAsync(ctx, ct);
-        return FlowStepResult.WaitForSignal(task.DueAt);
+        return FlowStepResult.WaitForSignal(task.DueAt, new JsonObject { ["taskId"] = task.Id, ["title"] = task.Title, ["actors"] = System.Text.Json.JsonSerializer.SerializeToNode(task.Actors) });
     });
 }

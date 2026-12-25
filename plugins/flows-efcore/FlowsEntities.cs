@@ -79,6 +79,14 @@ public class FlowRunEntity
     public string? WakeAt { get; set; }
     public string? ClaimToken { get; set; }
     public string? LeaseUntil { get; set; }
+    /// <summary>A debug run records a trace per step and can be paused; null for an ordinary run.</summary>
+    public bool? Debug { get; set; }
+    /// <summary>What the run waits for (contract 23.1): written when it parks, cleared when it is claimed.</summary>
+    public string? WaitKind { get; set; }
+    public string? WaitNodeId { get; set; }
+    public string? WaitSince { get; set; }
+    public string? WaitRef { get; set; }
+    public string? WaitDetail { get; set; }
 }
 
 /// <summary>A row of <c>QcliFlowRunSteps</c>.</summary>
@@ -97,6 +105,8 @@ public class FlowRunStepEntity
     public string? ErrorJson { get; set; }
     public string StartedAt { get; set; } = "";
     public string? CompletedAt { get; set; }
+    /// <summary>Only a debug run has one (contract 23.2).</summary>
+    public string? TraceJson { get; set; }
 }
 
 /// <summary>A row of <c>QcliFlowActions</c>: a custom action (contract section 7a); <see cref="GroupName"/> is the palette group (GROUP is a keyword).</summary>
