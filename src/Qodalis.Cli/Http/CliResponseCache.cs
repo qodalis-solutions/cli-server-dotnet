@@ -29,6 +29,12 @@ public sealed class CliResponseCacheOptions
     /// <summary>Seconds an entry lives.</summary>
     public int Ttl { get; set; } = 60;
 
+    /// <summary>Seconds an entry lives, asked on every request (a setting that changes at run time); wins over <see cref="Ttl"/>. 0 or less: the route is not cached.</summary>
+    public Func<int>? TtlFor { get; set; }
+
+    /// <summary>True: this request passes through uncached (and no <c>X-Cache</c> header).</summary>
+    public Func<HttpContext, bool>? Bypass { get; set; }
+
     /// <summary>Tags of the entries; <c>{name}</c> is replaced by the value of the route parameter <c>name</c>.</summary>
     public string[] Tags { get; set; } = [];
 
@@ -123,11 +129,18 @@ public sealed class CliResponseCacheFilter : IAsyncResourceFilter
 
     private static bool HasPrincipal(HttpContext context) => context.Items.ContainsKey(Qodalis.Cli.Security.CliPrincipal.ItemKey);
 
+    private int EffectiveTtl => _o.TtlFor?.Invoke() ?? _o.Ttl;
+
     public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
     {
         var http = context.HttpContext;
         var request = http.Request;
         var principal = _o.HasPrincipal != null ? _o.HasPrincipal(http) : HasPrincipal(http);
+        if (EffectiveTtl <= 0 || _o.Bypass?.Invoke(http) == true)
+        {
+            await next();
+            return;
+        }
         if (CliResponseCacheRules.Uncacheable(request.Method, h => request.Headers.ContainsKey(h), principal, _o.AfterGuard))
         {
             await next();
@@ -214,8 +227,8 @@ public sealed class CliResponseCacheFilter : IAsyncResourceFilter
                 Status = response.StatusCode, Headers = headers, Body = utf8 ? Encoding.UTF8.GetString(body) : Convert.ToBase64String(body), Encoding = utf8 ? "utf8" : "base64",
                 StoredAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             };
-            if (_variants.TryGetValue(path, out var keys)) keys[key] = Environment.TickCount64 + _o.Ttl * 1000L;
-            await _cache.SetAsync(key, stored, new CliCacheOptions { Ttl = _o.Ttl, Tags = tags });
+            if (_variants.TryGetValue(path, out var keys)) keys[key] = Environment.TickCount64 + EffectiveTtl * 1000L;
+            await _cache.SetAsync(key, stored, new CliCacheOptions { Ttl = EffectiveTtl, Tags = tags });
         }
         response.ContentLength = body.Length;
         if (body.Length > 0 && !HttpMethods.IsHead(http.Request.Method)) await original.WriteAsync(body, http.RequestAborted);

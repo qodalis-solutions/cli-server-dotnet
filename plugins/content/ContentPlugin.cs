@@ -118,6 +118,7 @@ public static class CliBuilderContentExtensions
         // the site reads the published articles and comments without signing in
         builder.AddPublicRoute(ContentPublicController.Prefix);
 
+        builder.AddEventsOnce(ContentEvents.Source, ContentEvents.Declare);
         builder.Services.AddSingleton(options);
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddSingleton<IContentStore, InMemoryContentStore>();

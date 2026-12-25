@@ -31,6 +31,8 @@ public sealed partial class ContentService
         _time = time;
         _services = services;
         _logger = logger;
+        // Any change, on any copy, drops every cached public answer (they all carry the tag content:articles)
+        services.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("content").InvalidateOn(ContentEvents.Changed, _ => [ContentCacheTags.Articles]);
     }
 
     public IContentStore Store { get; }
@@ -52,10 +54,36 @@ public sealed partial class ContentService
         if (!actor.Can(permission)) throw ContentException.Forbidden($"permission denied: {permission}");
     }
 
+    // ---------------------------------------------------------------- change notice
+
+    /// <summary>
+    /// After every change: this copy drops its cached public answers before the change is reported done, and <c>content:changed</c> tells the other copies to. A cache or
+    /// a bus that fails never fails the change.
+    /// </summary>
+    private async Task ChangedAsync(string evt, Dictionary<string, object?>? properties)
+    {
+        // content.article.publish -> kind article, action publish
+        var parts = evt.Split('.');
+        if (parts.Length < 3 || parts[0] != "content") return;
+        try
+        {
+            if (_services.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>() is { } cache) await cache.Namespace("content").DeleteByTagAsync(ContentCacheTags.Articles);
+            var data = new Dictionary<string, object?> { ["kind"] = parts[1], ["action"] = parts[2] };
+            if (properties?.GetValueOrDefault("slug") is string slug) data["slug"] = slug;
+            if (_services.GetService<Qodalis.Cli.Abstractions.Events.ICliEventBus>() is { } bus)
+                _ = Qodalis.Cli.Abstractions.Events.CliEventBusSourceExtensions.ForSource(bus, ContentEvents.Source)!.PublishAsync(ContentEvents.Changed, data, new Qodalis.Cli.Abstractions.Events.CliEventAudience(Internal: true));
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning("content: dropping cached answers failed: {Message}", ex.Message);
+        }
+    }
+
     // ---------------------------------------------------------------- audit
 
     internal async Task AuditAsync(string evt, ContentActor actor, string target, string? details = null, Dictionary<string, object?>? properties = null)
     {
+        await ChangedAsync(evt, properties);
         var store = _services.GetService<IAuditStore>();
         if (store == null) return;
         try

@@ -163,7 +163,7 @@ public static class MvcBuilderExtensions
         // The cache: one per server, over the store a plugin mounted or memory (contract section 11)
         builder.Services.TryAddSingleton(sp => new Qodalis.Cli.Cache.CliCache(new Qodalis.Cli.Cache.CliCacheInit
         {
-            Store = Qodalis.Cli.Cache.CliCacheStores.Resolve(sp.GetServices<Qodalis.Cli.Abstractions.Cache.ICliCacheStore>(), serverOptions.Cache),
+            Store = Qodalis.Cli.Cache.CliCacheStores.Resolve(sp.GetServices<Qodalis.Cli.Abstractions.Cache.ICliCacheStore>(), serverOptions.Cache, sp.GetService<TimeProvider>()),
             DefaultTtl = serverOptions.Cache.ResolveDefaultTtl(),
             MaxEntryBytes = serverOptions.Cache.ResolveMaxEntryBytes(),
             Time = sp.GetService<TimeProvider>() ?? TimeProvider.System,

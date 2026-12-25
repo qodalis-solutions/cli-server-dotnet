@@ -39,21 +39,22 @@ public static class CliCacheStoreExtensions
 internal static class CliCacheStores
 {
     /// <summary>The store of the cache: a mounted plugin's, or memory (<c>memory</c> ignores plugins; <c>redis</c> and <c>hybrid</c> need the plugin).</summary>
-    public static ICliCacheStore Resolve(IEnumerable<ICliCacheStore> mounted, CliCacheSettings settings)
+    public static ICliCacheStore Resolve(IEnumerable<ICliCacheStore> mounted, CliCacheSettings settings, TimeProvider? time = null)
     {
         var plugins = mounted.ToList();
         var wanted = settings.ResolveBackend();
-        if (wanted == "memory") return NewMemory(settings);
+        if (wanted == "memory") return NewMemory(settings, time);
         if (plugins.Count > 1) throw new InvalidOperationException($"two plugins set a cache store: {string.Join(" and ", plugins.Select(p => $"{p.GetType().Name} ({p.Name})"))}");
         if (wanted.Length > 0)
         {
             var found = plugins.FirstOrDefault(p => string.Equals(p.Name, wanted, StringComparison.OrdinalIgnoreCase));
             return found ?? throw new InvalidOperationException($"the cache backend {wanted} is configured but its plugin is not mounted");
         }
-        return plugins.FirstOrDefault() ?? NewMemory(settings);
+        return plugins.FirstOrDefault() ?? NewMemory(settings, time);
     }
 
-    private static MemoryCacheStore NewMemory(CliCacheSettings settings) => new(new MemoryCacheStoreOptions { MaxEntries = settings.ResolveMaxEntries(), MaxBytes = settings.ResolveMaxBytes() });
+    private static MemoryCacheStore NewMemory(CliCacheSettings settings, TimeProvider? time) =>
+        new(new MemoryCacheStoreOptions { MaxEntries = settings.ResolveMaxEntries(), MaxBytes = settings.ResolveMaxBytes(), Time = time ?? TimeProvider.System });
 }
 
 /// <summary>Starts the cache's store when the server starts (after the event bus) and stops it with the server.</summary>
