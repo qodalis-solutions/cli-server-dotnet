@@ -98,7 +98,7 @@ public class EventSocketTests
         using var cts = new CancellationTokenSource();
         var connection = manager.HandleConnectionAsync(socket, cts.Token, "x", null, 2);
         socket.Receive("""{"op":"subscribe","id":"a","patterns":["*"]}""");
-        await Task.Delay(50); // hello and subscribed are held by the gate
+        for (var i = 0; i < 400 && manager.GetClients().SingleOrDefault()?.Subscriptions.Count != 1; i++) await Task.Delay(25); // hello and subscribed are held by the gate
 
         var started = DateTime.UtcNow;
         for (var i = 0; i < 50; i++) await bus.PublishAsync("job:started", new { jobId = "j" + i });
