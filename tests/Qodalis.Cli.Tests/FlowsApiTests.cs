@@ -253,8 +253,8 @@ public sealed class FlowsApiTests
             Assert.Equal("Flows", entry!.Group);
             Assert.Equal("flows", entry.Source);
         }
-        Assert.Equal("flows:admin", events.Find("flow:source-error")!.Permission);
-        Assert.Equal("flows:read", events.Find("flow:created")!.Permission);
+        Assert.Equal("flows:admin", events.Find("flow:source-error")!.Audience.Permission);
+        Assert.Equal("flows:read", events.Find("flow:created")!.Audience.Permission);
         var catalog = (await h.SendAsync(HttpMethod.Get, "", null)).Code; // the host has no events route of its own: the catalog is the service
         Assert.Equal(200, catalog);
         var permissions = h.Service<ICliPermissionCatalog>().All.Where(p => p.Name.StartsWith("flows:")).Select(p => p.Name).Order().ToArray();

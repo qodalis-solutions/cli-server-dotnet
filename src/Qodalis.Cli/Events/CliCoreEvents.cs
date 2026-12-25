@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Events;
 
 namespace Qodalis.Cli.Events;
 
@@ -7,16 +8,28 @@ internal static class CliCoreEvents
 {
     public const string Source = "core";
 
+    private static CliEventAudienceSpec P(string permission) => CliEventAudienceSpec.WithPermission(permission);
+
+    private static JsonObject F(params string[] names) => CliEventPolicy.Fields(names);
+
     public static void Declare(CliEventCatalogBuilder e) => e
-        .Add("command:executed", "A command ran through /execute, /execute/stream or an MCP command tool", "Commands", "audit:read",
+        .Add("command:executed", "A command ran through /execute, /execute/stream or an MCP command tool", "Commands", audience: P("audit:read"), triggers: false,
+            schema: F("command", "success", "durationMs", "userId", "actor"),
             sample: JsonNode.Parse("""{"command":"echo","success":true,"durationMs":12,"userId":"u1"}""")!.AsObject())
-        .Add("fs:changed", "A file or folder changed through the filesystem API or MCP", "Files", "files:read",
+        .Add("fs:changed", "A file or folder changed through the filesystem API or MCP", "Files", audience: P("files:read"),
+            schema: F("action", "path", "newPath", "actor"),
             sample: JsonNode.Parse("""{"action":"upload","path":"/docs/a.txt"}""")!.AsObject())
-        .Add("config:changed", "A setting changed (API, config command or MCP)", "Config", "config:read",
+        .Add("config:changed", "A setting changed (API, config command or MCP)", "Config", audience: P("config:read"),
+            schema: F("provider", "section", "keys", "version", "requiresRestart", "store", "user"),
             sample: JsonNode.Parse("""{"provider":"server","section":"general","keys":["name"],"version":3,"requiresRestart":false}""")!.AsObject())
-        .Add("notification:changed", "A system notification was added, changed, read, dismissed or resolved", "Server",
+        // Narrowed at each publish to the notification's own user or permission; the personalizer only rewrites the message
+        .Add("notification:changed", "A system notification was added, changed, read, dismissed or resolved", "Server", audience: CliEventAudienceSpec.Authenticated,
+            schema: F("action", "id", "key", "item", "unreadCount"),
             sample: JsonNode.Parse("""{"action":"created","id":"n_1","key":"restart-required"}""")!.AsObject())
-        .Add("server:restart-required", "A change needs a restart of the server to take effect", "Server", "admin:access",
+        .Add("server:restart-required", "A change needs a restart of the server to take effect", "Server", audience: P("admin:access"), local: true,
+            schema: F("pending"),
             sample: JsonNode.Parse("""{"pending":[]}""")!.AsObject())
-        .Add("server:restarting", "The server accepted a restart and is shutting down", "Server", "admin:access");
+        .Add("server:restarting", "The server accepted a restart and is shutting down", "Server", audience: P("admin:access"),
+            schema: F("by", "pending", "mode"),
+            sample: JsonNode.Parse("""{"by":"root","pending":[],"mode":"supervisor"}""")!.AsObject());
 }

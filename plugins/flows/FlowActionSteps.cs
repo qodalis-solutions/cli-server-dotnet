@@ -123,12 +123,12 @@ public static class FlowActionSteps
         var declared = catalog?.Find(type);
         // A type another plugin declares is its own: a flow cannot forge it (a literal one is refused when saving as well)
         if (declared is { Publishable: false }) throw new FlowStepException("config_error", $"the event type {type} is reserved: only the plugin that declares it publishes it");
-        var permission = declared?.Permission;
         var trigger = ctx.Context.Trigger as JsonObject;
         var causedBy = trigger != null && FlowExpression.IsString(trigger["kind"], out var kind) && kind == "event" && FlowExpression.IsString(trigger["id"], out var id) ? id : null;
         var eventId = Guid.NewGuid().ToString();
-        await bus.PublishAsync(type, data, permission != null ? CliEventAudience.WithPermission(permission) : null,
-            new CliEventPublishOptions(eventId, FlowsEvents.Source, ctx.Context.Run.CorrelationId, causedBy, ctx.Context.Run.Hops + 1), ct);
+        // A job that runs the action is the source jobs, a flow is flows; the run's id is the correlation id either way
+        var source = trigger != null && FlowExpression.IsString(trigger["kind"], out var triggerKind) && triggerKind == "job" ? "jobs" : FlowsEvents.Source;
+        await bus.PublishAsync(type, data, null, new CliEventPublishOptions(eventId, source, ctx.Context.Run.CorrelationId, causedBy, ctx.Context.Run.Hops + 1), ct);
         return FlowStepResult.Next("out", new JsonObject { ["id"] = eventId });
     };
 

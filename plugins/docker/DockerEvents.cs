@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Events;
 
 namespace Qodalis.Cli.Plugin.Docker;
@@ -10,7 +11,8 @@ internal static class DockerEvents
     public static readonly string Source = typeof(DockerEvents).Assembly.GetName().Name!;
 
     public static void Declare(CliEventCatalogBuilder e) => e
-        .Add("docker:operation", "A long-running Docker operation (compose up, pull, ...) changed state", "Docker", "docker:read");
+        .Add("docker:operation", "A long-running Docker operation (compose up, pull, ...) changed state", "Docker", audience: CliEventAudienceSpec.WithPermission("docker:read"),
+            schema: CliEventPolicy.Fields("id", "kind", "title", "state", "startedAt", "finishedAt", "progress", "message", "error", "log", "user", "host", "result"));
 
     private static JsonObject Sample(string json) => JsonNode.Parse(json)!.AsObject();
 }

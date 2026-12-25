@@ -6,9 +6,33 @@ namespace Qodalis.Cli.Events;
 /// <summary>Default <see cref="ICliEventCatalog"/>: the event types of the core and the plugins, one per type.</summary>
 public sealed class CliEventCatalog : ICliEventCatalog
 {
+    /// <summary>The source of the custom types an administrator declares at runtime.</summary>
+    public const string CustomSource = "custom";
+
     private readonly object _lock = new();
     private readonly Dictionary<string, CliEventCatalogEntry> _entries = new(StringComparer.Ordinal);
     private IReadOnlyList<CliEventCatalogEntry>? _sorted;
+    private readonly Dictionary<string, List<string>> _warnings = new(StringComparer.Ordinal);
+
+    /// <inheritdoc />
+    public IReadOnlyList<string> DeprecationWarnings
+    {
+        get
+        {
+            lock (_lock) return [.. _warnings.Select(w => $"the plugin {w.Key} declares events without an audience or a schema (or with the deprecated permission): {string.Join(", ", w.Value)}")];
+        }
+    }
+
+    /// <inheritdoc />
+    public void Remove(string source)
+    {
+        lock (_lock)
+        {
+            foreach (var type in _entries.Where(e => e.Value.Source == source).Select(e => e.Key).ToList()) _entries.Remove(type);
+            _warnings.Remove(source);
+            _sorted = null;
+        }
+    }
 
     /// <inheritdoc />
     public void Add(string source, IEnumerable<CliEventDeclaration> declarations)
@@ -26,16 +50,33 @@ public sealed class CliEventCatalog : ICliEventCatalog
                     throw new InvalidOperationException($"event type {declaration.Type} is declared by both {known.Source} and {source}");
                 if (known == null)
                 {
+                    var (audience, deprecated) = CliEventPolicy.Normalize(declaration);
+                    var schema = declaration.Schema;
+                    // A declaration without a schema (an older plugin) gets one from the keys of its sample
+                    if (schema == null && audience.Kind != CliEventAudienceKind.Internal)
+                    {
+                        schema = CliEventPolicy.SchemaFromSample(declaration.Sample);
+                        deprecated = true;
+                    }
+                    if (deprecated)
+                    {
+                        if (!_warnings.TryGetValue(source, out var list)) _warnings[source] = list = [];
+                        list.Add(declaration.Type);
+                    }
                     fresh[declaration.Type] = new CliEventCatalogEntry
                     {
                         Type = declaration.Type,
                         Description = declaration.Description,
                         Group = declaration.Group,
                         Source = source,
-                        Permission = declaration.Permission,
-                        Schema = declaration.Schema,
+                        Audience = audience,
+                        Deprecated = deprecated,
+                        Local = declaration.Local,
+                        Triggers = declaration.Triggers ?? !declaration.Local,
+                        Schema = schema,
                         Sample = declaration.Sample,
                         Publishable = declaration.Publishable,
+                        Custom = source == CustomSource,
                     };
                 }
             }
@@ -71,14 +112,18 @@ public sealed class CliEventCatalogBuilder
     /// <param name="type">The event type, <c>namespace:name</c>.</param>
     /// <param name="description">One line.</param>
     /// <param name="group">The heading the catalog groups it under, usually the plugin's name.</param>
-    /// <param name="permission">The permission of its audience (also the audience of <c>events publish</c>).</param>
-    /// <param name="schema">JSON Schema of the event's data.</param>
+    /// <param name="permission">Deprecated: write <paramref name="audience"/>.</param>
+    /// <param name="schema">JSON Schema of the event's data: only the top-level properties it names leave the server (see <see cref="CliEventPolicy.Fields"/>).</param>
     /// <param name="sample">An example of the event's data.</param>
     /// <param name="publishable">Whether <c>events publish</c> and the <c>publish_event</c> step may publish it (default false: only the declaring plugin does).</param>
+    /// <param name="audience">Who may receive it outside the server's own code.</param>
+    /// <param name="local">Published local whatever the caller passes: it never leaves the process.</param>
+    /// <param name="triggers">Whether the type may start or resume automation (default true; false for local types).</param>
     public CliEventCatalogBuilder Add(string type, string description, string group, string? permission = null,
-        System.Text.Json.Nodes.JsonObject? schema = null, System.Text.Json.Nodes.JsonObject? sample = null, bool publishable = false)
+        System.Text.Json.Nodes.JsonObject? schema = null, System.Text.Json.Nodes.JsonObject? sample = null, bool publishable = false,
+        CliEventAudienceSpec? audience = null, bool local = false, bool? triggers = null)
     {
-        Entries.Add(new CliEventDeclaration(type, description, group, permission, schema, sample, publishable));
+        Entries.Add(new CliEventDeclaration(type, description, group, permission, schema, sample, publishable, audience, local, triggers));
         return this;
     }
 }

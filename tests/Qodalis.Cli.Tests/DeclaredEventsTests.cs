@@ -65,8 +65,8 @@ public sealed partial class DeclaredEventsTests
             Assert.NotEmpty(e.Description);
             Assert.NotEmpty(e.Group);
         });
-        Assert.Null(catalog.Find("reports.schedules.changed"));
-        Assert.Null(catalog.Find("session-kicked"));
+        Assert.NotNull(catalog.Find("reports.schedules.changed"));
+        Assert.NotNull(catalog.Find("session-kicked"));
     }
 
     [Fact]
@@ -78,7 +78,7 @@ public sealed partial class DeclaredEventsTests
             "command:executed=audit:read", "fs:changed=files:read", "config:changed=config:read", "notification:changed=", "server:restart-required=admin:access",
             "log:entry=logs:read", "console:extensions-changed=admin:access", "server:plugins-changed=admin:access", "audit:recorded=audit:read",
             "databases:migration-run=databases:read", "docker:operation=docker:read", "messaging:status=messaging:read",
-            "reports:export-ready=", "reports:export-failed=", "reports:source-error=",
+            "reports:export-ready=reports:admin", "reports:export-failed=reports:admin", "reports:source-error=reports:admin",
             "job:started=jobs:read", "job:completed=jobs:read", "job:failed=jobs:read", "job:cancelled=jobs:read", "job:timed_out=jobs:read", "job:retrying=jobs:read",
             "job:paused=jobs:read", "job:resumed=jobs:read", "job:stopped=jobs:read", "job:triggered=jobs:read", "job:updated=jobs:read", "job:runs-deleted=jobs:read",
             "user:created=users:read", "user:updated=users:read", "user:deleted=users:read", "group:created=groups:read", "group:updated=groups:read", "group:deleted=groups:read",
@@ -89,7 +89,7 @@ public sealed partial class DeclaredEventsTests
             var (type, permission) = (item.Split('=')[0], item.Split('=')[1]);
             var entry = catalog.Find(type);
             Assert.True(entry != null, $"{type} is not declared");
-            Assert.Equal(permission.Length == 0 ? null : permission, entry.Permission);
+            Assert.Equal(permission.Length == 0 ? null : permission, entry.Audience.Permission);
         }
         // What .NET publishes and Node does not declare
         Assert.NotNull(catalog.Find("job:unregistered"));
