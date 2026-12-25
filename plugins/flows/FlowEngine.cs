@@ -555,7 +555,7 @@ public sealed class FlowEngine
         try
         {
             result = node.Inline
-                ? await execute!(StepContext(w, node, rendered!, renderContext), CancellationToken.None)
+                ? await RunInlineAsync(w, node, execute!, StepContext(w, node, rendered!, renderContext))
                 : await RunStepAsync(w, node, execute!, rendered!);
         }
         catch (Exception error)
@@ -573,6 +573,55 @@ public sealed class FlowEngine
             return await FailStepAsync(w, node, tok, row, ToFailure(error));
         }
         return await ApplyResultAsync(w, node, tok, row, result);
+    }
+
+    /// <summary>
+    /// An <c>inline</c> step shares the checkpoint of the steps around it (no lease loop and no cancel look-out of its own), but has the step timeout and the abort signal like any
+    /// other. A step that answers at once costs no timer.
+    /// </summary>
+    private async Task<FlowStepResult> RunInlineAsync(Work w, CompiledNode node, FlowStepExecutor execute, FlowStepContext context)
+    {
+        using var step = CancellationTokenSource.CreateLinkedTokenSource(w.Ct);
+        Task<FlowStepResult> pending;
+        try
+        {
+            pending = execute(context, step.Token);
+        }
+        catch (Exception error)
+        {
+            pending = Task.FromException<FlowStepResult>(error);
+        }
+        if (pending.IsCompleted) return await pending;
+        using var finished = new CancellationTokenSource();
+        var timeout = Task.Delay(TimeSpan.FromMilliseconds(Math.Min(node.Policy.TimeoutMs, int.MaxValue)), _time, finished.Token);
+        try
+        {
+            if (await Task.WhenAny(pending, timeout) == timeout && !pending.IsCompleted)
+            {
+                step.Cancel();
+                Observe(pending);
+                throw new FlowStepException("step_timeout", $"the step did not finish within {(node.Policy.TimeoutMs / 1000d).ToString(CultureInfo.InvariantCulture)} seconds");
+            }
+            try
+            {
+                return await pending;
+            }
+            catch when (w.Ct.IsCancellationRequested)
+            {
+                throw new RunAbortedException();
+            }
+        }
+        finally
+        {
+            await finished.CancelAsync();
+            try
+            {
+                await timeout;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
     }
 
     private static StepFailure ToFailure(Exception error) =>
