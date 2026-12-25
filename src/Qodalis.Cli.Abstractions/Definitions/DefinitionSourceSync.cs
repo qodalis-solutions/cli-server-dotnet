@@ -100,6 +100,11 @@ public sealed class DefinitionSourceSync<TItem, T> : IDisposable, IAsyncDisposab
     private long _sequence;
     private bool _disposed;
 
+    // The first loads of StartAsync: a watcher-triggered or manual load waits for them, so which source owns a key is decided by the order the
+    // sources were added, not by timing. Such a load must not join the source's own queue before (the first loads would wait behind it).
+    private volatile bool _firstPending;
+    private Task _firstLoads = Task.CompletedTask;
+
     public DefinitionSourceSync(DefinitionSourceSyncOptions<TItem, T> options) => _options = options;
 
     public bool HasStarted { get; private set; }
@@ -157,9 +162,20 @@ public sealed class DefinitionSourceSync<TItem, T> : IDisposable, IAsyncDisposab
         List<Entry> entries;
         lock (_lock) entries = [.. _entries.Values.OrderBy(e => e.Seq)];
         foreach (var entry in entries) Watch(entry);
+        var firstDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _firstLoads = firstDone.Task;
+        _firstPending = true;
         try
         {
-            foreach (var entry in entries) await LoadAsync(entry, true, cancellationToken);
+            try
+            {
+                foreach (var entry in entries) await LoadAsync(entry, true, cancellationToken);
+            }
+            finally
+            {
+                _firstPending = false;
+                firstDone.TrySetResult();
+            }
         }
         catch
         {
@@ -320,6 +336,8 @@ public sealed class DefinitionSourceSync<TItem, T> : IDisposable, IAsyncDisposab
 
     private Task LoadAsync(Entry entry, bool startup, CancellationToken ct)
     {
+        // A watcher or manual load that comes while StartAsync is still loading waits for it
+        if (!startup && _firstPending) return _firstLoads.ContinueWith(_ => LoadAsync(entry, false, ct), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
         Task run;
         lock (entry.Gate)
         {
