@@ -310,6 +310,22 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheStoreLists_AreKeptInTheCache_RefreshAsksAgain_AtMostOncePerTenSeconds()
+    {
+        var net = new FakeMarketplaceNet();
+        net.Publish(Jobs, V("1.0.0"));
+        var h = await StartAsync(net);
+        int Asked() => net.Calls.Count(c => c.Contains("/plugins?"));
+        await h.Get($"{Base}/plugins");
+        await h.Get($"{Base}/plugins");
+        Assert.Equal(1, Asked());
+        await h.Get($"{Base}/plugins?refresh=1");
+        Assert.Equal(2, Asked());
+        await h.Get($"{Base}/plugins?refresh=1"); // ignored: refreshed in the last 10 seconds
+        Assert.Equal(2, Asked());
+    }
+
+    [Fact]
     public async Task AMarketplaceIgnoringTheKindFilter_OnlyItsConsolePlugins_CountedOnTheirOwn()
     {
         var net = new FakeMarketplaceNet { IgnoresKind = true };
@@ -323,7 +339,7 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
 
         // Only web plugins: an empty list with nothing counted
         lock (net.Plugins) net.Plugins.Remove(Jobs);
-        var none = await Json(await h.Get($"{Base}/plugins"));
+        var none = await Json(await h.Get($"{Base}/plugins?refresh=1"));
         Assert.Empty(none["items"]!.AsArray());
         Assert.Equal(0, none["total"]!.GetValue<int>());
     }
@@ -462,7 +478,9 @@ public sealed class ConsoleMarketplaceTests : IAsyncLifetime
         var js = await h.Get(entry, auth: false);
         Assert.Equal(200, (int)js.StatusCode);
         Assert.Equal("text/javascript", js.Content.Headers.ContentType!.MediaType);
-        Assert.Equal("no-cache", js.Headers.CacheControl?.ToString());
+        // the entry's ?v= is the file's own hash: that URL never changes its content (immutable); the bare URL is revalidated
+        Assert.Equal("public, max-age=31536000, immutable", js.Headers.CacheControl?.ToString());
+        Assert.Equal("no-cache", (await h.Get("/qcli/modules/jobs/extension.js", auth: false)).Headers.CacheControl?.ToString());
         Assert.Contains("version: '1.1.0'", await js.Content.ReadAsStringAsync());
         var conditional = new HttpRequestMessage(HttpMethod.Get, "/qcli/modules/jobs/extension.js");
         conditional.Headers.TryAddWithoutValidation("If-None-Match", js.Headers.ETag!.ToString());

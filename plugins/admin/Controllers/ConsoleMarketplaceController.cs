@@ -141,12 +141,19 @@ public class ConsoleMarketplaceController(ConsoleMarketplace marketplace, ILogge
         var query = Request.Query.TryGetValue("query", out var q) ? q.ToString() : null;
         var page = IntParam("page", 1_000_000);
         var pageSize = IntParam("pageSize", 100);
+        if (Refresh) await marketplace.Lists.RefreshAsync("search");
         return Send(200, await marketplace.SearchAsync(query, page, pageSize, cancellationToken));
     });
 
     [HttpGet("plugins/{**name}")]
     public Task<IActionResult> Details(string name, CancellationToken cancellationToken) => Run(async () =>
-        Send(200, await marketplace.DetailsAsync(NameOf(name), cancellationToken)));
+    {
+        if (Refresh) await marketplace.Lists.RefreshAsync("details", NameOf(name) ?? "");
+        return Send(200, await marketplace.DetailsAsync(NameOf(name), cancellationToken));
+    });
+
+    /// <summary><c>?refresh=1</c>: ask the Plugin store again (at most once every 10 seconds for each list or detail).</summary>
+    private bool Refresh => Request.Query.TryGetValue("refresh", out var r) && r.ToString() is "1" or "true";
 
     [HttpGet("installed")]
     public Task<IActionResult> Installed(CancellationToken cancellationToken) => Run(async () =>
