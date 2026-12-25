@@ -895,7 +895,7 @@ in the plugin store but never installed.
 | Plugin | Entry | Order | Settings (required ones marked *) |
 |---|---|---|---|
 | weather | `WeatherPluginEntry` | 50 | defaultLocation |
-| docker | `DockerPluginEntry` | 50 | endpoint* (no default), tlsCa, tlsCert, tlsKey, tlsVerify, hosts (JSON), readOnly, hide, protect, timeoutSeconds, composeRoots, allowUnprotected, composeCommand, composeHosts, composeEnv, composeTimeoutSeconds; the demo server enables it only with `QCLI_DOCKER_ENDPOINT` (compose folders: `QCLI_DOCKER_COMPOSE_ROOTS`) |
+| docker | `DockerPluginEntry` | 50 | endpoint* (no default), tlsCa, tlsCert, tlsKey, tlsVerify, hosts (JSON), readOnly, hide, protect, timeoutSeconds, composeRoots, allowUnprotected, composeCommand, composeHosts, composeEnv, composeTimeoutSeconds, statsIntervalSeconds, statsHistoryHours; the demo server enables it only with `QCLI_DOCKER_ENDPOINT` (compose folders: `QCLI_DOCKER_COMPOSE_ROOTS`) |
 | aws | `AwsPluginEntry` | 50 | region, profile, accessKeyId and secretAccessKey (secrets), applied when changed |
 | docs | `DocsPluginEntry` | 50 | folder, basePath, title, name (served without `UseQodalisDocs`) |
 | audit | `AuditPluginEntry` | 50 | maxEntries |
