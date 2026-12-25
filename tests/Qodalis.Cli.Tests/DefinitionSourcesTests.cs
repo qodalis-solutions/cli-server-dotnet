@@ -403,6 +403,47 @@ public sealed class DefinitionSourcesTests : IDisposable
     }
 
     [Fact]
+    public async Task TwoSourcesWithOneKey_TheFirstAddedWinsEvenWhenAWatcherReloadOfTheSecondRunsWhileTheFirstIsStillLoadingItsFirstTime()
+    {
+        var h = new Harness();
+        var entered = new TaskCompletionSource();
+        var gate = new TaskCompletionSource();
+        var oneDone = 0;
+        var twoLoadedAfterOne = new List<bool>();
+        var one = new ListSource("one");
+        one.Custom = async () =>
+        {
+            entered.TrySetResult();
+            await gate.Task;
+            Interlocked.Exchange(ref oneDone, 1);
+            return [I("same", "1", "one.yaml")];
+        };
+        var two = new ListSource("two", failOnError: false);
+        two.Custom = () =>
+        {
+            lock (twoLoadedAfterOne) twoLoadedAfterOne.Add(Volatile.Read(ref oneDone) == 1);
+            return Task.FromResult<IReadOnlyList<Item>>([I("same", "2", "two.yaml")]);
+        };
+        h.Sync.Add(one);
+        h.Sync.Add(two);
+        var started = h.Sync.StartAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        // The second source signals a change while the first is still on its first load
+        two.Emit();
+        h.Time.Advance(TimeSpan.FromMilliseconds(600));
+        gate.SetResult();
+        await started;
+        await h.Sync.WhenIdleAsync();
+        Assert.Equal(["same"], h.Sync.DefinitionsOf("one").Select(d => d.Key));
+        Assert.Empty(h.Sync.DefinitionsOf("two"));
+        Assert.Equal(["two"], h.Errors.Select(e => e.Source));
+        Assert.Contains("is also defined by source one", h.Errors[0].Message);
+        // Every load of the second source (the first load and the deferred reload) came after the first source's first load
+        Assert.All(twoLoadedAfterOne, after => Assert.True(after));
+        h.Sync.Dispose();
+    }
+
+    [Fact]
     public async Task AFailingFirstLoad_FailOnError_LeavesNoWatcherArmed()
     {
         var h = new Harness();
