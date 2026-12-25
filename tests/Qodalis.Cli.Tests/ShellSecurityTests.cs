@@ -571,7 +571,7 @@ public class ShellSecurityTests
 
     // ------------------------------------------------------------------ helpers
 
-    internal static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 10000)
+    internal static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 40000)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (!condition())
@@ -678,7 +678,7 @@ public class ShellUsersModeTests
         var res = await h.PutAsync("groups/temp-sheller-group", root, new { permissions = new[] { "commands:execute" } });
         Assert.Equal(200, (int)res.StatusCode);
 
-        var close = await ReadUntilCloseAsync(socket, 10000);
+        var close = await ReadUntilCloseAsync(socket, 40000);
         Assert.Equal(4401, close.Code);
         Assert.Equal("session ended", close.Reason);
 

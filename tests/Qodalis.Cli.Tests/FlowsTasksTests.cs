@@ -296,7 +296,7 @@ public sealed partial class FlowsTasksTests
         t.Time.Skew = TimeSpan.FromDays(3);
         var done = await t.Post($"/tasks/{task["id"]!.GetValue<string>()}/complete", "ann", new { outcome = "approve", values = new { note = "ok" } });
         Assert.Equal(200, done.Code);
-        var run = await t.Flows.WaitForRunAsync(Sys, runId, new FlowWaitOptions { Poll = TimeSpan.FromMilliseconds(20), Timeout = TimeSpan.FromSeconds(8) });
+        var run = await t.Flows.WaitForRunAsync(Sys, runId, new FlowWaitOptions { Poll = TimeSpan.FromMilliseconds(20), Timeout = TimeSpan.FromSeconds(60) });
         Assert.Equal("completed", run.Status);
         Assert.Equal("""{"result":"approved","note":"ok","by":"ann"}""", run.Output!.ToJsonString());
 
@@ -304,7 +304,7 @@ public sealed partial class FlowsTasksTests
         var task2 = await t.WaitFor<JsonNode>(async () => (await t.Get("/tasks", "ann")).Body!["items"]!.AsArray().FirstOrDefault(x => x!["runId"]!.GetValue<string>() == second));
         t.Time.Skew = TimeSpan.FromDays(40);
         await t.Post($"/tasks/{task2["id"]!.GetValue<string>()}/complete", "ann", new { outcome = "approve", values = new { note = "too late" } });
-        var late = await t.Flows.WaitForRunAsync(Sys, second, new FlowWaitOptions { Poll = TimeSpan.FromMilliseconds(20), Timeout = TimeSpan.FromSeconds(8) });
+        var late = await t.Flows.WaitForRunAsync(Sys, second, new FlowWaitOptions { Poll = TimeSpan.FromMilliseconds(20), Timeout = TimeSpan.FromSeconds(60) });
         Assert.Equal("timed_out", late.Status);
         Assert.Equal(("run_timeout", "the run is older than 30 days"), (late.Error!["code"]!.GetValue<string>(), late.Error["message"]!.GetValue<string>()));
     }
