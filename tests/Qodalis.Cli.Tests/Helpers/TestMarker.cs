@@ -7,5 +7,5 @@ namespace Qodalis.Cli.Tests;
 internal static class TestMarker
 {
     public static CliBuilder Declare(CliBuilder cli) =>
-        cli.AddEventsOnce("test-marker", e => e.Add("marker", "A test marker", "Test", audience: CliEventAudienceSpec.Authenticated, schema: CliEventPolicy.Fields("n")));
+        cli.AddEventsOnce("test-marker", e => e.Add("marker", "A test marker", "Test", audience: CliEventAudienceSpec.Authenticated, schema: CliEventPolicy.Fields("n"), publishable: true));
 }

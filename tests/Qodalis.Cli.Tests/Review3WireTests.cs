@@ -107,11 +107,11 @@ public sealed class Review3OwnershipTests
     }
 
     [Fact]
-    public async Task APublishWithNoSource_CannotForgeAPluginsType_ThePluginsOwnViewCan()
+    public async Task APluginsStampedView_CannotForgeAnotherPluginsType_EvenWhenItNamesOne()
     {
         var bus = Bus(out var seen);
         await bus.StartAsync();
-        await bus.PublishAsync("acme:owned", new { n = 1 }); // the host's own reference, source core
+        await bus.ForSource("evil").PublishAsync("acme:owned", new { n = 1 }, null, new CliEventPublishOptions(Source: "acme"));
         await bus.ForSource("acme").PublishAsync("acme:owned", new { n = 2 });
         await bus.IdleAsync();
         Assert.Equal(["2"], seen.Select(e => e.Data["n"]!.ToString()));

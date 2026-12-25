@@ -25,7 +25,7 @@ internal static class EventTestBuses
         var catalog = new CliEventCatalog();
         var builder = new CliEventCatalogBuilder();
         foreach (var type in types)
-            builder.Add(type, "test", "Test", audience: Qodalis.Cli.Abstractions.Events.CliEventAudienceSpec.Authenticated, schema: Qodalis.Cli.Abstractions.Events.CliEventPolicy.Fields("n"));
+            builder.Add(type, "test", "Test", audience: Qodalis.Cli.Abstractions.Events.CliEventAudienceSpec.Authenticated, schema: Qodalis.Cli.Abstractions.Events.CliEventPolicy.Fields("n"), publishable: true);
         catalog.Add("test", builder.Entries);
         var bus = new CliEventBus(null, null, new CliEventBusOptions { Catalog = () => catalog });
         var manager = new CliEventSocketManager(Microsoft.Extensions.Logging.Abstractions.NullLogger<CliEventSocketManager>.Instance, bus, null, catalog);

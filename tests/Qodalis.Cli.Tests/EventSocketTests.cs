@@ -29,8 +29,10 @@ public class EventSocketTests
     [Fact]
     public async Task ARawBroadcast_ReachesOnlyThePeopleTheDeclarationAllows_AndAnUndeclaredTypeReachesNobody()
     {
-        var (manager, _) = EventTestBuses.SocketsWith(new CliServerOptions { RequireAuthentication = true }, Jobs);
+        var (manager, rawBus) = EventTestBuses.SocketsWith(new CliServerOptions { RequireAuthentication = true }, Jobs);
         using var _m = manager;
+        // the raw path is not the server (source core): a type another plugin declares goes through it only when the host trusts it
+        rawBus.Trust(Qodalis.Cli.Abstractions.Events.CliEventPublishOptions.RawBroadcastSource, ["job:completed"]);
         var reader = new ScriptedSocket();
         var plain = new ScriptedSocket();
         using var cts = new CancellationTokenSource();
