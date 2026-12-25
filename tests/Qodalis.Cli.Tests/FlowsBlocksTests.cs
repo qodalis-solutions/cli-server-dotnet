@@ -421,6 +421,32 @@ public sealed class FlowsBlocksTests
     }
 
     [Fact]
+    public async Task WaitForEvent_ARunParkedThroughOneCopy_IsResumedByAnEventConsumedByAnother_AndNoWaitIsLeftAfterCancelOrRunEnd()
+    {
+        await using var r = await NewRigAsync();
+        var runId = await StartWaitingAsync(r, "two-copies", """{"event":"acme:wake","timeout":"1h"}""");
+        // a second copy: its own bus and its own flows.waits consumer over the same store and service
+        var second = new Qodalis.Cli.Services.CliEventBus(null, r.Env.Time);
+        await using var other = new FlowEventWaiters(() => r.Env.Service, r.Env.Store, second, r.Env.Time);
+        await other.StartAsync();
+        await second.StartAsync();
+        await second.PublishAsync("acme:wake", new { n = 5 });
+        await second.IdleAsync();
+        await r.Env.SettleAsync();
+        var done = await r.RunOfAsync(runId);
+        Assert.Equal(("completed", "acme:wake"), (done.Status, done.Output!["type"]!.GetValue<string>()));
+        Assert.Equal(0, await r.Env.Store.CountEventWaitsAsync(runId));
+
+        // cancelled while it waits: the row goes with the run, deleted by run id by whichever process ends it
+        var cancelled = await StartWaitingAsync(r, "cancelled", """{"event":"acme:never","timeout":"1h"}""");
+        Assert.Equal(1, await r.Env.Store.CountEventWaitsAsync(cancelled));
+        await r.Env.Service.CancelAsync(Root, cancelled);
+        await r.Env.SettleAsync();
+        Assert.Equal("cancelled", (await r.RunOfAsync(cancelled)).Status);
+        Assert.Equal(0, await r.Env.Store.CountEventWaitsAsync());
+    }
+
+    [Fact]
     public async Task WaitForEvent_WaitsForOneExactType_AnEventOfAnotherTypeOfTheNamespaceDoesNotSatisfyIt_AndAPatternIsInvalid()
     {
         await using var r = await NewRigAsync();
