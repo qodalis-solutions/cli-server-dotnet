@@ -88,6 +88,13 @@ public static class CliEventOutboxExtensions
     /// goes with a rollback. The relay publishes it as <c>options.Source</c> (default <c>core</c>): whoever enqueues names the source it publishes as, and the bus
     /// checks ownership against it when the row is relayed. Answers the event id.
     /// </summary>
+    /// <summary>
+    /// <see cref="EnqueueCliEvent(DbContext, string, object?, CliEventAudience?, CliEventPublishOptions?)"/> for a plugin: the row is stamped with the id the LOADER
+    /// gave the plugin (<see cref="Qodalis.Cli.Plugins.CliPluginContext.PluginId"/>), whatever <c>options.Source</c> says, so a plugin cannot enqueue as another one.
+    /// </summary>
+    public static string EnqueueCliEvent(this DbContext db, Qodalis.Cli.Plugins.CliPluginContext plugin, string type, object? data = null, CliEventAudience? audience = null, CliEventPublishOptions? options = null) =>
+        db.EnqueueCliEvent(type, data, audience, (options ?? new CliEventPublishOptions()) with { Source = plugin.PluginId });
+
     public static string EnqueueCliEvent(this DbContext db, string type, object? data = null, CliEventAudience? audience = null, CliEventPublishOptions? options = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(type);

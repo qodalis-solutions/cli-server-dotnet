@@ -477,7 +477,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
     }
 
     /// <summary>The namespaces the server's own plugins keep (<see cref="NamespaceFor"/> refuses them to any other owner).</summary>
-    public static readonly IReadOnlySet<string> HostNamespaces = new HashSet<string>(["admin", "content", "data-explorer", "default", "public-api", "users", "weather"], StringComparer.Ordinal);
+    public static readonly IReadOnlySet<string> HostNamespaces = new HashSet<string>(["admin", "content", "data-explorer", "default", "http", "public-api", "users", "weather"], StringComparer.Ordinal);
 
     public ICliCache Namespace(string name)
     {

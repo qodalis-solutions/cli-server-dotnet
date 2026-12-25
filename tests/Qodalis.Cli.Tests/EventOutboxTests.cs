@@ -207,6 +207,22 @@ public abstract class EventOutboxContract : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task AnEventEnqueuedThroughAPluginContext_IsStampedWithTheIdTheLoaderGave_WhateverTheOptionsSay()
+    {
+        var c = await StartCopyAsync();
+        // only the id is read: the loader built the context, the plugin cannot change it
+        var context = new Qodalis.Cli.Plugins.CliPluginContext("plug", "pkg", "1.0.0", null!, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "", "", null!, _ => null!);
+        await using (var db = c.NewContext())
+        {
+            db.EnqueueCliEvent(context, "plug:thing", new { n = 1 }, null, new CliEventPublishOptions(Source: "users"));
+            await db.SaveChangesAsync();
+        }
+        await c.Relay.RelayOnceAsync();
+        Assert.Equal(["plug"], c.Seen.Select(e => e.Source));
+        Assert.Equal(0, c.Relay.Refused);
+    }
+
+    [SkippableFact]
     public async Task ARowWithAnEmptyUserIdsList_IsRelayedAsNobody_NotAsEveryone()
     {
         var c = await StartCopyAsync();

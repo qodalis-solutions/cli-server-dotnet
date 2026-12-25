@@ -183,6 +183,7 @@ public sealed class Review3CacheNamespaceTests
         var cache = new Qodalis.Cli.Cache.CliCache(new Qodalis.Cli.Cache.CliCacheInit { Store = new Qodalis.Cli.Cache.MemoryCacheStore() });
         var mine = cache.NamespaceFor("acme", "acme");
         Assert.Throws<InvalidOperationException>(() => cache.NamespaceFor("users", "acme"));
+        Assert.Throws<InvalidOperationException>(() => cache.NamespaceFor("http", "acme")); // the response cache's namespace (contract 23)
         Assert.Throws<InvalidOperationException>(() => cache.NamespaceFor("acme", "other"));
         await mine.Local.SetAsync("k", 1);
         Assert.True((await cache.Namespace("acme").Local.GetAsync<int>("k")).Found);
