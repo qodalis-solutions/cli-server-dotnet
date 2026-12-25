@@ -48,6 +48,12 @@ application's own):
 | `QcliJobExecutions` | Execution records (status, timestamps, duration, error, retry attempt) |
 | `QcliJobLogEntries` | Structured log entries per execution (timestamp, level, message) |
 | `QcliJobStates` | Persistent job state (active/paused/stopped, last run time) |
+| `QcliJobDefinitions` | The jobs defined at runtime: the definition as JSON, its `Revision` (optimistic lock) and `Version`, who created and changed it |
+| `QcliJobDefinitionVersions` | Every saved version of a definition (`Name` + `Version`, the JSON, when, by whom, a note) |
+
+`AddEfCoreJobStorage` also registers the `ICliJobDefinitionStore` (`EfCoreJobDefinitionStore`) over these two tables: a save is one transaction, the revision
+check of an update is one conditional `UPDATE`, so of two saves of one revision exactly one wins. A database of an earlier release gets the two tables on the store's first start,
+or through migration `3` of the `qcli-jobs` schema source with the databases plugin.
 
 Executions keep their `properties` (the job's own values) as JSON.
 
