@@ -418,7 +418,7 @@ builder.Services
         cli.AddMessaging(m => m.DevProvider = "capture").AddMessagingSmtp().AddMessagingResend().AddMessagingFcm().AddMessagingTelegram();
 
         // ---------------------------------------------------------------
-        // Flows: automations of a trigger and steps (in memory here; see Qodalis.Cli.Plugin.Flows.EfCore). The steps of the jobs and messaging
+        // Flows: automations of a trigger and steps (in memory here; see Qodalis.Cli.Plugin.Flows.EfCore); demo/flows holds the example flows. The steps of the jobs and messaging
         // plugins (jobs.trigger, messaging.send) are in the catalog; the API is /api/v1/qcli/flows.
         // ---------------------------------------------------------------
         // The demo's flows: one in code and the *.flow.yaml files of demo/flows (read-only in the Console, reloaded when a file changes).
@@ -435,13 +435,24 @@ builder.Services
                     title: Hello from code
                     message: "This flow lives in demo/Program.cs."
                 """)
-            .AddDefinitionDirectory("flows", new FlowFilesOptions { Id = "demo", Title = "Demo flows", FailOnError = false }));
+            .AddStep(DemoFlows.RollDice)
+            .AddAction(DemoFlows.Greet)
+            .AddAction(DemoFlows.CreateAccount)
+            .SetSettings(() => new FlowsRuntimeSettings { HttpAllowedHosts = DemoFlows.HttpHosts })
+            .AddDefinitionDirectory("flows", new FlowFilesOptions { Id = "demo-flows", Title = "demo/flows" }));
+
+        // The jobs of demo/Jobs/*.job.yaml (read-only file jobs: prune-flow-runs, ping-site, daily-hello, greet, pack-order)
+        cli.AddJobDirectory("Jobs", new Qodalis.Cli.Plugin.Jobs.Definitions.JobFilesOptions { Id = "demo-jobs", Title = "demo/Jobs" });
+        cli.ConfigureJobs(o => o.HttpAllowedHosts = () => DemoFlows.HttpHosts);
     })
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase;
         options.JsonSerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull;
     });
+
+// The people of the example flows' tasks: groups finance and it, users ann and bob (password demo)
+builder.Services.AddHostedService<DemoUsersSeed>();
 
 builder.Services.AddEndpointsApiExplorer();
 // Schemas named by full type name: the users and admin plugins both have a LoginRequest.

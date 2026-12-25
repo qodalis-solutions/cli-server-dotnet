@@ -1,0 +1,180 @@
+extern alias demo;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Mvc.Testing;
+
+namespace Qodalis.Cli.Tests;
+
+/// <summary>The demo server loads the example flows and jobs of demo/flows and demo/Jobs, seeds the people of their tasks (ann in finance, bob in it) and runs the simple ones.</summary>
+public sealed class DemoFlowsExamplesTests
+{
+    private static readonly string[] FlowFiles =
+    [
+        "employee-onboarding", "failed-job-alert", "hello", "incident-response", "nightly-report", "notify-on-call",
+        "order-fulfilment", "refund-approval", "roll-dice", "weather-check", "welcome-user",
+    ];
+
+    private static readonly string[] JobFiles = ["daily-hello", "greet", "pack-order", "ping-site", "prune-flow-runs"];
+
+    private const string Api = "/api/v1/qcli";
+
+    private static async Task<HttpClient> SignedInAsync(WebApplicationFactory<demo::Program> factory, string user, string password)
+    {
+        var client = factory.CreateClient();
+        var res = await client.PostAsJsonAsync($"{Api}/sessions", new { username = user, password });
+        Assert.Equal(201, (int)res.StatusCode);
+        var token = JsonNode.Parse(await res.Content.ReadAsStringAsync())!["token"]!.GetValue<string>();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    private static async Task<JsonNode> GetAsync(HttpClient client, string url)
+    {
+        var res = await client.GetAsync(url);
+        var text = await res.Content.ReadAsStringAsync();
+        Assert.True(res.IsSuccessStatusCode, $"{url}: {(int)res.StatusCode} {text}");
+        return JsonNode.Parse(text)!;
+    }
+
+    private static async Task<JsonNode> PostAsync(HttpClient client, string url, object? body = null)
+    {
+        var res = await client.PostAsJsonAsync(url, body ?? new { });
+        var text = await res.Content.ReadAsStringAsync();
+        Assert.True(res.IsSuccessStatusCode, $"{url}: {(int)res.StatusCode} {text}");
+        return JsonNode.Parse(text)!;
+    }
+
+    private static async Task<JsonNode> WaitAsync(Func<Task<JsonNode?>> probe, string what)
+    {
+        var until = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < until)
+        {
+            if (await probe() is { } found) return found;
+            await Task.Delay(100);
+        }
+        throw new Xunit.Sdk.XunitException($"timed out waiting for {what}");
+    }
+
+    private static async Task<JsonNode> RunAsync(HttpClient client, string flow, object? input, params string[] status)
+    {
+        var started = await PostAsync(client, $"{Api}/flows/{flow}/run", new { input });
+        var runId = started["runId"]!.GetValue<string>();
+        return await WaitAsync(async () =>
+        {
+            var run = await GetAsync(client, $"{Api}/flows/runs/{runId}");
+            var state = run["status"]!.GetValue<string>();
+            if (state is "failed" or "cancelled" && !status.Contains(state)) throw new Xunit.Sdk.XunitException($"{flow} run {state}: {run}");
+            return status.Contains(state) ? run : null;
+        }, $"the run of {flow}");
+    }
+
+    [Fact]
+    public async Task Demo_LoadsEveryExampleFlowAndJob_WithoutSourceErrors()
+    {
+        await using var factory = new WebApplicationFactory<demo::Program>();
+        var root = await SignedInAsync(factory, "root", "root");
+
+        var sources = (await GetAsync(root, $"{Api}/flows/sources")).AsArray();
+        var files = sources.Single(s => s!["id"]!.GetValue<string>() == "demo-flows")!;
+        Assert.Null(files["error"]);
+        Assert.Equal(FlowFiles.Length, files["flows"]!.GetValue<int>());
+        Assert.All(sources, s => Assert.Null(s!["error"]));
+
+        var flows = await GetAsync(root, $"{Api}/flows?size=100");
+        var names = flows["items"]!.AsArray().Select(f => f!["name"]!.GetValue<string>()).ToList();
+        foreach (var name in FlowFiles.Append("hello-from-code")) Assert.Contains(name, names);
+
+        foreach (var name in FlowFiles)
+        {
+            var check = await PostAsync(root, $"{Api}/flows/{name}/validate");
+            Assert.True(check["ok"]?.GetValue<bool>() ?? check["valid"]?.GetValue<bool>() ?? false, $"{name}: {check}");
+        }
+
+        var jobs = (await GetAsync(root, $"{Api}/jobs")).AsArray().Select(j => j!["name"]!.GetValue<string>()).ToList();
+        foreach (var name in JobFiles) Assert.Contains(name, jobs);
+    }
+
+    [Fact]
+    public async Task Demo_SimpleExampleFlows_RunToCompletion()
+    {
+        await using var factory = new WebApplicationFactory<demo::Program>();
+        var root = await SignedInAsync(factory, "root", "root");
+
+        var hello = await RunAsync(root, "hello", new { name = "Ana" }, "completed");
+        Assert.Equal("Hello, Ana!", hello["output"]!["greeting"]!.GetValue<string>());
+
+        await RunAsync(root, "roll-dice", new { }, "completed");
+        await RunAsync(root, "hello-from-code", new { }, "completed");
+        var onCall = await RunAsync(root, "notify-on-call", new { message = "disk is full" }, "completed");
+        Assert.True(onCall["output"]!["sent"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Demo_GreetJob_RunsFromItsFile()
+    {
+        await using var factory = new WebApplicationFactory<demo::Program>();
+        var root = await SignedInAsync(factory, "root", "root");
+
+        var greet = (await GetAsync(root, $"{Api}/jobs")).AsArray().Single(j => j!["name"]!.GetValue<string>() == "greet")!["id"]!.GetValue<string>();
+        await PostAsync(root, $"{Api}/jobs/{greet}/trigger", new { @params = new { name = "Ana" } });
+
+        var run = await WaitAsync(async () =>
+        {
+            var history = await GetAsync(root, $"{Api}/jobs/{greet}/history");
+            return history["items"]!.AsArray().FirstOrDefault(e => e!["status"]!.GetValue<string>() is "completed" or "failed" or "success");
+        }, "the greet job's run");
+        Assert.NotEqual("failed", run["status"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Demo_EmployeeOnboarding_TasksAreCompletedByAnnAndBob()
+    {
+        await using var factory = new WebApplicationFactory<demo::Program>();
+        var root = await SignedInAsync(factory, "root", "root");
+        var ann = await SignedInAsync(factory, "ann", "demo");
+        var bob = await SignedInAsync(factory, "bob", "demo");
+
+        var started = await PostAsync(root, $"{Api}/flows/employee-onboarding/run", new
+        {
+            input = new { name = "Eve", email = "eve@demo.local", team = "it", startDate = "2020-01-01T00:00:00Z", manager = "ann" },
+        });
+        var runId = started["runId"]!.GetValue<string>();
+
+        async Task<JsonNode> CompleteOpenTaskAsync(HttpClient who, string outcome)
+        {
+            var task = await WaitAsync(async () =>
+                (await GetAsync(who, $"{Api}/flows/tasks?status=open"))["items"]!.AsArray().FirstOrDefault(t => t!["runId"]!.GetValue<string>() == runId), "an open task");
+            return await PostAsync(who, $"{Api}/flows/tasks/{task!["id"]!.GetValue<string>()}/complete", new { outcome });
+        }
+
+        // The manager (ann) confirms the equipment; bob is not asked
+        Assert.Empty((await GetAsync(bob, $"{Api}/flows/tasks?status=open"))["items"]!.AsArray().Where(t => t!["runId"]!.GetValue<string>() == runId));
+        await CompleteOpenTaskAsync(ann, "ready");
+
+        // One task per checklist item goes to the group it (bob)
+        for (var i = 0; i < 3; i++) await CompleteOpenTaskAsync(bob, "done");
+
+        var run = await WaitAsync(async () =>
+        {
+            var r = await GetAsync(root, $"{Api}/flows/runs/{runId}");
+            return r["status"]!.GetValue<string>() == "completed" ? r : null;
+        }, "the onboarding run");
+        Assert.Equal("onboarded", run["output"]!["result"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Demo_SeedsTheDemoPeople_AnnInFinanceAndBobInIt()
+    {
+        await using var factory = new WebApplicationFactory<demo::Program>();
+        var root = await SignedInAsync(factory, "root", "root");
+
+        var users = await GetAsync(root, $"{Api}/users");
+        var list = (users as JsonArray ?? users["items"]!.AsArray());
+        string[] GroupsOf(string name) => list.Single(u => u!["name"]!.GetValue<string>() == name)!["groups"]!.AsArray().Select(g => g!.GetValue<string>()).ToArray();
+        Assert.Contains("finance", GroupsOf("ann"));
+        Assert.Contains("it", GroupsOf("bob"));
+        Assert.Contains("admin", GroupsOf("root"));
+        await SignedInAsync(factory, "ann", "demo");
+    }
+}

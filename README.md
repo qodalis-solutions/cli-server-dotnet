@@ -1407,7 +1407,7 @@ cd demo && dotnet run                                              # demo server
 | `src/Qodalis.Cli` | ASP.NET Core integration: controllers, `CliBuilder`, services, MCP, security |
 | `src/Qodalis.Cli.Server` | Bundled host (the built-in `http` command and the weather module) |
 | `plugins/` | Plugin packages |
-| `demo/` | Demo server: its example commands as the `demo` module (`echo`, `status`, `time`, `hello`, `math`, `system`, `hash`, `base64`), jobs |
+| `demo/` | Demo server: its example commands as the `demo` module (`echo`, `status`, `time`, `hello`, `math`, `system`, `hash`, `base64`), jobs, the example flows (`demo/flows/*.flow.yaml`) and example jobs (`demo/Jobs/*.job.yaml`) as read-only files, and the demo people of their tasks: `ann` (group `finance`) and `bob` (group `it`), password `demo`, next to `root`/`root` |
 | `tests/Qodalis.Cli.Tests` | xUnit tests |
 
 Work on `feature/*` branches and open pull requests into `develop`. Pushes to `main` publish the NuGet packages and the Docker image.
