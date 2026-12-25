@@ -853,6 +853,9 @@ public sealed class FlowEngine
     /// <summary>The run waits: one checkpoint with the buffered rows, the claim released, and a wake-up when it is due soon.</summary>
     private async Task<bool> ParkAsync(Work w, string wakeAt)
     {
+        // maxRunDays bounds every wait: a run is due at the latest the moment it is older than the days it may live (then it ends timed_out)
+        var lifeEnd = Iso((w.Run.StartedAt != null ? ParseIso(w.Run.StartedAt) : Now()).AddMilliseconds(MaxRunDays * 86_400_000d + 1));
+        if (string.CompareOrdinal(lifeEnd, wakeAt) < 0) wakeAt = lifeEnd;
         if (!await CheckpointAsync(w, n => n with { Status = FlowRunStatuses.Waiting, WakeAt = wakeAt, ClaimToken = null, LeaseUntil = null })) return false;
         await EmitAsync(w, "flow:run-waiting");
         var delay = ParseIso(wakeAt) - Now();
