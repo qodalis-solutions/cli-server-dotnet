@@ -551,6 +551,8 @@ public sealed class InMemoryFlowsStore : IFlowsStore
                     if (kept.Count == 0) _kept.Remove(run.Id);
                 }
             }
+            // A run parked while its row has a cancel requested is due at once
+            if (saved.Status == FlowRunStatuses.Waiting && current.CancelRequested) saved = saved with { WakeAt = FlowTime.Epoch };
             _runs[run.Id] = saved;
             if (current.DedupKey != run.DedupKey)
             {

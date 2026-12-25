@@ -86,6 +86,28 @@ public class FlowsSignalBeforeParkTests
     }
 
     [Fact]
+    public async Task ACancelThatLandsBetweenAStepStartingAndItsPark_IsNotLost_TheRunEndsCancelled()
+    {
+        await using var env = new FlowsServiceEnv(new FlowsServiceEnvOptions { People = new Dictionary<string, List<string>> { ["ann"] = [] } });
+        await env.StartAsync();
+        await PublishAsync(env, "ask", Definition(
+            [Node("trigger", "trigger.manual"), Node("ask", "human.task", new JsonObject { ["title"] = "Approve?", ["actors"] = new JsonObject { ["users"] = new JsonArray("ann") } }),
+             Node("yes", "control.end", new JsonObject { ["output"] = "approved" })],
+            [Edge("trigger", "ask"), Edge("ask", "yes", "approve")]));
+        var hold = new Hold(env);
+        var runId = await env.Service.StartRunAsync("ask", new FlowRunRequest { Input = new JsonObject() }, Root);
+        var settling = env.SettleAsync();
+        await hold.Reached;
+        // the step has made its task and not parked yet: the cancel finds the run `running`, so only the park can notice it
+        Assert.Equal("running", (await env.Service.RunAsync(Root, runId)).Status);
+        await env.Service.CancelAsync(Root, runId);
+        hold.Release();
+        await settling;
+        await env.SettleAsync();
+        Assert.Equal("cancelled", (await env.Service.RunAsync(Root, runId)).Status);
+    }
+
+    [Fact]
     public async Task AChildRunThatFinishesBeforeTheParentParks_TheParentTakesItsOutput()
     {
         await using var env = new FlowsServiceEnv();

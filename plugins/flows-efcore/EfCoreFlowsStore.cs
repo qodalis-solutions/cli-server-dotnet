@@ -972,7 +972,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     /// <summary>
     /// <c>queued</c>, <c>waiting</c> and due, or <c>running</c> with an expired or released lease: the condition the claim's update repeats. A cancel asked on a waiting run
-    /// made its <c>WakeAt</c> the epoch, so it is due; no clause looks at <c>CancelRequested</c>. Translated to SQL, never evaluated on the client.
+    /// made its <c>WakeAt</c> the epoch, and a run saved as waiting over a stored cancel gets the epoch too (SaveRunAsync), so it is due; no clause looks at <c>CancelRequested</c>. Translated to SQL, never evaluated on the client.
     /// </summary>
     private static Expression<Func<FlowRunEntity, bool>> Due(string now) => r =>
         r.Status == FlowRunStatuses.Queued
@@ -1041,6 +1041,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             }
             var touch = next != pending;
             var e = ToEntity(write);
+            var parks = e.Status == FlowRunStatuses.Waiting;
             // The claim is the guard. CancelRequested is written only by RequestCancelAsync: a cancel made while the run works is not overwritten
             var written = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == run.Id && r.ClaimToken == claimToken && r.PendingJson == pending).ExecuteUpdateAsync(s =>
             {
@@ -1048,7 +1049,8 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                     .SetProperty(r => r.TriggerJson, e.TriggerJson).SetProperty(r => r.InputJson, e.InputJson).SetProperty(r => r.StateJson, e.StateJson).SetProperty(r => r.OutputJson, e.OutputJson)
                     .SetProperty(r => r.ErrorJson, e.ErrorJson).SetProperty(r => r.DraftDefinitionJson, e.DraftDefinitionJson).SetProperty(r => r.CorrelationId, e.CorrelationId)
                     .SetProperty(r => r.Hops, e.Hops).SetProperty(r => r.DedupKey, e.DedupKey).SetProperty(r => r.StartedBy, e.StartedBy).SetProperty(r => r.CreatedAt, e.CreatedAt)
-                    .SetProperty(r => r.StartedAt, e.StartedAt).SetProperty(r => r.CompletedAt, e.CompletedAt).SetProperty(r => r.WakeAt, e.WakeAt).SetProperty(r => r.ClaimToken, e.ClaimToken)
+                    .SetProperty(r => r.StartedAt, e.StartedAt).SetProperty(r => r.CompletedAt, e.CompletedAt)// A run parked while its row has a cancel requested is due at once: the stored flag decides, in the same statement, so a cancel is never lost
+                    .SetProperty(r => r.WakeAt, r => parks && r.CancelRequested ? FlowTime.Epoch : e.WakeAt).SetProperty(r => r.ClaimToken, e.ClaimToken)
                     .SetProperty(r => r.LeaseUntil, e.LeaseUntil);
                 // Only the signal and park paths write it, never an ordinary checkpoint
                 if (touch) s.SetProperty(r => r.PendingJson, next);
