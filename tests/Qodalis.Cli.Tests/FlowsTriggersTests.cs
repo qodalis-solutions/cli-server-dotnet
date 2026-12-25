@@ -83,6 +83,9 @@ internal sealed class TriggersEnvOptions
 
     /// <summary>The event catalog the triggers and the validation read (null: every type is undeclared).</summary>
     public Qodalis.Cli.Events.CliEventCatalog? Catalog { get; init; }
+
+    /// <summary>What the triggers report to the events subscribers service (contract 27.1).</summary>
+    public Action<string, CliEventSubscriberOutcome>? Count { get; init; }
 }
 
 /// <summary>The triggers test environment (the port of Node's <c>env()</c>): a fake clock, the real bus, a store that counts its calls, the service and the triggers.</summary>
@@ -117,6 +120,7 @@ internal sealed class TriggersEnv : IAsyncDisposable
             },
             Wake = () => Interlocked.Increment(ref _wakes),
             Catalog = () => options.Catalog,
+            Count = options.Count,
         });
         Service = new FlowsService(new FlowsServiceOptions
         {

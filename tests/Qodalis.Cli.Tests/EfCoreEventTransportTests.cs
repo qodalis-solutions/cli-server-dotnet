@@ -131,6 +131,23 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
         _ = t;
     }
 
+    [SkippableFact]
+    public async Task TheBusCountsWhatTheTransportReports_DeliveriesFailuresRetriesAndDeadLetters()
+    {
+        var (a, _) = Copy("copy-a");
+        a.Subscribe("t:*", (e, _) => e.Type == "t:bad" ? throw new InvalidOperationException("nope") : Task.CompletedTask, new CliEventSubscribeOptions { Group = "t.counted", MaxAttempts = 2, Source = "plug" });
+        await a.StartAsync();
+        await a.PublishAsync("t:good");
+        await a.PublishAsync("t:bad");
+        var stats = a.Stats!;
+        Assert.True(await UntilAsync(() => stats.SubscriberCounter("t.counted") is { DeadLettered: 1 }));
+        var counter = stats.SubscriberCounter("t.counted")!;
+        Assert.Equal((1L, 2L, 1L, 1L, "nope"), (counter.Delivered, counter.Failed, counter.Retried, counter.DeadLettered, counter.LastError));
+        Assert.Equal(("plug", "t:*"), (counter.Meta.Source, counter.Meta.Pattern));
+        Assert.Equal(1L, stats.TypeCounter("t:good")!.Delivered);
+        Assert.Equal(0L, stats.TypeCounter("t:bad")!.Delivered);
+    }
+
     private static Task<(IReadOnlyList<CliEventDeadLetter> Items, int Total)> DeadAsync(CliEventBus bus, string group) => bus.DeadLettersAsync(group, 1, 50);
 
     [SkippableFact]
