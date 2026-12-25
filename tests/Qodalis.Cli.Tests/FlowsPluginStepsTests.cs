@@ -313,6 +313,8 @@ public class FlowsPluginStepsIntegrationTests
                 {
                     cli.AddJob(new DummyJob(), o => { o.Id = "nightly"; o.Name = "Nightly job"; });
                     cli.AddJob(new DummyJob(TimeSpan.FromMilliseconds(400)), o => { o.Id = "slow"; o.Name = "Slow job"; o.OverlapPolicy = JobOverlapPolicy.Queue; o.MaxConcurrentRuns = 1; });
+                    // never ends in a test's time (the host's stop cancels it): a limit on the wait ends before it, however slow the machine is
+                    cli.AddJob(new DummyJob(TimeSpan.FromMinutes(5)), o => { o.Id = "hang"; o.Name = "Hanging job"; o.MaxConcurrentRuns = 1; });
                     cli.AddJob(new DummyJob(fail: true), o => { o.Id = "broken"; o.Name = "Broken"; o.MaxRetries = 0; });
                     cli.AddJob(new ParamsJob(), o => { o.Id = "paramed"; o.Name = "Paramed"; o.MaxRetries = 0; });
                 }
@@ -548,11 +550,11 @@ public class FlowsPluginStepsIntegrationTests
         Assert.Equal("the job Broken failed: boom", failed.Message);
         Assert.Equal("failed", (string?)failed.Output!["status"]);
         Assert.False(string.IsNullOrEmpty((string?)failed.Output["runId"]));
-        // the slow job takes 400 ms: a limit of 200 ms ends the wait, and the output still names the run
-        var limited = Ctx(J("""{"job":"slow","wait":true}"""), ["jobs:manage"], timeoutMs: 200);
+        // a job that does not end: a limit of 1.5 s ends the wait (long enough for the run to start on a busy machine), and the output still names the run
+        var limited = Ctx(J("""{"job":"hang","wait":true}"""), ["jobs:manage"], timeoutMs: 1500);
         var timedOut = await Assert.ThrowsAsync<FlowStepException>(() => step.Execute!(limited, CancellationToken.None));
         Assert.Equal("step_error", timedOut.Code);
-        Assert.Equal("the run of Slow job did not finish in time", timedOut.Message);
+        Assert.Equal("the run of Hanging job did not finish in time", timedOut.Message);
         Assert.False(string.IsNullOrEmpty((string?)timedOut.Output!["runId"]));
         // a cancelled flow run stops the wait without a step error
         using var cts = new CancellationTokenSource(80);

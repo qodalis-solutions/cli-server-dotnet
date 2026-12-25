@@ -119,9 +119,8 @@ public sealed class CliPromptStream : IDisposable
         lock (_gate)
         {
             if (_pending == null || !string.Equals(_pendingId, promptId, StringComparison.Ordinal)) return false;
+            // Left in place (WaitAsync clears it): an answer that comes before the wait started must still be found by it, and a second answer finds the prompt answered
             pending = _pending;
-            _pending = null;
-            _pendingId = null;
         }
         // Detach the value from the request's JSON document
         return pending.TrySetResult(answer.Cancelled ? answer : new CliPromptAnswer(false, answer.Value.Clone()));

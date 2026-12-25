@@ -334,7 +334,8 @@ public sealed class DockerComposeTests : ComposeTestBase
     [Fact]
     public async Task Up_AStackHasAtMostOneRunningUp_TheOthersAreFree_ItCountsTowardsTheFiveRunningOperations()
     {
-        var (h, api) = await Start(With(s => s, composeTimeout: TimeSpan.FromMilliseconds(1500)));
+        // the fake compose sleeps 30 s and the timeout ends each run: long enough that no run ends before the sixth request, even on a busy machine
+        var (h, api) = await Start(With(s => s, composeTimeout: TimeSpan.FromSeconds(8)));
         foreach (var n in new[] { "slow-a", "slow-b", "slow-c", "slow-d", "slow-e", "slow-f" }) StackFile(h.ComposeRoot, n);
         Assert.Equal(202, (await api.Post("/admin/stacks/slow-a/up", new { })).Status);
         var again = await api.Post("/admin/stacks/slow-a/up", new { });
@@ -342,7 +343,7 @@ public sealed class DockerComposeTests : ComposeTestBase
         foreach (var n in new[] { "slow-b", "slow-c", "slow-d", "slow-e" }) Assert.Equal(202, (await api.Post($"/admin/stacks/{n}/up", new { })).Status);
         var sixth = await api.Post("/admin/stacks/slow-f/up", new { });
         Assert.Equal((409, "too many operations are running (5 at most)"), (sixth.Status, sixth.Error));
-        await DockerApi.UntilAsync(async () => (await api.Get("/operations"))["operations"]!.AsArray().All(o => o!["state"]!.ToString() != "running"), 15000);
+        await DockerApi.UntilAsync(async () => (await api.Get("/operations"))["operations"]!.AsArray().All(o => o!["state"]!.ToString() != "running"), 40000);
         Assert.Equal(202, (await api.Post("/admin/stacks/slow-a/up", new { })).Status); // free again
     }
 
