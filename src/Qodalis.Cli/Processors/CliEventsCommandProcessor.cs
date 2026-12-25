@@ -125,6 +125,44 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                 if (incomplete) o.Warning("Incomplete: a plugin did not answer in time or failed.");
                 return 0;
             }));
+            list.Add(new Sub("stats", "Numbers of the events: totals, the busiest types and subscribers (events stats [--type <type>] [--subscriber <key>] [--top <n>])", [Qodalis.Cli.Security.CliRoutePolicy.EventsAdmin],
+                [P("type", "The numbers of one event type"), P("subscriber", "The numbers of one subscriber (its key, from `events subscribers --json`)"), P("top", "Rows of each table (1 to 100)", CommandParameterType.Number), P("json", "Print the result as JSON", CommandParameterType.Boolean)], async (c, o, ct) =>
+            {
+                var top = Int(c, "top", 10, 1, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                var type = Arg(c, "type") is { Length: > 0 } t && t != "true" ? t : null;
+                var subscriber = Arg(c, "subscriber") is { Length: > 0 } sub && sub != "true" ? sub : null;
+                try
+                {
+                    var answer = type != null ? Api().TypeStats(type) : subscriber != null ? await Api().SubscriberStatsAsync([subscriber], who(), ct) : await Api().StatsAsync(top, top, who(), ct);
+                    if (Flag(c, "json")) { o.Json(answer); return 0; }
+                    switch (answer)
+                    {
+                        case Events.CliEventStatsDisabled:
+                            o.Info("The event numbers are off (QCLI_EVENT_STATS=0).");
+                            break;
+                        case Events.CliEventTypeStatsAnswer a:
+                            o.Table(new[] { new object?[] { a.Type, a.Published, a.Delivered, a.Rate, a.LastPublishedAt ?? "" } }, [Col.Code("Type"), Col.Number("Published"), Col.Number("Delivered"), Col.Number("Per second"), Col.Text("Last published")]);
+                            break;
+                        case Events.CliEventSubscriberStatsAnswer a:
+                            o.Table(new[] { new object?[] { a.Key, a.Kind, a.Delivered, a.Failed, a.Retried, a.DeadLettered, a.Pending, a.InFlight, a.Dead, a.Rate } },
+                                [Col.Code("Key"), Col.Text("Kind"), Col.Number("Delivered"), Col.Number("Failed"), Col.Number("Retried"), Col.Number("Dead lettered"), Col.Number("Pending"), Col.Number("In flight"), Col.Number("Dead"), Col.Number("Per second")]);
+                            if (a.LastError != null) o.Warning($"Last error{(a.LastFailedAt != null ? $" ({a.LastFailedAt})" : "")}: {a.LastError}");
+                            break;
+                        case Events.CliEventStatsAnswer a:
+                            var totals = a.Totals;
+                            o.Table(new[] { new object?[] { totals.Published, totals.Delivered, totals.Failed, totals.Pending, totals.InFlight, totals.Dead, totals.SocketsSent, totals.SocketsDropped, totals.Connections, totals.Rates.Published, totals.Rates.Delivered, totals.Rates.Failed } },
+                                [Col.Number("Published"), Col.Number("Delivered"), Col.Number("Failed"), Col.Number("Pending"), Col.Number("In flight"), Col.Number("Dead"), Col.Number("Sockets sent"), Col.Number("Sockets dropped"), Col.Number("Connections"), Col.Number("Pub/s"), Col.Number("Del/s"), Col.Number("Fail/s")]);
+                            if (a.Types.Count > 0) o.Table(a.Types.Select(r => new object?[] { r.Type, r.Published, r.Delivered, r.Rate }), [Col.Code("Type"), Col.Number("Published"), Col.Number("Delivered"), Col.Number("Per second")]);
+                            if (a.Subscribers.Count > 0)
+                                o.Table(a.Subscribers.Select(r => new object?[] { r.Key, r.Title ?? "", r.Delivered, r.Failed, r.Pending, r.Dead, r.Rate }),
+                                    [Col.Code("Subscriber"), Col.Text("Title"), Col.Number("Delivered"), Col.Number("Failed"), Col.Number("Pending"), Col.Number("Dead"), Col.Number("Per second")]);
+                            o.Info($"Counting since {a.Since} on this copy ({a.Instances} cop{(a.Instances == 1 ? "y" : "ies")} in all).");
+                            break;
+                    }
+                    return 0;
+                }
+                catch (Events.CliStatsLookupException e) { o.Error($"Error: {e.Message}"); return 1; }
+            }));
             list.Add(new Sub("types", "The custom event types (events types [--json])", [ReadPermission], [P("json", "Print the result as JSON", CommandParameterType.Boolean)], (c, o, ct) =>
             {
                 var items = Api().CustomTypes(who());
