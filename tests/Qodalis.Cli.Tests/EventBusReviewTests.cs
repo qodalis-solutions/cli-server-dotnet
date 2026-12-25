@@ -211,3 +211,22 @@ public class EventBusReviewTests
         Assert.Null(seen.Single(e => e.Type == "g:after").CausationId);
     }
 }
+
+public class DeploymentIdTests
+{
+    [Theory]
+    [InlineData("prod-1", true)]
+    [InlineData("A_b-9", true)]
+    [InlineData("has space", false)]
+    [InlineData("dot.ted", false)]
+    [InlineData("0123456789012345678901234567890123", false)]
+    public void TheDeploymentId_IsLettersDigitsDashAndUnderscore_AtMost32(string id, bool valid)
+    {
+        var options = new Qodalis.Cli.Security.CliServerOptions { DeploymentId = id };
+        if (valid) Assert.Equal(id, options.ResolveDeploymentId());
+        else Assert.Throws<InvalidOperationException>(() => options.ResolveDeploymentId());
+    }
+
+    [Fact]
+    public void WithoutAnId_NoneIsSet() => Assert.Null(new Qodalis.Cli.Security.CliServerOptions().ResolveDeploymentId());
+}

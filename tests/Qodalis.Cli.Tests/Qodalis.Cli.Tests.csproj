@@ -81,6 +81,7 @@
     <ProjectReference Include="..\..\plugins\flows\Qodalis.Cli.Plugin.Flows.csproj" />
     <ProjectReference Include="..\..\plugins\flows-efcore\Qodalis.Cli.Plugin.Flows.EfCore.csproj" />
     <ProjectReference Include="..\..\plugins\events-efcore\Qodalis.Cli.Plugin.Events.EfCore.csproj" />
+    <ProjectReference Include="..\..\plugins\events-rabbitmq\Qodalis.Cli.Plugin.Events.RabbitMq.csproj" />
     <ProjectReference Include="..\..\plugins\reports\Qodalis.Cli.Plugin.Reports.csproj" />
     <ProjectReference Include="..\..\plugins\reports-xlsx\Qodalis.Cli.Plugin.Reports.Xlsx.csproj" />
     <ProjectReference Include="..\..\plugins\identity\Qodalis.Cli.Plugin.Identity.csproj" />
