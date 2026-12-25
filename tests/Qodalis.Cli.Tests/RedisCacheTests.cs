@@ -187,7 +187,7 @@ public sealed class RedisCacheTests : IAsyncLifetime
     }
 
     /// <summary>A copy: its own bus (instance id) over the shared transport, and its own cache over the shared Redis.</summary>
-    private async Task<(CliCache Cache, CliEventBus Bus)> CopyAsync(string id, string mode, string prefix, string? bridge, Func<RedisCacheStoreOptions, RedisCacheStore>? back = null, TimeSpan[]? retry = null)
+    private async Task<(CliCache Cache, CliEventBus Bus)> CopyAsync(string id, string mode, string prefix, string? bridge, Func<RedisCacheStoreOptions, RedisCacheStore>? back = null, TimeSpan[]? retry = null, TimeProvider? time = null)
     {
         CliEventBus bus;
         if (bridge == null)
@@ -210,7 +210,7 @@ public sealed class RedisCacheTests : IAsyncLifetime
         }
         _disposables.Add(bus);
         var redis = back != null ? Store(prefix, back) : Store(prefix);
-        ICliCacheStore store = mode == "redis" ? redis : new HybridCacheStore(redis, new MemoryCacheStore(new MemoryCacheStoreOptions { MaxEntries = 2000 }), null, retry);
+        ICliCacheStore store = mode == "redis" ? redis : new HybridCacheStore(redis, new MemoryCacheStore(new MemoryCacheStoreOptions { MaxEntries = 2000 }), time, retry);
         var cache = new CliCache(new CliCacheInit { Store = store, Bus = bus });
         _disposables.Add(cache);
         await bus.StartAsync();
@@ -406,6 +406,49 @@ public sealed class RedisCacheTests : IAsyncLifetime
         Assert.True(await (await RawAsync()).KeyExistsAsync(prefix + "s:k")); // still behind: the delete was refused
         // b's handler of the announcement may run just after the test's own subscriber: wait for the miss
         Assert.True(await UntilAsync(async () => !(await b.GetAsync<string>("s:k")).Found), "b still reads the entry Redis kept");
+    }
+
+    [SkippableFact]
+    public async Task APendingAnnouncement_IsForgottenAfter60Seconds()
+    {
+        Skip.If(Url == null, "QCLI_TEST_REDIS names a Redis");
+        var prefix = NewPrefix();
+        var bridge = NewBridge();
+        RefusingRedis? refusing = null;
+        // a retry that never comes inside the test, so the old entry stays in Redis
+        var (a, _) = await CopyAsync("copy-a", "hybrid", prefix, bridge, o => refusing = new RefusingRedis(o), retry: [TimeSpan.FromMinutes(10)]);
+        var clock = new Qodalis.Cli.Tests.Helpers.FakeTimeProvider();
+        var (b, _) = await CopyAsync("copy-b", "hybrid", prefix, bridge, time: clock);
+        await a.SetAsync("s:k", "1");
+        refusing!.Refuse = 1;
+        await a.DeleteAsync("s:k");
+        Assert.True(await UntilAsync(async () => !(await b.GetAsync<string>("s:k")).Found), "b still reads the entry Redis kept");
+        Assert.True(await (await RawAsync()).KeyExistsAsync(prefix + "s:k")); // only the announcement hides it
+        clock.Advance(TimeSpan.FromSeconds(59));
+        Assert.False((await b.GetAsync<string>("s:k")).Found);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.True((await b.GetAsync<string>("s:k")).Found); // 60 seconds passed: read from Redis again
+    }
+
+    [SkippableFact]
+    public async Task APendingAnnouncement_IsLiftedByTheFollowUpAnnouncementWithoutPending()
+    {
+        Skip.If(Url == null, "QCLI_TEST_REDIS names a Redis");
+        var prefix = NewPrefix();
+        var bridge = NewBridge();
+        RefusingRedis? refusing = null;
+        var (a, _) = await CopyAsync("copy-a", "hybrid", prefix, bridge, o => refusing = new RefusingRedis(o), retry: [TimeSpan.FromSeconds(2)]);
+        var (b, _) = await CopyAsync("copy-b", "hybrid", prefix, bridge);
+        var (c, _) = await CopyAsync("copy-c", "hybrid", prefix, bridge);
+        await a.SetAsync("s:k", "1");
+        refusing!.Refuse = 1;
+        await a.DeleteAsync("s:k");
+        Assert.True(await UntilAsync(async () => !(await b.GetAsync<string>("s:k")).Found), "b still reads the entry Redis kept");
+        // a's retry deletes the entry in Redis and announces it again without pending
+        Assert.True(await UntilAsync(async () => !await (await RawAsync()).KeyExistsAsync(prefix + "s:k"), 10_000), "the refused delete was never retried");
+        // a new key is announced by nobody: b sees it only when its pending mark was lifted
+        await c.SetAsync("s:k", "2");
+        Assert.True(await UntilAsync(async () => (await b.GetAsync<string>("s:k")).Found), "b kept treating the key as missing after the retrying copy announced success");
     }
 
     [SkippableFact]
