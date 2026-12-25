@@ -512,7 +512,16 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             _groups[group.Name] = runtime;
         }
         if (known != null) await DetachAsync(known);
-        if (_connection != null) await AttachAsync(runtime);
+        // Under the gate a connect holds while it attaches the groups it found: a group added meanwhile is attached by one of the two, never both
+        await _connectGate.WaitAsync(ct);
+        try
+        {
+            if (_connection != null && runtime.Channel == null) await AttachAsync(runtime);
+        }
+        finally
+        {
+            _connectGate.Release();
+        }
     }
 
     /// <inheritdoc />
