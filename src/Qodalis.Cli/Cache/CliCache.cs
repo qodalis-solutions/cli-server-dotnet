@@ -57,7 +57,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
     private readonly ICliServiceHealth? _health;
     private readonly TimeSpan _lockFor;
     private readonly ConcurrentDictionary<string, Counters> _counters = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Task<string>> _flights = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (Task<string> Task, string Generation)> _flights = new(StringComparer.Ordinal);
     private readonly HashSet<string> _refreshing = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, long> _refreshBackoff = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _namespaceOwners = new(StringComparer.Ordinal);
@@ -347,9 +347,12 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         TaskCompletionSource<string> tcs;
         lock (_flights)
         {
-            if (_flights.TryGetValue(key, out var existing)) return existing;
+            var generation = GenerationOf(CliCacheLimitsAndNames.NamespaceOf(key));
+            // A flight started before a delete in this namespace may carry what the delete meant to remove (a kicked session's principal): a caller that comes
+            // after the delete starts a flight of its own (contract 22)
+            if (_flights.TryGetValue(key, out var existing) && existing.Generation == generation) return existing.Task;
             tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _flights[key] = tcs.Task;
+            _flights[key] = (tcs.Task, generation);
         }
         _ = Task.Run(async () =>
         {
@@ -365,7 +368,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
             }
             lock (_flights)
             {
-                if (_flights.TryGetValue(key, out var t) && ReferenceEquals(t, tcs.Task)) _flights.Remove(key);
+                if (_flights.TryGetValue(key, out var t) && ReferenceEquals(t.Task, tcs.Task)) _flights.Remove(key);
             }
             if (error != null) tcs.SetException(error);
             else tcs.SetResult(json!);
