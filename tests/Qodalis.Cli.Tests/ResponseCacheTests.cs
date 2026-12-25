@@ -73,6 +73,15 @@ public sealed class ResponseCacheTestController : ControllerBase
         return Content($"page {page}", "text/plain");
     }
 
+    [HttpGet("cors"), CliResponseCache(Ttl = 60)]
+    public IActionResult Cors()
+    {
+        Interlocked.Increment(ref Calls);
+        Response.Headers["Access-Control-Allow-Origin"] = Request.Headers.Origin.ToString();
+        Response.Headers["X-Request-Id"] = Guid.NewGuid().ToString();
+        return Content("cors", "text/plain");
+    }
+
     [HttpGet("mixed/{id}"), CliResponseCache(Ttl = 60)]
     public IActionResult Mixed(string id)
     {
@@ -305,5 +314,18 @@ public sealed class ResponseCacheTests : IAsyncLifetime
         await _client.GetAsync("/rc/mixed/good");
         var second = await _client.GetAsync("/rc/mixed/good");
         Assert.Equal("HIT", XCache(second));
+    }
+
+    [Fact]
+    public async Task AccessControlAndRequestIdHeaders_AreNeverStored_SoAHitCarriesNoOtherCallersOrigin()
+    {
+        var first = new HttpRequestMessage(HttpMethod.Get, "/rc/cors");
+        first.Headers.TryAddWithoutValidation("Origin", "https://a.example");
+        var a = await _client.SendAsync(first);
+        Assert.Equal("https://a.example", a.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        var hit = await _client.GetAsync("/rc/cors");
+        Assert.Equal("HIT", XCache(hit));
+        Assert.False(hit.Headers.Contains("Access-Control-Allow-Origin"));
+        Assert.False(hit.Headers.Contains("X-Request-Id"));
     }
 }

@@ -243,7 +243,8 @@ public sealed class CliResponseCacheFilter : IAsyncResourceFilter
             var headers = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, values) in response.Headers)
             {
-                if (NotReplayed.Contains(name)) continue;
+                // Set for the request (CORS, the request id), not for the answer: replayed it would hand one caller's to every other
+                if (NotReplayed.Contains(name) || name.StartsWith("access-control-", StringComparison.OrdinalIgnoreCase) || name is "X-Request-Id" or "X-Correlation-Id" or "traceparent" or "tracestate" or "Request-Id") continue;
                 headers[name.ToLowerInvariant()] = values.ToArray()!;
             }
             var utf8 = IsUtf8(body);
