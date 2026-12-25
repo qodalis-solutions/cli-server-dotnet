@@ -27,6 +27,14 @@ public sealed class ResponseCacheTestController : ControllerBase
         return Content($"plain {a} {Request.Headers.AcceptLanguage}", "text/plain; charset=utf-8");
     }
 
+    /// <summary>Like <c>plain</c>, with a TTL no slow machine can outlast while a test writes 200 variants.</summary>
+    [HttpGet("variants"), CliResponseCache(Ttl = 3600)]
+    public IActionResult Variants([FromQuery] string? a)
+    {
+        Interlocked.Increment(ref Calls);
+        return Content($"variants {a}", "text/plain; charset=utf-8");
+    }
+
     [HttpGet("item/{id}"), CliResponseCache(Ttl = 60, Tags = ["rc:item:{id}"])]
     public IActionResult Item(string id)
     {
@@ -253,13 +261,13 @@ public sealed class ResponseCacheTests : IAsyncLifetime
     [Fact]
     public async Task APathHoldsAtMost200Variants_BeyondThatAnswersAreNotStored()
     {
-        for (var i = 0; i < 200; i++) await _client.GetAsync($"/rc/plain?a={i}");
+        for (var i = 0; i < 200; i++) await _client.GetAsync($"/rc/variants?a={i}");
         Assert.Equal(200, ResponseCacheTestController.Calls);
-        await _client.GetAsync("/rc/plain?a=extra");
-        var again = await _client.GetAsync("/rc/plain?a=extra");
+        await _client.GetAsync("/rc/variants?a=extra");
+        var again = await _client.GetAsync("/rc/variants?a=extra");
         Assert.Equal("none", XCache(again)); // over the bound it runs uncaptured
         Assert.Equal(202, ResponseCacheTestController.Calls);
-        Assert.Equal("HIT", XCache(await _client.GetAsync("/rc/plain?a=7")));
+        Assert.Equal("HIT", XCache(await _client.GetAsync("/rc/variants?a=7")));
     }
 
     [Fact]
