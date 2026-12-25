@@ -23,18 +23,16 @@ public sealed class FlowSubflowService : IAsyncDisposable
     private readonly IFlowsStore _store;
     private readonly ILogger? _logger;
     private readonly TimeProvider _time;
-    private readonly IReadOnlyList<TimeSpan> _retries;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<Task, byte> _background = new();
     private int _disposed;
 
-    public FlowSubflowService(Func<FlowsService> service, IFlowsStore store, TimeProvider? time = null, ILogger? logger = null, IReadOnlyList<TimeSpan>? retries = null)
+    public FlowSubflowService(Func<FlowsService> service, IFlowsStore store, TimeProvider? time = null, ILogger? logger = null)
     {
         _service = service;
         _store = store;
         _time = time ?? TimeProvider.System;
         _logger = logger;
-        _retries = retries ?? [TimeSpan.Zero, TimeSpan.FromMilliseconds(250), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30)];
     }
 
     /// <summary>Notifications of ended runs still in flight (tests wait for it).</summary>
@@ -93,15 +91,8 @@ public sealed class FlowSubflowService : IAsyncDisposable
             ? new FlowSignalResult("out", child.Output?.DeepClone())
             : new FlowSignalResult(Error: new FlowStepErrorInfo("subflow_failed",
                 $"the flow {child.FlowName} {(child.Status == FlowRunStatuses.TimedOut ? "timed out" : child.Status)}{(child.Error != null ? $" ({FlowModel.Text(child.Error, "code")}: {FlowModel.Text(child.Error, "message")})" : "")}"));
-        // The parent may still be parking its step when a quick child ends: try again a few times
-        foreach (var delay in _retries)
-        {
-            if (delay > TimeSpan.Zero) await Task.Delay(delay, _time, _cts.Token);
-            if (await _service().SignalAsync(parentRun, node, visit, result, _cts.Token)) return;
-            var run = await _store.GetRunAsync(parentRun, _cts.Token);
-            if (run == null || FlowRunStatuses.Finished.Contains(run.Status)) return;
-        }
-        _logger?.LogWarning("flows: the run {Run} did not take the result of its subflow {Child}", parentRun, child.Id);
+        // A parent that has not parked yet keeps the signal for its park (the store does it); false means the parent ended or moved on
+        await _service().SignalAsync(parentRun, node, visit, result, _cts.Token);
     }
 
     /// <summary>The child a step of this run waits for (its row is <c>waiting</c>, or closed with the run: <c>cancelled</c> or <c>timed_out</c>).</summary>

@@ -67,8 +67,8 @@ internal static class FlowsStoreSeed
         Assert.Equal("persisted_action", (await store.GetActionAsync("persisted_action"))!.Name);
         Assert.Equal((flowId, Hook), (await store.FlowOfHookAsync(Hook), await store.HookOfFlowAsync(flowId)));
         // the parked run still takes its signal, once
-        Assert.True(await store.SignalRunAsync("run-persisted", "ask", 1, new FlowSignalResult("approve"), FlowsStoreContract.At(50)));
-        Assert.False(await store.SignalRunAsync("run-persisted", "ask", 1, new FlowSignalResult("approve"), FlowsStoreContract.At(51)));
+        Assert.Equal(FlowSignalOutcome.Delivered, await store.SignalRunAsync("run-persisted", "ask", 1, new FlowSignalResult("approve"), FlowsStoreContract.At(50)));
+        Assert.Equal(FlowSignalOutcome.NotWaiting, await store.SignalRunAsync("run-persisted", "ask", 1, new FlowSignalResult("approve"), FlowsStoreContract.At(51)));
     }
 }
 

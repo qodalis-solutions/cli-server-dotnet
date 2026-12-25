@@ -708,17 +708,53 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         await Store.InsertRunAsync(Parked("r2", false));
         await Store.InsertRunAsync(Run(f.Id, r => r with { Id = "r3" }));
         var yes = new Qodalis.Cli.Abstractions.Flows.FlowSignalResult("yes");
-        Assert.False(await Store.SignalRunAsync("r1", "ask", 1, yes, At(50)));
-        Assert.False(await Store.SignalRunAsync("r1", "x", 2, yes, At(50)));
-        Assert.False(await Store.SignalRunAsync("r2", "ask", 2, yes, At(50)));
-        Assert.False(await Store.SignalRunAsync("r3", "ask", 2, yes, At(50)));
-        Assert.False(await Store.SignalRunAsync("nope", "ask", 2, yes, At(50)));
-        Assert.True(await Store.SignalRunAsync("r1", "ask", 2, new Qodalis.Cli.Abstractions.Flows.FlowSignalResult("yes", Obj("{\"a\":1}")), At(50)));
-        Assert.False(await Store.SignalRunAsync("r1", "ask", 2, new Qodalis.Cli.Abstractions.Flows.FlowSignalResult("no"), At(60)));
+        Assert.Equal(FlowSignalOutcome.NotWaiting, await Store.SignalRunAsync("r1", "ask", 1, yes, At(50)));
+        Assert.Equal(FlowSignalOutcome.NotWaiting, await Store.SignalRunAsync("r1", "x", 2, yes, At(50)));
+        Assert.Equal(FlowSignalOutcome.NotWaiting, await Store.SignalRunAsync("r2", "ask", 2, yes, At(50)));
+        Assert.Equal(FlowSignalOutcome.NotWaiting, await Store.SignalRunAsync("r3", "ask", 2, yes, At(50)));
+        Assert.Equal(FlowSignalOutcome.NotWaiting, await Store.SignalRunAsync("nope", "ask", 2, yes, At(50)));
+        Assert.Equal(FlowSignalOutcome.Delivered, await Store.SignalRunAsync("r1", "ask", 2, new Qodalis.Cli.Abstractions.Flows.FlowSignalResult("yes", Obj("{\"a\":1}")), At(50)));
+        Assert.Equal(FlowSignalOutcome.NotWaiting, await Store.SignalRunAsync("r1", "ask", 2, new Qodalis.Cli.Abstractions.Flows.FlowSignalResult("no"), At(60)));
         var read = (await Store.GetRunAsync("r1"))!;
         Assert.Equal("waiting", read.Status);
         Assert.Equal(At(50), read.WakeAt);
         SameJson(Obj("{\"port\":\"yes\",\"output\":{\"a\":1}}"), ((JsonArray)read.State["tokens"]!)[0]!["result"]);
+    }
+
+    [Fact]
+    public async Task SignalRun_KeepsASignalForAStepThatIsStillExecuting_SaveRunHandsItOverAsTheRunParks_OrDropsItWithAFinishedRun()
+    {
+        var f = Flow();
+        await Store.InsertFlowAsync(f);
+        FlowRunRecord Running(string id) => Run(f.Id, r => r with
+        {
+            Id = id, Status = FlowRunStatuses.Running, ClaimToken = "c-" + id, LeaseUntil = At(100),
+            State = Obj("{\"tokens\":[{\"id\":\"t\",\"nodeId\":\"ask\",\"visit\":1,\"attempt\":1}],\"vars\":{},\"steps\":{},\"visits\":{\"ask\":1},\"stepCount\":1}"),
+        });
+        await Store.InsertRunAsync(Running("k1"));
+        await Store.InsertRunAsync(Running("k2"));
+        var approve = new Qodalis.Cli.Abstractions.Flows.FlowSignalResult("approve", Obj("{\"by\":\"ann\"}"));
+        // the token is on the step but not parked: kept, once per visit; another node or visit is not kept
+        Assert.Equal(FlowSignalOutcome.Recorded, await Store.SignalRunAsync("k1", "ask", 1, approve, At(50)));
+        Assert.Equal(FlowSignalOutcome.Recorded, await Store.SignalRunAsync("k1", "ask", 1, new Qodalis.Cli.Abstractions.Flows.FlowSignalResult("reject"), At(51)));
+        Assert.Equal(FlowSignalOutcome.NotWaiting, await Store.SignalRunAsync("k1", "other", 1, approve, At(50)));
+        Assert.Equal(FlowSignalOutcome.NotWaiting, await Store.SignalRunAsync("k1", "ask", 2, approve, At(50)));
+        Assert.Equal("running", (await Store.GetRunAsync("k1"))!.Status);
+        // the park: the kept signal (the first one) is in the token and the run is due at once
+        var read = (await Store.GetRunAsync("k1"))!;
+        var parkedState = Obj("{\"tokens\":[{\"id\":\"t\",\"nodeId\":\"ask\",\"visit\":1,\"attempt\":1,\"wait\":true,\"signal\":true}],\"vars\":{},\"steps\":{},\"visits\":{\"ask\":1},\"stepCount\":1}");
+        Assert.True(await Store.SaveRunAsync(read with { Status = FlowRunStatuses.Waiting, WakeAt = "9999-12-31T23:59:59.999Z", ClaimToken = null, LeaseUntil = null, State = parkedState }, "c-k1"));
+        var after = (await Store.GetRunAsync("k1"))!;
+        Assert.Equal("waiting", after.Status);
+        SameJson(Obj("{\"port\":\"approve\",\"output\":{\"by\":\"ann\"}}"), ((JsonArray)after.State["tokens"]!)[0]!["result"]);
+        Assert.True(string.CompareOrdinal(after.WakeAt, At(1)) < 0);
+        // taken once: a second signal finds the token with its result
+        Assert.Equal(FlowSignalOutcome.NotWaiting, await Store.SignalRunAsync("k1", "ask", 1, new Qodalis.Cli.Abstractions.Flows.FlowSignalResult("reject"), At(60)));
+        // a run that ends with a kept signal drops it with the run
+        Assert.Equal(FlowSignalOutcome.Recorded, await Store.SignalRunAsync("k2", "ask", 1, approve, At(50)));
+        var k2 = (await Store.GetRunAsync("k2"))!;
+        Assert.True(await Store.SaveRunAsync(k2 with { Status = FlowRunStatuses.Failed, ClaimToken = null, LeaseUntil = null, CompletedAt = At(70) }, "c-k2"));
+        Assert.Equal(FlowSignalOutcome.NotWaiting, await Store.SignalRunAsync("k2", "ask", 1, approve, At(80)));
     }
 
     [Fact]

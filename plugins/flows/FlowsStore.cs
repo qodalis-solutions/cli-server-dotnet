@@ -492,11 +492,14 @@ public interface IFlowsStore
     Task<FlowRunRecord?> RetryRunAsync(string runId, JsonObject state, CancellationToken ct = default);
 
     /// <summary>
-    /// Delivers <paramref name="result"/> to a <c>waiting</c> run parked for a signal at <paramref name="nodeId"/> and <paramref name="visit"/> (its token has <c>wait</c> and <c>signal</c> and no result yet):
-    /// the result goes into the token and the run's <c>WakeAt</c> becomes <paramref name="wakeAt"/>, so it is due. False (nothing written) when the run is not parked there
-    /// (finished, cancelled, already signalled, another node or visit, unknown).
+    /// Delivers <paramref name="result"/> to a run for the step at <paramref name="nodeId"/> and <paramref name="visit"/>, in one transaction that locks the run row.
+    /// A <c>waiting</c> run parked there on a signal (its token has <c>wait</c> and <c>signal</c> and no result): the result goes into the token and the run's <c>WakeAt</c> becomes
+    /// <paramref name="wakeAt"/> (<see cref="FlowSignalOutcome.Delivered"/>). An unfinished run whose token is on that node and visit but not parked yet (the step made something
+    /// answerable and is still executing): the signal is KEPT with the run, at most one per node and visit, a second is ignored (<see cref="FlowSignalOutcome.Recorded"/>);
+    /// <see cref="SaveRunAsync"/> hands it to the step in the write that parks it. <see cref="FlowSignalOutcome.NotWaiting"/> for anything else (gone, finished, another node or visit,
+    /// a result already). Kept signals go with the write that ends the run.
     /// </summary>
-    Task<bool> SignalRunAsync(string runId, string nodeId, int visit, FlowSignalResult result, string wakeAt, CancellationToken ct = default);
+    Task<FlowSignalOutcome> SignalRunAsync(string runId, string nodeId, int visit, FlowSignalResult result, string wakeAt, CancellationToken ct = default);
 
     /// <summary>Ordered by <c>Seq</c>.</summary>
     Task<FlowPage<FlowRunStepRecord>> ListStepsAsync(string runId, FlowPageRequest paging, CancellationToken ct = default);
@@ -516,6 +519,17 @@ public interface IFlowsStore
     Task<bool> SetHookAsync(string flowId, string token, string at, CancellationToken ct = default);
 }
 
+/// <summary>What <see cref="IFlowsStore.SignalRunAsync"/> did with a signal.</summary>
+public enum FlowSignalOutcome
+{
+    /// <summary>The run was parked on the signal: the result is in its token and it is due.</summary>
+    Delivered,
+    /// <summary>The step has not parked yet: the signal is kept with the run for the park.</summary>
+    Recorded,
+    /// <summary>Nothing to deliver to or keep for.</summary>
+    NotWaiting,
+}
+
 /// <summary>The signal primitive's rules on a run's state, shared by the stores: which token a signal may be delivered to, and the result as the token keeps it.</summary>
 public static class FlowSignals
 {
@@ -525,6 +539,34 @@ public static class FlowSignals
         && Qodalis.Cli.Expressions.FlowExpression.IsNumber(token["visit"], out var at) && (int)at == visit
         && Qodalis.Cli.Expressions.FlowExpression.IsBool(token["signal"], out var signal) && signal
         && token["result"] == null;
+
+    /// <summary>True when <paramref name="token"/> is on the node and visit and has no result yet (parked or not).</summary>
+    public static bool IsAt(JsonObject token, string nodeId, int visit) =>
+        FlowModel.Text(token, "nodeId") == nodeId
+        && Qodalis.Cli.Expressions.FlowExpression.IsNumber(token["visit"], out var at) && (int)at == visit
+        && token["result"] == null;
+
+    /// <summary>True when the token has <c>wait</c> (a timer or a subflow-less wait, not a signal): nothing to keep for it.</summary>
+    public static bool IsWaiting(JsonObject token) => Qodalis.Cli.Expressions.FlowExpression.IsBool(token["wait"], out var w) && w;
+
+    /// <summary>
+    /// The park of a run: when <paramref name="state"/>'s token is parked for a signal (and has no result) and <paramref name="kept"/> (<c>[{ nodeId, visit, result }]</c>) holds a signal for its node
+    /// and visit, removes that signal from <paramref name="kept"/>, sets it as the token's result and answers true (the run is due at once).
+    /// </summary>
+    public static bool TakeKept(JsonArray kept, JsonObject state)
+    {
+        if (state["tokens"] is not JsonArray { Count: > 0 } tokens || tokens[0] is not JsonObject tok) return false;
+        var nodeId = FlowModel.Text(tok, "nodeId") ?? "";
+        if (!Qodalis.Cli.Expressions.FlowExpression.IsNumber(tok["visit"], out var at) || !Delivers(tok, nodeId, (int)at)) return false;
+        for (var i = 0; i < kept.Count; i++)
+        {
+            if (kept[i] is not JsonObject k || FlowModel.Text(k, "nodeId") != nodeId || !Qodalis.Cli.Expressions.FlowExpression.IsNumber(k["visit"], out var kv) || (int)kv != (int)at) continue;
+            tok["result"] = (k["result"] as JsonObject ?? new JsonObject()).DeepClone();
+            kept.RemoveAt(i);
+            return true;
+        }
+        return false;
+    }
 
     /// <summary>The result as stored in the token: <c>{ port?, output?, vars?, error?: { code, message } }</c>.</summary>
     public static JsonObject ToJson(FlowSignalResult result)

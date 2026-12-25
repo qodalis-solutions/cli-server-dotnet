@@ -85,6 +85,9 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                     // The columns a later version added (RunnersJson) to a flows table of an earlier one
                     if (lease.Db.Model.FindEntityType(typeof(FlowEntity))?.GetTableName() is { } flowsTable)
                         await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, flowsTable, [nameof(FlowEntity.RunnersJson)], ct);
+                    // PendingJson (signals kept for a step that has not parked yet) on a runs table of an earlier version
+                    if (lease.Db.Model.FindEntityType(typeof(FlowRunEntity))?.GetTableName() is { } runsTable)
+                        await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, runsTable, [nameof(FlowRunEntity.PendingJson)], ct);
                     _initialized = true;
                 }
             }
@@ -985,36 +988,71 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     public async Task<bool> SaveRunAsync(FlowRunRecord run, string claimToken, FlowStepWrites? steps = null, CancellationToken ct = default)
     {
         await using var l = await OpenWriteAsync(ct);
-        await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
-        var e = ToEntity(run);
-        // The claim is the guard. CancelRequested is written only by RequestCancelAsync: a cancel made while the run works is not overwritten
-        var written = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == run.Id && r.ClaimToken == claimToken).ExecuteUpdateAsync(s => s
-            .SetProperty(r => r.FlowId, e.FlowId).SetProperty(r => r.FlowName, e.FlowName).SetProperty(r => r.FlowVersion, e.FlowVersion).SetProperty(r => r.Status, e.Status)
-            .SetProperty(r => r.TriggerJson, e.TriggerJson).SetProperty(r => r.InputJson, e.InputJson).SetProperty(r => r.StateJson, e.StateJson).SetProperty(r => r.OutputJson, e.OutputJson)
-            .SetProperty(r => r.ErrorJson, e.ErrorJson).SetProperty(r => r.DraftDefinitionJson, e.DraftDefinitionJson).SetProperty(r => r.CorrelationId, e.CorrelationId)
-            .SetProperty(r => r.Hops, e.Hops).SetProperty(r => r.DedupKey, e.DedupKey).SetProperty(r => r.StartedBy, e.StartedBy).SetProperty(r => r.CreatedAt, e.CreatedAt)
-            .SetProperty(r => r.StartedAt, e.StartedAt).SetProperty(r => r.CompletedAt, e.CompletedAt).SetProperty(r => r.WakeAt, e.WakeAt).SetProperty(r => r.ClaimToken, e.ClaimToken)
-            .SetProperty(r => r.LeaseUntil, e.LeaseUntil), ct);
-        if (written == 0) return false;
-        var inserts = steps?.Insert ?? [];
-        if (inserts.Count > 0)
+        // The kept signals (PendingJson) are read and guarded in the same transaction: a signal recorded between the read and the write fails the guard and the park starts over, so one
+        // of the two orders always sees the other
+        for (var attempt = 0; ; attempt++)
         {
-            var seqs = inserts.Select(x => x.Seq).ToList();
-            var runId = run.Id;
-            await l.Db.Set<FlowRunStepEntity>().Where(x => x.RunId == runId && seqs.Contains(x.Seq)).ExecuteDeleteAsync(ct);
-            await InsertManyAsync(l.Db, [.. inserts.Select(ToEntity)], StepColumns, StepChunkFor(l.Db.Database.ProviderName), ct);
+            await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
+            var held = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == run.Id && r.ClaimToken == claimToken).Select(r => new { r.PendingJson }).ToListAsync(ct);
+            if (held.Count == 0) return false;
+            var pending = held[0].PendingJson;
+            var next = pending;
+            var write = run;
+            if (pending != null && Read<JsonArray>(pending) is { } kept)
+            {
+                // Kept signals go with a finished run; a run that parks on a signal takes the one for its node and visit and is due at once
+                if (FlowRunStatuses.Finished.Contains(run.Status)) next = null;
+                else if (run.Status == FlowRunStatuses.Waiting)
+                {
+                    var state = (JsonObject)run.State.DeepClone();
+                    if (FlowSignals.TakeKept(kept, state))
+                    {
+                        write = run with { State = state, WakeAt = FlowTime.Epoch };
+                        next = kept.Count > 0 ? kept.ToJsonString() : null;
+                    }
+                }
+            }
+            var touch = next != pending;
+            var e = ToEntity(write);
+            // The claim is the guard. CancelRequested is written only by RequestCancelAsync: a cancel made while the run works is not overwritten
+            var written = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == run.Id && r.ClaimToken == claimToken && r.PendingJson == pending).ExecuteUpdateAsync(s =>
+            {
+                s.SetProperty(r => r.FlowId, e.FlowId).SetProperty(r => r.FlowName, e.FlowName).SetProperty(r => r.FlowVersion, e.FlowVersion).SetProperty(r => r.Status, e.Status)
+                    .SetProperty(r => r.TriggerJson, e.TriggerJson).SetProperty(r => r.InputJson, e.InputJson).SetProperty(r => r.StateJson, e.StateJson).SetProperty(r => r.OutputJson, e.OutputJson)
+                    .SetProperty(r => r.ErrorJson, e.ErrorJson).SetProperty(r => r.DraftDefinitionJson, e.DraftDefinitionJson).SetProperty(r => r.CorrelationId, e.CorrelationId)
+                    .SetProperty(r => r.Hops, e.Hops).SetProperty(r => r.DedupKey, e.DedupKey).SetProperty(r => r.StartedBy, e.StartedBy).SetProperty(r => r.CreatedAt, e.CreatedAt)
+                    .SetProperty(r => r.StartedAt, e.StartedAt).SetProperty(r => r.CompletedAt, e.CompletedAt).SetProperty(r => r.WakeAt, e.WakeAt).SetProperty(r => r.ClaimToken, e.ClaimToken)
+                    .SetProperty(r => r.LeaseUntil, e.LeaseUntil);
+                // Only the signal and park paths write it, never an ordinary checkpoint
+                if (touch) s.SetProperty(r => r.PendingJson, next);
+            }, ct);
+            if (written == 0)
+            {
+                await tx.RollbackAsync(ct);
+                // The claim is gone, or a signal was kept meanwhile (the guard): look again
+                if (attempt < 20 && await l.Db.Set<FlowRunEntity>().AnyAsync(r => r.Id == run.Id && r.ClaimToken == claimToken, ct)) continue;
+                return false;
+            }
+            var inserts = steps?.Insert ?? [];
+            if (inserts.Count > 0)
+            {
+                var seqs = inserts.Select(x => x.Seq).ToList();
+                var runId = run.Id;
+                await l.Db.Set<FlowRunStepEntity>().Where(x => x.RunId == runId && seqs.Contains(x.Seq)).ExecuteDeleteAsync(ct);
+                await InsertManyAsync(l.Db, [.. inserts.Select(ToEntity)], StepColumns, StepChunkFor(l.Db.Database.ProviderName), ct);
+            }
+            foreach (var step in steps?.Update ?? [])
+            {
+                var s = ToEntity(step);
+                await l.Db.Set<FlowRunStepEntity>().Where(x => x.RunId == s.RunId && x.Seq == s.Seq).ExecuteUpdateAsync(u => u
+                    .SetProperty(x => x.NodeId, s.NodeId).SetProperty(x => x.Type, s.Type).SetProperty(x => x.Status, s.Status).SetProperty(x => x.Visit, s.Visit).SetProperty(x => x.Attempt, s.Attempt)
+                    .SetProperty(x => x.Port, s.Port).SetProperty(x => x.InputJson, s.InputJson).SetProperty(x => x.OutputJson, s.OutputJson).SetProperty(x => x.ErrorJson, s.ErrorJson)
+                    .SetProperty(x => x.StartedAt, s.StartedAt).SetProperty(x => x.CompletedAt, s.CompletedAt), ct);
+            }
+            await TouchLastRunAsync(l.Db, run, ct);
+            await tx.CommitAsync(ct);
+            return true;
         }
-        foreach (var step in steps?.Update ?? [])
-        {
-            var s = ToEntity(step);
-            await l.Db.Set<FlowRunStepEntity>().Where(x => x.RunId == s.RunId && x.Seq == s.Seq).ExecuteUpdateAsync(u => u
-                .SetProperty(x => x.NodeId, s.NodeId).SetProperty(x => x.Type, s.Type).SetProperty(x => x.Status, s.Status).SetProperty(x => x.Visit, s.Visit).SetProperty(x => x.Attempt, s.Attempt)
-                .SetProperty(x => x.Port, s.Port).SetProperty(x => x.InputJson, s.InputJson).SetProperty(x => x.OutputJson, s.OutputJson).SetProperty(x => x.ErrorJson, s.ErrorJson)
-                .SetProperty(x => x.StartedAt, s.StartedAt).SetProperty(x => x.CompletedAt, s.CompletedAt), ct);
-        }
-        await TouchLastRunAsync(l.Db, run, ct);
-        await tx.CommitAsync(ct);
-        return true;
     }
 
     private static FlowRunStepEntity ToEntity(FlowRunStepRecord s) => new()
@@ -1104,22 +1142,43 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         return run;
     }
 
-    public async Task<bool> SignalRunAsync(string runId, string nodeId, int visit, Qodalis.Cli.Abstractions.Flows.FlowSignalResult result, string wakeAt, CancellationToken ct = default)
+    public async Task<FlowSignalOutcome> SignalRunAsync(string runId, string nodeId, int visit, Qodalis.Cli.Abstractions.Flows.FlowSignalResult result, string wakeAt, CancellationToken ct = default)
     {
         await using var l = await OpenWriteAsync(ct);
-        await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
-        var row = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId && r.Status == FlowRunStatuses.Waiting).Select(r => new { r.StateJson }).FirstOrDefaultAsync(ct);
-        if (row == null || Read<JsonObject>(row.StateJson) is not { } state) return false;
-        if (state["tokens"] is not JsonArray { Count: > 0 } tokens || tokens[0] is not JsonObject tok || !FlowSignals.Delivers(tok, nodeId, visit)) return false;
-        tok["result"] = FlowSignals.ToJson(result);
-        var next = state.ToJsonString();
-        var previous = row.StateJson;
-        // Still the state that was read: of two signals at once one wins
-        var changed = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId && r.Status == FlowRunStatuses.Waiting && r.StateJson == previous)
-            .ExecuteUpdateAsync(s => s.SetProperty(r => r.StateJson, next).SetProperty(r => r.WakeAt, wakeAt), ct);
-        if (changed == 0) return false;
-        await tx.CommitAsync(ct);
-        return true;
+        // Read and guarded in one transaction: a park or another signal that wrote in between fails the guard and the decision is made again on what it wrote
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
+            var row = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId).Select(r => new { r.Status, r.StateJson, r.PendingJson }).FirstOrDefaultAsync(ct);
+            if (row == null || FlowRunStatuses.Finished.Contains(row.Status) || Read<JsonObject>(row.StateJson) is not { } state) return FlowSignalOutcome.NotWaiting;
+            if (state["tokens"] is not JsonArray { Count: > 0 } tokens || tokens[0] is not JsonObject tok || !FlowSignals.IsAt(tok, nodeId, visit)) return FlowSignalOutcome.NotWaiting;
+            var status = row.Status;
+            var previous = row.StateJson;
+            var previousPending = row.PendingJson;
+            if (status == FlowRunStatuses.Waiting && FlowSignals.Delivers(tok, nodeId, visit))
+            {
+                tok["result"] = FlowSignals.ToJson(result);
+                var next = state.ToJsonString();
+                // Still the state that was read: of two signals at once one wins
+                var changed = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId && r.Status == FlowRunStatuses.Waiting && r.StateJson == previous)
+                    .ExecuteUpdateAsync(s => s.SetProperty(r => r.StateJson, next).SetProperty(r => r.WakeAt, wakeAt), ct);
+                if (changed == 0) continue;
+                await tx.CommitAsync(ct);
+                return FlowSignalOutcome.Delivered;
+            }
+            if (FlowSignals.IsWaiting(tok)) return FlowSignalOutcome.NotWaiting;
+            // The step made something answerable and has not parked yet: keep the signal for the park (SaveRunAsync hands it over)
+            var kept = Read<JsonArray>(previousPending) ?? [];
+            if (kept.Any(k => k is JsonObject o && FlowModel.Text(o, "nodeId") == nodeId && Qodalis.Cli.Expressions.FlowExpression.IsNumber(o["visit"], out var v) && (int)v == visit)) return FlowSignalOutcome.Recorded;
+            kept.Add(new JsonObject { ["nodeId"] = nodeId, ["visit"] = visit, ["result"] = FlowSignals.ToJson(result) });
+            var pendingText = kept.ToJsonString();
+            var recorded = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId && r.Status == status && r.StateJson == previous && r.PendingJson == previousPending)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.PendingJson, pendingText), ct);
+            if (recorded == 0) continue;
+            await tx.CommitAsync(ct);
+            return FlowSignalOutcome.Recorded;
+        }
+        return FlowSignalOutcome.NotWaiting;
     }
 
     public async Task<FlowPage<FlowRunStepRecord>> ListStepsAsync(string runId, FlowPageRequest paging, CancellationToken ct = default)

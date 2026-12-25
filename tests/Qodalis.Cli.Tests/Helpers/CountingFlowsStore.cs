@@ -132,16 +132,20 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
 
     public Task<int> UnfinishedRunCountAsync(string flowId, CancellationToken ct = default) { Record(nameof(UnfinishedRunCountAsync)); return Inner.UnfinishedRunCountAsync(flowId, ct); }
 
-    public Task<bool> SaveRunAsync(FlowRunRecord run, string claimToken, FlowStepWrites? steps = null, CancellationToken ct = default)
+    /// <summary>Awaited before every <see cref="SaveRunAsync"/> reaches the inner store: a test holds a write here to force an order (a signal before the park).</summary>
+    public Func<FlowRunRecord, Task>? BeforeSaveRun { get; set; }
+
+    public async Task<bool> SaveRunAsync(FlowRunRecord run, string claimToken, FlowStepWrites? steps = null, CancellationToken ct = default)
     {
         Record(nameof(SaveRunAsync));
+        if (BeforeSaveRun is { } before) await before(run);
         if (FailSaves > 0)
         {
             FailSaves--;
             throw new InvalidOperationException("database went away");
         }
         if (FailSaveNumber > 0 && Count(nameof(SaveRunAsync)) == FailSaveNumber) throw new InvalidOperationException("database went away");
-        return Inner.SaveRunAsync(run, claimToken, steps, ct);
+        return await Inner.SaveRunAsync(run, claimToken, steps, ct);
     }
 
     public Task<bool> RenewLeaseAsync(string runId, string claimToken, string leaseUntil, CancellationToken ct = default) { Record(nameof(RenewLeaseAsync)); return Inner.RenewLeaseAsync(runId, claimToken, leaseUntil, ct); }
@@ -156,7 +160,7 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
 
     public Task<bool> IsCancelRequestedAsync(string runId, CancellationToken ct = default) { Record(nameof(IsCancelRequestedAsync)); return Inner.IsCancelRequestedAsync(runId, ct); }
 
-    public Task<bool> SignalRunAsync(string runId, string nodeId, int visit, Qodalis.Cli.Abstractions.Flows.FlowSignalResult result, string wakeAt, CancellationToken ct = default) { Record(nameof(SignalRunAsync)); return Inner.SignalRunAsync(runId, nodeId, visit, result, wakeAt, ct); }
+    public Task<FlowSignalOutcome> SignalRunAsync(string runId, string nodeId, int visit, Qodalis.Cli.Abstractions.Flows.FlowSignalResult result, string wakeAt, CancellationToken ct = default) { Record(nameof(SignalRunAsync)); return Inner.SignalRunAsync(runId, nodeId, visit, result, wakeAt, ct); }
     public Task<FlowRunRecord?> RetryRunAsync(string runId, JsonObject state, CancellationToken ct = default) { Record(nameof(RetryRunAsync)); return Inner.RetryRunAsync(runId, state, ct); }
 
     public Task<FlowPage<FlowRunStepRecord>> ListStepsAsync(string runId, FlowPageRequest paging, CancellationToken ct = default) { Record(nameof(ListStepsAsync)); return Inner.ListStepsAsync(runId, paging, ct); }

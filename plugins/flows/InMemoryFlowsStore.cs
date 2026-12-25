@@ -400,8 +400,12 @@ public sealed class InMemoryFlowsStore : IFlowsStore
             _flows[run.FlowId] = flow with { LastRun = new FlowLastRun(run.Id, run.Status, at) };
     }
 
+    /// <summary>Signals that came before their step parked (see <see cref="SignalRunAsync"/>): run id to <c>[{ nodeId, visit, result }]</c>.</summary>
+    private readonly Dictionary<string, System.Text.Json.Nodes.JsonArray> _kept = [];
+
     private void RemoveRun(string id)
     {
+        _kept.Remove(id);
         if (_runs.TryGetValue(id, out var run) && run.DedupKey != null) _dedup.Remove(run.DedupKey);
         _runs.Remove(id);
         _steps.Remove(id);
@@ -531,7 +535,18 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         lock (_lock)
         {
             if (!_runs.TryGetValue(run.Id, out var current) || current.ClaimToken != claimToken) return Done(false);
-            _runs[run.Id] = run.Copy() with { CancelRequested = current.CancelRequested };
+            var saved = run.Copy() with { CancelRequested = current.CancelRequested };
+            // A signal that came while the step executed is handed to it as it parks (one write, so no order loses it); kept signals go with a finished run
+            if (_kept.TryGetValue(run.Id, out var kept))
+            {
+                if (FlowRunStatuses.Finished.Contains(saved.Status)) _kept.Remove(run.Id);
+                else if (saved.Status == FlowRunStatuses.Waiting && FlowSignals.TakeKept(kept, saved.State))
+                {
+                    saved = saved with { WakeAt = FlowTime.Epoch };
+                    if (kept.Count == 0) _kept.Remove(run.Id);
+                }
+            }
+            _runs[run.Id] = saved;
             if (current.DedupKey != run.DedupKey)
             {
                 if (current.DedupKey != null) _dedup.Remove(current.DedupKey);
@@ -618,17 +633,26 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         }
     }
 
-    public Task<bool> SignalRunAsync(string runId, string nodeId, int visit, Qodalis.Cli.Abstractions.Flows.FlowSignalResult result, string wakeAt, CancellationToken ct = default)
+    public Task<FlowSignalOutcome> SignalRunAsync(string runId, string nodeId, int visit, Qodalis.Cli.Abstractions.Flows.FlowSignalResult result, string wakeAt, CancellationToken ct = default)
     {
         lock (_lock)
         {
-            if (!_runs.TryGetValue(runId, out var run) || run.Status != FlowRunStatuses.Waiting) return Done(false);
-            var state = (System.Text.Json.Nodes.JsonObject)run.State.DeepClone();
-            if (state["tokens"] is not System.Text.Json.Nodes.JsonArray { Count: > 0 } tokens || tokens[0] is not System.Text.Json.Nodes.JsonObject tok) return Done(false);
-            if (!FlowSignals.Delivers(tok, nodeId, visit)) return Done(false);
-            tok["result"] = FlowSignals.ToJson(result);
-            _runs[runId] = run with { State = state, WakeAt = wakeAt };
-            return Done(true);
+            if (!_runs.TryGetValue(runId, out var run) || FlowRunStatuses.Finished.Contains(run.Status)) return Done(FlowSignalOutcome.NotWaiting);
+            if (run.State["tokens"] is not System.Text.Json.Nodes.JsonArray { Count: > 0 } tokens || tokens[0] is not System.Text.Json.Nodes.JsonObject tok || !FlowSignals.IsAt(tok, nodeId, visit))
+                return Done(FlowSignalOutcome.NotWaiting);
+            if (run.Status == FlowRunStatuses.Waiting && FlowSignals.Delivers(tok, nodeId, visit))
+            {
+                var state = (System.Text.Json.Nodes.JsonObject)run.State.DeepClone();
+                ((System.Text.Json.Nodes.JsonObject)((System.Text.Json.Nodes.JsonArray)state["tokens"]!)[0]!)["result"] = FlowSignals.ToJson(result);
+                _runs[runId] = run with { State = state, WakeAt = wakeAt };
+                return Done(FlowSignalOutcome.Delivered);
+            }
+            if (FlowSignals.IsWaiting(tok)) return Done(FlowSignalOutcome.NotWaiting);
+            // The step made something answerable and has not parked yet: keep the signal for the park (SaveRunAsync hands it over)
+            if (!_kept.TryGetValue(runId, out var kept)) _kept[runId] = kept = [];
+            if (!kept.Any(k => k is System.Text.Json.Nodes.JsonObject o && FlowModel.Text(o, "nodeId") == nodeId && Qodalis.Cli.Expressions.FlowExpression.IsNumber(o["visit"], out var v) && (int)v == visit))
+                kept.Add(new System.Text.Json.Nodes.JsonObject { ["nodeId"] = nodeId, ["visit"] = visit, ["result"] = FlowSignals.ToJson(result) });
+            return Done(FlowSignalOutcome.Recorded);
         }
     }
 

@@ -134,53 +134,6 @@ public class FlowsSignalTests
     }
 
     [Fact]
-    public async Task ASignalThatArrivesWhileTheStepIsStillRunning_WaitsForThePark_AndIsNotLost()
-    {
-        // A person answers a task between the step that created it and the park of the run: the run is still `running` when the signal comes
-        await using var env = new FlowsServiceEnv();
-        var earlyDelivery = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        env.Registry.Register(new FlowStepType
-        {
-            Type = "acme.eager", Title = "Eager", Group = "acme", Ports = ["yes"], ConfigSchema = new JsonObject { ["type"] = "object" },
-            Execute = async (ctx, _) =>
-            {
-                var signal = env.Service.SignalAsync(ctx.RunId, ctx.NodeId, ctx.Visit, new FlowSignalResult("yes", JsonNode.Parse("""{"who":"Cy"}""")));
-                // Unfixed, the signal answers false at once (the run is not waiting yet); fixed, it is still waiting for the park
-                var first = await Task.WhenAny(signal, Task.Delay(300));
-                earlyDelivery.TrySetResult(first == signal && !await signal);
-                return FlowStepResult.WaitForSignal();
-            },
-        }, "acme");
-        await env.StartAsync();
-        var definition = new JsonObject
-        {
-            ["schema"] = 1,
-            ["nodes"] = new JsonArray(
-                new JsonObject { ["id"] = "trigger", ["type"] = "trigger.manual", ["config"] = new JsonObject() },
-                new JsonObject { ["id"] = "ask", ["type"] = "acme.eager", ["config"] = new JsonObject() },
-                new JsonObject { ["id"] = "yes", ["type"] = "control.end", ["config"] = new JsonObject { ["output"] = new JsonObject { ["got"] = "{{ steps.ask.output.who }}" } } }),
-            ["edges"] = new JsonArray(
-                new JsonObject { ["id"] = "e1", ["from"] = "trigger", ["to"] = "ask", ["port"] = "out" },
-                new JsonObject { ["id"] = "e2", ["from"] = "ask", ["to"] = "yes", ["port"] = "yes" }),
-        };
-        var made = await env.Service.CreateAsync(Root, new FlowCreateRequest { Name = JsonValue.Create("eager"), Definition = definition });
-        await env.Service.PublishAsync(Root, made.Id);
-        var runId = await env.Service.StartRunAsync("eager", new FlowRunRequest { Input = new JsonObject() }, Root);
-        FlowRunView run = null!;
-        for (var i = 0; i < 400; i++)
-        {
-            run = await env.Service.RunAsync(Root, runId);
-            if (run.Status == "completed") break;
-            await env.SettleAsync();
-            env.Advance(TimeSpan.FromMilliseconds(250));
-            await Task.Delay(5);
-        }
-        Assert.Equal("completed", run.Status);
-        Assert.False(await earlyDelivery.Task, "the signal was refused while the run was still running");
-        Assert.True(FlowExpression.DeepEqual(JsonNode.Parse("""{"got":"Cy"}"""), run.Output));
-    }
-
-    [Fact]
     public async Task CancellingARunThatWaitsForASignal_EndsItCancelled()
     {
         await using var r = await StartAsync();

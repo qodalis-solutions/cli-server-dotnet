@@ -18,7 +18,7 @@ public class FlowsEngineVectors2Tests
     public static IEnumerable<object[]> Cases() => FlowVectors.Rows(File);
 
     [Fact]
-    public void HasThe59CasesOfTheContract() => Assert.Equal(59, ((JsonArray)FlowVectors.Load(File)["cases"]!).Count);
+    public void HasThe60CasesOfTheContract() => Assert.Equal(60, ((JsonArray)FlowVectors.Load(File)["cases"]!).Count);
 
     [Theory]
     [MemberData(nameof(Cases))]

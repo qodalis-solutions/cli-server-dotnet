@@ -54,7 +54,7 @@ public static class EfCoreFlowsExtensions
     /// The flows tables as source <c>qcli-flows</c> of <paramref name="database"/> in the databases plugin (registered on the store's connection when the
     /// database is not added yet): migration <c>1</c> creates the tables with the provider's SQL, <c>2</c> adds the <c>(Status, CreatedAt)</c> and <c>(Status, FlowId)</c> indexes of the
     /// runs table to tables of the first release, <c>3</c> the custom actions table (<c>QcliFlowActions</c>) to tables of an earlier version, <c>4</c> the tables of
-    /// the tasks for people (<c>QcliFlowTasks</c>, <c>QcliFlowTaskActors</c>) and <c>5</c> the column <c>RunnersJson</c> of the flows table (who may start a flow) and <c>6</c> the webhook tokens table (<c>QcliFlowHooks</c>). Call
+    /// the tasks for people (<c>QcliFlowTasks</c>, <c>QcliFlowTaskActors</c>) and <c>5</c> the column <c>RunnersJson</c> of the flows table (who may start a flow) <c>6</c> the webhook tokens table (<c>QcliFlowHooks</c>) and <c>7</c> the column <c>PendingJson</c> of the runs table (signals that came before their step parked). Call
     /// <see cref="AddFlowsEfCore(CliBuilder, Action{DbContextOptionsBuilder}, Action{EfCoreFlowsStoreOptions}?)"/> too.
     /// </summary>
     public static CliDatabasesBuilder AddFlowsSchema(this CliDatabasesBuilder builder, string database, Action<CliMigrationDatabaseOptions>? configure = null) =>
@@ -63,5 +63,6 @@ public static class EfCoreFlowsExtensions
             QcliEfStoreSchema.TableUpgrade<FlowsDbContext>("3", "Custom actions table"),
             QcliEfStoreSchema.TableUpgrade<FlowsDbContext>("4", "Tasks for people tables"),
             QcliEfStoreSchema.ColumnUpgrade<FlowsDbContext>("5", "Who may start a flow", typeof(FlowEntity), nameof(FlowEntity.RunnersJson)),
-            QcliEfStoreSchema.TableUpgrade<FlowsDbContext>("6", "Webhook tokens table"));
+            QcliEfStoreSchema.TableUpgrade<FlowsDbContext>("6", "Webhook tokens table"),
+            QcliEfStoreSchema.ColumnUpgrade<FlowsDbContext>("7", "Signals that came before their step parked", typeof(FlowRunEntity), nameof(FlowRunEntity.PendingJson)));
 }

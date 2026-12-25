@@ -70,6 +70,8 @@ public class FlowRunEntity
     public int Hops { get; set; }
     public string? DedupKey { get; set; }
     public bool CancelRequested { get; set; }
+    /// <summary>Signals that came before their step parked the run: <c>[{ nodeId, visit, result }]</c>; written only by the signal and park paths.</summary>
+    public string? PendingJson { get; set; }
     public string? StartedBy { get; set; }
     public string CreatedAt { get; set; } = "";
     public string? StartedAt { get; set; }
