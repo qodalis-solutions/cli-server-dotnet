@@ -192,6 +192,7 @@ public sealed partial class ContentService
         };
         await Store.SaveCommentAsync(comment, ct);
         await Store.RecountCommentsAsync(article.Id, ct);
+        await ChangedAsync("content.comment.create", new() { ["slug"] = article.Slug });
         if (status == ContentCommentStatuses.Pending) NotifyPending(comment, article);
         return comment;
     }
@@ -283,6 +284,7 @@ public sealed partial class ContentService
         if (comment.Status == ContentCommentStatuses.Approved && NeedsReview(body, settings)) comment.Status = ContentCommentStatuses.Pending;
         await Store.SaveCommentAsync(comment, ct);
         await Store.RecountCommentsAsync(comment.ArticleId, ct);
+        await ChangedAsync("content.comment.edit", null);
         if (comment.Status == ContentCommentStatuses.Pending && await Store.GetArticleAsync(comment.ArticleId, ct) is { } article) NotifyPending(comment, article);
         return comment;
     }
