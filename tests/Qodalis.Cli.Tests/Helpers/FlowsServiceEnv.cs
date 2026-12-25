@@ -1,0 +1,261 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Qodalis.Cli.Abstractions.Actions;
+using Qodalis.Cli.Abstractions.Commands;
+using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Cli.Services;
+using Qodalis.Cli.Models;
+using Qodalis.Cli.Plugin.Flows;
+using Qodalis.Cli.Security;
+
+namespace Qodalis.Cli.Tests.Helpers;
+
+/// <summary>The commands of the service level environment: <c>echo &lt;text&gt;</c> answers the text (the vectors' only command).</summary>
+public sealed class EchoExecutor : ICliPluginCommandExecutor
+{
+    public List<string> Ran { get; } = [];
+
+    public IReadOnlyList<string> RequiredPermissions(string rawCommand) => ["commands:execute"];
+
+    public string Text(CliServerResponse response) => string.Concat(response.Outputs.OfType<TextOutput>().Select(o => o.Value));
+
+    public Task<CliServerResponse> ExecuteAsync(string rawCommand, CliPrincipal caller, CancellationToken cancellationToken = default)
+    {
+        lock (Ran) Ran.Add(rawCommand);
+        var missing = CliPermissionMatcher.Missing(caller.Permissions, ["commands:execute"]);
+        if (missing.Count > 0) return Task.FromResult(new CliServerResponse { ExitCode = 1, Outputs = [new TextOutput { Value = $"permission_denied: {string.Join(",", missing)}" }] });
+        var parts = rawCommand.Trim().Split(' ', 2);
+        if (parts[0] != "echo") return Task.FromResult(new CliServerResponse { ExitCode = 1, Outputs = [new TextOutput { Value = $"unknown command {parts[0]}" }] });
+        return Task.FromResult(new CliServerResponse { ExitCode = 0, Outputs = [new TextOutput { Value = parts.Length > 1 ? parts[1] : "" }] });
+    }
+}
+
+/// <summary>A request the HTTP stub got.</summary>
+public sealed record StubRequest(string Method, string Url, Dictionary<string, string> Headers);
+
+/// <summary>Answers <c>http://stub.test/&lt;path&gt;</c> from a table by path ({ status?, headers?, body? }; a body that is not text is sent as JSON; an unknown path answers 404).</summary>
+public sealed class HttpStub(JsonObject? table) : HttpMessageHandler
+{
+    public List<StubRequest> Requests { get; } = [];
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var headers = new Dictionary<string, string>();
+        foreach (var (name, values) in request.Headers) headers[name] = string.Join(", ", values);
+        if (request.Content != null) foreach (var (name, values) in request.Content.Headers) headers[name] = string.Join(", ", values);
+        lock (Requests) Requests.Add(new StubRequest(request.Method.Method, request.RequestUri!.ToString(), headers));
+        var answer = table?[request.RequestUri!.AbsolutePath] as JsonObject;
+        var status = answer?["status"] is { } s ? (int)s.GetValue<double>() : answer == null ? 404 : 200;
+        var body = answer == null ? JsonValue.Create("not found") : answer["body"];
+        var isText = body is JsonValue v && v.TryGetValue<string>(out _);
+        var text = body == null ? "null" : isText ? body.GetValue<string>() : body.ToJsonString();
+        var response = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(text, Encoding.UTF8, isText ? "text/plain" : "application/json") };
+        if (answer?["headers"] is JsonObject extra) foreach (var (name, value) in extra) response.Headers.TryAddWithoutValidation(name, value?.GetValue<string>());
+        return Task.FromResult(response);
+    }
+}
+
+/// <summary>What a case of the second engine vectors sets up (the members of the file that the environment reads).</summary>
+public sealed class FlowsServiceEnvOptions
+{
+    public DateTimeOffset Start { get; init; } = new(2026, 12, 24, 10, 0, 0, TimeSpan.Zero);
+    public int MaxRunSeconds { get; init; } = 86_400;
+
+    /// <summary>The settings of the case (<c>maxRunSeconds</c>, <c>maxRunDays</c>, <c>maxRunSteps</c>): the ones the service knows are applied, see <see cref="FlowsServiceEnv.UnsupportedSettings"/>.</summary>
+    public JsonObject? Settings { get; init; }
+
+    public JsonObject? Http { get; init; }
+    public Dictionary<string, string>? Secrets { get; init; }
+
+    /// <summary>User to the groups they belong to (the directory of people for tasks).</summary>
+    public Dictionary<string, List<string>>? People { get; init; }
+}
+
+/// <summary>
+/// The SERVICE level environment of the shared engine vectors (<c>flows-engine-vectors-2.json</c>), built to be reused by every part of the port: the real service,
+/// engine, worker and custom actions on the memory store, a clock only <see cref="Advance"/> moves, the command <c>echo</c>, the step <c>demo.park</c>, an HTTP stub
+/// at <c>http://stub.test</c>, secrets and a directory of people. The worker is not hosted: <see cref="SettleAsync"/> ticks it while it waits, until every run is
+/// finished or waiting for something that is not due, and never moves the clock further than the small timers of the engine (a poll of 100 ms).
+/// The primitives of the parts not ported yet are hooks (<see cref="Signal"/>, <see cref="CompleteTask"/>, <see cref="CancelTask"/>, <see cref="Tasks"/>): set by
+/// the part that adds them, and until then they say which part is pending.
+/// </summary>
+public sealed class FlowsServiceEnv : IAsyncDisposable
+{
+    public static readonly string[] AllPermissions = ["flows:read", "flows:edit", "flows:publish", "flows:run", "flows:admin"];
+
+    public readonly FakeTimeProvider Time;
+    public readonly InMemoryFlowsStore Raw = new();
+    public readonly CountingFlowsStore Store;
+    public readonly FlowStepRegistry Registry = new();
+    public readonly CompiledCache Compiled;
+    public readonly CliEventBus Bus = new();
+    public readonly EchoExecutor Executor = new();
+    public readonly HttpStub Http;
+    public readonly FlowsServiceSettings Settings;
+    public readonly FlowEngine Engine;
+    public readonly FlowWorker Worker;
+    public readonly FlowsService Service;
+    public readonly FlowActionsService Actions;
+    public readonly IReadOnlyDictionary<string, string> Secrets;
+    public readonly IReadOnlyDictionary<string, List<string>> People;
+
+    /// <summary>The settings of the case this environment does not apply yet (the service has no such setting): the part that adds them applies them.</summary>
+    public readonly List<string> UnsupportedSettings = [];
+
+    /// <summary>Delivers a signal result <c>{ port?, output?, error? }</c> to the waiting step of a node (part 3b). Null until then.</summary>
+    public Func<string, string, JsonObject?, Task>? Signal { get; set; }
+
+    /// <summary>The user <c>by</c> completes the task of a node (part 3c). Null until then.</summary>
+    public Func<string, string, string, string, JsonObject?, Task>? CompleteTask { get; set; }
+
+    /// <summary>An administrator cancels the task of a node (part 3c). Null until then.</summary>
+    public Func<string, string, Task>? CancelTask { get; set; }
+
+    /// <summary>Every task of a run as <c>{ nodeId, status, outcome? }</c> (part 3c). Null until then: a run has no tasks.</summary>
+    public Func<string, Task<IReadOnlyList<JsonObject>>>? Tasks { get; set; }
+
+    /// <summary>Sweeps expired tasks and reminders (part 3c); called while settling.</summary>
+    public Func<Task>? SweepTasks { get; set; }
+
+    public FlowsServiceEnv(FlowsServiceEnvOptions? options = null)
+    {
+        options ??= new FlowsServiceEnvOptions();
+        Time = new FakeTimeProvider(options.Start);
+        Store = new CountingFlowsStore(Raw);
+        Secrets = options.Secrets ?? [];
+        People = options.People ?? [];
+        Http = new HttpStub(options.Http);
+        var httpDeps = new FlowHttpDeps { Action = new HttpActionDeps { Handler = Http }, AllowedHosts = () => ["stub.test"] };
+        Settings = new FlowsServiceSettings { MaxRunSeconds = (int?)options.Settings?["maxRunSeconds"]?.GetValue<double>() ?? options.MaxRunSeconds, WorkerIntervalMs = 2000, MaxParallelRuns = 10 };
+        foreach (var (key, _) in options.Settings ?? [])
+            if (key != "maxRunSeconds") UnsupportedSettings.Add(key);
+        FlowBuiltInSteps.Register(Registry, () => true, new FlowStepDeps { Executor = Executor, Http = httpDeps, EventBus = Bus });
+        Registry.Register(new FlowStepType
+        {
+            Type = "demo.park", Title = "Park", Group = "demo", Ports = ["out"], ConfigSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
+            Execute = (_, _) => throw new NotSupportedException("pending 3b: demo.park waits for a signal and the service has none yet"),
+        }, "demo");
+        Compiled = new CompiledCache(Registry);
+        var secrets = FlowSecrets.CreateResolver(new FlowSecretSources { Host = name => Secrets.GetValueOrDefault(name), Env = new Dictionary<string, string?>() });
+        FlowWorker? worker = null;
+        Engine = new FlowEngine(new FlowEngineOptions
+        {
+            Store = Store, Registry = Registry, Compiled = Compiled, EventBus = Bus, TimeProvider = Time, Settings = Settings, Secrets = secrets, Wake = after => worker?.Wake(after),
+        });
+        Worker = worker = new FlowWorker(new FlowWorkerOptions { Store = Store, Engine = Engine, TimeProvider = Time, Settings = Settings, Limits = Compiled.MaxConcurrentRuns });
+        Service = new FlowsService(new FlowsServiceOptions
+        {
+            Store = Store, Registry = Registry, EventBus = Bus, TimeProvider = Time, Settings = Settings,
+            HasPermission = _ => true, CommandPermissions = command => Executor.RequiredPermissions(command),
+        });
+        Actions = new FlowActionsService(new FlowActionsServiceOptions
+        {
+            Store = Store, Registry = Registry, EventBus = Bus, TimeProvider = Time, Secrets = secrets, OnChanged = Compiled.Clear,
+            Steps = new FlowActionStepDeps { Executor = () => Executor, Http = () => httpDeps, Flows = () => new FlowActionFlows(Service) },
+        });
+    }
+
+    public Task StartAsync() => Actions.StartAsync(TimeSpan.Zero);
+
+    public async ValueTask DisposeAsync()
+    {
+        await Worker.DrainAsync();
+        await Actions.DisposeAsync();
+        Worker.Dispose();
+    }
+
+    // ------------------------------------------------------------------ the clock
+
+    /// <summary>`30s`, `5m`, `2h`, `3d`.</summary>
+    public static TimeSpan Duration(string text)
+    {
+        var m = Regex.Match(text, @"^(\d+(?:\.\d+)?)([smhd])$");
+        if (!m.Success) throw new ArgumentException($"not a duration: {text}");
+        var n = double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+        return m.Groups[2].Value switch { "s" => TimeSpan.FromSeconds(n), "m" => TimeSpan.FromMinutes(n), "h" => TimeSpan.FromHours(n), _ => TimeSpan.FromDays(n) };
+    }
+
+    public void Advance(TimeSpan span) => Time.Advance(span);
+
+    // ------------------------------------------------------------------ settling
+
+    private long Progress() => Store.Calls.Count(c => c != nameof(IFlowsStore.ClaimRunsAsync));
+
+    private async Task<bool> BusyAsync()
+    {
+        if (Worker.Running > 0) return true;
+        var runs = await Raw.ListRunsAsync(new FlowRunQuery { Paging = new FlowPageRequest(1, 1000) });
+        var now = FlowTime.Iso(Time.Peek);
+        foreach (var row in runs.Items)
+        {
+            if (row.Status is FlowRunStatuses.Queued or FlowRunStatuses.Running) return true;
+            if (row.Status == FlowRunStatuses.Waiting && (await Raw.GetRunAsync(row.Id))?.WakeAt is { } wake && string.CompareOrdinal(wake, now) <= 0) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Lets everything settle: ticks the worker (a run waiting for another one needs it to claim that one) until every run is finished or waiting for something that
+    /// is not due, sweeps the tasks and resumes due waits. The clock is pushed to a timer only when nothing happens for a few real milliseconds, and only to timers
+    /// at most two seconds away (the polls of the engine): a wait of days is never reached by settling, only by <see cref="Advance"/>.
+    /// </summary>
+    public async Task SettleAsync(int timeoutMs = 30_000)
+    {
+        var watch = Stopwatch.StartNew();
+        using var stop = new CancellationTokenSource();
+        var ticker = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    await Worker.TickAsync();
+                    if (SweepTasks != null) await SweepTasks();
+                }
+                catch (Exception) when (stop.IsCancellationRequested)
+                {
+                }
+                await Task.Delay(2);
+            }
+        });
+        try
+        {
+            var calm = 0;
+            var last = Progress();
+            while (true)
+            {
+                await Task.Delay(3);
+                if (watch.ElapsedMilliseconds > timeoutMs) throw new TimeoutException("stuck: the runs did not settle");
+                var busy = await BusyAsync();
+                var now = Progress();
+                if (now != last)
+                {
+                    last = now;
+                    calm = 0;
+                    continue;
+                }
+                calm++;
+                if (!busy)
+                {
+                    if (calm >= 6) return;
+                    continue;
+                }
+                if (calm >= 8 && Time.NextDue is { } due && due - Time.Peek <= TimeSpan.FromSeconds(2))
+                {
+                    Time.Advance(due > Time.Peek ? due - Time.Peek : TimeSpan.Zero);
+                    calm = 0;
+                }
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await ticker;
+            await Worker.SettleAsync();
+        }
+    }
+}

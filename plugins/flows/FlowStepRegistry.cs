@@ -164,7 +164,10 @@ public static class FlowBuiltInSteps
             registry.Register(new FlowStepType { Type = type, Title = title, Group = "trigger", Icon = icon, Description = description, Ports = ["out"], ConfigSchema = schema, Available = available });
 
         Trigger("trigger.manual", "Manual", "▶️", "Starts when someone runs the flow: the Console, `flows run`, the API, MCP or a job",
-            Obj(Props(("inputSchema", J(("type", "object"), ("title", "Input schema"), ("description", "The schema (subset) the run input is checked against"))))));
+            Obj(Props(
+                ("params", J(("type", "array"), ("title", "Parameters"), ("description", "What a run is asked for (name, title, type, required, default, options): the values arrive as trigger.input. Instead of an input schema"),
+                    ("items", J(("type", "object"), ("additionalProperties", true))))),
+                ("inputSchema", J(("type", "object"), ("title", "Input schema"), ("description", "The schema (subset) the run input is checked against; not together with parameters"))))));
         Trigger("trigger.event", "Event", "⚡", "Starts when a matching event is published and the filter is true",
             Obj(Props(
                 ("event", Str("Event", J(("format", "event-type"), ("description", "An exact event type, or `ns:*`")))),
@@ -172,7 +175,8 @@ public static class FlowBuiltInSteps
         Trigger("trigger.schedule", "Schedule", "⏰", "Starts when the time comes (needs the jobs plugin)",
             Obj(Props(
                 ("cron", Str("Cron", J(("format", "cron"), ("description", "5 fields: minute hour day-of-month month day-of-week")))),
-                ("timeZone", Str("Time zone", J(("format", "time-zone"), ("description", "An IANA time zone, UTC by default"))))), "cron"),
+                ("timeZone", Str("Time zone", J(("format", "time-zone"), ("description", "An IANA time zone, UTC by default")))),
+                ("input", J(("type", "object"), ("title", "Input"), ("description", "Fixed values passed to every run as trigger.input (the run also gets scheduledAt)")))), "cron"),
             scheduleAvailable);
 
         void Step(string type, string title, string group, string icon, string description, IReadOnlyList<string> ports, JsonObject schema, JsonObject? output = null, bool inline = false, string[]? permissions = null, Func<JsonObject, IReadOnlyList<string>>? portsOf = null) =>

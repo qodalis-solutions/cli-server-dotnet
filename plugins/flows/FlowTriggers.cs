@@ -768,7 +768,16 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
             Drop(row.Id, row.Name);
             return null;
         }
-        var run = NewRun(row, FlowTime.Iso(now), $"schedule:{flowId}:{scheduledAt}", new JsonObject { ["kind"] = "schedule", ["scheduledAt"] = scheduledAt }, new JsonObject { ["scheduledAt"] = scheduledAt }, Guid.NewGuid().ToString(), 0);
+        // The fixed input of the trigger is in the published document: one read per occurrence (a schedule fires rarely)
+        var published = await _store.GetVersionAsync(flowId, row.PublishedVersion, ct);
+        var fixedInput = ((published?.Definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => FlowModel.Text(n, "id") == FlowModel.TriggerNodeId)?["config"] as JsonObject)?["input"] as JsonObject;
+        JsonObject InputWithScheduledAt()
+        {
+            var input = fixedInput == null ? new JsonObject() : (JsonObject)fixedInput.DeepClone();
+            input["scheduledAt"] = scheduledAt;
+            return input;
+        }
+        var run = NewRun(row, FlowTime.Iso(now), $"schedule:{flowId}:{scheduledAt}", new JsonObject { ["kind"] = "schedule", ["scheduledAt"] = scheduledAt, ["input"] = InputWithScheduledAt() }, InputWithScheduledAt(), Guid.NewGuid().ToString(), 0);
         if (!await _store.InsertRunAsync(run, ct)) return null;
         _options.Wake?.Invoke();
         return run.Id;

@@ -1,6 +1,8 @@
 using Qodalis.Cli.Expressions;
 using System.Text;
 using System.Text.Json.Nodes;
+using Qodalis.Cli.Parameters;
+using ParameterList = Qodalis.Cli.Parameters.Parameters;
 using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Plugin.Flows;
@@ -237,6 +239,11 @@ public static class FlowValidator
             if (trigger)
             {
                 if (node["policy"] != null) output.Add(Problem("invalid_field", "a trigger has no policy", id, field: "policy"));
+                if (type == "trigger.manual" && config["params"] != null)
+                {
+                    if (config["inputSchema"] != null) output.Add(Problem("invalid_field", "a manual trigger takes params or an input schema, not both", id, field: "inputSchema"));
+                    foreach (var p in ParameterList.Validate(config["params"], "params")) output.Add(Problem(p.Code, p.Message, id, field: p.Field));
+                }
             }
             else CheckPolicy(node, id ?? "", errorFrom.Contains(id ?? ""), output);
 
@@ -309,7 +316,9 @@ public static class FlowValidator
         var waits = unique.Where(n => Str(n, "type") == "control.wait").Select(n => Str(n, "id") ?? "").ToHashSet(StringComparer.Ordinal);
         foreach (var id in CyclesWithoutWait(unique.Select(n => Str(n, "id") ?? "").ToList(), waits, validEdges.Select(e => (Str(e, "from")!, Str(e, "to")!)).ToList()))
             output.Add(Problem("cycle_without_wait", $"{id} is part of a cycle with no wait", id));
-        return output;
+        // Two checks can find the same problem (the settings schema and a step's own rule): it is reported once
+        var reported = new HashSet<(string, string?, string?, string?, string)>();
+        return [.. output.Where(i => reported.Add((i.Code, i.NodeId, i.EdgeId, i.Field, i.Severity)))];
     }
 
     /// <summary>True when the issues hold no error.</summary>
