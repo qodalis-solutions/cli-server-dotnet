@@ -13,10 +13,46 @@ public class CliDemoCommandProcessor : CliCommandProcessor
     public override IEnumerable<ICliCommandProcessor>? Processors { get; set; } = new ICliCommandProcessor[]
     {
         new CliDemoOutputProcessor(),
+        new CliDemoFailEventProcessor(),
+        new CliDemoOrderProcessor(),
     };
 
     public override Task<string> HandleAsync(CliProcessCommand command, CancellationToken cancellationToken = default) =>
-        Task.FromResult("Usage: demo output [--prompt]");
+        Task.FromResult("Usage: demo output [--prompt] | demo fail-event | demo order");
+}
+
+/// <summary><c>demo fail-event</c>: publishes <c>demo:fail</c>, which the group <c>demo.always-fails</c> never handles: after its attempts it is a dead letter.</summary>
+public class CliDemoFailEventProcessor : CliCommandProcessor, ICliOutputCommandProcessor
+{
+    public override string Command { get; set; } = "fail-event";
+    public override string Description { get; set; } = "Publishes an event a demo group always fails on, so dead letters and replay can be tried";
+
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+    {
+        if (DemoEvents.Bus is not { } bus)
+        {
+            output.Error("The demo events are not set up.");
+            return 1;
+        }
+        await bus.PublishAsync("demo:fail", new { n = Environment.TickCount64 % 1000 }, null, cancellationToken);
+        output.Success("Published demo:fail. The group demo.always-fails fails on it three times (5 s and 30 s apart), then it is a dead letter: events dead-letters --group demo.always-fails");
+        return 0;
+    }
+}
+
+/// <summary><c>demo order</c>: publishes <c>demo:order-placed</c>, which only holders of <c>demo:read</c> receive.</summary>
+public class CliDemoOrderProcessor : CliCommandProcessor, ICliOutputCommandProcessor
+{
+    public override string Command { get; set; } = "order";
+    public override string Description { get; set; } = "Publishes demo:order-placed (only holders of demo:read receive it)";
+
+    public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+    {
+        if (DemoEvents.Bus is not { } bus) return 1;
+        await bus.PublishAsync("demo:order-placed", new { orderId = $"o-{Environment.TickCount64 % 10000}", total = 42 }, null, cancellationToken);
+        output.Success("Published demo:order-placed.");
+        return 0;
+    }
 }
 
 /// <summary>
