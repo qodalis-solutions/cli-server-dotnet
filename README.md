@@ -1107,6 +1107,7 @@ naming both. `permission` is the audience's permission, `schema` a JSON Schema o
 
 - `GET /api/v1/qcli/events/catalog?q=&page=&size=` (permission `events:read`) answers `{ items: [{ type, description, group, source, permission?, schema?, sample? }], total }`, sorted by type; `q` matches the type and the description, ignoring case; a bad `page` or `size` is a 400 `{ error, field }`.
 - `events catalog [--q text] [--page n] [--size n] [--json]` lists it in the terminal (`events:read`).
+- `GET /api/v1/qcli/events/subscribers?type=&kind=&q=&page=&size=` (permission `events:admin`; `size` up to 500) answers `{ items, total, incomplete? }`: who reacts to events (flows, runs waiting for an event, jobs, handlers of the server and its plugins, sockets by pattern). `incomplete: true` when a plugin did not answer in 2 s. `events subscribers [--type <type>] [--kind <kind>] [--q text]` prints it. Plugins describe their catch-all groups through `ICliEventSubscribers.ForSource(id).Register(group, provider)`.
 - `events publish <type> [--data <json>]` publishes an event with source `manual` (`events:publish`): the audience is the catalog entry's `permission` when the type declares one, else everyone.
 
 The core and the admin, audit, databases, docker, jobs, messaging, reports and users plugins declare their events.
