@@ -111,20 +111,35 @@ public sealed class CliResponseCacheFilter : IAsyncResourceFilter
 
     private static string? Header(HttpRequest request, string name) => request.Headers.TryGetValue(name, out var v) && v.Count > 0 ? string.Join(',', v.ToArray()) : null;
 
+    /// <summary>Whether this path may hold one more variant. A path nobody stored yet always has room; a known one holds at most <see cref="CliResponseCacheOptions.MaxVariants"/>.</summary>
     private bool Room(string path, string key)
     {
         if (_known != null) return true;
-        var now = Environment.TickCount64;
-        if (!_variants.TryGetValue(path, out var keys))
-        {
-            if (_variants.Count >= MaxPaths) return false;
-            keys = _variants.GetOrAdd(path, _ => new ConcurrentDictionary<string, long>(StringComparer.Ordinal));
-        }
+        if (!_variants.TryGetValue(path, out var keys)) return true;
         if (keys.ContainsKey(key)) return true;
+        var now = Environment.TickCount64;
         if (keys.Count >= _o.MaxVariants)
             foreach (var (k, end) in keys)
                 if (end <= now) keys.TryRemove(k, out _);
         return keys.Count < _o.MaxVariants;
+    }
+
+    /// <summary>Records a stored variant. The table of known paths is bounded: over <see cref="MaxPaths"/> the expired ones go, then the ones that end soonest (never a refusal of a new path).</summary>
+    private void Remember(string path, string key)
+    {
+        if (_known != null) return;
+        var end = Environment.TickCount64 + EffectiveTtl * 1000L;
+        _variants.GetOrAdd(path, _ => new ConcurrentDictionary<string, long>(StringComparer.Ordinal))[key] = end;
+        if (_variants.Count <= MaxPaths) return;
+        lock (_variants)
+        {
+            if (_variants.Count <= MaxPaths) return;
+            var now = Environment.TickCount64;
+            foreach (var (p, keys) in _variants)
+                if (keys.Values.DefaultIfEmpty(0).Max() <= now) _variants.TryRemove(p, out _);
+            if (_variants.Count <= MaxPaths) return;
+            foreach (var (p, _) in _variants.OrderBy(v => v.Value.Values.DefaultIfEmpty(0).Max()).Take(MaxPaths / 10)) _variants.TryRemove(p, out _);
+        }
     }
 
     private static bool HasPrincipal(HttpContext context) => context.Items.ContainsKey(Qodalis.Cli.Security.CliPrincipal.ItemKey);
@@ -162,7 +177,17 @@ public sealed class CliResponseCacheFilter : IAsyncResourceFilter
         var path = request.Path.Value ?? "/";
         var key = CliResponseCacheRules.Key(host, path, request.QueryString.Value, name => Header(request, name), _vary, scope);
 
-        var hit = (await _cache.GetAsync<CliStoredResponse>(key, http.RequestAborted)) is { Found: true, Value: { } found } ? found : null;
+        CliStoredResponse? hit;
+        try
+        {
+            hit = (await _cache.GetAsync<CliStoredResponse>(key, http.RequestAborted)) is { Found: true, Value: { } found } ? found : null;
+        }
+        catch (ArgumentException)
+        {
+            // a key over the length limit (a long query, a long header): answered uncached, never an error
+            await next();
+            return;
+        }
         if (hit != null)
         {
             context.Result = new CachedResult(hit);
@@ -227,8 +252,15 @@ public sealed class CliResponseCacheFilter : IAsyncResourceFilter
                 Status = response.StatusCode, Headers = headers, Body = utf8 ? Encoding.UTF8.GetString(body) : Convert.ToBase64String(body), Encoding = utf8 ? "utf8" : "base64",
                 StoredAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             };
-            if (_variants.TryGetValue(path, out var keys)) keys[key] = Environment.TickCount64 + EffectiveTtl * 1000L;
-            await _cache.SetAsync(key, stored, new CliCacheOptions { Ttl = EffectiveTtl, Tags = tags });
+            try
+            {
+                await _cache.SetAsync(key, stored, new CliCacheOptions { Ttl = EffectiveTtl, Tags = tags });
+                Remember(path, key);
+            }
+            catch (ArgumentException)
+            {
+                // a tag over the length limit (or more than 16): the answer is sent, just not kept
+            }
         }
         response.ContentLength = body.Length;
         if (body.Length > 0 && !HttpMethods.IsHead(http.Request.Method)) await original.WriteAsync(body, http.RequestAborted);
