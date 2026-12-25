@@ -163,6 +163,8 @@ public static class CliBuilderReportsExtensions
         builder.Services.TryAddSingleton<IReportsStore, InMemoryReportsStore>();
         builder.Services.AddSingleton<ReportsService>();
         builder.Services.AddSingleton<ICliReports>(sp => sp.GetRequiredService<ReportsService>());
+        // The flow step reports.generate, collected by the flows plugin when it is mounted (this plugin does not reference it)
+        builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowStepProvider>(sp => new ReportsFlowSteps(() => sp.GetRequiredService<ReportsService>()));
         builder.Services.AddSingleton<ICliCapabilitiesContributor, ReportsCapabilities>();
         builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Health.ICliAttentionProvider, ReportsAttentionProvider>();
         builder.Services.AddHostedService<ReportsBackground>();

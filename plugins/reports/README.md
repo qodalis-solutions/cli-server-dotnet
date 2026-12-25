@@ -176,3 +176,7 @@ rows `code` and `plugins` first); `POST /reports/definition-sources/{id}/reload`
 (`code` | `seed`, for these sources). Their ids are `settings.files`, `settings.directory` and `settings.url.<host>`.
 
 The demo loads `demo/reports/orders-by-status.json` through a files source: drop another `*.json` into that folder and it appears as a read-only report.
+
+## Flow step
+
+With the flows plugin mounted, this plugin shares the step `reports.generate` (`ReportsFlowSteps`): `report`, `parameters` and an optional `format` (csv, xlsx; a format only a worker makes fails with `format_unavailable`) -> `{ runId, status, fileId?, url? }`, run as the flow (it must grant `reports:run`); with a format the run is exported and a 24 hour download link is made.

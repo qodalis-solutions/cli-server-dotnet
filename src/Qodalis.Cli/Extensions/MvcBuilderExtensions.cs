@@ -159,6 +159,9 @@ public static class MvcBuilderExtensions
         var fileStorage = cliBuilder.FileStorageProvider ?? new InMemoryFileStorageProvider();
         builder.Services.AddSingleton<IFileStorageProvider>(sp => new CliEventFileStorageProvider(
             fileStorage, sp.GetRequiredService<ICliEventBus>(), sp.GetService<Microsoft.AspNetCore.Http.IHttpContextAccessor>()));
+        // The flows plugin lists filesystem.read and filesystem.write when it is mounted and a file storage is set (they go through the same storage, so the same path rules)
+        if (cliBuilder.FileStorageProvider != null)
+            builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowStepProvider>(sp => new FilesystemFlowSteps(sp.GetRequiredService<IFileStorageProvider>));
 
         // Register DataExplorer services (always register so the controller can resolve)
         builder.Services.AddSingleton<DataExplorerRegistry>(sp =>

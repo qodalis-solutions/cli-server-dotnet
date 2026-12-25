@@ -142,6 +142,8 @@ public static class CliBuilderDockerExtensions
 
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(sp => new DockerService(options, sp, sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Docker")));
+        // The flow step docker.container, collected by the flows plugin when it is mounted (this plugin does not reference it)
+        builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowStepProvider>(sp => new DockerFlowSteps(() => sp.GetRequiredService<DockerService>()));
         builder.AddProcessor<DockerCommands>();
         builder.AddSocket(DockerExecSocket.Endpoint);
         builder.Services.AddMcpToolProvider<DockerMcpToolProvider>();

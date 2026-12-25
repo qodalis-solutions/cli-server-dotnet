@@ -88,6 +88,9 @@ protected server) through [`@qodalis/cli-scp`](https://www.npmjs.com/package/@qo
 The `ls`, `cat`, `cd`, ... commands of `@qodalis/cli-files` work on the browser's own file system, not the server's.
 Allowed paths are a setting too: `config get filesystem` (core `config` command).
 
+## Flow steps
+
+With the flows plugin mounted and a file storage set (`AddFileSystem`), the server shares the steps `filesystem.read` (at most 1 MB, `utf8` or `base64`) and `filesystem.write` (at most 10 MB, `overwrite`) from `FilesystemFlowSteps`: they go through the same storage as the file system API, so its allowed folders and read-only rule apply (`permission_denied`); the flow must grant `files:read` / `files:write`.
 ## License
 
 MIT

@@ -262,6 +262,20 @@ Answers 202 `{ runId }`, 404 for an unknown or malformed token or a flow that is
 `flow_busy` when the flow's limits refuse a run. `GET /flows/{id}/webhook` (`flows:edit`) returns `{ token, path, url, signed }` (the token is made on first use), `POST /flows/{id}/webhook/rotate`
 makes a new one and the old stops working. Tokens are stored in `QcliFlowHooks` (EF Core migration 6).
 
+### Steps from plugins
+
+Listed when the plugin is mounted (it shares them as an `IFlowStepProvider` in the container, without referencing this plugin); each runs as the flow's identity and needs the permission in the last column in the flow's `permissions`.
+
+| Step | Settings -> output | Needs |
+|---|---|---|
+| `databases.query` | `connection` (a database of the databases plugin), `sql` (one statement, `@name` parameters bound from `parameters`, never spliced), `maxRows` (default 100, at most 1,000), `write` -> `{ rows, rowCount, truncated }`. Read-only means one SELECT, WITH, SHOW, DESCRIBE, EXPLAIN or VALUES statement with no writing keyword (`config_error` otherwise); a read also runs in a read-only transaction where the database has one (PostgreSQL `BEGIN READ ONLY`, MySQL `START TRANSACTION READ ONLY`, SQLite `PRAGMA query_only`, restored afterwards); on SQL Server the keyword check is the only guard, so give that connection a read-only login; `write: true` runs one statement of any kind and needs `databases:migrate` as well | `databases:query` |
+| `filesystem.read` | `path`, `encoding` (`utf8` default, `base64`) -> `{ content, size }`, at most 1 MB; goes through the server's file storage (listed when one is set), so its folders and read-only rule apply (`permission_denied` otherwise) | `files:read` |
+| `filesystem.write` | `path`, `content`, `encoding`, `overwrite` (default false; an existing file fails the step) -> `{ size }`, at most 10 MB | `files:write` |
+| `docker.container` | `container` (name or id), `action` (`start`, `stop`, `restart`), `host` (optional) -> `{ state }`; the plugin's rules apply (protected, locked, hidden containers, read-only mode) and its audit log records the flow | `docker:manage` |
+| `users.notify` | `actors` (`users`, `groups`, `permission`, as for tasks), `title`, `message`, `link` -> `{ count }`: the notification (key `flows:<flow>:<node>`) is seen only by the named users, the current members of the groups and the holders of the permission through a group; nobody matched: nothing is sent | `users:read` |
+| `reports.generate` | `report`, `parameters`, `format` (a file and a 24 h download link; formats this process can make: csv, xlsx; a format only a worker makes fails with `format_unavailable`) -> `{ runId, status, fileId?, url? }` | `reports:run` |
+| `messaging.send`, `jobs.trigger` | see their plugins | `messaging:send`, `jobs:manage` |
+
 ## Still missing
 
-The steps of the other plugins (reports, databases, files, docker, users) come in the next commit of part 3d.
+Nothing of part 3d; the console page of the flows plugin is not published yet.

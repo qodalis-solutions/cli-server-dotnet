@@ -175,6 +175,9 @@ public sealed class CliMigrationRunner
 
     private DbConnection NewConnection() => _options.Connection!(_services);
 
+    /// <summary>Runs <paramref name="work"/> on a connection of this database, opened and closed around it (the flow step <c>databases.query</c>).</summary>
+    public Task<T> WithSessionAsync<T>(Func<CliSqlSession, Task<T>> work, CancellationToken ct = default) => SessionAsync(work, ct);
+
     private async Task<T> SessionAsync<T>(Func<CliSqlSession, Task<T>> work, CancellationToken ct)
     {
         await using var connection = NewConnection();
