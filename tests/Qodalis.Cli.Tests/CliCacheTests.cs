@@ -241,10 +241,10 @@ public class CliCacheTests
         // two callers in the window: both get the old value at once, one refresh runs
         Assert.Equal(1, await cache.GetOrCreateAsync("swr:k", Factory, options));
         Assert.Equal(1, await cache.GetOrCreateAsync("swr:k", Factory, options));
-        await Task.Delay(100);
-        Assert.Equal(1, runs);
+        await UntilAsync(() => Volatile.Read(ref runs) >= 1);
+        Assert.Equal(1, Volatile.Read(ref runs)); // the second caller found the refresh registered already (that happens before it answers)
         gate.SetResult();
-        await Task.Delay(200);
+        await UntilAsync(() => cache.RefreshesRunning == 0);
         Assert.Equal(2, await cache.GetOrCreateAsync("swr:k", Factory, options));
 
         // a failed refresh keeps the old value and is not tried for 30 seconds
@@ -252,14 +252,19 @@ public class CliCacheTests
         var attempts = 0;
         Task<int> Failing() { Interlocked.Increment(ref attempts); throw new InvalidOperationException("down"); }
         Assert.Equal(2, await cache.GetOrCreateAsync("swr:k", Failing, options));
-        await Task.Delay(200);
+        await UntilAsync(() => Volatile.Read(ref attempts) == 1 && cache.RefreshesRunning == 0);
         Assert.Equal(2, await cache.GetOrCreateAsync("swr:k", Failing, options));
-        await Task.Delay(100);
-        Assert.Equal(1, attempts);
+        Assert.Equal(1, Volatile.Read(ref attempts)); // inside the 30 seconds nothing starts
         time.Advance(TimeSpan.FromSeconds(31));
         Assert.Equal(2, await cache.GetOrCreateAsync("swr:k", Failing, options));
-        await Task.Delay(200);
-        Assert.Equal(2, attempts);
+        await UntilAsync(() => Volatile.Read(ref attempts) == 2 && cache.RefreshesRunning == 0);
+        Assert.Equal(2, Volatile.Read(ref attempts));
+    }
+
+    private static async Task UntilAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 1000 && !condition(); i++) await Task.Delay(10);
+        Assert.True(condition(), "the condition was not met in 10 seconds");
     }
 
     /// <summary>The controlled race of contract 20.1: a value read before an invalidation is not stored after it.</summary>
