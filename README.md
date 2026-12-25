@@ -1821,6 +1821,7 @@ dotnet build src/Qodalis.Cli.sln                                   # build every
 dotnet test tests/Qodalis.Cli.Tests/Qodalis.Cli.Tests.csproj        # xUnit tests
 dotnet run --project src/Qodalis.Cli.Server/Qodalis.Cli.Server.csproj  # bundled host with Swagger UI
 cd demo && dotnet run                                              # demo server on http://localhost:8046
+# a local Console build: QCLI_DEMO_CONSOLE_DIST=<Console>/dist QCLI_DEMO_FLOWS_CONSOLE=<Console>/modules/flows/dist QCLI_DEMO_JOBS_CONSOLE=<Console>/modules/jobs/dist (each optional)
 ```
 
 The data explorer policy tests that assert on wall-clock growth (`DataExplorerPolicyTimingTests`) run by default and are skipped when the environment variable `CI` is set, because a shared runner cannot time them reliably; set `DX_TIMING=1` to run them there. The same inputs still run to completion on CI, with a 60 s hang guard.

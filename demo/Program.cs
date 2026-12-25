@@ -297,7 +297,8 @@ builder.Services
         cli.AddMcp(o => o.Instructions = "Tools of the Qodalis CLI demo server: commands, files, data explorer and jobs.");
 
         cli.AddUsers(o => o.DefaultAdminPassword = "root");
-        cli.AddAdmin();
+        // QCLI_DEMO_CONSOLE_DIST: a local build of the Console (its dist folder) for the admin plugin; unset: the embedded or sibling build
+        cli.AddAdmin(o => o.ConsolePath = Environment.GetEnvironmentVariable("QCLI_DEMO_CONSOLE_DIST"));
         // Restart from the Console or `admin restart --yes`: the demo runs bare (dotnet run), with no supervisor, so it
         // starts itself again once the host stopped (self: the same command, environment and working directory). Under
         // Docker, systemd, PM2, Kubernetes or IIS leave the mode out (auto stops with exit code 75 for the supervisor).
@@ -444,6 +445,14 @@ builder.Services
         // The jobs of demo/Jobs/*.job.yaml (read-only file jobs: prune-flow-runs, ping-site, daily-hello, greet, pack-order)
         cli.AddJobDirectory("Jobs", new Qodalis.Cli.Plugin.Jobs.Definitions.JobFilesOptions { Id = "demo-jobs", Title = "demo/Jobs" });
         cli.ConfigureJobs(o => o.HttpAllowedHosts = () => DemoFlows.HttpHosts);
+
+        // Local builds of the Console's flows and jobs pages (the modules/<id>/dist folders of the Console repo; each folder holds extension.js),
+        // served at /qcli/modules/<id>/ and listed as Console extensions; unset: the page the package embeds (flows has none yet)
+        foreach (var id in new[] { "flows", "jobs" })
+        {
+            if (Environment.GetEnvironmentVariable($"QCLI_DEMO_{id.ToUpperInvariant()}_CONSOLE") is { Length: > 0 } dir)
+                cli.ConfigureConsoleModule(id, new Microsoft.Extensions.FileProviders.PhysicalFileProvider(Path.GetFullPath(dir)));
+        }
     })
     .AddJsonOptions(options =>
     {
