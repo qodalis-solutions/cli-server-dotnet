@@ -36,6 +36,18 @@ public abstract partial class ContentTests
         (await h.GetAsync($"{Public}/articles/{slug}")).Body.GetProperty("commentCount").GetInt32();
 
     [Fact]
+    public async Task ACommentDropsTheCachedPublicAnswers_SoTheCountIsNotStale()
+    {
+        await using var h = await StartAsync();
+        await h.PublishedAsync("Post");
+        await Settings(h, new { allowGuests = true, requireApproval = false });
+        Assert.Equal(0, await CountOf(h, "post"));
+        Assert.Equal(0, await CountOf(h, "post")); // now a hit
+        await h.PostAsync(Comments("post"), new Dictionary<string, object?> { ["body"] = "hi", ["authorName"] = "Ann", ["authorEmail"] = "a@example.com" }, Moderator);
+        Assert.Equal(1, await CountOf(h, "post"));
+    }
+
+    [Fact]
     public async Task Guests_NeedTheSetting_AndAreHeldForModeration()
     {
         await using var h = await StartAsync();

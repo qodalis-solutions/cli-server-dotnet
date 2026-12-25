@@ -467,6 +467,8 @@ public sealed partial class ContentService
         {
             ArticleId = article.Id, Revision = 1, Snapshot = Snapshot(article), CreatedAt = now, CreatedBy = actor,
         }, Options.KeepRevisions, null, ct);
+        // An import is a change of content like any other: the cached public answers go (contract 22)
+        await ChangedAsync("content.article.import", new() { ["slug"] = article.Slug });
         return article;
     }
 
