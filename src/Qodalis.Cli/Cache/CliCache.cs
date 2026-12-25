@@ -59,6 +59,9 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
     private readonly ConcurrentDictionary<string, Counters> _counters = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (Task<string> Task, string Generation)> _flights = new(StringComparer.Ordinal);
     private readonly HashSet<string> _refreshing = new(StringComparer.Ordinal);
+
+    /// <summary>How many background refreshes (stale-while-revalidate) are running; what a test waits on instead of a delay.</summary>
+    internal int RefreshesRunning { get { lock (_refreshing) return _refreshing.Count; } }
     private readonly ConcurrentDictionary<string, long> _refreshBackoff = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _namespaceOwners = new(StringComparer.Ordinal);
     private readonly ICliEventBus? _bus;
