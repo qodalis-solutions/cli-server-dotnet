@@ -307,6 +307,21 @@ public class UsersSecurityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task EventsSocketV2_AcceptsATicket_AndRefusesAnyoneElse()
+    {
+        // The Console connects to /ws/v2/qcli/events first: the route policy must know the version-2 path, or the users
+        // middleware skips the ticket and every signed-in browser is refused with 401
+        Assert.True(CliRoutePolicy.IsCliPath("/ws/v2/qcli/events"));
+        Assert.Equal(401, await _h.RejectedUpgradeStatusAsync("/ws/v2/qcli/events"));
+        Assert.Equal(401, await _h.RejectedUpgradeStatusAsync("/ws/v2/qcli/events?ticket=nope"));
+
+        var ticket = await _h.TicketAsync(_root);
+        var socket = await _h.ConnectWebSocketAsync($"/ws/v2/qcli/events?ticket={ticket}");
+        Assert.Contains("\"op\":\"hello\"", await ReceiveTextAsync(socket));
+        await CloseAsync(socket);
+    }
+
+    [Fact]
     public async Task Ticket_ExpiresAfter30Seconds_AndDiesWithSession()
     {
         var ticket = await _h.TicketAsync(_root);
