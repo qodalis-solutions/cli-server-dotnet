@@ -180,6 +180,42 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
         await tb.StopAsync(); // b stops showing it is alive
         Assert.True(await UntilAsync(() => a.TransportStatsAsync().Result.Instances == 1));
     }
+
+    [SkippableFact]
+    public async Task ABatchGroup_RunsOneBatchAtATimePerCopy_WhateverItsParallel()
+    {
+        var (a, _) = Copy("copy-a");
+        var (b, _) = Copy("copy-b");
+        int running = 0, peak = 0, handled = 0;
+        b.SubscribeBatch("t:*", async (events, _) =>
+        {
+            var now = Interlocked.Increment(ref running);
+            lock (this) peak = Math.Max(peak, now);
+            await Task.Delay(120);
+            Interlocked.Add(ref handled, events.Count);
+            Interlocked.Decrement(ref running);
+        }, new CliEventSubscribeOptions { Group = "t.batch", MaxBatch = 5 });
+        await a.StartAsync();
+        await b.StartAsync();
+        for (var i = 0; i < 40; i++) await a.PublishAsync($"t:{i}");
+        Assert.True(await UntilAsync(() => Volatile.Read(ref handled) == 40, 20000));
+        Assert.Equal(1, peak);
+    }
+
+    [SkippableFact]
+    public async Task ACopy_TakesEveryPendingBroadcastAtOnePoll_NotFiftyPerPoll()
+    {
+        var (a, _) = Copy("copy-a", o => o.PollMs = 2500);
+        var (b, _) = Copy("copy-b");
+        var got = 0;
+        a.Subscribe("t:*", (e, _) => { Interlocked.Increment(ref got); return Task.CompletedTask; });
+        await a.StartAsync();
+        await b.StartAsync();
+        await Task.Delay(300); // a's first pass is over; the next one is 2.5 s away
+        for (var i = 0; i < 130; i++) await b.PublishAsync($"t:{i}");
+        // one poll takes all 130 (50 per poll would need three polls, 7.5 s)
+        Assert.True(await UntilAsync(() => Volatile.Read(ref got) == 130, 4500), $"only {got} of 130 broadcasts after one poll");
+    }
 }
 
 public sealed class EfCoreSqliteEventTransportTests : EfCoreEventTransportContract
