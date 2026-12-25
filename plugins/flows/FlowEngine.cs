@@ -457,6 +457,7 @@ public sealed class FlowEngine
         _options.Executors?.TryGetValue(node.Id, out scripted);
         var execute = scripted ?? (step?.Execute is { } real ? new FlowStepExecutor(real) : null);
         JsonObject? rendered = null;
+        FlowContext? renderContext = null;
         StepFailure? failure = null;
         var missing = step != null ? CliPermissionMatcher.Missing(w.Graph.Permissions, step.RequiredPermissions) : [];
         if (step == null || (scripted == null && !_options.Registry.IsAvailable(node.Type)) || execute == null)
@@ -473,7 +474,7 @@ public sealed class FlowEngine
         {
             try
             {
-                var context = ContextOf(w);
+                var context = renderContext = ContextOf(w);
                 rendered = node.Render(context.ToJson(), new FlowEvalOptions { Now = Now, SecretResolver = w.Masker.Reader(_options.Secrets) }) as JsonObject ?? new JsonObject();
                 var problems = node.Schema != null ? FlowConfigCheck.CheckRendered(node.Schema, rendered).Where(i => i.Severity == "error").ToList() : [];
                 if (problems.Count > 0) failure = new StepFailure("config_error", string.Join("; ", problems.Select(p => p.Message)));
@@ -494,7 +495,7 @@ public sealed class FlowEngine
         try
         {
             result = node.Inline
-                ? await execute!(StepContext(w, node, rendered!), CancellationToken.None)
+                ? await execute!(StepContext(w, node, rendered!, renderContext), CancellationToken.None)
                 : await RunStepAsync(w, node, execute!, rendered!);
         }
         catch (Exception error)
@@ -517,7 +518,8 @@ public sealed class FlowEngine
     private static StepFailure ToFailure(Exception error) =>
         error is FlowStepException step ? new StepFailure(step.Code, step.Message, step.Output) : new StepFailure("step_error", error.Message);
 
-    private FlowStepContext StepContext(Work w, CompiledNode node, JsonObject config)
+    /// <param name="context">The context the config was rendered with, reused by an inline step (nothing changes the state between the two, and copying a big state twice per step is what makes a long loop slow).</param>
+    private FlowStepContext StepContext(Work w, CompiledNode node, JsonObject config, FlowContext? context = null)
     {
         var name = $"flow:{w.Run.FlowName}";
         var logger = _options.Logger;
@@ -525,7 +527,7 @@ public sealed class FlowEngine
         return new FlowStepContext
         {
             Config = config,
-            Context = ContextOf(w),
+            Context = context ?? ContextOf(w),
             IdempotencyKey = $"{w.Run.Id}:{node.Id}:{w.State.VisitsOf(node.Id)}",
             TimeoutMs = (int)Math.Min(node.Policy.TimeoutMs, int.MaxValue),
             Caller = new CliPrincipal(name, name, [.. w.Graph.Permissions]),

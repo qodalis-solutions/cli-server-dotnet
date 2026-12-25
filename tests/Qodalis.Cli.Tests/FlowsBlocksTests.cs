@@ -36,9 +36,9 @@ public sealed class FlowsBlocksTests
         public readonly Capture Logs = new();
         public readonly FlowsServiceEnv Env;
 
-        public Rig()
+        public Rig(JsonObject? settings = null)
         {
-            Env = new FlowsServiceEnv(new FlowsServiceEnvOptions { Logger = Logs });
+            Env = new FlowsServiceEnv(new FlowsServiceEnvOptions { Logger = Logs, Settings = settings });
         }
 
         public async Task<Rig> StartAsync()
@@ -274,14 +274,25 @@ public sealed class FlowsBlocksTests
         Assert.Equal("invalid_definition", (await Assert.ThrowsAsync<FlowsException>(() => r.Env.Service.PublishAsync(Root, made.Id))).Code);
     }
 
+    // The property is that every pass counts toward maxRunSteps, so it is shown with a lowered limit and a loop of 200 items. A loop keeps its list in vars,
+    // which every step of the run copies, so the work of a loop grows with the square of its items: a 1000-item loop (3000+ passes) took 35 s and more when the
+    // whole suite ran in parallel. The 1000-item bound itself is covered by Loop_ANonListOrMoreThan1000ItemsFailsTheStepWithConfigError.
     [Fact]
-    public async Task Loop_OfThe1000ItemsWithA3StepBodyCompletes_EveryPassCountsTowardMaxRunSteps()
+    public async Task Loop_OfThe200ItemsWithA3StepBodyCompletes_EveryPassCountsTowardMaxRunSteps()
     {
-        await using var r = await NewRigAsync();
-        var done = await r.RunAsync("many", LoopFlow("trigger.input.numbers"), Numbers([.. Enumerable.Range(0, 1000)]));
-        Assert.Equal("completed", done.Status);
-        Assert.Equal((499_500, 1000), (Num(done.Output!["total"]!), Num(done.Output["count"]!)));
-        Assert.True(Num(done.State["stepCount"]!) > 3000);
+        await using (var r = await new Rig(J("""{"maxRunSteps":650}""")).StartAsync())
+        {
+            var done = await r.RunAsync("many", LoopFlow("trigger.input.numbers"), Numbers([.. Enumerable.Range(0, 200)]));
+            Assert.Equal("completed", done.Status);
+            Assert.Equal((19_900, 200), (Num(done.Output!["total"]!), Num(done.Output["count"]!)));
+            Assert.True(Num(done.State["stepCount"]!) > 600);
+        }
+        await using (var r = await new Rig(J("""{"maxRunSteps":500}""")).StartAsync())
+        {
+            var failed = await r.RunAsync("too-many", LoopFlow("trigger.input.numbers"), Numbers([.. Enumerable.Range(0, 200)]));
+            Assert.Equal("failed", failed.Status);
+            Assert.Equal("step_limit", failed.Error!["code"]!.GetValue<string>());
+        }
     }
 
     [Fact]
