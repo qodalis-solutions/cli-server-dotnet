@@ -57,6 +57,20 @@ public sealed class FlowsRunnersAtSaveTests
     }
 
     [Fact]
+    public async Task AJobOfKindFlowWhoseNameIsATemplate_StartsOnlyAFlowThatNamesNoRunners_AtRunTime()
+    {
+        await using var h = await SetupAsync();
+        var bob = Caller("bob", "jobs:edit", "jobs:read", "flows:run");
+        // a template cannot be checked when the job is saved, so the run itself is held to the flows that name no runners
+        var job = JsonNode.Parse("""{"name":"by-template","params":[{"name":"f","type":"string","default":"open"}],"permissions":["flows:run"],"run":{"type":"flow","flow":"{{ params.f }}"}}""")!.AsObject();
+        await h.Jobs.CreateAsync(bob, job);
+        Assert.Equal("completed", (await h.Jobs.TestAsync(Sys, "by-template")).Status);
+        var refused = await h.Jobs.TestAsync(Sys, "by-template", JsonNode.Parse("""{"f":"gated"}"""));
+        Assert.Equal("failed", refused.Status);
+        Assert.Contains("gated", refused.Error ?? "");
+    }
+
+    [Fact]
     public async Task ACustomActionOfKindFlow_IsCheckedOnCreateAndUpdate()
     {
         await using var h = await SetupAsync();
