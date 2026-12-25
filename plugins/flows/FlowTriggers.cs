@@ -10,6 +10,7 @@ using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Health;
 using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Plugin.Flows;
 
@@ -107,6 +108,9 @@ public sealed class FlowTriggersOptions
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
     public FlowTriggerIndex? Index { get; init; }
 
+    /// <summary>The event catalog: what a type's audience says about the flows that may be started by it (contract 3A.1).</summary>
+    public Func<ICliEventCatalog?>? Catalog { get; init; }
+
     /// <summary>The jobs plugin's registry; without it schedule triggers are unavailable.</summary>
     public ICliJobRegistry? Jobs { get; init; }
 
@@ -146,7 +150,14 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
 
     public static string ScheduleJobId(string flowId) => $"flows:{flowId}";
 
-    private sealed record PendingStart(string FlowId, FlowRunRecord Run);
+    private sealed record PendingStart(string FlowId, FlowRunRecord Run)
+    {
+        /// <summary>Completes when the run is stored (or fails with the store's error): the group delivery returns after it.</summary>
+        public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    /// <summary>The group the triggers are delivered through.</summary>
+    public const string Group = "flows.triggers";
 
     private sealed class DropEntry(string name)
     {
@@ -171,6 +182,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly object _syncLock = new();
     private IDisposable? _subscription;
+    private IDisposable? _changeSubscription;
     private ITimer? _checkTimer, _refreshTimer;
     private Task? _writer, _syncTask;
     private FlowChangeStamp? _stamp;
@@ -216,7 +228,14 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
         }
         await SyncAsync();
         if (_stopped) return;
-        _subscription = _options.EventBus.Subscribe("*", OnEvent);
+        var view = _options.EventBus.ForSource(FlowsEvents.Source);
+        // The flows plugin's own changes reach every copy's index; the triggers themselves are one group, so each event starts its runs once in total
+        _changeSubscription = view.Subscribe("flow:*", (e, token) =>
+        {
+            if (!_stopped && e.Source == FlowsEvents.Source && LocalChangeEvents.Contains(e.Type)) _ = SyncAsync();
+            return Task.CompletedTask;
+        });
+        _subscription = view.SubscribeBatch("*", OnEventsAsync, new CliEventSubscribeOptions { Group = Group, MaxBatch = InsertBatchSize });
         _checkTimer = _time.CreateTimer(_ => OnCheckTimer(), null, _options.IndexCheck, _options.IndexCheck);
         _writer = Task.Run(() => WriterLoopAsync(_cts.Token));
     }
@@ -228,6 +247,8 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
         _stopped = true;
         _subscription?.Dispose();
         _subscription = null;
+        _changeSubscription?.Dispose();
+        _changeSubscription = null;
         _checkTimer?.Dispose();
         _refreshTimer?.Dispose();
         _checkTimer = _refreshTimer = null;
@@ -388,16 +409,56 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
 
     // ------------------------------------------------------------------ events
 
-    /// <summary>The handler of every event: no store call, no await.</summary>
-    private Task OnEvent(CliEvent e, CancellationToken cancellationToken)
+    /// <summary>
+    /// The batch handler of the group <c>flows.triggers</c>: matches each event against the index, queues the starts and returns when they are stored. A failure of the store
+    /// throws, so the transport delivers the batch again; the dedup key of a run makes the repeat start nothing twice (contract 21.4).
+    /// </summary>
+    private async Task OnEventsAsync(IReadOnlyList<CliEvent> events, CancellationToken ct)
     {
-        if (_stopped) return Task.CompletedTask;
-        if (e.Source == FlowsEvents.Source && LocalChangeEvents.Contains(e.Type)) _ = SyncAsync();
-        var matches = Index.Match(e.Type);
-        if (matches.Count == 0) return Task.CompletedTask;
-        JsonObject? json = null;
-        foreach (var trigger in matches) Consider(trigger, e, ref json);
-        return Task.CompletedTask;
+        if (_stopped) return;
+        List<PendingStart>? mine = null;
+        var catalog = _options.Catalog?.Invoke();
+        foreach (var e in events)
+        {
+            var matches = Index.Match(e.Type);
+            if (matches.Count == 0) continue;
+            var declared = catalog?.Find(e.Type);
+            // A type that never starts automation (triggers: false, a single user's) starts nothing
+            if (declared != null && (!CliEventPolicy.Triggers(declared) || !CliEventPolicy.TriggerRequirement(declared).Ok)) continue;
+            var need = CliEventPolicy.TriggerRequirement(declared).Permission;
+            JsonObject? json = null;
+            foreach (var trigger in matches)
+            {
+                // A type whose audience names a permission starts only a flow that holds it
+                if (need != null && !await HoldsAsync(trigger.Row, need, e.Type, ct)) continue;
+                var start = Consider(trigger, e, ref json);
+                if (start != null) (mine ??= []).Add(start);
+            }
+        }
+        if (mine == null) return;
+        // The runs are written before this returns: the transport keeps the events until they are
+        await DrainAsync(ct);
+        await Task.WhenAll(mine.Select(s => s.Done.Task));
+    }
+
+    private readonly ConcurrentDictionary<(string FlowId, int Version), IReadOnlyList<string>> _permissions = new();
+    private readonly ConcurrentDictionary<string, long> _skippedLogged = new();
+
+    /// <summary>Whether the published version of the flow holds <paramref name="permission"/>; a failed read is not remembered (the batch is delivered again).</summary>
+    private async Task<bool> HoldsAsync(FlowTriggerRow row, string permission, string type, CancellationToken ct)
+    {
+        var key = (row.Id, row.PublishedVersion);
+        if (!_permissions.TryGetValue(key, out var held))
+        {
+            var version = await _store.GetVersionAsync(row.Id, row.PublishedVersion, ct);
+            held = version?.Definition["permissions"] is JsonArray list ? [.. list.Select(p => FlowExpression.IsString(p, out var text) ? text : "").Where(t => t.Length > 0)] : [];
+            if (_permissions.Count > 1000) _permissions.Clear();
+            _permissions[key] = held;
+        }
+        if (CliPermissionMatcher.HasPermission(held, permission)) return true;
+        Interlocked.Increment(ref _dropped);
+        if (_skippedLogged.TryAdd($"{row.Id}:{type}", Minute)) _options.Logger?.LogWarning("flows: {Name} is not started by {Type}: the event carries data only {Permission} may read, add it to the flow's permissions", row.Name, type, permission);
+        return false;
     }
 
     private static string? DataText(IReadOnlyDictionary<string, object?> data, string key) => data.TryGetValue(key, out var v) ? v switch
@@ -422,43 +483,45 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
         return new JsonObject { ["event"] = e.Type, ["data"] = data, ["id"] = e.Id, ["timestamp"] = EventTime(e.Timestamp), ["source"] = e.Source };
     }
 
-    private void Consider(EventTriggerEntry trigger, CliEvent e, ref JsonObject? json)
+    private PendingStart? Consider(EventTriggerEntry trigger, CliEvent e, ref JsonObject? json)
     {
         // A flow never starts from its own run events
-        if (e.Type.StartsWith("flow:run-", StringComparison.Ordinal) && DataText(e.Data, "flowId") == trigger.Id) return;
+        if (e.Type.StartsWith("flow:run-", StringComparison.Ordinal) && DataText(e.Data, "flowId") == trigger.Id) return null;
         if (trigger.Filter != null)
         {
             try
             {
                 json ??= EventJson(e);
-                if (!FlowExpression.IsTruthy(FlowExpression.Evaluate(trigger.Filter, json))) return;
+                if (!FlowExpression.IsTruthy(FlowExpression.Evaluate(trigger.Filter, json))) return null;
             }
             catch
             {
-                return;
+                return null;
             }
         }
         var hops = e.Hops;
         if (hops >= MaxTriggerHops)
         {
             Refuse(trigger.Row, e);
-            return;
+            return null;
         }
         json ??= EventJson(e);
         lock (_gate)
         {
-            if (!Admit(trigger.Row)) return;
+            if (!Admit(trigger.Row)) return null;
             var payload = new JsonObject { ["kind"] = "event" };
             foreach (var (key, value) in json) payload[key] = value?.DeepClone();
             var run = NewRun(trigger.Row, FlowTime.Iso(_time.GetUtcNow()), $"event:{trigger.Id}:{e.Id}", payload, json["data"]?.DeepClone(), e.CorrelationId ?? Guid.NewGuid().ToString(), hops);
-            if (!_queue.Writer.TryWrite(new PendingStart(trigger.Id, run)))
+            var start = new PendingStart(trigger.Id, run);
+            if (!_queue.Writer.TryWrite(start))
             {
                 Drop(trigger.Id, trigger.Name);
-                return;
+                return null;
             }
             _pending[trigger.Id] = _pending.GetValueOrDefault(trigger.Id) + 1;
             var size = _queue.Reader.Count;
             if (size > _peakPending) _peakPending = size;
+            return start;
         }
     }
 
@@ -656,11 +719,13 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 try
                 {
                     await _store.InsertRunsAsync([.. batch.Select(s => s.Run)], ct);
+                    foreach (var start in batch) start.Done.TrySetResult();
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    // Not dropped: the group delivers the events again and the dedup key makes the repeat harmless
                     Warn($"inserting {batch.Count} runs", ex);
-                    foreach (var start in batch) Drop(start.FlowId, start.Run.FlowName);
+                    foreach (var start in batch) start.Done.TrySetException(ex);
                 }
                 await RefreshCountsAsync(flowIds);
                 lock (_gate)

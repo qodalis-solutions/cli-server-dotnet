@@ -224,6 +224,7 @@ public static class FlowsBuilderExtensions
             Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"),
             Audit = audit(sp),
             Wake = () => sp.GetService<FlowWorker>()?.Wake(),
+            Catalog = () => sp.GetService<ICliEventCatalog>(),
         }));
         // The definition sources load when the host starts, after the plugins' step types are in the registry and before the worker and the triggers look at the flows
         builder.Services.AddSingleton(sp =>
