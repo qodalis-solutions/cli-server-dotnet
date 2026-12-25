@@ -86,6 +86,29 @@ public sealed class RabbitEventTransportTests : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task Broadcasts_AreDeliveredInOrder_OneAtATime()
+    {
+        var (a, _) = Copy("copy-a");
+        var (b, _) = Copy("copy-b");
+        var order = new List<int>();
+        int running = 0, peak = 0;
+        b.Subscribe("t:*", async (e, _) =>
+        {
+            var now = Interlocked.Increment(ref running);
+            lock (order) peak = Math.Max(peak, now);
+            await Task.Delay(Random.Shared.Next(0, 8));
+            lock (order) order.Add(int.Parse(e.Type[2..]));
+            Interlocked.Decrement(ref running);
+        });
+        await a.StartAsync();
+        await b.StartAsync();
+        for (var i = 0; i < 60; i++) await a.PublishAsync($"t:{i}");
+        Assert.True(await UntilAsync(() => { lock (order) return order.Count == 60; }));
+        Assert.Equal(Enumerable.Range(0, 60), order);
+        Assert.Equal(1, peak);
+    }
+
+    [SkippableFact]
     public async Task AGroupOfBothCopies_DeliversEachEventOnceInTotal()
     {
         Remember("t.work");
