@@ -32,6 +32,7 @@ public sealed class ContentReportInput
 [Route(Prefix)]
 [ContentErrors]
 [ContentJson]
+[ContentResponseCache]
 public sealed class ContentPublicController(ContentService content) : ControllerBase, IActionFilter
 {
     public const string Prefix = "/api/qcli/content/public";
