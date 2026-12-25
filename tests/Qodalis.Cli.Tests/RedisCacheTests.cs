@@ -91,9 +91,9 @@ public sealed class RedisCacheTests : IAsyncLifetime
     {
         Skip.If(Url == null, "QCLI_TEST_REDIS names a Redis");
         var s = Store();
-        await s.SetAsync("k", new CliCacheStored { Value = "1", WrittenAt = Now(), ExpiresAt = Now() + 150, StaleUntil = Now() + 150 });
+        await s.SetAsync("k", new CliCacheStored { Value = "1", WrittenAt = Now(), ExpiresAt = Now() + 600, StaleUntil = Now() + 600 });
         Assert.NotNull(await s.GetAsync("k"));
-        await Task.Delay(300);
+        await Task.Delay(900);
         Assert.Null(await s.GetAsync("k"));
         await Assert.ThrowsAsync<ArgumentException>(() => s.SetAsync("~tag:x", Entry()));
         Assert.Null(await s.GetAsync("~tag:x"));
@@ -108,9 +108,9 @@ public sealed class RedisCacheTests : IAsyncLifetime
         var prefix = NewPrefix();
         var s = Store(prefix);
         var db = await RawAsync();
-        for (var i = 0; i < 3; i++) await s.SetAsync($"short:{i}", new CliCacheStored { Value = "1", WrittenAt = Now(), ExpiresAt = Now() + 200, StaleUntil = Now() + 200, Tags = ["t"] });
+        for (var i = 0; i < 3; i++) await s.SetAsync($"short:{i}", new CliCacheStored { Value = "1", WrittenAt = Now(), ExpiresAt = Now() + 600, StaleUntil = Now() + 600, Tags = ["t"] });
         Assert.Equal(3, await db.SortedSetLengthAsync($"{prefix}~tag:t"));
-        await Task.Delay(400);
+        await Task.Delay(900);
         await s.SetAsync("fresh", Entry("1", 60, "t")); // the write removes the members whose time passed
         Assert.Equal(1, await db.SortedSetLengthAsync($"{prefix}~tag:t"));
         Assert.Equal(1, await s.DeleteByTagAsync("t"));
