@@ -66,6 +66,7 @@ public static class FlowActionStep
             Ports = ["out"],
             ConfigSchema = FlowActionModel.ConfigSchema(definition),
             RequiredPermissions = [.. FlowActionModel.RequiredPermissions(definition)],
+            ActionPermissions = FlowActionModel.PermissionsOf(definition),
             Execute = (ctx, ct) => ExecuteAsync(definition, name, deps, ctx, ct),
         };
     }
@@ -88,7 +89,9 @@ public static class FlowActionStep
         {
             throw new FlowStepException("config_error", $"the action {name}: {error.Message}");
         }
-        var result = await RunAsync(definition, run, ctx, deps, ct);
+        // Inside the action only what the flow (or job) and the action's own list both hold is held
+        var effective = new CliPrincipal(ctx.Caller.UserId, ctx.Caller.UserName, FlowActionModel.EffectivePermissions(ctx.Caller.Permissions, FlowActionModel.PermissionsOf(definition)), ctx.Caller.SessionId, ctx.Caller.TokenId);
+        var result = await RunAsync(definition, run, ctx.With(effective), deps, ct);
         JsonNode? output = result;
         var spec = definition["output"];
         if (spec is JsonObject or JsonArray)
@@ -143,6 +146,7 @@ public static class FlowActionStep
             case "http":
             {
                 var http = deps.Http() ?? throw new FlowStepException("step_unavailable", "the HTTP step is not configured");
+                if (!CliPermissionMatcher.HasPermission(ctx.Caller.Permissions, "http:request")) throw new FlowStepException("permission_denied", "the flow and the action together do not grant http:request");
                 var inner = new FlowStepContext
                 {
                     Config = run, Context = ctx.Context, IdempotencyKey = ctx.IdempotencyKey, TimeoutMs = ctx.TimeoutMs, Caller = ctx.Caller, Logger = ctx.Logger, Now = ctx.Now,

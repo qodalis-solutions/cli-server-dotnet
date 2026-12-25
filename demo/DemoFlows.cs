@@ -34,6 +34,7 @@ public static class DemoFlows
           "description": "Says hello with a terminal command.",
           "icon": "👋",
           "group": "Demo",
+          "permissions": ["commands:execute"],
           "inputs": [ { "name": "name", "title": "Name", "type": "string", "required": true, "default": "world" } ],
           "run": { "type": "command", "commands": ["echo Hello, {{ input.name }}"] },
           "output": { "greeting": "{{ result.text }}" }
@@ -48,6 +49,7 @@ public static class DemoFlows
           "description": "Creates the account of a new employee (the demo only echoes it).",
           "icon": "🪪",
           "group": "Demo",
+          "permissions": ["commands:execute"],
           "inputs": [
             { "name": "name", "title": "Name", "type": "string", "required": true },
             { "name": "email", "title": "Email", "type": "string", "required": true },

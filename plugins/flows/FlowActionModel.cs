@@ -1,3 +1,4 @@
+using Qodalis.Cli.Security;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Qodalis.Cli.Definitions;
@@ -61,6 +62,21 @@ public static class FlowActionModel
         return copy;
     }
 
+    private const int MaxPermissions = 50;
+    private static readonly System.Text.RegularExpressions.Regex PermissionName = new(@"^(\*|[a-z][a-z0-9_.-]*(:([a-z0-9_.-]+|\*))*)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.ECMAScript);
+
+    /// <summary>The action's own permission list (default none).</summary>
+    public static IReadOnlyList<string> PermissionsOf(JsonObject definition) =>
+        definition["permissions"] is JsonArray list ? [.. list.Select(p => FlowExpression.ToText(p))] : [];
+
+    /// <summary>What an action holds while it runs: an entry of either list that the other list grants (an action with no list holds nothing).</summary>
+    public static List<string> EffectivePermissions(IEnumerable<string>? using_, IEnumerable<string>? own)
+    {
+        var a = using_?.ToList() ?? [];
+        var b = own?.ToList() ?? [];
+        return [.. a.Where(p => CliPermissionMatcher.HasPermission(b, p)).Concat(b.Where(p => CliPermissionMatcher.HasPermission(a, p))).Distinct()];
+    }
+
     /// <summary>The canonical form: empty members dropped, <c>group</c> and <c>inputs</c> left as written (the defaults are applied when the type is built).</summary>
     public static JsonObject Canonicalize(JsonObject definition)
     {
@@ -68,6 +84,7 @@ public static class FlowActionModel
         foreach (var key in new[] { "title", "description", "icon", "group" })
             if (FlowExpression.IsString(definition[key], out var s) && s.Length > 0) output[key] = s;
         if (definition["inputs"] is JsonArray { Count: > 0 } inputs) output["inputs"] = ParameterList.Canonicalize(inputs);
+        if (definition["permissions"] is JsonArray { Count: > 0 } permissions) output["permissions"] = permissions.DeepClone();
         var run = new JsonObject();
         if (definition["run"] is JsonObject given)
             foreach (var (key, value) in given)
@@ -120,6 +137,12 @@ public static class FlowActionModel
         if (d["icon"] != null && !Text(d["icon"], 16)) issues.Add(Issue("invalid_field", "icon", "icon must be text of at most 16 characters"));
         if (d["group"] != null && (!Text(d["group"], 60) || FlowExpression.ToText(d["group"]) == "" || ReservedGroup.IsMatch(FlowExpression.ToText(d["group"]))))
             issues.Add(Issue("invalid_field", "group", "group must be text of at most 60 characters, not trigger, control or action"));
+
+        if (d["permissions"] != null)
+        {
+            if (d["permissions"] is not JsonArray list || list.Count > MaxPermissions || list.Any(p => !(FlowExpression.IsString(p, out var n) && PermissionName.IsMatch(n))))
+                issues.Add(Issue("invalid_field", "permissions", $"permissions must be a list of at most {MaxPermissions} permission names such as http:request or users:*"));
+        }
 
         issues.AddRange(ParameterList.Validate(d["inputs"], "inputs", (value, at) =>
         {

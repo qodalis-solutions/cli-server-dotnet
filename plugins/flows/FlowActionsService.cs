@@ -310,6 +310,13 @@ public sealed class FlowActionsService : IAsyncDisposable
         return Task.FromResult<IReadOnlyList<FlowIssue>>(FlowActionModel.Validate(body.Definition));
     }
 
+    /// <summary>Whoever saves an action holds every permission it lists: editing an action never does more than its editor may.</summary>
+    private static void CheckPermissions(CliPrincipal caller, JsonObject def)
+    {
+        var lacking = FlowActionModel.PermissionsOf(def).Where(p => !CliPermissionMatcher.HasPermission(caller.Permissions, p)).ToList();
+        if (lacking.Count > 0) throw FlowsException.PermissionEscalation(lacking);
+    }
+
     /// <summary>An action of kind flow starts its flow as the flow's caller: the saver must be allowed to start it themselves.</summary>
     private async Task CheckRunnerAsync(CliPrincipal caller, JsonObject def, CancellationToken ct)
     {
@@ -322,6 +329,7 @@ public sealed class FlowActionsService : IAsyncDisposable
     {
         Require(caller, FlowsPermissions.Edit);
         var def = DefinitionOf(new JsonObject { ["definition"] = body.Definition?.DeepClone() });
+        CheckPermissions(caller, def);
         await CheckRunnerAsync(caller, def, ct);
         var name = FlowExpression.ToText(def["name"]);
         if (_code.ContainsKey(name)) throw FlowsException.ActionNameTaken(name);
@@ -365,6 +373,7 @@ public sealed class FlowActionsService : IAsyncDisposable
         var def = DefinitionOf(new JsonObject { ["definition"] = body.Definition?.DeepClone() });
         var name = FlowExpression.ToText(def["name"]);
         if (name != current.Name) throw FlowsException.InvalidField("name", "the name of an action cannot change");
+        CheckPermissions(caller, def);
         await CheckRunnerAsync(caller, def, ct);
         var record = stored with { Title = FlowActionModel.Title(def, name), Group = FlowActionModel.Group(def), Definition = def, UpdatedAt = Now(), UpdatedBy = Actor(caller) };
         if (!await _store.UpdateActionAsync(record, expected, ct))

@@ -407,7 +407,7 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
             new()
             {
                 Name = "flows_action_save",
-                Description = "Creates a custom action, or replaces it when it exists (the name cannot change). The definition is an object { name, title, inputs, run, output } or YAML/JSON text in `yaml`; nothing is saved when it has problems",
+                Description = "Creates a custom action, or replaces it when it exists (the name cannot change). The definition is an object { name, title, inputs, permissions, run, output } (permissions: what the action may do, default none; the saver must hold each) or YAML/JSON text in `yaml`; nothing is saved when it has problems",
                 InputSchema = McpSchema.Object(new JsonObject
                 {
                     ["definition"] = McpSchema.Property("object", "The action definition"), ["yaml"] = McpSchema.Property("string", "The action as YAML or JSON text (instead of definition)"),

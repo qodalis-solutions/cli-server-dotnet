@@ -113,6 +113,13 @@ public sealed class FlowStepContext
     /// render texts of their own at run time (a custom action's <c>run</c>); the step's <see cref="Config"/> is already rendered.
     /// </summary>
     public Func<string, string?>? Secrets { get; init; }
+
+    /// <summary>The same context for another caller (a custom action runs as the flow cut down to its own permission list).</summary>
+    public FlowStepContext With(CliPrincipal caller) => new()
+    {
+        Config = Config, SourceConfig = SourceConfig, Context = Context, IdempotencyKey = IdempotencyKey, TimeoutMs = TimeoutMs, Caller = caller, Logger = Logger, Now = Now,
+        Flow = Flow, RunId = RunId, NodeId = NodeId, Visit = Visit, Secrets = Secrets,
+    };
 }
 
 /// <summary>What a step answers: follow a port, wait, or end the run. Build one with <see cref="Next"/>, <see cref="Wait"/> or <see cref="End"/>.</summary>
@@ -211,6 +218,9 @@ public sealed record FlowStepType
 
     /// <summary>The root <c>secrets</c> exists while this type's settings are rendered (contract 22.2): only the steps that send a value out of the process (HTTP, command, message, database query).</summary>
     public bool Secrets { get; init; }
+
+    /// <summary>A custom action's own permission list: inside the action only what the flow or job and this list both hold is held. Null for other types.</summary>
+    public IReadOnlyList<string>? ActionPermissions { get; init; }
 
     /// <summary>Runs the step; null for a trigger.</summary>
     public Func<FlowStepContext, CancellationToken, Task<FlowStepResult>>? Execute { get; init; }

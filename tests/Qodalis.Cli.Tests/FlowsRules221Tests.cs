@@ -118,4 +118,59 @@ public sealed class FlowsRules221Tests
         Assert.Equal(0, (await Publish("mine:thing")).Exit);
         Assert.Single(recorder.OfType("mine:thing"));
     }
+
+    // ------------------------------------------------------------------ 22.1: a custom action's own permissions
+
+    [Fact]
+    public async Task SavingAnAction_NeedsEveryPermissionItListsInTheSaversHand_403PermissionEscalation()
+    {
+        await using var rig = await ActionsRig.StartAsync();
+        var weak = new Qodalis.Cli.Security.CliPrincipal("u1", "weak", ["flows:edit", "flows:read"]);
+        var definition = JsonNode.Parse("""{"name":"hook","permissions":["http:request","commands:execute"],"run":{"type":"http","url":"https://x.test"}}""")!;
+        var refused = await Assert.ThrowsAsync<FlowsException>(() => rig.Actions.CreateAsync(weak, new FlowActionRequest { Definition = definition }));
+        Assert.Equal((403, "permission_escalation"), (refused.Status, refused.Code));
+        var strong = new Qodalis.Cli.Security.CliPrincipal("u2", "strong", ["flows:edit", "flows:read", "http:request", "commands:execute"]);
+        var made = await rig.Actions.CreateAsync(strong, new FlowActionRequest { Definition = definition });
+        // editing is held to the same rule
+        var changed = JsonNode.Parse("""{"name":"hook","permissions":["http:request","commands:execute","users:*"],"run":{"type":"http","url":"https://x.test"}}""")!;
+        var again = await Assert.ThrowsAsync<FlowsException>(() => rig.Actions.UpdateAsync(strong, "hook", new FlowActionRequest { Definition = changed, ExpectedRevision = JsonValue.Create(made.Revision) }));
+        Assert.Equal("permission_escalation", again.Code);
+    }
+
+    [Fact]
+    public void TheAnActionRunsWithWhatTheFlowAndItsOwnListBothHold()
+    {
+        Assert.Empty(FlowActionModel.EffectivePermissions(["commands:execute"], []));
+        Assert.Empty(FlowActionModel.EffectivePermissions([], ["commands:execute"]));
+        Assert.Equal(["commands:execute"], FlowActionModel.EffectivePermissions(["commands:execute"], ["commands:execute"]));
+        // a wildcard on one side grants the narrower entry of the other, and the narrower entry is what is held
+        Assert.Equal(["http:request"], FlowActionModel.EffectivePermissions(["*"], ["http:request"]));
+        Assert.Equal(["http:request"], FlowActionModel.EffectivePermissions(["http:request"], ["http:*"]));
+    }
+
+    [Fact]
+    public async Task AnHttpAction_WhoseFlowDoesNotGrantHttpRequest_IsPermissionDenied_WithTheNamedReason()
+    {
+        await using var rig = await ActionsRig.StartAsync();
+        await rig.MakeAsync(JsonNode.Parse("""{"name":"web","permissions":["http:request"],"run":{"type":"http","url":"http://stub.test/x"}}""")!);
+        var step = rig.Registry.Get("custom.web")!;
+        var ctx = new Qodalis.Cli.Abstractions.Flows.FlowStepContext
+        {
+            Config = new JsonObject(), Context = new Qodalis.Cli.Abstractions.Flows.FlowContext { Run = new Qodalis.Cli.Abstractions.Flows.FlowRunRef("r", "c", 0, "2026-01-01T00:00:00Z"), Flow = new Qodalis.Cli.Abstractions.Flows.FlowRef("f", "f", 1) }, IdempotencyKey = "k", Flow = new Qodalis.Cli.Abstractions.Flows.FlowRef("f", "f", 1), RunId = "r", NodeId = "n",
+            Caller = new Qodalis.Cli.Security.CliPrincipal("u", "u", ["flows:run"]),
+        };
+        var failure = await Assert.ThrowsAsync<Qodalis.Cli.Abstractions.Flows.FlowStepException>(() => step.Execute!(ctx, default));
+        Assert.Equal("permission_denied", failure.Code);
+        Assert.Contains("http:request", failure.Message);
+    }
+
+    [Fact]
+    public async Task TheCatalogShowsAnActionsOwnList_AndOtherTypesHaveNone()
+    {
+        await using var rig = await ActionsRig.StartAsync();
+        await rig.MakeAsync(JsonNode.Parse("""{"name":"web","permissions":["http:request"],"run":{"type":"http","url":"http://stub.test/x"}}""")!);
+        var catalog = rig.Registry.Catalog();
+        Assert.Equal(["http:request"], catalog.Single(e => e.Type == "custom.web").ActionPermissions);
+        Assert.All(catalog.Where(e => !e.Type.StartsWith("custom.")), e => Assert.Null(e.ActionPermissions));
+    }
 }
