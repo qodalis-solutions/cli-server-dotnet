@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Qodalis.Cli.Plugin.Flows;
 
@@ -93,5 +94,28 @@ public sealed class FlowsRules221Tests
     {
         var routes = new[] { new Qodalis.Cli.Security.CliRoutePermission("/api/v1/qcli/jobs/definitions", "jobs:read", "jobs:read") };
         Assert.Equal(permission, Qodalis.Cli.Security.CliRoutePolicy.Resolve(method, path, routes).Permission);
+    }
+
+    [Fact]
+    public async Task EventsPublish_RefusesATypeAPluginDeclares_SoNobodyForgesItsEvents_ButPublishesOneTheCatalogDoesNotKnow()
+    {
+        await using var host = await Qodalis.Cli.Tests.Config.ConfigTestHost.StartAsync();
+        using var recorder = new EventRecorder(host.Service<Qodalis.Cli.Abstractions.Events.ICliEventBus>());
+        async Task<(int Exit, string Text)> Publish(string type)
+        {
+            var response = await host.Client.PostAsJsonAsync("/api/v1/qcli/execute", new { command = "events", chainCommands = new[] { "publish" }, rawCommand = $"events publish {type}", positionals = new[] { type }, value = type });
+            var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+            return ((int)body["exitCode"]!, body.ToJsonString());
+        }
+        // `config:changed` is declared by the core: a person with events:publish could otherwise make the Console and the audit believe a setting changed
+        var forged = await Publish("config:changed");
+        Assert.Equal(1, forged.Exit);
+        Assert.Contains("reserved", forged.Text);
+        Assert.Empty(recorder.OfType("config:changed"));
+        var forgedServer = await Publish("server:restart-required");
+        Assert.Equal(1, forgedServer.Exit);
+        Assert.Empty(recorder.OfType("server:restart-required"));
+        Assert.Equal(0, (await Publish("mine:thing")).Exit);
+        Assert.Single(recorder.OfType("mine:thing"));
     }
 }

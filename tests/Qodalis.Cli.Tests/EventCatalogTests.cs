@@ -133,7 +133,7 @@ public sealed class EventCatalogTests
     [Fact]
     public async Task Publish_PublishesWithSourceManualAndTheCatalogEntrysAudience()
     {
-        await using var host = await ConfigTestHost.StartAsync(cli => cli.AddEventsOnce("mine", e => e.Add("mine:secret", "Secret", "Mine", "mine:read")));
+        await using var host = await ConfigTestHost.StartAsync(cli => cli.AddEventsOnce("mine", e => e.Add("mine:secret", "Secret", "Mine", "mine:read", publishable: true)));
         using var recorder = new EventRecorder(host.Service<ICliEventBus>());
         Assert.Equal(0, (await Run(host.Client, null, "events", ["publish"], ["mine:secret"], new() { ["data"] = """{"a":1}""" })).GetProperty("exitCode").GetInt32());
         Assert.Equal(0, (await Run(host.Client, null, "events", ["publish"], ["free:thing"], [])).GetProperty("exitCode").GetInt32());

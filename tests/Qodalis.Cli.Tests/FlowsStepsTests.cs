@@ -349,7 +349,7 @@ public sealed class FlowsStepsTests
     {
         var bus = new CliEventBus();
         var catalog = new CliEventCatalog();
-        if (declared.Length > 0) catalog.Add("test", declared.Select(d => new CliEventDeclaration(d.Type, d.Type, "Test", d.Permission)));
+        if (declared.Length > 0) catalog.Add("test", declared.Select(d => new CliEventDeclaration(d.Type, d.Type, "Test", d.Permission, Publishable: true)));
         return (bus, new EventRecorder(bus), FlowActionSteps.PublishEvent(bus, catalog));
     }
 

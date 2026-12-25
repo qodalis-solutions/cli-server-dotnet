@@ -19,7 +19,8 @@ public sealed record CliEventDeclaration(
     string Group,
     string? Permission = null,
     JsonObject? Schema = null,
-    JsonObject? Sample = null);
+    JsonObject? Sample = null,
+    bool Publishable = false);
 
 /// <summary>A declaration in the catalog: what was declared and by whom.</summary>
 public sealed record CliEventCatalogEntry
@@ -42,6 +43,11 @@ public sealed record CliEventCatalogEntry
     [JsonPropertyName("sample")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonObject? Sample { get; init; }
+
+    /// <summary>Whether <c>events publish</c> and the <c>publish_event</c> step may publish this type (default false: a declared type belongs to the plugin that declares it, so nobody can forge it).</summary>
+    [JsonPropertyName("publishable")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Publishable { get; init; }
 }
 
 /// <summary>

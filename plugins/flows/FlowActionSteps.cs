@@ -120,7 +120,10 @@ public static class FlowActionSteps
         var data = new Dictionary<string, object?>();
         if (ctx.Config["data"] is JsonObject given)
             foreach (var (key, value) in given) data[key] = value == null ? null : JsonSerializer.SerializeToElement(value);
-        var permission = catalog?.Find(type)?.Permission;
+        var declared = catalog?.Find(type);
+        // A type another plugin declares is its own: a flow cannot forge it (a literal one is refused when saving as well)
+        if (declared is { Publishable: false }) throw new FlowStepException("config_error", $"the event type {type} is reserved: only the plugin that declares it publishes it");
+        var permission = declared?.Permission;
         var trigger = ctx.Context.Trigger as JsonObject;
         var causedBy = trigger != null && FlowExpression.IsString(trigger["kind"], out var kind) && kind == "event" && FlowExpression.IsString(trigger["id"], out var id) ? id : null;
         var eventId = Guid.NewGuid().ToString();

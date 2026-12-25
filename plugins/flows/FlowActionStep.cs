@@ -70,6 +70,9 @@ public static class FlowActionStep
         };
     }
 
+    /// <summary>The commands of a run are command lines: split into words before a value goes in (contract section 22.3).</summary>
+    private static readonly JsonObject CommandRunSchema = new() { ["properties"] = new JsonObject { ["commands"] = new JsonObject { ["items"] = new JsonObject { ["format"] = "command" } } } };
+
     private static async Task<FlowStepResult> ExecuteAsync(JsonObject definition, string name, FlowActionStepDeps deps, FlowStepContext ctx, CancellationToken ct)
     {
         var input = InputOf(definition, ctx.Config);
@@ -79,7 +82,7 @@ public static class FlowActionStep
         try
         {
             var context = new JsonObject { ["input"] = input.DeepClone(), ["run"] = json["run"]!.DeepClone(), ["flow"] = json["flow"]!.DeepClone() };
-            run = FlowExpression.RenderConfig(definition["run"], null, context, options) as JsonObject ?? new JsonObject();
+            run = FlowExpression.RenderConfig(definition["run"], CommandRunSchema, context, options) as JsonObject ?? new JsonObject();
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -157,6 +160,10 @@ public static class FlowActionStep
                 try
                 {
                     runId = await flows.StartAsync(flow, run["input"] as JsonObject ?? new JsonObject(), ctx.Caller, ct, FlowSubflowService.IsTemplated((definition["run"] as JsonObject)?["flow"]));
+                }
+                catch (FlowsException error) when (error.Code is "permission_denied" or "not_runner" or "forbidden")
+                {
+                    throw new FlowStepException(error.Code, error.Message);
                 }
                 catch (Exception error) when (error is not OperationCanceledException)
                 {

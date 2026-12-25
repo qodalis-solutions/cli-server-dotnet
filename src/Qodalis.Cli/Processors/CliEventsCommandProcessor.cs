@@ -160,7 +160,10 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
             }
             var events = bus();
             if (events == null) return Fail(output, "the event bus is not available");
-            var permission = catalog.Find(type)?.Permission;
+            var declared = catalog.Find(type);
+            // A type another plugin declares is its own unless it says publishable: nobody forges it by hand
+            if (declared is { Publishable: false }) return Fail(output, $"the event type {type} is reserved: only the {declared.Source} plugin publishes it");
+            var permission = declared?.Permission;
             await events.PublishAsync(type, hasData ? data : null,
                 string.IsNullOrEmpty(permission) ? null : CliEventAudience.WithPermission(permission),
                 new CliEventPublishOptions(Source: CliEventPublishOptions.ManualSource), cancellationToken);

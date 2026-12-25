@@ -35,6 +35,7 @@ public sealed class CliEventCatalog : ICliEventCatalog
                         Permission = declaration.Permission,
                         Schema = declaration.Schema,
                         Sample = declaration.Sample,
+                        Publishable = declaration.Publishable,
                     };
                 }
             }
@@ -73,10 +74,11 @@ public sealed class CliEventCatalogBuilder
     /// <param name="permission">The permission of its audience (also the audience of <c>events publish</c>).</param>
     /// <param name="schema">JSON Schema of the event's data.</param>
     /// <param name="sample">An example of the event's data.</param>
+    /// <param name="publishable">Whether <c>events publish</c> and the <c>publish_event</c> step may publish it (default false: only the declaring plugin does).</param>
     public CliEventCatalogBuilder Add(string type, string description, string group, string? permission = null,
-        System.Text.Json.Nodes.JsonObject? schema = null, System.Text.Json.Nodes.JsonObject? sample = null)
+        System.Text.Json.Nodes.JsonObject? schema = null, System.Text.Json.Nodes.JsonObject? sample = null, bool publishable = false)
     {
-        Entries.Add(new CliEventDeclaration(type, description, group, permission, schema, sample));
+        Entries.Add(new CliEventDeclaration(type, description, group, permission, schema, sample, publishable));
         return this;
     }
 }
