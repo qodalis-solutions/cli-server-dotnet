@@ -437,6 +437,9 @@ public interface IFlowsStore
     /// <summary>False when the run's <c>DedupKey</c> exists.</summary>
     Task<bool> InsertRunAsync(FlowRunRecord run, CancellationToken ct = default);
 
+    /// <summary>The run with that <c>DedupKey</c> (null: none).</summary>
+    Task<FlowRunRecord?> GetRunByDedupKeyAsync(string key, CancellationToken ct = default);
+
     /// <summary>One transaction; skips runs whose <c>DedupKey</c> exists (or repeats within the batch); answers how many were new.</summary>
     Task<int> InsertRunsAsync(IReadOnlyList<FlowRunRecord> runs, CancellationToken ct = default);
 

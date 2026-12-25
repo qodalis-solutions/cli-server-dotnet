@@ -134,4 +134,23 @@ public class FlowsRules225Tests
         Assert.Equal("completed", parent.Status);
         Assert.Equal("kid", parent.Output!.GetValue<string>());
     }
+
+    // ------------------------------------------------------------------ a subflow is started once
+
+    [Fact]
+    public async Task AStepThatStartsItsChildTwice_GetsTheSameChild_KeyedByParentRunStepAndVisit()
+    {
+        await using var env = new FlowsServiceEnv();
+        await env.StartAsync();
+        await PublishAsync(env, "child", [Node("trigger", "trigger.manual"), Node("park", "demo.park"), Node("done", "control.end")], [Edge("trigger", "park"), Edge("park", "done")]);
+        var origin = new FlowSubflowOrigin("parent-run", "call", 1, true, 1, "corr");
+        var first = await env.Service.StartRunAsync("child", new FlowRunRequest { Input = new JsonObject() }, Root, subflow: origin);
+        var second = await env.Service.StartRunAsync("child", new FlowRunRequest { Input = new JsonObject() }, Root, subflow: origin);
+        Assert.Equal(first, second);
+        Assert.Equal("parent-run:call:1", (await env.Raw.GetRunAsync(first))!.DedupKey);
+        // another visit of the same step is another child
+        var third = await env.Service.StartRunAsync("child", new FlowRunRequest { Input = new JsonObject() }, Root, subflow: origin with { Visit = 2 });
+        Assert.NotEqual(first, third);
+        Assert.Equal(2, (await env.Raw.ListRunsAsync(new FlowRunQuery { Paging = new FlowPageRequest(1, 100) })).Items.Count);
+    }
 }

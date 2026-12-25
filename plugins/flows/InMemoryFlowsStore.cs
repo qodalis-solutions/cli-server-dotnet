@@ -587,6 +587,11 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         }
     }
 
+    public Task<FlowRunRecord?> GetRunByDedupKeyAsync(string key, CancellationToken ct = default)
+    {
+        lock (_lock) return Done(_dedup.TryGetValue(key, out var id) && _runs.TryGetValue(id, out var run) ? run.Copy() : null);
+    }
+
     public Task<FlowRunRecord?> GetRunAsync(string id, CancellationToken ct = default)
     {
         lock (_lock) return Done(_runs.TryGetValue(id, out var run) ? run.Copy() : null);
