@@ -685,10 +685,18 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
         var open = await l.Db.Set<FlowTaskEntity>().Where(t => t.RunId == runId && t.Status == FlowTaskStatuses.Open).ToListAsync(ct);
         if (open.Count == 0) return [];
-        await l.Db.Set<FlowTaskEntity>().Where(t => t.RunId == runId && t.Status == FlowTaskStatuses.Open)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, FlowTaskStatuses.Cancelled).SetProperty(t => t.CompletedAt, at).SetProperty(t => t.RemindAt, (string?)null), ct);
+        // Each task is closed by its own conditional update and answered only when that update changed it: a task completed (or closed) between the read and the update is not
+        // reported as cancelled, on providers that do not serialize writers
+        var closed = new List<FlowTaskRecord>();
+        foreach (var e in open)
+        {
+            var id = e.Id;
+            var changed = await l.Db.Set<FlowTaskEntity>().Where(t => t.Id == id && t.Status == FlowTaskStatuses.Open)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, FlowTaskStatuses.Cancelled).SetProperty(t => t.CompletedAt, at).SetProperty(t => t.RemindAt, (string?)null), ct);
+            if (changed == 1) closed.Add(ToTask(e) with { Status = FlowTaskStatuses.Cancelled, CompletedAt = at, RemindAt = null });
+        }
         await tx.CommitAsync(ct);
-        return [.. open.Select(e => ToTask(e) with { Status = FlowTaskStatuses.Cancelled, CompletedAt = at, RemindAt = null })];
+        return closed;
     }
 
     public async Task<bool> ReassignTaskAsync(string id, FlowActors actors, CancellationToken ct = default)
