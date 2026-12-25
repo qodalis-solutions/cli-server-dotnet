@@ -142,6 +142,27 @@ public class FlowsRules225Tests
         Assert.Equal("kid", parent.Output!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task AParentWhoseChildIsGone_LeavesByTheErrorPath_SubflowFailed()
+    {
+        await using var env = new FlowsServiceEnv();
+        await env.StartAsync();
+        var parentId = await PublishChildAndParentAsync(env, true);
+        await env.SettleAsync();
+        var child = (await env.Raw.ListRunsAsync(new FlowRunQuery { Paging = new FlowPageRequest(1, 100) })).Items.Single(r => r.FlowName == "child");
+        Assert.True(await env.Raw.RequestCancelAsync(child.Id));
+        var claimed = (await env.Raw.ClaimRunsAsync(FlowTime.Iso(env.Time.GetUtcNow()), 10, new FlowClaim("ghost", FlowTime.Iso(env.Time.GetUtcNow().AddMinutes(1))), _ => 10)).Single(r => r.Id == child.Id);
+        Assert.True(await env.Raw.SaveRunAsync(claimed with { Status = "completed", Output = JsonValue.Create("kid"), ClaimToken = null, LeaseUntil = null, WakeAt = null, CompletedAt = FlowTime.Iso(env.Time.GetUtcNow()) }, "ghost"));
+        // and it is pruned before the parent looked: nothing is left to read
+        Assert.Equal(1, await env.Raw.PruneRunsAsync(FlowTime.Iso(env.Time.GetUtcNow().AddDays(1))));
+        env.Advance(TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1));
+        await env.SettleAsync();
+        var parent = await env.Service.RunAsync(Root, parentId);
+        Assert.Equal("failed", parent.Status);
+        Assert.Equal("subflow_failed", FlowModel.Text(parent.Error, "code"));
+        Assert.Contains("is gone", FlowModel.Text(parent.Error, "message"));
+    }
+
     // ------------------------------------------------------------------ a subflow is started once
 
     [Fact]
