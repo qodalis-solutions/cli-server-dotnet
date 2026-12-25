@@ -636,6 +636,7 @@ public sealed class FlowEngine
         return new FlowStepContext
         {
             Config = config,
+            SourceConfig = node.Config,
             Context = context ?? (node.Inline ? ContextOf(w) : SnapshotOf(w)),
             IdempotencyKey = $"{w.Run.Id}:{node.Id}:{w.State.VisitsOf(node.Id)}",
             TimeoutMs = (int)Math.Min(node.Policy.TimeoutMs, int.MaxValue),

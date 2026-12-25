@@ -772,7 +772,7 @@ public sealed partial class FlowsService
     // ------------------------------------------------------------------ runs
 
     /// <summary>Queues a run of a flow (a manual one by default; <paramref name="originKind"/> names the trigger kind). Answers the run's id.</summary>
-    public async Task<string> StartRunAsync(string idOrName, FlowRunRequest? request = null, CliPrincipal? caller = null, string originKind = "manual", bool checkedAtSave = false, FlowSubflowOrigin? subflow = null, CancellationToken ct = default)
+    public async Task<string> StartRunAsync(string idOrName, FlowRunRequest? request = null, CliPrincipal? caller = null, string originKind = "manual", bool checkedAtSave = false, FlowSubflowOrigin? subflow = null, CancellationToken ct = default, bool openRunnersOnly = false)
     {
         caller ??= SystemCaller;
         // A subflow step was checked when its flow was saved (MayRun), not here
@@ -814,6 +814,8 @@ public sealed partial class FlowsService
 
         // Who may start it by hand: the version's runners. Triggers start runs by themselves and are not checked; a job, a custom action or a subflow step
         // (checkedAtSave) was checked when it was saved (MayRunAsync), not here
+        // A flow named by a template could not be checked when it was saved: at run time it may only be one that limits nobody
+        if (openRunnersOnly && flow.Runners is { IsEmpty: false }) throw FlowsException.TemplatedFlowLimited(flow.Name);
         // The runners are those of the latest published version, whatever version is run
         if (!checkedAtSave && !await CanRunAsync(caller, flow.Runners, ct)) throw FlowsException.NotRunner();
         var triggerNode = (definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => TextOf(n["id"]) == FlowModel.TriggerNodeId);

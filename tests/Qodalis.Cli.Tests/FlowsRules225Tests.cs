@@ -290,4 +290,28 @@ public class FlowsRules225Tests
         lock (cancelled) Assert.Single(cancelled);
         Assert.Empty((await env.Raw.ListTasksAsync(new FlowTaskQuery { Run = runId, Paging = FlowPageRequest.All })).Items);
     }
+
+    // ------------------------------------------------------------------ 22.1: a templated flow name starts only a flow that limits nobody
+
+    [Fact]
+    public async Task ATemplatedSubflowName_StartsAFlowWithNoRunners_AndFailsWithPermissionDeniedForOneThatNamesRunners()
+    {
+        await using var env = new FlowsServiceEnv();
+        await env.StartAsync();
+        await PublishAsync(env, "openkid", [Node("trigger", "trigger.manual"), Node("done", "control.end", new JsonObject { ["output"] = "kid" })], [Edge("trigger", "done")]);
+        var gated = new JsonObject { ["schema"] = 1, ["nodes"] = new JsonArray(Node("trigger", "trigger.manual"), Node("done", "control.end")), ["edges"] = new JsonArray(Edge("trigger", "done")), ["runners"] = new JsonObject { ["permission"] = "gated:run" } };
+        var madeGated = await env.Service.CreateAsync(Root, new FlowCreateRequest { Name = JsonValue.Create("gatedkid"), Definition = gated });
+        await env.Service.PublishAsync(Root, madeGated.Id);
+        await PublishAsync(env, "parent",
+            [Node("trigger", "trigger.manual"), Node("call", "control.subflow", new JsonObject { ["flow"] = "{{ trigger.input.target }}" }), Node("done", "control.end", new JsonObject { ["output"] = "{{ steps.call.output }}" })],
+            [Edge("trigger", "call"), Edge("call", "done")], new JsonArray("flows:run"));
+        var ok = await env.Service.StartRunAsync("parent", new FlowRunRequest { Input = new JsonObject { ["target"] = "openkid" } }, Root);
+        var refused = await env.Service.StartRunAsync("parent", new FlowRunRequest { Input = new JsonObject { ["target"] = "gatedkid" } }, Root);
+        await env.SettleAsync();
+        Assert.Equal("completed", (await env.Service.RunAsync(Root, ok)).Status);
+        var failed = await env.Service.RunAsync(Root, refused);
+        Assert.Equal("failed", failed.Status);
+        Assert.Equal("permission_denied", failed.Error?["code"]?.GetValue<string>());
+        Assert.Contains("limits who may start it; name it without a template", failed.Error?["message"]?.GetValue<string>());
+    }
 }
