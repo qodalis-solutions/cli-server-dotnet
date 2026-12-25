@@ -146,15 +146,29 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
             {
                 var transport = _transport;
                 await transport.StartAsync(_host, ct);
-                CliEventGroup[] groups;
-                lock (_lock) groups = [.. _groups.Values];
-                foreach (var group in groups) await transport.AddGroupAsync(group, ct);
-                _transportStarted = true;
+                // A group subscribed while the groups are being added must not fall between the snapshot and the flag: the flag is set under the
+                // lock that finds nothing left to add, and a subscription checks the flag under the same lock
+                var added = new HashSet<string>(StringComparer.Ordinal);
                 CliEvent[] held;
-                lock (_lock)
+                while (true)
                 {
-                    held = [.. _held];
-                    _held.Clear();
+                    CliEventGroup[] groups;
+                    lock (_lock)
+                    {
+                        groups = [.. _groups.Values.Where(g => !added.Contains(g.Name))];
+                        if (groups.Length == 0)
+                        {
+                            _transportStarted = true;
+                            held = [.. _held];
+                            _held.Clear();
+                            break;
+                        }
+                    }
+                    foreach (var group in groups)
+                    {
+                        await transport.AddGroupAsync(group, ct);
+                        added.Add(group.Name);
+                    }
                 }
                 if (held.Length > 0) await SendAsync(held, ct);
             }
@@ -255,14 +269,22 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         await RunBroadcastAsync(cliEvent, cancellationToken);
         // A local event never leaves this copy: no group, no transport
         if (cliEvent.Local || _stopped) return;
-        if (!_transportStarted)
+        // Held or sent is decided under the lock the start drains the held events under: an event is never held after that drain
+        var heldNow = false;
+        var heldCount = 0;
+        lock (_lock)
         {
-            lock (_lock)
+            if (!_transportStarted)
             {
+                heldNow = true;
                 _held.Add(cliEvent);
                 if (_held.Count > MaxHeldEvents) _held.RemoveRange(0, _held.Count - MaxHeldEvents);
+                heldCount = _held.Count;
             }
-            if (_held.Count >= MaxHeldEvents) LogOnce("held", $"more than {MaxHeldEvents} events are waiting for the events transport: the oldest were dropped");
+        }
+        if (heldNow)
+        {
+            if (heldCount >= MaxHeldEvents) LogOnce("held", $"more than {MaxHeldEvents} events are waiting for the events transport: the oldest were dropped");
             return;
         }
         await SendAsync([cliEvent], cancellationToken);
@@ -335,8 +357,9 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         }
 
         var declared = _options.Catalog?.Invoke()?.Find(type);
-        // The host's own bus reference (source core, which a plugin's view can never claim) may publish any declared type
-        if (declared != null && declared.Source != source && source != CliEventPublishOptions.CoreSource && !declared.Publishable && !IsTrusted(source, type))
+        // A declared type belongs to the plugin that declared it, whoever else publishes (core included: a publish with no source is no licence to forge
+        // another plugin's events); a type opened with publishable, or trusted for that source, is the exception
+        if (declared != null && declared.Source != source && !declared.Publishable && !IsTrusted(source, type))
         {
             // Delivered to nobody: the type belongs to its plugin
             LogOnce($"owner:{type}:{source}", $"refused {type} from {source}: it belongs to {declared.Source}", true);
@@ -451,12 +474,14 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
             _chain.Value = e;
             await handler(e, ct);
         }, parallel, batch);
+        bool started;
         lock (_lock)
         {
             if (_groups.ContainsKey(name)) throw new InvalidOperationException($"the event group {name} is already subscribed in this process");
             _groups[name] = group;
+            started = _transportStarted;
         }
-        if (_transportStarted) _ = _transport.AddGroupAsync(group).ContinueWith(t => _logger.LogError(t.Exception?.GetBaseException(), "Adding the event group {Group} failed", name), TaskContinuationOptions.OnlyOnFaulted);
+        if (started) _ = AddGroupWithRetryAsync(group);
         return new GroupSubscription(() =>
         {
             lock (_lock)
@@ -466,6 +491,31 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
             }
             if (_transportStarted) _ = _transport.RemoveGroupAsync(name).ContinueWith(_ => { }, TaskScheduler.Default);
         });
+    }
+
+    /// <summary>Adds a group to the running transport; a failure is retried a few times (a database that blinks must not leave the group without a consumer), then logged.</summary>
+    private async Task AddGroupWithRetryAsync(CliEventGroup group)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await _transport.AddGroupAsync(group);
+                return;
+            }
+            catch (Exception ex)
+            {
+                lock (_lock)
+                    if (!_groups.TryGetValue(group.Name, out var current) || current != group || _stopped) return;
+                if (attempt >= 5)
+                {
+                    _logger.LogError(ex, "Adding the event group {Group} failed after {Attempts} attempts", group.Name, attempt);
+                    return;
+                }
+                _logger.LogWarning(ex, "Adding the event group {Group} failed (attempt {Attempt}); trying again", group.Name, attempt);
+                await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(5000, 250 * attempt * attempt)), _time);
+            }
+        }
     }
 
     private void Unsubscribe(Subscription subscription)
