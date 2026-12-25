@@ -68,6 +68,7 @@ public static class CliRoutePolicy
     public const string FilesWrite = "files:write";
     public const string DataQuery = "data:query";
     public const string JobsRead = "jobs:read";
+    public const string JobsEdit = "jobs:edit";
     public const string JobsManage = "jobs:manage";
     public const string LogsRead = "logs:read";
     public const string AuditRead = "audit:read";
@@ -152,6 +153,10 @@ public static class CliRoutePolicy
         if (path.Length == 0 || !IsCliPath(path)) return CliRouteRule.NotCli;
 
         var isGet = HttpMethodsEquals(method, "GET") || HttpMethodsEquals(method, "HEAD");
+
+        // Changing or deleting a job defined at runtime is jobs:edit, whatever the job is named (a job called `test` is not the `/test` route: only a POST to it is)
+        if (IsUnder(path, "/api/v1/qcli/jobs/definitions") && path.Length > "/api/v1/qcli/jobs/definitions/".Length && (HttpMethodsEquals(method, "PUT") || HttpMethodsEquals(method, "DELETE")))
+            return new(true, false, JobsEdit, false);
 
         if (routePermissions is { Count: > 0 } && !HttpMethodsEquals(method, "OPTIONS"))
         {
