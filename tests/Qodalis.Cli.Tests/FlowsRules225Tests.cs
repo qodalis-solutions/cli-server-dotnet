@@ -153,4 +153,36 @@ public class FlowsRules225Tests
         Assert.NotEqual(first, third);
         Assert.Equal(2, (await env.Raw.ListRunsAsync(new FlowRunQuery { Paging = new FlowPageRequest(1, 100) })).Items.Count);
     }
+
+    // ------------------------------------------------------------------ nothing reads only the first 100 step rows
+
+    [Fact]
+    public async Task CancellingAParentWithMoreThan100StepRows_CancelsTheChildItWaitsFor()
+    {
+        await using var env = new FlowsServiceEnv();
+        await env.StartAsync();
+        await PublishParkAsync(env, "child");
+        var nodes = new JsonArray(Node("trigger", "trigger.manual"));
+        var edges = new JsonArray();
+        var previous = "trigger";
+        for (var i = 1; i <= 110; i++)
+        {
+            nodes.Add(Node($"s{i}", "control.set", new JsonObject { ["values"] = new JsonObject { ["x"] = i } }));
+            edges.Add(Edge(previous, $"s{i}"));
+            previous = $"s{i}";
+        }
+        nodes.Add(Node("call", "control.subflow", new JsonObject { ["flow"] = "child" }));
+        nodes.Add(Node("done", "control.end"));
+        edges.Add(Edge(previous, "call"));
+        edges.Add(Edge("call", "done"));
+        await PublishAsync(env, "parent", nodes, edges, new JsonArray("flows:run"));
+        var parentId = await env.Service.StartRunAsync("parent", new FlowRunRequest { Input = new JsonObject() }, Root);
+        await env.SettleAsync();
+        var child = (await env.Raw.ListRunsAsync(new FlowRunQuery { Paging = new FlowPageRequest(1, 100) })).Items.Single(r => r.FlowName == "child");
+        Assert.Equal("waiting", child.Status);
+        await env.Service.CancelAsync(Root, parentId);
+        await env.SettleAsync();
+        Assert.Equal("cancelled", (await env.Service.RunAsync(Root, parentId)).Status);
+        Assert.Equal("cancelled", (await env.Service.RunAsync(Root, child.Id)).Status);
+    }
 }

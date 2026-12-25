@@ -626,6 +626,18 @@ public abstract class FlowsStoreContract : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ListStepsByStatus_ReadsEveryRowOfTheStatus_WhateverItsPositionAmongTheRows()
+    {
+        var (_, r, mine) = await ClaimedRunAsync();
+        var rows = Enumerable.Range(1, 150).Select(n => Step(r.Id, n, s => s with { Type = n == 140 ? "control.subflow" : "control.set", Status = n is 140 or 3 ? "waiting" : "completed" })).ToList();
+        await Store.SaveRunAsync(mine, "mine", new FlowStepWrites(rows));
+        var waiting = await Store.ListStepsByStatusAsync(r.Id, ["waiting"]);
+        Assert.Equal([3, 140], waiting.Select(s => s.Seq));
+        Assert.Empty(await Store.ListStepsByStatusAsync(r.Id, ["failed"]));
+        Assert.Empty(await Store.ListStepsByStatusAsync("nope", ["waiting"]));
+    }
+
+    [Fact]
     public async Task ListSteps_PagesBySeq()
     {
         var (_, r, mine) = await ClaimedRunAsync();

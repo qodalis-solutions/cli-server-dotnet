@@ -178,8 +178,9 @@ public sealed class FlowEventWaiters : IAsyncDisposable
             var runs = await _store.ListRunsAsync(new FlowRunQuery { Status = [FlowRunStatuses.Waiting], Paging = new FlowPageRequest(page, 100) }, ct);
             foreach (var run in runs.Items)
             {
-                var steps = await _store.ListStepsAsync(run.Id, new FlowPageRequest(1, 100), ct);
-                foreach (var row in steps.Items)
+                // Every waiting step of the run, whatever its position among the step rows
+                var steps = await _store.ListStepsByStatusAsync(run.Id, [FlowRunStepStatuses.Waiting], ct);
+                foreach (var row in steps)
                 {
                     if (row.Type != "control.waitForEvent" || row.Status != FlowRunStepStatuses.Waiting || row.Output is not JsonObject note || !FlowExpression.IsString(note["event"], out var pattern)) continue;
                     var full = await _store.GetRunAsync(run.Id, ct);

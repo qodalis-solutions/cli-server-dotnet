@@ -507,6 +507,9 @@ public interface IFlowsStore
     /// <summary>Ordered by <c>Seq</c>.</summary>
     Task<FlowPage<FlowRunStepRecord>> ListStepsAsync(string runId, FlowPageRequest paging, CancellationToken ct = default);
 
+    /// <summary>All the step rows of a run in one of these statuses, by <c>Seq</c> (not paged: what cancelling children, retrying and rebuilding event waits need).</summary>
+    Task<IReadOnlyList<FlowRunStepRecord>> ListStepsByStatusAsync(string runId, IReadOnlyCollection<string> statuses, CancellationToken ct = default);
+
     /// <summary>Deletes finished runs completed before <paramref name="before"/>, and their steps, <paramref name="batchSize"/> runs per transaction; how many runs.</summary>
     Task<int> PruneRunsAsync(string before, int batchSize = FlowStoreLimits.PruneBatchSize, CancellationToken ct = default);
 

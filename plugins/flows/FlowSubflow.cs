@@ -101,8 +101,8 @@ public sealed class FlowSubflowService : IAsyncDisposable
     /// <summary>The child a step of this run waits for (its row is <c>waiting</c>, or closed with the run: <c>cancelled</c> or <c>timed_out</c>).</summary>
     private async Task CancelChildrenAsync(string runId)
     {
-        var steps = await _store.ListStepsAsync(runId, new FlowPageRequest(1, 100), _cts.Token);
-        foreach (var row in steps.Items)
+        var steps = await _store.ListStepsByStatusAsync(runId, [FlowRunStepStatuses.Waiting, FlowRunStepStatuses.Cancelled, FlowRunStepStatuses.TimedOut], _cts.Token);
+        foreach (var row in steps)
         {
             if (row.Type != "control.subflow" || row.Status is not (FlowRunStepStatuses.Waiting or FlowRunStepStatuses.Cancelled or FlowRunStepStatuses.TimedOut)) continue;
             if (row.Output is JsonObject output && FlowExpression.IsString(output["runId"], out var child))
