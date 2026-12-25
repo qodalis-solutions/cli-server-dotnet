@@ -57,7 +57,7 @@ public sealed class EfCoreEventTransportOptions : Qodalis.Cli.Abstractions.Helpe
 public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> factory, EfCoreEventTransportOptions? options = null) : ICliEventTransport, ICliEventIdle, IAsyncDisposable
 {
     private const string Pending = "pending", Dead = "dead", GroupKind = "group", InstanceKind = "instance";
-    private volatile bool _pollFailing;
+    private volatile bool _pollFailing, _groupsUnwritten;
     private const int MaxClaim = 50, MaxPublishBatch = 100, MaxErrorChars = 2000;
 
     private readonly EfCoreEventTransportOptions _o = options ?? new EfCoreEventTransportOptions();
@@ -158,8 +158,18 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         _stopped = false;
         _cts = new CancellationTokenSource();
         _instanceGroup = $"instance.{host.InstanceId}";
-        await using (var db = await OpenAsync(ct)) { }
-        await RegisterInstanceAsync(ct);
+        // A database that is away at start is not a failed start (contract 23): the poll registers this copy as soon as it can
+        try
+        {
+            await using (var db = await OpenAsync(ct)) { }
+            await RegisterInstanceAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _pollFailing = true;
+            _host?.LogWarning($"events database transport: the database is not reachable yet, trying again: {ex.Message}", ex);
+            _host?.HealthFailing($"events database transport: {ex.Message}");
+        }
         _writer = Task.Run(() => WriterLoopAsync(_cts.Token));
         _poller = Task.Run(() => PollLoopAsync(_cts.Token));
     }
@@ -228,12 +238,21 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
     /// <inheritdoc />
     public async Task AddGroupAsync(CliEventGroup group, CancellationToken ct = default)
     {
-        await UpsertGroupAsync(group.Name, group.Pattern, group.Source, GroupKind, group.MaxAttempts, ct);
         lock (_lock)
         {
             _subscribed[group.Name] = group;
             // A batch group runs one batch at a time per copy, whatever its parallel (contract 22)
             _slots[group.Name] = new SemaphoreSlim(group.Batch != null ? 1 : Math.Max(1, group.Parallel));
+        }
+        try
+        {
+            await UpsertGroupAsync(group.Name, group.Pattern, group.Source, GroupKind, group.MaxAttempts, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The group is consumed from now on; its row is written by the poll when the database answers (never remembered as done)
+            _groupsUnwritten = true;
+            _host?.LogWarning($"events database transport: the group {group.Name} could not be written yet, trying again: {ex.Message}", ex);
         }
         Wake();
     }
@@ -429,6 +448,14 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
     {
         if (_o.Time.GetUtcNow() - _lastRefresh >= _o.Refresh) await MaintainAsync(ct);
         if (!_registered) await RegisterInstanceAsync(ct);
+        if (_groupsUnwritten)
+        {
+            CliEventGroup[] unwritten;
+            lock (_lock) unwritten = [.. _subscribed.Values];
+            foreach (var group in unwritten) await UpsertGroupAsync(group.Name, group.Pattern, group.Source, GroupKind, group.MaxAttempts, ct);
+            _groupsUnwritten = false;
+            _groupCache = null;
+        }
         List<CliEventGroup> groups;
         lock (_lock) groups = [.. _subscribed.Values];
         // Broadcast: this copy's instance group
