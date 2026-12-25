@@ -12,6 +12,7 @@ public sealed class InMemoryFlowsStore : IFlowsStore
     private readonly Dictionary<string, FlowRunRecord> _runs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SortedDictionary<int, FlowRunStepRecord>> _steps = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _dedup = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, FlowActionRecord> _actions = new(StringComparer.Ordinal);
 
     public string Kind => "memory";
 
@@ -20,6 +21,65 @@ public sealed class InMemoryFlowsStore : IFlowsStore
     private static Task<T> Done<T>(T value) => Task.FromResult(value);
 
     private static FlowPage<T> Page<T>(List<T> all, FlowPageRequest paging) => new([.. all.Skip(paging.Skip).Take(paging.Size)], all.Count);
+
+    // ------------------------------------------------------------------ custom actions
+
+    public Task<FlowPage<FlowActionRecord>> ListActionsAsync(string? q, FlowPageRequest paging, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var needle = q?.Trim().ToLowerInvariant();
+            var rows = _actions.Values
+                .Where(a => string.IsNullOrEmpty(needle) || a.Name.ToLowerInvariant().Contains(needle, StringComparison.Ordinal) || a.Title.ToLowerInvariant().Contains(needle, StringComparison.Ordinal))
+                .OrderBy(a => a.Name, StringComparer.Ordinal).Select(a => a.Copy()).ToList();
+            return Done(Page(rows, paging));
+        }
+    }
+
+    public Task<IReadOnlyList<FlowActionRecord>> AllActionsAsync(CancellationToken ct = default)
+    {
+        lock (_lock) return Done<IReadOnlyList<FlowActionRecord>>([.. _actions.Values.OrderBy(a => a.Name, StringComparer.Ordinal).Select(a => a.Copy())]);
+    }
+
+    public Task<FlowActionRecord?> GetActionAsync(string idOrName, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (_actions.TryGetValue(idOrName, out var byId)) return Done<FlowActionRecord?>(byId.Copy());
+            return Done<FlowActionRecord?>(_actions.Values.FirstOrDefault(a => a.Name == idOrName)?.Copy());
+        }
+    }
+
+    public Task InsertActionAsync(FlowActionRecord action, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (_actions.Values.Any(a => a.Name == action.Name)) throw new FlowNameTakenException(action.Name);
+            _actions[action.Id] = action.Copy();
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task<bool> UpdateActionAsync(FlowActionRecord action, int expectedRevision, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_actions.TryGetValue(action.Id, out var current) || current.Revision != expectedRevision) return Done(false);
+            _actions[action.Id] = action.Copy() with { Revision = expectedRevision + 1, CreatedAt = current.CreatedAt, CreatedBy = current.CreatedBy };
+            return Done(true);
+        }
+    }
+
+    public Task DeleteActionAsync(string id, CancellationToken ct = default)
+    {
+        lock (_lock) _actions.Remove(id);
+        return Task.CompletedTask;
+    }
+
+    public Task<FlowChangeStamp> ActionStampAsync(CancellationToken ct = default)
+    {
+        lock (_lock) return Done(new FlowChangeStamp(_actions.Count, _actions.Values.Select(a => a.UpdatedAt).DefaultIfEmpty().Max(StringComparer.Ordinal)));
+    }
 
     // ------------------------------------------------------------------ flows
 

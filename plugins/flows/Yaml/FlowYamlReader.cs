@@ -53,7 +53,7 @@ public static class FlowYamlReader
         public Pos? Stored { get; init; }
     }
 
-    private static readonly HashSet<string> Reserved = new(["steps", "runs", "schema", "yaml", "import", "sources"], StringComparer.Ordinal);
+    private static readonly HashSet<string> Reserved = new(FlowModel.ReservedFlowNames, StringComparer.Ordinal);
     private static readonly string[] LimitKeys = ["max_concurrent_runs", "overlap", "max_queued"];
 
     private sealed class Reader(FlowStepRegistry registry, IFlowValidationContext context, FlowYamlDefaults? defaults) : YamlTreeReader

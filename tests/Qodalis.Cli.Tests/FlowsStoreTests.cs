@@ -208,7 +208,7 @@ public sealed class EfCoreFlowsStoreTests : FlowsStoreContract
     [Fact]
     public void TheTablesAreTheOnesOfTheSpec_WithTheirColumnsAndIndexes()
     {
-        Assert.Equal(["QcliFlowRunSteps", "QcliFlowRuns", "QcliFlowVersions", "QcliFlows"], Query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"));
+        Assert.Equal(["QcliFlowActions", "QcliFlowRunSteps", "QcliFlowRuns", "QcliFlowVersions", "QcliFlows"], Query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"));
         Assert.Equal(
             ["Id", "Name", "Title", "Description", "Enabled", "DraftJson", "DraftRevision", "PublishedVersion", "DraftChanged", "TriggerType", "TriggerEvent", "TriggerCron", "TriggerTimeZone", "TriggerFilter",
              "MaxConcurrentRuns", "Overlap", "MaxQueued", "Origin", "OriginSource", "OriginDetail", "ContentHash", "Missing", "EnabledBySource", "LastRunId", "LastRunStatus", "LastRunAt", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy"],
@@ -219,6 +219,8 @@ public sealed class EfCoreFlowsStoreTests : FlowsStoreContract
              "CreatedAt", "StartedAt", "CompletedAt", "WakeAt", "ClaimToken", "LeaseUntil"],
             Query("SELECT name FROM pragma_table_info('QcliFlowRuns') ORDER BY cid"));
         Assert.Equal(["RunId", "Seq", "NodeId", "Type", "Status", "Visit", "Attempt", "Port", "InputJson", "OutputJson", "ErrorJson", "StartedAt", "CompletedAt"], Query("SELECT name FROM pragma_table_info('QcliFlowRunSteps') ORDER BY cid"));
+        Assert.Equal(["Id", "Name", "Title", "GroupName", "DefinitionJson", "Revision", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy"], Query("SELECT name FROM pragma_table_info('QcliFlowActions') ORDER BY cid"));
+        Assert.Equal(["IX_QcliFlowActions_Name"], Query("SELECT name FROM pragma_index_list('QcliFlowActions') WHERE origin = 'c'"));
         Assert.Equal(["IX_QcliFlows_Name"], Query("SELECT name FROM pragma_index_list('QcliFlows') WHERE origin = 'c'"));
         Assert.Equal(["IX_QcliFlowRuns_CompletedAt", "IX_QcliFlowRuns_CreatedAt", "IX_QcliFlowRuns_DedupKey", "IX_QcliFlowRuns_FlowId_CreatedAt", "IX_QcliFlowRuns_Status_CreatedAt", "IX_QcliFlowRuns_Status_FlowId", "IX_QcliFlowRuns_Status_WakeAt"],
             Query("SELECT name FROM pragma_index_list('QcliFlowRuns') WHERE origin = 'c' ORDER BY name"));

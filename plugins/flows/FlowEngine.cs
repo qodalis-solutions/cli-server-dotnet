@@ -478,6 +478,7 @@ public sealed class FlowEngine
             Flow = new FlowRef(w.Run.FlowId, w.Run.FlowName, w.Run.FlowVersion),
             RunId = w.Run.Id,
             NodeId = node.Id,
+            Secrets = masker.Reader(_options.Secrets),
         };
     }
 

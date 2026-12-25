@@ -23,6 +23,8 @@ public sealed class CliFlowsBuilder
     internal bool ConsolePage { get; private set; } = true;
     internal bool BackgroundWork { get; private set; } = true;
     internal List<FlowSourceItem> CodeFlows { get; } = [];
+    internal List<JsonNode> CodeActions { get; } = [];
+    internal TimeSpan? ActionRefresh { get; private set; }
 
     /// <summary>The sources made in code: each takes the content root (where relative paths resolve from).</summary>
     internal List<Func<string, IDefinitionSource<FlowSourceItem>>> DefinitionSources { get; } = [];
@@ -86,6 +88,27 @@ public sealed class CliFlowsBuilder
         ArgumentNullException.ThrowIfNull(step);
         if (FlowPluginSteps.StepNameProblem(step.Type) is { } problem) throw new ArgumentException(problem, nameof(step));
         HostSteps.Add((step, plugin));
+        return this;
+    }
+
+    /// <summary>
+    /// A custom action written in code (contract section 7a): the step type <c>custom.&lt;name&gt;</c>, <c>{ name, title?, inputs?, run, output? }</c>; read-only in the Console
+    /// (origin <c>code</c>). A wrong definition throws here.
+    /// </summary>
+    public CliFlowsBuilder AddAction(JsonNode definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        var issues = FlowActionModel.Validate(definition);
+        if (issues.Count > 0)
+            throw new ArgumentException($"flows: the action {(definition is JsonObject o && o["name"] != null ? Qodalis.Cli.Expressions.FlowExpression.ToText(o["name"]) : "?")} is not valid: {(issues[0].Field is { Length: > 0 } f ? $"{f}: " : "")}{issues[0].Message}", nameof(definition));
+        CodeActions.Add(definition.DeepClone());
+        return this;
+    }
+
+    /// <summary>How often the custom actions are looked at for another instance's change (30 s by default; tests). <see cref="TimeSpan.Zero"/> turns the timer off.</summary>
+    public CliFlowsBuilder SetActionRefresh(TimeSpan every)
+    {
+        ActionRefresh = every;
         return this;
     }
 

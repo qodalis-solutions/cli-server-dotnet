@@ -449,6 +449,87 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         return row == null ? new FlowChangeStamp(0, null) : new FlowChangeStamp(row.Count, row.Latest);
     }
 
+    // ---------------------------------------------------------------- custom actions
+
+    private static FlowActionRecord ToAction(FlowActionEntity e) => new()
+    {
+        Id = e.Id, Name = e.Name, Title = e.Title, Group = e.GroupName, Definition = (JsonObject)JsonNode.Parse(e.DefinitionJson)!, Revision = e.Revision,
+        CreatedAt = e.CreatedAt, CreatedBy = e.CreatedBy, UpdatedAt = e.UpdatedAt, UpdatedBy = e.UpdatedBy,
+    };
+
+    private static FlowActionEntity ToEntity(FlowActionRecord a) => new()
+    {
+        Id = a.Id, Name = a.Name, Title = a.Title, GroupName = a.Group, DefinitionJson = a.Definition.ToJsonString(), Revision = a.Revision,
+        CreatedAt = a.CreatedAt, CreatedBy = a.CreatedBy, UpdatedAt = a.UpdatedAt, UpdatedBy = a.UpdatedBy,
+    };
+
+    public async Task<FlowPage<FlowActionRecord>> ListActionsAsync(string? q, FlowPageRequest paging, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        IQueryable<FlowActionEntity> actions = l.Db.Set<FlowActionEntity>();
+        if (!string.IsNullOrWhiteSpace(q))
+        {
+            var needle = q.Trim().ToLowerInvariant();
+            actions = actions.Where(a => a.Name.ToLower().Contains(needle) || a.Title.ToLower().Contains(needle));
+        }
+        var total = await actions.CountAsync(ct);
+        var rows = await actions.OrderBy(a => a.Name).Skip(paging.Skip).Take(paging.Size).ToListAsync(ct);
+        return new FlowPage<FlowActionRecord>([.. rows.Select(ToAction)], total);
+    }
+
+    public async Task<IReadOnlyList<FlowActionRecord>> AllActionsAsync(CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        return [.. (await l.Db.Set<FlowActionEntity>().OrderBy(a => a.Name).ToListAsync(ct)).Select(ToAction)];
+    }
+
+    public async Task<FlowActionRecord?> GetActionAsync(string idOrName, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var rows = await l.Db.Set<FlowActionEntity>().Where(a => a.Id == idOrName || a.Name == idOrName).ToListAsync(ct);
+        var row = rows.FirstOrDefault(r => r.Id == idOrName) ?? rows.FirstOrDefault();
+        return row == null ? null : ToAction(row);
+    }
+
+    public async Task InsertActionAsync(FlowActionRecord action, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        try
+        {
+            l.Db.Set<FlowActionEntity>().Add(ToEntity(action));
+            await l.Db.SaveChangesAsync(ct);
+        }
+        catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+        {
+            l.Db.ChangeTracker.Clear();
+            if (await l.Db.Set<FlowActionEntity>().AnyAsync(a => a.Name == action.Name, ct)) throw new FlowNameTakenException(action.Name);
+            throw;
+        }
+    }
+
+    public async Task<bool> UpdateActionAsync(FlowActionRecord action, int expectedRevision, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        var e = ToEntity(action);
+        // The revision is the guard; creation is not touched
+        return await l.Db.Set<FlowActionEntity>().Where(a => a.Id == action.Id && a.Revision == expectedRevision).ExecuteUpdateAsync(s => s
+            .SetProperty(a => a.Title, e.Title).SetProperty(a => a.GroupName, e.GroupName).SetProperty(a => a.DefinitionJson, e.DefinitionJson)
+            .SetProperty(a => a.UpdatedAt, e.UpdatedAt).SetProperty(a => a.UpdatedBy, e.UpdatedBy).SetProperty(a => a.Revision, expectedRevision + 1), ct) == 1;
+    }
+
+    public async Task DeleteActionAsync(string id, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        await l.Db.Set<FlowActionEntity>().Where(a => a.Id == id).ExecuteDeleteAsync(ct);
+    }
+
+    public async Task<FlowChangeStamp> ActionStampAsync(CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var row = await l.Db.Set<FlowActionEntity>().GroupBy(_ => 1).Select(g => new { Count = g.Count(), Latest = g.Max(a => a.UpdatedAt) }).FirstOrDefaultAsync(ct);
+        return row == null ? new FlowChangeStamp(0, null) : new FlowChangeStamp(row.Count, row.Latest);
+    }
+
     // ---------------------------------------------------------------- versions
 
     public async Task InsertVersionAsync(FlowVersionRecord v, CancellationToken ct = default)

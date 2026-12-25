@@ -21,16 +21,16 @@ public class FlowsDbContext : DbContext
 public static class FlowsModelBuilderExtensions
 {
     /// <summary>Base names of the tables (<c>QcliFlows</c>, <c>QcliFlowVersions</c>, … with the default prefix).</summary>
-    public const string Flows = "Flows", Versions = "FlowVersions", Runs = "FlowRuns", Steps = "FlowRunSteps";
+    public const string Flows = "Flows", Versions = "FlowVersions", Runs = "FlowRuns", Steps = "FlowRunSteps", Actions = "FlowActions";
 
     /// <summary>The base names of every table.</summary>
-    public static readonly IReadOnlyList<string> TableBaseNames = [Flows, Versions, Runs, Steps];
+    public static readonly IReadOnlyList<string> TableBaseNames = [Flows, Versions, Runs, Steps, Actions];
 
     /// <summary>The name of the migration source the databases plugin runs (<c>AddFlowsSchema</c>).</summary>
     public const string MigrationSource = "qcli-flows";
 
     /// <summary>
-    /// Adds the flows tables (<c>QcliFlows</c>, <c>QcliFlowVersions</c>, <c>QcliFlowRuns</c>, <c>QcliFlowRunSteps</c>) to <paramref name="modelBuilder"/>; call it from the
+    /// Adds the flows tables (<c>QcliFlows</c>, <c>QcliFlowVersions</c>, <c>QcliFlowRuns</c>, <c>QcliFlowRunSteps</c>, <c>QcliFlowActions</c>) to <paramref name="modelBuilder"/>; call it from the
     /// host's <c>OnModelCreating</c>, and give the store the same names (<c>AddFlowsEfCore&lt;THostContext&gt;(o =&gt; o.TablePrefix = …)</c>).
     /// </summary>
     /// <param name="modelBuilder">The host's model builder.</param>
@@ -112,6 +112,20 @@ public static class FlowsModelBuilderExtensions
             e.Property(s => s.Port).HasMaxLength(200);
             e.Property(s => s.StartedAt).HasMaxLength(30);
             e.Property(s => s.CompletedAt).HasMaxLength(30);
+        });
+        modelBuilder.Entity<FlowActionEntity>(e =>
+        {
+            e.ToTable(Name(Actions), schema);
+            e.HasKey(a => a.Id);
+            e.HasIndex(a => a.Name).IsUnique();
+            e.Property(a => a.Id).HasMaxLength(64);
+            e.Property(a => a.Name).HasMaxLength(64);
+            e.Property(a => a.Title).HasMaxLength(500);
+            e.Property(a => a.GroupName).HasMaxLength(200);
+            e.Property(a => a.CreatedAt).HasMaxLength(30);
+            e.Property(a => a.CreatedBy).HasMaxLength(200);
+            e.Property(a => a.UpdatedAt).HasMaxLength(30);
+            e.Property(a => a.UpdatedBy).HasMaxLength(200);
         });
         return modelBuilder;
     }

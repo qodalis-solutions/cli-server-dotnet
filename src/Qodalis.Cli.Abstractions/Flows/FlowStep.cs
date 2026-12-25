@@ -90,6 +90,12 @@ public sealed class FlowStepContext
     public required string RunId { get; init; }
 
     public required string NodeId { get; init; }
+
+    /// <summary>
+    /// Reads a secret of the server by name (null: there is none); every value read is masked as <c>***</c> in the run's rows, errors and logs. For steps that
+    /// render texts of their own at run time (a custom action's <c>run</c>); the step's <see cref="Config"/> is already rendered.
+    /// </summary>
+    public Func<string, string?>? Secrets { get; init; }
 }
 
 /// <summary>What a step answers: follow a port, wait, or end the run. Build one with <see cref="Next"/>, <see cref="Wait"/> or <see cref="End"/>.</summary>

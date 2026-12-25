@@ -102,6 +102,32 @@ public static class FlowsBuilderExtensions
             });
         });
         builder.Services.AddSingleton(sp => new CompiledCache(sp.GetRequiredService<FlowStepRegistry>()));
+        // Custom actions (section 7a): the step types custom.<name>; the ones in code are added now, the stored ones when the host starts
+        builder.Services.AddSingleton<IFlowActionFlows>(sp => new FlowActionFlows(sp.GetRequiredService<FlowsService>()));
+        builder.Services.AddSingleton(sp =>
+        {
+            var compiled = sp.GetRequiredService<CompiledCache>();
+            var actions = new FlowActionsService(new FlowActionsServiceOptions
+            {
+                Store = sp.GetRequiredService<IFlowsStore>(),
+                Registry = sp.GetRequiredService<FlowStepRegistry>(),
+                EventBus = sp.GetRequiredService<ICliEventBus>(),
+                Steps = new FlowActionStepDeps
+                {
+                    Executor = () => sp.GetService<ICliPluginCommandExecutor>(),
+                    Http = () => new FlowHttpDeps { Action = settings.HttpAction ?? new(), AllowedHosts = settings.HttpAllowedHosts ?? (() => []) },
+                    Flows = () => sp.GetRequiredService<IFlowActionFlows>(),
+                },
+                Audit = audit(sp),
+                Secrets = sp.GetRequiredService<FlowSecretResolver>(),
+                Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"),
+                TimeProvider = sp.GetRequiredService<TimeProvider>(),
+                OnChanged = compiled.Clear,
+            });
+            foreach (var definition in options.CodeActions) actions.AddCode(definition);
+            return actions;
+        });
+        builder.Services.AddHostedService(sp => new FlowActionsHost(sp.GetRequiredService<FlowActionsService>(), options.ActionRefresh));
         // What the jobs plugin (runtime jobs) and custom actions use of this plugin, through the seam of the abstractions
         builder.Services.AddSingleton<IRunActionHost>(sp => new FlowsRunActionHost(sp.GetRequiredService<FlowsService>(), sp.GetRequiredService<FlowStepRegistry>(), sp.GetRequiredService<FlowSecretResolver>()));
         builder.Services.AddSingleton<Qodalis.Cli.Definitions.IRunActionRegistry>(sp => sp.GetRequiredService<IRunActionHost>());

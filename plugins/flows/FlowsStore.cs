@@ -279,6 +279,24 @@ public sealed record FlowRunCounts(int Queued, int Active);
 /// <summary>Several steps written together with a checkpoint.</summary>
 public sealed record FlowStepWrites(IReadOnlyList<FlowRunStepRecord>? Insert = null, IReadOnlyList<FlowRunStepRecord>? Update = null);
 
+/// <summary>A custom action (contract section 7a) as stored: the definition plus what the list and the revision guard need.</summary>
+public sealed record FlowActionRecord
+{
+    public string Id { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Title { get; init; } = "";
+    public string Group { get; init; } = "Custom";
+    public JsonObject Definition { get; init; } = new();
+    public int Revision { get; init; } = 1;
+    public string CreatedAt { get; init; } = "";
+    public string? CreatedBy { get; init; }
+    public string UpdatedAt { get; init; } = "";
+    public string? UpdatedBy { get; init; }
+
+    /// <summary>A copy that shares no JSON with this one.</summary>
+    public FlowActionRecord Copy() => this with { Definition = (JsonObject)Definition.DeepClone() };
+}
+
 /// <summary>A flow name is taken (the <c>Name</c> unique index).</summary>
 public sealed class FlowNameTakenException(string flowName) : Exception($"the flow name {flowName} is taken")
 {
@@ -334,6 +352,26 @@ public interface IFlowsStore
 
     /// <summary>One query: how many flows there are and the latest <c>UpdatedAt</c>.</summary>
     Task<FlowChangeStamp> ChangeStampAsync(CancellationToken ct = default);
+
+    // Custom actions
+    /// <summary>Ordered by name; <paramref name="q"/> matches the name and the title (case-insensitive, plain text).</summary>
+    Task<FlowPage<FlowActionRecord>> ListActionsAsync(string? q, FlowPageRequest paging, CancellationToken ct = default);
+
+    /// <summary>Every action, by name (the registry loads them at start and when the stamp moved).</summary>
+    Task<IReadOnlyList<FlowActionRecord>> AllActionsAsync(CancellationToken ct = default);
+
+    Task<FlowActionRecord?> GetActionAsync(string idOrName, CancellationToken ct = default);
+
+    /// <summary>Throws <see cref="FlowNameTakenException"/> when the name is taken.</summary>
+    Task InsertActionAsync(FlowActionRecord action, CancellationToken ct = default);
+
+    /// <summary>Writes the action when its revision is still <paramref name="expectedRevision"/>, and sets it to <c>expectedRevision + 1</c>. False when it moved or is gone.</summary>
+    Task<bool> UpdateActionAsync(FlowActionRecord action, int expectedRevision, CancellationToken ct = default);
+
+    Task DeleteActionAsync(string id, CancellationToken ct = default);
+
+    /// <summary>One query: how many actions there are and the latest <c>UpdatedAt</c> (another instance's change moves it).</summary>
+    Task<FlowChangeStamp> ActionStampAsync(CancellationToken ct = default);
 
     // Versions
     Task InsertVersionAsync(FlowVersionRecord version, CancellationToken ct = default);

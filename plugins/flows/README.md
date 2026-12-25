@@ -11,6 +11,8 @@ See the flows contract in the web-cli repository (`docs/superpowers/specs/2026-1
 - **Service:** `FlowsService` (flows, drafts, versions, publish, enable, manual runs, runs, cancel, retry, prune) with permissions, audit and `flow:*` events.
 - **Definition sources:** flows from code, files, a directory and packages (`FlowSources`, `AddFlow`, `AddDefinitionFiles`, `/sources`), see below.
 - **Engine and worker:** `FlowEngine` and the hosted `FlowWorker` (claim and lease, checkpoints, retries, timeouts, waits, secrets).
+- **Custom actions (7a):** a stored definition `{ name, inputs?, run, output? }` becomes the step `custom.<name>`, see below.
+- **Flow parameters (7b):** `trigger.manual` takes `params` (or `inputSchema`), `trigger.schedule` a fixed `input`, see below.
 - **Triggers:** manual, event and schedule (`FlowTriggers`; schedules need the jobs plugin).
 - **Steps:** `control.*` and `action.*` (command, HTTP, publish event, notify).
 - **Steps from plugins:** a plugin shares step types, without referencing this package, by registering an `IFlowStepProvider` in DI
@@ -179,6 +181,32 @@ error is an attention item (`flows.source`), a notification `flows:source:<id>` 
 source has `FailOnError = false` (the default for sources made from settings). Source ids are unique; `code` and `ui` are reserved. Sources start when the host starts,
 before the worker and the triggers, and stop with it.
 
+## Custom actions
+
+A custom action is a definition `{ name, title?, description?, icon?, group?, inputs?, run, output? }` stored with the flows (table `QcliFlowActions`, `FlowActionsService`)
+that becomes the step type `custom.<name>` (port `out`, group `Custom` unless set). `inputs` is the shared parameter list (the settings of the step); `run` is a
+`command`, `http` or `flow` (`wait: false` answers `{ runId, status: "started" }`), rendered over `{ input, secrets, run, flow }`; `output` is an expression or an
+object or list of templates over `{ input, result }`. An `http` action needs `http:request` and a `flow` action `flows:run` in the flow's permissions. Code actions:
+`builder.AddAction(definition)` (read-only, origin `code`). Instances sharing one database follow each other by the change stamp every 15 s (`SetActionRefresh`).
+
+| Route | Permission | Answer |
+|---|---|---|
+| `GET /actions` (`q`, `page`, `size`) | `flows:read` | `{ items, total }` |
+| `GET /actions/{id}` (id or name) | `flows:read` | the action with its `definition` |
+| `POST /actions/validate` `{ definition }` | `flows:read` | `{ issues }` |
+| `POST /actions` `{ definition }` | `flows:edit` | 201; 409 `name_taken` |
+| `PUT /actions/{id}` `{ definition, expectedRevision }` | `flows:edit` | the action; 409 `conflict`, `code_action` |
+| `DELETE /actions/{id}` (`?force=true`) | `flows:edit` | 204; 409 `in_use` (with `flows`), `code_action` |
+| `POST /actions/{id}/test` `{ input? }` | `flows:run` and the permissions of its kind | `{ status, output?, error?, durationMs }` |
+
+Commands `flows actions list|show|create|update|delete|test`, MCP tools `flows_actions_list`, `flows_action_get`, `flows_action_save`, `flows_action_delete`, `flows_action_test`;
+events `flow:action-created|updated|deleted`; audit `flows.action.create|update|delete|test`. Not done: the runners check of the `flow` kind (no runners in .NET yet).
+
+## Flow parameters
+
+`trigger.manual` takes `params` (the shared parameter list) instead of `inputSchema`: the run's input is checked with it (defaults applied; 400 `invalid_input` with `field`)
+and the flow detail answers `inputSchema` built from it. `trigger.schedule` takes `input`: every run gets `trigger.input = { ...input, scheduledAt }`.
+
 ## Still missing
 
-Custom actions.
+Signals, run limits, people (tasks), loops, event waits, subflows (parts 3b to 3d).

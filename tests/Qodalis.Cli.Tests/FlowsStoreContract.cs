@@ -177,6 +177,61 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal(["gamma"], second.Items.Select(f => f.Name));
     }
 
+    internal static FlowActionRecord Action(string name, Func<FlowActionRecord, FlowActionRecord>? over = null)
+    {
+        var action = new FlowActionRecord
+        {
+            Id = $"id-{name}", Name = name, Title = $"Title of {name}", Group = "Custom",
+            Definition = new JsonObject
+            {
+                ["name"] = name, ["run"] = new JsonObject { ["type"] = "command", ["commands"] = new JsonArray("echo hi") },
+                ["inputs"] = new JsonArray(new JsonObject { ["name"] = "x", ["type"] = "string" }),
+            },
+            Revision = 1, CreatedAt = At(1), CreatedBy = "ann", UpdatedAt = At(1), UpdatedBy = "ann",
+        };
+        return over?.Invoke(action) ?? action;
+    }
+
+    [Fact]
+    public async Task Actions_InsertGetByIdAndName_ListByNameWithQAndPaging_StaleUpdateRefused_Delete_TheStampMoves()
+    {
+        Assert.Equal(new FlowChangeStamp(0, null), await Store.ActionStampAsync());
+        await Store.InsertActionAsync(Action("b_two"));
+        await Store.InsertActionAsync(Action("a_one", a => a with { UpdatedAt = At(5) }));
+        await Assert.ThrowsAsync<FlowNameTakenException>(() => Store.InsertActionAsync(Action("a_one", a => a with { Id = "other" })));
+        Assert.Equal(new FlowChangeStamp(2, At(5)), await Store.ActionStampAsync());
+        Assert.Equal("b_two", (await Store.GetActionAsync("id-b_two"))!.Name);
+        var one = (await Store.GetActionAsync("a_one"))!;
+        Assert.Equal(("a_one", 1, "Custom", At(5), "ann"), (one.Name, one.Revision, one.Group, one.UpdatedAt, one.UpdatedBy));
+        Assert.True(JsonNode.DeepEquals(Action("a_one").Definition, one.Definition));
+        Assert.Null(await Store.GetActionAsync("nope"));
+        Assert.Equal(["a_one", "b_two"], (await Store.ListActionsAsync(null, Paging(1, 10))).Items.Select(a => a.Name));
+        Assert.Equal(2, (await Store.ListActionsAsync(null, Paging(1, 1))).Total);
+        Assert.Equal(["b_two"], (await Store.ListActionsAsync("TWO", Paging(1, 10))).Items.Select(a => a.Name));
+        Assert.Equal(["a_one", "b_two"], (await Store.AllActionsAsync()).Select(a => a.Name));
+        // The revision is the guard: a stale one writes nothing, the right one moves it by one and keeps the creation
+        Assert.False(await Store.UpdateActionAsync(one with { Title = "x" }, 7));
+        Assert.True(await Store.UpdateActionAsync(one with { Title = "Changed", UpdatedAt = At(9), CreatedBy = "someone else" }, 1));
+        var changed = (await Store.GetActionAsync("a_one"))!;
+        Assert.Equal(("Changed", 2, At(9), "ann"), (changed.Title, changed.Revision, changed.UpdatedAt, changed.CreatedBy));
+        Assert.Equal(new FlowChangeStamp(2, At(9)), await Store.ActionStampAsync());
+        await Store.DeleteActionAsync("id-b_two");
+        Assert.Null(await Store.GetActionAsync("b_two"));
+        Assert.Equal(1, (await Store.ActionStampAsync()).Count);
+    }
+
+    [Fact]
+    public async Task SearchingActionsWithQ_TreatsPercentUnderscoreBangAndBackslashAsPlainCharacters()
+    {
+        string[] specials = ["50%off", "a_b", "wow!", "back\\slash"];
+        for (var i = 0; i < specials.Length; i++) await Store.InsertActionAsync(Action($"act{i}", a => a with { Title = specials[i] }));
+        await Store.InsertActionAsync(Action("plain", a => a with { Title = "axb" }));
+        async Task<List<string>> Titles(string q) => [.. (await Store.ListActionsAsync(q, Paging())).Items.Select(a => a.Title)];
+        foreach (var (q, title) in new[] { ("%", "50%off"), ("_", "a_b"), ("!", "wow!"), ("\\", "back\\slash"), ("0%o", "50%off"), ("a_b", "a_b") })
+            Assert.Equal([title], await Titles(q));
+        Assert.Empty(await Titles("a_c"));
+    }
+
     [Fact]
     public async Task SetFlowState_ChangesStateColumns_NotTheDraftOrItsRevision_AndMovesUpdatedAt()
     {

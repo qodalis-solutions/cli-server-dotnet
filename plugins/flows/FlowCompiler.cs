@@ -231,6 +231,16 @@ public sealed class CompiledCache(FlowStepRegistry registry, int max = 200)
         return graph;
     }
 
+    /// <summary>Drops every graph (a custom action changed: the graphs hold the settings of its type as they were).</summary>
+    public void Clear()
+    {
+        lock (_lock)
+        {
+            _graphs.Clear();
+            _order.Clear();
+        }
+    }
+
     /// <summary>Drops a graph (a draft run's, when the run ends).</summary>
     public void Drop(string key)
     {

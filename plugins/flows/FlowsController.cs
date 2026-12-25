@@ -98,7 +98,7 @@ public sealed class FlowYamlSchemaCache
 [Route(Prefix)]
 [FlowsErrors]
 [FlowsJson]
-public sealed class FlowsController(FlowsService flows, FlowStepsCatalogCache catalog, FlowYamlSchemaCache schema) : ControllerBase
+public sealed class FlowsController(FlowsService flows, FlowActionsService actions, FlowStepsCatalogCache catalog, FlowYamlSchemaCache schema) : ControllerBase
 {
     public const string Prefix = "/api/v1/qcli/flows";
 
@@ -220,6 +220,49 @@ public sealed class FlowsController(FlowsService flows, FlowStepsCatalogCache ca
     /// <summary>Reloads one source now: 404 for an unknown one, 409 <c>not_reloadable</c> for code, 422 <c>source_error</c> when the load fails (the previous flows stay).</summary>
     [HttpPost("sources/{id}/reload")]
     public async Task<IActionResult> ReloadSource(string id, CancellationToken ct) => Ok(await flows.ReloadSourceAsync(Caller, id, ct));
+
+    // ---------------------------------------------------------------- custom actions (section 7a; `actions` is a reserved flow name)
+
+    [HttpGet("actions")]
+    public async Task<IActionResult> Actions(CancellationToken ct) => Ok(await actions.ListAsync(Caller, Query(), ct));
+
+    [HttpPost("actions/validate")]
+    public async Task<IActionResult> ValidateAction(CancellationToken ct)
+    {
+        var body = await BodyAsync(ct);
+        return Ok(new { issues = await actions.ValidateAsync(Caller, new FlowActionRequest { Definition = Take(body, "definition") }) });
+    }
+
+    [HttpPost("actions")]
+    public async Task<IActionResult> CreateAction(CancellationToken ct)
+    {
+        var body = await BodyAsync(ct);
+        return StatusCode(StatusCodes.Status201Created, await actions.CreateAsync(Caller, new FlowActionRequest { Definition = Take(body, "definition") }, ct));
+    }
+
+    [HttpGet("actions/{id}")]
+    public async Task<IActionResult> GetAction(string id, CancellationToken ct) => Ok(await actions.GetAsync(Caller, id, ct));
+
+    [HttpPut("actions/{id}")]
+    public async Task<IActionResult> UpdateAction(string id, CancellationToken ct)
+    {
+        var body = await BodyAsync(ct);
+        return Ok(await actions.UpdateAsync(Caller, id, new FlowActionRequest { Definition = Take(body, "definition"), ExpectedRevision = Take(body, "expectedRevision") }, ct));
+    }
+
+    [HttpDelete("actions/{id}")]
+    public async Task<IActionResult> DeleteAction(string id, CancellationToken ct)
+    {
+        await actions.RemoveAsync(Caller, id, Flag(Q("force")), ct);
+        return NoContent();
+    }
+
+    [HttpPost("actions/{id}/test")]
+    public async Task<IActionResult> TestAction(string id, CancellationToken ct)
+    {
+        var body = await BodyAsync(ct);
+        return Ok((await actions.TestAsync(Caller, id, Take(body, "input"), ct)).ToJson());
+    }
 
     // ---------------------------------------------------------------- runs
 
