@@ -19,6 +19,12 @@ See the flows contract in the web-cli repository (`docs/superpowers/specs/2026-1
   listed as unavailable ("the plugin <id> is not installed"): flows that use it still read, they cannot be published, and a run in flight fails the step
   with `step_unavailable`. The messaging plugin shares `messaging.send` (needs `messaging:send`) and the jobs plugin `jobs.trigger` (needs `jobs:manage`).
 
+- **YAML (section 8 of the contract):** `Qodalis.Cli.Plugin.Flows.Yaml`. `FlowYamlReader.Read(text, registry, context)` gives `{ Flows, Errors }`
+  with line and column (YamlDotNet's parser supplies the events and their marks; plain scalars, the refusals of anchors, aliases, tags, merge keys and
+  duplicate keys, and the placing of validation issues are the plugin's own code); `FlowYamlWriter.Write(flows, registry)` is the plugin's own writer, so the
+  bytes equal those of the Node and Python servers; `FlowYamlSchema.Get(registry)` is the JSON Schema of a document, rebuilt when the registry's
+  `Signature()` changes. The 111 read and 53 write cases of the shared vectors run as tests. No route, command or tool uses them yet.
+
 ## Registering it
 
 ```csharp
@@ -121,5 +127,5 @@ left out until it does.
 
 ## Still missing
 
-YAML import and export (`/schema`, `/yaml/check`, `/yaml`, `/import`), definition sources (`/sources`: code, files, directory,
+The routes, commands and tools for YAML (`/schema`, `/yaml/check`, `/yaml`, `/import`), definition sources (`/sources`: code, files, directory,
 packages) and custom actions.
