@@ -27,11 +27,11 @@ public partial class AuthService
         if (cache == null) return;
         static string? Id(IReadOnlyDictionary<string, object?> d, string key) => d.TryGetValue(key, out var v) ? v?.ToString() : null;
         static IEnumerable<string> One(string prefix, IReadOnlyDictionary<string, object?> d, string key) => Id(d, key) is { Length: > 0 } id ? [$"{prefix}:{id}"] : [];
-        cache.InvalidateOn("user:*", e => One("user", e.Data, "userId"));
-        cache.InvalidateOn("session:*", e => One("session", e.Data, "sessionId").Concat(One("user", e.Data, "userId")));
-        cache.InvalidateOn("token:*", e => One("token", e.Data, "tokenId").Concat(One("user", e.Data, "userId")));
-        cache.InvalidatePrefixOn("group:*", _ => ["principal:"]);
-        cache.InvalidatePrefixOn("user:*", e => Id(e.Data, "userId") is { Length: > 0 } ? [] : ["principal:"]);
+        cache.InvalidateOn("user:*", e => One("user", e.Data, "userId"), "Forgets cached sign-ins");
+        cache.InvalidateOn("session:*", e => One("session", e.Data, "sessionId").Concat(One("user", e.Data, "userId")), "Forgets cached sign-ins");
+        cache.InvalidateOn("token:*", e => One("token", e.Data, "tokenId").Concat(One("user", e.Data, "userId")), "Forgets cached sign-ins");
+        cache.InvalidatePrefixOn("group:*", _ => ["principal:"], "Forgets cached sign-ins");
+        cache.InvalidatePrefixOn("user:*", e => Id(e.Data, "userId") is { Length: > 0 } ? [] : ["principal:"], "Forgets cached sign-ins");
     }
 
     /// <summary>A principal from the cache, or made by <paramref name="resolve"/> and kept for <see cref="PrincipalCacheSeconds"/>.</summary>

@@ -90,7 +90,7 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
                 Note(_remotePrefixes, List(e.Data, "prefixes"), isPending, until);
             }
             Interlocked.Increment(ref _drops);
-        });
+        }, new CliEventSubscribeOptions { Source = "cache-redis", Title = "Drops the entries another copy invalidated", System = true });
     }
 
     public async Task StopAsync(CancellationToken ct = default)

@@ -32,7 +32,7 @@ public sealed partial class ContentService
         _services = services;
         _logger = logger;
         // Any change, on any copy, drops every cached public answer (they all carry the tag content:articles)
-        services.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("content").InvalidateOn(ContentEvents.Changed, _ => [ContentCacheTags.Articles]);
+        services.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("content").InvalidateOn(ContentEvents.Changed, _ => [ContentCacheTags.Articles], "Drops the cached public answers");
     }
 
     public IContentStore Store { get; }

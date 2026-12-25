@@ -97,7 +97,7 @@ internal sealed class FlowPluginStepsStarter(FlowPluginSteps steps, ICliEventBus
     public Task StartAsync(CancellationToken cancellationToken)
     {
         steps.Collect(strict: true);
-        _subscription = bus.Subscribe(PluginsChangedEvent, (_, _) =>
+        _subscription = bus.ForSource(FlowsEvents.Source)!.Subscribe(PluginsChangedEvent, (_, _) =>
         {
             try
             {
@@ -108,7 +108,7 @@ internal sealed class FlowPluginStepsStarter(FlowPluginSteps steps, ICliEventBus
                 logger?.LogWarning(ex, "flows: collecting the plugin steps failed");
             }
             return Task.CompletedTask;
-        });
+        }, new CliEventSubscribeOptions { Title = "Collects the steps and definition sources other plugins share", System = true });
         return Task.CompletedTask;
     }
 

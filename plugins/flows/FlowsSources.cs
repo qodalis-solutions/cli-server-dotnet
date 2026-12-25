@@ -620,7 +620,7 @@ internal sealed class FlowSourcesHost(FlowSources sources, ICliEventBus bus, ILo
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         await sources.StartAsync(cancellationToken);
-        _subscription = bus.Subscribe(FlowPluginStepsStarter.PluginsChangedEvent, (_, _) =>
+        _subscription = bus.ForSource(FlowsEvents.Source)!.Subscribe(FlowPluginStepsStarter.PluginsChangedEvent, (_, _) =>
         {
             var task = Task.Run(async () =>
             {
@@ -636,7 +636,7 @@ internal sealed class FlowSourcesHost(FlowSources sources, ICliEventBus bus, ILo
             _collecting[task] = 0;
             task.ContinueWith(t => _collecting.TryRemove(t, out _), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             return Task.CompletedTask;
-        });
+        }, new CliEventSubscribeOptions { Title = "Collects the steps and definition sources other plugins share", System = true });
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
