@@ -1,0 +1,57 @@
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Mvc;
+using Qodalis.Cli.Cache;
+using Qodalis.Cli.Security;
+
+namespace Qodalis.Cli.Controllers;
+
+/// <summary>
+/// <c>/api/v1/qcli/cache</c> (contract section 14; the route policy decides <c>cache:read</c> or <c>cache:manage</c>): <c>GET /stats</c>, <c>GET /keys</c>,
+/// <c>GET /entry</c> and <c>POST /clear</c>.
+/// </summary>
+[ApiController]
+[Route("api/v1/qcli/cache")]
+public class CliCacheController(CliCacheApi api) : ControllerBase
+{
+    private IActionResult Fail(CliCacheApiException e) => StatusCode(e.Status, new { error = e.Code, message = e.Message });
+
+    [HttpGet("stats")]
+    public async Task<IActionResult> Stats() => Ok(await api.StatsAsync());
+
+    [HttpGet("keys")]
+    public async Task<IActionResult> Keys([FromQuery] string? ns, [FromQuery(Name = "namespace")] string? @namespace, [FromQuery] string? q)
+    {
+        CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
+        if (bad != null) return bad;
+        var (items, total) = await api.KeysAsync(@namespace ?? ns, q, page, size);
+        return Ok(new { items, total });
+    }
+
+    [HttpGet("entry")]
+    public async Task<IActionResult> Entry([FromQuery] string? key)
+    {
+        try
+        {
+            return Ok(await api.EntryAsync(key));
+        }
+        catch (CliCacheApiException e)
+        {
+            return Fail(e);
+        }
+    }
+
+    [HttpPost("clear")]
+    public async Task<IActionResult> Clear([FromBody] JsonObject? body)
+    {
+        string? Text(string name) => body?[name] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
+        var all = body?["all"] is JsonValue a && a.TryGetValue<bool>(out var b) && b;
+        try
+        {
+            return Ok(new { deleted = await api.ClearAsync(Text("key"), Text("tag"), Text("namespace"), all, HttpContext.GetCliPrincipal()) });
+        }
+        catch (CliCacheApiException e)
+        {
+            return Fail(e);
+        }
+    }
+}

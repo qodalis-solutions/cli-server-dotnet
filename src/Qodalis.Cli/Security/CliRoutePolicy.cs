@@ -79,6 +79,10 @@ public static class CliRoutePolicy
     public const string EventsPublish = "events:publish";
     /// <summary>Custom event types, the transport, history, connections and dead letters of the event bus.</summary>
     public const string EventsAdmin = "events:admin";
+    /// <summary>See the cache's statistics and keys (<c>GET /api/v1/qcli/cache/stats</c>, <c>/keys</c>, <c>cache stats</c>, <c>cache keys</c>).</summary>
+    public const string CacheRead = "cache:read";
+    /// <summary>Read an entry's value and clear entries (<c>GET /cache/entry</c>, <c>POST /cache/clear</c>, <c>cache get</c>, <c>cache clear</c>).</summary>
+    public const string CacheManage = "cache:manage";
     public const string ShellExecute = "shell:execute";
     public const string AdminAccess = "admin:access";
     /// <summary>Install, update and remove Console plugins from the marketplace (the admin plugin).</summary>
@@ -130,7 +134,7 @@ public static class CliRoutePolicy
     [
         "execute", "fs", "data-explorer", "mcp", "jobs", "audit", "config", "users", "admin", "auth", "sessions", "version", "versions", "capabilities", "commands",
         "health", "status", "attention", "plugins", "logs", "console", "dashboard", "server", "link", "tokens", "notifications", "updates", "events", "shell", "ws", "databases",
-        "docker", "portal", "docs", "public-api", "filesystem", "marketplace",
+        "docker", "portal", "docs", "public-api", "filesystem", "marketplace", "cache",
     ];
 
     /// <summary>
@@ -211,6 +215,12 @@ public static class CliRoutePolicy
         }
         // The connected sockets (the old name of events/connections)
         if (IsUnder(path, "/api/v1/qcli/ws/clients")) return new(true, false, EventsAdmin, false);
+        // The cache: statistics and keys are read, an entry's value and clearing are manage
+        if (IsUnder(path, "/api/v1/qcli/cache"))
+        {
+            var rest = path.Length > "/api/v1/qcli/cache/".Length ? path["/api/v1/qcli/cache/".Length..].Split('/')[0] : "";
+            return new(true, false, isGet && rest is "stats" or "keys" ? CacheRead : CacheManage, false);
+        }
         if (IsUnder(path, "/api/v1/qcli/audit")) return new(true, false, isGet ? AuditRead : AuditClear, false);
         // Config providers: config:read to see, config:write to change (the admin plugin's auth also applies)
         if (IsUnder(path, "/api/v1/qcli/config"))

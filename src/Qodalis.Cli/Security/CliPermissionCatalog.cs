@@ -148,5 +148,8 @@ internal sealed class CliPermissionCatalog : ICliPermissionCatalog
         .Group("Events")
         .Add(CliRoutePolicy.EventsRead, "See the event catalog, the delivery state and the history of events")
         .Add(CliRoutePolicy.EventsPublish, "Publish an event by hand")
-        .Add(CliRoutePolicy.EventsAdmin, "Custom event types, dead letters, connected sockets and every internal event");
+        .Add(CliRoutePolicy.EventsAdmin, "Custom event types, dead letters, connected sockets and every internal event")
+        .Group("Cache")
+        .Add(CliRoutePolicy.CacheRead, "See the cache's statistics and keys")
+        .Add(CliRoutePolicy.CacheManage, "Read a cached value and clear cache entries");
 }
