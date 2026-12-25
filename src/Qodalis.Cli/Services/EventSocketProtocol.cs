@@ -91,6 +91,12 @@ public sealed partial class EventSocketProtocol
         lock (_lock) return [.. _subs.Where(s => s.Value.Any(p => CliEventPattern.Matches(type, p))).Select(s => s.Key)];
     }
 
+    /// <summary>The distinct patterns this socket holds, over all its subscriptions.</summary>
+    public IReadOnlyList<string> Patterns()
+    {
+        lock (_lock) return [.. _subs.Values.SelectMany(p => p).Distinct(StringComparer.Ordinal)];
+    }
+
     /// <summary>All subscription ids (v2 frames for events that matched no pattern are not sent; this is for the connections list).</summary>
     public IReadOnlyList<string> Ids()
     {

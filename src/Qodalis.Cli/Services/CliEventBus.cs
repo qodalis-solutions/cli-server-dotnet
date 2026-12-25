@@ -30,6 +30,9 @@ public sealed class CliEventBusOptions
     public IReadOnlyDictionary<string, IReadOnlyCollection<string>>? Trusted { get; init; }
 }
 
+/// <summary>One subscription of the bus as <c>GET /events/subscribers</c> lists it.</summary>
+public sealed record CliEventSubscriptionInfo(string Pattern, string Source, string? Group, string? Title, bool System);
+
 /// <summary>The bus refuses this event for good (it belongs to another plugin, is over a limit or too deep): retrying will never help.</summary>
 public sealed class CliEventRefusedException(string reason) : Exception($"refused: {reason}")
 {
@@ -67,6 +70,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     private readonly Dictionary<string, DateTimeOffset> _loggedAt = new();
     private readonly Dictionary<string, HashSet<string>> _trusted = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CliEventGroup> _groups = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string? Title, bool System)> _groupMeta = new(StringComparer.Ordinal);
     private readonly List<CliEvent> _held = [];
     private readonly List<CliEvent> _history = [];
     private ICliEventTransport _transport;
@@ -438,9 +442,49 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
         ArgumentNullException.ThrowIfNull(handler);
         if (options?.Group != null) return SubscribeGroup(pattern, handler, options);
-        var subscription = new Subscription(this, pattern, handler);
+        return AddPlain(pattern, handler, options?.Source ?? CliEventPublishOptions.CoreSource, options?.Title, options?.System == true, false);
+    }
+
+    private Subscription AddPlain(string pattern, Func<CliEvent, CancellationToken, Task> handler, string source, string? title, bool system, bool unlisted)
+    {
+        var subscription = new Subscription(this, pattern, handler)
+        {
+            Source = source, Title = string.IsNullOrWhiteSpace(title) ? null : title, System = system && CliEventSubscribers.MaySetSystem(source), Unlisted = unlisted,
+        };
         lock (_lock) _subscriptions = [.. _subscriptions, subscription];
         return subscription;
+    }
+
+    /// <summary>
+    /// The single fan-out of every event to the sockets and the tails of <c>events tail</c>: they work like any subscription but are not listed as handlers (the
+    /// <c>socket</c> entries are the fan-out). Only the host's own reference has it, not a plugin's view.
+    /// </summary>
+    public IDisposable SubscribeUnlisted(string pattern, Func<CliEvent, CancellationToken, Task> handler)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
+        ArgumentNullException.ThrowIfNull(handler);
+        return AddPlain(pattern, handler, CliEventPublishOptions.CoreSource, null, true, true);
+    }
+
+    /// <summary>
+    /// The bus for a built-in service (the cache): its subscriptions are listed with <paramref name="source"/> (or the source they name) and are system plumbing.
+    /// Only the host has it, never a plugin.
+    /// </summary>
+    public ICliEventBus SystemView(string source) => new SystemEventBus(this, source);
+
+    /// <summary>What is subscribed on this bus, for <c>GET /events/subscribers</c>: plain handlers and groups, with source, title, group and whether they are system plumbing.</summary>
+    public IReadOnlyList<CliEventSubscriptionInfo> Subscriptions()
+    {
+        var list = new List<CliEventSubscriptionInfo>();
+        foreach (var s in Volatile.Read(ref _subscriptions))
+            if (!s.Unlisted) list.Add(new(s.Pattern, s.Source, null, s.Title, s.System));
+        lock (_lock)
+            foreach (var g in _groups.Values)
+            {
+                _groupMeta.TryGetValue(g.Name, out var meta);
+                list.Add(new(g.Pattern, g.Source, g.Name, meta.Title, meta.System));
+            }
+        return list;
     }
 
     /// <inheritdoc />
@@ -478,6 +522,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         {
             if (_groups.ContainsKey(name)) throw new InvalidOperationException($"the event group {name} is already subscribed in this process");
             _groups[name] = group;
+            _groupMeta[name] = (string.IsNullOrWhiteSpace(options.Title) ? null : options.Title, options.System && CliEventSubscribers.MaySetSystem(group.Source));
             started = _transportStarted;
         }
         if (started) _ = AddGroupWithRetryAsync(group);
@@ -487,6 +532,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
             {
                 if (!_groups.TryGetValue(name, out var current) || current != group) return;
                 _groups.Remove(name);
+                _groupMeta.Remove(name);
             }
             if (_transportStarted) _ = _transport.RemoveGroupAsync(name).ContinueWith(_ => { }, TaskScheduler.Default);
         });
@@ -640,8 +686,29 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     {
         public string Pattern { get; } = pattern;
         public Func<CliEvent, CancellationToken, Task> Handler { get; } = handler;
+        public string Source { get; init; } = CliEventPublishOptions.CoreSource;
+        public string? Title { get; init; }
+        public bool System { get; init; }
+        public bool Unlisted { get; init; }
 
         public void Dispose() => bus.Unsubscribe(this);
+    }
+
+    private sealed class SystemEventBus(CliEventBus bus, string source) : ICliEventBus
+    {
+        public Task PublishAsync(string type, object? data = null, CliEventAudience? audience = null, CancellationToken cancellationToken = default) =>
+            bus.PublishAsync(type, data, audience, cancellationToken);
+
+        public Task PublishAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options, CancellationToken cancellationToken = default) =>
+            bus.PublishAsync(type, data, audience, options, cancellationToken);
+
+        public IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler) => Subscribe(pattern, handler, null);
+
+        public IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler, CliEventSubscribeOptions? options) =>
+            bus.Subscribe(pattern, handler, (options ?? new CliEventSubscribeOptions()) with { Source = options?.Source ?? source, System = true });
+
+        public IDisposable SubscribeBatch(string pattern, Func<IReadOnlyList<CliEvent>, CancellationToken, Task> handler, CliEventSubscribeOptions options) =>
+            bus.SubscribeBatch(pattern, handler, options with { Source = options.Source ?? source, System = true });
     }
 
     private sealed class GroupSubscription(Action dispose) : IDisposable

@@ -9,7 +9,7 @@ namespace Qodalis.Cli.Controllers;
 /// <summary>
 /// <c>/api/v1/qcli/events</c> (contract section 9; the route policy decides <c>events:read</c>, <c>events:publish</c> or <c>events:admin</c>):
 /// <c>GET /catalog</c>, <c>POST /publish</c>, <c>GET/POST/PUT/DELETE /types</c>, <c>GET /transport</c>, <c>GET /history</c>, <c>GET /connections</c>,
-/// <c>GET /dead-letters</c>, <c>POST /dead-letters/replay</c> and <c>/discard</c>. A bad <c>page</c> or <c>size</c> is a 400 <c>{ error, field }</c>.
+/// <c>GET /subscribers</c>, <c>GET /dead-letters</c>, <c>POST /dead-letters/replay</c> and <c>/discard</c>. A bad <c>page</c> or <c>size</c> is a 400 <c>{ error, field }</c>.
 /// </summary>
 [ApiController]
 [Route("api/v1/qcli/events")]
@@ -126,6 +126,16 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
         return Ok(CliListPage.Of(api.Connections(), page, size));
     }
 
+    /// <summary>Who reacts to events: flows, runs waiting for an event, jobs, handlers of the server and its plugins, and sockets by pattern (<c>events:admin</c>; <c>size</c> up to 500).</summary>
+    [HttpGet("subscribers")]
+    public async Task<IActionResult> GetSubscribers([FromQuery] string? type = null, [FromQuery] string? kind = null, [FromQuery] string? q = null, CancellationToken ct = default)
+    {
+        CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad, 500);
+        if (bad != null) return bad;
+        var (items, total, incomplete) = await api.SubscribersAsync(new CliEventSubscribersQuery(page, size, type, kind, q), Caller, ct);
+        return Ok(new CliEventSubscribersAnswer(items, total, incomplete ? true : null));
+    }
+
     /// <summary>The dead letters of a group.</summary>
     [HttpGet("dead-letters")]
     public async Task<IActionResult> GetDeadLetters([FromQuery] string? group, CancellationToken ct)
@@ -177,3 +187,9 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
 
     private object Project(CliEventDeadLetter d) => new { id = d.Id, group = d.Group, attempts = d.Attempts, error = d.Error, failedAt = d.FailedAt, @event = api.View(d.Event, true) };
 }
+
+/// <summary>The answer of <c>GET /events/subscribers</c>; <c>incomplete</c> is left out unless a plugin's provider failed or was too slow.</summary>
+public sealed record CliEventSubscribersAnswer(
+    [property: System.Text.Json.Serialization.JsonPropertyName("items")] IReadOnlyList<CliEventSubscriber> Items,
+    [property: System.Text.Json.Serialization.JsonPropertyName("total")] int Total,
+    [property: System.Text.Json.Serialization.JsonPropertyName("incomplete"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Incomplete);

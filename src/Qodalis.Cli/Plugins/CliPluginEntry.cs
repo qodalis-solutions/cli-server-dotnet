@@ -200,6 +200,13 @@ public sealed class CliPluginContext
     public Qodalis.Cli.Abstractions.Events.ICliEventBus EventsFor(IServiceProvider services) =>
         Qodalis.Cli.Abstractions.Events.CliEventBusSourceExtensions.ForSource(services.GetRequiredService<Qodalis.Cli.Abstractions.Events.ICliEventBus>(), PluginId);
 
+    /// <summary>
+    /// The subscribers registry as this plugin must use it (<c>GET /events/subscribers</c>): what <c>Register(group, provider)</c> adds is stamped with <see cref="PluginId"/>, the same
+    /// source the plugin's <see cref="EventsFor"/> view stamps on its subscriptions. A plugin tells what its catch-all event groups do; the source is never its own to name.
+    /// </summary>
+    public Qodalis.Cli.Abstractions.Events.ICliEventSubscribersRegistrar EventSubscribersFor(IServiceProvider services) =>
+        services.GetRequiredService<Qodalis.Cli.Abstractions.Events.ICliEventSubscribers>().ForSource(PluginId);
+
     /// <summary>The server's services (<see cref="CliBuilder.Services"/>).</summary>
     public IServiceCollection Services => Builder.Services;
 

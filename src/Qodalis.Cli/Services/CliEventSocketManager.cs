@@ -109,9 +109,11 @@ public class CliEventSocketManager : ICliEventSocketManager
         _services = services;
         _time = timeProvider ?? TimeProvider.System;
         _instanceId = instance?.InstanceId ?? Guid.NewGuid().ToString();
-        _subscription = eventBus?.Subscribe("*", (e, _) => SendEventAsync(e));
+        // The fan-out is what the `socket` entries of the subscribers list stand for, so it is not listed as a handler of its own
+        _subscription = eventBus is CliEventBus host ? host.SubscribeUnlisted("*", (e, _) => SendEventAsync(e)) : eventBus?.Subscribe("*", (e, _) => SendEventAsync(e));
         if (eventBus != null)
-            _accountSubscriptions = [.. new[] { "user:*", "group:*", "token:*", "session:*" }.Select(p => eventBus.Subscribe(p, (e, _) => OnAccountEventAsync(e)))];
+            _accountSubscriptions = [.. new[] { "user:*", "group:*", "token:*", "session:*" }.Select(p => eventBus.Subscribe(p, (e, _) => OnAccountEventAsync(e),
+                new CliEventSubscribeOptions { Title = "Makes the events sockets check again who they belong to", System = true }))];
         _watch = _time.CreateTimer(_ => Watch(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
     }
 
@@ -609,6 +611,10 @@ public class CliEventSocketManager : ICliEventSocketManager
             // Best effort
         }
     }
+
+    /// <inheritdoc />
+    public IReadOnlyList<CliSocketPatterns> GetSubscriptionPatterns() =>
+        [.. _clients.Values.Where(c => !c.Closed).Select(c => new CliSocketPatterns(c.ProtocolVersion, c.ProtocolVersion == 2 ? c.Protocol.Patterns() : []))];
 
     /// <inheritdoc />
     public IReadOnlyList<CliWebSocketClientInfo> GetClients() => _clients.Values.Select(c => c.Info).ToList().AsReadOnly();

@@ -168,13 +168,22 @@ public static class MvcBuilderExtensions
             MaxEntryBytes = serverOptions.Cache.ResolveMaxEntryBytes(),
             Time = sp.GetService<TimeProvider>() ?? TimeProvider.System,
             Health = sp.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(),
-            Bus = sp.GetRequiredService<CliEventBus>(),
+            Bus = sp.GetRequiredService<CliEventBus>().SystemView("cache"),
         }));
         builder.Services.TryAddSingleton<Qodalis.Cli.Abstractions.Cache.ICliCache>(sp => sp.GetRequiredService<Qodalis.Cli.Cache.CliCache>());
         builder.Services.TryAddSingleton<Qodalis.Cli.Cache.CliCacheApi>();
         builder.Services.TryAddSingleton<Qodalis.Cli.Cache.CliRefreshGate>(sp => new Qodalis.Cli.Cache.CliRefreshGate(sp.GetService<TimeProvider>()));
         builder.Services.AddHostedService<Qodalis.Cli.Cache.CliCacheStartup>();
         builder.Services.TryAddSingleton(sp => new CliEventCustomTypes(cliBuilder.EventCatalog, () => sp.GetRequiredService<ICliConfigStore>(), null, () => sp.GetService<CliEventBus>()));
+        // Who reacts to events: plugins say what their catch-all groups do, the bus and the sockets give the rest (contract 26)
+        builder.Services.TryAddSingleton(sp =>
+        {
+            var registry = new CliEventSubscribersRegistry(() => sp.GetService<CliEventBus>(), () => sp.GetService<ICliEventSocketManager>()?.GetSubscriptionPatterns() ?? [],
+                sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Events"), sp.GetService<TimeProvider>());
+            cliBuilder.PluginServices.Set(CliEventSubscribers.Service, registry);
+            return registry;
+        });
+        builder.Services.TryAddSingleton<ICliEventSubscribers>(sp => sp.GetRequiredService<CliEventSubscribersRegistry>());
         builder.Services.TryAddSingleton<CliEventsApi>();
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.AspNetCore.Hosting.IStartupFilter, CliHostGuardStartupFilter>());
         // Outside services the host reports on and "needs attention": the built-in contributor lists the failing services
@@ -409,7 +418,7 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
                         logger?.LogWarning(ex, "Reading the custom event types failed");
                     }
                 }
-                _reload = bus?.Subscribe(CliEventCustomTypes.TypesChangedEvent, (_, _) => Reload());
+                _reload = bus?.Subscribe(CliEventCustomTypes.TypesChangedEvent, (_, _) => Reload(), new CliEventSubscribeOptions { Title = "Reloads the custom event types", System = true });
                 _timerCts = new CancellationTokenSource();
                 var token = _timerCts.Token;
                 _ = Task.Run(async () =>
@@ -488,7 +497,7 @@ internal sealed class CliNotificationsStartup(CliNotificationService notificatio
             {
                 CliSystemNotifications.SyncRestart(notifications, restart.Pending());
                 return Task.CompletedTask;
-            });
+            }, new CliEventSubscribeOptions { Title = "Shows or clears the restart notice", System = true });
         }
         return Task.CompletedTask;
     }

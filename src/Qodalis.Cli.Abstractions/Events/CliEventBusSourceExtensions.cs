@@ -23,12 +23,12 @@ public static class CliEventBusSourceExtensions
             CancellationToken cancellationToken = default) =>
             inner.PublishAsync(type, data, audience, (options ?? new CliEventPublishOptions()) with { Source = source }, cancellationToken);
 
-        public IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler) => inner.Subscribe(pattern, handler);
+        public IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler) => inner.Subscribe(pattern, handler, new CliEventSubscribeOptions { Source = source });
 
         public IDisposable SubscribeBatch(string pattern, Func<IReadOnlyList<CliEvent>, CancellationToken, Task> handler, CliEventSubscribeOptions options) =>
             inner.SubscribeBatch(pattern, handler, options with { Source = source });
 
         public IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler, CliEventSubscribeOptions? options) =>
-            inner.Subscribe(pattern, handler, options?.Group != null ? options with { Source = source } : options);
+            inner.Subscribe(pattern, handler, (options ?? new CliEventSubscribeOptions()) with { Source = source });
     }
 }
