@@ -13,7 +13,7 @@ public class PermissionCatalogTests
         "commands:execute", "shell:execute", "http:request", "files:read", "files:write", "data:query", "data:manage", "jobs:read",
         "jobs:manage", "logs:read", "admin:access", "console:install", "server:restart",
         "updates:read", "notifications:manage", "plugins:install", "config:read", "config:write", "audit:read", "audit:clear",
-        "events:read", "events:publish",
+        "events:read", "events:publish", "events:admin",
     ];
 
     private readonly ServiceCollection _services = new();

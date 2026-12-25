@@ -22,12 +22,14 @@ public interface ICliEventSocketManager : ICliSessionBoundSockets, IDisposable
     /// Sends a text message only to event sockets authenticated as <paramref name="userId"/>
     /// (user-scoped events such as <c>session-kicked</c>).
     /// </summary>
+    [Obsolete("Publish an event through ICliEventBus with the user as audience: this path now does exactly that for a JSON object with a type, and an undeclared type reaches nobody.")]
     Task SendToUserAsync(string userId, string message);
 
     /// <summary>
     /// Broadcasts a text message to all connected WebSocket clients.
     /// </summary>
     /// <param name="message">The message to broadcast.</param>
+    [Obsolete("Publish an event through ICliEventBus: this path now does exactly that for a JSON object with a type, and an undeclared type reaches nobody.")]
     Task BroadcastMessageAsync(string message);
 
     /// <summary>
@@ -54,4 +56,17 @@ public interface ICliEventSocketManager : ICliSessionBoundSockets, IDisposable
     void SetPersonalizer(string type, Func<Qodalis.Cli.Abstractions.Events.CliEvent, Qodalis.Cli.Security.CliPrincipal?, Qodalis.Cli.Abstractions.Events.CliEvent?>? personalizer)
     {
     }
+
+    /// <summary>Serves a socket of the given protocol version (1: flat messages, 2: subscriptions).</summary>
+    Task HandleConnectionAsync(WebSocket socket, CancellationToken cancellationToken, string? remoteAddress,
+        Qodalis.Cli.Security.CliPrincipal? principal, int protocol) => HandleConnectionAsync(socket, cancellationToken, remoteAddress, principal);
+
+    /// <summary>Whether another socket of <paramref name="principal"/> may be opened (20 per user, 1000 in all); false is HTTP 429.</summary>
+    bool CanAccept(Qodalis.Cli.Security.CliPrincipal? principal) => true;
+
+    /// <summary>The account of <paramref name="userId"/> changed (permissions, groups, deletion): its sockets read their permissions again at once.</summary>
+    Task PrincipalChangedAsync(string userId) => Task.CompletedTask;
+
+    /// <summary>Accounts changed: every socket reads its permissions again at once.</summary>
+    Task PrincipalsChangedAsync() => Task.CompletedTask;
 }

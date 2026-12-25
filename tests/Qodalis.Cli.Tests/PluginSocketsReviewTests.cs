@@ -132,10 +132,14 @@ public sealed class PluginSocketsReviewTests
     [Fact]
     public async Task APersonalizerThatThrows_SkipsThatSocket_NeverFallsBackToTheRawEvent()
     {
-        await using var h = await UsersTestHost.StartAsync(o => o.ProtectServer = false, realEventSockets: true);
+        await using var h = await UsersTestHost.StartAsync(o => o.ProtectServer = false, realEventSockets: true, configureCli: cli => cli.AddEventsOnce("test", e => e
+            .Add("test:secret", "secret", "Test", audience: CliEventAudienceSpec.Authenticated, schema: CliEventPolicy.Fields("log"), publishable: true)
+            .Add("test:public", "public", "Test", audience: CliEventAudienceSpec.Authenticated, publishable: true)));
         var manager = h.Host.Services.GetRequiredService<ICliEventSocketManager>();
         manager.SetPersonalizer("test:secret", (e, _) => throw new InvalidOperationException("boom"));
-        await using var socket = await WsSession.OpenAsync(h.Host, "/ws/v1/qcli/events");
+        // An unprotected server with a sign-in still wants a ticket on the events socket
+        var root = await h.RootTokenAsync();
+        await using var socket = await WsSession.OpenAsync(h.Host, $"/ws/v1/qcli/events?ticket={await h.TicketAsync(root)}");
         var bus = h.Host.Services.GetRequiredService<ICliEventBus>();
         await bus.PublishAsync("test:secret", new { log = "top secret" });
         await bus.PublishAsync("test:public", new { });

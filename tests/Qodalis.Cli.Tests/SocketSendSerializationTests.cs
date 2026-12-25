@@ -78,7 +78,8 @@ public class SocketSendSerializationTests
     [Fact]
     public async Task EventSockets_ConcurrentBroadcastAndUserSends_AreSerialized()
     {
-        using var manager = new CliEventSocketManager(NullLogger<CliEventSocketManager>.Instance);
+        var (manager, _) = EventTestBuses.Sockets(Enumerable.Range(0, 20).SelectMany(i => new[] { $"broadcast-{i}", $"session-kicked-{i}" }).ToArray());
+        using var _m = manager;
         var socket = new StrictSendWebSocket();
         using var cts = new CancellationTokenSource();
         var connection = manager.HandleConnectionAsync(socket, cts.Token, "127.0.0.1",
@@ -92,9 +93,10 @@ public class SocketSendSerializationTests
         });
         await Task.WhenAll(sends);
 
+        await WaitForAsync(() => socket.Sent.Count == 41); // each socket's writer sends its queue
         Assert.Equal(0, socket.Overlaps);
         Assert.Equal(41, socket.Sent.Count);
-        for (var i = 0; i < 20; i++) Assert.Contains($"{{\"type\":\"session-kicked-{i}\"}}", socket.Sent);
+        for (var i = 0; i < 20; i++) Assert.Contains(socket.Sent, m => m.StartsWith($"{{\"type\":\"session-kicked-{i}\","));
 
         cts.Cancel();
         await connection;

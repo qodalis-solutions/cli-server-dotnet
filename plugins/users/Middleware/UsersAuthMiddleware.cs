@@ -70,11 +70,13 @@ public class UsersAuthMiddleware
         // only attaches the identity of a ticket the request carries.
         var isPluginSocket = rule.IsWebSocket && serverOptions.PluginSockets.ContainsKey(path);
         var closesWithCode = isShellSocket || isPluginSocket;
+        // The events socket needs a ticket whenever there is a sign-in at all: an unprotected server attaches the identity of the ticket it carries
+        var isEventsSocket = rule.IsWebSocket && path is "/ws/v1/qcli/events" or "/ws/qcli/events" or "/ws/v2/qcli/events";
         // Host tokens never reach a non-public CLI route (users routes included), protected server or not; anonymous
         // and cli-token requests are unaffected. Only qcli_pat_ bearers are looked up, in the token store alone.
         // Where the request is authenticated next, an expired host token is left to it (401, as any expired token).
         var authenticates = isUsersRoute || isShellSocket || (options.ProtectServer && rule.IsCliRoute)
-            || (isPluginSocket && !string.IsNullOrEmpty(context.Request.Query["ticket"].FirstOrDefault()));
+            || ((isPluginSocket || isEventsSocket) && !string.IsNullOrEmpty(context.Request.Query["ticket"].FirstOrDefault()));
         if (rule.IsCliRoute && !rule.IsPublic && await IsHostTokenAsync(context, path, exceptExpired: authenticates))
         {
             await FailAsync(context, closesWithCode, 403, AuthService.HostTokensCannotUseCliRoutesMessage);

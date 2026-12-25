@@ -87,6 +87,22 @@ public sealed class FakeEventSocketManager : ICliEventSocketManager
         .Select(m => m.GetProperty("data"))
         .ToList();
 
+    /// <summary>A bus that declares the users plugin's events and records <c>session-kicked</c> in <see cref="UserMessages"/> (the flat message a socket would get).</summary>
+    public Qodalis.Cli.Services.CliEventBus NewBus()
+    {
+        var bus = EventTestBuses.With((Qodalis.Cli.Plugin.Users.Services.UsersEventDeclarations.Source, Qodalis.Cli.Plugin.Users.Services.UsersEventDeclarations.Declare));
+        Attach(bus);
+        return bus;
+    }
+
+    /// <summary>Records the <c>session-kicked</c> events of <paramref name="bus"/> as the messages a socket would have received.</summary>
+    public void Attach(Qodalis.Cli.Abstractions.Events.ICliEventBus bus) => bus.Subscribe("session-kicked", (e, _) =>
+    {
+        var userId = e.Audience.AllUserIds().FirstOrDefault() ?? "";
+        UserMessages.Enqueue((userId, JsonSerializer.Serialize(new { type = "session-kicked", data = e.Data["data"] })));
+        return Task.CompletedTask;
+    });
+
     public void Dispose() { }
 }
 
@@ -150,6 +166,7 @@ public sealed class UsersTestHost : IAsyncDisposable
                         .AddControllers()
                         .AddCli(cli =>
                         {
+                            TestMarker.Declare(cli);
                             configureCli?.Invoke(cli);
                             cli.AddUsers(o =>
                             {
@@ -180,6 +197,7 @@ public sealed class UsersTestHost : IAsyncDisposable
             });
 
         var host = await builder.StartAsync();
+        events.Attach(host.Services.GetRequiredService<Qodalis.Cli.Abstractions.Events.ICliEventBus>());
         return new UsersTestHost(host, events, time, kestrel);
     }
 

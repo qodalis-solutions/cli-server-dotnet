@@ -730,15 +730,9 @@ public partial class AuthService
 
     private async Task SendSessionKickedAsync(Session session, string reason)
     {
-        if (_events == null) return;
         try
         {
-            var message = JsonSerializer.Serialize(new
-            {
-                type = "session-kicked",
-                data = new { sessionId = session.Id, userId = session.UserId, reason },
-            });
-            await _events.SendToUserAsync(session.UserId, message);
+            await Events.SessionKickedAsync(session.UserId, session.Id, reason);
         }
         catch (Exception ex)
         {
@@ -817,6 +811,8 @@ public partial class AuthService
                 _events?.CloseEndedSessionsAsync(IsSocketSessionActiveAsync) ?? Task.CompletedTask,
                 _logs?.CloseEndedSessionsAsync(IsSocketSessionActiveAsync) ?? Task.CompletedTask,
                 _pluginSockets?.CloseEndedSessionsAsync(IsSocketSessionActiveAsync) ?? Task.CompletedTask);
+            // The account changed (groups, permissions): the events sockets read their permissions again at once
+            if (_events != null) await _events.PrincipalsChangedAsync();
         }
         catch (Exception ex)
         {

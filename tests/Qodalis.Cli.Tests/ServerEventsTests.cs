@@ -128,7 +128,7 @@ public class CliEventBusTests
     [Fact]
     public async Task Publish_ObjectData_IsCamelCase_WithClrValues_AndAudience()
     {
-        var bus = new CliEventBus();
+        var bus = EventTestBuses.Jobs();
         using var recorder = new EventRecorder(bus);
 
         await bus.PublishAsync("job:completed", new { JobId = "cleanup", Duration = 1520L, Ok = true, Nested = new { A = 1 } },
@@ -225,7 +225,9 @@ public class ServerEventsAudienceTests
     [Fact]
     public async Task UnprotectedServer_EverySocketReceivesEveryEvent_Flat()
     {
-        await using var h = await McpPlainHost.StartAsync(_ => { });
+        await using var h = await McpPlainHost.StartAsync(cli => cli.AddEventsOnce("test", e => e
+            .Add("test:permission", "perm", "Test", audience: CliEventAudienceSpec.Authenticated, schema: CliEventPolicy.Fields("value"), publishable: true)
+            .Add("test:user", "user", "Test", audience: CliEventAudienceSpec.Authenticated, schema: CliEventPolicy.Fields("value"), publishable: true)));
         var socket = await h.Host.GetTestServer().CreateWebSocketClient()
             .ConnectAsync(new Uri("ws://localhost/ws/v1/qcli/events"), CancellationToken.None);
         Assert.Contains("connected", await UsersTestHost.ReceiveTextAsync(socket));
@@ -247,7 +249,13 @@ public class ServerEventsAudienceTests
     [Fact]
     public async Task ProtectedServer_DeliversByPermission_User_OrEither()
     {
-        await using var h = await UsersTestHost.StartAsync(realEventSockets: true);
+        // The declarations decide who may see a type; a publish's audience can only narrow it
+        await using var h = await UsersTestHost.StartAsync(realEventSockets: true, configureCli: cli => cli.AddEventsOnce("test", e => e
+            .Add("test:everyone", "all", "Test", audience: CliEventAudienceSpec.Authenticated, publishable: true)
+            .Add("test:permission", "perm", "Test", audience: CliEventAudienceSpec.WithPermission("jobs:read"), publishable: true)
+            .Add("test:user", "user", "Test", audience: CliEventAudienceSpec.Authenticated, publishable: true)
+            .Add("test:either", "either", "Test", audience: CliEventAudienceSpec.PermissionOrUser("jobs:read"), publishable: true)
+            .Add("test:nobody", "nobody", "Test", audience: CliEventAudienceSpec.WithPermission("nobody:has-this"), publishable: true)));
         var root = await h.RootTokenAsync();
         var reader = await h.UserWithPermissionsAsync(root, "reader", "jobs:read");
         await h.CreateUserAsync(root, "plain");
@@ -267,10 +275,10 @@ public class ServerEventsAudienceTests
 
         var bus = h.Service<ICliEventBus>();
         await bus.PublishAsync("test:everyone");
-        await bus.PublishAsync("test:permission", audience: CliEventAudience.WithPermission("jobs:read"));
+        await bus.PublishAsync("test:permission");
         await bus.PublishAsync("test:user", audience: CliEventAudience.User(plainId));
         await bus.PublishAsync("test:either", audience: new CliEventAudience("jobs:read", plainId));
-        await bus.PublishAsync("test:nobody", audience: CliEventAudience.WithPermission("nobody:has-this"));
+        await bus.PublishAsync("test:nobody");
         await h.Service<ICliEventSocketManager>().BroadcastMessageAsync("{\"type\":\"marker\"}");
 
         var rootTypes = (await TypesUntilMarkerAsync(rootSocket)).Where(t => t.StartsWith("test:")).ToList();
@@ -352,9 +360,10 @@ public class ServerEventsAudienceTests
     {
         var options = new CliServerOptions();
         var manager = new CliEventSocketManager(NullLogger<CliEventSocketManager>.Instance, new CliEventBus(), options);
-        Assert.True(manager.CanReceive(CliEventAudience.WithPermission("jobs:read"), null));
+        var jobs = CliEventPolicy.Resolve(CliEventAudienceSpec.WithPermission("jobs:read"), null);
+        Assert.True(manager.CanReceive(jobs, null));
         options.RequireAuthentication = true;
-        Assert.False(manager.CanReceive(CliEventAudience.WithPermission("jobs:read"), null));
+        Assert.False(manager.CanReceive(jobs, null));
     }
 
     [Fact]
@@ -366,14 +375,22 @@ public class ServerEventsAudienceTests
             new CliServerOptions { RequireAuthentication = true });
         var reader = new CliPrincipal("u1", "reader", ["jobs:*"]);
 
-        Assert.True(open.CanReceive(CliEventAudience.WithPermission("jobs:read"), null));
-        Assert.True(protectedServer.CanReceive(CliEventAudience.Everyone, null));
-        Assert.False(protectedServer.CanReceive(CliEventAudience.WithPermission("jobs:read"), null));
-        Assert.True(protectedServer.CanReceive(CliEventAudience.WithPermission("jobs:read"), reader));
-        Assert.False(protectedServer.CanReceive(CliEventAudience.WithPermission("users:read"), reader));
-        Assert.True(protectedServer.CanReceive(CliEventAudience.User("u1"), reader));
-        Assert.False(protectedServer.CanReceive(CliEventAudience.User("u2"), reader));
-        Assert.True(protectedServer.CanReceive(new CliEventAudience("users:read", "u1"), reader));
+        var jobs = CliEventPolicy.Resolve(CliEventAudienceSpec.WithPermission("jobs:read"), null);
+        var users = CliEventPolicy.Resolve(CliEventAudienceSpec.WithPermission("users:read"), null);
+        var everyone = CliEventPolicy.Resolve(CliEventAudienceSpec.Authenticated, null);
+        var onlyU1 = CliEventPolicy.Resolve(CliEventAudienceSpec.Authenticated, CliEventAudience.User("u1"));
+        var onlyU2 = CliEventPolicy.Resolve(CliEventAudienceSpec.Authenticated, CliEventAudience.User("u2"));
+        var either = CliEventPolicy.Resolve(CliEventAudienceSpec.PermissionOrUser("users:read"), CliEventAudience.User("u1"));
+
+        Assert.True(open.CanReceive(jobs, null));
+        Assert.False(protectedServer.CanReceive(everyone, null)); // a protected server tells nobody who is not signed in
+        Assert.False(protectedServer.CanReceive(jobs, null));
+        Assert.True(protectedServer.CanReceive(everyone, reader));
+        Assert.True(protectedServer.CanReceive(jobs, reader));
+        Assert.False(protectedServer.CanReceive(users, reader));
+        Assert.True(protectedServer.CanReceive(onlyU1, reader));
+        Assert.False(protectedServer.CanReceive(onlyU2, reader));
+        Assert.True(protectedServer.CanReceive(either, reader));
     }
 }
 
@@ -397,7 +414,7 @@ public class ServerEventsJobsTests
     private static (CliJobScheduler Scheduler, EventRecorder Recorder, InMemoryJobStorageProvider Storage) Scheduler(
         ICliJob job, CliJobOptions options)
     {
-        var bus = new CliEventBus();
+        var bus = EventTestBuses.Jobs();
         var storage = new InMemoryJobStorageProvider();
         var scheduler = new CliJobScheduler(storage, bus, NullLogger<CliJobScheduler>.Instance);
         scheduler.Register(job, options);
@@ -483,7 +500,7 @@ public class ServerEventsJobsTests
         manager.Setup(m => m.DeleteExecutionsAsync("custom", null, It.IsAny<CancellationToken>())).ReturnsAsync(3);
         manager.Setup(m => m.GetJobAsync("custom", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new CliJobInfo { Id = "custom", Name = "custom" });
-        var bus = new CliEventBus();
+        var bus = EventTestBuses.Jobs();
         using var recorder = new EventRecorder(bus);
         var controller = new CliJobsController(manager.Object, bus);
 
@@ -506,7 +523,7 @@ public class ServerEventsJobsTests
         // CallBase: the API triggers through TriggerWithOutcomeAsync, whose default calls TriggerAsync
         var manager = new Mock<ICliJobManager> { CallBase = true };
         manager.Setup(m => m.TriggerAsync("x", It.IsAny<CancellationToken>())).ThrowsAsync(new KeyNotFoundException());
-        var bus = new CliEventBus();
+        var bus = EventTestBuses.Jobs();
         using var recorder = new EventRecorder(bus);
 
         await new CliJobsController(manager.Object, bus).TriggerJob("x", CancellationToken.None);
@@ -701,7 +718,7 @@ public class ServerEventsFilesAndCommandsTests
     [Fact]
     public async Task FileProvider_MoveAndCopy_CarryNewPath_FailuresPublishNothing()
     {
-        var bus = new CliEventBus();
+        var bus = EventTestBuses.Core();
         using var recorder = new EventRecorder(bus);
         var provider = new CliEventFileStorageProvider(new InMemoryFileStorageProvider(), bus);
 

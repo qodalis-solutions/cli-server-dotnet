@@ -2,8 +2,11 @@ using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using System.Text.Json.Nodes;
 using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Events;
 using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Services;
@@ -25,78 +28,150 @@ public class CliWebSocketClientInfo
     /// <summary>Gets or sets the connection type (e.g., "events").</summary>
     public string Type { get; set; } = "events";
 
+    /// <summary>The protocol version of the socket: 1 (flat messages) or 2 (subscriptions).</summary>
+    public int Protocol { get; set; } = 1;
+
+    /// <summary>Events waiting in the socket's queue.</summary>
+    public int Queued { get; set; }
+
+    /// <summary>Events dropped because the queue was full.</summary>
+    public long Dropped { get; set; }
+
+    /// <summary>The ids of a v2 socket's subscriptions.</summary>
+    public List<string> Subscriptions { get; set; } = [];
+
     /// <summary>Gets or sets the authenticated user id, when the server is protected.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? UserId { get; set; }
 }
 
 /// <summary>
-/// Manages WebSocket connections for server-push event broadcasting to connected clients.
-/// Sends to one socket are serialized (broadcasts and user-targeted messages may run concurrently).
-/// Sockets authenticated with a session are bound to it (see <see cref="ICliSessionBoundSockets"/>).
-/// Subscribes to every event of the <see cref="ICliEventBus"/> and sends each one to the sockets of its audience.
+/// Manages the events WebSockets (protocol v1: flat messages; v2: subscriptions). Subscribes to every event of the
+/// <see cref="ICliEventBus"/> and sends each to the sockets its audience allows (<see cref="CliEventPolicy.Allows"/>), with only the fields
+/// its declaration names. Every socket has a bounded queue and one writer, so events arrive in publish order and a slow client never slows
+/// the publisher: over 1000 events or 4 MB queued, events are dropped and counted (a v2 socket is told with <c>lagged</c>), and a socket
+/// that does not drain for 30 s is closed with 4409. Sockets authenticated with a session are bound to it
+/// (see <see cref="ICliSessionBoundSockets"/>), and their permissions are read again when the account changes and every 30 s.
 /// </summary>
 public class CliEventSocketManager : ICliEventSocketManager
 {
-    private readonly ConcurrentDictionary<string, SerializedWebSocketSender> _clients = new();
-    private readonly ConcurrentDictionary<string, CliWebSocketClientInfo> _clientInfo = new();
-    private readonly ConcurrentDictionary<string, CliPrincipal> _bound = new();
-    private readonly ConcurrentDictionary<string, CliPrincipal> _principals = new();
+    /// <summary>Close code of a socket that sent too many frames.</summary>
+    public const int CloseTooManyMessages = 4408;
+
+    /// <summary>Close code of a socket that does not drain its queue.</summary>
+    public const int CloseTooSlow = 4409;
+
+    private const int MaxFrameBytes = 8 * 1024;
+    private const int MaxFramesPerWindow = 20;
+    private static readonly TimeSpan FrameWindow = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan SlowAfter = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan RefreshEvery = TimeSpan.FromSeconds(30);
+
+    private readonly ConcurrentDictionary<string, Client> _clients = new();
     private readonly ILogger<CliEventSocketManager> _logger;
     private readonly CliServerOptions? _serverOptions;
+    private readonly ICliEventBus? _bus;
+    private readonly ICliEventCatalog? _catalog;
+    private readonly IServiceProvider? _services;
+    private ICliAuthBridge? _bridge;
+    private readonly TimeProvider _time;
+    private readonly string _instanceId;
     private readonly IDisposable? _subscription;
+    private readonly ITimer _watch;
     private readonly ConcurrentDictionary<string, Func<CliEvent, CliPrincipal?, CliEvent?>> _personalizers = new();
 
-    /// <summary>
-    /// Initializes a new instance of <see cref="CliEventSocketManager"/>.
-    /// </summary>
+    /// <summary>Initializes a new instance of <see cref="CliEventSocketManager"/>.</summary>
     /// <param name="logger">The logger instance.</param>
     /// <param name="eventBus">The bus whose events are sent to the sockets; none when null.</param>
-    /// <param name="serverOptions">Server options: on a protected server, a socket without a principal receives only
-    /// the events for everyone (read on every event, so a later change applies).</param>
+    /// <param name="serverOptions">Server options: limits, and on a protected server a socket without a principal receives nothing.</param>
+    /// <param name="catalog">The event catalog: the fields of an event that leave the server.</param>
+    /// <param name="services">Resolves the auth bridge when needed (it depends on this manager): live permissions.</param>
+    /// <param name="timeProvider">The clock of the slow-socket and refresh checks.</param>
+    /// <param name="instance">This copy's id, sent in the v2 <c>hello</c>.</param>
     public CliEventSocketManager(ILogger<CliEventSocketManager> logger, ICliEventBus? eventBus = null,
-        CliServerOptions? serverOptions = null)
+        CliServerOptions? serverOptions = null, ICliEventCatalog? catalog = null, IServiceProvider? services = null,
+        TimeProvider? timeProvider = null, CliServerInstance? instance = null)
     {
         _logger = logger;
         _serverOptions = serverOptions;
+        _bus = eventBus;
+        _catalog = catalog;
+        _services = services;
+        _time = timeProvider ?? TimeProvider.System;
+        _instanceId = instance?.InstanceId ?? Guid.NewGuid().ToString();
         _subscription = eventBus?.Subscribe("*", (e, _) => SendEventAsync(e));
+        _watch = _time.CreateTimer(_ => Watch(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+    }
+
+    private CliSocketLimits Limits => _serverOptions?.Sockets ?? new CliSocketLimits();
+
+    /// <inheritdoc />
+    public bool CanAccept(CliPrincipal? principal)
+    {
+        var limits = Limits;
+        if (_clients.Count >= limits.Total) return false;
+        return principal?.UserId == null || _clients.Values.Count(c => c.Principal?.UserId == principal.UserId) < limits.PerUser;
     }
 
     /// <inheritdoc />
-    public async Task HandleConnectionAsync(WebSocket socket, CancellationToken cancellationToken, string? remoteAddress = null,
-        CliPrincipal? principal = null)
+    public Task HandleConnectionAsync(WebSocket socket, CancellationToken cancellationToken, string? remoteAddress = null,
+        CliPrincipal? principal = null) => HandleConnectionAsync(socket, cancellationToken, remoteAddress, principal, 1);
+
+    /// <inheritdoc />
+    public async Task HandleConnectionAsync(WebSocket socket, CancellationToken cancellationToken, string? remoteAddress,
+        CliPrincipal? principal, int protocol)
     {
-        var id = Guid.NewGuid().ToString();
-        var sender = new SerializedWebSocketSender(socket);
-        _clients.TryAdd(id, sender);
-        _clientInfo.TryAdd(id, new CliWebSocketClientInfo
+        var client = new Client(Guid.NewGuid().ToString(), socket, principal, protocol, _time)
         {
-            Id = id,
-            ConnectedAt = DateTime.UtcNow.ToString("o"),
-            RemoteAddress = remoteAddress ?? "unknown",
-            Type = "events",
-            UserId = principal?.UserId,
-        });
-        if (principal != null) _principals.TryAdd(id, principal);
-        if (SessionBoundSockets.IsBound(principal)) _bound.TryAdd(id, principal!);
+            Info = new CliWebSocketClientInfo
+            {
+                ConnectedAt = DateTime.UtcNow.ToString("o"), RemoteAddress = remoteAddress ?? "unknown", Type = "events",
+                UserId = principal?.UserId, Protocol = protocol,
+            },
+        };
+        client.Info.Id = client.Id;
+        _clients.TryAdd(client.Id, client);
+        _logger.LogInformation("Event WebSocket client connected (id={ClientId}, v{Protocol})", client.Id, protocol);
 
-        _logger.LogInformation("Event WebSocket client connected (id={ClientId})", id);
-
+        var writer = Task.Run(() => WriteLoopAsync(client));
         try
         {
-            // Send connected event
-            await sender.SendTextAsync(Serialize(new { type = "connected" }), cancellationToken);
+            // v1 keeps its greeting and its implicit subscription to everything; v2 says hello and waits for a subscribe
+            Enqueue(client, Encoding.UTF8.GetBytes(protocol == 2
+                ? JsonSerializer.Serialize(new { op = "hello", v = 2, instanceId = _instanceId, limits = new { subscriptions = EventSocketProtocol.MaxSubscriptions, patterns = EventSocketProtocol.MaxPatterns } })
+                : JsonSerializer.Serialize(new { type = "connected" })), control: true);
 
-            // Keep alive — wait for client to close or cancellation
-            var buffer = new byte[256];
-            while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
+            var buffer = new byte[MaxFrameBytes];
+            while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested && !client.Closed)
             {
-                var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), cancellationToken);
-                if (result.MessageType == WebSocketMessageType.Close)
+                var used = 0;
+                WebSocketReceiveResult result;
+                do
                 {
-                    break;
+                    result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer, used, buffer.Length - used), cancellationToken);
+                    if (result.MessageType == WebSocketMessageType.Close) goto done;
+                    used += result.Count;
+                    if (!result.EndOfMessage && used >= buffer.Length)
+                    {
+                        await CloseAsync(client, 1009, "frame too big");
+                        goto done;
+                    }
+                } while (!result.EndOfMessage);
+
+                if (!client.AllowFrame(FrameWindow, MaxFramesPerWindow))
+                {
+                    await CloseAsync(client, CloseTooManyMessages, "too many messages");
+                    goto done;
+                }
+                if (protocol == 2 && result.MessageType == WebSocketMessageType.Text)
+                {
+                    foreach (var reply in client.Protocol.Handle(Encoding.UTF8.GetString(buffer, 0, used)))
+                        Enqueue(client, Encoding.UTF8.GetBytes(reply.ToJsonString()), control: true);
+                    client.Info.Subscriptions = [.. client.Protocol.Ids()];
                 }
             }
+            done:;
         }
         catch (OperationCanceledException)
         {
@@ -104,73 +179,295 @@ public class CliEventSocketManager : ICliEventSocketManager
         }
         catch (WebSocketException)
         {
-            // Client disconnected
-            _logger.LogDebug("Event WebSocket client disconnected unexpectedly (id={ClientId})", id);
+            _logger.LogDebug("Event WebSocket client disconnected unexpectedly (id={ClientId})", client.Id);
         }
         finally
         {
-            _bound.TryRemove(id, out _);
-            _principals.TryRemove(id, out _);
-            _clients.TryRemove(id, out _);
-            _clientInfo.TryRemove(id, out _);
-            sender.Dispose();
-            _logger.LogInformation("Event WebSocket client disconnected (id={ClientId})", id);
+            Remove(client);
+            client.Queue.Writer.TryComplete();
+            try
+            {
+                await writer.WaitAsync(TimeSpan.FromSeconds(2));
+            }
+            catch
+            {
+                // the writer ends with the socket
+            }
+            client.Sender.Dispose();
+            _logger.LogInformation("Event WebSocket client disconnected (id={ClientId})", client.Id);
+        }
+    }
+
+    private void Remove(Client client) => _clients.TryRemove(client.Id, out _);
+
+    /// <summary>Puts a message in the socket's queue; events (not control frames) are dropped and counted when the queue is full.</summary>
+    private void Enqueue(Client client, byte[] bytes, bool control = false)
+    {
+        if (client.Closed) return;
+        var limits = Limits;
+        if (!control)
+        {
+            if (client.QueuedEvents >= limits.QueueEvents || client.QueuedBytes + bytes.Length > limits.QueueBytes)
+            {
+                Interlocked.Increment(ref client.DroppedTotal);
+                Interlocked.Increment(ref client.DroppedSinceNotice);
+                client.LagSince ??= _time.GetUtcNow();
+                client.Info.Dropped = Interlocked.Read(ref client.DroppedTotal);
+                return;
+            }
+            Interlocked.Increment(ref client.QueuedEvents);
+            Interlocked.Add(ref client.QueuedBytes, bytes.Length);
+        }
+        client.Info.Queued = client.QueuedEvents;
+        Interlocked.Increment(ref client.Pending);
+        if (!client.Queue.Writer.TryWrite(new Outgoing(bytes, control))) Interlocked.Decrement(ref client.Pending);
+    }
+
+    private async Task WriteLoopAsync(Client client)
+    {
+        try
+        {
+            await foreach (var item in client.Queue.Reader.ReadAllAsync())
+            {
+                if (!item.Control)
+                {
+                    Interlocked.Decrement(ref client.QueuedEvents);
+                    Interlocked.Add(ref client.QueuedBytes, -item.Bytes.Length);
+                    client.Info.Queued = client.QueuedEvents;
+                }
+                if (client.Closed || client.Socket.State != WebSocketState.Open)
+                {
+                    Interlocked.Decrement(ref client.Pending);
+                    continue;
+                }
+                var dropped = Interlocked.Exchange(ref client.DroppedSinceNotice, 0);
+                if (dropped > 0 && client.ProtocolVersion == 2 && !item.Control)
+                    await SendAsync(client, Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { op = "lagged", dropped })));
+                if (client.QueuedEvents == 0) client.LagSince = null;
+                var sent = await SendAsync(client, item.Bytes);
+                Interlocked.Decrement(ref client.Pending);
+                if (!sent) break;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "The writer of WebSocket client {ClientId} ended", client.Id);
+        }
+    }
+
+    /// <summary>One send with a timeout: a client that does not read is cut off.</summary>
+    private async Task<bool> SendAsync(Client client, byte[] bytes)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(SendTimeout, _time);
+            await client.Sender.SendTextAsync(bytes, timeout.Token);
+            return true;
+        }
+        catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException or OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Sending an event to WebSocket client {ClientId} failed", client.Id);
+            client.Closed = true;
+            try
+            {
+                client.Socket.Abort();
+            }
+            catch
+            {
+                // already gone
+            }
+            return false;
+        }
+    }
+
+    /// <summary>Waits (at most 2 s) until what is queued for the socket was sent, so a message that tells why it closes arrives before the close.</summary>
+    private static async Task DrainAsync(Client client)
+    {
+        var until = Environment.TickCount64 + 2000;
+        while (Volatile.Read(ref client.Pending) > 0 && !client.Closed && Environment.TickCount64 < until) await Task.Delay(5);
+    }
+
+    private async Task CloseAsync(Client client, int code, string reason)
+    {
+        client.Closed = true;
+        Remove(client);
+        client.Queue.Writer.TryComplete();
+        try
+        {
+            await client.Sender.CloseAsync(code, reason);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Closing WebSocket client {ClientId} failed", client.Id);
+        }
+    }
+
+    /// <summary>Closes sockets that do not drain (4409) and reads permissions again every 30 s.</summary>
+    private void Watch()
+    {
+        var now = _time.GetUtcNow();
+        foreach (var client in _clients.Values)
+        {
+            if (client.LagSince is { } since && now - since > SlowAfter) _ = CloseAsync(client, CloseTooSlow, "too slow");
+            else if (client.Principal != null && now - client.RefreshedAt > RefreshEvery) _ = RefreshAsync(client);
+        }
+    }
+
+    private async Task RefreshAsync(Client client)
+    {
+        client.RefreshedAt = _time.GetUtcNow();
+        var bridge = _bridge ??= _services?.GetService<ICliAuthBridge>();
+        if (bridge == null || client.Principal == null) return;
+        try
+        {
+            var fresh = await bridge.RevalidateAsync(client.Principal, false);
+            if (fresh == null) await CloseAsync(client, 4401, SessionBoundSockets.SessionEndedReason);
+            else client.Principal = fresh;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Reading the permissions of WebSocket client {ClientId} again failed; keeping them", client.Id);
         }
     }
 
     /// <inheritdoc />
+    public async Task PrincipalChangedAsync(string userId) =>
+        await Task.WhenAll(_clients.Values.Where(c => c.Principal?.UserId == userId).Select(RefreshAsync));
+
+    /// <inheritdoc />
+    public async Task PrincipalsChangedAsync() =>
+        await Task.WhenAll(_clients.Values.Where(c => c.Principal != null).Select(RefreshAsync));
+
+    /// <inheritdoc />
+    [Obsolete("Publish through ICliEventBus.")]
     public async Task BroadcastMessageAsync(string message)
     {
-        var bytes = Encoding.UTF8.GetBytes(message);
-        var tasks = new List<Task>();
-
-        foreach (var (_, sender) in _clients)
+        // The raw path of old: the message is now an event of the bus, so the declaration of its type decides who gets it
+        if (!TryParse(message, out var type, out var data)) return;
+        if (_bus == null)
         {
-            if (sender.Socket.State == WebSocketState.Open)
-            {
-                tasks.Add(sender.SendTextAsync(bytes));
-            }
+            _logger.LogWarning("Dropped a raw {Type} message: there is no event bus", type);
+            return;
         }
+        await _bus.PublishAsync(type, data);
+    }
 
-        await Task.WhenAll(tasks);
+    /// <inheritdoc />
+    [Obsolete("Publish through ICliEventBus with the user as audience.")]
+    public async Task SendToUserAsync(string userId, string message)
+    {
+        if (!TryParse(message, out var type, out var data)) return;
+        if (_bus == null)
+        {
+            _logger.LogWarning("Dropped a raw {Type} message: there is no event bus", type);
+            return;
+        }
+        await _bus.PublishAsync(type, data, CliEventAudience.User(userId));
+    }
+
+    private static bool TryParse(string message, out string type, out JsonObject data)
+    {
+        type = "";
+        data = new JsonObject();
+        try
+        {
+            if (JsonNode.Parse(message) is not JsonObject obj || obj["type"] is not JsonValue t || !t.TryGetValue<string>(out var name) || name.Length == 0) return false;
+            type = name;
+            foreach (var (key, value) in obj)
+                if (key != "type") data[key] = value?.DeepClone();
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
-    /// Sends an event to the open sockets of its audience: every socket for everyone; otherwise the sockets whose
-    /// principal has the permission or is the user. Without authentication (no principal) every socket receives it.
-    /// Returns at once: the sends run in the background (failures logged), so a slow client never slows the
-    /// publisher. Each socket's sends are serialized in call order, so it receives the events in publish order.
+    /// Sends an event to the open sockets of its audience, with the fields of its declaration. Returns at once: each socket's queue is
+    /// written by its own writer, in publish order.
     /// </summary>
     public Task SendEventAsync(CliEvent cliEvent)
     {
+        if (_clients.IsEmpty || cliEvent.Audience.Internal) return Task.CompletedTask;
+        var declared = _catalog?.Find(cliEvent.Type);
+        // Only the fields the schema names leave the server (and at most 16 KB)
+        var wire = new JsonObject();
+        foreach (var (key, value) in cliEvent.Data) wire[key] = value == null ? null : JsonSerializer.SerializeToNode(value, value.GetType(), CliEventBus.JsonOptions);
+        var limited = CliEventPolicy.LimitWireData(declared?.Schema, wire);
+        // The values stay the publisher's own objects (a personalizer reads them); only the allowed names leave, or the truncation marker
+        var allowed = limited.Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
+        var truncated = allowed.Count == 1 && allowed.Contains("truncated") && !cliEvent.Data.ContainsKey("truncated");
+        var wireEvent = cliEvent.WithData(truncated
+            ? new Dictionary<string, object?> { ["truncated"] = true }
+            : cliEvent.Data.Where(p => allowed.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value));
         var personalize = _personalizers.GetValueOrDefault(cliEvent.Type);
-        var bytes = personalize == null ? CliEventBus.SerializeToUtf8Bytes(cliEvent) : null;
+        var signIn = _serverOptions?.RequireAuthentication == true;
+        byte[]? shared = null;
 
-        foreach (var (id, sender) in _clients)
+        foreach (var client in _clients.Values)
         {
-            if (sender.Socket.State != WebSocketState.Open) continue;
-            var principal = _principals.GetValueOrDefault(id);
-            if (!CanReceive(cliEvent.Audience, principal)) continue;
-            var data = bytes;
+            if (client.Closed || client.Socket.State != WebSocketState.Open) continue;
+            if (!CliEventPolicy.Allows(cliEvent.Audience, client.Principal, signIn)) continue;
+            IReadOnlyList<string>? subs = null;
+            if (client.ProtocolVersion == 2)
+            {
+                subs = client.Protocol.Matching(cliEvent.Type);
+                if (subs.Count == 0) continue;
+            }
+            var own = wireEvent;
             if (personalize != null)
             {
-                CliEvent? own;
                 try
                 {
-                    own = personalize(cliEvent, _serverOptions?.RequireAuthentication == true ? principal : null);
+                    var result = personalize(wireEvent, signIn ? client.Principal : null);
+                    if (result == null) continue;
+                    own = result;
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Personalizing {Type} for WebSocket client {ClientId} failed; skipping that client", cliEvent.Type, id);
+                    _logger.LogWarning(ex, "Personalizing {Type} for WebSocket client {ClientId} failed; skipping that client", cliEvent.Type, client.Id);
                     continue;
                 }
-                if (own == null) continue;
-                data = CliEventBus.SerializeToUtf8Bytes(own);
             }
-            _ = SendQuietlyAsync(id, sender, data!);
+            byte[] bytes;
+            if (client.ProtocolVersion == 2) bytes = V2Frame(own, subs!);
+            else if (personalize == null) bytes = shared ??= CliEventBus.SerializeToUtf8Bytes(own);
+            else bytes = CliEventBus.SerializeToUtf8Bytes(own);
+            Enqueue(client, bytes);
         }
-
         return Task.CompletedTask;
+    }
+
+    /// <summary>Whether a socket authenticated as <paramref name="principal"/> (null: none) receives an event of the resolved <paramref name="audience"/>.</summary>
+    public bool CanReceive(CliEventAudience audience, CliPrincipal? principal) =>
+        CliEventPolicy.Allows(audience, principal, _serverOptions?.RequireAuthentication == true);
+
+    private static object? ToValue(JsonNode? node) => node switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<string>(out var s) => s,
+        JsonValue v when v.TryGetValue<long>(out var l) => l,
+        JsonValue v when v.TryGetValue<double>(out var d) => d,
+        JsonValue v when v.TryGetValue<bool>(out var b) => b,
+        _ => JsonSerializer.SerializeToElement(node),
+    };
+
+    private static byte[] V2Frame(CliEvent e, IReadOnlyList<string> subs)
+    {
+        var frame = new JsonObject
+        {
+            ["op"] = "event",
+            ["subs"] = new JsonArray(subs.Select(s => (JsonNode)JsonValue.Create(s)!).ToArray()),
+        };
+        var ev = new JsonObject { ["id"] = e.Id, ["type"] = e.Type, ["time"] = CliEventBus.FormatTimestamp(e.Timestamp), ["source"] = e.Source };
+        if (!string.IsNullOrEmpty(e.CorrelationId)) ev["correlationId"] = e.CorrelationId;
+        if (!string.IsNullOrEmpty(e.CausationId)) ev["causationId"] = e.CausationId;
+        var data = new JsonObject();
+        foreach (var (key, value) in e.Data) data[key] = value == null ? null : JsonSerializer.SerializeToNode(value, value.GetType(), CliEventBus.JsonOptions);
+        ev["data"] = data;
+        frame["event"] = ev;
+        return Encoding.UTF8.GetBytes(frame.ToJsonString(CliEventPolicy.WireJson));
     }
 
     /// <inheritdoc />
@@ -181,49 +478,6 @@ public class CliEventSocketManager : ICliEventSocketManager
         else _personalizers.TryRemove(type, out _);
     }
 
-    /// <summary>Whether a socket authenticated as <paramref name="principal"/> (null: none) receives an event for <paramref name="audience"/>.</summary>
-    public bool CanReceive(CliEventAudience audience, CliPrincipal? principal)
-    {
-        if (audience.IsEveryone) return true;
-        if (principal == null) return _serverOptions?.RequireAuthentication != true;
-        return (audience.Permission != null && principal.Can(audience.Permission)) ||
-               (audience.UserId != null && audience.UserId == principal.UserId);
-    }
-
-    private async Task SendQuietlyAsync(string id, SerializedWebSocketSender sender, byte[] bytes)
-    {
-        try
-        {
-            await sender.SendTextAsync(bytes);
-        }
-        catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException or OperationCanceledException)
-        {
-            _logger.LogDebug(ex, "Sending an event to WebSocket client {ClientId} failed", id);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Sending an event to WebSocket client {ClientId} failed", id);
-        }
-    }
-
-    /// <inheritdoc />
-    public async Task SendToUserAsync(string userId, string message)
-    {
-        var bytes = Encoding.UTF8.GetBytes(message);
-        var tasks = new List<Task>();
-
-        foreach (var (id, sender) in _clients)
-        {
-            if (sender.Socket.State == WebSocketState.Open &&
-                _clientInfo.TryGetValue(id, out var info) && info.UserId == userId)
-            {
-                tasks.Add(sender.SendTextAsync(bytes));
-            }
-        }
-
-        await Task.WhenAll(tasks);
-    }
-
     /// <inheritdoc />
     public Task BroadcastDisconnectAsync() => BroadcastDisconnectAsync(1000, "Server shutting down");
 
@@ -231,59 +485,44 @@ public class CliEventSocketManager : ICliEventSocketManager
     public async Task BroadcastDisconnectAsync(int closeCode, string reason)
     {
         _logger.LogInformation("Broadcasting disconnect to {Count} event clients", _clients.Count);
-        var bytes = Serialize(new { type = "disconnect" });
+        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { type = "disconnect" }));
         var tasks = new List<Task>();
-
-        foreach (var (id, sender) in _clients)
+        foreach (var client in _clients.Values)
         {
-            if (sender.Socket.State == WebSocketState.Open)
-            {
-                tasks.Add(SendAndCloseAsync(sender, bytes, closeCode, reason));
-            }
-
-            _clients.TryRemove(id, out _);
+            client.Closed = true;
+            if (client.Socket.State == WebSocketState.Open) tasks.Add(SendAndCloseAsync(client.Sender, bytes, closeCode, reason));
+            _clients.TryRemove(client.Id, out _);
         }
-
         await Task.WhenAll(tasks);
     }
 
     /// <inheritdoc />
     public async Task CloseEndedSessionsAsync(Func<CliPrincipal, Task<bool>> isSessionActive)
     {
-        await Task.WhenAll(_bound.ToArray().Select(async entry =>
+        await Task.WhenAll(_clients.Values.Where(c => SessionBoundSockets.IsBound(c.Principal)).ToArray().Select(async client =>
         {
-            if (await SessionBoundSockets.IsActiveAsync(entry.Value, isSessionActive, _logger)) return;
-            if (!_bound.TryRemove(entry.Key, out _)) return;
-
-            // Stop delivering to it, then close after any send in progress.
-            _clientInfo.TryRemove(entry.Key, out _);
-            _principals.TryRemove(entry.Key, out _);
-            if (_clients.TryRemove(entry.Key, out var sender))
-            {
-                _logger.LogInformation("Closing event WebSocket client of an ended session (id={ClientId})", entry.Key);
-                await SessionBoundSockets.CloseAsync(sender, _logger);
-            }
+            if (await SessionBoundSockets.IsActiveAsync(client.Principal!, isSessionActive, _logger)) return;
+            if (!_clients.TryRemove(client.Id, out _)) return;
+            await DrainAsync(client);
+            client.Closed = true;
+            _logger.LogInformation("Closing event WebSocket client of an ended session (id={ClientId})", client.Id);
+            await SessionBoundSockets.CloseAsync(client.Sender, _logger);
         }));
     }
 
     /// <inheritdoc />
     public async Task CloseWithoutServerAccessAsync(Func<CliPrincipal, Task<bool>> hasServerAccess)
     {
-        await Task.WhenAll(_bound.ToArray().Select(async entry =>
+        await Task.WhenAll(_clients.Values.Where(c => SessionBoundSockets.IsBound(c.Principal)).ToArray().Select(async client =>
         {
-            if (await SessionBoundSockets.HasAccessAsync(entry.Value, hasServerAccess, _logger)) return;
-            if (!_bound.TryRemove(entry.Key, out _)) return;
-            _clientInfo.TryRemove(entry.Key, out _);
-            _principals.TryRemove(entry.Key, out _);
-            if (_clients.TryRemove(entry.Key, out var sender))
-            {
-                _logger.LogInformation("Closing event WebSocket client that lost server access (id={ClientId})", entry.Key);
-                await SessionBoundSockets.CloseAsync(sender, _logger, SessionBoundSockets.PermissionRemovedReason);
-            }
+            if (await SessionBoundSockets.HasAccessAsync(client.Principal!, hasServerAccess, _logger)) return;
+            if (!_clients.TryRemove(client.Id, out _)) return;
+            await DrainAsync(client);
+            client.Closed = true;
+            _logger.LogInformation("Closing event WebSocket client that lost server access (id={ClientId})", client.Id);
+            await SessionBoundSockets.CloseAsync(client.Sender, _logger, SessionBoundSockets.PermissionRemovedReason);
         }));
     }
-
-    private static byte[] Serialize(object message) => Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message));
 
     private static async Task SendAndCloseAsync(SerializedWebSocketSender sender, byte[] bytes, int closeCode, string reason)
     {
@@ -298,21 +537,52 @@ public class CliEventSocketManager : ICliEventSocketManager
     }
 
     /// <inheritdoc />
-    public IReadOnlyList<CliWebSocketClientInfo> GetClients()
-    {
-        return _clientInfo.Values.ToList().AsReadOnly();
-    }
+    public IReadOnlyList<CliWebSocketClientInfo> GetClients() => _clients.Values.Select(c => c.Info).ToList().AsReadOnly();
 
     /// <inheritdoc />
     public void Dispose()
     {
+        _watch.Dispose();
         _subscription?.Dispose();
-        foreach (var (_, sender) in _clients)
+        foreach (var client in _clients.Values)
         {
-            sender.Socket.Dispose();
-            sender.Dispose();
+            client.Closed = true;
+            client.Queue.Writer.TryComplete();
+            client.Socket.Dispose();
+            client.Sender.Dispose();
         }
-
         _clients.Clear();
+    }
+
+    private readonly record struct Outgoing(byte[] Bytes, bool Control);
+
+    private sealed class Client(string id, WebSocket socket, CliPrincipal? principal, int protocol, TimeProvider time)
+    {
+        private readonly Queue<DateTimeOffset> _frames = new();
+        public string Id { get; } = id;
+        public WebSocket Socket { get; } = socket;
+        public SerializedWebSocketSender Sender { get; } = new(socket);
+        public volatile CliPrincipal? Principal = principal;
+        public int ProtocolVersion { get; } = protocol;
+        public EventSocketProtocol Protocol { get; } = new();
+        public System.Threading.Channels.Channel<Outgoing> Queue { get; } = System.Threading.Channels.Channel.CreateUnbounded<Outgoing>(new() { SingleReader = true });
+        public CliWebSocketClientInfo Info { get; set; } = new();
+        public volatile bool Closed;
+        public int Pending; // messages queued and not yet sent (events and control frames)
+        public int QueuedEvents;
+        public long QueuedBytes;
+        public long DroppedTotal;
+        public long DroppedSinceNotice;
+        public DateTimeOffset? LagSince;
+        public DateTimeOffset RefreshedAt = time.GetUtcNow();
+
+        public bool AllowFrame(TimeSpan window, int max)
+        {
+            var now = time.GetUtcNow();
+            while (_frames.Count > 0 && now - _frames.Peek() > window) _frames.Dequeue();
+            if (_frames.Count >= max) return false;
+            _frames.Enqueue(now);
+            return true;
+        }
     }
 }
