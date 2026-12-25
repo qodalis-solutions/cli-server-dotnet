@@ -73,7 +73,7 @@ public class WebSocketLogger : ILogger
         var level = MapLogLevel(logLevel);
 
         // Fire and forget — logging should not block the caller
-        _ = _logSocketManager.BroadcastLogAsync(level, message, _category);
+        _ = _logSocketManager.BroadcastLogAsync(level, CliLogRedaction.Redact(message), _category);
     }
 
     /// <summary>
