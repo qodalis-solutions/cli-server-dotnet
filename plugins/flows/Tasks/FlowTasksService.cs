@@ -349,6 +349,12 @@ public sealed class FlowTasksService : IAsyncDisposable
     {
         var task = await ActableAsync(caller, id, ct);
         var who = Who(caller);
+        // A task past its due time is expired even when the sweep or the run's timeout did not close it yet
+        if (task.DueAt != null && string.CompareOrdinal(task.DueAt, Now()) <= 0)
+        {
+            await ExpireAsync(task, ct);
+            throw FlowsException.TaskClosed(FlowTaskStatuses.Expired);
+        }
         if (!await _store.ClaimTaskAsync(id, who, Now(), ct))
         {
             var current = await LoadAsync(id, ct);
