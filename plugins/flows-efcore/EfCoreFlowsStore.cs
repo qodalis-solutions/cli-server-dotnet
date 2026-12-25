@@ -493,10 +493,10 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         return await l.Db.Set<FlowEventWaitEntity>().Where(w => wanted.Contains(w.Id)).ExecuteDeleteAsync(ct);
     }
 
-    public async Task<int> DeleteEventWaitsOfRunAsync(string runId, CancellationToken ct = default)
+    public async Task<int> DeleteEventWaitsOfRunAsync(string runId, string? stepId = null, CancellationToken ct = default)
     {
         await using var l = await OpenWriteAsync(ct);
-        return await l.Db.Set<FlowEventWaitEntity>().Where(w => w.RunId == runId).ExecuteDeleteAsync(ct);
+        return await l.Db.Set<FlowEventWaitEntity>().Where(w => w.RunId == runId && (stepId == null || w.StepId == stepId)).ExecuteDeleteAsync(ct);
     }
 
     public async Task<int> CountEventWaitsAsync(string? runId = null, CancellationToken ct = default)

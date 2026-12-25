@@ -381,11 +381,11 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         lock (_lock) return Task.FromResult(ids.Count(id => _eventWaits.Remove(id)));
     }
 
-    public Task<int> DeleteEventWaitsOfRunAsync(string runId, CancellationToken ct = default)
+    public Task<int> DeleteEventWaitsOfRunAsync(string runId, string? stepId = null, CancellationToken ct = default)
     {
         lock (_lock)
         {
-            var ids = _eventWaits.Values.Where(w => w.RunId == runId).Select(w => w.Id).ToList();
+            var ids = _eventWaits.Values.Where(w => w.RunId == runId && (stepId == null || w.StepId == stepId)).Select(w => w.Id).ToList();
             foreach (var id in ids) _eventWaits.Remove(id);
             return Task.FromResult(ids.Count);
         }

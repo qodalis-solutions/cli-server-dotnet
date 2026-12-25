@@ -583,8 +583,8 @@ public interface IFlowsStore
     /// <summary>Deletes waits by id; how many.</summary>
     Task<int> DeleteEventWaitsAsync(IReadOnlyCollection<string> ids, CancellationToken ct = default);
 
-    /// <summary>Deletes every wait of a run (whichever process ends the run does it); how many.</summary>
-    Task<int> DeleteEventWaitsOfRunAsync(string runId, CancellationToken ct = default);
+    /// <summary>Deletes every wait of a run (whichever process ends the run does it), or only those of one step (a wait that timed out); how many.</summary>
+    Task<int> DeleteEventWaitsOfRunAsync(string runId, string? stepId = null, CancellationToken ct = default);
 
     /// <summary>How many waits the store holds, for one run or all (tests, "needs attention").</summary>
     Task<int> CountEventWaitsAsync(string? runId = null, CancellationToken ct = default);
