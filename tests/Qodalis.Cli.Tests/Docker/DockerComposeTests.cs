@@ -283,9 +283,11 @@ public sealed class DockerComposeTests : ComposeTestBase
         Assert.Equal(202, res.Status);
         var started = res["operation"]!;
         Assert.Equal(("op-1", "stack-up", "Deploy stack analytics", "running", "local"), (started["id"]!.ToString(), started["kind"]!.ToString(), started["title"]!.ToString(), started["state"]!.ToString(), started["host"]!.ToString()));
-        Assert.Empty(started["log"]!.AsArray());
+        // the operation started on its own thread: how much of its log the 202 already shows depends on how fast this machine is, so the snapshot only has to be a start of the final log
+        var atStart = J.Strings(started["log"]);
         Assert.Null(started["progress"]);
         var op = await WaitOp(api, "op-1");
+        Assert.Equal(J.Strings(op["log"]).Take(atStart.Count), atStart);
         Assert.Equal(("done", " Container analytics-web  Started"), (op["state"]!.ToString(), op["message"]!.ToString()));
         Assert.Equal([" Container analytics-web  Creating", " Container analytics-web  Created", " Container analytics-web  Started"], J.Strings(op["log"]));
         var call = UpCalls(h)[0];
