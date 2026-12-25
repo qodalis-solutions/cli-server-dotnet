@@ -15,9 +15,11 @@ public sealed class DataExplorerSchemaCacheTests
     {
         public int Reads;
         public bool Fail;
+        public bool? TokenCanBeCancelled;
         public Task<DataExplorerSchemaResult?> GetSchemaAsync(DataExplorerProviderOptions options, CancellationToken ct = default)
         {
             Reads++;
+            TokenCanBeCancelled = ct.CanBeCanceled;
             if (Fail) return Task.FromResult<DataExplorerSchemaResult?>(null);
             return Task.FromResult<DataExplorerSchemaResult?>(new DataExplorerSchemaResult { Source = options.Name, Tables = [new DataExplorerSchemaTable { Name = $"t{Reads}", Type = "table" }] });
         }
@@ -56,5 +58,15 @@ public sealed class DataExplorerSchemaCacheTests
         provider.Fail = false;
         Assert.Equal("t2", await Tables(h));
         Assert.Equal(2, provider.Reads);
+    }
+
+    [Fact]
+    public async Task TheSharedRead_IsNotBoundToTheFirstCallersRequest()
+    {
+        var provider = new CountingProvider();
+        await using var h = await ConfigTestHost.StartAsync(cli => cli.AddDataExplorerProvider(provider, o => { o.Name = "main"; o.Language = DataExplorerLanguage.Sql; }));
+        Assert.Equal("t1", await Tables(h));
+        // one read serves every caller: it must not stop because the caller that started it went away
+        Assert.False(provider.TokenCanBeCancelled);
     }
 }

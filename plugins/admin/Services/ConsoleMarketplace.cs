@@ -635,7 +635,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
         if (pageSize != null) qs.Add($"pageSize={pageSize}");
         // The store's answer is what is kept (the annotations follow what is installed now)
         var url = $"/plugins?{string.Join('&', qs)}";
-        var body = await Lists.ReadAsync("search", url, async () => await GetJsonAsync(url, cancellationToken) as JsonObject ?? throw new ConsoleMarketplaceException(502, "plugin store unreachable"));
+        var body = await Lists.ReadAsync("search", url, async () => await GetJsonAsync(url, CancellationToken.None) as JsonObject ?? throw new ConsoleMarketplaceException(502, "plugin store unreachable"));
         if (body["items"] is not JsonArray all) throw new ConsoleMarketplaceException(502, "plugin store unreachable");
         // Only Console plugins (kind dashboard, or console), whatever an older marketplace sends
         var items = all.OfType<JsonObject>().Where(i => IsValidName(Str(i, "name")) && IsConsoleKind(Str(i, "kind"))).ToList();
@@ -663,7 +663,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
     /// <summary><c>GET /plugins/{name}</c>: one plugin with its versions, annotated. Throws 400, 404 or 502.</summary>
     public async Task<JsonObject> DetailsAsync(string? name, CancellationToken cancellationToken = default)
     {
-        var plugin = await Lists.ReadAsync("details", name ?? "", () => FetchPluginAsync(name, cancellationToken));
+        var plugin = await Lists.ReadAsync("details", name ?? "", () => FetchPluginAsync(name, CancellationToken.None)); // shared: one caller leaving never cancels the others
         var copy = plugin.DeepClone().AsObject();
         var versions = new JsonArray();
         foreach (var node in (JsonArray)plugin["versions"]!)
