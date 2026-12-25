@@ -77,7 +77,7 @@ public static class WebApplicationExtensions
             // A browser sends its Origin on every upgrade: it must be this server's own or a listed one, signed in or not
             // (the shell and plugin sockets keep their rule: checked when origins are listed, else their own close code)
             var originChecked = kind is "events" or "logs" || options.AllowedOrigins.Count > 0;
-            if (originChecked && !string.IsNullOrEmpty(origin) && !options.IsOriginAllowed(origin, context.Request))
+            if (originChecked && !string.IsNullOrEmpty(origin) && !options.IsOriginAllowed(origin, context.Request, CliHostPolicy.Enforcing(options, context.RequestServices)))
             {
                 logger.LogWarning("WebSocket upgrade rejected for {Path}: origin not allowed", path);
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;

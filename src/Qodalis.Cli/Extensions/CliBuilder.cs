@@ -158,6 +158,16 @@ public partial class CliBuilder
     }
 
     /// <summary>
+    /// The host names a server <b>without sign-in</b> answers besides localhost and IP addresses (see <see cref="CliServerOptions.AllowedHosts"/>; also <c>QCLI_ALLOWED_HOSTS</c>).
+    /// </summary>
+    public CliBuilder SetAllowedHosts(params string[] hosts)
+    {
+        ServerOptions.AllowedHosts.Clear();
+        ServerOptions.AllowedHosts.AddRange(hosts.Where(h => !string.IsNullOrWhiteSpace(h)).Select(h => h.Trim()));
+        return this;
+    }
+
+    /// <summary>
     /// Restricts CORS and WebSocket upgrades to the given origins (e.g. <c>http://localhost:4300</c>,
     /// <c>http://127.0.0.1:*</c>). The library's default CORS policy (applied by <c>app.UseCors()</c>) answers these
     /// origins; without any it sends no CORS headers. Changeable at runtime through the <c>cors</c> config provider.

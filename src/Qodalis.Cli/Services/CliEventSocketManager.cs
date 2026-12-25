@@ -84,6 +84,7 @@ public class CliEventSocketManager : ICliEventSocketManager
     private ICliAuthBridge? _bridge;
     private readonly TimeProvider _time;
     private readonly string _instanceId;
+    private static readonly TimeSpan SessionKickedGrace = TimeSpan.FromMilliseconds(400);
     private readonly IDisposable? _subscription;
     private readonly IDisposable[] _accountSubscriptions = [];
     private readonly ITimer _watch;
@@ -331,8 +332,10 @@ public class CliEventSocketManager : ICliEventSocketManager
     /// Resolves a socket's principal again. The revalidations of one socket run one at a time and the newest wins: an older one that finishes last never
     /// writes back what it read before a change. A principal that cannot be resolved any more (user disabled or deleted, token revoked, session ended) closes the socket at once.
     /// </summary>
-    private async Task RefreshAsync(Client client)
+    private async Task RefreshAsync(Client client, bool afterEvent = false)
     {
+        // A session socket gets the session binding's session-kicked frame first, then the closing net below
+        if (afterEvent && client.Principal is { } bound && SessionBoundSockets.IsBound(bound)) await Task.Delay(SessionKickedGrace, _time);
         var ticket = Interlocked.Increment(ref client.RefreshTicket);
         await client.RefreshGate.WaitAsync();
         try
@@ -362,16 +365,19 @@ public class CliEventSocketManager : ICliEventSocketManager
     private Task OnAccountEventAsync(CliEvent e)
     {
         var userId = e.Data.TryGetValue("userId", out var u) ? u as string : null;
-        return string.IsNullOrEmpty(userId) ? PrincipalsChangedAsync() : PrincipalChangedAsync(userId);
+        var targets = _clients.Values.Where(c => c.Principal != null && (string.IsNullOrEmpty(userId) || c.Principal.UserId == userId));
+        // Not awaited: the publisher goes on (it may publish session-kicked next, which must reach the socket before the closing net)
+        foreach (var client in targets.ToList()) _ = RefreshAsync(client, afterEvent: true);
+        return Task.CompletedTask;
     }
 
     /// <inheritdoc />
     public async Task PrincipalChangedAsync(string userId) =>
-        await Task.WhenAll(_clients.Values.Where(c => c.Principal?.UserId == userId).Select(RefreshAsync));
+        await Task.WhenAll(_clients.Values.Where(c => c.Principal?.UserId == userId).Select(c => RefreshAsync(c)));
 
     /// <inheritdoc />
     public async Task PrincipalsChangedAsync() =>
-        await Task.WhenAll(_clients.Values.Where(c => c.Principal != null).Select(RefreshAsync));
+        await Task.WhenAll(_clients.Values.Where(c => c.Principal != null).Select(c => RefreshAsync(c)));
 
     /// <inheritdoc />
     [Obsolete("Publish through ICliEventBus.")]

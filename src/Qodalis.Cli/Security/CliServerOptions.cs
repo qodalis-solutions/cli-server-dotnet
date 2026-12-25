@@ -39,6 +39,13 @@ public sealed class CliServerOptions
     public List<string> AllowedOrigins { get; } = [];
 
     /// <summary>
+    /// Host names a server <b>without sign-in</b> answers besides localhost and IP addresses (also <c>QCLI_ALLOWED_HOSTS</c>, comma separated, and the hosts of
+    /// <see cref="AllowedOrigins"/>; <c>*</c> accepts every name, <c>*.example.com</c> a domain). Any other <c>Host</c> is refused with 403 <c>host_not_allowed</c>:
+    /// DNS rebinding must not make a page "same origin" with a server that treats every caller as its administrator. A protected server is not affected.
+    /// </summary>
+    public List<string> AllowedHosts { get; } = [];
+
+    /// <summary>
     /// When true (set by an authentication plugin such as the users plugin with
     /// <c>ProtectServer</c>), every CLI route and socket requires an authenticated
     /// <see cref="CliPrincipal"/> except the public routes (fail closed).
@@ -114,6 +121,13 @@ public sealed class CliServerOptions
     /// </summary>
     public bool IsOriginAllowed(string? origin, HttpRequest request)
         => IsSameOrigin(origin, request) || IsOriginAllowed(origin);
+
+    /// <summary>
+    /// <see cref="IsOriginAllowed(string?, HttpRequest)"/>, but on a server without sign-in (<paramref name="unprotected"/>) the <c>Host</c> header is no proof of the
+    /// own origin: the origin must be listed in <see cref="AllowedOrigins"/> or name a loopback host or an IP address (contract 21.2).
+    /// </summary>
+    public bool IsOriginAllowed(string? origin, HttpRequest request, bool unprotected)
+        => !unprotected ? IsOriginAllowed(origin, request) : IsOriginAllowed(origin) || (!string.IsNullOrEmpty(origin) && CliHostPolicy.IsLoopbackOrIp(CliHostPolicy.Hostname(origin)));
 
     /// <summary>
     /// True when <paramref name="origin"/> equals <c>Request.Scheme://Request.Host</c> (honours

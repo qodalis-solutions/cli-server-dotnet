@@ -26,7 +26,7 @@ public static class CliMcpGate
         if (options?.Mcp is not { Enabled: true }) return null;
 
         var origin = context.Request.Headers.Origin.FirstOrDefault();
-        if (!string.IsNullOrEmpty(origin) && !options.IsOriginAllowed(origin, context.Request))
+        if (!string.IsNullOrEmpty(origin) && !options.IsOriginAllowed(origin, context.Request, CliHostPolicy.Enforcing(options, context.RequestServices)))
             return new CliMcpRejection(StatusCodes.Status403Forbidden, "forbidden: origin not allowed");
 
         if (!HttpMethods.IsPost(context.Request.Method))

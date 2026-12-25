@@ -157,6 +157,7 @@ public static class MvcBuilderExtensions
         builder.Services.TryAddSingleton<ICliEventBus>(sp => sp.GetRequiredService<CliEventBus>());
         builder.Services.TryAddSingleton(sp => new CliEventCustomTypes(cliBuilder.EventCatalog, () => sp.GetRequiredService<ICliConfigStore>(), null, () => sp.GetService<CliEventBus>()));
         builder.Services.TryAddSingleton<CliEventsApi>();
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.AspNetCore.Hosting.IStartupFilter, CliHostGuardStartupFilter>());
         // Outside services the host reports on and "needs attention": the built-in contributor lists the failing services
         builder.Services.TryAddSingleton<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(sp =>
             new Qodalis.Cli.Health.CliServiceHealth(sp.GetService<TimeProvider>()));
@@ -400,6 +401,11 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
         catch (Exception ex)
         {
             logger?.LogWarning(ex, "Reading the custom event types failed");
+        }
+        if (logger != null && services.GetService<CliServerOptions>() is { } serverOptions && CliHostPolicy.Enforcing(serverOptions, services))
+        {
+            var names = CliHostPolicy.Names(serverOptions);
+            logger.LogInformation("No sign-in: this server answers localhost, IP addresses{Names}; add host names with AllowedHosts or QCLI_ALLOWED_HOSTS", names.Count > 0 ? $" and {string.Join(", ", names)}" : "");
         }
         if (catalog != null && logger != null)
             foreach (var warning in catalog.DeprecationWarnings) logger.LogWarning("{Warning}", warning);

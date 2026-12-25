@@ -24,11 +24,11 @@ public sealed class WsSession : IAsyncDisposable
     }
 
     /// <summary>Connects; an upgrade the server refuses throws <see cref="InvalidOperationException"/> (status code in its text).</summary>
-    public static async Task<WsSession> OpenAsync(IHost host, string pathAndQuery, string? origin = null)
+    public static async Task<WsSession> OpenAsync(IHost host, string pathAndQuery, string? origin = null, string hostName = "localhost")
     {
         var client = host.GetTestServer().CreateWebSocketClient();
         if (origin != null) client.ConfigureRequest = r => r.Headers["Origin"] = origin;
-        return new WsSession(await client.ConnectAsync(new Uri("ws://localhost" + pathAndQuery), CancellationToken.None));
+        return new WsSession(await client.ConnectAsync(new Uri("ws://" + hostName + pathAndQuery), CancellationToken.None));
     }
 
     public IReadOnlyList<JsonElement> Messages
