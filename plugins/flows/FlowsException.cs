@@ -35,6 +35,8 @@ public sealed class FlowsException(int status, string code, string message, stri
     /// <summary>Saving something that starts a flow the saver may not start by hand (it names runners): the saver cannot lend what they lack.</summary>
     public static FlowsException RunnerEscalation(string flow) =>
         new(403, "permission_escalation", $"you may not start the flow {flow}, so you cannot save something that starts it", "flow", new JsonObject { ["flow"] = flow });
+    /// <summary>A flow named by a template that limits who may start it: it can only be named without one.</summary>
+    public static FlowsException TemplatedFlowLimited(string name) => new(403, "permission_denied", $"{name} limits who may start it; name it without a template", "flow", new JsonObject { ["flow"] = name });
     public static FlowsException NotRunner() => new(403, "not_runner", "you may not start this flow: it names who may");
     public static FlowsException NotAnActor() => new(403, "not_actor", "this task is not for you");
     public static FlowsException TaskClosed(string status) => new(409, "task_closed", $"the task is {status}", null, new JsonObject { ["status"] = status });

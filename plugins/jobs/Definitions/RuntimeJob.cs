@@ -234,7 +234,8 @@ public sealed class RuntimeJob(JsonObject definition, int? definitionVersion, Ru
             // The job may follow the run it started: reading it is part of that
             var flowsCaller = new CliPrincipal(caller.UserId, caller.UserName, [.. caller.Permissions, "flows:read"]);
             var flow = Text(run["flow"]);
-            var started = await host.StartFlowRunAsync(flow, run["input"] as JsonObject, flowsCaller, ct);
+            var written = (Definition["run"] as JsonObject)?["flow"];
+            var started = await host.StartFlowRunAsync(flow, run["input"] as JsonObject, flowsCaller, ct, FlowExpression.IsString(written, out var writtenFlow) && writtenFlow.Contains("{{", StringComparison.Ordinal));
             log.Info($"Started flow run {started}");
             context.Properties["flowRunId"] = started;
             if (run["wait"] is { } w && FlowExpression.IsBool(w, out var wait) && !wait) return;

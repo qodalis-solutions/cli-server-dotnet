@@ -13,7 +13,7 @@ namespace Qodalis.Cli.Plugin.Flows;
 public interface IFlowActionFlows
 {
     /// <summary>Starts a run of <paramref name="flow"/> with <paramref name="input"/> as <paramref name="caller"/>; answers the run's id.</summary>
-    Task<string> StartAsync(string flow, JsonObject input, CliPrincipal caller, CancellationToken ct);
+    Task<string> StartAsync(string flow, JsonObject input, CliPrincipal caller, CancellationToken ct, bool openRunnersOnly = false);
 
     /// <summary>Follows the run until it finishes (or <paramref name="ct"/> is cancelled).</summary>
     Task<FlowActionRunOutcome> WaitAsync(string runId, CancellationToken ct);
@@ -156,7 +156,7 @@ public static class FlowActionStep
                 string runId;
                 try
                 {
-                    runId = await flows.StartAsync(flow, run["input"] as JsonObject ?? new JsonObject(), ctx.Caller, ct);
+                    runId = await flows.StartAsync(flow, run["input"] as JsonObject ?? new JsonObject(), ctx.Caller, ct, FlowSubflowService.IsTemplated((definition["run"] as JsonObject)?["flow"]));
                 }
                 catch (Exception error) when (error is not OperationCanceledException)
                 {

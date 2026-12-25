@@ -24,7 +24,8 @@ public sealed record RunFlowOutcome(string Status, string? ErrorMessage);
 public interface IRunActionHost : IRunActionRegistry
 {
     /// <summary>Queues a run of a flow as <paramref name="caller"/> and answers its id. The flow's runners are not checked here: saving the job was.</summary>
-    Task<string> StartFlowRunAsync(string flow, JsonObject? input, CliPrincipal caller, CancellationToken cancellationToken);
+    /// <param name="openRunnersOnly">The flow's name came from a template (it could not be checked when the job was saved): only a flow that limits nobody may be started.</param>
+    Task<string> StartFlowRunAsync(string flow, JsonObject? input, CliPrincipal caller, CancellationToken cancellationToken, bool openRunnersOnly = false);
 
     /// <summary>Whether the caller may start the flow by hand; null when there is no such flow.</summary>
     Task<bool?> MayRunFlowAsync(CliPrincipal caller, string flow, CancellationToken cancellationToken);

@@ -41,6 +41,9 @@ public sealed class FlowSubflowService : IAsyncDisposable
     /// <summary>The executor of the step type.</summary>
     public Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> Execute => ExecuteAsync;
 
+    /// <summary>Whether a written value holds a template (<c>{{</c>): such a flow name was not checked when the flow was saved.</summary>
+    internal static bool IsTemplated(JsonNode? written) => FlowExpression.IsString(written, out var text) && text.Contains("{{", StringComparison.Ordinal);
+
     private async Task<FlowStepResult> ExecuteAsync(FlowStepContext ctx, CancellationToken ct)
     {
         var c = ctx.Config;
@@ -53,7 +56,8 @@ public sealed class FlowSubflowService : IAsyncDisposable
         {
             var input = c["input"] ?? new JsonObject();
             runId = await _service().StartRunAsync(flow, new FlowRunRequest { Input = input.DeepClone() }, ctx.Caller,
-                subflow: new FlowSubflowOrigin(ctx.RunId, ctx.NodeId, Math.Max(ctx.Visit, 1), wait, hops, ctx.Context.Run.CorrelationId), ct: ct);
+                subflow: new FlowSubflowOrigin(ctx.RunId, ctx.NodeId, Math.Max(ctx.Visit, 1), wait, hops, ctx.Context.Run.CorrelationId), ct: ct,
+                openRunnersOnly: IsTemplated(ctx.SourceConfig?["flow"]));
         }
         catch (FlowsException ex)
         {

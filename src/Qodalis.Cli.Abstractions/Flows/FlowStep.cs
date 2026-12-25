@@ -80,6 +80,9 @@ public sealed class FlowStepContext
     /// <summary>The node's config, templates already rendered and checked against the schema.</summary>
     public required JsonObject Config { get; init; }
 
+    /// <summary>The node's config as written, before the templates were rendered (null where it is not known): what tells a step that a value came from a template.</summary>
+    public JsonObject? SourceConfig { get; init; }
+
     public required FlowContext Context { get; init; }
 
     /// <summary><c>&lt;runId&gt;:&lt;nodeId&gt;:&lt;visit&gt;</c>: the same on a retry or a resume.</summary>

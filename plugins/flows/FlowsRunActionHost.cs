@@ -22,8 +22,8 @@ internal sealed class FlowsRunActionHost(FlowsService flows, FlowStepRegistry re
 
     public string? CheckExpression(string expression) => flows.CheckExpression(expression);
 
-    public Task<string> StartFlowRunAsync(string flow, JsonObject? input, CliPrincipal caller, CancellationToken cancellationToken) =>
-        flows.StartRunAsync(flow, new FlowRunRequest { Input = input?.DeepClone() }, caller, checkedAtSave: true, ct: cancellationToken);
+    public Task<string> StartFlowRunAsync(string flow, JsonObject? input, CliPrincipal caller, CancellationToken cancellationToken, bool openRunnersOnly = false) =>
+        flows.StartRunAsync(flow, new FlowRunRequest { Input = input?.DeepClone() }, caller, checkedAtSave: true, ct: cancellationToken, openRunnersOnly: openRunnersOnly);
 
     public Task<bool?> MayRunFlowAsync(CliPrincipal caller, string flow, CancellationToken cancellationToken) => flows.MayRunAsync(caller, flow, cancellationToken);
 

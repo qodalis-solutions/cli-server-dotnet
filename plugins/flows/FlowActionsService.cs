@@ -498,8 +498,8 @@ public sealed class FlowActionsService : IAsyncDisposable
 /// <summary>The flows service as the <c>flow</c> kind of a custom action uses it: it starts as the flow's identity, and follows and cancels as the system.</summary>
 internal sealed class FlowActionFlows(FlowsService flows) : IFlowActionFlows
 {
-    public Task<string> StartAsync(string flow, JsonObject input, CliPrincipal caller, CancellationToken ct) =>
-        flows.StartRunAsync(flow, new FlowRunRequest { Input = input.DeepClone() }, caller, checkedAtSave: true, ct: ct);
+    public Task<string> StartAsync(string flow, JsonObject input, CliPrincipal caller, CancellationToken ct, bool openRunnersOnly = false) =>
+        flows.StartRunAsync(flow, new FlowRunRequest { Input = input.DeepClone() }, caller, checkedAtSave: true, ct: ct, openRunnersOnly: openRunnersOnly);
 
     public async Task<FlowActionRunOutcome> WaitAsync(string runId, CancellationToken ct)
     {
