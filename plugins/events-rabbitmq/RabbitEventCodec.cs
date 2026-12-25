@@ -33,8 +33,9 @@ public static class RabbitEventCodec
         {
             return CliEventWire.FromCloudEvent(System.Text.Json.Nodes.JsonNode.Parse(body));
         }
-        catch (System.Text.Json.JsonException)
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or InvalidOperationException or FormatException or OverflowException)
         {
+            // Not JSON, a duplicate property, a value of the wrong kind: not a message of ours
             return null;
         }
     }

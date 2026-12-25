@@ -456,6 +456,11 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
                         {
                             await OnBroadcastAsync(message);
                         }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            // one bad message never ends the loop
+                            _host?.LogWarning($"a broadcast message could not be processed: {Cut(ex)}", ex);
+                        }
                         finally
                         {
                             Interlocked.Decrement(ref _broadcastsPending);
@@ -610,6 +615,20 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     }
 
     private void OnGroupMessage(Runtime runtime, IChannel channel, BasicDeliverEventArgs ea)
+    {
+        // Whatever goes wrong before a message reaches its handler, it is settled: sent to the dead queue, never left unacknowledged (contract 23)
+        try
+        {
+            OnGroupMessageCore(runtime, channel, ea);
+        }
+        catch (Exception ex)
+        {
+            _host?.LogWarning($"a message of {runtime.Group.Name} could not be processed: {Cut(ex)}", ex);
+            Track(DeadRawAsync(runtime, channel, ea, "unprocessable message"));
+        }
+    }
+
+    private void OnGroupMessageCore(Runtime runtime, IChannel channel, BasicDeliverEventArgs ea)
     {
         var body = ea.Body.Span;
         if (!RabbitEventCodec.ValidSignature(_o.Secret, body, RabbitEventCodec.HeaderText(ea.BasicProperties.Headers, RabbitEventCodec.SignatureHeader)))

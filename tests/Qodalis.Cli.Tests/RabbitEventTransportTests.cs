@@ -177,14 +177,29 @@ public sealed class RabbitEventTransportTests : IAsyncLifetime
         Assert.Equal(0, (await a.DeadLettersAsync("t.flaky", 1, 50)).Total);
     }
 
-    private async Task PublishRawAsync(string key, byte[] body, string? signature, string? appId = "someone-else")
+    private async Task PublishRawAsync(string key, byte[] body, string? signature, Dictionary<string, object?>? extra = null, string? appId = "someone-else")
     {
         var factory = new ConnectionFactory { Uri = new Uri(Url!) };
         await using var connection = await factory.CreateConnectionAsync();
         await using var channel = await connection.CreateChannelAsync(new CreateChannelOptions(true, true));
         var headers = new Dictionary<string, object?>();
         if (signature != null) headers[RabbitEventCodec.SignatureHeader] = signature;
+        if (extra != null) foreach (var (k, v) in extra) headers[k] = v;
         await channel.BasicPublishAsync(_exchange, key, false, new BasicProperties { Persistent = true, AppId = appId, MessageId = Guid.NewGuid().ToString(), Headers = headers }, body);
+    }
+
+    /// <summary>Messages the broker delivered to a consumer of this test's group queue and never saw acknowledged (rabbitmqctl in the test container).</summary>
+    private async Task<int> UnackedAsync(string group)
+    {
+        var container = Environment.GetEnvironmentVariable("QCLI_TEST_RABBITMQ_CONTAINER");
+        Skip.If(string.IsNullOrEmpty(container), "QCLI_TEST_RABBITMQ_CONTAINER names the RabbitMQ container");
+        var info = new System.Diagnostics.ProcessStartInfo("docker", $"exec {container} rabbitmqctl list_queues --quiet --formatter json name messages_unacknowledged") { RedirectStandardOutput = true };
+        using var process = System.Diagnostics.Process.Start(info)!;
+        var text = await process.StandardOutput.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        return System.Text.Json.JsonDocument.Parse(text).RootElement.EnumerateArray()
+            .Where(q => q.GetProperty("name").GetString()!.Contains(_exchange, StringComparison.Ordinal) && q.GetProperty("name").GetString()!.Contains(group, StringComparison.Ordinal))
+            .Sum(q => q.GetProperty("messages_unacknowledged").GetInt32());
     }
 
     private static byte[] CloudEvent(DateTime time) => Encoding.UTF8.GetBytes(CliEventWire.ToCloudEvent(new CliEvent { Type = "t:raw", Source = "plug", Timestamp = time }).ToJsonString());
@@ -207,6 +222,42 @@ public sealed class RabbitEventTransportTests : IAsyncLifetime
         Assert.True(await UntilAsync(() => ta.DroppedBroadcasts == 1));
         Assert.Empty(group);
         Assert.Empty(broadcast);
+    }
+
+    [SkippableFact]
+    public async Task SignedMessagesThatCannotBeParsed_AreAlwaysSettled_NeverLeftUnacknowledged()
+    {
+        // contract 23: a duplicate property throws in the JSON reader, a non-numeric attempts header must not matter
+        Remember("t.work");
+        var (a, _) = Copy("copy-a");
+        a.Subscribe("t:*", (e, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "t.work" });
+        await a.StartAsync();
+        var duplicate = Encoding.UTF8.GetBytes("{\"specversion\":\"1.0\",\"specversion\":\"1.0\",\"id\":\"d1\",\"type\":\"t:x\",\"source\":\"qcli/x\",\"time\":\"2026-12-25T10:00:00.000Z\"}");
+        await PublishRawAsync("t.raw", duplicate, RabbitEventCodec.Sign(Secret, duplicate));
+        Assert.True(await UntilAsync(() => a.DeadLettersAsync("t.work", 1, 10).Result.Total == 1), "the unparsable message was never settled");
+        await Task.Delay(300);
+        Assert.Equal(0, await UnackedAsync("t.work"));
+        // the broadcast loop of this copy survived the same message and still delivers
+        var (b, _) = Copy("copy-b");
+        var got = 0;
+        a.Subscribe("t:*", (e, _) => { Interlocked.Increment(ref got); return Task.CompletedTask; });
+        await b.StartAsync();
+        await b.PublishAsync("t:after");
+        Assert.True(await UntilAsync(() => Volatile.Read(ref got) >= 1), "the broadcast loop stopped after an unparsable message");
+    }
+
+    [SkippableFact]
+    public async Task AMessageWithANonNumericAttemptsHeader_IsDelivered_AndCountedFromZero()
+    {
+        Remember("t.work");
+        var (a, _) = Copy("copy-a");
+        var seen = 0;
+        a.Subscribe("t:*", (e, _) => { Interlocked.Increment(ref seen); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.work" });
+        await a.StartAsync();
+        var body = CloudEvent(DateTime.UtcNow);
+        await PublishRawAsync("t.raw", body, RabbitEventCodec.Sign(Secret, body), new Dictionary<string, object?> { [RabbitEventCodec.AttemptsHeader] = "not-a-number" });
+        Assert.True(await UntilAsync(() => Volatile.Read(ref seen) == 1));
+        Assert.Equal(0, await UnackedAsync("t.work"));
     }
 
     [SkippableFact]
