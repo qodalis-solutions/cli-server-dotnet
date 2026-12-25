@@ -357,9 +357,8 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         }
 
         var declared = _options.Catalog?.Invoke()?.Find(type);
-        // A declared type belongs to the plugin that declared it, whoever else publishes (core included: a publish with no source is no licence to forge
-        // another plugin's events); a type opened with publishable, or trusted for that source, is the exception
-        if (declared != null && declared.Source != source && !declared.Publishable && !IsTrusted(source, type))
+        // The host's own bus reference (source core, which a plugin's view can never claim) may publish any declared type
+        if (declared != null && declared.Source != source && source != CliEventPublishOptions.CoreSource && !declared.Publishable && !IsTrusted(source, type))
         {
             // Delivered to nobody: the type belongs to its plugin
             LogOnce($"owner:{type}:{source}", $"refused {type} from {source}: it belongs to {declared.Source}", true);

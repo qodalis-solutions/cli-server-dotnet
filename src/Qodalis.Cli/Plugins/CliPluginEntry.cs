@@ -183,6 +183,14 @@ public sealed class CliPluginContext
     /// <summary>The server's builder: everything is registered as if the host had done it in code.</summary>
     public CliBuilder Builder { get; }
 
+    /// <summary>
+    /// The event bus as this plugin must use it: every event it publishes is stamped with <see cref="PluginId"/> (a source it names itself is ignored), so it can
+    /// publish its own types and never forge another plugin's. A plugin keeps this view (<c>services.AddSingleton(sp =&gt; context.EventsFor(sp))</c>) and does not
+    /// publish through the host's raw <see cref="Qodalis.Cli.Abstractions.Events.ICliEventBus"/>, whose source is the server's.
+    /// </summary>
+    public Qodalis.Cli.Abstractions.Events.ICliEventBus EventsFor(IServiceProvider services) =>
+        Qodalis.Cli.Abstractions.Events.CliEventBusSourceExtensions.ForSource(services.GetRequiredService<Qodalis.Cli.Abstractions.Events.ICliEventBus>(), PluginId);
+
     /// <summary>The server's services (<see cref="CliBuilder.Services"/>).</summary>
     public IServiceCollection Services => Builder.Services;
 
