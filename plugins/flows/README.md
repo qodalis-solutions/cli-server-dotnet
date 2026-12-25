@@ -13,7 +13,7 @@ See the flows contract in the web-cli repository (`docs/superpowers/specs/2026-1
 - **Engine and worker:** `FlowEngine` and the hosted `FlowWorker` (claim and lease, checkpoints, retries, timeouts, waits, secrets).
 - **Custom actions (7a):** a stored definition `{ name, inputs?, run, output? }` becomes the step `custom.<name>`, see below.
 - **Flow parameters (7b):** `trigger.manual` takes `params` (or `inputSchema`), `trigger.schedule` a fixed `input`, see below.
-- **Triggers:** manual, event and schedule (`FlowTriggers`; schedules need the jobs plugin).
+- **Triggers:** manual, event, schedule (`FlowTriggers`; schedules need the jobs plugin) and webhook (`FlowWebhooks`, below).
 - **Steps:** `control.*` and `action.*` (command, HTTP, publish event, notify); `control.assert` (YAML `check`) fails the step with `check_failed` when its condition is false.
 - **Run limits and signals:** `MaxRunSeconds` counts active time, `MaxRunDays` the whole life, `MaxRunSteps` the steps one run enters; a step can park its run for a signal (`FlowStepResult.WaitForSignal`, delivered by `FlowsService.SignalAsync`); cancelling a run aborts the step that is executing; see below.
 - **Steps from plugins:** a plugin shares step types, without referencing this package, by registering an `IFlowStepProvider` in DI
@@ -253,6 +253,15 @@ A job or custom action of kind flow is checked when it is saved (403 `permission
 | `control.loop` (`loop`) | `items` (an expression giving a list, at most 1,000), `as` (default `item`): leaves by `each` once per item with `vars.<as>` and `vars.<as>_index`; the body leads back to the loop (`next: <loop id>`), which is the one cycle allowed without a wait; after the last item it leaves by `done` with `{ count }`. YAML wiring: `each:` and `done:`. Every pass counts toward the `MaxRunSteps` limit of a run. |
 | `control.waitForEvent` (`wait_for_event`) | `event` (a type or `ns:*`), `match` (event paths and the values they must equal, templates rendered when the wait starts), `filter` (an expression over `event` and `data`, written without braces), `timeout` (at most 30 days): parks the run; the first matching event resumes it by `out` with `{ event }`, else it leaves by `timeout`. Waiting runs are indexed by event type in memory (`FlowEventWaiters`, rebuilt at start from the waiting rows), so an event costs a lookup and, for a match, one signal. YAML: `timeout` is the setting, the port is `on_timeout:`. |
 
+## Webhook trigger
+
+`trigger.webhook` (YAML `webhook`) takes an optional `secret` (may be `{{ secrets.NAME }}`). `POST /api/qcli/flows/hooks/<token>` starts the flow: the route is public (the 64-hex-character token
+is the only credential) and sits outside `/api/v1/qcli` because the server opens no public prefix there. The JSON body (at most 256 KB, 413 above; not JSON: 400 `invalid_json`; empty: `{}`) is `trigger.data`
+(and `trigger.input`), the headers `trigger.headers` (lower case, without `authorization` and `cookie`). With a secret the call needs `X-Signature: sha256=<hmac-sha256 of the raw body>` (401 `bad_signature`).
+Answers 202 `{ runId }`, 404 for an unknown or malformed token or a flow that is disabled or unpublished, 429 `rate_limited` over 60 calls a minute per token (counted in this process) and 429
+`flow_busy` when the flow's limits refuse a run. `GET /flows/{id}/webhook` (`flows:edit`) returns `{ token, path, url, signed }` (the token is made on first use), `POST /flows/{id}/webhook/rotate`
+makes a new one and the old stops working. Tokens are stored in `QcliFlowHooks` (EF Core migration 6).
+
 ## Still missing
 
-The webhook trigger and the steps of the other plugins (part 3d, next commits).
+The steps of the other plugins (reports, databases, files, docker, users) come in the next commit of part 3d.

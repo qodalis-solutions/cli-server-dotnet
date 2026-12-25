@@ -40,8 +40,8 @@ public sealed class FlowYaml2Case : IXunitSerializable
 
 /// <summary>
 /// The second sets of shared vectors for validation and YAML (<c>flows-validation-vectors-2.json</c>, <c>flows-yaml-vectors-2.json</c>), ports of Node's
-/// <c>vectors-2-validation</c> and <c>vectors-2-yaml</c>. Cases of the blocks of the later parts of the port (tasks, loops, event waits, webhooks, runners, lanes, subflows,
-/// log and check) are listed by name in the <c>Pending*</c> tables, with the part that unlocks them; the theories skip exactly those.
+/// <c>vectors-2-validation</c> and <c>vectors-2-yaml</c>. Every case runs (tasks, loops, event waits, webhooks, runners, lanes, subflows,
+/// log and check).
 /// </summary>
 public sealed class FlowsVectors2Tests
 {
@@ -61,67 +61,17 @@ public sealed class FlowsVectors2Tests
 
     private static FlowValidationContext YamlContext() => new(FlowsVectorSteps.Permissions(FlowYamlVectors.FileName, FlowsVectorSteps.Yaml2).Contains);
 
-    /// <summary>Validation cases that wait for a later part, by name: they fail today for want of the block they test.</summary>
-    public static readonly IReadOnlyDictionary<string, string> PendingValidation = new Dictionary<string, string>(StringComparer.Ordinal)
+    public static IEnumerable<object[]> ValidationCases() => FlowVectors.Rows(FlowsVectorSteps.Validation2);
+
+    private static IEnumerable<object[]> Yaml(string list)
     {
-        ["webhook trigger: a secret and a note"] = "3d: the webhook trigger",
-        ["webhook trigger: a secret that is not text"] = "3d: the webhook trigger",
-        ["webhook trigger: an unknown setting"] = "3d: the webhook trigger",
-        ["webhook trigger: no settings is valid"] = "3d: the webhook trigger",
-    };
-
-    /// <summary>YAML read cases that wait for a later part, by name.</summary>
-    public static readonly IReadOnlyDictionary<string, string> PendingYamlRead = new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        ["r-webhook trigger"] = "3d: the webhook trigger",
-    };
-
-    /// <summary>YAML write cases that wait for a later part, by name.</summary>
-    public static readonly IReadOnlyDictionary<string, string> PendingYamlWrite = new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        ["w-webhook trigger"] = "3d: the webhook trigger",
-    };
-
-    private static string? PartOf(IReadOnlyDictionary<string, string> table, string name) => table.GetValueOrDefault(name);
-
-    /// <summary>The rows of the cases that run (<paramref name="part"/> null) or of those that wait for a part ("3b", "3c", "3d").</summary>
-    private static IEnumerable<object[]> ValidationRows(string? part) =>
-        FlowVectors.Rows(FlowsVectorSteps.Validation2).Where(r => Matches(PartOf(PendingValidation, ((FlowVectorCase)r[0]).Name), part));
-
-    private static bool Matches(string? pending, string? part) => part == null ? pending == null : pending?.StartsWith(part, StringComparison.Ordinal) == true;
-
-    private static IEnumerable<object[]> Yaml(string list, IReadOnlyDictionary<string, string> pending, string? part)
-    {
-        var cases = (JsonArray)FlowVectors.Load(FlowsVectorSteps.Yaml2)[list]!;
-        for (var i = 0; i < cases.Count; i++)
-            if (Matches(PartOf(pending, (string)cases[i]!["name"]!), part)) yield return [new FlowYaml2Case(list, i)];
+        var count = ((JsonArray)FlowVectors.Load(FlowsVectorSteps.Yaml2)[list]!).Count;
+        for (var i = 0; i < count; i++) yield return [new FlowYaml2Case(list, i)];
     }
 
-    public static IEnumerable<object[]> ValidationCases() => ValidationRows(null);
-    public static IEnumerable<object[]> ValidationPending3d() => ValidationRows("3d");
+    public static IEnumerable<object[]> YamlReadCases() => Yaml("read");
 
-    public static IEnumerable<object[]> YamlReadCases() => Yaml("read", PendingYamlRead, null);
-    public static IEnumerable<object[]> YamlReadPending3d() => Yaml("read", PendingYamlRead, "3d");
-
-    public static IEnumerable<object[]> YamlWriteCases() => Yaml("write", PendingYamlWrite, null);
-    public static IEnumerable<object[]> YamlWritePending3d() => Yaml("write", PendingYamlWrite, "3d");
-
-    [Fact]
-    public void ThePendingTablesNameCasesOfTheFiles()
-    {
-        void Check(IReadOnlyDictionary<string, string> table, IEnumerable<string> names)
-        {
-            var all = names.ToList();
-            foreach (var (prefix, reason) in table)
-            {
-                Assert.Contains(prefix, all);
-                Assert.False(string.IsNullOrWhiteSpace(reason));
-            }
-        }
-        Check(PendingValidation, ((JsonArray)FlowVectors.Load(FlowsVectorSteps.Validation2)["cases"]!).Select(c => (string)c!["name"]!));
-        Check(PendingYamlRead, ((JsonArray)FlowVectors.Load(FlowsVectorSteps.Yaml2)["read"]!).Select(c => (string)c!["name"]!));
-        Check(PendingYamlWrite, ((JsonArray)FlowVectors.Load(FlowsVectorSteps.Yaml2)["write"]!).Select(c => (string)c!["name"]!));
-    }
+    public static IEnumerable<object[]> YamlWriteCases() => Yaml("write");
 
     [Fact]
     public void TheFilesHaveTheirCases()
@@ -142,7 +92,6 @@ public sealed class FlowsVectors2Tests
 
     [Theory]
     [MemberData(nameof(ValidationCases))]
-    [MemberData(nameof(ValidationPending3d), Skip = "pending 3d: the webhook trigger")]
     public void ValidationVector(FlowVectorCase vector)
     {
         var c = vector.Case;
@@ -167,7 +116,6 @@ public sealed class FlowsVectors2Tests
 
     [Theory]
     [MemberData(nameof(YamlWriteCases))]
-    [MemberData(nameof(YamlWritePending3d), Skip = "pending 3d: the webhook trigger")]
     public void YamlWriterVector(FlowYaml2Case vector)
     {
         var c = vector.Case;
@@ -177,7 +125,6 @@ public sealed class FlowsVectors2Tests
 
     [Theory]
     [MemberData(nameof(YamlWriteCases))]
-    [MemberData(nameof(YamlWritePending3d), Skip = "pending 3d: the webhook trigger")]
     public void YamlWriteCase_ReadsBackToTheSameFlow(FlowYaml2Case vector)
     {
         var c = vector.Case;
@@ -197,7 +144,6 @@ public sealed class FlowsVectors2Tests
 
     [Theory]
     [MemberData(nameof(YamlReadCases))]
-    [MemberData(nameof(YamlReadPending3d), Skip = "pending 3d: the webhook trigger")]
     public void YamlReaderVector(FlowYaml2Case vector)
     {
         var c = vector.Case;

@@ -21,6 +21,7 @@ public sealed class FlowRegistryTests
         ["trigger.manual"] = ("trigger", ["out"], [], []),
         ["trigger.event"] = ("trigger", ["out"], ["event"], []),
         ["trigger.schedule"] = ("trigger", ["out"], ["cron"], []),
+        ["trigger.webhook"] = ("trigger", ["out"], [], []),
         ["control.set"] = ("control", ["out"], ["values"], []),
         ["control.if"] = ("control", ["true", "false"], ["condition"], []),
         ["control.switch"] = ("control", ["default"], ["value", "cases"], []),

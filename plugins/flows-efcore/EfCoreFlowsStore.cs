@@ -448,8 +448,43 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         await l.Db.Set<FlowRunStepEntity>().Where(s => l.Db.Set<FlowRunEntity>().Any(r => r.Id == s.RunId && r.FlowId == id)).ExecuteDeleteAsync(ct);
         await l.Db.Set<FlowRunEntity>().Where(r => r.FlowId == id).ExecuteDeleteAsync(ct);
         await l.Db.Set<FlowVersionEntity>().Where(v => v.FlowId == id).ExecuteDeleteAsync(ct);
+        await l.Db.Set<FlowHookEntity>().Where(h => h.FlowId == id).ExecuteDeleteAsync(ct);
         await l.Db.Set<FlowEntity>().Where(f => f.Id == id).ExecuteDeleteAsync(ct);
         await tx.CommitAsync(ct);
+    }
+
+    // ---------------------------------------------------------------- webhook tokens
+
+    public async Task<string?> FlowOfHookAsync(string token, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        return await l.Db.Set<FlowHookEntity>().Where(h => h.Token == token).Select(h => h.FlowId).FirstOrDefaultAsync(ct);
+    }
+
+    public async Task<string?> HookOfFlowAsync(string flowId, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        return await l.Db.Set<FlowHookEntity>().Where(h => h.FlowId == flowId).Select(h => h.Token).FirstOrDefaultAsync(ct);
+    }
+
+    public async Task<bool> SetHookAsync(string flowId, string token, string at, CancellationToken ct = default)
+    {
+        try
+        {
+            await using var l = await OpenWriteAsync(ct);
+            await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
+            var owner = await l.Db.Set<FlowHookEntity>().Where(h => h.Token == token).Select(h => h.FlowId).FirstOrDefaultAsync(ct);
+            if (owner != null && owner != flowId) return false;
+            await l.Db.Set<FlowHookEntity>().Where(h => h.FlowId == flowId).ExecuteDeleteAsync(ct);
+            l.Db.Set<FlowHookEntity>().Add(new FlowHookEntity { Token = token, FlowId = flowId, CreatedAt = at });
+            await l.Db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return true;
+        }
+        catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+        {
+            return false;
+        }
     }
 
     public async Task<FlowChangeStamp> ChangeStampAsync(CancellationToken ct = default)

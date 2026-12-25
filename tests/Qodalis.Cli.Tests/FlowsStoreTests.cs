@@ -208,7 +208,7 @@ public sealed class EfCoreFlowsStoreTests : FlowsStoreContract
     [Fact]
     public void TheTablesAreTheOnesOfTheSpec_WithTheirColumnsAndIndexes()
     {
-        Assert.Equal(["QcliFlowActions", "QcliFlowRunSteps", "QcliFlowRuns", "QcliFlowTaskActors", "QcliFlowTasks", "QcliFlowVersions", "QcliFlows"], Query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"));
+        Assert.Equal(["QcliFlowActions", "QcliFlowHooks", "QcliFlowRunSteps", "QcliFlowRuns", "QcliFlowTaskActors", "QcliFlowTasks", "QcliFlowVersions", "QcliFlows"], Query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"));
         Assert.Equal(
             ["Id", "Name", "Title", "Description", "Enabled", "DraftJson", "DraftRevision", "PublishedVersion", "DraftChanged", "TriggerType", "TriggerEvent", "TriggerCron", "TriggerTimeZone", "TriggerFilter",
              "MaxConcurrentRuns", "Overlap", "MaxQueued", "RunnersJson", "Origin", "OriginSource", "OriginDetail", "ContentHash", "Missing", "EnabledBySource", "LastRunId", "LastRunStatus", "LastRunAt", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy"],

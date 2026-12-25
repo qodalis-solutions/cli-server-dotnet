@@ -290,7 +290,7 @@ public sealed class FlowYamlTests
         var httpRequired = ((JsonArray)http["required"]!).Select(r => (string)r!).ToList();
         foreach (var key in new[] { "id", "type", "url" }) Assert.Contains(key, httpRequired);
         // trigger.schedule is not available without the jobs plugin
-        Assert.Equal(["event", "manual"], first["properties"]!["trigger"]!["oneOf"]!.AsArray().Select(t => (string)t!["properties"]!["type"]!["const"]!).ToList());
+        Assert.Equal(["event", "manual", "webhook"], first["properties"]!["trigger"]!["oneOf"]!.AsArray().Select(t => (string)t!["properties"]!["type"]!["const"]!).ToList());
         Assert.Same(first, FlowYamlSchema.Get(registry).Schema);
         registry.Register(new FlowStepType
         {

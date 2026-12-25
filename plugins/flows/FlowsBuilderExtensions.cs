@@ -54,6 +54,8 @@ public static class FlowsBuilderExtensions
         builder.AddRoutePermission(FlowsController.Prefix, FlowsPermissions.Read, FlowsPermissions.Read);
         // A person who only works on tasks needs no other flows permission: the longest path wins
         builder.AddRoutePermission($"{FlowsController.Prefix}/tasks", FlowsPermissions.Tasks, FlowsPermissions.Tasks);
+        // The webhook trigger's endpoint is public (the token is the credential); it sits outside /api/v1/qcli because the server opens no public prefix there
+        builder.AddPublicRoute(FlowWebhooks.Prefix);
         if (options.Time != null) builder.Services.Replace(ServiceDescriptor.Singleton(options.Time));
         else builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.AddSingleton(settings);
@@ -93,6 +95,8 @@ public static class FlowsBuilderExtensions
             sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         builder.Services.AddSingleton(sp => new FlowEventWaiters(() => sp.GetRequiredService<FlowsService>(), sp.GetRequiredService<IFlowsStore>(), sp.GetRequiredService<ICliEventBus>(),
             sp.GetRequiredService<TimeProvider>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
+        builder.Services.AddSingleton(sp => new FlowWebhooks(sp.GetRequiredService<IFlowsStore>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<FlowSecretResolver>(),
+            () => sp.GetService<FlowWorker>()?.Wake(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         builder.Services.AddSingleton<FlowStepsCatalogCache>();
         builder.Services.AddSingleton<FlowYamlSchemaCache>();
         builder.Services.AddSingleton(sp =>
