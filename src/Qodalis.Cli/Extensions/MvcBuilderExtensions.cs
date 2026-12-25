@@ -112,6 +112,11 @@ public static class MvcBuilderExtensions
                 registry.Register(new CliEventsCommandProcessor(cliBuilder.EventCatalog, () => sp.GetService<ICliEventBus>(),
                     () => sp.GetService<IHttpContextAccessor>().GetCliPrincipal(), () => sp.GetService<CliEventsApi>()));
             }
+            // The cache command (unless the host registered its own)
+            if (cliBuilder.ServerOptions.CliRoutes && registry.FindProcessor("cache") == null)
+            {
+                registry.Register(new CliCacheCommandProcessor(() => sp.GetService<Qodalis.Cli.Cache.CliCacheApi>(), () => sp.GetService<IHttpContextAccessor>().GetCliPrincipal()));
+            }
             return registry;
         });
         builder.Services.AddSingleton<ICliEventCatalog>(cliBuilder.EventCatalog);
@@ -171,6 +176,7 @@ public static class MvcBuilderExtensions
             Bus = sp.GetRequiredService<CliEventBus>(),
         }));
         builder.Services.TryAddSingleton<Qodalis.Cli.Abstractions.Cache.ICliCache>(sp => sp.GetRequiredService<Qodalis.Cli.Cache.CliCache>());
+        builder.Services.TryAddSingleton<Qodalis.Cli.Cache.CliCacheApi>();
         builder.Services.AddHostedService<Qodalis.Cli.Cache.CliCacheStartup>();
         builder.Services.TryAddSingleton(sp => new CliEventCustomTypes(cliBuilder.EventCatalog, () => sp.GetRequiredService<ICliConfigStore>(), null, () => sp.GetService<CliEventBus>()));
         builder.Services.TryAddSingleton<CliEventsApi>();
