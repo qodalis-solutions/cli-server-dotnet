@@ -409,14 +409,14 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
         _ => null,
     } : null;
 
-    private static string EventTime(DateTime timestamp)
+    internal static string EventTime(DateTime timestamp)
     {
         var utc = timestamp.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(timestamp, DateTimeKind.Utc) : timestamp.ToUniversalTime();
         return FlowTime.Iso(new DateTimeOffset(utc));
     }
 
     /// <summary><c>{ event, data, id, timestamp, source }</c>: what a filter reads and what the run's trigger keeps.</summary>
-    private static JsonObject EventJson(CliEvent e)
+    internal static JsonObject EventJson(CliEvent e)
     {
         var data = JsonSerializer.SerializeToNode(e.Data, DataJson) as JsonObject ?? new JsonObject();
         return new JsonObject { ["event"] = e.Type, ["data"] = data, ["id"] = e.Id, ["timestamp"] = EventTime(e.Timestamp), ["source"] = e.Source };

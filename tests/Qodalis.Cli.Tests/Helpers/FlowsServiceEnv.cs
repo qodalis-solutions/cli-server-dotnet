@@ -69,6 +69,10 @@ public sealed class FlowsServiceEnvOptions
     public JsonObject? Settings { get; init; }
 
     public JsonObject? Http { get; init; }
+
+    /// <summary>Where the engine and the service log (tests that read the server log).</summary>
+    public Microsoft.Extensions.Logging.ILogger? Logger { get; init; }
+
     public Dictionary<string, string>? Secrets { get; init; }
 
     /// <summary>User to the groups they belong to (the directory of people for tasks).</summary>
@@ -101,6 +105,8 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
     public readonly FlowsService Service;
     public readonly FlowActionsService Actions;
     public readonly FlowTasksService Tasks;
+    public readonly FlowSubflowService Subflows;
+    public readonly FlowEventWaiters Waiters;
     public readonly IReadOnlyDictionary<string, string> Secrets;
     public readonly IReadOnlyDictionary<string, List<string>> People;
 
@@ -159,18 +165,26 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
             Signal = (runId, nodeId, visit, result, ct) => Service!.SignalAsync(runId, nodeId, visit, result, ct),
         });
         Registry.Register(FlowTaskStep.Create(Tasks), "flows");
+        Subflows = new FlowSubflowService(() => Service!, Store, Time);
+        Waiters = new FlowEventWaiters(() => Service!, Store, Bus, Time);
+        Registry.Register(Registry.Get("control.subflow")! with { Execute = Subflows.Execute }, "flows");
+        Registry.Register(Registry.Get("control.waitForEvent")! with { Execute = Waiters.Execute }, "flows");
         Compiled = new CompiledCache(Registry);
         var secrets = FlowSecrets.CreateResolver(new FlowSecretSources { Host = name => Secrets.GetValueOrDefault(name), Env = new Dictionary<string, string?>() });
         FlowWorker? worker = null;
         Engine = new FlowEngine(new FlowEngineOptions
         {
-            Store = Store, Registry = Registry, Compiled = Compiled, EventBus = Bus, TimeProvider = Time, Settings = Settings, Secrets = secrets, Wake = after => worker?.Wake(after),
-            OnRunEnd = (run, _) => Tasks.RunEnded(run.Id),
+            Store = Store, Registry = Registry, Compiled = Compiled, EventBus = Bus, TimeProvider = Time, Settings = Settings, Secrets = secrets, Wake = after => worker?.Wake(after), Logger = options.Logger,
+            OnRunEnd = (run, flags) =>
+            {
+                if (flags.Task) Tasks.RunEnded(run.Id);
+                Subflows.RunEnded(run, flags);
+            },
         });
         Worker = worker = new FlowWorker(new FlowWorkerOptions { Store = Store, Engine = Engine, TimeProvider = Time, Settings = Settings, Limits = Compiled.MaxConcurrentRuns });
         Service = new FlowsService(new FlowsServiceOptions
         {
-            Store = Store, Registry = Registry, EventBus = Bus, TimeProvider = Time, Settings = Settings,
+            Store = Store, Registry = Registry, EventBus = Bus, TimeProvider = Time, Settings = Settings, Logger = options.Logger,
             HasPermission = _ => true, CommandPermissions = command => Executor.RequiredPermissions(command),
         });
         Service.ActorMatcher = (caller, actors, ct) => Tasks.MatchesAsync(caller, actors, ct);
@@ -208,7 +222,7 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
                 return row;
             })];
         SweepTasks = async () => await Tasks.SweepAsync();
-        return Actions.StartAsync(TimeSpan.Zero);
+        return Task.WhenAll(Actions.StartAsync(TimeSpan.Zero), Waiters.StartAsync());
     }
 
     private static readonly CliPrincipal SystemCaller = FlowsService.SystemCaller;
@@ -217,6 +231,8 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
     {
         await Worker.DrainAsync();
         await Tasks.DisposeAsync();
+        await Waiters.DisposeAsync();
+        await Subflows.DisposeAsync();
         await Actions.DisposeAsync();
         Worker.Dispose();
     }
@@ -240,7 +256,7 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
 
     private async Task<bool> BusyAsync()
     {
-        if (Worker.Running > 0) return true;
+        if (Worker.Running > 0 || Waiters.Pending > 0 || Subflows.Pending > 0) return true;
         var runs = await Raw.ListRunsAsync(new FlowRunQuery { Paging = new FlowPageRequest(1, 1000) });
         var now = FlowTime.Iso(Time.Peek);
         foreach (var row in runs.Items)

@@ -83,9 +83,16 @@ public static class FlowsBuilderExtensions
             });
             // People: the step that asks a person (its task is made by the tasks service)
             registry.Register(FlowTaskStep.Create(sp.GetRequiredService<FlowTasksService>()), "flows");
+            // Run a flow and wait for an event: their executors belong to services of this plugin
+            if (registry.Get("control.subflow") is { } subflow) registry.Register(subflow with { Execute = sp.GetRequiredService<FlowSubflowService>().Execute }, "flows");
+            if (registry.Get("control.waitForEvent") is { } waitForEvent) registry.Register(waitForEvent with { Execute = sp.GetRequiredService<FlowEventWaiters>().Execute }, "flows");
             foreach (var (step, plugin) in options.HostSteps) registry.Register(step, plugin);
             return registry;
         });
+        builder.Services.AddSingleton(sp => new FlowSubflowService(() => sp.GetRequiredService<FlowsService>(), sp.GetRequiredService<IFlowsStore>(), sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
+        builder.Services.AddSingleton(sp => new FlowEventWaiters(() => sp.GetRequiredService<FlowsService>(), sp.GetRequiredService<IFlowsStore>(), sp.GetRequiredService<ICliEventBus>(),
+            sp.GetRequiredService<TimeProvider>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         builder.Services.AddSingleton<FlowStepsCatalogCache>();
         builder.Services.AddSingleton<FlowYamlSchemaCache>();
         builder.Services.AddSingleton(sp =>
@@ -171,8 +178,12 @@ public static class FlowsBuilderExtensions
                 Settings = sp.GetRequiredService<FlowsServiceSettings>(),
                 Secrets = sp.GetRequiredService<FlowSecretResolver>(),
                 Wake = after => worker?.Wake(after),
-                // A run that ends cancels its open tasks
-                OnRunEnd = (run, _) => sp.GetRequiredService<FlowTasksService>().RunEnded(run.Id),
+                // A run that ends cancels its open tasks and the runs its subflow steps wait for, and tells the run that waits for it
+                OnRunEnd = (run, flags) =>
+                {
+                    if (flags.Task) sp.GetRequiredService<FlowTasksService>().RunEnded(run.Id);
+                    sp.GetRequiredService<FlowSubflowService>().RunEnded(run, flags);
+                },
             });
             var compiled = sp.GetRequiredService<CompiledCache>();
             worker = new FlowWorker(new FlowWorkerOptions
@@ -225,6 +236,7 @@ public static class FlowsBuilderExtensions
             if (options.SettingsSources != null) sources.UseSettingsSources(options.SettingsSources);
             return sources;
         });
+        builder.Services.AddHostedService(sp => new FlowEventWaitersHost(sp.GetRequiredService<FlowEventWaiters>(), sp.GetRequiredService<FlowSubflowService>()));
         builder.Services.AddHostedService(sp => new FlowSourcesHost(sp.GetRequiredService<FlowSources>(), sp.GetRequiredService<ICliEventBus>(),
             sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         // No worker, triggers or prune (tests and tooling): the service and the API still work
@@ -257,4 +269,16 @@ internal sealed class FlowTasksHost(FlowTasksService tasks, TimeSpan? sweep) : M
     }
 
     public async Task StopAsync(CancellationToken cancellationToken) => await tasks.DisposeAsync();
+}
+
+/// <summary>Starts the index of the event waits when the host starts and stops it, and the subflow bookkeeping, with the host.</summary>
+internal sealed class FlowEventWaitersHost(FlowEventWaiters waiters, FlowSubflowService subflows) : Microsoft.Extensions.Hosting.IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken) => waiters.StartAsync(cancellationToken);
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await waiters.DisposeAsync();
+        await subflows.DisposeAsync();
+    }
 }

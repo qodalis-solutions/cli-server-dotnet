@@ -11,6 +11,9 @@ public static class FlowControlSteps
     /// <summary>The longest a <c>control.wait</c> may wait.</summary>
     public const long MaxWaitMs = 30L * 86_400_000;
 
+    /// <summary>The most items a <c>control.loop</c> goes through.</summary>
+    public const int MaxLoopItems = 1000;
+
     public static readonly IReadOnlyDictionary<string, Func<FlowStepContext, CancellationToken, Task<FlowStepResult>>> Executors =
         new Dictionary<string, Func<FlowStepContext, CancellationToken, Task<FlowStepResult>>>(StringComparer.Ordinal)
         {
@@ -19,6 +22,8 @@ public static class FlowControlSteps
             ["control.switch"] = (ctx, _) => Task.FromResult(Switch(ctx)),
             ["control.wait"] = (ctx, _) => Task.FromResult(Wait(ctx)),
             ["control.assert"] = (ctx, _) => Task.FromResult(Assert(ctx)),
+            ["action.log"] = (ctx, _) => Task.FromResult(Log(ctx)),
+            ["control.loop"] = (ctx, _) => Task.FromResult(Loop(ctx)),
             ["control.end"] = (ctx, _) => Task.FromResult(End(ctx)),
             ["control.fail"] = (ctx, _) => Task.FromResult(Fail(ctx)),
         };
@@ -76,6 +81,50 @@ public static class FlowControlSteps
         if (!FlowExpression.IsTruthy(ctx.Config["condition"]))
             throw new FlowStepException("check_failed", FlowExpression.IsString(ctx.Config["message"], out var message) && message.Length > 0 ? message : "the check failed");
         return FlowStepResult.Next("out", new JsonObject { ["result"] = true });
+    }
+
+    /// <summary>Writes a line to the server log (and the step row): the message, then the data as JSON when there is any.</summary>
+    public static FlowStepResult Log(FlowStepContext ctx)
+    {
+        var level = FlowExpression.IsString(ctx.Config["level"], out var l) ? l : "info";
+        var message = ctx.Config["message"] == null ? "" : FlowExpression.ToText(ctx.Config["message"]);
+        var data = ctx.Config["data"] as JsonObject;
+        var line = data != null ? $"{message} {FlowExpression.CompactJson(data)}" : message;
+        ctx.Logger?.Log(level switch { "debug" => "debug", "warning" => "warn", "error" => "error", _ => "info" }, line);
+        var output = new JsonObject { ["level"] = level, ["message"] = message };
+        if (data != null) output["data"] = data.DeepClone();
+        return FlowStepResult.Next("out", output);
+    }
+
+    /// <summary>
+    /// The loop: the cursor lives in <c>vars</c> (saved with every checkpoint), present while the body runs and gone (null) when the loop is done. Leaves by <c>each</c> with the item
+    /// and its index set, then by <c>done</c> with <c>{ count }</c>.
+    /// </summary>
+    public static FlowStepResult Loop(FlowStepContext ctx)
+    {
+        var key = $"_loop_{ctx.NodeId}";
+        var name = FlowExpression.IsString(ctx.Config["as"], out var a) && a.Length > 0 ? a : "item";
+        JsonArray items;
+        int index;
+        if (ctx.Context.Vars[key] is JsonObject kept && kept["items"] is JsonArray keptItems && FlowExpression.IsNumber(kept["index"], out var keptIndex))
+        {
+            items = keptItems;
+            index = (int)keptIndex + 1;
+        }
+        else
+        {
+            if (ctx.Config["items"] is not JsonArray list) throw new FlowStepException("config_error", "items must give a list");
+            if (list.Count > MaxLoopItems) throw new FlowStepException("config_error", $"a loop has at most {MaxLoopItems} items");
+            items = list;
+            index = 0;
+        }
+        if (index >= items.Count) return FlowStepResult.Next("done", new JsonObject { ["count"] = items.Count }, new JsonObject { [key] = null });
+        return FlowStepResult.Next("each", new JsonObject { ["index"] = index, ["count"] = items.Count }, new JsonObject
+        {
+            [key] = new JsonObject { ["items"] = items.DeepClone(), ["index"] = index },
+            [name] = items[index]?.DeepClone(),
+            [$"{name}_index"] = index,
+        });
     }
 
     public static FlowStepResult End(FlowStepContext ctx) => FlowStepResult.Complete(ctx.Config["output"]?.DeepClone());

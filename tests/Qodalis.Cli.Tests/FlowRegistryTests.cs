@@ -28,6 +28,10 @@ public sealed class FlowRegistryTests
         ["control.end"] = ("control", [], [], []),
         ["control.fail"] = ("control", [], ["message"], []),
         ["control.assert"] = ("control", ["out"], ["condition"], []),
+        ["control.subflow"] = ("control", ["out"], ["flow"], ["flows:run"]),
+        ["control.loop"] = ("control", ["each", "done"], ["items"], []),
+        ["control.waitForEvent"] = ("control", ["out", "timeout"], ["event", "timeout"], []),
+        ["action.log"] = ("action", ["out"], ["message"], []),
         ["action.command"] = ("action", ["out"], ["command"], ["commands:execute"]),
         ["action.http"] = ("action", ["out"], ["url"], ["http:request"]),
         ["action.publishEvent"] = ("action", ["out"], ["event"], ["events:publish"]),
@@ -59,8 +63,8 @@ public sealed class FlowRegistryTests
     [Fact]
     public void ControlStepsAreInline_ActionsAreNot()
     {
-        foreach (var type in new[] { "control.set", "control.if", "control.switch", "control.end", "control.fail", "control.assert" }) Assert.True(Registry.Get(type)!.Inline, type);
-        foreach (var type in new[] { "control.wait", "action.command", "action.http", "action.publishEvent", "action.notify" }) Assert.False(Registry.Get(type)!.Inline, type);
+        foreach (var type in new[] { "control.set", "control.if", "control.switch", "control.end", "control.fail", "control.assert", "control.loop", "action.log" }) Assert.True(Registry.Get(type)!.Inline, type);
+        foreach (var type in new[] { "control.wait", "control.subflow", "control.waitForEvent", "action.command", "action.http", "action.publishEvent", "action.notify" }) Assert.False(Registry.Get(type)!.Inline, type);
     }
 
     [Fact]

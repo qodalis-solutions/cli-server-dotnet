@@ -243,6 +243,16 @@ permission actor matches). `SetTaskSweep(TimeSpan)` sets the sweep (zero: none).
 A job or custom action of kind flow is checked when it is saved (403 `permission_escalation` with `details.flow`) and then runs unchecked. `canRun` is on the list and detail answers.
 `lane` on a node is text of 1 to 40 characters naming who does the step: it only groups the picture and changes nothing about a run. Both are in the YAML (`runners:` after `permissions:`, `lane:` after `name:`).
 
+## More blocks
+
+| Step (YAML) | What it does |
+|---|---|
+| `action.log` (`log`) | `level` (`info` default, `debug`, `warning`, `error`), `message` (template), `data` (object): writes to the server log and the step row. |
+| `control.assert` (`check`) | `condition` (expression), `message`: continues by `out` when true, else fails with `check_failed` (the `error` port or `on_error` decides). |
+| `control.subflow` (`run_flow`) | `flow` (name), `input` (object of templates), `wait` (default true): starts another flow; with `wait` the step ends with that run's output or fails with `subflow_failed` (its error in the message); cancelling this run cancels it. The child run keeps the correlation id with `hops + 1` (at most 7 levels, then `too_deep`). The flow must grant `flows:run`; the saver of the flow must be a runner of the flow it names (checked at publish and at YAML import, `403 permission_escalation`), the run itself is not checked again. A child that ends before its parent has parked is retried for about 45 seconds. |
+| `control.loop` (`loop`) | `items` (an expression giving a list, at most 1,000), `as` (default `item`): leaves by `each` once per item with `vars.<as>` and `vars.<as>_index`; the body leads back to the loop (`next: <loop id>`), which is the one cycle allowed without a wait; after the last item it leaves by `done` with `{ count }`. YAML wiring: `each:` and `done:`. Every pass counts toward the `MaxRunSteps` limit of a run. |
+| `control.waitForEvent` (`wait_for_event`) | `event` (a type or `ns:*`), `match` (event paths and the values they must equal, templates rendered when the wait starts), `filter` (an expression over `event` and `data`, written without braces), `timeout` (at most 30 days): parks the run; the first matching event resumes it by `out` with `{ event }`, else it leaves by `timeout`. Waiting runs are indexed by event type in memory (`FlowEventWaiters`, rebuilt at start from the waiting rows), so an event costs a lookup and, for a match, one signal. YAML: `timeout` is the setting, the port is `on_timeout:`. |
+
 ## Still missing
 
-Loops, event waits, subflows (part 3d); the publish-time runner check of a `control.subflow` step is written (`CheckSubflowRunnersAsync`) and is tested with that step.
+The webhook trigger and the steps of the other plugins (part 3d, next commits).

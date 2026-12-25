@@ -230,6 +230,26 @@ public static class FlowBuiltInSteps
                 ("requiredPermission", Str("Required permission", J(("format", "permission"))))), "title", "message"),
             Obj(Props(("key", J(("type", "string"))))));
 
+        Step("action.log", "Write to the log", "action", "📜", "Writes a line to the server log (source flows) and to the run's step row", ["out"],
+            Obj(Props(
+                ("level", Str("Level", J(("enum", Arr("debug", "info", "warning", "error")), ("default", "info")))),
+                ("message", Str("Message", J(("description", "A template")))),
+                ("data", J(("type", "object"), ("title", "Data"), ("description", "Values to log with the message; strings are templates")))), "message"),
+            Obj(Props(("level", J(("type", "string"))), ("message", J(("type", "string"))), ("data", J(("type", "object"))))), inline: true);
+        Step("control.subflow", "Run a flow", "control", "🔁", "Starts another flow with this input. With `wait` (default) the step ends with that run's output, or fails with `subflow_failed`; cancelling this run cancels it. Counts against the depth limit of flows that start flows", ["out"],
+            Obj(Props(("flow", Str("Flow", J(("format", "flow")))), ("input", J(("type", "object"), ("title", "Input"), ("description", "Strings are templates"))), ("wait", J(("type", "boolean"), ("title", "Wait"), ("default", true)))), "flow"),
+            J(("type", "object")), permissions: ["flows:run"]);
+        Step("control.loop", "For each", "control", "🔂", "Goes through a list, one item at a time: leaves by `each` with `vars.<as>` and `vars.<as>_index` set (lead the body back to this step), then by `done` with `{ count }`. At most 1,000 items; every pass counts toward the run's step limit", ["each", "done"],
+            Obj(Props(("items", Str("Items", J(("format", "expression"), ("description", "An expression giving a list")))), ("as", Str("Variable", J(("description", "The variable name of the current item (default item)"), ("default", "item"))))), "items"),
+            Obj(Props(("index", J(("type", "integer"))), ("count", J(("type", "integer"))))), inline: true);
+        Step("control.waitForEvent", "Wait for an event", "control", "📡", "Waits until an event matches (a type or `ns:*`, the `match` values and the filter, an expression over `event`), at most `timeout` (30 days at most); then leaves by `out` with `{ event }`, or by `timeout`", ["out", "timeout"],
+            Obj(Props(
+                ("event", Str("Event", J(("format", "event-type"), ("description", "An exact event type, or `ns:*`")))),
+                ("match", J(("type", "object"), ("title", "Match"), ("description", "Event paths and the values they must equal, for example data.jobId: abc; the values are templates rendered when the wait starts, compared by equality when an event arrives"), ("additionalProperties", true))),
+                ("filter", Str("Filter", J(("format", "event-filter"), ("description", "An expression over { event: { type, id, data, timestamp, source }, data }; written without braces")))),
+                ("timeout", Str("Timeout", J(("format", "duration"), ("description", "How long to wait, for example 30m or 2d (at most 30 days)"))))), "event", "timeout"),
+            Obj(Props(("event", J(("type", "object"))))));
+
         if (deps != null)
         {
             void Attach(string type, bool ready, string reason, Func<Func<FlowStepContext, CancellationToken, Task<FlowStepResult>>> execute)

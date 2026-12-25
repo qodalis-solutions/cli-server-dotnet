@@ -760,9 +760,15 @@ public sealed partial class FlowsService
     // ------------------------------------------------------------------ runs
 
     /// <summary>Queues a run of a flow (a manual one by default; <paramref name="originKind"/> names the trigger kind). Answers the run's id.</summary>
-    public async Task<string> StartRunAsync(string idOrName, FlowRunRequest? request = null, CliPrincipal? caller = null, string originKind = "manual", bool checkedAtSave = false, CancellationToken ct = default)
+    public async Task<string> StartRunAsync(string idOrName, FlowRunRequest? request = null, CliPrincipal? caller = null, string originKind = "manual", bool checkedAtSave = false, FlowSubflowOrigin? subflow = null, CancellationToken ct = default)
     {
         caller ??= SystemCaller;
+        // A subflow step was checked when its flow was saved (MayRun), not here
+        if (subflow != null)
+        {
+            originKind = "flow";
+            checkedAtSave = true;
+        }
         request ??= new FlowRunRequest();
         Require(caller, FlowsPermissions.Run);
         var flow = await LoadAsync(idOrName, ct);
@@ -820,9 +826,9 @@ public sealed partial class FlowsService
         var by = new FlowStartedBy(caller.UserId, caller.UserName);
         var run = new FlowRunRecord
         {
-            Id = Guid.NewGuid().ToString(), FlowId = flow.Id, FlowName = flow.Name, FlowVersion = flowVersion, Status = FlowRunStatuses.Queued, CorrelationId = Guid.NewGuid().ToString(),
-            Hops = 0, CancelRequested = false, StartedBy = by, CreatedAt = Now(),
-            Trigger = new JsonObject { ["kind"] = originKind, ["input"] = input.DeepClone(), ["data"] = input.DeepClone(), ["by"] = new JsonObject { ["userId"] = by.UserId, ["userName"] = by.UserName } },
+            Id = Guid.NewGuid().ToString(), FlowId = flow.Id, FlowName = flow.Name, FlowVersion = flowVersion, Status = FlowRunStatuses.Queued, CorrelationId = subflow?.CorrelationId ?? Guid.NewGuid().ToString(),
+            Hops = subflow?.Hops ?? 0, CancelRequested = false, StartedBy = by, CreatedAt = Now(),
+            Trigger = TriggerOf(originKind, input, by, subflow),
             Input = input.DeepClone(),
             State = new JsonObject
             {
@@ -837,6 +843,17 @@ public sealed partial class FlowsService
             new() { ["flowId"] = flow.Id, ["runId"] = run.Id, ["version"] = flowVersion }, ct);
         _options.OnRunQueued?.Invoke();
         return run.Id;
+    }
+
+    private static JsonObject TriggerOf(string kind, JsonNode input, FlowStartedBy by, FlowSubflowOrigin? subflow)
+    {
+        var trigger = new JsonObject { ["kind"] = kind, ["input"] = input.DeepClone(), ["data"] = input.DeepClone(), ["by"] = new JsonObject { ["userId"] = by.UserId, ["userName"] = by.UserName } };
+        if (subflow != null)
+        {
+            trigger["parent"] = new JsonObject { ["runId"] = subflow.RunId, ["nodeId"] = subflow.NodeId, ["visit"] = subflow.Visit };
+            trigger["wait"] = subflow.Wait;
+        }
+        return trigger;
     }
 
     public async Task<FlowPage<FlowRunListRow>> RunsAsync(CliPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
@@ -1043,6 +1060,7 @@ public sealed partial class FlowsService
             {
                 var lacking = (flow.Definition["permissions"] as JsonArray)?.Select(TextOf).OfType<string>().Where(p => !caller.Can(p)).ToList() ?? [];
                 if (lacking.Count > 0) throw FlowsException.PermissionEscalation(lacking);
+                await CheckSubflowRunnersAsync(caller, flow.Definition, ct);
             }
         }
         var result = new List<FlowImported>();

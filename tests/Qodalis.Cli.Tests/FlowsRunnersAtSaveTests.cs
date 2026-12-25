@@ -75,8 +75,44 @@ public sealed class FlowsRunnersAtSaveTests
         Assert.Equal("start_open", (await actions.CreateAsync(ann, new FlowActionRequest { Definition = open })).Name);
     }
 
-    // The third Node test (a flow with a subflow step is checked when it is published, the subflow then starts unchecked) needs the step control.subflow, which is
-    // part 3d: the publish-time check (FlowsService.CheckSubflowRunnersAsync) is in place and is ported with that step.
+    [Fact]
+    public async Task AFlowWithARunFlowStep_IsCheckedWhenItIsPublished_TheSubflowThenStartsWithoutARunnerCheck()
+    {
+        await using var h = await SetupAsync();
+        var flows = h.Service<FlowsService>();
+        static JsonObject Parent() => JsonNode.Parse("""
+            {"schema":1,"nodes":[{"id":"trigger","type":"trigger.manual","config":{}},{"id":"call","type":"control.subflow","config":{"flow":"gated"}}],
+             "permissions":["flows:run"],"edges":[{"id":"e1","from":"trigger","to":"call","port":"out"}]}
+            """)!.AsObject();
+        var ann = Caller("ann", "flows:read", "flows:edit", "flows:publish", "flows:run");
+        var bob = Caller("bob", "flows:read", "flows:edit", "flows:publish", "flows:run");
+        var byAnn = await flows.CreateAsync(ann, new FlowCreateRequest { Name = JsonValue.Create("by-ann"), Definition = Parent() });
+        var refused = await Assert.ThrowsAsync<FlowsException>(() => flows.PublishAsync(ann, byAnn.Id));
+        Assert.Equal((403, "permission_escalation", "gated"), (refused.Status, refused.Code, refused.Details!["flow"]!.GetValue<string>()));
+        var byBob = await flows.CreateAsync(bob, new FlowCreateRequest { Name = JsonValue.Create("by-bob"), Definition = Parent() });
+        await flows.PublishAsync(bob, byBob.Id);
+        // ann may start by-bob (no runners there); the subflow step runs as ann and is not refused at run time
+        var runId = await flows.StartRunAsync("by-bob", null, ann);
+        var run = await flows.WaitForRunAsync(Sys, runId, new FlowWaitOptions { Poll = TimeSpan.FromMilliseconds(20), Timeout = TimeSpan.FromSeconds(8) });
+        Assert.Equal("completed", run.Status);
+        // starting the gated flow by hand is still refused for ann
+        var gated = await Assert.ThrowsAsync<FlowsException>(() => flows.StartRunAsync("gated", null, ann));
+        Assert.Equal("not_runner", gated.Code);
+    }
+
+    [Fact]
+    public async Task ImportingYamlThatPublishesARunFlowStep_IsCheckedLikeAPublish()
+    {
+        await using var h = await SetupAsync();
+        var flows = h.Service<FlowsService>();
+        const string yaml = "name: yaml-by\nenabled: true\npermissions: [flows:run]\ntrigger:\n  type: manual\nsteps:\n  - id: call\n    type: run_flow\n    flow: gated\n";
+        var ann = Caller("ann", "flows:read", "flows:edit", "flows:publish", "flows:run");
+        var bob = Caller("bob", "flows:read", "flows:edit", "flows:publish", "flows:run");
+        var refused = await Assert.ThrowsAsync<FlowsException>(() => flows.ImportYamlAsync(ann, JsonValue.Create(yaml)));
+        Assert.Equal((403, "permission_escalation"), (refused.Status, refused.Code));
+        Assert.Single((await flows.ImportYamlAsync(bob, JsonValue.Create(yaml))).Flows);
+    }
+
     [Fact]
     public async Task StartingARunnerGatedFlowByHand_IsRefusedForANonRunner()
     {
