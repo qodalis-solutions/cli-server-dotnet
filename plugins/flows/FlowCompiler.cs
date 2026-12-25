@@ -29,6 +29,12 @@ public sealed class CompiledNode
     public required CompiledPolicy Policy { get; init; }
 
     public required FlowConfigRenderer Render { get; init; }
+
+    /// <summary>
+    /// For a loop: the renderer of the same config with <c>items</c> as an empty list, used from the second pass on, when the loop reads its list from the cursor in <c>vars</c>
+    /// (rendering <c>items</c> again would copy the whole list on every pass). Null for any other type.
+    /// </summary>
+    public FlowConfigRenderer? RenderWhileLooping { get; init; }
 }
 
 /// <summary>An immutable graph of a definition: adjacency by port, resolved step types, parsed templates and expressions, policy with defaults.</summary>
@@ -155,7 +161,22 @@ public static class FlowCompiler
                 Duration("timeout", FlowModel.DefaultTimeout(type), 300_000),
                 TextOf(policy, "onError") ?? (hasErrorEdge ? "branch" : "fail")),
             Render = render,
+            RenderWhileLooping = type == "control.loop" ? LoopRenderer(config, schema) : null,
         };
+    }
+
+    private static FlowConfigRenderer? LoopRenderer(JsonObject config, JsonObject? schema)
+    {
+        try
+        {
+            var copy = (JsonObject)config.DeepClone();
+            copy["items"] = new JsonArray();
+            return CompileValue(copy, schema);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>Compiles a definition against a registry.</summary>

@@ -215,6 +215,11 @@ public sealed class FlowEngine
         public bool AnnounceStart { get; set; }
         public bool Trimmed { get; set; }
 
+        /// <summary>The object the expressions read, built once and kept: <c>steps</c>, <c>vars</c> and the last error in it are the live state objects, not copies.</summary>
+        public JsonObject? EvalRoot { get; set; }
+
+        public JsonObject? EvalRun { get; set; }
+
         /// <summary>When this server picked the run up (a start or a resume after a wait): <c>maxRunSeconds</c> counts from here.</summary>
         public required DateTimeOffset ResumedAt { get; init; }
     }
@@ -421,7 +426,43 @@ public sealed class FlowEngine
 
     // ------------------------------------------------------------------ one node
 
-    private FlowContext ContextOf(Work w) => new()
+    /// <summary>
+    /// The context a step sees, built from references to the run's live state (<c>steps</c> and <c>vars</c> are not copied: a copy per step makes a long loop quadratic).
+    /// Used for the rendering of a config and for an inline step, which run to the end before anything else touches the state. The rendered config handed to a step
+    /// is its own copy (<c>Own</c> in the compiler clones whatever it takes out of the state).
+    /// </summary>
+    private FlowContext ContextOf(Work w)
+    {
+        var state = w.State;
+        var root = w.EvalRoot ??= new JsonObject { ["trigger"] = w.Run.Trigger?.DeepClone() };
+        var run = w.EvalRun ??= new JsonObject();
+        run["id"] = w.Run.Id;
+        run["correlationId"] = w.Run.CorrelationId;
+        run["hops"] = w.Run.Hops;
+        if (w.Run.StartedAt != null) run["startedAt"] = w.Run.StartedAt;
+        if (state.LastError == null) run.Remove("error");
+        else if (!ReferenceEquals(run["error"], state.LastError)) run["error"] = state.LastError;
+        if (!ReferenceEquals(root["steps"], state.Steps)) root["steps"] = state.Steps;
+        if (!ReferenceEquals(root["vars"], state.Vars)) root["vars"] = state.Vars;
+        if (!ReferenceEquals(root["run"], run)) root["run"] = run;
+        root["flow"] = new JsonObject { ["id"] = w.Run.FlowId, ["name"] = w.Run.FlowName, ["version"] = w.Run.FlowVersion };
+        return new FlowContext
+        {
+            Trigger = root["trigger"],
+            Steps = state.Steps,
+            Vars = state.Vars,
+            Run = new FlowRunRef(w.Run.Id, w.Run.CorrelationId, w.Run.Hops, w.Run.StartedAt),
+            Flow = new FlowRef(w.Run.FlowId, w.Run.FlowName, w.Run.FlowVersion),
+            Error = state.LastError,
+            EvaluationRoot = root,
+        };
+    }
+
+    /// <summary>
+    /// A private copy of the context for a step that runs apart from the engine (a step with side effects can outlive its timeout while the run goes on and changes
+    /// the state): it is already checkpointed around, so the copy costs little there.
+    /// </summary>
+    private static FlowContext SnapshotOf(Work w) => new()
     {
         Trigger = w.Run.Trigger?.DeepClone(),
         Steps = (JsonObject)w.State.Steps.DeepClone(),
@@ -475,7 +516,8 @@ public sealed class FlowEngine
             try
             {
                 var context = renderContext = ContextOf(w);
-                rendered = node.Render(context.ToJson(), new FlowEvalOptions { Now = Now, SecretResolver = w.Masker.Reader(_options.Secrets) }) as JsonObject ?? new JsonObject();
+                var looping = node.RenderWhileLooping != null && w.State.Vars[$"_loop_{node.Id}"] is JsonObject { } cursor && cursor["items"] is JsonArray;
+                rendered = (looping ? node.RenderWhileLooping! : node.Render)(context.EvaluationRoot!, new FlowEvalOptions { Now = Now, SecretResolver = w.Masker.Reader(_options.Secrets) }) as JsonObject ?? new JsonObject();
                 var problems = node.Schema != null ? FlowConfigCheck.CheckRendered(node.Schema, rendered).Where(i => i.Severity == "error").ToList() : [];
                 if (problems.Count > 0) failure = new StepFailure("config_error", string.Join("; ", problems.Select(p => p.Message)));
             }
@@ -527,7 +569,7 @@ public sealed class FlowEngine
         return new FlowStepContext
         {
             Config = config,
-            Context = context ?? ContextOf(w),
+            Context = context ?? (node.Inline ? ContextOf(w) : SnapshotOf(w)),
             IdempotencyKey = $"{w.Run.Id}:{node.Id}:{w.State.VisitsOf(node.Id)}",
             TimeoutMs = (int)Math.Min(node.Policy.TimeoutMs, int.MaxValue),
             Caller = new CliPrincipal(name, name, [.. w.Graph.Permissions]),
@@ -850,7 +892,8 @@ public sealed class FlowEngine
     private async Task<bool> CheckpointAsync(Work w, Func<FlowRunRecord, FlowRunRecord>? patch)
     {
         if (w.Lost) return false;
-        if (!w.Trimmed && SizeOf(w.State.ToJson()) > MaxStateBytes)
+        JsonObject? stateJson = null;
+        if (!w.Trimmed && SizeOf(stateJson = w.State.ToJson()) > MaxStateBytes)
         {
             w.Trimmed = true;
             w.State.Steps = new JsonObject();
@@ -866,13 +909,14 @@ public sealed class FlowEngine
         {
             w.State.Vars = (JsonObject)w.Masker.Value(w.State.Vars)!;
             w.State.Steps = (JsonObject)w.Masker.Value(w.State.Steps)!;
+            stateJson = null;
         }
         var insert = new List<FlowRunStepRecord>();
         var update = new List<FlowRunStepRecord>();
         foreach (var seq in w.Dirty) (w.Persisted.Contains(seq) ? update : insert).Add(w.Rows[seq].ToRecord(w.Run.Id));
         var next = w.Run with
         {
-            Status = FlowRunStatuses.Running, State = w.State.ToJson(), WakeAt = null, ClaimToken = w.Token, LeaseUntil = Iso(Now() + Lease),
+            Status = FlowRunStatuses.Running, State = stateJson ?? w.State.ToJson(), WakeAt = null, ClaimToken = w.Token, LeaseUntil = Iso(Now() + Lease),
         };
         if (patch != null) next = patch(next);
         if (!await _store.SaveRunAsync(next, w.Token, new FlowStepWrites(insert, update)))

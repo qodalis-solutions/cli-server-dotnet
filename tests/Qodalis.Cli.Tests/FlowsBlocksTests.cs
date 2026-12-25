@@ -274,11 +274,20 @@ public sealed class FlowsBlocksTests
         Assert.Equal("invalid_definition", (await Assert.ThrowsAsync<FlowsException>(() => r.Env.Service.PublishAsync(Root, made.Id))).Code);
     }
 
-    // The property is that every pass counts toward maxRunSteps, so it is shown with a lowered limit and a loop of 200 items. A loop keeps its list in vars,
-    // which every step of the run copies, so the work of a loop grows with the square of its items: a 1000-item loop (3000+ passes) took 35 s and more when the
-    // whole suite ran in parallel. The 1000-item bound itself is covered by Loop_ANonListOrMoreThan1000ItemsFailsTheStepWithConfigError.
+    // A run clones its state once and then works on it in place (a step does not copy it), so the work of a loop grows with its items, not their square.
+    // The test shows that the run completes and counts every pass; it does not assert speed (a loaded machine is slow), the timeout only catches a hang.
     [Fact]
-    public async Task Loop_OfThe200ItemsWithA3StepBodyCompletes_EveryPassCountsTowardMaxRunSteps()
+    public async Task Loop_OfThe1000ItemsWithA3StepBodyCompletes_EveryPassCountsTowardMaxRunSteps()
+    {
+        await using var r = await NewRigAsync();
+        var done = await r.RunAsync("many", LoopFlow("trigger.input.numbers"), Numbers([.. Enumerable.Range(0, 1000)])).WaitAsync(TimeSpan.FromSeconds(60));
+        Assert.Equal("completed", done.Status);
+        Assert.Equal((499_500, 1000), (Num(done.Output!["total"]!), Num(done.Output["count"]!)));
+        Assert.True(Num(done.State["stepCount"]!) > 3000);
+    }
+
+    [Fact]
+    public async Task Loop_OfThe200ItemsWithALoweredMaxRunSteps_EveryPassCountsTowardTheLimit()
     {
         await using (var r = await new Rig(J("""{"maxRunSteps":650}""")).StartAsync())
         {
@@ -293,6 +302,41 @@ public sealed class FlowsBlocksTests
             Assert.Equal("failed", failed.Status);
             Assert.Equal("step_limit", failed.Error!["code"]!.GetValue<string>());
         }
+    }
+
+    // Prints the time of a run of N items (QCLI_FLOWS_TIMING=1), the way the performance of a loop is measured
+    [Theory]
+    [InlineData(125)]
+    [InlineData(1000)]
+    public async Task Loop_Timing_PrintsTheTimeOfTheRun(int count)
+    {
+        if (Environment.GetEnvironmentVariable("QCLI_FLOWS_TIMING") != "1") return;
+        await using var r = await NewRigAsync();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var done = await r.RunAsync("timed", LoopFlow("trigger.input.numbers"), Numbers([.. Enumerable.Range(0, count)])).WaitAsync(TimeSpan.FromSeconds(120));
+        Console.Error.WriteLine($"TIMING loop {count} x 3 steps: {watch.ElapsedMilliseconds} ms ({done.Status})");
+        Assert.Equal("completed", done.Status);
+    }
+
+    [Fact]
+    public async Task Loop_Timing_PrintsTheTimeOf1000ItemsWith30Steps()
+    {
+        if (Environment.GetEnvironmentVariable("QCLI_FLOWS_TIMING") != "1") return;
+        var nodes = new List<string> { """{"id":"each","type":"control.loop","config":{"items":"trigger.input.numbers"}}""", """{"id":"done","type":"control.end","config":{"output":{"total":"{{ vars.total }}"}}}""" };
+        var edges = new List<string> { E("e1", "trigger", "out", "each"), E("e2", "each", "each", "s0"), E("e3", "each", "done", "done") };
+        for (var i = 0; i < 29; i++)
+        {
+            nodes.Add("{\"id\":\"s" + i + "\",\"type\":\"control.set\",\"config\":{\"values\":{\"total\":\"{{ vars.total + vars.item }}\"}}}");
+            edges.Add(E($"x{i}", $"s{i}", "out", i == 28 ? "each" : $"s{i + 1}"));
+        }
+        var flow = Def(string.Join(",", nodes), string.Join(",", edges), "\"variables\":{\"total\":0},");
+        await using var r = await new Rig(J("""{"maxRunSteps":100000}""")).StartAsync();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        FlowRunView done;
+        try { done = await r.RunAsync("timed30", flow, Numbers([.. Enumerable.Range(0, 1000)])).WaitAsync(TimeSpan.FromSeconds(120)); }
+        catch (FlowsException e) { throw new Exception(e.ToBody().ToJsonString()); }
+        Console.Error.WriteLine($"TIMING loop 1000 x 30 steps: {watch.ElapsedMilliseconds} ms ({done.Status}, {done.State["stepCount"]} steps)");
+        Assert.Equal("completed", done.Status);
     }
 
     [Fact]

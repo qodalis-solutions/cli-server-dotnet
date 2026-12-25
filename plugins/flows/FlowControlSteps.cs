@@ -106,10 +106,14 @@ public static class FlowControlSteps
         var name = FlowExpression.IsString(ctx.Config["as"], out var a) && a.Length > 0 ? a : "item";
         JsonArray items;
         int index;
-        if (ctx.Context.Vars[key] is JsonObject kept && kept["items"] is JsonArray keptItems && FlowExpression.IsNumber(kept["index"], out var keptIndex))
+        var kept = false;
+        if (ctx.Context.Vars[key] is JsonObject cursor && cursor["items"] is JsonArray keptItems && FlowExpression.IsNumber(cursor["index"], out var keptIndex))
         {
+            kept = true;
             items = keptItems;
             index = (int)keptIndex + 1;
+            // The cursor is moved in place: handing the list back would copy it on every pass (a long loop would then be quadratic)
+            if (index < items.Count) cursor["index"] = index;
         }
         else
         {
@@ -119,12 +123,9 @@ public static class FlowControlSteps
             index = 0;
         }
         if (index >= items.Count) return FlowStepResult.Next("done", new JsonObject { ["count"] = items.Count }, new JsonObject { [key] = null });
-        return FlowStepResult.Next("each", new JsonObject { ["index"] = index, ["count"] = items.Count }, new JsonObject
-        {
-            [key] = new JsonObject { ["items"] = items.DeepClone(), ["index"] = index },
-            [name] = items[index]?.DeepClone(),
-            [$"{name}_index"] = index,
-        });
+        var vars = new JsonObject { [name] = items[index]?.DeepClone(), [$"{name}_index"] = index };
+        if (!kept) vars[key] = new JsonObject { ["items"] = items.DeepClone(), ["index"] = index };
+        return FlowStepResult.Next("each", new JsonObject { ["index"] = index, ["count"] = items.Count }, vars);
     }
 
     public static FlowStepResult End(FlowStepContext ctx) => FlowStepResult.Complete(ctx.Config["output"]?.DeepClone());
