@@ -138,6 +138,9 @@ public sealed class FlowEngine
     public static readonly TimeSpan CancelPoll = TimeSpan.FromSeconds(2);
 
     /// <summary>The wake time of a wait for a signal that has no deadline: far enough never to be due.</summary>
+    /// <summary>How often a parent that waits on a child looks at it (the signal that normally wakes it may have been lost).</summary>
+    public static readonly TimeSpan ChildLook = TimeSpan.FromMinutes(5);
+
     public const string NoDeadline = "9999-12-31T23:59:59.999Z";
 
     public const int MaxRowBytes = 256 * 1024;
@@ -731,6 +734,8 @@ public sealed class FlowEngine
         {
             // A signal wait without a deadline lasts until the signal (the claim query never sees a far date as due)
             var wakeAt = wait.Until ?? NoDeadline;
+            // A parent that waits on a child also looks at it now and then: a child that ended unseen (a crash after its end) still lets the parent go on
+            if (wait.Signal && node.Type == "control.subflow" && string.CompareOrdinal(Iso(Now() + ChildLook), wakeAt) < 0) wakeAt = Iso(Now() + ChildLook);
             row.Status = FlowRunStepStatuses.Waiting;
             row.CompletedAt = null;
             row.Error = null;
@@ -835,6 +840,16 @@ public sealed class FlowEngine
         if (tok.Signal)
         {
             var delivered = FlowExpression.WholeNumbers(tok.Result) as JsonObject;
+            if (delivered == null && node.Type == "control.subflow")
+            {
+                // Woken by the look at the child (no signal came): leave by its result if it ended, else look again later
+                var childId = row.Output is JsonObject note && FlowExpression.IsString(note["runId"], out var id) ? id : null;
+                var child = childId == null ? null : await _store.GetRunAsync(childId);
+                if (child == null || !FlowRunStatuses.Finished.Contains(child.Status)) return await ParkAsync(w, Iso(Now() + ChildLook));
+                var found = FlowSubflowService.ResultOf(child);
+                delivered = new JsonObject { ["port"] = found.Port, ["output"] = found.Output?.DeepClone() };
+                if (found.Error != null) delivered["error"] = new JsonObject { ["code"] = found.Error.Code, ["message"] = found.Error.Message };
+            }
             if (delivered?["error"] is JsonObject failed)
                 return await FailStepAsync(w, node, tok, row, new StepFailure(FlowModel.Text(failed, "code") ?? "step_error", FlowModel.Text(failed, "message") ?? "the wait failed"));
             // Woken by a signal: its result decides the port; woken by the clock: the step timed out
