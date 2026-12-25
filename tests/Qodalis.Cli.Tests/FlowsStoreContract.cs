@@ -695,6 +695,28 @@ public abstract class FlowsStoreContract : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CloseTasksOfRun_AnswersOnlyTheTasksItClosed_ATaskAlreadyCompletedIsNotReportedAsCancelled()
+    {
+        var f = Flow();
+        await Store.InsertFlowAsync(f);
+        var r = Run(f.Id);
+        await Store.InsertRunAsync(r);
+        FlowTaskRecord Task(string node, string id) => new()
+        {
+            Id = id, RunId = r.Id, FlowId = f.Id, FlowName = f.Name, NodeId = node, Visit = 1, Title = node, Status = FlowTaskStatuses.Open, Actors = new FlowActors { Users = ["ann"] }, CreatedAt = At(3),
+        };
+        var done = Task("a", Uid("t"));
+        var open = Task("b", Uid("t"));
+        Assert.True(await Store.InsertTaskAsync(done));
+        Assert.True(await Store.InsertTaskAsync(open));
+        Assert.True(await Store.CloseTaskAsync(done.Id, FlowTaskStatuses.Expired, At(5)));
+        var closed = await Store.CloseTasksOfRunAsync(r.Id, At(6));
+        Assert.Equal([open.Id], closed.Select(t => t.Id));
+        Assert.Equal(FlowTaskStatuses.Expired, (await Store.GetTaskAsync(done.Id))?.Status);
+        Assert.Empty(await Store.CloseTasksOfRunAsync(r.Id, At(7)));
+    }
+
+    [Fact]
     public async Task ARunSavedAsWaitingWhileACancelWasRequestedOnItsRow_IsDueAtOnce_ForTheClaimQueryAndTheConditionalUpdate()
     {
         var (_, r, mine) = await ClaimedRunAsync();
