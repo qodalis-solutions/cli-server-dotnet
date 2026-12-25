@@ -140,11 +140,13 @@ public class EventBusReviewTests
         var time = new FakeTimeProvider();
         var bus = Bus(time, transport: new MemoryEventTransportOptions { Time = time });
         await bus.StartAsync();
+        // the bus's own timer is the numbers' sampler; what the held events must not add is a timer of theirs
+        var sampler = time.ActiveTimers;
         var seen = new List<string>();
         var sub = bus.Subscribe("h:*", (e, _) => { seen.Add(e.Id); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.held" });
         sub.Dispose();
         for (var i = 0; i < 3; i++) await bus.PublishAsync("h:x");
-        Assert.Equal(0, time.ActiveTimers);
+        Assert.Equal(sampler, time.ActiveTimers);
         var stats = await bus.TransportStatsAsync();
         Assert.Equal(3, stats.Groups.Single(g => g.Group == "t.held").Pending);
         bus.Subscribe("h:*", (e, _) => { seen.Add(e.Id); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.held" });
