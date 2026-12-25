@@ -64,9 +64,28 @@ public abstract class YamlTreeReader
             // contract refuses, so the faults of the tokens are reported (every anchor, alias and tag on its own) instead of a syntax error
             var tokens = TokenFaults();
             if (tokens.Count > 0) foreach (var fault in tokens) Error(PosAt(fault.Offset), fault.Code, fault.Message);
-            else Error(PosAt((int)Math.Min(e.Start.Index, _text.Length)), "yaml_syntax", e.Message.Split('\n')[0]);
+            else Error(PosAt(SyntaxFaultOffset(e)), "yaml_syntax", e.Message.Split('\n')[0]);
         }
         return output;
+    }
+
+    /// <summary>
+    /// Where a syntax fault is. YamlDotNet's scanner leaves the mark of some faults at the start of the text (a tab as indentation: "found invalid tab as indentation"); that one
+    /// is the first tab in the indentation of a line, which is where other YAML parsers place it.
+    /// </summary>
+    private int SyntaxFaultOffset(YamlException e)
+    {
+        var offset = (int)Math.Min(e.Start.Index, _text.Length);
+        if (offset != 0 || !e.Message.Contains("tab", StringComparison.OrdinalIgnoreCase)) return offset;
+        for (var line = 0; line < _text.Length;)
+        {
+            var end = _text.IndexOf('\n', line);
+            if (end < 0) end = _text.Length;
+            for (var i = line; i < end && _text[i] is ' ' or '\t'; i++)
+                if (_text[i] == '\t') return i;
+            line = end + 1;
+        }
+        return offset;
     }
 
     private List<YFault> TokenFaults()

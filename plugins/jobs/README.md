@@ -328,6 +328,10 @@ Jobs that are data, not code (spec section 17 of the flows design): a definition
 `Canonicalize` and `Validate(definition, RunKindContext)`; the flows registry is passed in as the `IRunActionRegistry` of the context, so this package does not
 reference the flows package.
 
+A definition is also a YAML (or JSON) document, as in the flows design (section 8): `JobYaml.Read(text, context)` gives the jobs, with their line, and every error with a line,
+a column and a code (`unknown_key`, `invalid_field`, `missing_field`, `yaml_syntax`, `too_large`, ...); `JobYaml.Write(definitions)` writes the same bytes as the Node and Python servers
+(keys in snake_case and in a fixed order, several jobs as several documents separated by `---`).
+
 ## Console page
 
 The Qodalis Console's Jobs page (`@qodalis/console-module-jobs`, `jobs:read`) comes with this package, with its cards on the Console's Overview (active jobs, runs of the last 24 hours, failing jobs), the command palette's entries (jump to a job) and its job search. It is embedded in the package at build (from the sibling qodalis-console (or cli-server-dashboard) repo, else the npm package) and served at `/qcli/modules/jobs` outside the API; `cli.ConfigureConsoleModule("jobs", files)` serves another build, `null` leaves it out (see the root README's [Console modules](../../README.md#console-modules)).
