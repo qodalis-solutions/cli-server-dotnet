@@ -15,11 +15,16 @@ public interface IFlowValidationContext
 
     /// <summary>What the command executor answers for the permissions of a literal command line (<c>commands:execute</c> is a step permission anyway).</summary>
     IReadOnlyList<string> CommandPermissions(string command);
+
+    /// <summary>The setting <c>maxRunDays</c>: a task's <c>due</c>, a wait or an event wait longer than this can never finish inside the run's life (null: not checked).</summary>
+    int? MaxRunDays => null;
 }
 
 /// <summary>A validation context from two delegates.</summary>
-public sealed class FlowValidationContext(Func<string, bool> hasPermission, Func<string, IReadOnlyList<string>>? commandPermissions = null) : IFlowValidationContext
+public sealed class FlowValidationContext(Func<string, bool> hasPermission, Func<string, IReadOnlyList<string>>? commandPermissions = null, int? maxRunDays = null) : IFlowValidationContext
 {
+    public int? MaxRunDays => maxRunDays;
+
     public bool HasPermission(string name) => hasPermission(name);
     public IReadOnlyList<string> CommandPermissions(string command) => commandPermissions?.Invoke(command) ?? [];
 }
@@ -227,6 +232,14 @@ public static class FlowValidator
             var config = node["config"] as JsonObject ?? new JsonObject();
             foreach (var found in FlowConfigCheck.Check(step.ConfigSchema, config)) output.Add(found with { NodeId = id });
 
+            if (context.MaxRunDays is { } days)
+            {
+                var limit = days * 86_400_000d;
+                foreach (var field in type switch { "human.task" => new[] { "due" }, "control.wait" => ["duration"], "control.waitForEvent" => ["timeout"], _ => [] })
+                    if (config[field] is { } v && FlowExpression.IsString(v, out var text) && !text.Contains("{{", StringComparison.Ordinal)
+                        && (FlowModel.ParseDuration(v) ?? 0) is var ms && ms > limit && ms <= MaxWaitMs)
+                        output.Add(Problem("invalid_field", $"{field} is longer than {days} days, the longest a run may live (setting maxRunDays)", id, field: field));
+            }
             if (type == "control.wait")
             {
                 var duration = NonEmpty(config["duration"]);

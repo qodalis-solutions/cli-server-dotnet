@@ -670,6 +670,33 @@ public abstract class FlowsStoreContract : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SignalRun_DeliversAResultToARunParkedForASignal_Once_AndMakesItDue()
+    {
+        var f = Flow();
+        await Store.InsertFlowAsync(f);
+        FlowRunRecord Parked(string id, bool signal) => Run(f.Id, r => r with
+        {
+            Id = id, Status = FlowRunStatuses.Waiting, WakeAt = "9999-12-31T23:59:59.999Z",
+            State = Obj("{\"tokens\":[{\"id\":\"t\",\"nodeId\":\"ask\",\"visit\":2,\"attempt\":1,\"wait\":true" + (signal ? ",\"signal\":true" : "") + "}],\"vars\":{},\"steps\":{},\"visits\":{\"ask\":2},\"stepCount\":1}"),
+        });
+        await Store.InsertRunAsync(Parked("r1", true));
+        await Store.InsertRunAsync(Parked("r2", false));
+        await Store.InsertRunAsync(Run(f.Id, r => r with { Id = "r3" }));
+        var yes = new Qodalis.Cli.Abstractions.Flows.FlowSignalResult("yes");
+        Assert.False(await Store.SignalRunAsync("r1", "ask", 1, yes, At(50)));
+        Assert.False(await Store.SignalRunAsync("r1", "x", 2, yes, At(50)));
+        Assert.False(await Store.SignalRunAsync("r2", "ask", 2, yes, At(50)));
+        Assert.False(await Store.SignalRunAsync("r3", "ask", 2, yes, At(50)));
+        Assert.False(await Store.SignalRunAsync("nope", "ask", 2, yes, At(50)));
+        Assert.True(await Store.SignalRunAsync("r1", "ask", 2, new Qodalis.Cli.Abstractions.Flows.FlowSignalResult("yes", Obj("{\"a\":1}")), At(50)));
+        Assert.False(await Store.SignalRunAsync("r1", "ask", 2, new Qodalis.Cli.Abstractions.Flows.FlowSignalResult("no"), At(60)));
+        var read = (await Store.GetRunAsync("r1"))!;
+        Assert.Equal("waiting", read.Status);
+        Assert.Equal(At(50), read.WakeAt);
+        SameJson(Obj("{\"port\":\"yes\",\"output\":{\"a\":1}}"), ((JsonArray)read.State["tokens"]!)[0]!["result"]);
+    }
+
+    [Fact]
     public async Task RetryRun_PutsAFailedOrTimedOutRunBackToQueuedWithANewState_AndNothingElse()
     {
         var f = Flow();

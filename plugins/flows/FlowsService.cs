@@ -24,6 +24,8 @@ public static class FlowsPermissions
 public sealed record FlowsRuntimeSettings
 {
     public int MaxRunSeconds { get; init; } = FlowsServiceSettings.DefaultMaxRunSeconds;
+    public int MaxRunDays { get; init; } = FlowsServiceSettings.DefaultMaxRunDays;
+    public int MaxRunSteps { get; init; } = FlowsServiceSettings.DefaultMaxRunSteps;
     public int RunRetentionDays { get; init; } = FlowsServiceSettings.DefaultRunRetentionDays;
     public int WorkerIntervalMs { get; init; } = FlowsServiceSettings.DefaultWorkerIntervalMs;
     public int MaxParallelRuns { get; init; } = FlowsServiceSettings.DefaultMaxParallelRuns;
@@ -33,16 +35,33 @@ public sealed record FlowsRuntimeSettings
 /// <summary>The settings of the service the plugin reads from the configuration.</summary>
 public sealed class FlowsServiceSettings
 {
-    private int? _maxRunSeconds, _runRetentionDays, _workerIntervalMs, _maxParallelRuns;
+    private int? _maxRunSeconds, _maxRunDays, _maxRunSteps, _runRetentionDays, _workerIntervalMs, _maxParallelRuns;
 
     /// <summary>When set (<see cref="CliFlowsBuilder.SetSettings"/>) the four numbers are read from it at every use.</summary>
     internal Func<FlowsRuntimeSettings>? Live { get; set; }
 
-    /// <summary>The longest a run may take; the default timeout of <see cref="FlowsService.WaitForRunAsync"/> (default 86400).</summary>
+    /// <summary>
+    /// The longest a run may be active (since it started or was last picked up after a wait or a task; waiting does not use it up) before it ends <c>timed_out</c>; the
+    /// default timeout of <see cref="FlowsService.WaitForRunAsync"/> (default 86400).
+    /// </summary>
     public int? MaxRunSeconds
     {
         get => Live != null ? Live().MaxRunSeconds : _maxRunSeconds;
         set => _maxRunSeconds = value;
+    }
+
+    /// <summary>The whole life of a run, waits included, before it ends <c>timed_out</c>; a task <c>due</c> or a wait longer than this is an issue at publish (default 30, at most 365).</summary>
+    public int? MaxRunDays
+    {
+        get => Live != null ? Live().MaxRunDays : _maxRunDays;
+        set => _maxRunDays = value;
+    }
+
+    /// <summary>The steps one run may enter, each pass of a loop counting; over it the run fails with <c>step_limit</c> (default 10000, at most 100000).</summary>
+    public int? MaxRunSteps
+    {
+        get => Live != null ? Live().MaxRunSteps : _maxRunSteps;
+        set => _maxRunSteps = value;
     }
 
     /// <summary>Finished runs older than this many days are deleted once a day (default 30).</summary>
@@ -52,7 +71,7 @@ public sealed class FlowsServiceSettings
         set => _runRetentionDays = value;
     }
 
-    public const int DefaultWorkerIntervalMs = 2000, DefaultMaxParallelRuns = 10, DefaultMaxRunSeconds = 86_400, DefaultRunRetentionDays = 30;
+    public const int DefaultWorkerIntervalMs = 2000, DefaultMaxParallelRuns = 10, DefaultMaxRunSeconds = 86_400, DefaultMaxRunDays = 30, DefaultMaxRunSteps = 10_000, DefaultRunRetentionDays = 30;
 
     /// <summary>How often a server instance looks for runs to advance (default 2000).</summary>
     public int? WorkerIntervalMs
@@ -338,7 +357,7 @@ public sealed partial class FlowsService
     private static bool IsCode(FlowListRow flow) => flow.Origin == FlowOrigins.Code;
 
     private List<FlowIssue> IssuesOf(JsonObject definition) =>
-        FlowValidator.Validate(definition, _registry, new FlowValidationContext(_options.HasPermission, _options.CommandPermissions));
+        FlowValidator.Validate(definition, _registry, new FlowValidationContext(_options.HasPermission, _options.CommandPermissions, _options.Settings?.MaxRunDays));
 
     private FlowListItem Titled(FlowListRow row)
     {
@@ -820,6 +839,18 @@ public sealed partial class FlowsService
         if (!await _store.RequestCancelAsync(id, ct)) throw FlowsException.NotCancellable();
         await AuditAsync("flows.run.cancel", caller, $"flow:{run.FlowName}", $"Cancelled run {id} of flow {run.FlowName}", new() { ["flowId"] = run.FlowId, ["runId"] = id }, ct);
         _options.OnRunQueued?.Invoke();
+    }
+
+    /// <summary>
+    /// The signal primitive: delivers <paramref name="result"/> to a run that waits for a signal at <paramref name="nodeId"/> and <paramref name="visit"/> (a step that answered
+    /// <see cref="FlowStepResult.WaitForSignal"/>): the run is due at once and the node completes by the result's port (or fails with its error). For plugins and the tasks of
+    /// people, not an API route. False when the run is not parked there (finished, cancelled, already signalled, another node or visit, unknown).
+    /// </summary>
+    public async Task<bool> SignalAsync(string runId, string nodeId, int visit, FlowSignalResult result, CancellationToken ct = default)
+    {
+        var delivered = await _store.SignalRunAsync(runId, nodeId, visit, result, Now(), ct);
+        if (delivered) _options.OnRunQueued?.Invoke();
+        return delivered;
     }
 
     public async Task RetryAsync(CliPrincipal caller, string id, CancellationToken ct = default)

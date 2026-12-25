@@ -122,6 +122,7 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
 
     public Task<bool> IsCancelRequestedAsync(string runId, CancellationToken ct = default) { Record(nameof(IsCancelRequestedAsync)); return Inner.IsCancelRequestedAsync(runId, ct); }
 
+    public Task<bool> SignalRunAsync(string runId, string nodeId, int visit, Qodalis.Cli.Abstractions.Flows.FlowSignalResult result, string wakeAt, CancellationToken ct = default) { Record(nameof(SignalRunAsync)); return Inner.SignalRunAsync(runId, nodeId, visit, result, wakeAt, ct); }
     public Task<FlowRunRecord?> RetryRunAsync(string runId, JsonObject state, CancellationToken ct = default) { Record(nameof(RetryRunAsync)); return Inner.RetryRunAsync(runId, state, ct); }
 
     public Task<FlowPage<FlowRunStepRecord>> ListStepsAsync(string runId, FlowPageRequest paging, CancellationToken ct = default) { Record(nameof(ListStepsAsync)); return Inner.ListStepsAsync(runId, paging, ct); }

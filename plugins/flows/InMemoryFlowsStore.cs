@@ -442,6 +442,20 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         }
     }
 
+    public Task<bool> SignalRunAsync(string runId, string nodeId, int visit, Qodalis.Cli.Abstractions.Flows.FlowSignalResult result, string wakeAt, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_runs.TryGetValue(runId, out var run) || run.Status != FlowRunStatuses.Waiting) return Done(false);
+            var state = (System.Text.Json.Nodes.JsonObject)run.State.DeepClone();
+            if (state["tokens"] is not System.Text.Json.Nodes.JsonArray { Count: > 0 } tokens || tokens[0] is not System.Text.Json.Nodes.JsonObject tok) return Done(false);
+            if (!FlowSignals.Delivers(tok, nodeId, visit)) return Done(false);
+            tok["result"] = FlowSignals.ToJson(result);
+            _runs[runId] = run with { State = state, WakeAt = wakeAt };
+            return Done(true);
+        }
+    }
+
     public Task<FlowPage<FlowRunStepRecord>> ListStepsAsync(string runId, FlowPageRequest paging, CancellationToken ct = default)
     {
         lock (_lock)

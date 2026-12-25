@@ -135,14 +135,19 @@ public class FlowsEngineTests
     }
 
     [Fact]
-    public async Task ARunPastMaxRunSeconds_EndsTimedOut_AndIsAnnouncedAsFailed()
+    public async Task ARunThatWasActivePastMaxRunSeconds_EndsTimedOut_AndIsAnnouncedAsFailed()
     {
         var e = new FlowsEnv(new FlowsEnvOptions { MaxRunSeconds = 100 });
-        var flow = await e.AddFlowAsync(Chain(S("w", "control.wait", """{"duration":"1h"}"""), S("s", "control.set", """{"values":{"a":1}}""")));
-        var run = await e.AddRunAsync(flow);
-        var done = await e.RunToEndAsync(run.Id);
+        e.Executors["a"] = (_, _) =>
+        {
+            e.Time.Advance(TimeSpan.FromSeconds(200));
+            return Task.FromResult(FlowStepResult.Next("out", new JsonObject()));
+        };
+        var flow = await e.AddFlowAsync(ChainWith(Commands, S("a", "action.command", """{"command":"x"}"""), S("s", "control.set", """{"values":{"a":1}}""")));
+        var done = await e.RunToEndAsync((await e.AddRunAsync(flow)).Id);
         Assert.Equal("timed_out", done.Status);
         Assert.Equal("run_timeout", (string)done.Error!["code"]!);
+        Assert.Equal("the run was active for more than 100 seconds", (string)done.Error["message"]!);
         var last = e.Events[^1];
         Assert.Equal("flow:run-failed", last.Type);
         Assert.Equal("timed_out", (string)last.Data["status"]!);
@@ -150,9 +155,66 @@ public class FlowsEngineTests
     }
 
     [Fact]
-    public async Task StepLimit_FailsALoopAt1000Steps()
+    public async Task AWaitDoesNotUseUpMaxRunSeconds_ARunThatWaited3DaysWithA1DayLimitCompletes()
+    {
+        var e = new FlowsEnv(new FlowsEnvOptions { MaxRunSeconds = 86_400 });
+        var flow = await e.AddFlowAsync(Chain(S("w", "control.wait", """{"duration":"3d"}"""), S("s", "control.set", """{"values":{"a":1}}""")));
+        var done = await e.RunToEndAsync((await e.AddRunAsync(flow)).Id);
+        Assert.Equal("completed", done.Status);
+        Assert.True(FlowEngine.ParseIso(done.CompletedAt!) - FlowEngine.ParseIso(done.StartedAt!) >= TimeSpan.FromDays(3));
+    }
+
+    [Fact]
+    public async Task MaxRunDaysBoundsTheWholeLifeWaitsIncluded_ARunAlive31DaysEndsTimedOut()
+    {
+        var e = new FlowsEnv(new FlowsEnvOptions { MaxRunDays = 30 });
+        var flow = await e.AddFlowAsync(Chain(S("w1", "control.wait", """{"duration":"16d"}"""), S("w2", "control.wait", """{"duration":"16d"}"""), S("s", "control.set", """{"values":{"a":1}}""")));
+        var done = await e.RunToEndAsync((await e.AddRunAsync(flow)).Id);
+        Assert.Equal("timed_out", done.Status);
+        Assert.Equal("run_timeout", (string)done.Error!["code"]!);
+        Assert.Equal("the run is older than 30 days", (string)done.Error["message"]!);
+        var ok = new FlowsEnv(new FlowsEnvOptions { MaxRunDays = 30 });
+        var fine = await ok.AddFlowAsync(Chain(S("w1", "control.wait", """{"duration":"14d"}"""), S("w2", "control.wait", """{"duration":"14d"}"""), S("s", "control.set", """{"values":{"a":1}}""")));
+        Assert.Equal("completed", (await ok.RunToEndAsync((await ok.AddRunAsync(fine)).Id)).Status);
+    }
+
+    [Fact]
+    public async Task ARunThatEndsWhileAStepWaits_ClosesThatStepWithIt_TimedOutCarriesTheRunsError()
+    {
+        var e = new FlowsEnv(new FlowsEnvOptions { MaxRunDays = 30 });
+        var flow = await e.AddFlowAsync(Chain(S("w1", "control.wait", """{"duration":"16d"}"""), S("w2", "control.wait", """{"duration":"16d"}""")));
+        var run = await e.AddRunAsync(flow);
+        await e.RunToEndAsync(run.Id);
+        var rows = (await Rows(e, run.Id)).Items;
+        Assert.Equal(["w1:completed", "w2:timed_out"], rows.Select(r => $"{r.NodeId}:{r.Status}"));
+        Assert.Equal("run_timeout", (string)rows[1].Error!["code"]!);
+        Assert.NotNull(rows[1].CompletedAt);
+    }
+
+    [Fact]
+    public async Task RunError_IsTheFailureThatLedToAnErrorBranch_AndStaysTheLastFailureOfTheRun()
     {
         var e = new FlowsEnv();
+        e.Executors["a"] = (_, _) => throw new FlowStepException("http_status", "the server said 500");
+        var def = J("""
+            {"schema":1,"permissions":["commands:execute"],
+             "nodes":[{"id":"trigger","type":"trigger.manual","config":{}},
+               {"id":"before","type":"control.set","config":{"values":{"seen":"{{ run.error }}"}}},
+               {"id":"a","type":"action.command","config":{"command":"x"}},
+               {"id":"alert","type":"control.set","config":{"values":{"says":"{{ run.error.step }}: {{ run.error.code }}: {{ run.error.message }}"}}},
+               {"id":"done","type":"control.end","config":{"output":{"says":"{{ vars.says }}","later":"{{ run.error.step }}"}}}],
+             "edges":[{"id":"e1","from":"trigger","to":"before","port":"out"},{"id":"e2","from":"before","to":"a","port":"out"},{"id":"e3","from":"a","to":"alert","port":"error"},{"id":"e4","from":"alert","to":"done","port":"out"}]}
+            """);
+        var done = await e.RunToEndAsync((await e.AddRunAsync(await e.AddFlowAsync(def))).Id);
+        Assert.Equal("completed", done.Status);
+        Assert.True(Same(J("""{"says":"a: http_status: the server said 500","later":"a"}"""), done.Output));
+        Assert.Null(((JsonObject)done.State["vars"]!)["seen"]);
+    }
+
+    [Fact]
+    public async Task StepLimit_FailsALoopAtMaxRunSteps_Default10000()
+    {
+        var e = new FlowsEnv(new FlowsEnvOptions { MaxRunSteps = 1000 });
         var def = J("""
             {"schema":1,"variables":{"n":0},
              "nodes":[{"id":"trigger","type":"trigger.manual","config":{}},{"id":"a","type":"control.set","config":{"values":{"n":"{{ vars.n + 1 }}"}}},{"id":"b","type":"control.set","config":{"values":{"m":1}}}],
@@ -165,6 +227,8 @@ public class FlowsEngineTests
         Assert.Equal("step_limit", (string)done.Error!["code"]!);
         Assert.Equal(1000, (int)done.State["stepCount"]!);
         Assert.Equal(1000, (await e.Raw.ListStepsAsync(run.Id, new FlowPageRequest(1, 1))).Total);
+        Assert.Equal("a run may enter at most 1000 steps", (string)done.Error["message"]!);
+        Assert.Equal(10_000, FlowsServiceSettings.DefaultMaxRunSteps);
     }
 
     [Fact]
@@ -897,7 +961,7 @@ public class FlowsEngineTests
         await e.Drive(e.Worker.SettleAsync());
         Assert.Equal("cancelled", (await e.GetRunAsync(run.Id)).Status);
         Assert.Equal(DateTimeOffset.Parse("2026-12-24T10:00:00.000Z"), e.Time.Peek);
-        Assert.Equal(["w:waiting"], (await Rows(e, run.Id)).Items.Select(r => $"{r.NodeId}:{r.Status}"));
+        Assert.Equal(["w:cancelled"], (await Rows(e, run.Id)).Items.Select(r => $"{r.NodeId}:{r.Status}"));
     }
 
     [Fact]

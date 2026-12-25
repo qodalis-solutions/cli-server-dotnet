@@ -38,7 +38,9 @@ public sealed class FlowEngineOptions
 }
 
 /// <summary>A token of a run: where it is, which visit of that node, which attempt, and whether it waits.</summary>
-internal sealed record FlowToken(string Id, string NodeId, int Visit, int Attempt, bool Wait = false);
+/// <param name="Signal">The wait is for a signal: resuming by time is the port <c>timeout</c>.</param>
+/// <param name="Result">What <c>IFlowsStore.SignalRunAsync</c> delivered (<c>{ port?, output?, vars?, error? }</c>): the node completes with it when the run resumes.</param>
+internal sealed record FlowToken(string Id, string NodeId, int Visit, int Attempt, bool Wait = false, bool Signal = false, JsonObject? Result = null);
 
 /// <summary>The engine's view of <c>FlowRunRecord.State</c>: <c>{ tokens, vars, steps, visits, stepCount }</c>.</summary>
 internal sealed class FlowRunState
@@ -49,6 +51,9 @@ internal sealed class FlowRunState
     public Dictionary<string, int> Visits { get; } = new(StringComparer.Ordinal);
     public int StepCount { get; set; }
 
+    /// <summary>The last failure that was routed on (an error branch or <c>continue</c>): <c>{ step, code, message }</c>, <c>run.error</c> in the context.</summary>
+    public JsonObject? LastError { get; set; }
+
     public int VisitsOf(string nodeId) => Visits.GetValueOrDefault(nodeId);
 
     public static FlowRunState Parse(JsonObject json)
@@ -58,6 +63,7 @@ internal sealed class FlowRunState
             Vars = json["vars"] is JsonObject vars ? (JsonObject)vars.DeepClone() : new JsonObject(),
             Steps = json["steps"] is JsonObject steps ? (JsonObject)steps.DeepClone() : new JsonObject(),
             StepCount = FlowExpression.IsNumber(json["stepCount"], out var count) ? (int)count : 0,
+            LastError = json["lastError"] is JsonObject lastError ? (JsonObject)lastError.DeepClone() : null,
         };
         foreach (var token in (json["tokens"] as JsonArray ?? []).OfType<JsonObject>())
         {
@@ -65,7 +71,9 @@ internal sealed class FlowRunState
                 FlowModel.Text(token, "id") ?? "", FlowModel.Text(token, "nodeId") ?? "",
                 FlowExpression.IsNumber(token["visit"], out var visit) ? (int)visit : 1,
                 FlowExpression.IsNumber(token["attempt"], out var attempt) ? (int)attempt : 1,
-                FlowExpression.IsBool(token["wait"], out var wait) && wait));
+                FlowExpression.IsBool(token["wait"], out var wait) && wait,
+                FlowExpression.IsBool(token["signal"], out var signal) && signal,
+                token["result"] is JsonObject result ? (JsonObject)result.DeepClone() : null));
         }
         if (json["visits"] is JsonObject visits)
             foreach (var (key, value) in visits)
@@ -77,12 +85,14 @@ internal sealed class FlowRunState
     {
         var visits = new JsonObject();
         foreach (var (key, value) in Visits) visits[key] = value;
-        return new JsonObject
+        var json = new JsonObject
         {
             ["tokens"] = new JsonArray([.. Tokens.Select(t =>
             {
                 var o = new JsonObject { ["id"] = t.Id, ["nodeId"] = t.NodeId, ["visit"] = t.Visit, ["attempt"] = t.Attempt };
                 if (t.Wait) o["wait"] = true;
+                if (t.Signal) o["signal"] = true;
+                if (t.Result != null) o["result"] = t.Result.DeepClone();
                 return (JsonNode?)o;
             })]),
             ["vars"] = Vars.DeepClone(),
@@ -90,6 +100,8 @@ internal sealed class FlowRunState
             ["visits"] = visits,
             ["stepCount"] = StepCount,
         };
+        if (LastError != null) json["lastError"] = LastError.DeepClone();
+        return json;
     }
 }
 
@@ -102,7 +114,13 @@ public sealed class FlowEngine
 {
     public static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan LeaseRenew = TimeSpan.FromSeconds(20);
-    public const int MaxSteps = 1000;
+
+    /// <summary>How often the worker looks for a cancel of the run while a step that is not inline executes.</summary>
+    public static readonly TimeSpan CancelPoll = TimeSpan.FromSeconds(2);
+
+    /// <summary>The wake time of a wait for a signal that has no deadline: far enough never to be due.</summary>
+    public const string NoDeadline = "9999-12-31T23:59:59.999Z";
+
     public const int MaxRowBytes = 256 * 1024;
     public const int RowPreviewChars = 4096;
     public const int MaxOutputBytes = 1024 * 1024;
@@ -130,6 +148,9 @@ public sealed class FlowEngine
     }
 
     private sealed class RunAbortedException : Exception;
+
+    /// <summary>The run's cancel was requested while a step executed: the step's token is cancelled and its result discarded.</summary>
+    private sealed class StepCancelledException : Exception;
 
     private sealed class StepFailure(string code, string message, JsonNode? output = null)
     {
@@ -185,6 +206,9 @@ public sealed class FlowEngine
         public bool Lost { get; set; }
         public bool AnnounceStart { get; set; }
         public bool Trimmed { get; set; }
+
+        /// <summary>When this server picked the run up (a start or a resume after a wait): <c>maxRunSeconds</c> counts from here.</summary>
+        public required DateTimeOffset ResumedAt { get; init; }
     }
 
     private DateTimeOffset Now() => _time.GetUtcNow();
@@ -224,6 +248,7 @@ public sealed class FlowEngine
             Ct = ct,
             Cancel = run.CancelRequested,
             AnnounceStart = run.StartedAt == null,
+            ResumedAt = Now(),
         };
         // A run created without reading the definition (event and schedule starts) begins with its initial variables
         if (w.State.StepCount == 0 && w.State.Tokens.Count > 0 && w.State.Tokens[0].NodeId == FlowModel.TriggerNodeId && w.State.Vars.Count == 0)
@@ -300,9 +325,11 @@ public sealed class FlowEngine
                 await FinishAsync(w, FlowRunStatuses.Cancelled, null, null);
                 return;
             }
-            if (TimedOut(w))
+            if (TimedOut(w) is { } late)
             {
-                await FinishAsync(w, FlowRunStatuses.TimedOut, null, Error("run_timeout", $"the run is older than {MaxRunSeconds} seconds"));
+                await FinishAsync(w, FlowRunStatuses.TimedOut, null, Error("run_timeout", late == "life"
+                    ? $"the run is older than {MaxRunDays} days"
+                    : $"the run was active for more than {MaxRunSeconds} seconds"));
                 return;
             }
             if (tok.NodeId == FlowModel.TriggerNodeId)
@@ -318,7 +345,7 @@ public sealed class FlowEngine
             var entered = state.VisitsOf(node.Id) >= tok.Visit;
             if (entered && tok.Wait)
             {
-                await ResumeWaitAsync(w, node, tok);
+                if (!await ResumeWaitAsync(w, node, tok)) return;
                 continue;
             }
             if (!node.Inline && !w.Cancel && await _store.IsCancelRequestedAsync(w.Run.Id))
@@ -326,21 +353,32 @@ public sealed class FlowEngine
                 w.Cancel = true;
                 continue;
             }
-            if (!entered && state.StepCount >= MaxSteps)
+            var maxSteps = MaxRunSteps;
+            if (!entered && state.StepCount >= maxSteps)
             {
-                await FinishAsync(w, FlowRunStatuses.Failed, null, Error("step_limit", $"a run may enter at most {MaxSteps} steps", node.Id));
+                await FinishAsync(w, FlowRunStatuses.Failed, null, Error("step_limit", $"a run may enter at most {maxSteps} steps", node.Id));
                 return;
             }
             if (!await RunNodeAsync(w, node, tok, entered)) return;
         }
     }
 
-    private int MaxRunSeconds => _options.Settings.MaxRunSeconds ?? 86_400;
+    private int MaxRunSeconds => _options.Settings.MaxRunSeconds ?? FlowsServiceSettings.DefaultMaxRunSeconds;
 
-    private bool TimedOut(Work w)
+    private int MaxRunDays => _options.Settings.MaxRunDays ?? FlowsServiceSettings.DefaultMaxRunDays;
+
+    private int MaxRunSteps => _options.Settings.MaxRunSteps ?? FlowsServiceSettings.DefaultMaxRunSteps;
+
+    /// <summary>
+    /// <c>maxRunSeconds</c> bounds the time since the run started or was last picked up (waits and tasks do not use it up: <c>"active"</c>); <c>maxRunDays</c> bounds the whole
+    /// life (<c>"life"</c>). Null: within both.
+    /// </summary>
+    private string? TimedOut(Work w)
     {
-        var started = w.Run.StartedAt != null ? ParseIso(w.Run.StartedAt) : Now();
-        return (Now() - started).TotalMilliseconds > MaxRunSeconds * 1000d;
+        var now = Now();
+        var started = w.Run.StartedAt != null ? ParseIso(w.Run.StartedAt) : now;
+        if ((now - started).TotalMilliseconds > MaxRunDays * 86_400_000d) return "life";
+        return (now - w.ResumedAt).TotalMilliseconds > MaxRunSeconds * 1000d ? "active" : null;
     }
 
     internal static DateTimeOffset ParseIso(string text) =>
@@ -382,6 +420,7 @@ public sealed class FlowEngine
         Vars = (JsonObject)w.State.Vars.DeepClone(),
         Run = new FlowRunRef(w.Run.Id, w.Run.CorrelationId, w.Run.Hops, w.Run.StartedAt),
         Flow = new FlowRef(w.Run.FlowId, w.Run.FlowName, w.Run.FlowVersion),
+        Error = (JsonObject?)w.State.LastError?.DeepClone(),
     };
 
     /// <summary>Returns false when the run stopped here (finished, waiting, aborted or claim lost).</summary>
@@ -453,6 +492,15 @@ public sealed class FlowEngine
         catch (Exception error)
         {
             if (error is RunAbortedException || w.Lost || w.Ct.IsCancellationRequested) return false;
+            if (error is StepCancelledException)
+            {
+                // The step ends cancelled (what it returns is discarded); the loop then ends the run cancelled
+                row.Status = FlowRunStepStatuses.Cancelled;
+                row.CompletedAt = Iso();
+                row.Error = null;
+                SetRow(w, row);
+                return true;
+            }
             return await FailStepAsync(w, node, tok, row, ToFailure(error));
         }
         return await ApplyResultAsync(w, node, tok, row, result);
@@ -478,6 +526,7 @@ public sealed class FlowEngine
             Flow = new FlowRef(w.Run.FlowId, w.Run.FlowName, w.Run.FlowVersion),
             RunId = w.Run.Id,
             NodeId = node.Id,
+            Visit = w.State.VisitsOf(node.Id),
             Secrets = masker.Reader(_options.Secrets),
         };
     }
@@ -491,15 +540,20 @@ public sealed class FlowEngine
         }
     }
 
-    /// <summary>Runs a step with its timeout, renewing the lease while it works; throws when the engine is stopped or the claim is lost.</summary>
+    /// <summary>
+    /// Runs a step with its timeout, renewing the lease while it works and looking for a cancel of the run every <see cref="CancelPoll"/>; throws when the engine is stopped
+    /// or the claim is lost, and <see cref="StepCancelledException"/> when the run was cancelled meanwhile (the step's token is cancelled and whatever it returns is discarded).
+    /// </summary>
     private async Task<FlowStepResult> RunStepAsync(Work w, CompiledNode node, FlowStepExecutor execute, JsonObject config)
     {
         using var step = CancellationTokenSource.CreateLinkedTokenSource(w.Ct);
         using var finished = new CancellationTokenSource();
         var aborted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var registration = step.Token.Register(() => aborted.TrySetResult());
         var timeout = Task.Delay(TimeSpan.FromMilliseconds(Math.Min(node.Policy.TimeoutMs, int.MaxValue)), _time, finished.Token);
         var lease = RenewLeaseLoopAsync(w, step, finished.Token);
+        var lookout = CancelLookoutAsync(w, cancelled, finished.Token);
         Task<FlowStepResult> pending;
         try
         {
@@ -511,7 +565,14 @@ public sealed class FlowEngine
         }
         try
         {
-            var winner = await Task.WhenAny(pending, timeout, aborted.Task);
+            var winner = await Task.WhenAny(pending, timeout, aborted.Task, cancelled.Task);
+            if (cancelled.Task.IsCompleted)
+            {
+                // Whatever the step returns from now on is discarded
+                await step.CancelAsync();
+                Observe(pending);
+                throw new StepCancelledException();
+            }
             if (winner == timeout && !pending.IsCompleted)
             {
                 step.Cancel();
@@ -535,12 +596,37 @@ public sealed class FlowEngine
         finally
         {
             await finished.CancelAsync();
+            foreach (var loop in new[] { lease, lookout })
+            {
+                try
+                {
+                    await loop;
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+        }
+    }
+
+    /// <summary>Looks for a cancel of the run every <see cref="CancelPoll"/> while a step works; completes <paramref name="cancelled"/> when there is one.</summary>
+    private async Task CancelLookoutAsync(Work w, TaskCompletionSource cancelled, CancellationToken stop)
+    {
+        while (true)
+        {
+            await Task.Delay(CancelPoll, _time, stop);
             try
             {
-                await lease;
+                if (await _store.IsCancelRequestedAsync(w.Run.Id, stop))
+                {
+                    w.Cancel = true;
+                    cancelled.TrySetResult();
+                    return;
+                }
             }
-            catch (OperationCanceledException)
+            catch (Exception error) when (error is not OperationCanceledException)
             {
+                _options.Logger?.LogWarning("flows: looking for a cancel of run {RunId} failed: {Message}", w.Run.Id, error.Message);
             }
         }
     }
@@ -575,12 +661,15 @@ public sealed class FlowEngine
 
         if (result is FlowStepWait wait)
         {
+            // A signal wait without a deadline lasts until the signal (the claim query never sees a far date as due)
+            var wakeAt = wait.Until ?? NoDeadline;
             row.Status = FlowRunStepStatuses.Waiting;
             row.CompletedAt = null;
             row.Error = null;
+            if (wait.Note != null) row.Output = LimitRow(w.Masker.Value(wait.Note));
             SetRow(w, row);
-            state.Tokens = [new FlowToken(tok.Id, node.Id, tok.Visit, tok.Attempt, true)];
-            return await ParkAsync(w, wait.Until);
+            state.Tokens = [new FlowToken(tok.Id, node.Id, tok.Visit, tok.Attempt, true, wait.Signal)];
+            return await ParkAsync(w, wakeAt);
         }
 
         if (result is FlowStepEnd end)
@@ -654,6 +743,7 @@ public sealed class FlowEngine
             await FinishAsync(w, FlowRunStatuses.Failed, null, withNode);
             return false;
         }
+        w.State.LastError = new JsonObject { ["step"] = node.Id, ["code"] = error["code"]!.DeepClone(), ["message"] = error["message"]!.DeepClone() };
         Move(w, tok, node.Id, policy.OnError == "continue" ? "out" : "error");
         if (!node.Inline && !await CheckpointAsync(w, null)) return false;
         return true;
@@ -661,9 +751,30 @@ public sealed class FlowEngine
 
     private static string Truncate(string text) => text.Length > RowPreviewChars ? text[..RowPreviewChars] : text;
 
-    private async Task ResumeWaitAsync(Work w, CompiledNode node, FlowToken tok)
+    /// <summary>Completes the node that waited; false when the run ended instead (a failed wait with no branch) or waits again (a retry).</summary>
+    private async Task<bool> ResumeWaitAsync(Work w, CompiledNode node, FlowToken tok)
     {
         var row = await LoadRowAsync(w, w.State.StepCount, node, tok.Attempt);
+        if (tok.Signal)
+        {
+            var delivered = tok.Result;
+            if (delivered?["error"] is JsonObject failed)
+                return await FailStepAsync(w, node, tok, row, new StepFailure(FlowModel.Text(failed, "code") ?? "step_error", FlowModel.Text(failed, "message") ?? "the wait failed"));
+            // Woken by a signal: its result decides the port; woken by the clock: the step timed out
+            var port = delivered != null ? FlowModel.Text(delivered, "port") ?? "out" : "timeout";
+            var signalled = delivered != null ? delivered["output"]?.DeepClone() : new JsonObject { ["timedOut"] = true };
+            row.Status = FlowRunStepStatuses.Completed;
+            row.Port = port;
+            row.Output = LimitRow(w.Masker.Value(signalled));
+            row.Error = null;
+            row.CompletedAt = Iso();
+            SetRow(w, row);
+            w.State.Steps[node.Id] = new JsonObject { ["output"] = signalled?.DeepClone() };
+            if (delivered?["vars"] is JsonObject vars)
+                foreach (var (key, value) in vars) w.State.Vars[key] = value?.DeepClone();
+            Move(w, tok, node.Id, port);
+            return true;
+        }
         var resumedAt = Iso();
         var output = new JsonObject { ["resumedAt"] = resumedAt };
         row.Status = FlowRunStepStatuses.Completed;
@@ -674,6 +785,7 @@ public sealed class FlowEngine
         SetRow(w, row);
         w.State.Steps[node.Id] = new JsonObject { ["output"] = output.DeepClone() };
         Move(w, tok, node.Id, "out");
+        return true;
     }
 
     /// <summary>The run waits: one checkpoint with the buffered rows, the claim released, and a wake-up when it is due soon.</summary>
@@ -693,6 +805,7 @@ public sealed class FlowEngine
     {
         var masked = error == null ? null : (JsonObject)error.DeepClone();
         if (masked != null && FlowExpression.IsString(masked["message"], out var message)) masked["message"] = w.Masker.Text(message);
+        if (status is FlowRunStatuses.Cancelled or FlowRunStatuses.TimedOut) await CloseWaitingRowAsync(w, status, masked);
         var maskedOutput = w.Masker.Size > 0 ? w.Masker.Value(output) : output?.DeepClone();
         var completedAt = Iso();
         var ok = await CheckpointAsync(w, n => n with
@@ -700,6 +813,19 @@ public sealed class FlowEngine
             Status = status, Output = maskedOutput, Error = masked, CompletedAt = completedAt, WakeAt = null, ClaimToken = null, LeaseUntil = null,
         });
         if (ok) await EmitAsync(w, status == FlowRunStatuses.TimedOut ? "flow:run-failed" : $"flow:run-{status}");
+    }
+
+    /// <summary>A run that ends while a step waits closes that step with it: <c>cancelled</c> for a cancelled run, <c>timed_out</c> (with the run's error) for a run limit.</summary>
+    private async Task CloseWaitingRowAsync(Work w, string status, JsonObject? error)
+    {
+        var tok = w.State.Tokens.FirstOrDefault();
+        if (tok is not { Wait: true } || !w.Graph.Nodes.TryGetValue(tok.NodeId, out var node)) return;
+        var row = await LoadRowAsync(w, w.State.StepCount, node, tok.Attempt);
+        if (row.Status != FlowRunStepStatuses.Waiting || row.NodeId != node.Id) return;
+        row.Status = status == FlowRunStatuses.Cancelled ? FlowRunStepStatuses.Cancelled : FlowRunStepStatuses.TimedOut;
+        row.CompletedAt = Iso();
+        if (status == FlowRunStatuses.TimedOut && error != null) row.Error = new JsonObject { ["code"] = error["code"]?.DeepClone(), ["message"] = error["message"]?.DeepClone() };
+        SetRow(w, row);
     }
 
     // ------------------------------------------------------------------ checkpoints

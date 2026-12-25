@@ -18,6 +18,7 @@ public static class FlowYamlNames
         ["notify"] = "action.notify",
         ["end"] = "control.end",
         ["fail"] = "control.fail",
+        ["check"] = "control.assert",
     };
 
     public static readonly IReadOnlyDictionary<string, string> ShortTriggerTypes = new Dictionary<string, string>(StringComparer.Ordinal)

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Flows;
 
 namespace Qodalis.Cli.Plugin.Flows;
 
@@ -178,7 +179,7 @@ public sealed record FlowRunRecord : FlowRunListRow
 /// <summary>The statuses of a step row.</summary>
 public static class FlowRunStepStatuses
 {
-    public const string Running = "running", Waiting = "waiting", Completed = "completed", Failed = "failed", Skipped = "skipped";
+    public const string Running = "running", Waiting = "waiting", Completed = "completed", Failed = "failed", Skipped = "skipped", Cancelled = "cancelled", TimedOut = "timed_out";
 }
 
 public sealed record FlowRunStepRecord
@@ -439,9 +440,38 @@ public interface IFlowsStore
     /// </summary>
     Task<FlowRunRecord?> RetryRunAsync(string runId, JsonObject state, CancellationToken ct = default);
 
+    /// <summary>
+    /// Delivers <paramref name="result"/> to a <c>waiting</c> run parked for a signal at <paramref name="nodeId"/> and <paramref name="visit"/> (its token has <c>wait</c> and <c>signal</c> and no result yet):
+    /// the result goes into the token and the run's <c>WakeAt</c> becomes <paramref name="wakeAt"/>, so it is due. False (nothing written) when the run is not parked there
+    /// (finished, cancelled, already signalled, another node or visit, unknown).
+    /// </summary>
+    Task<bool> SignalRunAsync(string runId, string nodeId, int visit, FlowSignalResult result, string wakeAt, CancellationToken ct = default);
+
     /// <summary>Ordered by <c>Seq</c>.</summary>
     Task<FlowPage<FlowRunStepRecord>> ListStepsAsync(string runId, FlowPageRequest paging, CancellationToken ct = default);
 
     /// <summary>Deletes finished runs completed before <paramref name="before"/>, and their steps, <paramref name="batchSize"/> runs per transaction; how many runs.</summary>
     Task<int> PruneRunsAsync(string before, int batchSize = FlowStoreLimits.PruneBatchSize, CancellationToken ct = default);
+}
+
+/// <summary>The signal primitive's rules on a run's state, shared by the stores: which token a signal may be delivered to, and the result as the token keeps it.</summary>
+public static class FlowSignals
+{
+    /// <summary>True when <paramref name="token"/> is parked for a signal at the node and visit and has no result yet.</summary>
+    public static bool Delivers(JsonObject token, string nodeId, int visit) =>
+        FlowModel.Text(token, "nodeId") == nodeId
+        && Qodalis.Cli.Expressions.FlowExpression.IsNumber(token["visit"], out var at) && (int)at == visit
+        && Qodalis.Cli.Expressions.FlowExpression.IsBool(token["signal"], out var signal) && signal
+        && token["result"] == null;
+
+    /// <summary>The result as stored in the token: <c>{ port?, output?, vars?, error?: { code, message } }</c>.</summary>
+    public static JsonObject ToJson(FlowSignalResult result)
+    {
+        var json = new JsonObject();
+        if (result.Port != null) json["port"] = result.Port;
+        if (result.Output != null) json["output"] = result.Output.DeepClone();
+        if (result.Vars != null) json["vars"] = result.Vars.DeepClone();
+        if (result.Error != null) json["error"] = new JsonObject { ["code"] = result.Error.Code, ["message"] = result.Error.Message };
+        return json;
+    }
 }

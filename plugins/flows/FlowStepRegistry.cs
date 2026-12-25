@@ -199,6 +199,9 @@ public static class FlowBuiltInSteps
                 ("duration", Str("Duration", J(("format", "duration"), ("description", "For example 30s, 5m, 1.5h")))),
                 ("until", Str("Until", J(("description", "A template giving an ISO time")))))),
             Obj(Props(("resumedAt", J(("type", "string"))))));
+        Step("control.assert", "Check", "control", "✅", "Continues when the condition is true; otherwise fails the step with `check_failed` (the error branch or the run decides)", ["out"],
+            Obj(Props(("condition", Str("Condition", J(("format", "expression")))), ("message", Str("Message", J(("description", "What a failure says"))))), "condition"),
+            Obj(Props(("result", J(("type", "boolean"))))), inline: true);
         Step("control.end", "End", "control", "🏁", "Completes the run with this output", [],
             Obj(Props(("output", J(("title", "Output"), ("description", "Any JSON value; strings are templates"))))), inline: true);
         Step("control.fail", "Fail", "control", "🛑", "Fails the run with `{ code: \"failed\", message }`", [],

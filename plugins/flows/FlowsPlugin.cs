@@ -48,8 +48,18 @@ public sealed class FlowsPluginEntry : ICliPluginEntry
         },
         new()
         {
-            Key = "maxRunSeconds", Label = "Max run seconds", Description = "A run older than this ends timed_out", Type = CliConfigEntryTypes.Number,
+            Key = "maxRunSeconds", Label = "Max run seconds", Description = "A run that was active (since it started or was last resumed after a wait or a task) for longer than this ends timed_out", Type = CliConfigEntryTypes.Number,
             Default = FlowsServiceSettings.DefaultMaxRunSeconds, Validation = new CliConfigValidation { Min = 1, Max = 31536000 },
+        },
+        new()
+        {
+            Key = "maxRunDays", Label = "Max run days", Description = "A run older than this, waits included, ends timed_out; a task due time or wait longer than this is an issue when a flow is published", Type = CliConfigEntryTypes.Number,
+            Default = FlowsServiceSettings.DefaultMaxRunDays, Validation = new CliConfigValidation { Min = 1, Max = 365 },
+        },
+        new()
+        {
+            Key = "maxRunSteps", Label = "Max run steps", Description = "The steps one run may enter (each pass of a loop counts); a run over it fails with step_limit", Type = CliConfigEntryTypes.Number,
+            Default = FlowsServiceSettings.DefaultMaxRunSteps, Validation = new CliConfigValidation { Min = 10, Max = 100000 },
         },
         new()
         {
@@ -90,6 +100,8 @@ public sealed class FlowsPluginEntry : ICliPluginEntry
         context.Builder.AddFlows(f => f.SetStateDir(context.DataDir).SetSettingsSources(definitions).SetSettings(() => new FlowsRuntimeSettings
         {
             MaxRunSeconds = (int)settings.Number("maxRunSeconds", FlowsServiceSettings.DefaultMaxRunSeconds),
+            MaxRunDays = (int)settings.Number("maxRunDays", FlowsServiceSettings.DefaultMaxRunDays),
+            MaxRunSteps = (int)settings.Number("maxRunSteps", FlowsServiceSettings.DefaultMaxRunSteps),
             RunRetentionDays = (int)settings.Number("runRetentionDays", FlowsServiceSettings.DefaultRunRetentionDays),
             WorkerIntervalMs = (int)settings.Number("workerIntervalMs", FlowsServiceSettings.DefaultWorkerIntervalMs),
             MaxParallelRuns = (int)settings.Number("maxParallelRuns", FlowsServiceSettings.DefaultMaxParallelRuns),

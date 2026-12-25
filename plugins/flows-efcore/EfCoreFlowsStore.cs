@@ -857,6 +857,24 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         return run;
     }
 
+    public async Task<bool> SignalRunAsync(string runId, string nodeId, int visit, Qodalis.Cli.Abstractions.Flows.FlowSignalResult result, string wakeAt, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
+        var row = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId && r.Status == FlowRunStatuses.Waiting).Select(r => new { r.StateJson }).FirstOrDefaultAsync(ct);
+        if (row == null || Read<JsonObject>(row.StateJson) is not { } state) return false;
+        if (state["tokens"] is not JsonArray { Count: > 0 } tokens || tokens[0] is not JsonObject tok || !FlowSignals.Delivers(tok, nodeId, visit)) return false;
+        tok["result"] = FlowSignals.ToJson(result);
+        var next = state.ToJsonString();
+        var previous = row.StateJson;
+        // Still the state that was read: of two signals at once one wins
+        var changed = await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId && r.Status == FlowRunStatuses.Waiting && r.StateJson == previous)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.StateJson, next).SetProperty(r => r.WakeAt, wakeAt), ct);
+        if (changed == 0) return false;
+        await tx.CommitAsync(ct);
+        return true;
+    }
+
     public async Task<FlowPage<FlowRunStepRecord>> ListStepsAsync(string runId, FlowPageRequest paging, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
