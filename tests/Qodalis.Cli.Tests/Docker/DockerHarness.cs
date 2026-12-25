@@ -27,6 +27,9 @@ public sealed class DockerHarnessOptions
     /// <summary>Turn the server's MCP endpoint on.</summary>
     public bool Mcp { get; init; }
 
+    /// <summary>Add the flows plugin (its step <c>docker.container</c> is collected from the Docker plugin).</summary>
+    public bool Flows { get; init; }
+
     public Action<UsersModuleOptions>? Users { get; init; }
 
     /// <summary>Use the server's real events socket manager (default: a stand-in that sends nothing).</summary>
@@ -211,6 +214,7 @@ public sealed class DockerHarness : IAsyncDisposable
             configureCli: cli =>
             {
                 if (options.Mcp) cli.AddMcp();
+                if (options.Flows) cli.AddFlows(f => f.WorkerIntervalMs = 20);
                 cli.AddDocker(o =>
                 {
                     o.Settings = () => harness?.Settings ?? settings; // the host starts (and the sampler reads the settings) before the harness exists

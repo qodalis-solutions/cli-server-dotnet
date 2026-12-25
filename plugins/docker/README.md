@@ -397,3 +397,7 @@ The compose tests (`DockerComposeTests`, `DockerComposeReviewTests`) run the plu
 `fixtures/compose/fake-compose.sh` (it records its calls in a log the harness reads; it must stay executable) and
 real folders under a temporary `/srv`. Each test server has its own environment for the compose CLI (the harness's `Env`,
 read through `DockerPluginOptions.Environment`), so the tests can run in parallel.
+
+## Flow step
+
+With the flows plugin mounted, this plugin shares the step `docker.container` (`DockerFlowSteps`): `container`, `action` (`start`, `stop`, `restart`) and an optional `host` -> `{ state }`, run as the flow (it must grant `docker:manage`) through the plugin's own rules (hidden, protected and locked containers, read-only mode) and audit log.

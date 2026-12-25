@@ -96,7 +96,8 @@ public static class CliDatabasesExtensions
         builder.AddApplicationPart(typeof(CliDatabasesController).Assembly);
         builder.AddPermissionsOnce("databases", p => p.Group("Databases")
             .Add(DatabasesPermissions.Read, "See databases, their stats and migrations")
-            .Add(DatabasesPermissions.Migrate, "Apply and roll back database migrations"));
+            .Add(DatabasesPermissions.Migrate, "Apply and roll back database migrations")
+            .Add(DatabasesPermissions.Query, "Run read-only queries on a connection"));
         builder.AddRoutePermission(CliDatabasesController.Prefix, DatabasesPermissions.Read, DatabasesPermissions.Migrate);
 
         builder.Services.AddHttpContextAccessor();
@@ -105,6 +106,8 @@ public static class CliDatabasesExtensions
         builder.AddProcessor<CliDatabasesCommandProcessor>();
         builder.Services.AddMcpToolProvider<DatabasesMcpToolProvider>();
         builder.Services.AddHostedService<MigrationsStartupService>();
+        // The flow step databases.query, collected by the flows plugin when it is mounted (this plugin does not reference it)
+        builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowStepProvider>(sp => new DatabasesFlowSteps(() => sp.GetRequiredService<CliDatabases>()));
 
         // The Console's Databases page, when the package carries its build
         builder.AddConsoleModule(DatabasesConsolePage.Module, typeof(DatabasesConsolePage).Assembly);

@@ -628,3 +628,7 @@ MIT
 - `UsersApiException(status, message, code)` and `ErrorResponse(error, code)`: an optional machine-readable `code`; answers without one are unchanged.
 - `AuditAsync(..., properties)`: the host's own values of an entry.
 - A user who has no password may set one on their own account (`PUT /users/{id}/password`, a session) without `currentPassword`; once they have one, it is required again.
+
+## Flow step
+
+With the flows plugin mounted, this plugin shares the step `users.notify` (`UsersFlowSteps`): `actors` (`users`, `groups`, `permission`), `title`, `message`, `link` -> `{ count }`. The notification (key `flows:<flow>:<node>`) is seen only by the named users, the current members of the groups and the holders of the permission through a group (`CliNotificationInput.AudienceUsers`). The flow must grant `users:read`.

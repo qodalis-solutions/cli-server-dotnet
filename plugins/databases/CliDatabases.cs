@@ -226,4 +226,7 @@ public static class DatabasesPermissions
 
     /// <summary>Apply and roll back migrations.</summary>
     public const string Migrate = "databases:migrate";
+
+    /// <summary>Run read-only queries on a connection (the flow step <c>databases.query</c>).</summary>
+    public const string Query = "databases:query";
 }
