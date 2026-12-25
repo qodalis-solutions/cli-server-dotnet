@@ -133,6 +133,22 @@ public sealed class FlowWorker : BackgroundService
             var token = Guid.NewGuid().ToString();
             var wanted = Math.Min(free, MaxClaimPerTick);
             var claimed = await _options.Store.ClaimRunsAsync(FlowTime.Iso(now), wanted, new FlowClaim(token, FlowTime.Iso(now + FlowEngine.Lease)), _options.Limits);
+            // A claim that completes after shutdown began starts nothing and gives back what it took
+            if (_draining)
+            {
+                foreach (var run in claimed)
+                {
+                    try
+                    {
+                        await _options.Store.ReleaseClaimAsync(run.Id, token);
+                    }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        LogError(error, run.Id);
+                    }
+                }
+                return 0;
+            }
             foreach (var run in claimed) Launch(run, token);
             _backlog = claimed.Count >= wanted;
             // A full batch with slots still free: claim again at once instead of waiting for the poll
@@ -193,6 +209,8 @@ public sealed class FlowWorker : BackgroundService
             _wakeTimer?.Dispose();
             _wakeTimer = null;
         }
+        // A claim still in progress finishes (and releases its runs) before the drain goes on
+        while (Volatile.Read(ref _ticking) == 1) await Task.Delay(1, ct);
         InFlight[] flights;
         lock (_lock) flights = [.. _inFlight.Values];
         foreach (var flight in flights) await flight.Cts.CancelAsync();

@@ -122,7 +122,16 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
         return await Inner.InsertRunsAsync(runs, ct);
     }
 
-    public Task<IReadOnlyList<FlowRunRecord>> ClaimRunsAsync(string now, int limit, FlowClaim claim, Func<string, int> maxConcurrent, CancellationToken ct = default) { Record(nameof(ClaimRunsAsync)); return Inner.ClaimRunsAsync(now, limit, claim, maxConcurrent, ct); }
+    /// <summary>Runs after the inner claim took its runs and before the claim answers (hold it: a claim that completes late).</summary>
+    public Func<Task>? AfterClaim { get; set; }
+
+    public async Task<IReadOnlyList<FlowRunRecord>> ClaimRunsAsync(string now, int limit, FlowClaim claim, Func<string, int> maxConcurrent, CancellationToken ct = default)
+    {
+        Record(nameof(ClaimRunsAsync));
+        var claimed = await Inner.ClaimRunsAsync(now, limit, claim, maxConcurrent, ct);
+        if (AfterClaim != null) await AfterClaim();
+        return claimed;
+    }
 
     public Task<IReadOnlyDictionary<string, int>> ActiveRunCountsAsync(IReadOnlyCollection<string>? flowIds = null, CancellationToken ct = default) { Record(nameof(ActiveRunCountsAsync)); return Inner.ActiveRunCountsAsync(flowIds, ct); }
 

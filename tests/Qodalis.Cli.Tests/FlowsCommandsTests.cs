@@ -62,6 +62,29 @@ public sealed class FlowsCommandsTests
     }
 
     [Fact]
+    public async Task ADebugRun_FromTheTerminal_PausesIsSteppedAndTraced_AndTheListsFilterOnIt()
+    {
+        await using var h = await StartAsync();
+        await h.MakeAsync("hello", publish: true);
+        var started = Parsed((await Run(h, "flows run hello --debug --pause first --json")).Text)!;
+        var runId = started["runId"]!.GetValue<string>();
+        for (var i = 0; i < 100 && !(await Run(h, $"flows run show {runId}")).Text.Contains("the debugger"); i++) await Task.Delay(50);
+        Assert.Contains("waiting for the debugger", (await Run(h, $"flows run show {runId}")).Text);
+        Assert.Contains(runId, (await Run(h, "flows runs --waiting-for debugger --debug")).Text);
+        Assert.Contains("(debug)", (await Run(h, "flows runs --debug")).Text);
+        Assert.Equal(0, (await Run(h, $"flows run debug {runId} continue")).ExitCode);
+        for (var i = 0; i < 100 && !(await Run(h, $"flows run show {runId}")).Text.Contains("completed"); i++) await Task.Delay(50);
+        var trace = await Run(h, $"flows run trace {runId}");
+        Assert.Contains("started", trace.Text);
+        Assert.NotEmpty(Parsed((await Run(h, $"flows run trace {runId} --json")).Text)!.AsArray());
+        // a refused answer is one Error line and exit code 1
+        var late = await Run(h, $"flows run debug {runId} step");
+        Assert.Equal(1, late.ExitCode);
+        Assert.Contains("Error: ", late.Text);
+        Assert.Equal(1, (await Run(h, "flows run hello --mock nope")).ExitCode);
+    }
+
+    [Fact]
     public async Task OutputV2Blocks_ATableForLists_KeyValueForAFlowAndARun()
     {
         await using var h = await StartAsync();

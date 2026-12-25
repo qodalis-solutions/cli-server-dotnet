@@ -83,6 +83,59 @@ public abstract class FlowsProcessor : CliCommandProcessor, ICliOutputCommandPro
     protected static string? Text(CliProcessCommand command, string name) =>
         command.Args.TryGetValue(name, out var v) ? v switch { string s when s.Length > 0 => s, JsonElement { ValueKind: JsonValueKind.String } e when e.GetString() is { Length: > 0 } s => s, _ => null } : null;
 
+    /// <summary>A repeatable option: <c>--break a --break b</c> or <c>--break a,b</c>.</summary>
+    protected static List<string> ListOf(CliProcessCommand command, string name)
+    {
+        if (!command.Args.TryGetValue(name, out var v)) return [];
+        IEnumerable<string> items = v switch
+        {
+            string s => [s],
+            JsonElement { ValueKind: JsonValueKind.Array } a => a.EnumerateArray().Select(e => e.ToString()),
+            JsonElement { ValueKind: JsonValueKind.String } e => [e.GetString() ?? ""],
+            System.Collections.IEnumerable list when v is not string => list.Cast<object?>().Select(x => x?.ToString() ?? ""),
+            _ => [],
+        };
+        return [.. items.SelectMany(x => x.Split(',')).Select(x => x.Trim()).Where(x => x.Length > 0)];
+    }
+
+    /// <summary><c>--mock &lt;step&gt;=&lt;port&gt;[:&lt;json&gt;]</c>: the step is not executed, it ends by that port with that output.</summary>
+    protected static JsonObject ParseMocks(IEnumerable<string> specs)
+    {
+        var mocks = new JsonObject();
+        foreach (var spec in specs)
+        {
+            var eq = spec.IndexOf('=');
+            if (eq <= 0) throw FlowsException.InvalidRequest($"--mock {spec}: use <step>=<port>[:<json>]");
+            var rest = spec[(eq + 1)..];
+            var colon = rest.IndexOf(':');
+            var port = colon < 0 ? rest : rest[..colon];
+            var entry = new JsonObject { ["port"] = port.Length > 0 ? port : "out" };
+            if (colon >= 0)
+            {
+                try
+                {
+                    entry["output"] = JsonNode.Parse(rest[(colon + 1)..]);
+                }
+                catch (JsonException)
+                {
+                    throw FlowsException.InvalidRequest($"--mock {spec}: the output after the colon must be JSON");
+                }
+            }
+            mocks[spec[..eq]] = entry;
+        }
+        return mocks;
+    }
+
+    /// <summary>What a run waits for, in words (23.1).</summary>
+    public static string WaitingText(FlowWaitingFor w)
+    {
+        var names = new Dictionary<string, string>
+        {
+            ["task"] = "a person (task)", ["event"] = "an event", ["timer"] = "a timer", ["retry"] = "its next attempt", ["subflow"] = "a child run", ["debugger"] = "the debugger", ["queue"] = "a free slot", ["worker"] = "a worker",
+        };
+        return $"waiting for {(names.TryGetValue(w.Kind, out var n) ? n : w.Kind)}{(w.NodeId != null ? $" at {w.NodeId}" : "")} since {w.Since}{(w.Until != null ? $", until {w.Until}" : "")}{(!string.IsNullOrEmpty(w.Detail) ? $" ({w.Detail})" : "")}";
+    }
+
     protected static IReadOnlyList<string> Positionals(CliProcessCommand command) => CliValueHelpers.GetPositionals(command);
 
     protected static CliCommandParameterDescriptor Param(string name, string description, CommandParameterType type = CommandParameterType.String, bool required = false) =>
@@ -323,12 +376,15 @@ internal sealed class FlowsDelete : FlowsProcessor
 
 internal sealed class FlowsRun : FlowsProcessor
 {
-    public FlowsRun(IServiceProvider services) : base(services, "run", "Runs a flow by hand: --input <json>, --draft for the draft, --wait for the final status")
+    public FlowsRun(IServiceProvider services) : base(services, "run", "Runs a flow by hand: --input <json>, --draft for the draft, --wait for the final status; --debug to trace and pause it; `run show|trace|debug <id>`")
     {
         TakesValue();
         RequiredPermissions = [FlowsPermissions.Run];
+        Processors = [new FlowsRunShow(services), new FlowsRunTrace(services), new FlowsRunDebug(services)];
         Parameters =
         [
+            Param("debug", "A debug run: it records a trace per step and can be paused", CommandParameterType.Boolean), Param("pause", "Pause before the first step (first) or before every step (each)"),
+            Param("break", "Pause before this step (repeat or comma separate)"), Param("mock", "Do not run a step: --mock <step>=<port>[:<json output>]"), Param("from-run", "Use the input and trigger payload of this run"),
             Param("input", "The input as JSON: --input '{\"name\":\"Ana\"}'"), Param("draft", "Run the draft instead of the published version", CommandParameterType.Boolean),
             Param("wait", "Wait for the run to finish (exit code 1 unless completed)", CommandParameterType.Boolean), JsonParam(),
         ];
@@ -350,7 +406,15 @@ internal sealed class FlowsRun : FlowsProcessor
                 throw new ArgumentException("--input must be valid JSON");
             }
         }
-        var runId = await Service.StartRunAsync(name, new FlowRunRequest { Input = input, Draft = Flag(command, "draft") }, caller, ct: ct);
+        var breakpoints = ListOf(command, "break");
+        var mocks = ParseMocks(ListOf(command, "mock"));
+        var runId = await Service.StartRunAsync(name, new FlowRunRequest
+        {
+            Input = input, Draft = Flag(command, "draft"), FromRun = Text(command, "from-run") ?? Text(command, "fromRun"), Debug = Flag(command, "debug"),
+            Pause = Text(command, "pause") is { } pause ? JsonValue.Create(pause) : null,
+            Breakpoints = breakpoints.Count > 0 ? new JsonArray([.. breakpoints.Select(b => (JsonNode?)JsonValue.Create(b))]) : null,
+            Mocks = mocks.Count > 0 ? mocks : null,
+        }, caller, ct: ct);
         if (!Flag(command, "wait"))
         {
             if (Flag(command, "json")) return Json(output, new { runId });
@@ -364,6 +428,83 @@ internal sealed class FlowsRun : FlowsProcessor
             return run.Status == "completed" ? 0 : 1;
         }
         return PrintRun(output, run);
+    }
+}
+
+internal sealed class FlowsRunShow : FlowsProcessor
+{
+    public FlowsRunShow(IServiceProvider services) : base(services, "show", "A run: its status and, when it is queued or waiting, what it waits for")
+    {
+        TakesValue();
+        RequiredPermissions = [FlowsPermissions.Read];
+        Parameters = [JsonParam()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var id = Positionals(command).FirstOrDefault() ?? throw new ArgumentException("name the run: flows run show <id>");
+        var run = await Service.RunAsync(caller, id, ct);
+        if (Flag(command, "json")) return Json(output, run);
+        output.Info($"Run {run.Id} of {run.FlowName}{(run.Debug ? " (debug)" : "")}: {run.Status}");
+        if (run.WaitingFor != null) output.Warning($"It is {WaitingText(run.WaitingFor)}");
+        if (run.Error != null) output.Error($"Error {run.Error["code"]}{(TextOfNode(run.Error["nodeId"]) is { Length: > 0 } n ? $" at {n}" : "")}: {run.Error["message"]}");
+        return 0;
+    }
+
+    private static string? TextOfNode(JsonNode? node) => node == null ? null : FlowExpression.ToText(node);
+}
+
+internal sealed class FlowsRunTrace : FlowsProcessor
+{
+    public FlowsRunTrace(IServiceProvider services) : base(services, "trace", "The trace of a debug run: per step its evaluations, decision and events (--step <id> for one step)")
+    {
+        TakesValue();
+        RequiredPermissions = [FlowsPermissions.Read];
+        Parameters = [Param("step", "Only this step"), JsonParam()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var id = Positionals(command).FirstOrDefault() ?? throw new ArgumentException("name the run: flows run trace <id> [--step <id>]");
+        var only = Text(command, "step");
+        var explained = await Service.ExplainRunAsync(caller, id, ct);
+        var steps = ((JsonArray)explained["steps"]!).OfType<JsonObject>().Where(s => only == null || (string?)s["nodeId"] == only).ToList();
+        if (Flag(command, "json")) return Json(output, new JsonArray([.. steps.Select(s => (JsonNode?)s.DeepClone())]));
+        if (!(bool)explained["debug"]!) output.Warning("This is not a debug run: nothing was recorded. Start one with flows run <name> --debug.");
+        foreach (var s in steps)
+        {
+            output.Heading($"{s["nodeId"]} (visit {s["visit"]}): {s["status"]}{(s["port"] is { } port ? $" by {port}" : "")}", icon: "file");
+            if (s["trace"] is not JsonObject t) continue;
+            foreach (var e in (t["evaluations"] as JsonArray ?? []).OfType<JsonObject>()) output.Text($"  {e["path"]}: {e["source"]}  ->  {FlowExpression.CompactJson(e["value"])}");
+            if (t["decision"] is JsonObject d) output.Text($"  decision: {d["expression"]} = {FlowExpression.CompactJson(d["value"])}, took {d["port"]}");
+            if (t["mocked"] is JsonValue m && m.TryGetValue<bool>(out var mocked) && mocked) output.Text("  mocked: the step was not executed");
+            if (t["vars"] is JsonObject { Count: > 0 } vars) output.Text($"  vars: {FlowExpression.CompactJson(vars)}");
+            foreach (var e in (t["events"] as JsonArray ?? []).OfType<JsonObject>()) output.Text($"  {e["at"]} {e["what"]}{(e["detail"] != null ? $": {e["detail"]}" : "")}");
+        }
+        return 0;
+    }
+}
+
+internal sealed class FlowsRunDebug : FlowsProcessor
+{
+    public FlowsRunDebug(IServiceProvider services) : base(services, "debug", "Answers a paused debug run: flows run debug <id> step|continue|stop")
+    {
+        TakesValue();
+        RequiredPermissions = [FlowsPermissions.Run, FlowsPermissions.Edit];
+        Parameters = [Param("break", "Replace the breakpoints (repeat or comma separate)"), Param("mock", "Replace the mocks: <step>=<port>[:<json>]"), JsonParam()];
+    }
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var words = Positionals(command);
+        if (words.Count < 2) throw new ArgumentException("usage: flows run debug <id> step|continue|stop");
+        var body = new JsonObject { ["action"] = words[1] };
+        if (command.Args.ContainsKey("break")) body["breakpoints"] = new JsonArray([.. ListOf(command, "break").Select(b => (JsonNode?)JsonValue.Create(b))]);
+        if (command.Args.ContainsKey("mock")) body["mocks"] = ParseMocks(ListOf(command, "mock"));
+        var answered = await Service.DebugActionAsync(caller, words[0], body, ct);
+        if (Flag(command, "json")) return Json(output, answered);
+        output.Success($"Run {answered["runId"]}: {answered["action"]}.");
+        return 0;
     }
 }
 
@@ -475,7 +616,9 @@ internal sealed class FlowsRunsList : FlowsProcessor
         RequiredPermissions = [FlowsPermissions.Read];
         Parameters =
         [
-            Param("flow", "Only runs of this flow"), Param("status", "queued, running, waiting, completed, failed, cancelled, timed_out (a comma separated list)"), JsonParam(), .. CliPaging.Parameters(),
+            Param("flow", "Only runs of this flow"), Param("status", "queued, running, waiting, completed, failed, cancelled, timed_out (a comma separated list)"),
+            Param("waiting-for", "Only runs waiting for these kinds: task, event, timer, retry, subflow, debugger, queue, worker"), Param("waiting-over", "Only runs waiting longer than this (30m, 1h, 2d)"),
+            Param("debug", "Only debug runs", CommandParameterType.Boolean), JsonParam(), .. CliPaging.Parameters(),
         ];
     }
 
@@ -483,7 +626,11 @@ internal sealed class FlowsRunsList : FlowsProcessor
     {
         var page = CliPaging.From(command);
         var (p, s) = PageQuery(page);
-        var result = await Service.RunsAsync(caller, new FlowQuery { Flow = Text(command, "flow"), Status = Text(command, "status"), Page = p, Size = s }, ct);
+        var result = await Service.RunsAsync(caller, new FlowQuery
+        {
+            Flow = Text(command, "flow"), Status = Text(command, "status"), WaitingFor = Text(command, "waiting-for") ?? Text(command, "waitingFor"),
+            WaitingOver = Text(command, "waiting-over") ?? Text(command, "waitingOver"), Debug = Flag(command, "debug") ? "true" : null, Page = p, Size = s,
+        }, ct);
         if (Flag(command, "json")) return Json(output, result);
         if (result.Items.Count == 0)
         {
@@ -491,8 +638,8 @@ internal sealed class FlowsRunsList : FlowsProcessor
             return 0;
         }
         output.Table(
-            result.Items.Select(r => new object?[] { r.Id, r.FlowName, r.Status, r.StartedBy?.UserName ?? "", r.CreatedAt, r.CompletedAt ?? "" }).ToList(),
-            [Col.Code("Run"), Col.Text("Flow"), Col.Status("Status", RunTones), Col.Text("Started by"), Col.DateTime("Created"), Col.DateTime("Completed")],
+            result.Items.Select(r => new object?[] { r.Id, r.FlowName + (r.Debug ? " (debug)" : ""), r.Status, r.WaitingFor != null ? WaitingText(r.WaitingFor) : "", r.StartedBy?.UserName ?? "", r.CreatedAt, r.CompletedAt ?? "" }).ToList(),
+            [Col.Code("Run"), Col.Text("Flow"), Col.Status("Status", RunTones), Col.Text("Waiting for"), Col.Text("Started by"), Col.DateTime("Created"), Col.DateTime("Completed")],
             new CliTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows runs show {((object?[])row)[0]}" });
         return 0;
     }

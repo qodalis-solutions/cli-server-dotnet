@@ -22,6 +22,41 @@ public class FlowsWorkerTests
     }
 
     [Fact]
+    public async Task AClaimThatCompletesDuringShutdown_StartsNothing_AndReleasesWhatItClaimed()
+    {
+        await using var env = new FlowsServiceEnv();
+        await env.StartAsync();
+        var made = await env.Service.CreateAsync(Root, new FlowCreateRequest
+        {
+            Name = JsonValue.Create("late"),
+            Definition = JsonNode.Parse("""{"schema":1,"nodes":[{"id":"trigger","type":"trigger.manual","config":{}},{"id":"done","type":"control.end","config":{}}],"edges":[{"id":"e1","from":"trigger","to":"done","port":"out"}]}"""),
+        });
+        await env.Service.PublishAsync(Root, made.Id);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var claimed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        env.Store.AfterClaim = async () =>
+        {
+            claimed.TrySetResult();
+            await gate.Task;
+        };
+        var runId = await env.Service.StartRunAsync("late", new FlowRunRequest(), Root);
+        var ticking = env.Worker.TickAsync();
+        await claimed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        // the claim took the run and has not answered: shutdown begins and waits for it
+        var draining = env.Worker.DrainAsync();
+        await Task.Delay(50);
+        Assert.False(draining.IsCompleted);
+        gate.SetResult();
+        Assert.Equal(0, await ticking);
+        await draining;
+        Assert.Equal(0, env.Worker.Running);
+        // given back: no claim is left on it, so any worker may take it, and none of its steps ran
+        var run = await env.Store.GetRunAsync(runId);
+        Assert.Null(run!.ClaimToken);
+        Assert.Empty((await env.Service.StepsAsync(Root, runId)).Items);
+    }
+
+    [Fact]
     public async Task ALaterWakeUp_NeverReplacesANearerOne()
     {
         await using var env = new FlowsServiceEnv();
