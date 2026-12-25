@@ -188,6 +188,15 @@ public sealed class CliPluginContext
     /// publish its own types and never forge another plugin's. A plugin keeps this view (<c>services.AddSingleton(sp =&gt; context.EventsFor(sp))</c>) and does not
     /// publish through the host's raw <see cref="Qodalis.Cli.Abstractions.Events.ICliEventBus"/>, whose source is the server's.
     /// </summary>
+    /// <summary>
+    /// The cache as this plugin must use it: its own namespace (the plugin's id), local part included (<c>.Local</c> stays inside the namespace). Another plugin using the
+    /// same namespace, or one of the server's own, is refused with an error naming both.
+    /// </summary>
+    public Qodalis.Cli.Abstractions.Cache.ICliCache CacheFor(IServiceProvider services) =>
+        services.GetRequiredService<Qodalis.Cli.Abstractions.Cache.ICliCache>() is Qodalis.Cli.Cache.CliCache root
+            ? root.NamespaceFor(PluginId, PluginId)
+            : services.GetRequiredService<Qodalis.Cli.Abstractions.Cache.ICliCache>().Namespace(PluginId);
+
     public Qodalis.Cli.Abstractions.Events.ICliEventBus EventsFor(IServiceProvider services) =>
         Qodalis.Cli.Abstractions.Events.CliEventBusSourceExtensions.ForSource(services.GetRequiredService<Qodalis.Cli.Abstractions.Events.ICliEventBus>(), PluginId);
 

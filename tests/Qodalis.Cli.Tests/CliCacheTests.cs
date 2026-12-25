@@ -353,11 +353,11 @@ public class CliCacheTests
     public void ANamespaceHasOneOwner_ASecondOneIsAMountErrorNamingBoth()
     {
         var cache = Make();
-        cache.NamespaceFor("users", "users");
-        cache.NamespaceFor("users", "users");
-        var error = Assert.Throws<InvalidOperationException>(() => cache.NamespaceFor("users", "anyone-users"));
-        Assert.Contains("users", error.Message);
-        Assert.Contains("anyone-users", error.Message);
+        cache.NamespaceFor("shop", "shop");
+        cache.NamespaceFor("shop", "shop");
+        var error = Assert.Throws<InvalidOperationException>(() => cache.NamespaceFor("shop", "anyone-shop"));
+        Assert.Contains("shop", error.Message);
+        Assert.Contains("anyone-shop", error.Message);
     }
 
     [Fact]
