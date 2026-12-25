@@ -398,19 +398,19 @@ public class PluginEntriesTests : IAsyncLifetime
     [Fact]
     public async Task AnEfStoreWhoseProviderIsNotInstalled_Fails_AndTheServerStarts()
     {
-        // The postgres provider (Npgsql.EntityFrameworkCore.PostgreSQL) is not referenced: the plugin fails while it
+        // The mssql provider (Microsoft.EntityFrameworkCore.SqlServer) is not referenced (the postgres one is, for the PostgreSQL test mode): the plugin fails while it
         // registers, instead of the server's start failing when the store is first resolved
-        var (host, _) = await StartAsync(cli => cli.AddPlugin<AuditEfCorePluginEntry>(new { dialect = "postgres", connectionString = "Host=localhost" }));
+        var (host, _) = await StartAsync(cli => cli.AddPlugin<AuditEfCorePluginEntry>(new { dialect = "mssql", connectionString = "Server=localhost" }));
         var state = (await States(host)).Single();
         Assert.Equal(CliServerPluginStatuses.Failed, state.Status);
-        Assert.StartsWith("the postgres provider is not installed", state.Error);
-        Assert.Contains("install the database-postgres plugin", state.Error);
+        Assert.StartsWith("the mssql provider is not installed", state.Error);
+        Assert.Contains("install the database-mssql plugin", state.Error);
         Assert.Null(host.Services.GetService<IAuditStore>());
         // Its settings stay, so the dialect can be corrected before the next restart
         Assert.Equal("audit-efcore", state.Settings);
         await SetAsync(host, "audit-efcore", "dialect", "sqlite");
 
-        Assert.Throws<InvalidOperationException>(() => CliEfDialects.EnsureInstalled("postgres"));
+        Assert.Throws<InvalidOperationException>(() => CliEfDialects.EnsureInstalled("mssql"));
         Assert.Throws<InvalidOperationException>(() => CliEfDialects.EnsureInstalled("oracle"));
         CliEfDialects.EnsureInstalled("sqlite");
     }
