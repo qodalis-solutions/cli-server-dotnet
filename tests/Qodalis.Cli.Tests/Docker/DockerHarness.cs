@@ -40,6 +40,12 @@ public sealed class DockerHarnessOptions
 
     public TimeSpan? ComposeDownTimeout { get; init; }
 
+    /// <summary>Start the stats sampler with the host (default false: the tests call <c>SampleTickAsync</c> themselves).</summary>
+    public bool Sampler { get; init; }
+
+    /// <summary>The service's clock (default: <see cref="FakeEngine.FixtureNow"/>).</summary>
+    public Func<DateTimeOffset>? Now { get; init; }
+
     /// <summary>Do not give the plugin a data folder (the private compose files then use a fresh folder under the system temporary folder; the logins are kept in memory).</summary>
     public bool NoDataDir { get; init; }
 }
@@ -207,10 +213,11 @@ public sealed class DockerHarness : IAsyncDisposable
                 if (options.Mcp) cli.AddMcp();
                 cli.AddDocker(o =>
                 {
-                    o.Settings = () => harness!.Settings;
+                    o.Settings = () => harness?.Settings ?? settings; // the host starts (and the sampler reads the settings) before the harness exists
                     o.DataDir = options.NoDataDir ? null : pluginDataDir;
                     o.ServerDataDir = options.NoDataDir ? null : dataDir;
-                    o.Now = () => FakeEngine.FixtureNow;
+                    o.Now = options.Now ?? (() => FakeEngine.FixtureNow);
+                    o.Sampler = options.Sampler;
                     o.NewId = () => $"op-{harness!.NextOperationNumber()}";
                     o.ProgressTickMs = 0;
                     o.Suffix = () => Interlocked.Increment(ref suffixes).ToString("x").PadLeft(6, '0');

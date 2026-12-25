@@ -32,7 +32,7 @@ public sealed class DockerComposeTests : ComposeTestBase
     public void TheCompose_SettingsAreDeclared_WithTheirTypesAndDefaults_AndComposeHostsDefaultsToLocal()
     {
         var defs = DockerSettingsReader.Definitions.ToDictionary(d => d.Key);
-        Assert.Equal(18, defs.Count);
+        Assert.Equal(20, defs.Count);
         Assert.Equal(("string", "docker compose"), (defs["composeCommand"].Type, defs["composeCommand"].Default!.ToString()));
         Assert.Equal(("string[]", "[\"local\"]"), (defs["composeHosts"].Type, defs["composeHosts"].Default!.ToJsonString()));
         Assert.Equal(("string[]", "[]"), (defs["composeEnv"].Type, defs["composeEnv"].Default!.ToJsonString()));

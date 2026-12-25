@@ -442,7 +442,7 @@ public sealed class DockerReviewFixesTests : ComposeTestBase
     public void TheSettings_AreInNodesOrder()
     {
         Assert.Equal(
-            ["endpoint", "tlsCa", "tlsCert", "tlsKey", "tlsVerify", "hosts", "readOnly", "hide", "protect", "composeRoots", "allowUnprotected", "bindMounts", "allowPrivileged", "composeCommand", "composeHosts", "composeEnv", "composeTimeoutSeconds", "timeoutSeconds"],
+            ["endpoint", "tlsCa", "tlsCert", "tlsKey", "tlsVerify", "hosts", "readOnly", "hide", "protect", "composeRoots", "allowUnprotected", "bindMounts", "allowPrivileged", "composeCommand", "composeHosts", "composeEnv", "composeTimeoutSeconds", "statsIntervalSeconds", "statsHistoryHours", "timeoutSeconds"],
             DockerSettingsReader.Definitions.Select(d => d.Key));
     }
 
