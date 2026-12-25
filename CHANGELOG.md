@@ -62,6 +62,7 @@ Every package shares one version with the Node and Python servers.
 ### Demo
 
 - **Demo: the example flows and jobs, and users and groups for the people examples.** `demo/flows/*.flow.yaml` holds the eleven example flows of the spec (hello, roll-dice, weather-check, welcome-user, failed-job-alert, refund-approval, nightly-report, employee-onboarding, order-fulfilment, incident-response, notify-on-call) and `demo/Jobs/*.job.yaml` the five example jobs (prune-flow-runs, ping-site, daily-hello, greet, pack-order), both read-only file sources; `hello-from-code`, the step `demo.roll_dice` and the actions `custom.greet` and `custom.create_account` are added in code (`DemoFlows`). `DemoUsersSeed` adds the groups `finance` and `it` and the users `ann` (finance) and `bob` (it), password `demo`, and puts `root` in both groups, as the Node demo. `DemoFlowsExamplesTests` checks that every example loads and validates and runs the simple ones, a job, and the onboarding tasks as ann and bob.
+- **Demo: the Console and its flows and jobs pages from a local build.** `QCLI_DEMO_CONSOLE_DIST` (the Console's `dist`, `AdminConfig.ConsolePath`), `QCLI_DEMO_FLOWS_CONSOLE` and `QCLI_DEMO_JOBS_CONSOLE` (`modules/<id>/dist` of the Console repo, `CliBuilder.ConfigureConsoleModule`, which serves the build at `/qcli/modules/<id>/` and lists it as an extension); each is optional, unset changes nothing. No new option in the plugins.
 
 ### Fixes found on the way
 

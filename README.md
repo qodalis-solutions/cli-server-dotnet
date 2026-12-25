@@ -1401,6 +1401,7 @@ dotnet build src/Qodalis.Cli.sln                                   # build every
 dotnet test tests/Qodalis.Cli.Tests/Qodalis.Cli.Tests.csproj        # xUnit tests
 dotnet run --project src/Qodalis.Cli.Server/Qodalis.Cli.Server.csproj  # bundled host with Swagger UI
 cd demo && dotnet run                                              # demo server on http://localhost:8046
+# a local Console build: QCLI_DEMO_CONSOLE_DIST=<Console>/dist QCLI_DEMO_FLOWS_CONSOLE=<Console>/modules/flows/dist QCLI_DEMO_JOBS_CONSOLE=<Console>/modules/jobs/dist (each optional)
 ```
 
 | Path | Contents |

@@ -13,6 +13,7 @@ using Qodalis.Cli.Extensions;
 using Qodalis.Cli.Models;
 using Qodalis.Cli.Plugin.Admin.Extensions;
 using Qodalis.Cli.Plugin.Audit.Extensions;
+using Qodalis.Cli.Plugin.Flows;
 using Qodalis.Cli.Plugin.Jobs;
 using Qodalis.Cli.Plugin.Users.Extensions;
 
@@ -246,6 +247,17 @@ public sealed class ConsoleModulesTests : IDisposable
         // runtime jobs add no page of their own: the one Jobs page, whether or not the flows plugin is there
         Assert.Single(new CliBuilder(new ServiceCollection()).ConfigureConsoleModule("jobs", Build()).AddJob(new NoopJob()).AddJob(new NoopJob()).ConsoleExtensions);
         Assert.Empty(new CliBuilder(new ServiceCollection()).ConfigureConsoleModule("jobs", null).AddJob(new NoopJob()).ConsoleExtensions);
+    }
+
+    [Fact]
+    public void TheFlowsPage_IsServedFromALocalBuild_AndLeftOutWithoutOne()
+    {
+        // The flows package carries no build yet: ConfigureConsoleModule (the demo's QCLI_DEMO_FLOWS_CONSOLE) serves one from a folder
+        var served = new CliBuilder(new ServiceCollection()).ConfigureConsoleModule("flows", Build("export default 'flows';")).AddFlows();
+        var page = Assert.Single(served.ConsoleExtensions, e => e.Id == "flows");
+        Assert.Matches(@"^/qcli/modules/flows/extension\.js\?v=[0-9a-f]{12}$", page.Entry);
+        Assert.Equal("flows:read", page.Permission);
+        Assert.DoesNotContain(new CliBuilder(new ServiceCollection()).AddFlows().ConsoleExtensions, e => e.Id == "flows");
     }
 
     [Fact]
