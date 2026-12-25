@@ -612,6 +612,20 @@ public abstract class FlowsStoreContract : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SaveRun_WritesTheFlowsLastRunWhenARunStartsAndEnds_NotAtEveryCheckpoint()
+    {
+        var (f, r, mine) = await ClaimedRunAsync();
+        Assert.True(await Store.SaveRunAsync(mine with { StartedAt = At(10) }, "mine"));
+        Assert.Equal(new FlowLastRun(r.Id, "running", At(10)), (await Store.GetFlowAsync(f.Id))?.LastRun);
+        // a checkpoint in between (here the run parks) leaves the flow's row as it was
+        Assert.True(await Store.SaveRunAsync(mine with { StartedAt = At(10), Status = "waiting", WakeAt = At(500), ClaimToken = null, LeaseUntil = null }, "mine"));
+        Assert.Equal("running", (await Store.GetFlowAsync(f.Id))?.LastRun?.Status);
+        var again = (await Store.ClaimRunsAsync(At(600), 5, Claim("again"), Unlimited)).Single();
+        Assert.True(await Store.SaveRunAsync(again with { Status = "completed", CompletedAt = At(601), ClaimToken = null, LeaseUntil = null }, "again"));
+        Assert.Equal("completed", (await Store.GetFlowAsync(f.Id))?.LastRun?.Status);
+    }
+
+    [Fact]
     public async Task ListSteps_PagesBySeq()
     {
         var (_, r, mine) = await ClaimedRunAsync();
