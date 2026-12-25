@@ -535,7 +535,8 @@ public sealed class ServerAccessTests
         await ShellTestClient.ExpectReadyAsync(open);
         var options = h.Service<Qodalis.Cli.Plugin.Users.UsersModuleOptions>();
         options.ServerAccessPermission = "server:use";
-        Assert.Equal(4401, (await ShellTestClient.ReadUntilCloseAsync(open, 10000)).Code);
+        // (the option is set directly, so the principal cache of the users plugin, 10 s, is what delays the loss)
+        Assert.Equal(4401, (await ShellTestClient.ReadUntilCloseAsync(open, 40000)).Code);
 
         // opening without access: 4403 at the upgrade
         var close = await ShellTestClient.CloseOfAsync(h.Host, $"{Path}?ticket={denied}");

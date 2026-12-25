@@ -322,7 +322,19 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
         bus.Subscribe("t:*", (_, _) => { Interlocked.Increment(ref seen); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.late" });
         await bus.StartAsync(); // must not throw
         // the poll writes the instance and the group rows once the database answers
-        async Task<int> Rows() { await using var db = await real.CreateDbContextAsync(); return await db.Set<EventGroupEntity>().CountAsync(g => g.Name == "t.late"); }
+        // (the tables do not exist until the first successful start of the transport)
+        async Task<int> Rows()
+        {
+            try
+            {
+                await using var db = await real.CreateDbContextAsync();
+                return await db.Set<EventGroupEntity>().CountAsync(g => g.Name == "t.late");
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+        }
         Assert.True(await UntilAsync(() => Rows().Result == 1), "the group row was never written after the database came back");
         await bus.PublishAsync("t:one");
         Assert.True(await UntilAsync(() => Volatile.Read(ref seen) == 1), "the event never arrived after the database came back");

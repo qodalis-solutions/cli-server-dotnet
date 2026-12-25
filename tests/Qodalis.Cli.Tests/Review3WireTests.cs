@@ -311,6 +311,9 @@ public sealed class Review3BackgroundLoopTests
         var startup = new Qodalis.Cli.Extensions.CliEventBusStartup(services);
         await startup.StartAsync(CancellationToken.None);
         Assert.Equal(1, Volatile.Read(ref store.Reads));
+        // the reload loop's timer is created on its own task: move the clock only once it exists
+        for (var i = 0; i < 1000 && time.ActiveTimers == 0; i++) await Task.Delay(10);
+        Assert.True(time.ActiveTimers > 0, "the reload timer was never created");
         time.Advance(Qodalis.Cli.Events.CliEventCustomTypes.ReloadInterval + TimeSpan.FromSeconds(1));
         for (var i = 0; i < 200 && Volatile.Read(ref store.Reads) < 2; i++) await Task.Delay(10);
         Assert.True(Volatile.Read(ref store.Reads) >= 2, "the reload loop never ran after the first read failed");

@@ -122,6 +122,8 @@ public sealed partial class FlowsTasksTests
         await t.WaitFor(async () => (await t.Flows.RunAsync(Sys, runId)).Status == "waiting" ? "ok" : null);
         t.Time.Skew = TimeSpan.FromDays(16) + TimeSpan.FromMinutes(1);
         var id = (await t.WaitFor<JsonNode>(async () => (await t.Get("/tasks", "ann")).Body!["items"]!.AsArray().FirstOrDefault()))["id"]!.GetValue<string>();
+        // the run must be parked on the task before the clock moves on, or the worker that is still finishing the wake sees a run older than its life
+        await t.WaitFor(async () => (await t.Flows.StepsAsync(Sys, runId)).Items.Any(s => s.NodeId == "ask" && s.Status == "waiting") ? "ok" : null);
         t.Time.Skew = TimeSpan.FromDays(40);
         await Task.Delay(300);
         // nothing wakes a run that waits for a person without a due time: it is still parked, and the task is still open
