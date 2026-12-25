@@ -76,8 +76,10 @@ public static class CliEventWire
         return doc;
     }
 
+    private static readonly string[] TimeFormats = ["yyyy-MM-dd'T'HH:mm:ss.fff'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'"];
+
     /// <summary>The event of a CloudEvents document, or null (<see cref="NotACloudEvent"/>).</summary>
-    public static CliEvent? FromCloudEvent(JsonNode? doc)
+    public static CliEvent? FromCloudEvent(JsonNode? doc, DateTime? now = null)
     {
         static bool Text(JsonNode? n, out string text)
         {
@@ -97,9 +99,15 @@ public static class CliEventWire
             if (d["qclihops"] is not JsonValue hv || hv.GetValueKind() != System.Text.Json.JsonValueKind.Number) return null;
             var number = hv.GetValue<System.Text.Json.JsonElement>().GetDouble();
             if (number < 0 || number != Math.Floor(number)) return null;
+            // A chain longer than the limit is refused (and the cast below can never go negative)
+            if (number > CliEventPolicy.MaxHops) return null;
             hops = (int)number;
         }
-        if (!DateTimeOffset.TryParse(time, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when)) return null;
+        // The exact form this contract writes (UTC, with or without milliseconds), not whatever the parser tolerates; a time more than 5 minutes ahead is no honest clock
+        if (!DateTime.TryParseExact(time, TimeFormats, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed)) return null;
+        if (parsed > (now ?? DateTime.UtcNow).AddMinutes(5)) return null;
+        var when = new DateTimeOffset(parsed, TimeSpan.Zero);
         var data = new Dictionary<string, object?>();
         foreach (var (key, value) in (d["data"] as JsonObject) ?? []) data[key] = value?.DeepClone();
         return new CliEvent
