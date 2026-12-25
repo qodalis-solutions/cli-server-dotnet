@@ -137,6 +137,74 @@ public class EventSocketTests
     }
 
     /// <summary>A socket a test drives: frames it receives are queued by <see cref="Receive"/>, what the server sends is listed, and a <see cref="Gate"/> can hold the sends.</summary>
+    private sealed class SwitchBridge : ICliAuthBridge
+    {
+        public volatile CliPrincipal? Current;
+        public TimeSpan Delay { get; set; }
+        public Task<CliAuthLogin> LoginAsync(Microsoft.AspNetCore.Http.HttpContext context, string username, string password) => throw new NotSupportedException();
+        public Task<CliPrincipal?> AuthenticateAsync(Microsoft.AspNetCore.Http.HttpContext context) => throw new NotSupportedException();
+        public Task LogoutAsync(Microsoft.AspNetCore.Http.HttpContext context, string token) => throw new NotSupportedException();
+        public async Task<CliPrincipal?> RevalidateAsync(CliPrincipal principal, bool touch)
+        {
+            var seen = Current;
+            if (Delay > TimeSpan.Zero) await Task.Delay(Delay);
+            return seen;
+        }
+    }
+
+    private static (Qodalis.Cli.Services.CliEventSocketManager Manager, Qodalis.Cli.Services.CliEventBus Bus) WithBridge(SwitchBridge bridge)
+    {
+        var catalog = new Qodalis.Cli.Events.CliEventCatalog();
+        var builder = new Qodalis.Cli.Events.CliEventCatalogBuilder();
+        Jobs.Item2(builder);
+        catalog.Add("jobs", builder.Entries);
+        var users = new Qodalis.Cli.Events.CliEventCatalogBuilder();
+        users.Add("user:updated", "u", "Users", audience: CliEventAudienceSpec.WithPermission("users:read"), schema: CliEventPolicy.Fields("userId"));
+        catalog.Add("users", users.Entries);
+        var bus = new Qodalis.Cli.Services.CliEventBus(null, null, new Qodalis.Cli.Services.CliEventBusOptions { Catalog = () => catalog });
+        var services = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<ICliAuthBridge>(new Microsoft.Extensions.DependencyInjection.ServiceCollection(), bridge));
+        return (new Qodalis.Cli.Services.CliEventSocketManager(Microsoft.Extensions.Logging.Abstractions.NullLogger<Qodalis.Cli.Services.CliEventSocketManager>.Instance, bus, new CliServerOptions { RequireAuthentication = true }, catalog, services), bus);
+    }
+
+    [Fact]
+    public async Task ASocketWhoseUserWasDisabled_IsClosedAtOnce_WhenTheEventArrives_NotAtTheNextSweep()
+    {
+        var bridge = new SwitchBridge { Current = Person("u1", "jobs:read") };
+        var (manager, bus) = WithBridge(bridge);
+        using var _m = manager;
+        var socket = new ScriptedSocket();
+        using var cts = new CancellationTokenSource();
+        var connection = manager.HandleConnectionAsync(socket, cts.Token, "x", Person("u1", "jobs:read"));
+        await UntilAsync(socket, s => s.Count == 1);
+        bridge.Current = null; // disabled or deleted, on this copy or another
+        await bus.PublishAsync("user:updated", new { userId = "u1" });
+        await connection.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal((WebSocketCloseStatus)4401, socket.SentCloseStatus);
+    }
+
+    [Fact]
+    public async Task RevalidationsOfOneSocket_RunOneAtATime_AndTheNewestAnswerWins()
+    {
+        var bridge = new SwitchBridge { Current = Person("u1", "jobs:read"), Delay = TimeSpan.FromMilliseconds(200) };
+        var (manager, bus) = WithBridge(bridge);
+        using var _m = manager;
+        var socket = new ScriptedSocket();
+        using var cts = new CancellationTokenSource();
+        var connection = manager.HandleConnectionAsync(socket, cts.Token, "x", Person("u1", "jobs:read"));
+        await UntilAsync(socket, s => s.Count == 1);
+        // the first revalidation reads the old permission and finishes last; a change in between must not be undone by it
+        var first = manager.PrincipalChangedAsync("u1");
+        await Task.Delay(50);
+        bridge.Current = Person("u1", "files:read");
+        var second = manager.PrincipalChangedAsync("u1");
+        await Task.WhenAll(first, second);
+        await bus.PublishAsync("job:completed", new { jobId = "j" });
+        await Task.Delay(100);
+        Assert.Single(socket.Sent); // only the hello: the person lost jobs:read and the old answer did not bring it back
+        cts.Cancel();
+        await connection;
+    }
+
     private sealed class ScriptedSocket : WebSocket
     {
         private readonly Channel<byte[]> _inbound = Channel.CreateUnbounded<byte[]>();
