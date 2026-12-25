@@ -50,7 +50,7 @@ public abstract partial class ContentTests
     [Fact]
     public async Task Answers_CarryAnETag_AndAMatchingIfNoneMatchIs304()
     {
-        await using var h = await StartAsync(o => o.MaxAgeSeconds = 120);
+        await using var h = await StartAsync(o => { o.MaxAgeSeconds = 120; o.PublicApiBaseUrl = "https://api.example.com"; });
         await h.PublishedAsync("Cached");
         var first = await h.SendAsync(HttpMethod.Get, $"{Public}/articles");
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);

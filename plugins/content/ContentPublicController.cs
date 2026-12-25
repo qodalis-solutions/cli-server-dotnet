@@ -189,15 +189,22 @@ public sealed class ContentPublicController(ContentService content) : Controller
     private async Task<Dictionary<string, string>> CategoryNamesAsync(CancellationToken ct) =>
         (await content.Store.ListCategoriesAsync(ct)).ToDictionary(c => c.Category.Id, c => c.Category.Name);
 
+    /// <summary>
+    /// The links of these answers come from the request (its scheme, host and port) unless the server has a public URL to build them from: such an answer is
+    /// sent <c>no-store</c> and never kept in a cache a different Host or forwarded scheme could poison (contract 22).
+    /// </summary>
+    private bool LinksFromRequest(bool feed) =>
+        string.IsNullOrWhiteSpace(content.Options.PublicBaseUrlValue) || feed && string.IsNullOrWhiteSpace(content.Options.PublicApiBaseUrl);
+
     [AcceptVerbs("GET", "HEAD", Route = "feed.xml")]
     public async Task<IActionResult> Rss([FromQuery] string? language, [FromQuery] string? category, CancellationToken ct) =>
         Cached("application/rss+xml; charset=utf-8", ContentFeeds.Rss(content.Options.FeedTitle, content.Options.FeedDescription ?? content.Options.FeedTitle, SiteUrl(), FeedUrl("feed.xml"),
-            await NewestAsync(language, category, 50, ct), ArticleUrl, await CategoryNamesAsync(ct)));
+            await NewestAsync(language, category, 50, ct), ArticleUrl, await CategoryNamesAsync(ct)), LinksFromRequest(true));
 
     [AcceptVerbs("GET", "HEAD", Route = "atom.xml")]
     public async Task<IActionResult> Atom([FromQuery] string? language, [FromQuery] string? category, CancellationToken ct) =>
         Cached("application/atom+xml; charset=utf-8",
-            ContentFeeds.Atom(content.Options.FeedTitle, SiteUrl(), FeedUrl("atom.xml"), await NewestAsync(language, category, 50, ct), ArticleUrl, await CategoryNamesAsync(ct)));
+            ContentFeeds.Atom(content.Options.FeedTitle, SiteUrl(), FeedUrl("atom.xml"), await NewestAsync(language, category, 50, ct), ArticleUrl, await CategoryNamesAsync(ct)), LinksFromRequest(true));
 
     [AcceptVerbs("GET", "HEAD", Route = "sitemap.xml")]
     public async Task<IActionResult> Sitemap(CancellationToken ct)
@@ -209,6 +216,6 @@ public sealed class ContentPublicController(ContentService content) : Controller
             all.AddRange(result.Items);
             if (result.Items.Count < 100 || all.Count >= result.Total) break;
         }
-        return Cached("application/xml; charset=utf-8", ContentFeeds.Sitemap(all, ArticleUrl));
+        return Cached("application/xml; charset=utf-8", ContentFeeds.Sitemap(all, ArticleUrl), LinksFromRequest(false));
     }
 }
