@@ -302,8 +302,13 @@ public sealed class EventStatsTests
             return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         }
         await Run(true); // warm up
-        var on = await Run(true);
-        var off = await Run(false);
+        // The best of three, interleaved, so a busy machine (the whole suite runs in parallel) hits both sides alike
+        double on = double.MaxValue, off = double.MaxValue;
+        for (var i = 0; i < 3; i++)
+        {
+            on = Math.Min(on, await Run(true));
+            off = Math.Min(off, await Run(false));
+        }
         // Integer increments and dictionary lookups: a generous bound so a busy machine does not flake
         Assert.True(on < off * 2 + 500, $"on {on:0} ms, off {off:0} ms");
     }
