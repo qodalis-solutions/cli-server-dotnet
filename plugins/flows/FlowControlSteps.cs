@@ -107,7 +107,8 @@ public static class FlowControlSteps
         JsonArray items;
         int index;
         var kept = false;
-        if (ctx.Context.Vars[key] is JsonObject cursor && cursor["items"] is JsonArray keptItems && FlowExpression.IsNumber(cursor["index"], out var keptIndex))
+        // The cursor is followed only when the token comes back from the loop's own body; entered from anywhere else the loop starts over with the items rendered now
+        if (ctx.FromBody != false && ctx.Context.Vars[key] is JsonObject cursor && cursor["items"] is JsonArray keptItems && FlowExpression.IsNumber(cursor["index"], out var keptIndex))
         {
             kept = true;
             items = keptItems;

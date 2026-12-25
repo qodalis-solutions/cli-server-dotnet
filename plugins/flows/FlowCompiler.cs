@@ -29,6 +29,9 @@ public sealed class CompiledNode
     /// <summary>The step type reads <c>secrets</c> in its settings (contract 22.2).</summary>
     public bool Secrets { get; init; }
 
+    /// <summary>For a <c>control.loop</c>: the nodes of its body (reachable from its <c>each</c> port without passing through the loop, and able to come back to it). Null for other types.</summary>
+    public IReadOnlySet<string>? Body { get; internal set; }
+
     public required CompiledPolicy Policy { get; init; }
 
     public required FlowConfigRenderer Render { get; init; }
@@ -69,6 +72,41 @@ public sealed class CompiledGraph
 
 public static class FlowCompiler
 {
+    /// <summary>
+    /// The body of a loop: the nodes on a path that leaves its <c>each</c> port and comes back to the loop without passing through it. A token coming back from one of them
+    /// continues the loop; from anywhere else it starts it over.
+    /// </summary>
+    private static HashSet<string> BodyOf(string loopId, Dictionary<string, string> edges)
+    {
+        var forward = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var backward = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var (key, to) in edges)
+        {
+            var from = key[..key.IndexOf('\0')];
+            if (!forward.TryGetValue(from, out var f)) forward[from] = f = [];
+            f.Add(to);
+            if (!backward.TryGetValue(to, out var b)) backward[to] = b = [];
+            b.Add(from);
+        }
+        HashSet<string> Reach(IEnumerable<string> starts, Dictionary<string, List<string>> next)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var queue = new Queue<string>(starts);
+            while (queue.Count > 0)
+            {
+                var id = queue.Dequeue();
+                if (id == loopId || !seen.Add(id)) continue;
+                foreach (var n in next.GetValueOrDefault(id) ?? []) queue.Enqueue(n);
+            }
+            return seen;
+        }
+        var each = edges.GetValueOrDefault(loopId + "\0each");
+        var outside = each != null ? Reach([each], forward) : [];
+        var back = Reach(backward.GetValueOrDefault(loopId) ?? [], backward);
+        outside.IntersectWith(back);
+        return outside;
+    }
+
     private static JsonNode? Own(JsonNode? value) => value?.Parent == null ? value : value.DeepClone();
 
     private static FlowConfigRenderer CompileValue(JsonNode? value, JsonObject? schema)
@@ -207,6 +245,7 @@ public static class FlowCompiler
         foreach (var node in (definition["nodes"] as JsonArray ?? []).OfType<JsonObject>())
         {
             var compiled = CompileNode(node, errorFrom.Contains(TextOf(node, "id") ?? ""), registry);
+            if (compiled.Type == "control.loop") compiled.Body = BodyOf(compiled.Id, edges);
             nodes[compiled.Id] = compiled;
         }
         var limits = definition["limits"] as JsonObject;

@@ -54,7 +54,7 @@ public sealed record FlowRunEndFlags(bool Task, bool Subflow = false);
 /// <summary>A token of a run: where it is, which visit of that node, which attempt, and whether it waits.</summary>
 /// <param name="Signal">The wait is for a signal: resuming by time is the port <c>timeout</c>.</param>
 /// <param name="Result">What <c>IFlowsStore.SignalRunAsync</c> delivered (<c>{ port?, output?, vars?, error? }</c>): the node completes with it when the run resumes.</param>
-internal sealed record FlowToken(string Id, string NodeId, int Visit, int Attempt, bool Wait = false, bool Signal = false, JsonObject? Result = null);
+internal sealed record FlowToken(string Id, string NodeId, int Visit, int Attempt, bool Wait = false, bool Signal = false, JsonObject? Result = null, string? From = null, string? Via = null);
 
 /// <summary>The engine's view of <c>FlowRunRecord.State</c>: <c>{ tokens, vars, steps, visits, stepCount }</c>.</summary>
 internal sealed class FlowRunState
@@ -91,7 +91,8 @@ internal sealed class FlowRunState
                 FlowExpression.IsNumber(token["attempt"], out var attempt) ? (int)attempt : 1,
                 FlowExpression.IsBool(token["wait"], out var wait) && wait,
                 FlowExpression.IsBool(token["signal"], out var signal) && signal,
-                token["result"] is JsonObject result ? (JsonObject)result.DeepClone() : null));
+                token["result"] is JsonObject result ? (JsonObject)result.DeepClone() : null,
+                FlowModel.Text(token, "from"), FlowModel.Text(token, "via")));
         }
         if (json["visits"] is JsonObject visits)
             foreach (var (key, value) in visits)
@@ -111,6 +112,7 @@ internal sealed class FlowRunState
                 if (t.Wait) o["wait"] = true;
                 if (t.Signal) o["signal"] = true;
                 if (t.Result != null) o["result"] = t.Result.DeepClone();
+                if (t.From != null) { o["from"] = t.From; o["via"] = t.Via; }
                 return (JsonNode?)o;
             })]),
             ["vars"] = Vars.DeepClone(),
@@ -415,10 +417,21 @@ public sealed class FlowEngine
     internal static DateTimeOffset ParseIso(string text) =>
         DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
 
+    /// <summary>
+    /// Whether the token of a loop comes back from the loop's own body. Not when it comes from outside it, nor over the <c>each</c> port of another loop (the loop is
+    /// then inside that one, and starts over with each of its iterations).
+    /// </summary>
+    private static bool FromBody(Work w, CompiledNode node)
+    {
+        var tok = w.State.Tokens.FirstOrDefault();
+        if (tok?.From == null || node.Body == null || !node.Body.Contains(tok.From)) return false;
+        return !(tok.Via == "each" && tok.From != node.Id && w.Graph.Nodes.TryGetValue(tok.From, out var source) && source.Type == "control.loop");
+    }
+
     private static void Move(Work w, FlowToken tok, string nodeId, string port)
     {
         var next = w.Graph.Next(nodeId, port);
-        w.State.Tokens = next == null ? [] : [new FlowToken(tok.Id, next, w.State.VisitsOf(next) + 1, 1)];
+        w.State.Tokens = next == null ? [] : [new FlowToken(tok.Id, next, w.State.VisitsOf(next) + 1, 1, From: nodeId, Via: port)];
     }
 
     // ------------------------------------------------------------------ rows
@@ -534,7 +547,7 @@ public sealed class FlowEngine
             try
             {
                 var context = renderContext = ContextOf(w);
-                var looping = node.RenderWhileLooping != null && w.State.Vars[$"_loop_{node.Id}"] is JsonObject { } cursor && cursor["items"] is JsonArray;
+                var looping = node.RenderWhileLooping != null && FromBody(w, node) && w.State.Vars[$"_loop_{node.Id}"] is JsonObject { } cursor && cursor["items"] is JsonArray;
                 rendered = (looping ? node.RenderWhileLooping! : node.Render)(context.EvaluationRoot!, new FlowEvalOptions { Now = Now, SecretResolver = node.Secrets ? w.Masker.Reader(_options.Secrets) : null }) as JsonObject ?? new JsonObject();
                 var problems = node.Schema != null ? FlowConfigCheck.CheckRendered(node.Schema, rendered).Where(i => i.Severity == "error").ToList() : [];
                 if (problems.Count > 0) failure = new StepFailure("config_error", string.Join("; ", problems.Select(p => p.Message)));
@@ -647,6 +660,7 @@ public sealed class FlowEngine
             RunId = w.Run.Id,
             NodeId = node.Id,
             Visit = w.State.VisitsOf(node.Id),
+            FromBody = node.Body != null ? FromBody(w, node) : null,
             Secrets = masker.Reader(_options.Secrets),
         };
     }
@@ -791,7 +805,7 @@ public sealed class FlowEngine
             row.Error = null;
             if (wait.Note != null) row.Output = LimitRow(w.Masker.Value(wait.Note));
             SetRow(w, row);
-            state.Tokens = [new FlowToken(tok.Id, node.Id, tok.Visit, tok.Attempt, true, wait.Signal)];
+            state.Tokens = [new FlowToken(tok.Id, node.Id, tok.Visit, tok.Attempt, true, wait.Signal, From: tok.From, Via: tok.Via)];
             return await ParkAsync(w, wakeAt);
         }
 
@@ -842,7 +856,7 @@ public sealed class FlowEngine
             row.Status = FlowRunStepStatuses.Waiting;
             row.CompletedAt = null;
             SetRow(w, row);
-            w.State.Tokens = [new FlowToken(tok.Id, node.Id, tok.Visit, tok.Attempt + 1)];
+            w.State.Tokens = [new FlowToken(tok.Id, node.Id, tok.Visit, tok.Attempt + 1, From: tok.From, Via: tok.Via)];
             var delay = RetryDelayMs(policy.RetryStrategy, policy.RetryDelayMs, tok.Attempt);
             return await ParkAsync(w, Iso(Now().AddMilliseconds(delay)));
         }
