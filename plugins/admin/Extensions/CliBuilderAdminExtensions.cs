@@ -91,7 +91,7 @@ public static class CliBuilderAdminExtensions
         // Console plugins from the marketplace: pages added and removed at runtime, loaded from installed.json at
         // startup, their files served at /qcli/modules/<id>/; changes need console:install. Their settings are the
         // console-plugins config provider (alias dashboard-plugins), registered at startup.
-        builder.Services.AddSingleton(sp => new ConsoleMarketplace(
+        builder.Services.AddSingleton(sp => WithCache(sp, new ConsoleMarketplace(
             sp.GetRequiredService<AdminConfig>().Marketplace,
             sp.GetService<IHostEnvironment>()?.ContentRootPath ?? Directory.GetCurrentDirectory(),
             sp.GetRequiredService<Qodalis.Cli.Models.CliConsoleExtensions>(),
@@ -101,7 +101,7 @@ public static class CliBuilderAdminExtensions
             sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Admin"),
             sp.GetService<TimeProvider>(),
             // Kept in the server's data directory unless the marketplace names its own folder
-            sp.GetService<Qodalis.Cli.Plugins.CliServerPlugins>()?.DataDir ?? Qodalis.Cli.Plugins.CliServerPluginsOptions.ResolveDataDir()));
+            sp.GetService<Qodalis.Cli.Plugins.CliServerPlugins>()?.DataDir ?? Qodalis.Cli.Plugins.CliServerPluginsOptions.ResolveDataDir())));
         builder.Services.AddHostedService(sp => new ConsoleMarketplaceStartup(sp.GetRequiredService<ConsoleMarketplace>(),
             sp.GetService<Qodalis.Cli.Config.CliConfigRegistry>(),
             sp.GetService<ServerPluginMarketplace>(),
@@ -118,13 +118,13 @@ public static class CliBuilderAdminExtensions
             var options = sp.GetRequiredService<AdminConfig>().Marketplace;
             var plugins = sp.GetService<Qodalis.Cli.Plugins.CliServerPlugins>();
             if (!options.Enabled || plugins == null) return null!;
-            return new ServerPluginMarketplace(options, plugins,
+            return WithCache(sp, new ServerPluginMarketplace(options, plugins,
                 () => sp.GetService<Qodalis.Cli.Models.CliInstalledPlugins>()?.All ?? [],
                 () => sp.GetService<Qodalis.Cli.Abstractions.Restart.ICliServerRestart>(),
                 () => sp.GetService<IAuditStore>(),
                 () => sp.GetService<ICliEventBus>().ForSource(AdminEvents.Source),
                 sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Admin"),
-                sp.GetService<TimeProvider>());
+                sp.GetService<TimeProvider>()));
         });
         builder.AddRoutePermission(ServerPluginMarketplace.ApiPath, Qodalis.Cli.Security.CliRoutePolicy.AdminAccess,
             Qodalis.Cli.Security.CliRoutePolicy.PluginsInstall);
@@ -310,5 +310,18 @@ public static class CliBuilderAdminExtensions
         }
 
         return app;
+    }
+
+    /// <summary>The Plugin store's lists and details are kept in the server's cache (the namespace <c>admin</c>, tag <c>marketplace</c>).</summary>
+    private static ConsoleMarketplace WithCache(IServiceProvider sp, ConsoleMarketplace marketplace)
+    {
+        marketplace.Lists.Cache = sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("admin");
+        return marketplace;
+    }
+
+    private static ServerPluginMarketplace WithCache(IServiceProvider sp, ServerPluginMarketplace marketplace)
+    {
+        marketplace.Lists.Cache = sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("admin");
+        return marketplace;
     }
 }

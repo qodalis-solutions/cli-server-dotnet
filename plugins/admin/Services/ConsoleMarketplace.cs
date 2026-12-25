@@ -633,8 +633,10 @@ public sealed partial class ConsoleMarketplace : IDisposable
         if (!string.IsNullOrEmpty(q)) qs.Add($"query={Uri.EscapeDataString(q.Length > 200 ? q[..200] : q)}");
         if (page != null) qs.Add($"page={page}");
         if (pageSize != null) qs.Add($"pageSize={pageSize}");
-        var body = await GetJsonAsync($"/plugins?{string.Join('&', qs)}", cancellationToken) as JsonObject;
-        if (body?["items"] is not JsonArray all) throw new ConsoleMarketplaceException(502, "plugin store unreachable");
+        // The store's answer is what is kept (the annotations follow what is installed now)
+        var url = $"/plugins?{string.Join('&', qs)}";
+        var body = await Lists.ReadAsync("search", url, async () => await GetJsonAsync(url, cancellationToken) as JsonObject ?? throw new ConsoleMarketplaceException(502, "plugin store unreachable"));
+        if (body["items"] is not JsonArray all) throw new ConsoleMarketplaceException(502, "plugin store unreachable");
         // Only Console plugins (kind dashboard, or console), whatever an older marketplace sends
         var items = all.OfType<JsonObject>().Where(i => IsValidName(Str(i, "name")) && IsConsoleKind(Str(i, "kind"))).ToList();
         // A marketplace that ignored the kind filter counted its other plugins too: its total only holds when it sent nothing else
@@ -655,10 +657,13 @@ public sealed partial class ConsoleMarketplace : IDisposable
         };
     }
 
+    /// <summary>The kept answers of the store's lists and details (<c>search</c> and <c>details</c> only; installs ask the store).</summary>
+    public StoreListCache Lists { get; } = new("console");
+
     /// <summary><c>GET /plugins/{name}</c>: one plugin with its versions, annotated. Throws 400, 404 or 502.</summary>
     public async Task<JsonObject> DetailsAsync(string? name, CancellationToken cancellationToken = default)
     {
-        var plugin = await FetchPluginAsync(name, cancellationToken);
+        var plugin = await Lists.ReadAsync("details", name ?? "", () => FetchPluginAsync(name, cancellationToken));
         var copy = plugin.DeepClone().AsObject();
         var versions = new JsonArray();
         foreach (var node in (JsonArray)plugin["versions"]!)

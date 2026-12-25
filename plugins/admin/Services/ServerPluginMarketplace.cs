@@ -486,8 +486,10 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         if (!string.IsNullOrEmpty(q)) qs += $"&query={Uri.EscapeDataString(q.Length > 200 ? q[..200] : q)}";
         if (page != null) qs += $"&page={page}";
         if (pageSize != null) qs += $"&pageSize={pageSize}";
-        var body = await GetJsonAsync($"{Url}{ConsoleMarketplace.MarketplaceApiPath}/plugins?{qs}", cancellationToken) as JsonObject;
-        if (body?["items"] is not JsonArray all) throw new ConsoleMarketplaceException(502, "plugin store unreachable");
+        // The store's answer is what is kept (the annotations follow what is installed now)
+        var url = $"{Url}{ConsoleMarketplace.MarketplaceApiPath}/plugins?{qs}";
+        var body = await Lists.ReadAsync("search", url, async () => await GetJsonAsync(url, cancellationToken) as JsonObject ?? throw new ConsoleMarketplaceException(502, "plugin store unreachable"));
+        if (body["items"] is not JsonArray all) throw new ConsoleMarketplaceException(502, "plugin store unreachable");
         var items = all.OfType<JsonObject>().Where(i => CliServerPlugins.IsValidName(Str(i, "name")) && Str(i, "kind") == "server").ToList();
         var filtered = items.Count == all.Count;
         var annotated = new JsonArray();
@@ -507,10 +509,13 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         };
     }
 
+    /// <summary>The kept answers of the store's lists and details (<c>search</c> and <c>details</c> only; installs ask the store).</summary>
+    public StoreListCache Lists { get; } = new("server");
+
     /// <summary><c>GET /plugins/{name}</c>: one plugin with its platforms and versions (this platform's with <c>allowed</c> and <c>blockedReason</c>).</summary>
     public async Task<JsonObject> DetailsAsync(string? name, CancellationToken cancellationToken = default)
     {
-        var plugin = await FetchPluginAsync(name, cancellationToken);
+        var plugin = await Lists.ReadAsync("details", name ?? "", () => FetchPluginAsync(name, cancellationToken));
         var copy = plugin.DeepClone().AsObject();
         var own = PlatformsOf(plugin).GetValueOrDefault(Platform);
         if (own != null && copy["versions"] is JsonArray versions)

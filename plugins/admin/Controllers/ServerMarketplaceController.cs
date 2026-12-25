@@ -137,12 +137,19 @@ public class ServerMarketplaceController(IServiceProvider services, ILogger<Serv
         var query = Request.Query.TryGetValue("query", out var q) ? q.ToString() : null;
         // platform=all&platform=node is "all,node": invalid
         var platform = Request.Query.TryGetValue("platform", out var p) ? p.ToString() : null;
+        if (Refresh) await m.Lists.RefreshAsync("search");
         return Send(200, await m.SearchAsync(query, IntParam("page", 1_000_000), IntParam("pageSize", 100), platform, cancellationToken));
     });
 
     [HttpGet("plugins/{**name}")]
     public Task<IActionResult> Details(string name, CancellationToken cancellationToken) => Run(async m =>
-        Send(200, await m.DetailsAsync(NameOf(name), cancellationToken)));
+    {
+        if (Refresh) await m.Lists.RefreshAsync("details", NameOf(name) ?? "");
+        return Send(200, await m.DetailsAsync(NameOf(name), cancellationToken));
+    });
+
+    /// <summary><c>?refresh=1</c>: ask the Plugin store again (at most once every 10 seconds for each list or detail).</summary>
+    private bool Refresh => Request.Query.TryGetValue("refresh", out var r) && r.ToString() is "1" or "true";
 
     [HttpGet("plan")]
     public Task<IActionResult> Plan(CancellationToken cancellationToken) => Run(async m =>
