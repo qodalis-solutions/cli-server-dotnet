@@ -695,6 +695,19 @@ public abstract class FlowsStoreContract : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ARunSavedAsWaitingWhileACancelWasRequestedOnItsRow_IsDueAtOnce_ForTheClaimQueryAndTheConditionalUpdate()
+    {
+        var (_, r, mine) = await ClaimedRunAsync();
+        // The cancel lands while the step still runs (the run is `running`, so its WakeAt stays), then the step parks with no deadline
+        Assert.True(await Store.RequestCancelAsync(r.Id));
+        Assert.True(await Store.SaveRunAsync(mine with { Status = "waiting", WakeAt = FlowEngine.NoDeadline, ClaimToken = null, LeaseUntil = null }, "mine"));
+        Assert.Equal("1970-01-01T00:00:00.000Z", (await Store.GetRunAsync(r.Id))?.WakeAt);
+        var claimed = await Store.ClaimRunsAsync(At(10), 10, Claim("t2"), Unlimited);
+        Assert.Equal([r.Id], claimed.Select(x => x.Id));
+        Assert.True(claimed[0].CancelRequested);
+    }
+
+    [Fact]
     public async Task SignalRun_DeliversAResultToARunParkedForASignal_Once_AndMakesItDue()
     {
         var f = Flow();
