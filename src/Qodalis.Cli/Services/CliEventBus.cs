@@ -369,7 +369,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
             {
                 case null or bool or int or long or double or float or decimal or DateTime or DateTimeOffset or Guid: chars += 32; break;
                 case string text: chars += text.Length; break;
-                case JsonElement { ValueKind: JsonValueKind.Object or JsonValueKind.Array } element: chars += element.GetRawText().Length; break;
+                case JsonElement { ValueKind: JsonValueKind.Object or JsonValueKind.Array or JsonValueKind.String } element: chars += element.GetRawText().Length; break;
                 case JsonElement: chars += 32; break;
                 default: return true;
             }

@@ -45,3 +45,22 @@ public sealed class Review3MemoryTransportTests
         Assert.Equal(60_000, Volatile.Read(ref seen));
     }
 }
+
+/// <summary>Contract 22: the data limit is measured on the serialized JSON, whatever the in-memory form.</summary>
+public sealed class Review3DataLimitTests
+{
+    [Fact]
+    public async Task AStringHeldAsAJsonElement_CountsByItsLength()
+    {
+        var bus = new Qodalis.Cli.Services.CliEventBus();
+        var delivered = new List<string>();
+        bus.Subscribe("t:*", (e, _) => { lock (delivered) delivered.Add(e.Type); return Task.CompletedTask; });
+        await bus.StartAsync();
+        var big = System.Text.Json.JsonSerializer.SerializeToElement(new string('x', 300_000));
+        var small = System.Text.Json.JsonSerializer.SerializeToElement("short");
+        await bus.PublishAsync("t:big", new Dictionary<string, object?> { ["body"] = big });
+        await bus.PublishAsync("t:small", new Dictionary<string, object?> { ["body"] = small });
+        await bus.IdleAsync();
+        Assert.Equal(["t:small"], delivered);
+    }
+}
