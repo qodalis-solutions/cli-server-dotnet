@@ -57,6 +57,7 @@ public sealed class EfCoreEventTransportOptions : Qodalis.Cli.Abstractions.Helpe
 public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> factory, EfCoreEventTransportOptions? options = null) : ICliEventTransport, ICliEventIdle, IAsyncDisposable
 {
     private const string Pending = "pending", Dead = "dead", GroupKind = "group", InstanceKind = "instance";
+    private volatile bool _pollFailing;
     private const int MaxClaim = 50, MaxPublishBatch = 100, MaxErrorChars = 2000;
 
     private readonly EfCoreEventTransportOptions _o = options ?? new EfCoreEventTransportOptions();
@@ -403,9 +404,16 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
                 try
                 {
                     await PassAsync(ct);
+                    // A good pass ends a failure the last one reported
+                    if (_pollFailing)
+                    {
+                        _pollFailing = false;
+                        _host?.HealthOk();
+                    }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    _pollFailing = true;
                     _host?.LogWarning($"events database transport: a poll failed: {ex.Message}", ex);
                     _host?.HealthFailing($"events database transport: {ex.Message}");
                 }
@@ -659,6 +667,7 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
     private async Task MaintainAsync(CancellationToken ct)
     {
         _lastRefresh = _o.Time.GetUtcNow();
+        List<CliEventGroup> lost = [];
         var (db, gate) = await OpenWriteAsync(ct);
         try
         {
@@ -666,6 +675,9 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
             string[] own;
             lock (_lock) own = [_instanceGroup, .. _subscribed.Keys];
             var updated = await db.Set<EventGroupEntity>().Where(g => own.Contains(g.Name)).ExecuteUpdateAsync(s => s.SetProperty(g => g.SeenAt, now), ct);
+            // A group whose row the retention (or another copy) removed while this copy still consumes it: written again below, so the publishers see it
+            var present = await db.Set<EventGroupEntity>().Where(g => own.Contains(g.Name)).Select(g => g.Name).ToListAsync(ct);
+            lock (_lock) lost = [.. _subscribed.Values.Where(g => !present.Contains(g.Name))];
             // Another copy that found this one silent for too long removed its instance group: it registers again at once
             var instanceStillThere = await db.Set<EventGroupEntity>().AnyAsync(g => g.Name == _instanceGroup, ct);
             if (!instanceStillThere)
@@ -708,6 +720,11 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         finally
         {
             await CloseAsync(db, gate);
+        }
+        foreach (var group in lost)
+        {
+            await UpsertGroupAsync(group.Name, group.Pattern, group.Source, GroupKind, group.MaxAttempts, ct);
+            _groupCache = null;
         }
     }
 

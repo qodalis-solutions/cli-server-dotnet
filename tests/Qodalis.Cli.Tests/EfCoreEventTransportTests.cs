@@ -257,6 +257,19 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
             : $"SELECT indexname AS \"Value\" FROM pg_indexes WHERE tablename = '{table}' AND indexname LIKE '%ClaimToken%'";
         return await db.Database.SqlQueryRaw<string>(sql).ToListAsync();
     }
+
+    [SkippableFact]
+    public async Task AGroupRowThatWasRemoved_IsWrittenAgainWhileTheCopyStillConsumesIt()
+    {
+        var (a, _) = Copy("copy-a", o => o.Refresh = TimeSpan.FromMilliseconds(50));
+        a.Subscribe("t:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "t.kept" });
+        await a.StartAsync();
+        var factory = _providers[0].GetRequiredService<IDbContextFactory<EventsDbContext>>();
+        async Task<int> Rows() { await using var db = await factory.CreateDbContextAsync(); return await db.Set<EventGroupEntity>().CountAsync(g => g.Name == "t.kept"); }
+        Assert.True(await UntilAsync(() => Rows().Result == 1));
+        await using (var db = await factory.CreateDbContextAsync()) await db.Set<EventGroupEntity>().Where(g => g.Name == "t.kept").ExecuteDeleteAsync();
+        Assert.True(await UntilAsync(() => Rows().Result == 1), "the group row was not registered again");
+    }
 }
 
 public sealed class EfCoreSqliteEventTransportTests : EfCoreEventTransportContract
