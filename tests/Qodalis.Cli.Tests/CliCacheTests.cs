@@ -215,9 +215,11 @@ public class CliCacheTests
         var cache = Make(time);
         var never = new TaskCompletionSource<int>();
         var call = cache.GetOrCreateAsync("slow:key", () => never.Task, new CliCacheOptions { FactoryTimeout = 5 });
-        await Task.Delay(100);
+        // the factory's timer must exist before the clock moves, or the clock moves past a timer that is created later and nothing wakes it
+        for (var i = 0; i < 1000 && time.ActiveTimers == 0; i++) await Task.Delay(10);
+        Assert.True(time.ActiveTimers > 0, "the factory timer was never created");
         time.Advance(TimeSpan.FromSeconds(6));
-        await Assert.ThrowsAsync<TimeoutException>(() => call);
+        await Assert.ThrowsAsync<TimeoutException>(() => call).WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Equal(3, await cache.GetOrCreateAsync("slow:key", () => Task.FromResult(3)));
     }
 
