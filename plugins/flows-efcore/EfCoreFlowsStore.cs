@@ -1110,6 +1110,13 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         return await l.Db.Set<FlowRunEntity>().Where(r => r.Id == runId && r.ClaimToken == claimToken).ExecuteUpdateAsync(s => s.SetProperty(r => r.ClaimToken, (string?)null).SetProperty(r => r.LeaseUntil, (string?)null), ct) == 1;
     }
 
+    public async Task<FlowRunRecord?> GetRunByDedupKeyAsync(string key, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var e = await l.Db.Set<FlowRunEntity>().Where(r => r.DedupKey == key).FirstOrDefaultAsync(ct);
+        return e == null ? null : ToRecord(e);
+    }
+
     public async Task<FlowRunRecord?> GetRunAsync(string id, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);

@@ -152,6 +152,7 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
 
     public Task<bool> ReleaseClaimAsync(string runId, string claimToken, CancellationToken ct = default) { Record(nameof(ReleaseClaimAsync)); return Inner.ReleaseClaimAsync(runId, claimToken, ct); }
 
+    public Task<FlowRunRecord?> GetRunByDedupKeyAsync(string key, CancellationToken ct = default) { Record(nameof(GetRunByDedupKeyAsync)); return Inner.GetRunByDedupKeyAsync(key, ct); }
     public Task<FlowRunRecord?> GetRunAsync(string id, CancellationToken ct = default) { Record(nameof(GetRunAsync)); return Inner.GetRunAsync(id, ct); }
 
     public Task<FlowPage<FlowRunListRow>> ListRunsAsync(FlowRunQuery query, CancellationToken ct = default) { Record(nameof(ListRunsAsync)); return Inner.ListRunsAsync(query, ct); }

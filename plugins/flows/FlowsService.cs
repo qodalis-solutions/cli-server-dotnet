@@ -838,8 +838,14 @@ public sealed partial class FlowsService
                 ["steps"] = new JsonObject(), ["visits"] = new JsonObject(), ["stepCount"] = 0,
             },
             DraftDefinition = draftCopy,
+            // A subflow is started once: the key is the parent's run, step and visit, so starting again (a step that ran twice) answers the child it started
+            DedupKey = subflow == null ? null : $"{subflow.RunId}:{subflow.NodeId}:{subflow.Visit}",
         };
-        await _store.InsertRunAsync(run, ct);
+        if (!await _store.InsertRunAsync(run, ct))
+        {
+            if (run.DedupKey != null && await _store.GetRunByDedupKeyAsync(run.DedupKey, ct) is { } existing) return existing.Id;
+            throw FlowsException.FlowBusy("the run could not be queued");
+        }
         await AuditAsync("flows.run", caller, $"flow:{flow.Name}", $"Started a run of flow {flow.Name}{(flowVersion == 0 ? " (draft)" : $" (version {flowVersion})")}",
             new() { ["flowId"] = flow.Id, ["runId"] = run.Id, ["version"] = flowVersion }, ct);
         _options.OnRunQueued?.Invoke();
