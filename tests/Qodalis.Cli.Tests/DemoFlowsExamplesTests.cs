@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 namespace Qodalis.Cli.Tests;
 
 /// <summary>The demo server loads the example flows and jobs of demo/flows and demo/Jobs, seeds the people of their tasks (ann in finance, bob in it) and runs the simple ones.</summary>
+[Collection(Qodalis.Cli.Tests.Helpers.ProcessEnvironment.Collection)]
 public sealed class DemoFlowsExamplesTests
 {
     private static readonly string[] FlowFiles =

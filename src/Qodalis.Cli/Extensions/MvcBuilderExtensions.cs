@@ -155,6 +155,18 @@ public static class MvcBuilderExtensions
             });
         });
         builder.Services.TryAddSingleton<ICliEventBus>(sp => sp.GetRequiredService<CliEventBus>());
+        // The cache: one per server, over the store a plugin mounted or memory (contract section 11)
+        builder.Services.TryAddSingleton(sp => new Qodalis.Cli.Cache.CliCache(new Qodalis.Cli.Cache.CliCacheInit
+        {
+            Store = Qodalis.Cli.Cache.CliCacheStores.Resolve(sp.GetServices<Qodalis.Cli.Abstractions.Cache.ICliCacheStore>(), serverOptions.Cache),
+            DefaultTtl = serverOptions.Cache.ResolveDefaultTtl(),
+            MaxEntryBytes = serverOptions.Cache.ResolveMaxEntryBytes(),
+            Time = sp.GetService<TimeProvider>() ?? TimeProvider.System,
+            Health = sp.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(),
+            Bus = sp.GetRequiredService<CliEventBus>(),
+        }));
+        builder.Services.TryAddSingleton<Qodalis.Cli.Abstractions.Cache.ICliCache>(sp => sp.GetRequiredService<Qodalis.Cli.Cache.CliCache>());
+        builder.Services.AddHostedService<Qodalis.Cli.Cache.CliCacheStartup>();
         builder.Services.TryAddSingleton(sp => new CliEventCustomTypes(cliBuilder.EventCatalog, () => sp.GetRequiredService<ICliConfigStore>(), null, () => sp.GetService<CliEventBus>()));
         builder.Services.TryAddSingleton<CliEventsApi>();
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.AspNetCore.Hosting.IStartupFilter, CliHostGuardStartupFilter>());

@@ -112,7 +112,7 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
 
         await a.PublishAsync("t:bad");
 
-        Assert.True(await UntilAsync(() => Volatile.Read(ref attempts) >= 3));
+        Assert.True(await UntilAsync(() => Volatile.Read(ref attempts) >= 3 && DeadAsync(a, "t.flaky").Result.Total == 1));
         var dead = await DeadAsync(a, "t.flaky");
         Assert.Equal(1, dead.Total);
         Assert.Equal(("t:bad", 3, "nope"), (dead.Items[0].Event.Type, dead.Items[0].Attempts, dead.Items[0].Error));

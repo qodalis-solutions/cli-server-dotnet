@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 namespace Qodalis.Cli.Tests;
 
 /// <summary>The demo server wires the public API, the docs and the portal.</summary>
+[Collection(Qodalis.Cli.Tests.Helpers.ProcessEnvironment.Collection)]
 public class DemoPublicApiSmokeTests
 {
     [Fact]

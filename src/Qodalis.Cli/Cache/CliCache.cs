@@ -1,0 +1,633 @@
+using System.Collections.Concurrent;
+using System.Text;
+using System.Text.Json;
+using Qodalis.Cli.Abstractions.Cache;
+using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Abstractions.Health;
+
+namespace Qodalis.Cli.Cache;
+
+/// <summary>What the cache is made of.</summary>
+public sealed class CliCacheInit
+{
+    public required ICliCacheStore Store { get; set; }
+
+    /// <summary>Seconds (default 300).</summary>
+    public int DefaultTtl { get; set; } = CliCacheLimitsAndNames.DefaultTtlSeconds;
+
+    public int MaxEntryBytes { get; set; } = CliCacheLimitsAndNames.DefaultMaxEntryBytes;
+    public TimeProvider Time { get; set; } = TimeProvider.System;
+
+    /// <summary>A store that fails is reported here; the cache behaves as empty meanwhile.</summary>
+    public ICliServiceHealth? Health { get; set; }
+
+    /// <summary>How long <c>GetOrCreate</c> takes a backend lock for (default 10 s).</summary>
+    public TimeSpan Lock { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>The bus <c>InvalidateOn</c> subscribes to.</summary>
+    public ICliEventBus? Bus { get; set; }
+
+    /// <summary>False: this cache is a process-memory <see cref="CliCache.Local"/> and has none of its own.</summary>
+    public bool WithLocal { get; set; } = true;
+}
+
+/// <summary>What the stats say of one namespace.</summary>
+public sealed record CliCacheNamespaceStats(string Name, int Entries, long Bytes, long Hits, long Misses, long Sets, long Evictions, long Rejected, long FactoryCount, long FactoryMs);
+
+/// <summary>What <c>GET /cache/stats</c> answers.</summary>
+public sealed record CliCacheStats(string Backend, bool Shared, bool Lists, int Entries, long Bytes, int? MaxEntries, long? MaxBytes, int DefaultTtl, IReadOnlyList<CliCacheNamespaceStats> Namespaces);
+
+/// <summary>
+/// The cache of the server (contract section 11): serialization, namespaces, single flight, stale-while-revalidate and counters over a store. A store that fails is never
+/// thrown to the caller: the cache behaves as empty and the health entry <c>cache</c> fails.
+/// </summary>
+public sealed class CliCache : ICliCache, IAsyncDisposable
+{
+    public const string HealthId = "cache";
+
+    /// <summary>The JSON options of every cached value.</summary>
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private sealed class Counters
+    {
+        public long Hits, Misses, Sets, Evictions, Rejected, FactoryCount, FactoryMs;
+    }
+
+    private readonly TimeProvider _time;
+    private readonly ICliServiceHealth? _health;
+    private readonly TimeSpan _lockFor;
+    private readonly ConcurrentDictionary<string, Counters> _counters = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task<string>> _flights = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _refreshing = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, long> _refreshBackoff = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _namespaceOwners = new(StringComparer.Ordinal);
+    private readonly ICliEventBus? _bus;
+    private readonly List<IDisposable> _subscriptions = [];
+    private readonly ConcurrentDictionary<string, long> _generations = new(StringComparer.Ordinal);
+    private long _globalGeneration;
+    private int _failing;
+
+    public CliCache(CliCacheInit init)
+    {
+        if (init.WithLocal)
+            _local = new CliCache(new CliCacheInit
+            {
+                Store = new MemoryCacheStore(new MemoryCacheStoreOptions { MaxEntries = 5000, MaxBytes = 16 * 1024 * 1024, Time = init.Time }),
+                DefaultTtl = init.DefaultTtl, MaxEntryBytes = init.MaxEntryBytes, Time = init.Time, Bus = init.Bus, WithLocal = false,
+            });
+        Store = init.Store;
+        DefaultTtl = init.DefaultTtl;
+        MaxEntryBytes = init.MaxEntryBytes;
+        _time = init.Time;
+        _health = init.Health;
+        _lockFor = init.Lock;
+        _bus = init.Bus;
+        Store.EvictionListener = key => Count(key).AddEviction();
+        _health?.Register(HealthId, "Cache", "The server's cache store");
+    }
+
+    public ICliCacheStore Store { get; private set; }
+    public int DefaultTtl { get; }
+    public int MaxEntryBytes { get; }
+
+    private readonly CliCache? _local;
+
+    /// <summary>Always this process's memory, whatever the store (contract 20.1); the local cache itself answers itself.</summary>
+    public ICliCache Local => _local ?? this;
+
+    private long Now => _time.GetUtcNow().ToUnixTimeMilliseconds();
+
+    // ------------------------------------------------------------------ plumbing
+
+    private CountersView Count(string key) => new(_counters.GetOrAdd(CliCacheLimitsAndNames.NamespaceOf(key), _ => new Counters()));
+
+    private readonly struct CountersView(Counters c)
+    {
+        public void AddEviction() => Interlocked.Increment(ref c.Evictions);
+        public void Hit() => Interlocked.Increment(ref c.Hits);
+        public void Miss() => Interlocked.Increment(ref c.Misses);
+        public void Set() => Interlocked.Increment(ref c.Sets);
+        public void Reject() => Interlocked.Increment(ref c.Rejected);
+        public void Factory(long ms)
+        {
+            Interlocked.Increment(ref c.FactoryCount);
+            Interlocked.Add(ref c.FactoryMs, ms);
+        }
+    }
+
+    private void Ok()
+    {
+        if (Interlocked.Exchange(ref _failing, 0) == 1) _health?.ReportOk(HealthId);
+    }
+
+    private void Fail(Exception ex)
+    {
+        if (Interlocked.Exchange(ref _failing, 1) == 0) _health?.ReportFailure(HealthId, $"the cache store {Store.Name} failed: {ex.Message}");
+    }
+
+    /// <summary>One store call; a failure is reported and answers <paramref name="fallback"/>.</summary>
+    private async Task<T> Guard<T>(Func<Task<T>> call, T fallback)
+    {
+        try
+        {
+            var result = await call();
+            Ok();
+            return result;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Fail(ex);
+            return fallback;
+        }
+    }
+
+    private static void Check(string key)
+    {
+        if (CliCacheLimitsAndNames.KeyProblem(key) is { } problem) throw new ArgumentException(problem, nameof(key));
+    }
+
+    /// <summary>More than 16 tags, or an invalid one, throws: nothing is cut silently (contract 20.3).</summary>
+    private static void CheckTags(IReadOnlyList<string>? tags)
+    {
+        if (tags == null) return;
+        if (tags.Count > CliCacheLimitsAndNames.MaxTags) throw new ArgumentException($"a cache entry has at most {CliCacheLimitsAndNames.MaxTags} tags");
+        foreach (var tag in tags)
+            if (CliCacheLimitsAndNames.KeyProblem(tag) is { } problem) throw new ArgumentException($"tag: {problem}");
+    }
+
+    /// <summary>Replaces the store (a plugin's, while mounting; before the server starts).</summary>
+    public void UseStore(ICliCacheStore store)
+    {
+        Store = store;
+        store.EvictionListener = key => Count(key).AddEviction();
+    }
+
+    // ------------------------------------------------------------------ reading
+
+    private Task<CliCacheStored?> Read(string key) => Guard(() => Store.GetAsync(key), null);
+
+    /// <summary>A fresh entry's value text; a read of a sliding entry moves its expiry.</summary>
+    private async Task<string> Fresh(string key, CliCacheStored stored)
+    {
+        if (stored.SlidingMs is { } sliding)
+        {
+            var moved = Math.Min(Now + sliding, stored.MaxExpiresAt ?? long.MaxValue);
+            if (moved > stored.ExpiresAt)
+            {
+                var extended = stored with { ExpiresAt = moved, StaleUntil = stored.StaleUntil + (moved - stored.ExpiresAt) };
+                await Guard(async () => { await Store.SetAsync(key, extended); return true; }, false);
+            }
+        }
+        return stored.Value;
+    }
+
+    private static T? Parse<T>(string json) => JsonSerializer.Deserialize<T>(json, Json);
+
+    public async Task<CliCacheResult<T>> GetAsync<T>(string key, CancellationToken cancellationToken = default)
+    {
+        Check(key);
+        var stored = await Read(key);
+        var counters = Count(key);
+        if (stored == null || Now >= stored.ExpiresAt)
+        {
+            counters.Miss();
+            return CliCacheResult<T>.Miss;
+        }
+        counters.Hit();
+        return new CliCacheResult<T>(true, Parse<T>(await Fresh(key, stored)));
+    }
+
+    // ------------------------------------------------------------------ writing
+
+    public Task SetAsync(string key, object? value, CliCacheOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        Check(key);
+        CheckTags(options?.Tags);
+        return PutJson(key, ToJson(value), options ?? new CliCacheOptions());
+    }
+
+    private static string ToJson(object? value)
+    {
+        try
+        {
+            return JsonSerializer.Serialize(value, value?.GetType() ?? typeof(object), Json);
+        }
+        catch (Exception ex) when (ex is NotSupportedException or JsonException or InvalidOperationException)
+        {
+            throw new InvalidOperationException($"the value cannot be cached: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>Stores a value already serialized (the options' tags are validated by the caller).</summary>
+    private async Task PutJson(string key, string json, CliCacheOptions options)
+    {
+        var ttl = options.Ttl ?? DefaultTtl;
+        if (ttl <= 0) return;
+        var counters = Count(key);
+        var bytes = Encoding.UTF8.GetByteCount(json);
+        if (bytes > MaxEntryBytes || (Store.Limits is { } limits && bytes > limits.MaxBytes))
+        {
+            counters.Reject();
+            return;
+        }
+        var now = Now;
+        var hardEnd = now + ttl * 1000L;
+        long? sliding = options.SlidingTtl is > 0 ? options.SlidingTtl * 1000L : null;
+        var expiresAt = sliding is { } s ? Math.Min(now + s, hardEnd) : hardEnd;
+        var stored = new CliCacheStored
+        {
+            Value = json, WrittenAt = now, ExpiresAt = expiresAt, StaleUntil = expiresAt + Math.Max(0, options.StaleWhileRevalidate ?? 0) * 1000L,
+            SlidingMs = sliding, MaxExpiresAt = sliding != null ? hardEnd : null, Tags = [.. (options.Tags ?? []).Distinct(StringComparer.Ordinal)],
+        };
+        if (await Guard(async () => { await Store.SetAsync(key, stored); return true; }, false)) counters.Set();
+    }
+
+    // ------------------------------------------------------------------ deleting (an invalidation counter around each, contract 20.1)
+
+    private string GenerationOf(string ns) => $"{Interlocked.Read(ref _globalGeneration)}:{_generations.GetValueOrDefault(ns)}";
+
+    /// <summary>Raises the counter of a namespace (every namespace for null), around a delete: before it starts and after it ends.</summary>
+    private void Bump(string? ns)
+    {
+        if (ns == null) Interlocked.Increment(ref _globalGeneration);
+        else _generations.AddOrUpdate(ns, 1, (_, v) => v + 1);
+    }
+
+    private async Task<T> Invalidating<T>(string? ns, Func<Task<T>> call)
+    {
+        Bump(ns);
+        try
+        {
+            return await call();
+        }
+        finally
+        {
+            Bump(ns);
+        }
+    }
+
+    public Task<bool> DeleteAsync(string key, CancellationToken cancellationToken = default)
+    {
+        Check(key);
+        return Invalidating(CliCacheLimitsAndNames.NamespaceOf(key), () => Guard(() => Store.DeleteAsync(key), false));
+    }
+
+    public Task<int> DeleteByTagAsync(string tag, CancellationToken cancellationToken = default) => DeleteTag(tag, false);
+
+    /// <summary><paramref name="quiet"/>: the delete follows an event every copy received (<c>InvalidateOn</c>): a store that announces its deletes does not.</summary>
+    private Task<int> DeleteTag(string tag, bool quiet)
+    {
+        if (CliCacheLimitsAndNames.KeyProblem(tag) is { } problem) throw new ArgumentException($"tag: {problem}");
+        // A tag is prefixed with its namespace by the views; a bare tag is in `default`
+        return Invalidating(CliCacheLimitsAndNames.NamespaceOf(tag), () => Guard(() => Store.DeleteByTagAsync(tag, quiet), 0));
+    }
+
+    public Task<int> DeleteByPrefixAsync(string prefix, CancellationToken cancellationToken = default) => DeletePrefix(prefix, false);
+
+    private Task<int> DeletePrefix(string prefix, bool quiet)
+    {
+        ArgumentNullException.ThrowIfNull(prefix);
+        // A prefix inside one namespace (`ns:...`) raises that namespace; a shorter one may cover several
+        var colon = prefix.IndexOf(':');
+        return Invalidating(colon > 0 ? prefix[..colon] : null, () => Guard(() => Store.DeleteByPrefixAsync(prefix, quiet), 0));
+    }
+
+    // ------------------------------------------------------------------ GetOrCreate
+
+    public async Task<T> GetOrCreateAsync<T>(string key, Func<Task<T>> factory, CliCacheOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        Check(key);
+        options ??= new CliCacheOptions();
+        CheckTags(options.Tags);
+        var stored = await Read(key);
+        var now = Now;
+        var counters = Count(key);
+        if (stored != null && now < stored.ExpiresAt)
+        {
+            counters.Hit();
+            return Parse<T>(await Fresh(key, stored))!;
+        }
+        if (stored != null && now < stored.StaleUntil)
+        {
+            // The old value at once; one refresh in the background (a failed refresh keeps the old value until the window ends,
+            // and is not tried again for 30 seconds or the rest of the window, if shorter)
+            counters.Hit();
+            bool start;
+            lock (_refreshing) start = !_refreshing.Contains(key) && now >= _refreshBackoff.GetValueOrDefault(key) && _refreshing.Add(key);
+            if (start)
+            {
+                var until = stored.StaleUntil;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Flight(key, factory, options, false);
+                        _refreshBackoff.TryRemove(key, out _);
+                    }
+                    catch (Exception)
+                    {
+                        _refreshBackoff[key] = Math.Min(Now + 30_000, until);
+                    }
+                    finally
+                    {
+                        lock (_refreshing) _refreshing.Remove(key);
+                    }
+                });
+            }
+            return Parse<T>(stored.Value)!;
+        }
+        counters.Miss();
+        // Every caller of one flight gets its own copy: the JSON rule holds for concurrent callers too
+        return Parse<T>(await Flight(key, factory, options, true))!;
+    }
+
+    /// <summary>One run of the factory per key in this process: concurrent callers share it (and its error); it resolves to the value's JSON.</summary>
+    private Task<string> Flight<T>(string key, Func<Task<T>> factory, CliCacheOptions options, bool rereadAfterWait)
+    {
+        TaskCompletionSource<string> tcs;
+        lock (_flights)
+        {
+            if (_flights.TryGetValue(key, out var existing)) return existing;
+            tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _flights[key] = tcs.Task;
+        }
+        _ = Task.Run(async () =>
+        {
+            string? json = null;
+            Exception? error = null;
+            try
+            {
+                json = await Produce(key, factory, options, rereadAfterWait);
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+            lock (_flights)
+            {
+                if (_flights.TryGetValue(key, out var t) && ReferenceEquals(t, tcs.Task)) _flights.Remove(key);
+            }
+            if (error != null) tcs.SetException(error);
+            else tcs.SetResult(json!);
+        });
+        return tcs.Task;
+    }
+
+    private async Task<string> Produce<T>(string key, Func<Task<T>> factory, CliCacheOptions options, bool rereadAfterWait)
+    {
+        Func<Task>? release = null;
+        if (Store.Shared && Store.CanLock)
+        {
+            release = await Guard(() => Store.LockAsync(key, (int)_lockFor.TotalMilliseconds), null);
+            if (release == null && rereadAfterWait)
+            {
+                // Another copy is producing it: wait for its entry (up to the lock's time), then produce it ourselves
+                var end = Now + (long)_lockFor.TotalMilliseconds;
+                while (Now < end)
+                {
+                    await Task.Delay(25);
+                    var other = await Read(key);
+                    if (other != null && Now < other.ExpiresAt) return other.Value;
+                    release = await Guard(() => Store.LockAsync(key, (int)_lockFor.TotalMilliseconds), null);
+                    if (release != null) break;
+                }
+            }
+            if (release != null)
+            {
+                // Taken the lock: another copy may have filled the key meanwhile
+                var other = await Read(key);
+                if (other != null && Now < other.ExpiresAt && rereadAfterWait)
+                {
+                    try { await release(); } catch (Exception) { /* the lock expires */ }
+                    return other.Value;
+                }
+            }
+        }
+        var counters = Count(key);
+        var started = Environment.TickCount64;
+        // What is read for the value happens after this: a delete in the meantime means the value may be old, so it is returned but not kept
+        var ns = CliCacheLimitsAndNames.NamespaceOf(key);
+        var generation = GenerationOf(ns);
+        var seconds = options.FactoryTimeout ?? 30;
+        try
+        {
+            var run = factory();
+            var finished = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(seconds), _time));
+            if (!ReferenceEquals(finished, run))
+            {
+                _ = run.ContinueWith(t => _ = t.Exception, TaskScheduler.Default); // the late failure is nobody's
+                throw new TimeoutException($"the cache factory of {key} did not finish in {seconds} seconds");
+            }
+            var value = await run;
+            counters.Factory(Environment.TickCount64 - started);
+            var json = ToJson(value);
+            if (GenerationOf(ns) == generation)
+            {
+                var more = options.TagsFrom != null ? options.TagsFrom(value).ToList() : [];
+                var merged = more.Count > 0 ? options with { Tags = [.. options.Tags ?? [], .. more] } : options;
+                CheckTags(merged.Tags);
+                await PutJson(key, json, merged);
+            }
+            return json;
+        }
+        catch (Exception)
+        {
+            counters.Factory(Environment.TickCount64 - started);
+            throw;
+        }
+        finally
+        {
+            if (release != null)
+            {
+                try { await release(); } catch (Exception) { /* the lock expires */ }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ views and invalidation
+
+    /// <summary>
+    /// The namespace of a plugin: one owner each (contract 20.1). A second owner of the same name is a mount error naming both, so a plugin cannot end up writing in
+    /// another's namespace.
+    /// </summary>
+    public ICliCache NamespaceFor(string name, string owner)
+    {
+        var current = _namespaceOwners.GetOrAdd(name, owner);
+        if (current != owner) throw new InvalidOperationException($"the cache namespace {name} is used by {current} and {owner}: give one of the plugins another id");
+        return Namespace(name);
+    }
+
+    public ICliCache Namespace(string name)
+    {
+        if (CliCacheLimitsAndNames.KeyProblem(name) != null || name.Contains(':')) throw new ArgumentException("a namespace is text without `:` or control characters");
+        return new CliCacheView(this, $"{name}:");
+    }
+
+    public IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags) => InvalidateOn(pattern, tags, "");
+
+    internal IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags, string prefix) => Subscribe(pattern, e =>
+    {
+        List<string> list;
+        try { list = [.. tags(e)]; } catch (Exception) { return; }
+        foreach (var tag in list) _ = DeleteTag(prefix + tag, true).ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+    });
+
+    public IDisposable InvalidatePrefixOn(string pattern, Func<CliEvent, IEnumerable<string>> prefixes) => InvalidatePrefixOn(pattern, prefixes, "");
+
+    /// <summary>Deletes the entries under the prefixes an event names (the views prepend their own).</summary>
+    internal IDisposable InvalidatePrefixOn(string pattern, Func<CliEvent, IEnumerable<string>> prefixes, string basePrefix) => Subscribe(pattern, e =>
+    {
+        List<string> list;
+        try { list = [.. prefixes(e)]; } catch (Exception) { return; }
+        foreach (var prefix in list) _ = DeletePrefix(basePrefix + prefix, true).ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+    });
+
+    private IDisposable Subscribe(string pattern, Action<CliEvent> handler)
+    {
+        if (_bus == null) return new Noop();
+        var sub = _bus.Subscribe(pattern, (e, _) =>
+        {
+            handler(e);
+            return Task.CompletedTask;
+        });
+        lock (_subscriptions) _subscriptions.Add(sub);
+        return new Unsubscribe(sub, () => { lock (_subscriptions) _subscriptions.Remove(sub); });
+    }
+
+    private sealed class Noop : IDisposable
+    {
+        public void Dispose() { }
+    }
+
+    private sealed class Unsubscribe(IDisposable sub, Action forget) : IDisposable
+    {
+        public void Dispose()
+        {
+            sub.Dispose();
+            forget();
+        }
+    }
+
+    // ------------------------------------------------------------------ for the API and the commands
+
+    private static CliCacheNamespaceStats Row(string name, string suffix, CliCacheStoreNamespace? size, Counters? c) =>
+        new(name + suffix, size?.Entries ?? 0, size?.Bytes ?? 0, c?.Hits ?? 0, c?.Misses ?? 0, c?.Sets ?? 0, c?.Evictions ?? 0, c?.Rejected ?? 0, c?.FactoryCount ?? 0, c?.FactoryMs ?? 0);
+
+    public async Task<CliCacheStats> StatisticsAsync()
+    {
+        var stored = await Guard(() => Store.StatsAsync(), new CliCacheStoreStats(0, 0, []));
+        var names = stored.Namespaces.Select(n => n.Name).Concat(_counters.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+        var rows = names.Select(name => Row(name, "", stored.Namespaces.FirstOrDefault(n => n.Name == name), _counters.GetValueOrDefault(name))).ToList();
+        if (_local is { } local)
+        {
+            var sizes = (await local.Store.StatsAsync()).Namespaces;
+            var localNames = sizes.Select(n => n.Name).Concat(local._counters.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+            rows.AddRange(localNames.Select(name => Row(name, " (local)", sizes.FirstOrDefault(n => n.Name == name), local._counters.GetValueOrDefault(name))));
+        }
+        return new CliCacheStats(Store.Name, Store.Shared, Store.Lists, stored.Entries, stored.Bytes, Store.Limits?.MaxEntries, Store.Limits?.MaxBytes, DefaultTtl, rows);
+    }
+
+    /// <summary>The keys of a namespace (all when null), sorted, filtered by text, paged; empty when the store cannot list.</summary>
+    public async Task<(IReadOnlyList<CliCacheKeyInfo> Items, int Total)> KeysAsync(string? ns, string q, int page, int size)
+    {
+        IReadOnlyList<CliCacheKeyInfo> none = [];
+        if (!Store.Lists) return (none, 0);
+        if (ns == "default")
+        {
+            // Keys without a `:`: the store filters by prefix only, so read them all and cut here
+            var all = await Guard(() => Store.KeysAsync("", q, 1, int.MaxValue), (none, 0));
+            var own = all.Item1.Where(k => !k.Key.Contains(':')).ToList();
+            var from = Math.Max(0, (page - 1) * size);
+            return ([.. own.Skip(from).Take(size)], own.Count);
+        }
+        return await Guard(() => Store.KeysAsync(string.IsNullOrEmpty(ns) ? "" : $"{ns}:", q, page, size), (none, 0));
+    }
+
+    public sealed record CliCacheEntryView(string Key, int Bytes, string ExpiresAt, IReadOnlyList<string> Tags, string Value);
+
+    /// <summary>One entry with its value text; null when not there.</summary>
+    public async Task<CliCacheEntryView?> EntryAsync(string key)
+    {
+        Check(key);
+        var stored = await Read(key);
+        if (stored == null || Now >= stored.StaleUntil) return null;
+        return new CliCacheEntryView(key, Encoding.UTF8.GetByteCount(stored.Value), CliCacheTime.Iso(stored.ExpiresAt), stored.Tags, stored.Value);
+    }
+
+    /// <summary>Deletes a namespace; answers how many entries went.</summary>
+    public async Task<int> ClearNamespaceAsync(string ns)
+    {
+        var local = _local != null ? await _local.ClearNamespaceAsync(ns) : 0;
+        if (ns == "default")
+        {
+            var n = 0;
+            foreach (var k in (await KeysAsync("default", "", 1, int.MaxValue)).Items)
+                if (await DeleteAsync(k.Key)) n++;
+            return n + local;
+        }
+        return await DeleteByPrefixAsync($"{ns}:") + local;
+    }
+
+    public async Task<int> ClearAllAsync() => await DeleteByPrefixAsync("") + (_local != null ? await _local.ClearAllAsync() : 0);
+
+    public async Task StartAsync(string instanceId, ICliEventBus bus, CancellationToken ct = default)
+    {
+        await Store.StartAsync(new CliCacheStoreHost(instanceId, bus), ct);
+        if (_local != null) await _local.Store.StartAsync(new CliCacheStoreHost(instanceId, bus), ct);
+    }
+
+    public async Task StopAsync(CancellationToken ct = default)
+    {
+        if (_local != null) await _local.StopAsync(ct);
+        List<IDisposable> subs;
+        lock (_subscriptions)
+        {
+            subs = [.. _subscriptions];
+            _subscriptions.Clear();
+        }
+        foreach (var s in subs) s.Dispose();
+        await Store.StopAsync(ct);
+    }
+
+    public async ValueTask DisposeAsync() => await StopAsync();
+}
+
+/// <summary>A namespace of the cache: its keys, prefixes and tags carry <c>name:</c> in front.</summary>
+internal sealed class CliCacheView(CliCache root, string prefix) : ICliCache
+{
+    public Task<CliCacheResult<T>> GetAsync<T>(string key, CancellationToken cancellationToken = default) => root.GetAsync<T>(prefix + key, cancellationToken);
+
+    public Task SetAsync(string key, object? value, CliCacheOptions? options = null, CancellationToken cancellationToken = default) => root.SetAsync(prefix + key, value, Options(options), cancellationToken);
+
+    public Task<bool> DeleteAsync(string key, CancellationToken cancellationToken = default) => root.DeleteAsync(prefix + key, cancellationToken);
+
+    public Task<T> GetOrCreateAsync<T>(string key, Func<Task<T>> factory, CliCacheOptions? options = null, CancellationToken cancellationToken = default) =>
+        root.GetOrCreateAsync(prefix + key, factory, Options(options), cancellationToken);
+
+    public Task<int> DeleteByTagAsync(string tag, CancellationToken cancellationToken = default) => root.DeleteByTagAsync(prefix + tag, cancellationToken);
+
+    public Task<int> DeleteByPrefixAsync(string p, CancellationToken cancellationToken = default) => root.DeleteByPrefixAsync(prefix + p, cancellationToken);
+
+    public ICliCache Namespace(string name)
+    {
+        if (CliCacheLimitsAndNames.KeyProblem(name) != null || name.Contains(':')) throw new ArgumentException("a namespace is text without `:` or control characters");
+        return new CliCacheView(root, $"{prefix}{name}:");
+    }
+
+    public IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags) => root.InvalidateOn(pattern, tags, prefix);
+
+    public IDisposable InvalidatePrefixOn(string pattern, Func<CliEvent, IEnumerable<string>> prefixes) => root.InvalidatePrefixOn(pattern, prefixes, prefix);
+
+    public ICliCache Local => root.Local is CliCache local && !ReferenceEquals(local, root) ? new CliCacheView(local, prefix) : this;
+
+    private CliCacheOptions? Options(CliCacheOptions? options)
+    {
+        if (options?.Tags == null && options?.TagsFrom == null) return options;
+        var from = options!.TagsFrom;
+        return options with
+        {
+            Tags = options.Tags?.Select(t => prefix + t).ToList(),
+            TagsFrom = from == null ? null : v => from(v).Select(t => prefix + t),
+        };
+    }
+}

@@ -33,6 +33,10 @@ internal static class CliCoreEvents
         .Add("events:types-changed", "The custom event types changed; every copy reads them again", "Events", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
             schema: F(),
             sample: new JsonObject())
+        // The two-level cache store of the cache-redis plugin tells every other copy to drop what it kept in memory; never shown to a socket, never kept
+        .Add("cache:invalidated", "Entries of the cache changed; the other copies drop them from memory", "Cache", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
+            schema: F("keys", "tags", "prefixes"),
+            sample: JsonNode.Parse("""{"keys":["users:principal:s1"]}""")!.AsObject())
         .Add("server:restarting", "The server accepted a restart and is shutting down", "Server", audience: P("admin:access"),
             schema: F("by", "pending", "mode"),
             sample: JsonNode.Parse("""{"by":"root","pending":[],"mode":"supervisor"}""")!.AsObject());

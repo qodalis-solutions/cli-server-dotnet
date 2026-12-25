@@ -15,6 +15,7 @@ namespace Qodalis.Cli.Tests;
 /// <c>GET /commands</c> lists a command added by a module under the module's name (<c>module</c>), unless the command
 /// names a module itself: the aws module, the demo's own commands (demo module) and the built-in commands (core).
 /// </summary>
+[Collection(Qodalis.Cli.Tests.Helpers.ProcessEnvironment.Collection)]
 public class ModuleCommandsTests
 {
     private sealed class ShopModule : CliModule
