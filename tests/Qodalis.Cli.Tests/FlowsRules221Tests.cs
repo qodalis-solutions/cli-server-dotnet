@@ -82,4 +82,16 @@ public sealed class FlowsRules221Tests
         var allowed = FlowsApiHost.User("runner2", ["commands:execute", "flows:read", "flows:run", "gated:run"]);
         Assert.Equal(200, (await rig.Host.SendAsync(HttpMethod.Post, "/actions/call_gated/test", allowed, "{}")).Code);
     }
+
+    [Theory]
+    [InlineData("PUT", "/api/v1/qcli/jobs/definitions/nightly", "jobs:edit")]
+    [InlineData("DELETE", "/api/v1/qcli/jobs/definitions/nightly", "jobs:edit")]
+    [InlineData("PUT", "/api/v1/qcli/jobs/definitions/test", "jobs:edit")]
+    [InlineData("DELETE", "/api/v1/qcli/jobs/definitions/test", "jobs:edit")]
+    [InlineData("GET", "/api/v1/qcli/jobs/definitions/test", "jobs:read")]
+    public void TheRouteGateReadsJobsEditForPutAndDeleteOfAJob_WhateverItsName(string method, string path, string permission)
+    {
+        var routes = new[] { new Qodalis.Cli.Security.CliRoutePermission("/api/v1/qcli/jobs/definitions", "jobs:read", "jobs:read") };
+        Assert.Equal(permission, Qodalis.Cli.Security.CliRoutePolicy.Resolve(method, path, routes).Permission);
+    }
 }
