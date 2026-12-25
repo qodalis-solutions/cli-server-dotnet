@@ -546,6 +546,22 @@ public class JobDefinitionsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task AJobIsStartedByATypeWithAPermissionOnlyWhenItHoldsIt_AndTheGroupHandlerIsTheOneJobsEventsGroup()
+    {
+        await using var h = await JobsHost.StartAsync();
+        // job:failed carries data only jobs:read may read
+        await h.Jobs.CreateAsync(System, Cmd("plain", ["echo plain"], d => d["onEvent"] = "job:failed"));
+        await h.Jobs.CreateAsync(System, Cmd("holder", ["echo holder"], d => { d["onEvent"] = "job:failed"; d["permissions"] = new JsonArray("jobs:read", "commands:execute"); }));
+        var bus = h.Service<ICliEventBus>();
+        await bus.PublishAsync("job:failed", new { jobId = "other", error = "boom" });
+        await JobsHost.WaitAsync(() => h.Ran.Contains("echo holder"));
+        await Task.Delay(100);
+        Assert.DoesNotContain("echo plain", h.Ran);
+        var stats = await h.Service<Qodalis.Cli.Services.CliEventBus>().TransportStatsAsync();
+        Assert.Contains(stats.Groups, g => g.Group == "jobs.events" && g.Source == "jobs");
+    }
+
+    [Fact]
     public async Task ADisabledJobDoesNotReact_ADeletedOneStopsReacting_AJobDoesNotStartItselfThroughItsOwnEvents()
     {
         await using var h = await JobsHost.StartAsync();

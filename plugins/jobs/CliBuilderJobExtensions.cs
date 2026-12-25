@@ -276,6 +276,7 @@ public static class CliBuilderJobExtensions
                     Http = jobsOptions.HttpAction,
                 },
                 EventBus = sp.GetService<ICliEventBus>(),
+                Catalog = () => sp.GetService<ICliEventCatalog>(),
                 Audit = audit == null ? null : (entry, _) => audit.LogAsync(entry),
                 Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Jobs"),
                 TimeProvider = sp.GetService<TimeProvider>(),
