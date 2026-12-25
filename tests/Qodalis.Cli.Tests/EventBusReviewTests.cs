@@ -185,8 +185,8 @@ public class EventBusReviewTests
         }, new CliEventSubscribeOptions { Group = "t.batch", MaxBatch = 4 });
         for (var i = 0; i < 6; i++) await bus.PublishAsync("b:x");
         await bus.IdleAsync();
-        await Task.Delay(50);
-        await bus.IdleAsync();
+        // the retry of the failed call comes after its delay: wait for what it delivers, not for a fixed time
+        for (var i = 0; i < 1000 && calls.Sum() < 7; i++) { await Task.Delay(10); await bus.IdleAsync(); }
         Assert.False(overlapped);
         Assert.All(calls, c => Assert.InRange(c, 1, 4));
         Assert.True(calls.Sum() >= 7, "the failed call's events were delivered again");
