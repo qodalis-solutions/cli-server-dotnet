@@ -2,6 +2,8 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Extensions;
 using Qodalis.Cli.Plugin.Flows;
 
 namespace Qodalis.Cli.Tests;
@@ -163,6 +165,156 @@ public sealed class FlowsWebhookTests
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_json"), (bad.Status, bad.Body!["error"]!.GetValue<string>()));
         var empty = await PostAsync(host, path, "");
         Assert.Equal(HttpStatusCode.Accepted, empty.Status);
+    }
+
+    private static async Task<string> PathOfAsync(FlowsApiHost host, string id) => (await host.Get($"/{id}/webhook"))["path"]!.GetValue<string>();
+
+    private static async Task<int> RunsAsync(FlowsApiHost host) => (await host.Get("/runs"))["total"]!.GetValue<int>();
+
+    private static Task<(HttpStatusCode Status, JsonNode? Body)> RawAsync(FlowsApiHost host, string path, string body, string contentType, string? signature = null) =>
+        PostAsync(host, path, null, r =>
+        {
+            r.Content = new StringContent(body, new UTF8Encoding(false), contentType);
+            if (signature != null) r.Headers.Add("X-Signature", signature);
+        });
+
+    [Fact]
+    public async Task Hook_AJsonBodySentAsTextPlainWithAValidSignature_StartsARunWithTheData()
+    {
+        var (host, id) = await SetupAsync("""{"secret":"hunter2"}""");
+        await using var _ = host;
+        var path = await PathOfAsync(host, id);
+        const string body = """{"n":11}""";
+        var reply = await RawAsync(host, path, body, "text/plain", Sign("hunter2", body));
+        Assert.Equal(HttpStatusCode.Accepted, reply.Status);
+        var done = await host.FinishedAsync(reply.Body!["runId"]!.GetValue<string>());
+        Assert.Equal("11", done["output"]!["n"]!.ToString());
+        // any other content type too, and none at all
+        var form = await RawAsync(host, path, body, "application/x-www-form-urlencoded", Sign("hunter2", body));
+        Assert.True(form.Status == HttpStatusCode.Accepted, $"form content type: {form.Status} {form.Body}");
+    }
+
+    [Fact]
+    public async Task Hook_UnusualJsonSpacingStillVerifies_TheSignatureIsOverTheRawBytes_NotOverTheJsonThatWasParsed()
+    {
+        var (host, id) = await SetupAsync("""{"secret":"hunter2"}""");
+        await using var _ = host;
+        var path = await PathOfAsync(host, id);
+        const string spaced = "{ \"n\" :   7 ,\r\n  \"x\" : [ 1 ,2 ]\n}\n";
+        var ok = await RawAsync(host, path, spaced, "application/json", Sign("hunter2", spaced));
+        Assert.Equal(HttpStatusCode.Accepted, ok.Status);
+        Assert.Equal("7", (await host.FinishedAsync(ok.Body!["runId"]!.GetValue<string>()))["output"]!["n"]!.ToString());
+        // the signature of the compact form of the same JSON does not match the bytes that were sent
+        var compact = JsonNode.Parse(spaced)!.ToJsonString();
+        var refused = await RawAsync(host, path, spaced, "application/json", Sign("hunter2", compact));
+        Assert.Equal((HttpStatusCode.Unauthorized, "bad_signature"), (refused.Status, refused.Body!["error"]!.GetValue<string>()));
+        // and the signature must be the hex of the whole header: a different case of the hex digits is the same bytes, a different prefix is not
+        Assert.Equal(HttpStatusCode.Unauthorized, (await RawAsync(host, path, spaced, "application/json", Sign("hunter2", spaced).Replace("sha256=", "sha1="))).Status);
+    }
+
+    [Fact]
+    public async Task Hook_ABodyThatIsNotJson_Is400InvalidJsonAndMakesNoRun_AnEmptyOrBlankBodyStartsARunWithEmptyData()
+    {
+        var (host, id) = await SetupAsync();
+        await using var _ = host;
+        var path = await PathOfAsync(host, id);
+        var before = await RunsAsync(host);
+        foreach (var junk in new[] { "{not json", "[1,2", "hello", "{\"a\":1}{\"b\":2}" })
+        {
+            var bad = await PostAsync(host, path, junk);
+            Assert.Equal((HttpStatusCode.BadRequest, "invalid_json"), (bad.Status, bad.Body!["error"]!.GetValue<string>()));
+        }
+        Assert.Equal(before, await RunsAsync(host));
+        foreach (var blank in new[] { "", "  \r\n\t " })
+        {
+            var empty = await PostAsync(host, path, blank);
+            Assert.Equal(HttpStatusCode.Accepted, empty.Status);
+            var run = await host.FinishedAsync(empty.Body!["runId"]!.GetValue<string>());
+            Assert.True(Qodalis.Cli.Expressions.FlowExpression.DeepEqual(new JsonObject(), run["trigger"]!["data"]), $"trigger.data was {run["trigger"]!["data"]}");
+        }
+        Assert.Equal(before + 2, await RunsAsync(host));
+    }
+
+    [Fact]
+    public async Task Hook_ABodyOver256KB_Is413TooLarge_AndMakesNoRun_ExactlyTheLimitIsAccepted_TheCheckComesBeforeTheSignature()
+    {
+        var (host, id) = await SetupAsync("""{"secret":"hunter2"}""");
+        await using var _ = host;
+        var path = await PathOfAsync(host, id);
+        var before = await RunsAsync(host);
+        var big = $$"""{"blob":"{{new string('x', 300 * 1024)}}"}""";
+        // unsigned and badly signed: the size answers first
+        foreach (var sig in new string?[] { null, "sha256=00" })
+        {
+            var reply = await RawAsync(host, path, big, "application/json", sig);
+            Assert.Equal((HttpStatusCode.RequestEntityTooLarge, "too_large"), (reply.Status, reply.Body!["error"]!.GetValue<string>()));
+        }
+        Assert.Equal(before, await RunsAsync(host));
+        var filler = FlowWebhooks.MaxBodyBytes - """{"blob":""}""".Length;
+        var exact = $$"""{"blob":"{{new string('y', filler)}}"}""";
+        Assert.Equal(FlowWebhooks.MaxBodyBytes, Encoding.UTF8.GetByteCount(exact));
+        Assert.Equal(HttpStatusCode.Accepted, (await RawAsync(host, path, exact, "application/json", Sign("hunter2", exact))).Status);
+    }
+
+    [Fact]
+    public async Task Hook_NeedsNoSession_OnAProtectedServerTheTokenIsTheCredential_WhileTheFlowsApiStillAsksForSignIn()
+    {
+        await using var h = await Helpers.UsersTestHost.StartAsync(o => o.ProtectServer = true, configureCli: cli => cli.AddFlows(f => f.WorkerIntervalMs = 20));
+        var flows = h.Host.Services.GetRequiredService<FlowsService>();
+        var made = await flows.CreateAsync(FlowsService.SystemCaller, new FlowCreateRequest { Name = JsonValue.Create("hooked"), Definition = (JsonObject)JsonNode.Parse(HookFlow())! });
+        await flows.PublishAsync(FlowsService.SystemCaller, made.Id);
+        await flows.SetEnabledAsync(FlowsService.SystemCaller, made.Id, true);
+        var token = await h.Host.Services.GetRequiredService<FlowWebhooks>().TokenOfAsync(made.Id);
+        using var anonymous = new HttpRequestMessage(HttpMethod.Post, $"{FlowWebhooks.Prefix}/{token}") { Content = new StringContent("""{"n":1}""", Encoding.UTF8, "application/json") };
+        Assert.Equal(HttpStatusCode.Accepted, (await h.Client.SendAsync(anonymous)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await h.Client.GetAsync("/api/v1/qcli/flows")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Hook_ABadSignatureIs401BadSignature_AndWhenTheSignatureAndTheJsonAreBothWrongTheAnswerIs401NotAJsonError_NoRun()
+    {
+        var (host, id) = await SetupAsync("""{"secret":"hunter2"}""");
+        await using var _ = host;
+        var path = await PathOfAsync(host, id);
+        var before = await RunsAsync(host);
+        const string junk = "{not json";
+        var both = await RawAsync(host, path, junk, "application/json", Sign("wrong", junk));
+        Assert.Equal((HttpStatusCode.Unauthorized, "bad_signature"), (both.Status, both.Body!["error"]!.GetValue<string>()));
+        var unsigned = await RawAsync(host, path, junk, "application/json");
+        Assert.Equal((HttpStatusCode.Unauthorized, "bad_signature"), (unsigned.Status, unsigned.Body!["error"]!.GetValue<string>()));
+        Assert.Equal(before, await RunsAsync(host));
+        // a right signature over text that is not JSON gets as far as the JSON check
+        var json = await RawAsync(host, path, junk, "application/json", Sign("hunter2", junk));
+        Assert.Equal((HttpStatusCode.BadRequest, "invalid_json"), (json.Status, json.Body!["error"]!.GetValue<string>()));
+        Assert.Equal(before, await RunsAsync(host));
+    }
+
+    [Fact]
+    public async Task Hook_TheOrderOfTheChecks_TokenThenRateLimitThenTheFlowThenSizeThenSignatureThenJson()
+    {
+        // The count is per minute of the clock: do not let a minute end in the middle of the test
+        if (DateTime.UtcNow.Second > 45) await Task.Delay(TimeSpan.FromSeconds(61 - DateTime.UtcNow.Second));
+        var (host, id) = await SetupAsync("""{"secret":"hunter2"}""", enable: false);
+        await using var _ = host;
+        var path = await PathOfAsync(host, id);
+        // a malformed token is 404 and is not counted
+        Assert.Equal(HttpStatusCode.NotFound, (await PostAsync(host, "/api/qcli/flows/hooks/short")).Status);
+        // the flow is disabled: 404 comes before the size and the signature
+        var big = $$"""{"blob":"{{new string('x', 300 * 1024)}}"}""";
+        Assert.Equal(HttpStatusCode.NotFound, (await RawAsync(host, path, big, "application/json", "sha256=00")).Status);
+        Assert.Equal(200, (await host.Post($"/{id}/enable")).Code);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await RawAsync(host, path, big, "application/json", "sha256=00")).Status);
+        // the rate limit comes before the flow checks: disable the flow, and the calls past the limit are 429 instead of 404
+        Assert.Equal(200, (await host.Post($"/{id}/disable")).Code);
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 62; i++) statuses.Add((await PostAsync(host, path)).Status);
+        Assert.Contains(HttpStatusCode.NotFound, statuses);
+        var limited = await PostAsync(host, path);
+        Assert.Equal(((HttpStatusCode)429, "rate_limited"), (limited.Status, limited.Body!["error"]!.GetValue<string>()));
+        // another token is not limited
+        var (other, otherId) = await SetupAsync();
+        await using var _2 = other;
+        Assert.Equal(HttpStatusCode.Accepted, (await PostAsync(other, await PathOfAsync(other, otherId))).Status);
     }
 
     [Fact]
