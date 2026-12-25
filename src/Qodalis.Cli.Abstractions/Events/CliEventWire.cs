@@ -25,13 +25,13 @@ public static class CliEventWire
         var json = new JsonObject();
         if (audience.Permission != null) json["permission"] = audience.Permission;
         if (audience.UserId != null) json["userId"] = audience.UserId;
-        if (audience.UserIds is { Count: > 0 }) json["userIds"] = new JsonArray([.. audience.UserIds.Select(u => (JsonNode?)JsonValue.Create(u))]);
+        if (audience.UserIds != null) json["userIds"] = new JsonArray([.. audience.UserIds.Select(u => (JsonNode?)JsonValue.Create(u))]);
         if (audience.Authenticated) json["authenticated"] = true;
         if (audience.Internal) json["internal"] = true;
         if (audience.Narrow is { } narrow)
         {
             var n = new JsonObject();
-            if (narrow.UserIds is { Count: > 0 }) n["userIds"] = new JsonArray([.. narrow.UserIds.Select(u => (JsonNode?)JsonValue.Create(u))]);
+            if (narrow.UserIds != null) n["userIds"] = new JsonArray([.. narrow.UserIds.Select(u => (JsonNode?)JsonValue.Create(u))]);
             if (narrow.Permission != null) n["permission"] = narrow.Permission;
             json["narrow"] = n;
         }
