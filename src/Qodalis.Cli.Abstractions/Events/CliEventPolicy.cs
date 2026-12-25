@@ -51,7 +51,7 @@ public static class CliEventPolicy
         ["durationMs"] = "number", ["delayMs"] = "number", ["duration"] = "number", ["count"] = "number", ["attempt"] = "number", ["maxRetries"] = "number",
         ["version"] = "number", ["revision"] = "number", ["unreadCount"] = "number", ["progress"] = "number",
         ["success"] = "boolean", ["requiresRestart"] = "boolean", ["startup"] = "boolean",
-        ["keys"] = "array", ["pending"] = "array", ["actors"] = "array",
+        ["keys"] = "array", ["pending"] = "array", ["actors"] = "array", ["tags"] = "array", ["prefixes"] = "array",
         ["item"] = "object", ["properties"] = "object", ["metadata"] = "object", ["data"] = "object", ["result"] = "object", ["detail"] = "object",
     };
 

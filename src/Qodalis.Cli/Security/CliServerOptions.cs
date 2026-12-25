@@ -42,6 +42,9 @@ public sealed class CliServerOptions
     /// </summary>
     public string? EventsTransport { get; set; }
 
+    /// <summary>The server's cache (contract section 11): the options and their environment variables.</summary>
+    public CliCacheSettings Cache { get; } = new();
+
     /// <summary>Limits of the events sockets (contract 3A.4).</summary>
     public CliSocketLimits Sockets { get; } = new();
 
@@ -202,4 +205,35 @@ public sealed class CliSocketLimits
     public int Total { get; set; } = 1000;
     public int QueueEvents { get; set; } = 1000;
     public long QueueBytes { get; set; } = 4 * 1024 * 1024;
+}
+
+
+/// <summary>Options of the server's cache; each has an environment variable as its default (<c>QCLI_CACHE_*</c>).</summary>
+public sealed class CliCacheSettings
+{
+    /// <summary>
+    /// <c>memory</c> ignores store plugins; <c>redis</c> or <c>hybrid</c> fails the start when the <c>cache-redis</c> plugin is not mounted and sets its mode; unset (and
+    /// <c>QCLI_CACHE_BACKEND</c> unset): the mounted store plugin, else memory.
+    /// </summary>
+    public string? Backend { get; set; }
+
+    /// <summary>Entries of the memory store (default 10,000; <c>QCLI_CACHE_MAX_ENTRIES</c>).</summary>
+    public int? MaxEntries { get; set; }
+
+    /// <summary>Bytes of values of the memory store (default 64 MB; <c>QCLI_CACHE_MAX_BYTES</c>).</summary>
+    public long? MaxBytes { get; set; }
+
+    /// <summary>Seconds (default 300; <c>QCLI_CACHE_DEFAULT_TTL</c>).</summary>
+    public int? DefaultTtl { get; set; }
+
+    /// <summary>Bytes of JSON of one entry (default 1 MB).</summary>
+    public int? MaxEntryBytes { get; set; }
+
+    private static int? EnvInt(string name) => int.TryParse(Environment.GetEnvironmentVariable(name), out var n) && n > 0 ? n : null;
+
+    public string ResolveBackend() => (!string.IsNullOrWhiteSpace(Backend) ? Backend : Environment.GetEnvironmentVariable("QCLI_CACHE_BACKEND"))?.Trim().ToLowerInvariant() ?? "";
+    public int ResolveMaxEntries() => MaxEntries ?? EnvInt("QCLI_CACHE_MAX_ENTRIES") ?? 10_000;
+    public long ResolveMaxBytes() => MaxBytes ?? (long.TryParse(Environment.GetEnvironmentVariable("QCLI_CACHE_MAX_BYTES"), out var n) && n > 0 ? n : 67_108_864);
+    public int ResolveDefaultTtl() => DefaultTtl ?? EnvInt("QCLI_CACHE_DEFAULT_TTL") ?? 300;
+    public int ResolveMaxEntryBytes() => MaxEntryBytes ?? 1_048_576;
 }
