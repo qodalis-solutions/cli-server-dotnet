@@ -153,4 +153,15 @@ Its settings (config provider `databases` unless noted; code options are their d
 
 ## Flow step
 
-With the flows plugin mounted, this plugin shares the step `databases.query` (`DatabasesFlowSteps`, an `IFlowStepProvider`): one SQL statement on a database of this plugin, `@name` parameters bound from `parameters`, `maxRows` (default 100, at most 1,000) -> `{ rows, rowCount, truncated }`. Reads need the permission `databases:query` ("Run read-only queries on a connection") in the flow's permissions, are one SELECT-like statement and run in a read-only transaction where the database has one (`BEGIN READ ONLY` on PostgreSQL, `START TRANSACTION READ ONLY` on MySQL, `PRAGMA query_only` on SQLite); SQL Server has no such mode, so give its connection a read-only login. `write: true` runs one statement of any kind and needs `databases:migrate` as well.
+With the flows plugin mounted, this plugin shares the step `databases.query` (`DatabasesFlowSteps`, an `IFlowStepProvider`): one SQL statement on a database of this plugin, `@name` parameters bound from `parameters`, `maxRows` (default 100, at most 1,000) -> `{ rows, rowCount, truncated }`. Reads need the permission `databases:query` ("Run read-only queries on a connection") in the flow's permissions, are one SELECT-like statement and run in a read-only transaction where the database has one (`BEGIN READ ONLY` on PostgreSQL, `START TRANSACTION READ ONLY` on MySQL, `PRAGMA query_only` on SQLite); 
+
+What guards a read, by provider. Two layers, and which one holds depends on the database:
+
+| Provider | Statement check (all providers) | Database-level guard |
+|---|---|---|
+| SQLite | one statement; starts with SELECT, WITH, SHOW, DESCRIBE, EXPLAIN or VALUES; no writing keyword (comments and quoted text are ignored) | `PRAGMA query_only = 1` for the step, restored afterwards: every write (also `WITH ... DELETE`, `... RETURNING`, DDL) fails with "attempt to write a readonly database". It does not stop `PRAGMA writable_schema` or `ATTACH`: the statement check does |
+| PostgreSQL | same | `BEGIN READ ONLY` ... `ROLLBACK`: the server refuses every write in the transaction |
+| MySQL / MariaDB | same | `START TRANSACTION READ ONLY` ... `ROLLBACK` |
+| SQL Server | same | **none**: SQL Server has no read-only transaction, so the statement check is the only guard and it is a text check. What protects a SQL Server database is the permission `databases:query` (who may run the step) and a **read-only login** on the connection: give it one |
+
+The statement check is a defence in depth, not a SQL parser; never rely on it alone for a database whose login can write. `write: true` runs one statement of any kind and needs `databases:migrate` as well.
