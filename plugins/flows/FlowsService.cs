@@ -793,6 +793,10 @@ public sealed partial class FlowsService
             definition = flow.Draft;
             flowVersion = 0;
             draftCopy = (JsonObject)flow.Draft.DeepClone();
+            // The draft runs with the permissions it declares: the caller must hold them all, as for publishing
+            var lacking = (flow.Draft["permissions"] as JsonArray)?.Select(TextOf).OfType<string>().Where(p => !caller.Can(p)).ToList() ?? [];
+            if (lacking.Count > 0) throw FlowsException.PermissionEscalation(lacking);
+            await CheckSubflowRunnersAsync(caller, flow.Draft, ct);
         }
         else if (request.Version != null)
         {
@@ -810,6 +814,7 @@ public sealed partial class FlowsService
 
         // Who may start it by hand: the version's runners. Triggers start runs by themselves and are not checked; a job, a custom action or a subflow step
         // (checkedAtSave) was checked when it was saved (MayRunAsync), not here
+        // The runners are those of the latest published version, whatever version is run
         if (!checkedAtSave && !await CanRunAsync(caller, request.Version == null && !request.Draft ? flow.Runners : RunnersOf(definition), ct)) throw FlowsException.NotRunner();
         var triggerNode = (definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => TextOf(n["id"]) == FlowModel.TriggerNodeId);
         var manual = triggerNode != null && TextOf(triggerNode["type"]) == "trigger.manual" ? triggerNode["config"] as JsonObject : null;
