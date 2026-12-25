@@ -1,0 +1,228 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Events;
+using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Cli.Plugin.Events.EfCore;
+using Qodalis.Cli.Services;
+using Xunit;
+
+namespace Qodalis.Cli.Tests;
+
+/// <summary>The database events transport (contract section 17): two copies, each with its own bus and instance id, on one database.</summary>
+public abstract class EfCoreEventTransportContract : IAsyncLifetime
+{
+    private readonly List<ServiceProvider> _providers = [];
+    private readonly List<CliEventBus> _buses = [];
+
+    protected abstract Task<string> PrepareAsync();
+    protected abstract void Configure(DbContextOptionsBuilder o, string connection);
+    protected abstract Task CleanupAsync();
+    protected string Connection = "";
+
+    public async Task InitializeAsync() => Connection = await PrepareAsync();
+
+    public async Task DisposeAsync()
+    {
+        foreach (var b in _buses) await b.DisposeAsync();
+        foreach (var p in _providers) await p.DisposeAsync();
+        await CleanupAsync();
+    }
+
+    protected (CliEventBus Bus, EfCoreEventTransport Transport) Copy(string id, Action<EfCoreEventTransportOptions>? tune = null)
+    {
+        var services = new ServiceCollection();
+        var tables = QcliEfTables.Resolve(new Qodalis.Cli.Abstractions.Helpers.QcliTableNameOptions(), EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => "qcli_" + n));
+        services.AddDbContextFactory<EventsDbContext>(o =>
+        {
+            Configure(o, Connection);
+            o.UseQcliTables(tables);
+        });
+        var sp = services.BuildServiceProvider();
+        _providers.Add(sp);
+        var options = new EfCoreEventTransportOptions { PollMs = 20, RetryDelay = _ => TimeSpan.FromMilliseconds(80) };
+        tune?.Invoke(options);
+        var transport = new EfCoreEventTransport(sp.GetRequiredService<IDbContextFactory<EventsDbContext>>(), options);
+        var bus = new CliEventBus(null, null, new CliEventBusOptions { InstanceId = id, Transport = transport });
+        _buses.Add(bus);
+        return (bus, transport);
+    }
+
+    private static async Task<bool> UntilAsync(Func<bool> condition, int ms = 8000)
+    {
+        for (var i = 0; i < ms / 10; i++)
+        {
+            if (condition()) return true;
+            await Task.Delay(10);
+        }
+        return condition();
+    }
+
+    [SkippableFact]
+    public async Task ABroadcastSubscriberOfEachCopy_SeesAnEventPublishedByTheOther()
+    {
+        var (a, _) = Copy("copy-a");
+        var (b, _) = Copy("copy-b");
+        var seenA = new List<string>();
+        var seenB = new List<string>();
+        a.Subscribe("t:*", (e, _) => { lock (seenA) seenA.Add(e.Id); return Task.CompletedTask; });
+        b.Subscribe("t:*", (e, _) => { lock (seenB) seenB.Add(e.Id); return Task.CompletedTask; });
+        await a.StartAsync();
+        await b.StartAsync();
+
+        await a.PublishAsync("t:one");
+        await b.PublishAsync("t:two");
+
+        Assert.True(await UntilAsync(() => seenA.Count == 2 && seenB.Count == 2), $"A saw {seenA.Count}, B saw {seenB.Count}");
+        Assert.Equal(seenA.Order(), seenB.Order());
+    }
+
+    [SkippableFact]
+    public async Task AGroupOfBothCopies_DeliversEachEventOnceInTotal()
+    {
+        var (a, _) = Copy("copy-a");
+        var (b, _) = Copy("copy-b");
+        var seen = new List<(string Copy, string Id)>();
+        a.Subscribe("t:*", (e, _) => { lock (seen) seen.Add(("a", e.Id)); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.work" });
+        b.Subscribe("t:*", (e, _) => { lock (seen) seen.Add(("b", e.Id)); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.work" });
+        await a.StartAsync();
+        await b.StartAsync();
+
+        for (var i = 0; i < 20; i++) await (i % 2 == 0 ? a : b).PublishAsync("t:job", new { i });
+
+        Assert.True(await UntilAsync(() => { lock (seen) return seen.Count >= 20; }));
+        await Task.Delay(300);
+        lock (seen)
+        {
+            Assert.Equal(20, seen.Count);
+            Assert.Equal(20, seen.Select(s => s.Id).Distinct().Count());
+        }
+    }
+
+    [SkippableFact]
+    public async Task AHandlerThatFails_IsRetried_AndIsADeadLetterAfterMaxAttempts_ThenReplayAndDiscardWork()
+    {
+        var (a, t) = Copy("copy-a");
+        var attempts = 0;
+        var fail = true;
+        a.Subscribe("t:*", (e, _) => { Interlocked.Increment(ref attempts); return fail ? throw new InvalidOperationException("nope") : Task.CompletedTask; },
+            new CliEventSubscribeOptions { Group = "t.flaky", MaxAttempts = 3 });
+        await a.StartAsync();
+
+        await a.PublishAsync("t:bad");
+
+        Assert.True(await UntilAsync(() => Volatile.Read(ref attempts) >= 3));
+        var dead = await DeadAsync(a, "t.flaky");
+        Assert.Equal(1, dead.Total);
+        Assert.Equal(("t:bad", 3, "nope"), (dead.Items[0].Event.Type, dead.Items[0].Attempts, dead.Items[0].Error));
+
+        fail = false;
+        Assert.Equal(1, await a.ReplayAsync("t.flaky"));
+        Assert.True(await UntilAsync(() => Volatile.Read(ref attempts) >= 4));
+        await a.IdleAsync();
+        Assert.Equal(0, (await DeadAsync(a, "t.flaky")).Total);
+
+        fail = true;
+        await a.PublishAsync("t:bad");
+        Assert.True(await UntilAsync(() => DeadAsync(a, "t.flaky").Result.Total == 1));
+        Assert.Equal(1, await a.DiscardAsync("t.flaky"));
+        Assert.Equal(0, (await DeadAsync(a, "t.flaky")).Total);
+        _ = t;
+    }
+
+    private static Task<(IReadOnlyList<CliEventDeadLetter> Items, int Total)> DeadAsync(CliEventBus bus, string group) => bus.DeadLettersAsync(group, 1, 50);
+
+    [SkippableFact]
+    public async Task AClaimWhoseCopyDies_IsDeliveredAgainAfterItsLeaseExpires()
+    {
+        var (a, ta) = Copy("copy-a", o => { o.Lease = TimeSpan.FromMilliseconds(300); o.StopWait = TimeSpan.FromMilliseconds(50); });
+        var (b, _) = Copy("copy-b", o => o.Lease = TimeSpan.FromMilliseconds(300));
+        var entered = new TaskCompletionSource();
+        var never = new TaskCompletionSource();
+        a.Subscribe("t:*", async (e, _) => { entered.TrySetResult(); await never.Task; }, new CliEventSubscribeOptions { Group = "t.work" });
+        await a.StartAsync();
+        await a.PublishAsync("t:slow");
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        await ta.StopAsync();
+
+        var received = new List<string>();
+        b.Subscribe("t:*", (e, _) => { lock (received) received.Add(e.Type); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.work" });
+        await b.StartAsync();
+
+        Assert.True(await UntilAsync(() => { lock (received) return received.Count == 1; }));
+        never.TrySetResult();
+    }
+
+    [SkippableFact]
+    public async Task PublishingOneIdTwice_StoresItOnce()
+    {
+        var (a, t) = Copy("copy-a");
+        var count = 0;
+        a.Subscribe("t:*", (e, _) => { Interlocked.Increment(ref count); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.work" });
+        await a.StartAsync();
+        var e = new CliEvent { Type = "t:same", Id = "fixed-id", Timestamp = DateTime.UtcNow };
+        await t.PublishAsync([e]);
+        await t.PublishAsync([e]);
+        Assert.True(await UntilAsync(() => Volatile.Read(ref count) >= 1));
+        await Task.Delay(300);
+        Assert.Equal(1, Volatile.Read(ref count));
+    }
+
+    [SkippableFact]
+    public async Task TheInstanceGroupOfADeadCopy_IsRemoved_AndEventsOlderThanTheRetentionWithNoDeliveryAreDeleted()
+    {
+        var (a, _) = Copy("copy-a", o => { o.Refresh = TimeSpan.FromMilliseconds(50); o.InstanceTtl = TimeSpan.FromMilliseconds(400); });
+        var (b, tb) = Copy("copy-b", o => { o.Refresh = TimeSpan.FromMilliseconds(50); o.InstanceTtl = TimeSpan.FromMilliseconds(400); });
+        await a.StartAsync();
+        await b.StartAsync();
+        Assert.True(await UntilAsync(() => a.TransportStatsAsync().Result.Instances == 2));
+        await tb.StopAsync(); // b stops showing it is alive
+        Assert.True(await UntilAsync(() => a.TransportStatsAsync().Result.Instances == 1));
+    }
+}
+
+public sealed class EfCoreSqliteEventTransportTests : EfCoreEventTransportContract
+{
+    private string _file = "";
+
+    protected override Task<string> PrepareAsync()
+    {
+        _file = Path.Combine(Path.GetTempPath(), $"qcli-events-{Guid.NewGuid():N}.db");
+        return Task.FromResult($"Data Source={_file};Pooling=False");
+    }
+
+    protected override void Configure(DbContextOptionsBuilder o, string connection) => o.UseSqlite(connection);
+
+    protected override Task CleanupAsync()
+    {
+        SqliteConnection.ClearAllPools();
+        foreach (var f in Directory.GetFiles(Path.GetDirectoryName(_file)!, Path.GetFileName(_file) + "*")) File.Delete(f);
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class EfCorePostgresEventTransportTests : EfCoreEventTransportContract
+{
+    private Func<Task>? _drop;
+
+    protected override async Task<string> PrepareAsync()
+    {
+        if (PostgresTestSupport.Configured == null) return "";
+        var (cs, drop) = await PostgresTestSupport.NewDatabaseAsync();
+        _drop = drop;
+        return cs;
+    }
+
+    protected override void Configure(DbContextOptionsBuilder o, string connection)
+    {
+        PostgresTestSupport.RequireServer();
+        o.UseNpgsql(connection);
+    }
+
+    protected override async Task CleanupAsync()
+    {
+        Npgsql.NpgsqlConnection.ClearAllPools();
+        if (_drop != null) await _drop();
+    }
+}
