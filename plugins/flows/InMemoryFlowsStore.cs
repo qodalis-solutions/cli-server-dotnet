@@ -678,6 +678,15 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         }
     }
 
+    public Task<IReadOnlyList<FlowRunStepRecord>> ListStepsByStatusAsync(string runId, IReadOnlyCollection<string> statuses, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var rows = (_steps.TryGetValue(runId, out var by) ? by.Values.AsEnumerable() : []).Where(s => statuses.Contains(s.Status)).OrderBy(s => s.Seq).Select(s => s.Copy()).ToList();
+            return Done<IReadOnlyList<FlowRunStepRecord>>(rows);
+        }
+    }
+
     public Task<int> PruneRunsAsync(string before, int batchSize = FlowStoreLimits.PruneBatchSize, CancellationToken ct = default)
     {
         lock (_lock)

@@ -936,7 +936,7 @@ public sealed partial class FlowsService
         var run = await LoadRunAsync(id, ct);
         if (run.Status is not (FlowRunStatuses.Failed or FlowRunStatuses.TimedOut)) throw FlowsException.NotRetryable();
         var tokens = run.State["tokens"] as JsonArray;
-        var failedStep = (await _store.ListStepsAsync(id, new FlowPageRequest(1, 100), ct)).Items.LastOrDefault(s => s.Status == FlowRunStepStatuses.Failed);
+        var failedStep = (await _store.ListStepsByStatusAsync(id, [FlowRunStepStatuses.Failed], ct)).LastOrDefault();
         var nodeId = TextOf(run.Error?["nodeId"]) ?? TextOf((tokens?.FirstOrDefault() as JsonObject)?["nodeId"]) ?? failedStep?.NodeId;
         if (string.IsNullOrEmpty(nodeId)) throw FlowsException.NotRetryable();
         var state = (JsonObject)run.State.DeepClone();

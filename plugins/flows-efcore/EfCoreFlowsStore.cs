@@ -1261,6 +1261,18 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         })], total);
     }
 
+    public async Task<IReadOnlyList<FlowRunStepRecord>> ListStepsByStatusAsync(string runId, IReadOnlyCollection<string> statuses, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var wanted = statuses.ToArray();
+        var rows = await l.Db.Set<FlowRunStepEntity>().Where(s => s.RunId == runId && wanted.Contains(s.Status)).OrderBy(s => s.Seq).ToListAsync(ct);
+        return [.. rows.Select(s => new FlowRunStepRecord
+        {
+            RunId = s.RunId, Seq = s.Seq, NodeId = s.NodeId, Type = s.Type, Status = s.Status, Visit = s.Visit, Attempt = s.Attempt, Port = s.Port, Input = ReadAny(s.InputJson), Output = ReadAny(s.OutputJson),
+            Error = Read<JsonObject>(s.ErrorJson), StartedAt = s.StartedAt, CompletedAt = s.CompletedAt,
+        })];
+    }
+
     public async Task<int> PruneRunsAsync(string before, int batchSize = FlowStoreLimits.PruneBatchSize, CancellationToken ct = default)
     {
         var removed = 0;
