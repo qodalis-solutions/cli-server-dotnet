@@ -36,4 +36,35 @@ public sealed class FlowsRules221Tests
         // a caller who holds them all may run it
         Assert.Equal(202, (await h.Post($"/{id}/run", """{"version":"draft"}""")).Code);
     }
+
+    [Fact]
+    public async Task RunnersAreThoseOfTheLatestPublishedVersion_WhateverVersionIsRun()
+    {
+        await using var h = await StartAsync();
+        var id = await h.MakeAsync("moving", Def(""","runners":{"users":["bob"]}"""), publish: true);
+        Assert.Equal(200, (await h.Put($"/{id}", $$"""{"definition":{{Def(""","runners":{"users":["ann"]}""")}},"expectedRevision":1}""", Editor)).Code);
+        Assert.Equal(200, (await h.Post($"/{id}/publish", null, Editor)).Code);
+        // version 1 names bob, the latest (2) names ann: ann may run version 1, bob may not
+        Assert.Equal(202, (await h.Post($"/{id}/run", """{"version":1}""", Ann)).Code);
+        var refused = await h.Post($"/{id}/run", """{"version":1}""", Bob);
+        Assert.Equal((403, "not_runner"), (refused.Code, Error(refused)));
+    }
+
+    [Fact]
+    public async Task RetryChecksTheRunnersAsAManualStartDoes()
+    {
+        await using var h = await StartAsync();
+        var failing = """
+            {"schema":1,"nodes":[{"id":"trigger","type":"trigger.manual","config":{}},{"id":"boom","type":"control.fail","config":{"message":"no"}}],
+             "edges":[{"id":"e1","from":"trigger","to":"boom","port":"out"}],"runners":{"users":["bob"]}}
+            """;
+        var id = await h.MakeAsync("failing", failing, publish: true);
+        var run = await h.Post($"/{id}/run", "{}", Bob);
+        Assert.Equal(202, run.Code);
+        var runId = run["runId"]?.GetValue<string>() ?? run["id"]!.GetValue<string>();
+        await h.FinishedAsync(runId);
+        var refused = await h.Post($"/runs/{runId}/retry", null, Ann);
+        Assert.Equal((403, "not_runner"), (refused.Code, Error(refused)));
+        Assert.Equal(200, (await h.Post($"/runs/{runId}/retry", null, Bob)).Code);
+    }
 }

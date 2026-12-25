@@ -815,7 +815,7 @@ public sealed partial class FlowsService
         // Who may start it by hand: the version's runners. Triggers start runs by themselves and are not checked; a job, a custom action or a subflow step
         // (checkedAtSave) was checked when it was saved (MayRunAsync), not here
         // The runners are those of the latest published version, whatever version is run
-        if (!checkedAtSave && !await CanRunAsync(caller, request.Version == null && !request.Draft ? flow.Runners : RunnersOf(definition), ct)) throw FlowsException.NotRunner();
+        if (!checkedAtSave && !await CanRunAsync(caller, flow.Runners, ct)) throw FlowsException.NotRunner();
         var triggerNode = (definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => TextOf(n["id"]) == FlowModel.TriggerNodeId);
         var manual = triggerNode != null && TextOf(triggerNode["type"]) == "trigger.manual" ? triggerNode["config"] as JsonObject : null;
         var schema = manual?["inputSchema"] as JsonObject;
@@ -952,6 +952,8 @@ public sealed partial class FlowsService
         Require(caller, FlowsPermissions.Run);
         var run = await LoadRunAsync(id, ct);
         if (run.Status is not (FlowRunStatuses.Failed or FlowRunStatuses.TimedOut)) throw FlowsException.NotRetryable();
+        // A retry is a start: the runners of the flow decide, as for a manual one
+        if (await _store.GetFlowAsync(run.FlowId, ct) is { } owner && !await CanRunAsync(caller, owner.Runners, ct)) throw FlowsException.NotRunner();
         var tokens = run.State["tokens"] as JsonArray;
         var failedStep = (await _store.ListStepsByStatusAsync(id, [FlowRunStepStatuses.Failed], ct)).LastOrDefault();
         var nodeId = TextOf(run.Error?["nodeId"]) ?? TextOf((tokens?.FirstOrDefault() as JsonObject)?["nodeId"]) ?? failedStep?.NodeId;
