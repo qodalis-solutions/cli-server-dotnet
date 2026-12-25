@@ -132,6 +132,9 @@ public sealed class SchedulerJobManager : ICliJobManager
             LastRunStatus = r.LastRunStatus,
             LastRunDuration = r.LastRunDuration,
             HistoryRetention = historyRetention,
+            Origin = r.Job is Definitions.RuntimeJob runtime ? runtime.Origin : Definitions.JobOrigins.Code,
+            Kind = (r.Job as Definitions.RuntimeJob)?.Kind,
+            DefinitionVersion = (r.Job as Definitions.RuntimeJob)?.DefinitionVersion,
         };
     }
 }

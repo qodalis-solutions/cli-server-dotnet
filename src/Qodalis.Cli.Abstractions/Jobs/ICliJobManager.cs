@@ -208,6 +208,15 @@ public class CliJobInfo
     /// limits apply to it (or the manager does not prune history).
     /// </summary>
     public CliJobHistoryRetentionInfo? HistoryRetention { get; set; }
+
+    /// <summary>Where the job comes from: <c>code</c> (registered by the host or a plugin), <c>ui</c> (defined at runtime from the Console, the API or the terminal) or <c>file</c> (a job file).</summary>
+    public string Origin { get; set; } = "code";
+
+    /// <summary>The kind a runtime job runs (<c>command</c>, <c>http</c>, <c>flow</c> or a step type); null for a code job.</summary>
+    public string? Kind { get; set; }
+
+    /// <summary>The saved version of the definition the job was registered from; null for a code job and a file job.</summary>
+    public int? DefinitionVersion { get; set; }
 }
 
 /// <summary>What a manual trigger did: started a run, or queued one that starts when a slot frees.</summary>
