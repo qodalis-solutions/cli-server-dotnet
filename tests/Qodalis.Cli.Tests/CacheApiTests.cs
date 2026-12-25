@@ -85,8 +85,8 @@ public sealed class CacheApiTests
     {
         await using var h = await ConfigTestHost.StartAsync();
         var cache = h.Service<ICliCache>();
-        await cache.SetAsync("http:GET:host:/x?|en|tok1", new { secret = "for token one" });
-        var body = (await Call(h, HttpMethod.Get, "/entry?key=" + Uri.EscapeDataString("http:GET:host:/x?|en|tok1"))).Body;
+        await cache.SetAsync("http:GET:host:/x?|en|token:tok1", new { secret = "for token one" });
+        var body = (await Call(h, HttpMethod.Get, "/entry?key=" + Uri.EscapeDataString("http:GET:host:/x?|en|token:tok1"))).Body;
         Assert.True(body.GetProperty("bytes").GetInt32() > 0);
         Assert.False(body.TryGetProperty("value", out _));
         Assert.Equal(body.GetProperty("bytes").GetInt32(), body.GetProperty("size").GetInt32());

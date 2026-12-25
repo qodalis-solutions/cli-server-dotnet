@@ -134,4 +134,27 @@ public sealed class CacheStoresTests
         await api.ClearAsync(null, null, null, null, true, null);
         Assert.False((await cache.GetAsync<int>("shop:a")).Found);
     }
+
+    [Fact]
+    public async Task OnlyUsersAndPerTokenHttpAnswersArePrivate_ASharedPublicHttpAnswerShowsItsValue_AndTheKeysListBadgesThem()
+    {
+        await using var h = await ConfigTestHost.StartAsync();
+        var cache = h.Service<ICliCache>();
+        await cache.SetAsync("http:GET:host:/feed?|en", new { title = "the public feed" });
+        await cache.SetAsync("http:GET:host:/feed?|en|token:t1", new { title = "token one feed" });
+        await cache.Namespace("users").Local.SetAsync("principal:z", "p");
+        await cache.Local.SetAsync("scratch:y", 1);
+        var shared = (await Call(h, HttpMethod.Get, "/entry?key=" + Uri.EscapeDataString("http:GET:host:/feed?|en"))).Body;
+        Assert.False(shared.TryGetProperty("private", out _));
+        Assert.Contains("the public feed", shared.GetProperty("value").GetString());
+        var scoped = (await Call(h, HttpMethod.Get, "/entry?key=" + Uri.EscapeDataString("http:GET:host:/feed?|en|token:t1"))).Body;
+        Assert.True(scoped.GetProperty("private").GetBoolean());
+        Assert.DoesNotContain("token one feed", scoped.GetRawText());
+        var keys = (await Call(h, HttpMethod.Get, "/keys?namespace=http")).Body.GetProperty("items").EnumerateArray().ToDictionary(i => i.GetProperty("key").GetString()!, i => i.GetProperty("private").GetBoolean());
+        Assert.False(keys["http:GET:host:/feed?|en"]);
+        Assert.True(keys["http:GET:host:/feed?|en|token:t1"]);
+        var local = (await Call(h, HttpMethod.Get, "/keys?store=local")).Body.GetProperty("items").EnumerateArray().ToDictionary(i => i.GetProperty("key").GetString()!, i => i.GetProperty("private").GetBoolean());
+        Assert.True(local["users:principal:z"]);
+        Assert.False(local["scratch:y"]);
+    }
 }

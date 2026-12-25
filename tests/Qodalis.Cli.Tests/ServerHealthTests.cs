@@ -239,6 +239,33 @@ public class ServerHealthTests
         Assert.Equal(1, items[0].GetProperty("checks24h").GetInt32());
         Assert.Equal(1, items[0].GetProperty("failures24h").GetInt32());
         Assert.Equal("unknown", items[1].GetProperty("state").GetString());
+        Assert.Equal("2026-12-17T10:30:00.000Z", items[0].GetProperty("since").GetString());
+        Assert.Equal("2026-12-17T10:30:00.000Z", items[1].GetProperty("since").GetString());
+    }
+
+    [Fact]
+    public void Since_IsWhenTheEntryEnteredItsCurrentState_ARepeatedReportOfTheSameStateDoesNotMoveIt()
+    {
+        var time = new FakeTime(T0);
+        var health = new CliServiceHealth(time);
+        health.Register("mail", "Mail");
+        Assert.Equal(T0, health.GetAll()[0].Since); // unknown since it was registered
+        time.Now = T0.AddMinutes(1);
+        health.ReportOk("mail");
+        Assert.Equal(T0.AddMinutes(1), health.GetAll()[0].Since);
+        time.Now = T0.AddMinutes(2);
+        health.ReportOk("mail");
+        Assert.Equal(T0.AddMinutes(1), health.GetAll()[0].Since);
+        time.Now = T0.AddMinutes(3);
+        health.ReportFailure("mail", "down");
+        time.Now = T0.AddMinutes(4);
+        health.ReportFailure("mail", "still down");
+        Assert.Equal(T0.AddMinutes(3), health.GetAll()[0].Since);
+        time.Now = T0.AddMinutes(5);
+        health.ReportOk("mail");
+        Assert.Equal(T0.AddMinutes(5), health.GetAll()[0].Since);
+        health.ReportFailure("push", "first report is a failure");
+        Assert.Equal(T0.AddMinutes(5), health.GetAll().Single(x => x.Id == "push").Since);
     }
 
     // ---- attention ----

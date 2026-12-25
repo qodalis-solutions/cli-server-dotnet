@@ -88,7 +88,11 @@ public sealed record CliCacheStored
     public IReadOnlyList<string> Tags { get; init; } = [];
 }
 
-public sealed record CliCacheKeyInfo(string Key, int Bytes, string ExpiresAt, IReadOnlyList<string> Tags);
+public sealed record CliCacheKeyInfo(string Key, int Bytes, string ExpiresAt, IReadOnlyList<string> Tags)
+{
+    /// <summary>True for an entry whose value is never shown (set by the cache API, so a list can badge it).</summary>
+    public bool Private { get; init; }
+}
 
 public sealed record CliCacheStoreNamespace(string Name, int Entries, long Bytes);
 
