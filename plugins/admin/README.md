@@ -1,6 +1,6 @@
 # Qodalis.Cli.Plugin.Admin
 
-Admin plugin for [Qodalis CLI Server (.NET)](https://github.com/qodalis-solutions/cli-server-dotnet): the **Qodalis Console**, a web-based admin UI with JWT authentication, server status monitoring, log viewing, plugin management, and WebSocket client tracking.
+Admin plugin for the [Qodalis server for .NET](https://github.com/qodalis-solutions/cli-server-dotnet): the **Qodalis Console**, the web interface of a Qodalis server, with JWT authentication, server status monitoring, log viewing, plugin management, and WebSocket client tracking.
 
 ## Install
 

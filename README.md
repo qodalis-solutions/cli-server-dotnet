@@ -1,6 +1,8 @@
 # Qodalis CLI Server (.NET)
 
-ASP.NET Core server for the [Qodalis CLI](https://cli.qodalis.com/docs): run server-side commands, files, data sources, jobs and an interactive shell from a web terminal.
+**Qodalis** is a platform for building and running the back office of an application or a site: a server you extend with plugins, a web Console to operate it, and a command line for everything the Console does. The server (Node.js, .NET or Python, the same API on all three) runs inside your application or on its own, and plugins add what a back office needs: users and sign-in, jobs, flows, content, reports, messaging, files, databases, Docker, a public API, and your own. The [Qodalis Console](https://github.com/qodalis-solutions/qodalis-console) is the web interface of a server, with pages for every plugin, permissions per person and group, 11 languages and light and dark themes. The [Qodalis CLI](https://cli.qodalis.com/docs) is the terminal you embed in Angular, React, Vue or plain TypeScript, where every server feature is also a command. It all runs on your own machines (on premise, your cloud account, a container next to your app); a hosted service with a private instance per organization is planned and not available yet.
+
+This repository is the **.NET server** (ASP.NET Core): you write command processors in C# and add plugins, and it serves the Console and the terminal. How to install and mount it follows.
 
 [![NuGet](https://img.shields.io/nuget/v/Qodalis.Cli?label=Qodalis.Cli)](https://www.nuget.org/packages/Qodalis.Cli)
 [![NuGet](https://img.shields.io/nuget/v/Qodalis.Cli.Abstractions?label=Qodalis.Cli.Abstractions)](https://www.nuget.org/packages/Qodalis.Cli.Abstractions)
@@ -11,15 +13,15 @@ ASP.NET Core server for the [Qodalis CLI](https://cli.qodalis.com/docs): run ser
 
 You write command processors in C#, register them with `AddCli()`, and the Qodalis web terminal discovers and runs them over REST and WebSocket. Optional plugins add a file system API, data explorer providers (SQL, MongoDB, Redis, ...), scheduled jobs, users and API tokens, an admin console and an MCP endpoint for AI clients.
 
-It is one of three interchangeable servers that expose the same API:
+It is one of three Qodalis servers that expose the same API:
 
 | Repository | Role |
 |---|---|
-| [web-cli](https://github.com/qodalis-solutions/web-cli) | Browser terminal (Angular, React, Vue, vanilla) and 40 client plugins |
+| [web-cli](https://github.com/qodalis-solutions/web-cli) | Qodalis CLI: the terminal for the browser (Angular, React, Vue, vanilla) and its client plugins |
 | **cli-server-dotnet** | This server (.NET / ASP.NET Core) |
 | [cli-server-node](https://github.com/qodalis-solutions/cli-server-node) | Node.js / Express server |
 | [cli-server-python](https://github.com/qodalis-solutions/cli-server-python) | Python / FastAPI server |
-| [qodalis-console](https://github.com/qodalis-solutions/cli-server-dashboard) (formerly cli-server-dashboard) | Qodalis Console served by the admin plugin at `/qcli/admin` |
+| [qodalis-console](https://github.com/qodalis-solutions/qodalis-console) | Qodalis Console, the web interface of the servers, served by the admin plugin at `/qcli/admin` |
 | [mcp-cli](https://github.com/qodalis-solutions/mcp-cli) | `@qodalis/mcp-cli`, a stdio MCP bridge for Claude Code and other MCP clients |
 
 Requires **.NET 10**.
