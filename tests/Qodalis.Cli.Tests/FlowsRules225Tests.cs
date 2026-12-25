@@ -113,4 +113,25 @@ public class FlowsRules225Tests
         Assert.Equal(1, thrown);
         Assert.Equal("completed", (await env.Service.RunAsync(Root, parentId)).Status);
     }
+
+    [Fact]
+    public async Task AParentThatWaitsOnAChild_LooksAtItEveryFiveMinutes_AndLeavesByItsResultWhenItEndedUnseen()
+    {
+        await using var env = new FlowsServiceEnv();
+        await env.StartAsync();
+        var parentId = await PublishChildAndParentAsync(env, true);
+        await env.SettleAsync();
+        var child = (await env.Raw.ListRunsAsync(new FlowRunQuery { Paging = new FlowPageRequest(1, 100) })).Items.Single(r => r.FlowName == "child");
+        // the child ends without telling anyone (a crash after its end): claim it as its worker would and save it completed
+        Assert.True(await env.Raw.RequestCancelAsync(child.Id));
+        var claimed = (await env.Raw.ClaimRunsAsync(FlowTime.Iso(env.Time.GetUtcNow()), 10, new FlowClaim("ghost", FlowTime.Iso(env.Time.GetUtcNow().AddMinutes(1))), _ => 10)).Single(r => r.Id == child.Id);
+        Assert.True(await env.Raw.SaveRunAsync(claimed with { Status = "completed", Output = JsonValue.Create("kid"), ClaimToken = null, LeaseUntil = null, WakeAt = null, CompletedAt = FlowTime.Iso(env.Time.GetUtcNow()) }, "ghost"));
+        await env.SettleAsync();
+        Assert.Equal("waiting", (await env.Raw.GetRunAsync(parentId))!.Status);
+        env.Advance(TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1));
+        await env.SettleAsync();
+        var parent = await env.Service.RunAsync(Root, parentId);
+        Assert.Equal("completed", parent.Status);
+        Assert.Equal("kid", parent.Output!.GetValue<string>());
+    }
 }
