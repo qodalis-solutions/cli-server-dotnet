@@ -411,7 +411,7 @@ public sealed class EfCoreFlowsStoreTests : FlowsStoreContract
     }
 
     [Fact]
-    public async Task StepRows_AreWrittenInMultiRowInsertsOfAtMost10()
+    public async Task StepRows_AreWrittenInMultiRowInsertsOfAtMost10OnSqlite()
     {
         var (_, r, mine) = await ClaimedAsync();
         _recorder.Reset();
@@ -429,6 +429,21 @@ public sealed class EfCoreFlowsStoreTests : FlowsStoreContract
         Assert.Equal(1, (int?)rows[0].Input?["seq"]);
     }
 
+    [Theory]
+    [InlineData("Npgsql.EntityFrameworkCore.PostgreSQL", 100, 50)]
+    [InlineData("Microsoft.EntityFrameworkCore.SqlServer", 100, 50)]
+    [InlineData("Pomelo.EntityFrameworkCore.MySql", 100, 50)]
+    [InlineData("Microsoft.EntityFrameworkCore.Sqlite", 10, 50)]
+    [InlineData(null, 100, 50)]
+    public void InsertBatchSizes_DependOnTheProvider_TheContractsSizesForRemoteDatabases(string? provider, int steps, int runs)
+    {
+        Assert.Equal(steps, EfCoreFlowsStore<FlowsDbContext>.StepChunkFor(provider));
+        Assert.Equal(runs, EfCoreFlowsStore<FlowsDbContext>.RunChunkFor(provider));
+        // Parameters per statement stay under SQL Server's 2,100
+        Assert.True(EfCoreFlowsStore<FlowsDbContext>.StepChunkFor(provider) * 13 < 2100);
+        Assert.True(EfCoreFlowsStore<FlowsDbContext>.RunChunkFor(provider) * 22 < 2100);
+    }
+
     [Fact]
     public async Task ManyWritersAtOnceOnTheSqliteFile_AllSucceed_QueuedInProcessNotLeftToTheBusyHandler()
     {
@@ -442,7 +457,7 @@ public sealed class EfCoreFlowsStoreTests : FlowsStoreContract
     }
 
     [Fact]
-    public async Task ABatchOfTriggerStarts_IsMultiRowInsertsOf6_AndOneLastRunUpdatePerFlow()
+    public async Task ABatchOfTriggerStarts_IsMultiRowInsertsOf50_AndOneLastRunUpdatePerFlow()
     {
         var f = Flow();
         var g = Flow();
@@ -453,7 +468,7 @@ public sealed class EfCoreFlowsStoreTests : FlowsStoreContract
         Assert.Equal(120, await Store.InsertRunsAsync(runs));
         var statements = _recorder.Statements;
         var inserts = statements.Where(s => s.StartsWith("INSERT INTO \"QcliFlowRuns\"", StringComparison.Ordinal)).ToList();
-        Assert.Equal(Enumerable.Repeat(6, 20), inserts.Select(s => System.Text.RegularExpressions.Regex.Matches(s, @"\), \(").Count + 1));
+        Assert.Equal([50, 50, 20], inserts.Select(s => System.Text.RegularExpressions.Regex.Matches(s, @"\), \(").Count + 1));
         Assert.Equal(2, statements.Count(s => s.StartsWith("UPDATE \"QcliFlows\"", StringComparison.Ordinal)));
         Assert.Single(statements.Where(s => s == "BEGIN"));
         Assert.Single(statements.Where(s => s.StartsWith("SELECT", StringComparison.Ordinal)));

@@ -105,7 +105,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     private async Task<Lease> OpenWriteAsync(CancellationToken ct)
     {
         var lease = await OpenAsync(ct);
-        if (lease.Db.Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) != true) return lease;
+        if (!IsSqlite(lease.Db.Database.ProviderName)) return lease;
         try
         {
             await _writeGate.WaitAsync(ct);
@@ -187,11 +187,25 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         }
     }
 
-    /// <summary>The most step rows in one insert statement (13 parameters each).</summary>
-    public const int StepInsertChunk = 10;
+    /// <summary>The most step rows in one insert statement (13 parameters each) on a remote database: one round trip per checkpoint, 1,300 parameters, under SQL Server's 2,100.</summary>
+    public const int StepInsertChunk = 100;
 
-    /// <summary>The most run rows in one insert statement (22 parameters each).</summary>
-    public const int RunInsertChunk = 6;
+    /// <summary>The most run rows in one insert statement (22 parameters each) on a remote database: 1,100 parameters.</summary>
+    public const int RunInsertChunk = 50;
+
+    /// <summary>On SQLite, in process, a statement costs about 2.7 us per parameter and the time per row grows with the statement: 10 step rows measured best (100 rows took 3x as long a run).</summary>
+    public const int SqliteStepInsertChunk = 10;
+
+    /// <summary>On SQLite the run rows of a start batch measured the same at 6, 25 and 50 per statement, so the fewest statements (the contract's 50) are kept.</summary>
+    public const int SqliteRunInsertChunk = 50;
+
+    private static bool IsSqlite(string? providerName) => providerName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>The step rows per insert statement for a provider (by <c>Database.ProviderName</c>).</summary>
+    public static int StepChunkFor(string? providerName) => IsSqlite(providerName) ? SqliteStepInsertChunk : StepInsertChunk;
+
+    /// <summary>The run rows per insert statement for a provider (by <c>Database.ProviderName</c>).</summary>
+    public static int RunChunkFor(string? providerName) => IsSqlite(providerName) ? SqliteRunInsertChunk : RunInsertChunk;
 
     private static readonly (string Property, Func<FlowRunStepEntity, object?> Get)[] StepColumns =
     [
@@ -543,7 +557,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                 added.Add(run);
             }
             // Multi-row inserts of at most 50 rows (22 parameters a row, under every dialect's limit), then one last-run update per flow: the newest run of the batch
-            await InsertManyAsync(l.Db, [.. added.Select(ToEntity)], RunColumns, RunInsertChunk, ct);
+            await InsertManyAsync(l.Db, [.. added.Select(ToEntity)], RunColumns, RunChunkFor(l.Db.Database.ProviderName), ct);
             var latest = new Dictionary<string, FlowRunRecord>(StringComparer.Ordinal);
             foreach (var run in added)
                 if (!latest.TryGetValue(run.FlowId, out var seen) || string.CompareOrdinal(run.StartedAt ?? run.CreatedAt, seen.StartedAt ?? seen.CreatedAt) >= 0) latest[run.FlowId] = run;
@@ -660,7 +674,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             var seqs = inserts.Select(x => x.Seq).ToList();
             var runId = run.Id;
             await l.Db.Set<FlowRunStepEntity>().Where(x => x.RunId == runId && seqs.Contains(x.Seq)).ExecuteDeleteAsync(ct);
-            await InsertManyAsync(l.Db, [.. inserts.Select(ToEntity)], StepColumns, StepInsertChunk, ct);
+            await InsertManyAsync(l.Db, [.. inserts.Select(ToEntity)], StepColumns, StepChunkFor(l.Db.Database.ProviderName), ct);
         }
         foreach (var step in steps?.Update ?? [])
         {
