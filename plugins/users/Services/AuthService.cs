@@ -45,6 +45,8 @@ public partial class AuthService
     private readonly ConditionalWeakTable<CliPrincipal, ExternalRequestSnapshot> _externalRequests = new();
     private readonly SemaphoreSlim _hashGate;
     private volatile Func<User, string, UsersSignInRefusal?>? _signInPolicy;
+    private readonly Qodalis.Cli.Abstractions.Cache.ICliCache? _principals;
+    private readonly PrincipalDrops _drops;
 
     /// <summary>Tracked lockout entries above which expired ones are pruned.</summary>
     internal int MaxTrackedLockouts { get; init; } = 10_000;
@@ -134,26 +136,34 @@ public partial class AuthService
         ICliLogSocketManager? logSocketManager = null,
         IApiTokenStore? apiTokenStore = null,
         ICliEventBus? eventBus = null,
-        ICliPluginSocketSessions? pluginSocketSessions = null)
+        ICliPluginSocketSessions? pluginSocketSessions = null,
+        Qodalis.Cli.Abstractions.Cache.ICliCache? cache = null)
     {
         Events = new UsersEvents(eventBus);
-        _userStore = userStore;
-        _sessionStore = sessionStore;
+        _options = options ?? new UsersModuleOptions();
+        // Who a caller is is kept on cache.Local, the process memory, whatever store is mounted: a shared store must never decide a sign-in (contract 20.1)
+        _principals = cache?.Namespace("users").Local;
+        _drops = new PrincipalDrops(_principals);
+        _userStore = PrincipalInvalidatingProxy<IUserStore>.Wrap(userStore, _drops);
+        _sessionStore = PrincipalInvalidatingProxy<ISessionStore>.Wrap(sessionStore, _drops);
         _credentialStore = credentialStore;
         _auditStore = auditStore;
-        _groupStore = groupStore;
-        _options = options ?? new UsersModuleOptions();
+        _groupStore = PrincipalInvalidatingProxy<IGroupStore>.Wrap(groupStore, _drops);
         _events = eventSocketManager;
         _time = timeProvider ?? TimeProvider.System;
         _logger = logger ?? NullLogger<AuthService>.Instance;
         _shells = shellSessions;
         _logs = logSocketManager;
         _pluginSockets = pluginSocketSessions;
-        _apiTokens = apiTokenStore ?? new InMemoryApiTokenStore();
+        _apiTokens = PrincipalInvalidatingProxy<IApiTokenStore>.Wrap(apiTokenStore ?? new InMemoryApiTokenStore(), _drops);
         _hashGate = new SemaphoreSlim(Math.Max(1, _options.PasswordHashConcurrency));
+        SubscribePrincipalInvalidation();
     }
 
     public UsersModuleOptions Options => _options;
+
+    /// <summary>A store of the users plugin that drops cached principals when it changes an account's access (UsersService wraps its stores with it).</summary>
+    internal T Guarded<T>(T store) where T : class => PrincipalInvalidatingProxy<T>.Wrap(store, _drops);
 
     /// <summary>Publishes the plugin's server events (<c>user:*</c>, <c>group:*</c>, <c>token:*</c>, <c>session:*</c>).</summary>
     public UsersEvents Events { get; }
@@ -507,9 +517,13 @@ public partial class AuthService
     {
         if (IsApiToken(token)) return await AuthenticateApiTokenAsync(token, context);
 
-        var session = await _sessionStore.GetSessionAsync(HashToken(token))
-            ?? throw UsersApiException.Unauthorized("invalid or expired token");
-        return await AuthenticateSessionAsync(session);
+        var hash = HashToken(token);
+        return await ThroughPrincipalCacheAsync(hash, async () =>
+        {
+            var session = await _sessionStore.GetSessionAsync(hash)
+                ?? throw UsersApiException.Unauthorized("invalid or expired token");
+            return await AuthenticateSessionAsync(session);
+        });
     }
 
     /// <summary>
@@ -1035,17 +1049,20 @@ public partial class AuthService
 
     private async Task<UsersAuthContext> AuthenticateApiTokenAsync(string token, HttpContext? context)
     {
-        var stored = await FindApiTokenAsync(token, context)
-            ?? throw UsersApiException.Unauthorized("invalid or expired token");
-        var ctx = await ValidateApiTokenAsync(stored);
-
-        var now = Now();
-        if (stored.LastUsedAt == null || now - stored.LastUsedAt.Value >= ApiTokenLastUsedIntervalMs)
+        return await ThroughPrincipalCacheAsync(HashToken(token), async () =>
         {
-            await _apiTokens.UpdateLastUsedAsync(stored.Id, now);
-            stored.LastUsedAt = now;
-        }
-        return ctx;
+            var stored = await FindApiTokenAsync(token, context)
+                ?? throw UsersApiException.Unauthorized("invalid or expired token");
+            var ctx = await ValidateApiTokenAsync(stored);
+
+            var now = Now();
+            if (stored.LastUsedAt == null || now - stored.LastUsedAt.Value >= ApiTokenLastUsedIntervalMs)
+            {
+                await _apiTokens.UpdateLastUsedAsync(stored.Id, now);
+                stored.LastUsedAt = now;
+            }
+            return ctx;
+        });
     }
 
     /// <summary>
