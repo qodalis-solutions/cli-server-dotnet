@@ -157,6 +157,14 @@ public partial class CliBuilder
         return this;
     }
 
+    /// <summary>This deployment's id (see <see cref="CliServerOptions.DeploymentId"/>; also <c>QCLI_DEPLOYMENT_ID</c>).</summary>
+    public CliBuilder SetDeploymentId(string deploymentId)
+    {
+        ServerOptions.DeploymentId = deploymentId;
+        ServerOptions.ResolveDeploymentId();
+        return this;
+    }
+
     /// <summary>
     /// The host names a server <b>without sign-in</b> answers besides localhost and IP addresses (see <see cref="CliServerOptions.AllowedHosts"/>; also <c>QCLI_ALLOWED_HOSTS</c>).
     /// </summary>

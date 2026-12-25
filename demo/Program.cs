@@ -30,6 +30,7 @@ using Qodalis.Cli.Plugin.Portal;
 using Qodalis.Cli.Plugin.Content;
 using Qodalis.Cli.Plugin.Flows;
 using Qodalis.Cli.Plugin.Events.EfCore;
+using Qodalis.Cli.Plugin.Events.RabbitMq;
 using Qodalis.Cli.Plugin.Databases.EfCore;
 using Qodalis.Cli.Plugin.Messaging;
 using Qodalis.Cli.Plugin.Messaging.Fcm;
@@ -90,6 +91,14 @@ builder.Services
         // replay that survive a restart. Run two copies on one QCLI_DEMO_DB with different ports and QCLI_INSTANCE_ID to see them. `demo fail-event`
         // fills a dead letter (group demo.always-fails); `events dead-letters --group demo.always-fails`, `events replay`.
         // QCLI_DEMO_EVENTS_DB=postgres keeps them in the PostgreSQL database of QCLI_DEMO_POSTGRES instead.
+        // Events over RabbitMQ (QCLI_DEMO_EVENTS=rabbitmq, QCLI_RABBITMQ_URL e.g. amqp://guest:guest@localhost:5672 and QCLI_EVENTS_SECRET of 32+ characters): the
+        // same as the database transport, with the retry and dead queues in the broker. `docker run --rm -d -p 5672:5672 -p 15672:15672 rabbitmq:4-management`.
+        if (Environment.GetEnvironmentVariable("QCLI_DEMO_EVENTS") == "rabbitmq")
+            cli.AddEventsRabbitMq(o =>
+            {
+                o.Url = Environment.GetEnvironmentVariable("QCLI_RABBITMQ_URL") ?? "amqp://guest:guest@localhost:5672";
+                o.Secret = Environment.GetEnvironmentVariable("QCLI_EVENTS_SECRET") ?? "demo-events-secret-of-at-least-32-characters";
+            });
         if (Environment.GetEnvironmentVariable("QCLI_DEMO_EVENTS") == "database")
         {
             var eventsPostgres = Environment.GetEnvironmentVariable("QCLI_DEMO_EVENTS_DB") == "postgres" ? Environment.GetEnvironmentVariable("QCLI_DEMO_POSTGRES") : null;

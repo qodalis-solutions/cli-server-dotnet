@@ -1,0 +1,10 @@
+# Qodalis.Cli.Plugin.Events.RabbitMq
+
+The server's events travel over RabbitMQ: every copy sees every event (broadcast), a group of copies acts once on each event, with retry queues and a dead queue in the broker.
+
+```csharp
+cli.AddEventsRabbitMq(o => { o.Url = "amqp://user:password@host:5672"; o.Secret = "at least 32 characters, the same on every copy"; });
+// or from the Console: the plugin "events-rabbitmq"; QCLI_RABBITMQ_URL and QCLI_EVENTS_SECRET are the defaults
+```
+
+Messages are CloudEvents 1.0 documents signed with HMAC-SHA256 (`x-qcli-signature`). A message without a valid signature is never delivered: it goes to the group's dead queue (`bad signature`); a broadcast one is dropped and counted. Every deployment that shares a broker needs its own `deploymentId` (`QCLI_DEPLOYMENT_ID`): the default exchange is then `qcli.events.<id>`.

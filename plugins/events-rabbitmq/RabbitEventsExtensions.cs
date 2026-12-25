@@ -1,0 +1,31 @@
+using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Extensions;
+
+namespace Qodalis.Cli.Plugin.Events.RabbitMq;
+
+/// <summary>Carries the server's events over RabbitMQ.</summary>
+public static class RabbitEventsExtensions
+{
+    /// <summary>
+    /// Sets the RabbitMQ events transport. <c>Url</c> defaults to <c>QCLI_RABBITMQ_URL</c> and <c>Secret</c> (at least 32 characters, the same on every copy) to
+    /// <c>QCLI_EVENTS_SECRET</c>; the exchange is <c>qcli.events</c>, or <c>qcli.events.&lt;id&gt;</c> with a deployment id (<c>QCLI_DEPLOYMENT_ID</c>).
+    /// </summary>
+    public static CliBuilder AddEventsRabbitMq(this CliBuilder builder, Action<RabbitEventTransportOptions>? configure = null)
+    {
+        var options = new RabbitEventTransportOptions();
+        configure?.Invoke(options);
+        if (string.IsNullOrWhiteSpace(options.Url)) options.Url = Environment.GetEnvironmentVariable("QCLI_RABBITMQ_URL") ?? "";
+        if (string.IsNullOrEmpty(options.Secret)) options.Secret = Environment.GetEnvironmentVariable("QCLI_EVENTS_SECRET") ?? "";
+        options.Exchange = Exchange(options.Exchange, builder.ServerOptions.ResolveDeploymentId());
+        builder.Services.AddSingleton<ICliEventTransport>(_ => new RabbitEventTransport(options));
+        return builder.AddInstalledPlugin(typeof(RabbitEventTransport).Assembly);
+    }
+
+    /// <summary>The exchange: the setting when given, else <c>qcli.events</c> with the deployment id (<c>qcli.events.&lt;id&gt;</c>) when there is one.</summary>
+    public static string Exchange(string? setting, string? deploymentId)
+    {
+        if (!string.IsNullOrWhiteSpace(setting) && setting != "qcli.events") return setting;
+        return string.IsNullOrEmpty(deploymentId) ? "qcli.events" : $"qcli.events.{deploymentId}";
+    }
+}

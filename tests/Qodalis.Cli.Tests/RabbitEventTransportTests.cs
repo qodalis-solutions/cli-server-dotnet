@@ -1,0 +1,265 @@
+using System.Text;
+using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Plugin.Events.RabbitMq;
+using Qodalis.Cli.Services;
+using RabbitMQ.Client;
+using Xunit;
+
+namespace Qodalis.Cli.Tests;
+
+/// <summary>The RabbitMQ events transport (contract section 6 and 17): runs when <c>QCLI_TEST_RABBITMQ</c> is set (<c>amqp://guest:guest@localhost:5672</c>).</summary>
+public sealed class RabbitEventTransportTests : IAsyncLifetime
+{
+    private const string Secret = "0123456789abcdef0123456789abcdef-secret";
+    private readonly List<CliEventBus> _buses = [];
+    private readonly string _exchange = $"qcli.test.{Guid.NewGuid():N}";
+
+    private static string? Url => Environment.GetEnvironmentVariable("QCLI_TEST_RABBITMQ") is { Length: > 0 } u ? u : null;
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        foreach (var b in _buses) await b.DisposeAsync();
+        if (Url == null) return;
+        // The queues of this exchange are removed
+        var factory = new ConnectionFactory { Uri = new Uri(Url) };
+        await using var connection = await factory.CreateConnectionAsync();
+        await using var channel = await connection.CreateChannelAsync();
+        foreach (var queue in _queues) await channel.QueueDeleteAsync(queue, false, false);
+        await channel.ExchangeDeleteAsync(_exchange);
+    }
+
+    private readonly List<string> _queues = [];
+
+    private (CliEventBus Bus, RabbitEventTransport Transport) Copy(string id, Action<RabbitEventTransportOptions>? tune = null)
+    {
+        Skip.If(Url == null, "QCLI_TEST_RABBITMQ is not set");
+        var options = new RabbitEventTransportOptions
+        {
+            Url = Url!, Secret = Secret, Exchange = _exchange, RetryDelays = [TimeSpan.FromMilliseconds(150), TimeSpan.FromMilliseconds(150), TimeSpan.FromMilliseconds(150), TimeSpan.FromMilliseconds(150)],
+            ReconnectMin = TimeSpan.FromMilliseconds(200), StopWait = TimeSpan.FromMilliseconds(200),
+        };
+        tune?.Invoke(options);
+        var transport = new RabbitEventTransport(options);
+        var bus = new CliEventBus(null, null, new CliEventBusOptions { InstanceId = id, Transport = transport });
+        _buses.Add(bus);
+        return (bus, transport);
+    }
+
+    private void Remember(params string[] groups)
+    {
+        foreach (var g in groups)
+        {
+            var q = $"{_exchange}.{g}";
+            _queues.AddRange([q, .. new[] { "5s", "30s", "3m", "18m" }.Select(s => $"{q}.retry.{s}"), $"{q}.dead"]);
+        }
+    }
+
+    private static async Task<bool> UntilAsync(Func<bool> condition, int ms = 10000)
+    {
+        for (var i = 0; i < ms / 20; i++)
+        {
+            if (condition()) return true;
+            await Task.Delay(20);
+        }
+        return condition();
+    }
+
+    [SkippableFact]
+    public async Task ABroadcastSubscriberOfEachCopy_SeesAnEventPublishedByTheOther()
+    {
+        var (a, _) = Copy("copy-a");
+        var (b, _) = Copy("copy-b");
+        var seenA = new List<string>();
+        var seenB = new List<string>();
+        a.Subscribe("t:*", (e, _) => { lock (seenA) seenA.Add(e.Id); return Task.CompletedTask; });
+        b.Subscribe("t:*", (e, _) => { lock (seenB) seenB.Add(e.Id); return Task.CompletedTask; });
+        await a.StartAsync();
+        await b.StartAsync();
+
+        await a.PublishAsync("t:one");
+        await b.PublishAsync("t:two");
+
+        Assert.True(await UntilAsync(() => seenA.Count == 2 && seenB.Count == 2), $"A saw {seenA.Count}, B saw {seenB.Count}");
+        Assert.Equal(seenA.Order(), seenB.Order());
+    }
+
+    [SkippableFact]
+    public async Task AGroupOfBothCopies_DeliversEachEventOnceInTotal()
+    {
+        Remember("t.work");
+        var (a, _) = Copy("copy-a");
+        var (b, _) = Copy("copy-b");
+        var seen = new List<string>();
+        a.Subscribe("t:*", (e, _) => { lock (seen) seen.Add(e.Id); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.work" });
+        b.Subscribe("t:*", (e, _) => { lock (seen) seen.Add(e.Id); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.work" });
+        await a.StartAsync();
+        await b.StartAsync();
+
+        for (var i = 0; i < 20; i++) await (i % 2 == 0 ? a : b).PublishAsync("t:job", new { i });
+
+        Assert.True(await UntilAsync(() => { lock (seen) return seen.Count >= 20; }));
+        await Task.Delay(300);
+        lock (seen) Assert.Equal(20, seen.Distinct().Count());
+        lock (seen) Assert.Equal(20, seen.Count);
+    }
+
+    [SkippableFact]
+    public async Task AFailingHandler_IsRetried_DeadLettered_ListedReplayedAndDiscarded()
+    {
+        Remember("t.flaky");
+        var (a, _) = Copy("copy-a");
+        var attempts = 0;
+        var fail = true;
+        a.Subscribe("t:*", (e, _) => { Interlocked.Increment(ref attempts); return fail ? throw new InvalidOperationException("nope") : Task.CompletedTask; },
+            new CliEventSubscribeOptions { Group = "t.flaky", MaxAttempts = 3 });
+        await a.StartAsync();
+
+        await a.PublishAsync("t:bad");
+
+        Assert.True(await UntilAsync(() => Volatile.Read(ref attempts) >= 3 && a.DeadLettersAsync("t.flaky", 1, 50).Result.Total == 1));
+        var dead = await a.DeadLettersAsync("t.flaky", 1, 50);
+        Assert.Equal(("t:bad", 3, "nope"), (dead.Items[0].Event.Type, dead.Items[0].Attempts, dead.Items[0].Error));
+        var stats = await a.TransportStatsAsync();
+        Assert.Equal(1, stats.Groups.Single(g => g.Group == "t.flaky").Dead);
+
+        fail = false;
+        Assert.Equal(1, await a.ReplayAsync("t.flaky"));
+        Assert.True(await UntilAsync(() => Volatile.Read(ref attempts) >= 4 && a.DeadLettersAsync("t.flaky", 1, 50).Result.Total == 0));
+
+        fail = true;
+        await a.PublishAsync("t:bad");
+        Assert.True(await UntilAsync(() => a.DeadLettersAsync("t.flaky", 1, 50).Result.Total == 1));
+        Assert.Equal(1, await a.DiscardAsync("t.flaky"));
+        Assert.Equal(0, (await a.DeadLettersAsync("t.flaky", 1, 50)).Total);
+    }
+
+    private async Task PublishRawAsync(string key, byte[] body, string? signature, string? appId = "someone-else")
+    {
+        var factory = new ConnectionFactory { Uri = new Uri(Url!) };
+        await using var connection = await factory.CreateConnectionAsync();
+        await using var channel = await connection.CreateChannelAsync(new CreateChannelOptions(true, true));
+        var headers = new Dictionary<string, object?>();
+        if (signature != null) headers[RabbitEventCodec.SignatureHeader] = signature;
+        await channel.BasicPublishAsync(_exchange, key, false, new BasicProperties { Persistent = true, AppId = appId, MessageId = Guid.NewGuid().ToString(), Headers = headers }, body);
+    }
+
+    private static byte[] CloudEvent(DateTime time) => Encoding.UTF8.GetBytes(CliEventWire.ToCloudEvent(new CliEvent { Type = "t:raw", Source = "plug", Timestamp = time }).ToJsonString());
+
+    [SkippableFact]
+    public async Task AMessageWithABadSignature_IsNeverDelivered_ItGoesToTheDeadQueue_AndABroadcastOneIsDropped()
+    {
+        Remember("t.work");
+        var (a, ta) = Copy("copy-a");
+        var group = new List<string>();
+        var broadcast = new List<string>();
+        a.Subscribe("t:*", (e, _) => { lock (group) group.Add(e.Type); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.work" });
+        a.Subscribe("t:*", (e, _) => { lock (broadcast) broadcast.Add(e.Type); return Task.CompletedTask; });
+        await a.StartAsync();
+
+        await PublishRawAsync("t.raw", CloudEvent(DateTime.UtcNow), new string('0', 64));
+
+        Assert.True(await UntilAsync(() => a.DeadLettersAsync("t.work", 1, 10).Result.Total == 1));
+        Assert.Equal("bad signature", (await a.DeadLettersAsync("t.work", 1, 10)).Items[0].Error);
+        Assert.True(await UntilAsync(() => ta.DroppedBroadcasts == 1));
+        Assert.Empty(group);
+        Assert.Empty(broadcast);
+    }
+
+    [SkippableFact]
+    public async Task AMessageThatIsNotACloudEvent_GoesToTheDeadQueue()
+    {
+        Remember("t.work");
+        var (a, _) = Copy("copy-a");
+        a.Subscribe("t:*", (e, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "t.work" });
+        await a.StartAsync();
+        var body = Encoding.UTF8.GetBytes("{\"hello\":\"world\"}");
+
+        await PublishRawAsync("t.raw", body, RabbitEventCodec.Sign(Secret, body));
+
+        Assert.True(await UntilAsync(() => a.DeadLettersAsync("t.work", 1, 10).Result.Total == 1));
+        Assert.Equal("not a CloudEvents message", (await a.DeadLettersAsync("t.work", 1, 10)).Items[0].Error);
+    }
+
+    [SkippableFact]
+    public async Task ASignedBroadcastOlderThanFiveMinutes_IsDropped()
+    {
+        var (a, ta) = Copy("copy-a");
+        var seen = new List<string>();
+        a.Subscribe("t:*", (e, _) => { lock (seen) seen.Add(e.Type); return Task.CompletedTask; });
+        await a.StartAsync();
+        var old = CloudEvent(DateTime.UtcNow.AddMinutes(-6));
+        await PublishRawAsync("t.raw", old, RabbitEventCodec.Sign(Secret, old));
+        var fresh = CloudEvent(DateTime.UtcNow);
+        await PublishRawAsync("t.raw", fresh, RabbitEventCodec.Sign(Secret, fresh));
+
+        Assert.True(await UntilAsync(() => { lock (seen) return seen.Count == 1; }));
+        Assert.Equal(1, ta.DroppedBroadcasts);
+    }
+
+    private static string RunDocker(string container, params string[] args)
+    {
+        var info = new System.Diagnostics.ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in new[] { "exec", container }.Concat(args)) info.ArgumentList.Add(a);
+        using var p = System.Diagnostics.Process.Start(info)!;
+        var output = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+        p.WaitForExit(30000);
+        return output;
+    }
+
+    [SkippableFact]
+    public async Task AfterTheBrokerClosesEveryConnection_TheTransportReconnects_AndDeclaresItsTopologyAgain()
+    {
+        var container = Environment.GetEnvironmentVariable("QCLI_TEST_RABBITMQ_CONTAINER");
+        Skip.If(string.IsNullOrEmpty(container), "QCLI_TEST_RABBITMQ_CONTAINER (the broker's docker container) is not set");
+        Remember("t.work");
+        var (a, _) = Copy("copy-a");
+        var (b, _) = Copy("copy-b");
+        var seen = new List<string>();
+        a.Subscribe("t:*", (e, _) => { lock (seen) seen.Add(e.Type); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.work" });
+        await a.StartAsync();
+        await b.StartAsync();
+        await b.PublishAsync("t:before");
+        Assert.True(await UntilAsync(() => { lock (seen) return seen.Count == 1; }));
+
+        RunDocker(container!, "rabbitmqctl", "close_all_connections", "test");
+        // while the connection is down a publish is refused at once; once it is back it works
+        // a publish while the connection is down is refused (the bus keeps it for the caller); once it is back, events flow again to the group
+        Assert.True(await UntilAsync(() =>
+        {
+            try { b.PublishAsync("t:after").GetAwaiter().GetResult(); }
+            catch { return false; }
+            lock (seen) return seen.Contains("t:after");
+        }, 30000));
+    }
+
+    [SkippableFact]
+    public async Task WhenTheGroupQueueIsDeleted_TheConsumerIsCancelled_AndTheTransportStartsOverWithItsTopology()
+    {
+        Remember("t.work");
+        var (a, _) = Copy("copy-a");
+        var seen = new List<string>();
+        a.Subscribe("t:*", (e, _) => { lock (seen) seen.Add(e.Type); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.work" });
+        await a.StartAsync();
+        await a.PublishAsync("t:before");
+        Assert.True(await UntilAsync(() => { lock (seen) return seen.Count == 1; }));
+
+        var factory = new ConnectionFactory { Uri = new Uri(Url!) };
+        await using (var connection = await factory.CreateConnectionAsync())
+        await using (var channel = await connection.CreateChannelAsync())
+            await channel.QueueDeleteAsync($"{_exchange}.t.work", false, false);
+
+        Assert.True(await UntilAsync(() => { try { a.PublishAsync("t:after").GetAwaiter().GetResult(); } catch { return false; } lock (seen) return seen.Contains("t:after"); }, 20000));
+    }
+
+    private sealed class NoopHost(string id) : ICliEventTransportHost
+    {
+        public string InstanceId => id;
+        public Task DeliverBroadcastAsync(CliEvent e, CancellationToken ct = default) => Task.CompletedTask;
+        public void LogWarning(string message, Exception? error = null) { }
+        public void LogError(string message, Exception? error = null) { }
+        public void HealthOk() { }
+        public void HealthFailing(string message) { }
+    }
+}
