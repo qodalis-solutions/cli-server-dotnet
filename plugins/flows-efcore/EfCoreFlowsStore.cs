@@ -449,6 +449,9 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         await using var l = await OpenWriteAsync(ct);
         await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
         await l.Db.Set<FlowRunStepEntity>().Where(s => l.Db.Set<FlowRunEntity>().Any(r => r.Id == s.RunId && r.FlowId == id)).ExecuteDeleteAsync(ct);
+        // The tasks of the flow's runs and their actor rows go with them
+        await l.Db.Set<FlowTaskActorEntity>().Where(a => l.Db.Set<FlowTaskEntity>().Any(t => t.Id == a.TaskId && t.FlowId == id)).ExecuteDeleteAsync(ct);
+        await l.Db.Set<FlowTaskEntity>().Where(t => t.FlowId == id).ExecuteDeleteAsync(ct);
         await l.Db.Set<FlowRunEntity>().Where(r => r.FlowId == id).ExecuteDeleteAsync(ct);
         await l.Db.Set<FlowVersionEntity>().Where(v => v.FlowId == id).ExecuteDeleteAsync(ct);
         await l.Db.Set<FlowHookEntity>().Where(h => h.FlowId == id).ExecuteDeleteAsync(ct);
@@ -1285,6 +1288,9 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                 .OrderBy(r => r.CompletedAt).Take(batchSize).Select(r => r.Id).ToListAsync(ct);
             if (ids.Count == 0) return removed;
             await l.Db.Set<FlowRunStepEntity>().Where(s => ids.Contains(s.RunId)).ExecuteDeleteAsync(ct);
+            // The tasks of these runs and their actor rows go with them
+            await l.Db.Set<FlowTaskActorEntity>().Where(a => l.Db.Set<FlowTaskEntity>().Any(t => t.Id == a.TaskId && ids.Contains(t.RunId))).ExecuteDeleteAsync(ct);
+            await l.Db.Set<FlowTaskEntity>().Where(t => ids.Contains(t.RunId)).ExecuteDeleteAsync(ct);
             await l.Db.Set<FlowRunEntity>().Where(r => ids.Contains(r.Id)).ExecuteDeleteAsync(ct);
             await tx.CommitAsync(ct);
             removed += ids.Count;

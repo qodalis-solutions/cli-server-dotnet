@@ -414,6 +414,8 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         if (_runs.TryGetValue(id, out var run) && run.DedupKey != null) _dedup.Remove(run.DedupKey);
         _runs.Remove(id);
         _steps.Remove(id);
+        // The tasks of a run go with it
+        foreach (var task in _tasks.Values.Where(t => t.RunId == id).ToList()) _tasks.Remove(task.Id);
     }
 
     /// <summary>Keeps the newest 1,000 finished runs (by completion).</summary>
