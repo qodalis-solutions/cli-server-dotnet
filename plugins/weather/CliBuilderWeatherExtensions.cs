@@ -19,7 +19,13 @@ public static class CliBuilderWeatherExtensions
         var assembly = typeof(CliWeatherController).Assembly;
         builder.AddInstalledPlugin(assembly);
         builder.AddModule(new WeatherModule(options.DefaultLocation, options.HttpClient));
-        builder.Services.AddSingleton(new WeatherService(options.HttpClient, options.DefaultLocation, options.TimeProvider));
+        // The answers live in the server's cache unless the host gave a clock (tests): then the service keeps its own small cache on that clock
+        builder.Services.AddSingleton(sp =>
+        {
+            var service = new WeatherService(options.HttpClient, options.DefaultLocation, options.TimeProvider);
+            if (options.TimeProvider == null) service.UseCache(sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("weather"));
+            return service;
+        });
         builder.AddApplicationPart(assembly);
         builder.AddConsoleModule(WeatherConsolePage.Module, assembly);
         return builder;
