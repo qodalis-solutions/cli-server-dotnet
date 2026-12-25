@@ -37,6 +37,8 @@ public class CliJobsOptions
     /// <summary>What the HTTP kind sends through (tests reach a local server with it); default: the guarded client.</summary>
     public Qodalis.Cli.Abstractions.Actions.HttpActionDeps? HttpAction { get; set; }
 
+    /// <summary>How long the file sources wait after a change before reloading (default 500 ms).</summary>
+    public TimeSpan? SourceDebounce { get; set; }
 }
 
 /// <summary>The global history retention (<see cref="CliJobsOptions.History"/>) and how often it is applied.</summary>

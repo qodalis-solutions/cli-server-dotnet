@@ -6,9 +6,11 @@ using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.Commands;
 using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Abstractions.Health;
 using Qodalis.Cli.Abstractions.Jobs;
 using Qodalis.Cli.Abstractions.Notifications;
 using Qodalis.Cli.Definitions;
+using Qodalis.Cli.Plugin.Jobs.Definitions;
 using Qodalis.Cli.Plugin.Jobs.Definitions;
 using Qodalis.Cli.Security;
 using Qodalis.Cli.Extensions;
@@ -120,12 +122,49 @@ public static class CliBuilderJobExtensions
         return builder;
     }
 
+    /// <summary>
+    /// Jobs from files (<c>*.job.yaml</c>, <c>*.job.yml</c>, <c>*.job.json</c>) by path or glob (<c>*</c>, <c>**</c>), relative to the host's content root: each becomes a read-only
+    /// job (<c>origin: file</c>) that follows its file. A broken file keeps the last good job; at startup it stops the server unless <paramref name="options"/> has
+    /// <see cref="JobFilesOptions.FailOnError"/> false.
+    /// </summary>
+    public static CliBuilder AddJobFiles(this CliBuilder builder, IEnumerable<string> patterns, JobFilesOptions? options = null)
+    {
+        EnsureJobInfrastructure(builder);
+        var list = patterns.ToList();
+        GetState(builder).FileSources.Add(root => JobDefinitionSources.FromFiles(list, (options ?? new()) with { BaseDir = options?.BaseDir ?? root }));
+        return builder;
+    }
+
+    /// <summary>Every job file of a directory (relative to the host's content root; its sub-directories with <see cref="JobFilesOptions.Recursive"/>), watched. See <see cref="AddJobFiles"/>.</summary>
+    public static CliBuilder AddJobDirectory(this CliBuilder builder, string directory, JobFilesOptions? options = null)
+    {
+        EnsureJobInfrastructure(builder);
+        GetState(builder).FileSources.Add(root => JobDefinitionSources.FromDirectory(Path.GetFullPath(directory, options?.BaseDir ?? root), (options ?? new()) with { BaseDir = options?.BaseDir ?? root }));
+        return builder;
+    }
+
+    /// <summary>Any other source of job files (see <see cref="JobDefinitionSources"/>).</summary>
+    public static CliBuilder AddJobSource(this CliBuilder builder, IDefinitionSource<FileItem> source)
+    {
+        EnsureJobInfrastructure(builder);
+        GetState(builder).FileSources.Add(_ => source);
+        return builder;
+    }
+
     /// <summary>Keeps the definitions of jobs defined at runtime in <paramref name="store"/> (<c>AddEfCoreJobStorage</c> sets a database one).</summary>
     public static CliBuilder SetJobDefinitionStore(this CliBuilder builder, ICliJobDefinitionStore store)
     {
         EnsureJobInfrastructure(builder);
         RemoveService(builder.Services, typeof(ICliJobDefinitionStore));
         builder.Services.AddSingleton(store);
+        return builder;
+    }
+
+    /// <summary>The sources the plugin settings describe (set by the plugin entry).</summary>
+    internal static CliBuilder SetJobSettingsSources(this CliBuilder builder, JobDefinitionSettings settings)
+    {
+        EnsureJobInfrastructure(builder);
+        GetState(builder).SettingsSources = settings;
         return builder;
     }
 
@@ -142,7 +181,7 @@ public static class CliBuilderJobExtensions
         builder.Services.AddSingleton(CliJobsCapabilities.Default);
         builder.AddInstalledPlugin(typeof(CliJobsController).Assembly);
         builder.AddEventsOnce(JobsEvents.Source, JobsEvents.Declare);
-        // Writing a definition is jobs:edit; the service checks it (and jobs:manage for a test)
+        // Writing a definition is jobs:edit; the service checks it (and jobs:manage for a test), the route gate only needs jobs:read: reading the YAML needs nothing more
         builder.AddPermissionsOnce("jobs", p => p.Group("Jobs").Add(JobsPermissions.Edit, "Create, edit and delete jobs defined at runtime"));
 
         // Register the jobs plugin controller assembly
@@ -216,7 +255,7 @@ public static class CliBuilderJobExtensions
         // MCP tools (jobs_*), listed when the MCP endpoint is enabled
         builder.Services.AddMcpToolProvider<JobsMcpToolProvider>();
 
-        // Jobs defined at runtime: the definitions' store (memory, the data directory's JSON file, or the database of AddEfCoreJobStorage) and the service
+        // Jobs defined at runtime: the definitions' store (memory, the data directory's JSON file, or the database of AddEfCoreJobStorage), the service, the job files
         builder.Services.TryAddSingleton<ICliJobDefinitionStore>(sp =>
             sp.GetRequiredService<CliJobsOptions>().DataDir is { Length: > 0 } dir ? new JsonJobDefinitionStore(dir) : new InMemoryJobDefinitionStore());
         builder.Services.AddSingleton(sp =>
@@ -241,7 +280,26 @@ public static class CliBuilderJobExtensions
                 TimeProvider = sp.GetService<TimeProvider>(),
             });
         });
-        builder.Services.AddSingleton<IHostedService>(sp => new JobDefinitionsHost(sp.GetRequiredService<JobDefinitionsService>(), sp.GetRequiredService<ICliEventBus>()));
+        builder.Services.AddSingleton(sp =>
+        {
+            var jobsOptions = sp.GetRequiredService<CliJobsOptions>();
+            var sources = new JobFileSources(new JobFileSourcesOptions
+            {
+                Service = sp.GetRequiredService<JobDefinitionsService>(),
+                Notifications = () => sp.GetService<ICliNotifications>(),
+                EventBus = sp.GetService<ICliEventBus>(),
+                Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Jobs"),
+                TimeProvider = sp.GetService<TimeProvider>(),
+                WatchDebounce = jobsOptions.SourceDebounce,
+            });
+            var root = sp.GetService<IHostEnvironment>()?.ContentRootPath ?? Directory.GetCurrentDirectory();
+            foreach (var create in state.FileSources) sources.Add(create(root));
+            if (state.SettingsSources != null) sources.UseSettingsSources(state.SettingsSources);
+            return sources;
+        });
+        builder.Services.AddSingleton<IHostedService>(sp => new JobDefinitionsHost(sp.GetRequiredService<JobDefinitionsService>(), sp.GetRequiredService<JobFileSources>(), sp.GetRequiredService<ICliEventBus>()));
+        builder.Services.AddSingleton<ICliAttentionProvider, JobSourcesAttentionProvider>();
+        // The `jobs` command: list, trigger, definitions ... (as the calling principal)
 
         // The jobs config provider: history retention defaults, changeable at runtime
         builder.AddConfigProvider(sp => JobsConfigProvider.Create(sp.GetRequiredService<CliJobScheduler>())
@@ -278,4 +336,10 @@ internal class JobsPluginState
 
     /// <summary>The <see cref="CliBuilderJobExtensions.ConfigureJobs"/> callbacks, applied in order.</summary>
     public List<Action<CliJobsOptions>> Configure { get; } = [];
+
+    /// <summary>Creates the job file sources once the content root is known (<see cref="CliBuilderJobExtensions.AddJobFiles"/>).</summary>
+    public List<Func<string, IDefinitionSource<FileItem>>> FileSources { get; } = [];
+
+    /// <summary>The sources the plugin settings describe.</summary>
+    public JobDefinitionSettings? SettingsSources { get; set; }
 }
