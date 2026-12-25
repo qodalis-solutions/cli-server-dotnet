@@ -4,30 +4,32 @@ Flows for the Qodalis CLI server: automations built from a trigger, steps and br
 
 See the flows contract in the web-cli repository (`docs/superpowers/specs/2026-12-24-flows-and-events-design.md`).
 
-## What exists now
+## What is in this package
 
-- **Model, expressions, validation:** `FlowModel` (canonical form), `FlowExpression` (the expression and template language), `FlowValidator`, `FlowConfigCheck`.
-- **Stores:** `IFlowsStore` with `InMemoryFlowsStore`; `Qodalis.Cli.Plugin.Flows.EfCore` for a database.
-- **Service:** `FlowsService` (flows, drafts, versions, publish, enable, manual runs, runs, cancel, retry, prune) with permissions, audit and `flow:*` events.
-- **Definition sources:** flows from code, files, a directory and packages (`FlowSources`, `AddFlow`, `AddDefinitionFiles`, `/sources`), see below.
-- **Engine and worker:** `FlowEngine` and the hosted `FlowWorker` (claim and lease, checkpoints, retries, timeouts, waits, secrets).
-- **Custom actions (7a):** a stored definition `{ name, inputs?, run, output? }` becomes the step `custom.<name>`, see below.
-- **Flow parameters (7b):** `trigger.manual` takes `params` (or `inputSchema`), `trigger.schedule` a fixed `input`, see below.
-- **Triggers:** manual, event, schedule (`FlowTriggers`; schedules need the jobs plugin) and webhook (`FlowWebhooks`, below).
-- **Steps:** `control.*` and `action.*` (command, HTTP, publish event, notify); `control.assert` (YAML `check`) fails the step with `check_failed` when its condition is false.
-- **Run limits and signals:** `MaxRunSeconds` counts active time, `MaxRunDays` the whole life, `MaxRunSteps` the steps one run enters; a step can park its run for a signal (`FlowStepResult.WaitForSignal`, delivered by `FlowsService.SignalAsync`); cancelling a run aborts the step that is executing; see below.
-- **Steps from plugins:** a plugin shares step types, without referencing this package, by registering an `IFlowStepProvider` in DI
-  (`services.AddSingleton<IFlowStepProvider, MySteps>()`). Types are named `<pluginId>.<name>` (the id `^[a-z][a-z0-9-]{0,39}$`, the name
-  `^[a-z][a-zA-Z0-9_]{0,39}$`; `trigger`, `control` and `action` are reserved). They are collected when the host starts (a wrong name stops it, naming
-  the plugin) and again on `server:plugins-changed` (wrong names are logged and left out). A plugin that is gone, or a type it no longer shares, stays
-  listed as unavailable ("the plugin <id> is not installed"): flows that use it still read, they cannot be published, and a run in flight fails the step
-  with `step_unavailable`. The messaging plugin shares `messaging.send` (needs `messaging:send`) and the jobs plugin `jobs.trigger` (needs `jobs:manage`).
+- **Model, expressions, validation:** `FlowModel` (canonical form, durations, reserved names), `FlowExpression` (the expression and template language, shared in `Qodalis.Cli.Abstractions`: no reflection, no culture), `FlowValidator` and `FlowConfigCheck` (the 90 validation vectors of the contract run as tests).
+- **Stores:** `IFlowsStore` with `InMemoryFlowsStore`, and `Qodalis.Cli.Plugin.Flows.EfCore` for a database (SQLite, PostgreSQL, MySQL, SQL Server; EF Core migrations `1` to `7`, see [its README](../flows-efcore)).
+- **Service:** `FlowsService`: flows, drafts with revisions, versions, publish, enable, restore, manual runs, runs, cancel, retry, prune, signals, with permissions, audit (`flows.create|update|delete|publish|enable|disable|restore|run|run.cancel|run.retry|runs.prune|import|source.reload|task.*|action.*`, `flows.trigger.refused`) and the `flow:*` events (`flow:created|updated|deleted|published|enabled|disabled`, `flow:run-started|waiting|completed|failed|cancelled`, `flow:task-*`, `flow:action-*`, `flow:source-error`; source `flows`).
+- **Engine and worker:** `FlowEngine` and the hosted `FlowWorker`: claim and lease (60 s, renewed every 20 s), checkpoints, at-least-once steps with an idempotency key, retries, timeouts, waits, run limits, secrets, cancelling a running step. Time goes only through an injected `TimeProvider`.
+- **Triggers:** manual (with parameters), event, schedule (needs the jobs plugin) and webhook (`FlowTriggers`, `FlowWebhooks`).
+- **Built-in steps and blocks:** `control.*` (set, if, switch, end, fail, wait, assert/`check`, `loop`, `wait_for_event`, `subflow`/`run_flow`) and `action.*` (command, HTTP, publish event, notify, `log`), `human.task` (`task`) for people, and custom actions (`custom.<name>`).
+- **Steps from plugins:** `messaging.send`, `jobs.trigger`, `reports.generate`, `databases.query`, `filesystem.read|write`, `docker.container`, `users.notify`; any plugin can share its own through an `IFlowStepProvider`.
+- **Parameters, people, outcomes:** `params` on the manual trigger, tasks with actors, runners, lanes and outcomes, the task API.
+- **YAML:** reader, writer, JSON Schema, check, import and export (`Qodalis.Cli.Plugin.Flows.Yaml`; the 111 read and 53 write cases of the shared vectors run as tests).
+- **Definition sources:** flows from code, files, a directory, a package folder and your own source, read-only in the Console, reloaded on change.
+- **API, commands, MCP tools, Console page:** below; settings and builder options below; the demo server (`demo/`) loads the eleven example flows.
 
-- **YAML (section 8 of the contract):** `Qodalis.Cli.Plugin.Flows.Yaml`. `FlowYamlReader.Read(text, registry, context)` gives `{ Flows, Errors }`
-  with line and column (the shared core in `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Definitions`, uses YamlDotNet's parser for the events and their marks; plain scalars, the refusals of anchors, aliases, tags, merge keys and
-  duplicate keys, and the placing of validation issues are the plugin's own code); `FlowYamlWriter.Write(flows, registry)` is the plugin's own writer, so the
-  bytes equal those of the Node and Python servers; `FlowYamlSchema.Get(registry)` is the JSON Schema of a document, rebuilt when the registry's
-  `Signature()` changes. The 111 read and 53 write cases of the shared vectors run as tests. No route, command or tool uses them yet.
+Steps from plugins in detail: a plugin shares step types, without referencing this package, by registering an `IFlowStepProvider` in DI
+(`services.AddSingleton<IFlowStepProvider, MySteps>()`). Types are named `<pluginId>.<name>` (the id `^[a-z][a-z0-9-]{0,39}$`, the name
+`^[a-z][a-zA-Z0-9_]{0,39}$`; `trigger`, `control` and `action` are reserved). They are collected when the host starts (a wrong name stops it, naming
+the plugin) and again on `server:plugins-changed` (wrong names are logged and left out). A plugin that is gone, or a type it no longer shares, stays
+listed as unavailable ("the plugin <id> is not installed"): flows that use it still read, they cannot be published, and a run in flight fails the step
+with `step_unavailable`.
+
+YAML in detail: `FlowYamlReader.Read(text, registry, context)` gives `{ Flows, Errors }` with line and column (the shared core in `Qodalis.Cli.Abstractions`,
+`Qodalis.Cli.Definitions`, uses YamlDotNet's parser for the events and their marks; plain scalars, the refusals of anchors, aliases, tags, merge keys and
+duplicate keys, and the placing of validation issues are the plugin's own code); `FlowYamlWriter.Write(flows, registry)` is the plugin's own writer, so the
+bytes equal those of the Node and Python servers; `FlowYamlSchema.Get(registry)` is the JSON Schema of a document, rebuilt when the registry's
+`Signature()` changes. The routes, commands and tools that use them are below.
 
 ## Registering it
 
@@ -165,9 +167,8 @@ A failed call is `isError: true` with the API's body (`{ error, message, ... }`)
 
 ## Console
 
-The page `flows` (group `operations`, order 20, titles in 11 languages, widgets `overview` and `palette`, search `/?q=`) is served from the package when it carries
-the build of `@qodalis/console-module-flows` under `wwwroot/flows`. That module is not published yet, so the package has no `QcliConsoleModule` and the page is
-left out until it does.
+The page `flows` (group `operations`, order 20, titles in 11 languages, widgets `overview` and `palette`, search `/?q=`) is registered with `AddConsoleModule` and served from the
+package when it carries the build of `@qodalis/console-module-flows` under `wwwroot/flows`. That module is not published yet, so until it is the page is left out (`SetConsolePage(false)` leaves it out always).
 
 ## Definition sources (flows from code and files)
 
@@ -212,7 +213,7 @@ object or list of templates over `{ input, result }`. An `http` action needs `ht
 | `POST /actions/{id}/test` `{ input? }` | `flows:run` and the permissions of its kind | `{ status, output?, error?, durationMs }` |
 
 Commands `flows actions list|show|create|update|delete|test`, MCP tools `flows_actions_list`, `flows_action_get`, `flows_action_save`, `flows_action_delete`, `flows_action_test`;
-events `flow:action-created|updated|deleted`; audit `flows.action.create|update|delete|test`. Not done: the runners check of the `flow` kind (no runners in .NET yet).
+events `flow:action-created|updated|deleted`; audit `flows.action.create|update|delete|test`. A `flow` action is checked against the flow's runners when it is saved (403 `permission_escalation` with `details.flow`).
 
 ## Flow parameters
 
@@ -276,6 +277,29 @@ Listed when the plugin is mounted (it shares them as an `IFlowStepProvider` in t
 | `reports.generate` | `report`, `parameters`, `format` (a file and a 24 h download link; formats this process can make: csv, xlsx; a format only a worker makes fails with `format_unavailable`) -> `{ runId, status, fileId?, url? }` | `reports:run` |
 | `messaging.send`, `jobs.trigger` | see their plugins | `messaging:send`, `jobs:manage` |
 
-## Still missing
+## Demo
 
-Nothing of part 3d; the console page of the flows plugin is not published yet.
+`demo/` (the demo server) loads `demo/flows/*.flow.yaml` as read-only files (`hello`, `roll-dice`, `weather-check`, `welcome-user`, `notify-on-call`, `failed-job-alert`, `nightly-report`,
+`order-fulfilment`, `refund-approval`, `employee-onboarding`, `incident-response`) and one flow from code (`hello-from-code`, `AddFlow`), the host step `demo.roll_dice`, the custom actions `custom.greet` and `custom.create_account`, five example runtime jobs
+(`demo/Jobs/*.job.yaml`) and the people of the task examples: `ann` (group `finance`) and `bob` (group `it`), password `demo`, next to `root`/`root`. `scripts/flows-demo-smoke.sh`
+starts it for real and runs the examples through the API.
+
+## Differences from the Node and Python servers
+
+The wire format, the YAML bytes, the vectors and the API are the same; these are the intended differences of this implementation:
+
+- **Webhook:** a body that is not JSON is 400 `invalid_json`; the HMAC is over the raw bytes whatever the content type; the 60 calls a minute per token are counted in this process; the route is `/api/qcli/flows/hooks/<token>` (outside `/api/v1/qcli`, which opens no public prefix here).
+- **EF Core:** the webhook token table is migration `6` here (Node: `5`); SQLite writes of one process are queued (SQLite lets one writer in) and the multi-row insert sizes depend on the provider.
+- **Prune:** `PruneRunsAsync` (job `flows:prune-runs`, cron `0 3 * * *`) is audited as the system; there is no prune route.
+- **Settings:** no Node `database` setting for jobs or flows: a database is `AddFlowsEfCore` (or `AddEfCoreJobStorage`) in code.
+- **Time zones** go through `TimeZoneInfo`; the `run.url` check uses `Uri.TryCreate` (absolute http or https) instead of WHATWG `new URL`, so an exotic form such as `http:host` may differ.
+- **YAML:** YamlDotNet refuses an anchor inside a flow map (reported as `yaml_unsupported`); documents after a syntax error are not read (Node continues with the next document); the 256 KB limit also applies while the body streams; `ids: null` on `POST /flows/yaml` counts as missing.
+- **Files:** the file reader is strict UTF-8 (a file that is not UTF-8 text is an error) and does not follow symlinked directories.
+- **Engine:** a loop over N items grows with the square of N (the loop list lives in the run's vars); a loop of 1,000 items takes about a second.
+- **Tests:** the `databases.query` read-only transaction is verified through a fake session, `docker.container` through the fake engine.
+
+### Not ported
+
+- **Sources by package name:** Node reads flows from an npm package name; .NET has a package folder instead (`AddPackageFlows(dir)`, the `flows/` folder of the directory, source id `embedded.<name>`) and embedded resources (`AddEmbeddedFlows`).
+- **Console module:** the page `flows` is registered on the server (`FlowsConsolePage.Module`, route, title, permission), but the bundle ships only when the package carries the build of `@qodalis/console-module-flows`, which does not exist yet; until it does the page is left out and the API, commands and MCP tools are the way in.
+- **Nothing else of the contract is missing:** parts 3a to 3d and the sections 4 to 12 and 16 are implemented.

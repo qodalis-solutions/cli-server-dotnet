@@ -88,8 +88,8 @@ failing MySQL migration may leave a table behind).
 | `POST /api/v1/qcli/databases/{db}/migrations/up` `{ to?, force? }` | apply pending migrations |
 | `POST /api/v1/qcli/databases/{db}/migrations/down` `{ to }` | roll back to `to` (kept; `base` for everything) |
 
-Permissions on a protected server: `databases:read` for reading, `databases:migrate` for up and down (both in the
-permission catalog). Terminal: see [Terminal commands](#terminal-commands). With `cli.AddMcp()`: `databases_list`,
+Permissions on a protected server: `databases:read` for reading, `databases:migrate` for up and down, and `databases:query` (new with the flows plugin: "Run read-only queries on a connection"), which no route or command here checks: it is the permission a flow lists to use the [flow step](#flow-step) `databases.query` (all three in the
+permission catalog; the `admin` group holds them through `*`, other groups only when given them). Terminal: see [Terminal commands](#terminal-commands). With `cli.AddMcp()`: `databases_list`,
 `databases_stats`, `migrations_status`, `migrations_runs`, `migrations_sql`, `migrations_up`, `migrations_down`.
 
 ## Terminal commands

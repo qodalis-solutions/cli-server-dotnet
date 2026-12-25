@@ -361,6 +361,12 @@ gain it by itself: add `jobs:edit` where people should write definitions. `jobs:
 `builder.AddJobFiles(["jobs/*.job.yaml"])`, `AddJobDirectory("jobs")`, `AddJobSource(...)` (or the settings `definitionFiles` and `definitionDirectory` of the plugin) read `.job.yaml`, `.job.yml` and `.job.json` files. A file job has origin `file`
 and is always read-only (there is no `definitionMode` for jobs); a changed file re-registers the job, a broken one keeps the last good job and is shown as an attention item, a notification and the event `job:source-error`.
 
+### What is different from the Node server
+
+- `jobs trigger` has no `--wait` (Node has none either); waiting is the flow step's `wait`. There is no Node `database` jobs setting: a database is `AddEfCoreJobStorage` in code.
+- Definition sources are files only and read-only (origin `file`, no `definitionMode`); time zones go through `TimeZoneInfo`; the `run.url` check uses `Uri.TryCreate` (absolute http or https) where Node uses `new URL`.
+- A job with `run.type: flow` or an action step needs the flows plugin; without it only `command` and `http` exist (`IRunActionHost`, no reference between the packages).
+
 ## Console page
 
 The Qodalis Console's Jobs page (`@qodalis/console-module-jobs`, `jobs:read`) comes with this package, with its cards on the Console's Overview (active jobs, runs of the last 24 hours, failing jobs), the command palette's entries (jump to a job) and its job search. It is embedded in the package at build (from the sibling qodalis-console (or cli-server-dashboard) repo, else the npm package) and served at `/qcli/modules/jobs` outside the API; `cli.ConfigureConsoleModule("jobs", files)` serves another build, `null` leaves it out (see the root README's [Console modules](../../README.md#console-modules)). The page also lists and edits the jobs defined at runtime (kind, when it runs, a Code view of the YAML, Test run with the job's `params`, Versions): it reads the definitions API, shows "New job", "Edit" and "Delete" only to accounts that hold `jobs:edit`, and a trigger form is built from the job's declared `params`. None of this changes the page's registration.
