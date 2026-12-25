@@ -209,6 +209,9 @@ public sealed record FlowStepType
     /// <summary>Pure: no side effect, so the engine may run it again without a round trip.</summary>
     public bool Inline { get; init; }
 
+    /// <summary>The root <c>secrets</c> exists while this type's settings are rendered (contract 22.2): only the steps that send a value out of the process (HTTP, command, message, database query).</summary>
+    public bool Secrets { get; init; }
+
     /// <summary>Runs the step; null for a trigger.</summary>
     public Func<FlowStepContext, CancellationToken, Task<FlowStepResult>>? Execute { get; init; }
 }

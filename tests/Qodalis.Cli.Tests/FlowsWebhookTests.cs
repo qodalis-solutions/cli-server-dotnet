@@ -35,6 +35,8 @@ public sealed class FlowsWebhookTests
         return (response.StatusCode, text.Length > 0 && response.Content.Headers.ContentType?.MediaType == "application/json" ? JsonNode.Parse(text) : null);
     }
 
+    private static void HunterSecret(CliFlowsBuilder f) => f.SetSecrets(new Dictionary<string, string> { ["HUNTER"] = "hunter2" });
+
     private static string Sign(string secret, string body) => $"sha256={Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(body))).ToLowerInvariant()}";
 
     [Fact]
@@ -87,7 +89,7 @@ public sealed class FlowsWebhookTests
     [Fact]
     public async Task Hook_WithASecretTheCallNeedsAMatchingXSignatureOfTheRawBody_401Otherwise()
     {
-        var (host, id) = await SetupAsync("""{"secret":"hunter2"}""");
+        var (host, id) = await SetupAsync("""{"secret":"{{ secrets.HUNTER }}"}""", flows: HunterSecret);
         await using var _ = host;
         var hook = await host.Get($"/{id}/webhook");
         Assert.True(hook["signed"]!.GetValue<bool>());
@@ -104,7 +106,7 @@ public sealed class FlowsWebhookTests
     }
 
     [Fact]
-    public async Task Hook_ASecretWrittenAsASecretsReference_IsTheSecretOfTheServer_AMissingOneIs500SecretMissing()
+    public async Task Hook_ASecretWrittenAsASecretsReference_IsTheSecretOfTheServer_AMissingOneIs503NotConfigured()
     {
         var (host, id) = await SetupAsync("""{"secret":"{{ secrets.HOOK }}"}""", flows: f => f.SetSecrets(new Dictionary<string, string> { ["HOOK"] = "s3cret-value" }));
         await using var _ = host;
@@ -115,8 +117,9 @@ public sealed class FlowsWebhookTests
         var (other, otherId) = await SetupAsync("""{"secret":"{{ secrets.NOPE }}"}""");
         await using var _2 = other;
         var missing = await PostAsync(other, (await other.Get($"/{otherId}/webhook"))["path"]!.GetValue<string>());
-        Assert.Equal(HttpStatusCode.InternalServerError, missing.Status);
-        Assert.Equal("secret_missing", missing.Body!["error"]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, missing.Status);
+        Assert.Equal("not_configured", missing.Body!["error"]!.GetValue<string>());
+        Assert.DoesNotContain("NOPE", missing.Body.ToJsonString());
     }
 
     [Fact]
@@ -181,7 +184,7 @@ public sealed class FlowsWebhookTests
     [Fact]
     public async Task Hook_AJsonBodySentAsTextPlainWithAValidSignature_StartsARunWithTheData()
     {
-        var (host, id) = await SetupAsync("""{"secret":"hunter2"}""");
+        var (host, id) = await SetupAsync("""{"secret":"{{ secrets.HUNTER }}"}""", flows: HunterSecret);
         await using var _ = host;
         var path = await PathOfAsync(host, id);
         const string body = """{"n":11}""";
@@ -197,7 +200,7 @@ public sealed class FlowsWebhookTests
     [Fact]
     public async Task Hook_UnusualJsonSpacingStillVerifies_TheSignatureIsOverTheRawBytes_NotOverTheJsonThatWasParsed()
     {
-        var (host, id) = await SetupAsync("""{"secret":"hunter2"}""");
+        var (host, id) = await SetupAsync("""{"secret":"{{ secrets.HUNTER }}"}""", flows: HunterSecret);
         await using var _ = host;
         var path = await PathOfAsync(host, id);
         const string spaced = "{ \"n\" :   7 ,\r\n  \"x\" : [ 1 ,2 ]\n}\n";
@@ -238,7 +241,7 @@ public sealed class FlowsWebhookTests
     [Fact]
     public async Task Hook_ABodyOver256KB_Is413TooLarge_AndMakesNoRun_ExactlyTheLimitIsAccepted_TheCheckComesBeforeTheSignature()
     {
-        var (host, id) = await SetupAsync("""{"secret":"hunter2"}""");
+        var (host, id) = await SetupAsync("""{"secret":"{{ secrets.HUNTER }}"}""", flows: HunterSecret);
         await using var _ = host;
         var path = await PathOfAsync(host, id);
         var before = await RunsAsync(host);
@@ -273,7 +276,7 @@ public sealed class FlowsWebhookTests
     [Fact]
     public async Task Hook_ABadSignatureIs401BadSignature_AndWhenTheSignatureAndTheJsonAreBothWrongTheAnswerIs401NotAJsonError_NoRun()
     {
-        var (host, id) = await SetupAsync("""{"secret":"hunter2"}""");
+        var (host, id) = await SetupAsync("""{"secret":"{{ secrets.HUNTER }}"}""", flows: HunterSecret);
         await using var _ = host;
         var path = await PathOfAsync(host, id);
         var before = await RunsAsync(host);
@@ -294,7 +297,7 @@ public sealed class FlowsWebhookTests
     {
         // The count is per minute of the clock: do not let a minute end in the middle of the test
         if (DateTime.UtcNow.Second > 45) await Task.Delay(TimeSpan.FromSeconds(61 - DateTime.UtcNow.Second));
-        var (host, id) = await SetupAsync("""{"secret":"hunter2"}""", enable: false);
+        var (host, id) = await SetupAsync("""{"secret":"{{ secrets.HUNTER }}"}""", enable: false, flows: HunterSecret);
         await using var _ = host;
         var path = await PathOfAsync(host, id);
         // a malformed token is 404 and is not counted

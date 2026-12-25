@@ -242,6 +242,12 @@ public static class FlowValidator
             var step = registry.Get(type)!;
             var config = node["config"] as JsonObject ?? new JsonObject();
             foreach (var found in FlowConfigCheck.Check(step.ConfigSchema, config)) output.Add(found with { NodeId = id });
+            foreach (var found in FlowSecretRules.Issues(step.ConfigSchema, config, step.Secrets, type == "trigger.webhook" ? "secret" : null)) output.Add(found with { NodeId = id });
+            if (type == "trigger.webhook" && FlowSecretRules.WebhookSecretIssue(config["secret"]) is { } literal) output.Add(literal with { NodeId = id });
+            if (type == "action.publishEvent" && FlowExpression.IsString(config["event"], out var eventType) && !eventType.Contains("{{", StringComparison.Ordinal) && context.ReservedEventType(eventType))
+                output.Add(Problem("reserved_event_type", $"{eventType} is an event of another plugin: a flow cannot publish it", id, field: "event"));
+            if (type == "databases.query" && FlowExpression.IsString(config["sql"], out var sql) && sql.Contains("{{", StringComparison.Ordinal))
+                output.Add(Problem("sql_template", "sql is not a template: write @name in the statement and give the value in parameters", id, field: "sql"));
             if (type == "control.waitForEvent" && FlowExpression.IsString(config["filter"], out var filter) && filter.Trim().Length > 0 && !filter.Contains("{{", StringComparison.Ordinal)
                 && FlowExpression.Check(filter) is { } filterError)
                 output.Add(Problem("invalid_expression", $"filter: {filterError.Message} (position {filterError.Position})", id, field: "filter"));

@@ -37,13 +37,14 @@ public sealed partial class DatabasesFlowSteps(Func<CliDatabases> databases) : I
         Description = "Runs one SQL statement on a database of the databases plugin. Parameters are written @name in the SQL and bound from `parameters`. Read-only (a single SELECT-like statement, in a read-only transaction where the database has one) unless `write` is on.",
         Ports = ["out"],
         RequiredPermissions = [DatabasesPermissions.Query],
+        Secrets = true,
         ConfigSchema = new JsonObject
         {
             ["type"] = "object",
             ["properties"] = new JsonObject
             {
                 ["connection"] = new JsonObject { ["type"] = "string", ["title"] = "Database", ["description"] = "The database (its name)", ["format"] = "database-connection" },
-                ["sql"] = new JsonObject { ["type"] = "string", ["title"] = "SQL", ["format"] = "multiline", ["description"] = "One statement; @name marks a parameter" },
+                ["sql"] = new JsonObject { ["type"] = "string", ["title"] = "SQL", ["format"] = "multiline", ["verbatim"] = true, ["description"] = "One statement; @name marks a parameter. Not a template: values go in `parameters`, never into the text" },
                 ["parameters"] = new JsonObject { ["type"] = "object", ["title"] = "Parameters", ["description"] = "Values by name, bound to @name (templates are rendered first)" },
                 ["maxRows"] = new JsonObject { ["type"] = "integer", ["title"] = "Most rows", ["description"] = $"Rows kept (default {DefaultMaxRows}, at most {MaxRows})", ["default"] = DefaultMaxRows },
                 ["write"] = new JsonObject { ["type"] = "boolean", ["title"] = "Allow writing", ["description"] = "Run a statement that changes data; needs databases:migrate", ["default"] = false },

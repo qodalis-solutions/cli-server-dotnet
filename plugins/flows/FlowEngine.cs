@@ -535,7 +535,7 @@ public sealed class FlowEngine
             {
                 var context = renderContext = ContextOf(w);
                 var looping = node.RenderWhileLooping != null && w.State.Vars[$"_loop_{node.Id}"] is JsonObject { } cursor && cursor["items"] is JsonArray;
-                rendered = (looping ? node.RenderWhileLooping! : node.Render)(context.EvaluationRoot!, new FlowEvalOptions { Now = Now, SecretResolver = w.Masker.Reader(_options.Secrets) }) as JsonObject ?? new JsonObject();
+                rendered = (looping ? node.RenderWhileLooping! : node.Render)(context.EvaluationRoot!, new FlowEvalOptions { Now = Now, SecretResolver = node.Secrets ? w.Masker.Reader(_options.Secrets) : null }) as JsonObject ?? new JsonObject();
                 var problems = node.Schema != null ? FlowConfigCheck.CheckRendered(node.Schema, rendered).Where(i => i.Severity == "error").ToList() : [];
                 if (problems.Count > 0) failure = new StepFailure("config_error", string.Join("; ", problems.Select(p => p.Message)));
             }

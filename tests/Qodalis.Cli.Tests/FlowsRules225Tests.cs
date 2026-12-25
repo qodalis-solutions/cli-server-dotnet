@@ -314,4 +314,14 @@ public class FlowsRules225Tests
         Assert.Equal("permission_denied", failed.Error?["code"]?.GetValue<string>());
         Assert.Contains("limits who may start it; name it without a template", failed.Error?["message"]?.GetValue<string>());
     }
+
+    // ------------------------------------------------------------------ 22.2: secrets in jobs and custom actions
+
+    [Fact]
+    public void ACustomActionReadsSecretsOnlyAsABareReference()
+    {
+        Assert.Empty(FlowActionModel.Validate(JsonNode.Parse("""{"name":"a","run":{"type":"http","url":"https://x.test","headers":{"A":"Bearer {{ secrets.TOKEN }}"}}}""")));
+        var issues = FlowActionModel.Validate(JsonNode.Parse("""{"name":"a","run":{"type":"http","url":"https://x.test","headers":{"A":"{{ upper(secrets.TOKEN) }}"}}}"""));
+        Assert.Equal([("secret_expression", "run.headers.A")], issues.Select(i => (i.Code, i.Field ?? "")));
+    }
 }

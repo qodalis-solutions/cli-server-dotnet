@@ -787,15 +787,19 @@ public class FlowsEngineTests
     }
 
     [Fact]
-    public async Task ControlIfReadsSecretsInItsCondition_AMissingSecretIsNull()
+    public async Task ControlIfCannotReadSecrets_ValidationSaysSecretNotAllowed_AndTheRootIsAbsentWhenTheConditionIsRendered()
     {
         var e = new FlowsEnv(new FlowsEnvOptions { Secrets = new() { ["TOKEN"] = "xyz12" } });
-        var flow = await e.AddFlowAsync(J("""
-            {"schema":1,"nodes":[{"id":"trigger","type":"trigger.manual","config":{}},{"id":"c","type":"control.if","config":{"condition":"secrets.TOKEN == 'xyz12' && secrets.NOPE == null"}},{"id":"t","type":"control.set","config":{"values":{"ok":true}}}],
+        var definition = J("""
+            {"schema":1,"nodes":[{"id":"trigger","type":"trigger.manual","config":{}},{"id":"c","type":"control.if","config":{"condition":"secrets.TOKEN"}},{"id":"t","type":"control.set","config":{"values":{"ok":true}}}],
              "edges":[{"id":"e1","from":"trigger","to":"c","port":"out"},{"id":"e2","from":"c","to":"t","port":"true"}]}
-            """));
+            """);
+        var issues = FlowValidator.Validate((JsonObject)definition.DeepClone(), e.Registry, new FlowValidationContext(_ => true));
+        Assert.Equal([("secret_not_allowed", "c", "condition")], issues.Select(i => (i.Code, i.NodeId ?? "", i.Field ?? "")));
+        var flow = await e.AddFlowAsync(definition);
         var done = await e.RunToEndAsync((await e.AddRunAsync(flow)).Id);
-        Assert.True(Same(J("""{"ok":true}"""), done.State["vars"]));
+        // the secret was never read: the condition saw null
+        Assert.True(Same(J("""{}"""), done.State["vars"]));
     }
 
     [Fact]
@@ -823,17 +827,17 @@ public class FlowsEngineTests
     }
 
     [Fact]
-    public async Task ASecretReadByAComputedName_ByAnIndexOrThroughANestedExpression_IsResolvedAndMaskedEverywhere()
+    public async Task ASecretReadAsABareReference_DottedOrIndexed_IsResolvedAndMaskedEverywhere()
     {
         var e = new FlowsEnv(new FlowsEnvOptions { Secrets = new() { ["API_KEY"] = "sekret-value-123", ["OTHER"] = "other-secret-9", ["NESTED"] = "nested-secret-7" } });
         e.Executors["a"] = (ctx, _) =>
         {
             var command = (string?)ctx.Config["command"];
-            Assert.Equal("sekret-value-123|other-secret-9|nested-secret-7|", command);
+            Assert.Equal("sekret-value-123 other-secret-9 nested-secret-7", command);
             return Task.FromResult(FlowStepResult.Next("out", new JsonObject { ["echoed"] = command }));
         };
         var def = ChainWith(J("""{"permissions":["commands:execute"],"variables":{"which":"API_KEY","pick":"NESTED"}}"""),
-            S("a", "action.command", """{"command":"{{ secrets[vars.which] }}|{{ secrets[\"OTHER\"] }}|{{ secrets[lower(vars.pick) == 'nested' ? vars.pick : 'x'] }}|{{ secrets[vars.nothing] }}"}"""),
+            S("a", "action.command", """{"command":"{{ secrets.API_KEY }} {{ secrets[\"OTHER\"] }} {{ secrets.NESTED }} {{ secrets.NOTHING }}"}"""),
             S("s", "control.set", """{"values":{"seen":"{{ steps.a.output.echoed }}"}}"""),
             S("done", "control.end", """{"output":"{{ steps.a.output.echoed }}"}"""));
         var flow = await e.AddFlowAsync(def);
@@ -845,16 +849,16 @@ public class FlowsEngineTests
         Assert.DoesNotContain("sekret-value-123", all);
         Assert.DoesNotContain("other-secret-9", all);
         Assert.DoesNotContain("nested-secret-7", all);
-        Assert.Equal("***|***|***|", done.Output!.GetValue<string>());
-        Assert.True(Same(J("""{"command":"***|***|***|"}"""), rows[0].Input));
+        Assert.Equal("*** *** ***", done.Output!.GetValue<string>());
+        Assert.True(Same(J("""{"command":"*** *** ***"}"""), rows[0].Input));
     }
 
     [Fact]
-    public async Task ASecretReadByAComputedName_IsMaskedInTheFailureOfAStep()
+    public async Task ASecretReadByItsName_IsMaskedInTheFailureOfAStep()
     {
         var e = new FlowsEnv(new FlowsEnvOptions { Secrets = new() { ["API_KEY"] = "sekret-value-123" } });
         e.Executors["a"] = (_, _) => throw new FlowStepException("command_failed", "bad sekret-value-123");
-        var def = ChainWith(J("""{"permissions":["commands:execute"],"variables":{"which":"API_KEY"}}"""), S("a", "action.command", """{"command":"{{ secrets[vars.which] }}"}"""));
+        var def = ChainWith(J("""{"permissions":["commands:execute"],"variables":{"which":"API_KEY"}}"""), S("a", "action.command", """{"command":"{{ secrets.API_KEY }}"}"""));
         var flow = await e.AddFlowAsync(def);
         var run = await e.AddRunAsync(flow);
         var done = await e.RunToEndAsync(run.Id);
@@ -988,16 +992,16 @@ public class FlowsEngineTests
         var e = new FlowsEnv(new FlowsEnvOptions { Secrets = new() { ["API_KEY"] = "sekret-value-123" } });
         e.Executors["a"] = (ctx, _) => Task.FromResult(FlowStepResult.Next("out", new JsonObject { ["echoed"] = (string?)ctx.Config["command"] }));
         var def = ChainWith(Commands,
-            S("s", "control.set", """{"values":{"key":"{{ secrets.API_KEY }}","note":"x"}}"""),
+            S("s", "control.set", """{"values":{"note":"x"}}"""),
             S("a", "action.command", """{"command":"use {{ secrets.API_KEY }}"}"""),
-            S("done", "control.end", """{"output":"out {{ vars.key }} / {{ steps.a.output.echoed }}"}"""));
+            S("done", "control.end", """{"output":"out {{ steps.a.output.echoed }}"}"""));
         var flow = await e.AddFlowAsync(def);
         var run = await e.AddRunAsync(flow);
         var done = await e.RunToEndAsync(run.Id);
         Assert.DoesNotContain("sekret-value-123", Text(done.State) + Text(done.Output) + Text(done.Error));
-        Assert.True(Same(J("""{"key":"***","note":"x"}"""), done.State["vars"]));
+        Assert.True(Same(J("""{"note":"x"}"""), done.State["vars"]));
         Assert.True(Same(J("""{"output":{"echoed":"use ***"}}"""), done.State["steps"]!["a"]));
-        Assert.Equal("out *** / use ***", done.Output!.GetValue<string>());
+        Assert.Equal("out use ***", done.Output!.GetValue<string>());
     }
 
     [Fact]

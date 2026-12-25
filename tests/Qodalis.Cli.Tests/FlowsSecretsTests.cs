@@ -66,13 +66,12 @@ public class FlowsSecretsTests
         var masker = new SecretMasker();
         var options = new FlowEvalOptions { SecretResolver = masker.Reader(n => n == "A" ? "value-a" : n == "which" ? "value-w" : null) };
         var context = J("""{"vars":{"k":"A"}}""");
-        Assert.Equal("value-a", (string?)FlowExpression.Evaluate("secrets[vars.k]", context, options));
         Assert.Equal("value-a", (string?)FlowExpression.Evaluate("secrets['A']", context, options));
         Assert.Equal("value-a", (string?)FlowExpression.Evaluate("secrets.A", context, options));
         Assert.Null(FlowExpression.Evaluate("secrets.NOPE", context, options));
-        Assert.Null(FlowExpression.Evaluate("secrets[vars.nothing]", context, options));
-        Assert.Equal(0d, (double)FlowExpression.Evaluate("len(secrets)", context, options)!);
-        Assert.Equal("{}", FlowExpression.ToText(FlowExpression.Evaluate("secrets", context, options)));
+        // Anything but a bare reference is refused (contract 22.2)
+        foreach (var refused in new[] { "secrets[vars.k]", "len(secrets)", "secrets" })
+            Assert.Throws<FlowExpressionException>(() => FlowExpression.Evaluate(refused, context, options));
         Assert.Equal("***", masker.Text("value-a"));
         Assert.Equal("value-w", masker.Text("value-w"));
     }

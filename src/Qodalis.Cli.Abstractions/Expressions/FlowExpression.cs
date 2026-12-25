@@ -1042,6 +1042,7 @@ public static partial class FlowExpression
     {
         if (IsString(config, out var text))
         {
+            if (schema?["verbatim"] is JsonValue v && v.TryGetValue(out bool verbatim) && verbatim) return JsonValue.Create(text);
             var kind = schema != null && schema["format"] is JsonValue f && f.TryGetValue(out string? format) ? format : null;
             var value = kind == "expression" ? Evaluate(text, context, options)
                 : kind == "command" ? JsonValue.Create(RenderCommandTemplate(text, context, options))

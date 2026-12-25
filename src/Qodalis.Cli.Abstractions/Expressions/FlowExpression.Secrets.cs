@@ -17,6 +17,9 @@ public static partial class FlowExpression
         _ => false,
     };
 
+    /// <summary>Whether a bare reference is the indexed form (<c>secrets["NAME"]</c>).</summary>
+    public static bool IsIndexedSecret(FlowExpressionNode node) => node is Index;
+
     /// <summary>Whether an expression reads the root <c>secrets</c> at all.</summary>
     public static bool ReadsSecrets(FlowExpressionNode node) => ExpressionRoots(node).Contains("secrets");
 

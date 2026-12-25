@@ -98,6 +98,8 @@ public static class FlowConfigCheck
             if (inList && FlowExpression.IsNumber(value, out var n) && double.IsFinite(n)) return;
             if (!FlowExpression.IsString(value, out var text)) { Bad("a string"); return; }
             if (enumValues != null && !InEnum(enumValues, value)) { Bad($"one of {EnumText(enumValues)}"); return; }
+            // A verbatim field is text, never a template (the step's own rule says what it may hold)
+            if (schema["verbatim"] is JsonValue vb && vb.TryGetValue(out bool isVerbatim) && isVerbatim) return;
             if (format == "expression")
             {
                 if (FlowExpression.Check(text) is { } error) output.Add(ExpressionIssue(path, error));
