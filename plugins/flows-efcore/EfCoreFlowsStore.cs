@@ -502,6 +502,13 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     private static FlowTaskPerson? Person(string? id, string? name) => string.IsNullOrEmpty(id) ? null : new FlowTaskPerson(id, name ?? id);
 
+    /// <summary>An open task past its due time reads as expired (the transition itself is written by the sweep or an action).</summary>
+    private static FlowTaskRecord ToTask(FlowTaskEntity e, string? now)
+    {
+        var task = ToTask(e);
+        return now != null && task.Status == FlowTaskStatuses.Open && task.DueAt != null && string.CompareOrdinal(task.DueAt, now) <= 0 ? task with { Status = FlowTaskStatuses.Expired } : task;
+    }
+
     private static FlowTaskRecord ToTask(FlowTaskEntity e) => new()
     {
         Id = e.Id, RunId = e.RunId, FlowId = e.FlowId, FlowName = e.FlowName, NodeId = e.NodeId, Visit = e.Visit, Title = e.Title, Description = e.Description,
@@ -522,10 +529,30 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         [.. FlowActorRules.Keys(actors).Select(k => new FlowTaskActorEntity { TaskId = taskId, Kind = k.Kind, Value = k.Value })];
 
     /// <summary>The tasks of a query's filters as one <c>IQueryable</c>: statuses, flow, run, and "mine" (an actor row with one of the keys, or a claim by the user).</summary>
-    private static IQueryable<FlowTaskEntity> TasksWhere(DbContext db, IReadOnlyList<string>? status, string? flow, string? run, FlowTaskMine? mine)
+    private static IQueryable<FlowTaskEntity> TasksWhere(DbContext db, IReadOnlyList<string>? status, string? flow, string? run, FlowTaskMine? mine, string? now = null)
     {
         IQueryable<FlowTaskEntity> tasks = db.Set<FlowTaskEntity>();
-        if (status is { Count: > 0 }) tasks = tasks.Where(t => status.Contains(t.Status));
+        if (status is { Count: > 0 } && now == null) tasks = tasks.Where(t => status.Contains(t.Status));
+        else if (status is { Count: > 0 })
+        {
+            // Reads never write: an open task past its due time is `expired` here, in the same statement (served by the (Status, DueAt) index)
+            var at = now!;
+            Expression<Func<FlowTaskEntity, bool>>? any = null;
+            var others = status.Where(s => s != FlowTaskStatuses.Open && s != FlowTaskStatuses.Expired).ToList();
+            if (status.Contains(FlowTaskStatuses.Open))
+                any = t => t.Status == FlowTaskStatuses.Open && (t.DueAt == null || string.Compare(t.DueAt, at) > 0);
+            if (status.Contains(FlowTaskStatuses.Expired))
+            {
+                Expression<Func<FlowTaskEntity, bool>> expired = t => t.Status == FlowTaskStatuses.Expired || (t.Status == FlowTaskStatuses.Open && t.DueAt != null && string.Compare(t.DueAt, at) <= 0);
+                any = any == null ? expired : Or(any, expired);
+            }
+            if (others.Count > 0)
+            {
+                Expression<Func<FlowTaskEntity, bool>> rest = t => others.Contains(t.Status);
+                any = any == null ? rest : Or(any, rest);
+            }
+            tasks = tasks.Where(any!);
+        }
         if (!string.IsNullOrEmpty(flow)) tasks = tasks.Where(t => t.FlowId == flow || t.FlowName == flow);
         if (!string.IsNullOrEmpty(run)) tasks = tasks.Where(t => t.RunId == run);
         if (mine != null)
@@ -599,17 +626,17 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     public async Task<FlowPage<FlowTaskRecord>> ListTasksAsync(FlowTaskQuery query, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
-        var tasks = TasksWhere(l.Db, query.Status, query.Flow, query.Run, query.Mine);
+        var tasks = TasksWhere(l.Db, query.Status, query.Flow, query.Run, query.Mine, query.Now);
         var total = await tasks.CountAsync(ct);
         var rows = await tasks.OrderByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id).Skip(query.Paging.Skip).Take(query.Paging.Size).ToListAsync(ct);
-        return new FlowPage<FlowTaskRecord>([.. rows.Select(ToTask)], total);
+        return new FlowPage<FlowTaskRecord>([.. rows.Select(e => ToTask(e, query.Now))], total);
     }
 
-    public async Task<FlowTaskCounts> CountTasksAsync(FlowTaskMine mine, CancellationToken ct = default)
+    public async Task<FlowTaskCounts> CountTasksAsync(FlowTaskMine mine, string? now = null, CancellationToken ct = default)
     {
         await using var l = await OpenAsync(ct);
         var user = mine.UserId;
-        var row = await TasksWhere(l.Db, [FlowTaskStatuses.Open], null, null, mine).GroupBy(_ => 1)
+        var row = await TasksWhere(l.Db, [FlowTaskStatuses.Open], null, null, mine, now).GroupBy(_ => 1)
             .Select(g => new { Open = g.Count(), Mine = g.Count(t => t.ClaimedBy == user) }).FirstOrDefaultAsync(ct);
         return row == null ? new FlowTaskCounts(0, 0) : new FlowTaskCounts(row.Open, row.Mine);
     }

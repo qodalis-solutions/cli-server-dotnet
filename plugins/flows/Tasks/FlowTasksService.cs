@@ -315,14 +315,14 @@ public sealed class FlowTasksService : IAsyncDisposable
         return await _store.ListTasksAsync(new FlowTaskQuery
         {
             Status = statuses, Flow = string.IsNullOrEmpty(query.Flow) ? null : query.Flow, Run = string.IsNullOrEmpty(query.Run) ? null : query.Run,
-            Mine = all ? null : await MineOfAsync(caller, ct), Paging = paging,
+            Now = Now(), Mine = all ? null : await MineOfAsync(caller, ct), Paging = paging,
         }, ct);
     }
 
     public async Task<FlowTaskCounts> CountAsync(CliPrincipal caller, CancellationToken ct = default)
     {
         Require(caller, Permission);
-        return await _store.CountTasksAsync(await MineOfAsync(caller, ct), ct);
+        return await _store.CountTasksAsync(await MineOfAsync(caller, ct), Now(), ct);
     }
 
     private async Task<FlowTaskRecord> LoadAsync(string id, CancellationToken ct) =>
@@ -333,7 +333,19 @@ public sealed class FlowTasksService : IAsyncDisposable
         Require(caller, Permission);
         var task = await LoadAsync(id, ct);
         if (!caller.Can(Admin) && !await CanActAsync(caller, task, ct)) throw FlowsException.NotFound("task");
-        return task;
+        // A read never writes: an open task past its due time reads as expired (the sweep or an action makes it so in the store)
+        return task.Status == FlowTaskStatuses.Open && task.DueAt != null && string.CompareOrdinal(task.DueAt, Now()) <= 0 ? task with { Status = FlowTaskStatuses.Expired } : task;
+    }
+
+    /// <summary>An open task whose due time passed is expired first (the worker's transition) and then refused: 409 <c>task_closed</c>, status <c>expired</c>.</summary>
+    private async Task OpenOrExpireAsync(FlowTaskRecord task, CancellationToken ct)
+    {
+        if (task.Status != FlowTaskStatuses.Open) throw FlowsException.TaskClosed(task.Status);
+        if (task.DueAt != null && string.CompareOrdinal(task.DueAt, Now()) <= 0)
+        {
+            await ExpireAsync(task, ct);
+            throw FlowsException.TaskClosed(FlowTaskStatuses.Expired);
+        }
     }
 
     private async Task<FlowTaskRecord> ActableAsync(CliPrincipal caller, string id, CancellationToken ct)
@@ -341,7 +353,7 @@ public sealed class FlowTasksService : IAsyncDisposable
         Require(caller, Permission);
         var task = await LoadAsync(id, ct);
         if (!await CanActAsync(caller, task, ct)) throw FlowsException.NotAnActor();
-        if (task.Status != FlowTaskStatuses.Open) throw FlowsException.TaskClosed(task.Status);
+        await OpenOrExpireAsync(task, ct);
         return task;
     }
 
@@ -349,12 +361,6 @@ public sealed class FlowTasksService : IAsyncDisposable
     {
         var task = await ActableAsync(caller, id, ct);
         var who = Who(caller);
-        // A task past its due time is expired even when the sweep or the run's timeout did not close it yet
-        if (task.DueAt != null && string.CompareOrdinal(task.DueAt, Now()) <= 0)
-        {
-            await ExpireAsync(task, ct);
-            throw FlowsException.TaskClosed(FlowTaskStatuses.Expired);
-        }
         if (!await _store.ClaimTaskAsync(id, who, Now(), ct))
         {
             var current = await LoadAsync(id, ct);
@@ -370,7 +376,7 @@ public sealed class FlowTasksService : IAsyncDisposable
     {
         Require(caller, Permission);
         var task = await LoadAsync(id, ct);
-        if (task.Status != FlowTaskStatuses.Open) throw FlowsException.TaskClosed(task.Status);
+        await OpenOrExpireAsync(task, ct);
         var admin = caller.Can(Admin);
         if (!admin && task.ClaimedBy?.Id != Who(caller).Id) throw task.ClaimedBy != null ? FlowsException.TaskClaimed(task.ClaimedBy.Name) : FlowsException.NotAnActor();
         if (!await _store.ReleaseTaskAsync(id, admin ? null : Who(caller).Id, ct)) throw FlowsException.TaskClaimed(task.ClaimedBy?.Name ?? "nobody");
@@ -385,11 +391,6 @@ public sealed class FlowTasksService : IAsyncDisposable
         var who = Who(caller);
         if (task.ClaimedBy != null && task.ClaimedBy.Id != who.Id) throw FlowsException.TaskClaimed(task.ClaimedBy.Name);
         var now = Now();
-        if (task.DueAt != null && string.CompareOrdinal(task.DueAt, now) <= 0)
-        {
-            await ExpireAsync(task, ct);
-            throw FlowsException.TaskClosed(FlowTaskStatuses.Expired);
-        }
         var outcome = FlowExpression.IsString(body["outcome"], out var o) ? o : "";
         var names = task.Outcomes.Select(x => x is JsonObject obj && FlowExpression.IsString(obj["name"], out var n) ? n : "").ToList();
         if (!names.Contains(outcome)) throw FlowsException.InvalidInput("outcome", $"outcome must be one of {string.Join(", ", names)}");
@@ -431,7 +432,7 @@ public sealed class FlowTasksService : IAsyncDisposable
         Require(caller, Permission);
         Require(caller, Admin);
         var task = await LoadAsync(id, ct);
-        if (task.Status != FlowTaskStatuses.Open) throw FlowsException.TaskClosed(task.Status);
+        await OpenOrExpireAsync(task, ct);
         var given = body["actors"];
         var issues = FlowActorRules.Validate(given, "actors");
         if (issues.Count > 0) throw FlowsException.InvalidInput(issues[0].Field, issues[0].Message);
@@ -449,7 +450,7 @@ public sealed class FlowTasksService : IAsyncDisposable
         Require(caller, Permission);
         Require(caller, Admin);
         var task = await LoadAsync(id, ct);
-        if (task.Status != FlowTaskStatuses.Open) throw FlowsException.TaskClosed(task.Status);
+        await OpenOrExpireAsync(task, ct);
         if (!await _store.CloseTaskAsync(id, FlowTaskStatuses.Cancelled, Now(), ct)) throw FlowsException.TaskClosed("closed");
         var closed = await LoadAsync(id, ct);
         Untell(closed);

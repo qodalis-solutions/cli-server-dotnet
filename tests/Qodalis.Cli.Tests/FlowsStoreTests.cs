@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Abstractions.Flows;
 using Qodalis.Cli.Extensions;
 using Qodalis.Cli.Plugin.Flows;
 using Qodalis.Cli.Plugin.Flows.EfCore;
@@ -182,6 +183,24 @@ public sealed partial class EfCoreFlowsStoreTests : FlowsStoreContract
     }
 
     protected override Task<IFlowsStore> MakeAsync() => Task.FromResult(Open());
+
+    [Fact]
+    public async Task ReadingTasksAtATime_CostsTwoStatementsForTheListAndOneForTheBadge_AndWritesNothing()
+    {
+        var recorder = new SqlRecorder();
+        var store = Open(recorder);
+        await store.InsertTaskAsync(new FlowTaskRecord { Id = "t1", RunId = "r1", FlowId = "f", FlowName = "refunds", NodeId = "ask", Visit = 1, Title = "T", Actors = new FlowActors { Users = ["ann"] }, DueAt = At(10), CreatedAt = At(1) });
+        var mine = new FlowTaskMine("u-ann", [new FlowActorKey("user", "ann")]);
+        recorder.Reset();
+        var page = await store.ListTasksAsync(new FlowTaskQuery { Mine = mine, Status = ["open", "expired", "completed"], Now = At(20), Paging = new FlowPageRequest(1, 20) });
+        Assert.Equal(["expired"], page.Items.Select(t => t.Status));
+        Assert.Equal(2, recorder.Total);
+        recorder.Reset();
+        Assert.Equal(new FlowTaskCounts(0, 0), await store.CountTasksAsync(mine, At(20)));
+        Assert.Equal(1, recorder.Total);
+        Assert.All(recorder.Statements, sql => Assert.StartsWith("SELECT", sql, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("open", (await store.GetTaskAsync("t1"))!.Status);
+    }
 
     protected override async Task CleanupAsync()
     {

@@ -393,8 +393,8 @@ public interface IFlowsStore
     /// <summary>Newest first. With <see cref="FlowTaskQuery.Mine"/>: tasks whose actors hold one of the keys, plus those the user claimed.</summary>
     Task<FlowPage<FlowTaskRecord>> ListTasksAsync(FlowTaskQuery query, CancellationToken ct = default);
 
-    /// <summary>The open tasks of the user's keys and how many of them the user claimed.</summary>
-    Task<FlowTaskCounts> CountTasksAsync(FlowTaskMine mine, CancellationToken ct = default);
+    /// <summary>The open tasks of the user's keys and how many of them the user claimed; with <paramref name="now"/>, an open task past its due time is not counted.</summary>
+    Task<FlowTaskCounts> CountTasksAsync(FlowTaskMine mine, string? now = null, CancellationToken ct = default);
 
     /// <summary>The distinct permissions named by the actors of open tasks (a holder of a wildcard cannot be found by an index).</summary>
     Task<IReadOnlyList<string>> OpenTaskPermissionsAsync(CancellationToken ct = default);

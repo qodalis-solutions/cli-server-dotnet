@@ -66,7 +66,7 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
 
     public Task<FlowPage<FlowTaskRecord>> ListTasksAsync(FlowTaskQuery query, CancellationToken ct = default) { Record(nameof(ListTasksAsync)); return Inner.ListTasksAsync(query, ct); }
 
-    public Task<FlowTaskCounts> CountTasksAsync(FlowTaskMine mine, CancellationToken ct = default) { Record(nameof(CountTasksAsync)); return Inner.CountTasksAsync(mine, ct); }
+    public Task<FlowTaskCounts> CountTasksAsync(FlowTaskMine mine, string? now = null, CancellationToken ct = default) { Record(nameof(CountTasksAsync)); return Inner.CountTasksAsync(mine, now, ct); }
 
     public Task<IReadOnlyList<string>> OpenTaskPermissionsAsync(CancellationToken ct = default) { Record(nameof(OpenTaskPermissionsAsync)); return Inner.OpenTaskPermissionsAsync(ct); }
 
