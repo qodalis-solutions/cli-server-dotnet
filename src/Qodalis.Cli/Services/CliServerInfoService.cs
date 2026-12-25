@@ -178,6 +178,18 @@ public sealed class CliServerCapabilities
     [JsonPropertyName("jobs")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CliJobsCapability? Jobs { get; init; }
+
+    /// <summary>The protocol versions of the events socket (<c>/ws/v1/qcli/events</c> is 1, <c>/ws/v2/qcli/events</c> is 2).</summary>
+    [JsonPropertyName("sockets")]
+    public CliSocketsCapability Sockets { get; init; } = new();
+}
+
+/// <summary><c>sockets</c> of <see cref="CliServerCapabilities"/>.</summary>
+public sealed class CliSocketsCapability
+{
+    /// <summary>The protocol versions the events socket speaks.</summary>
+    [JsonPropertyName("events")]
+    public int[] Events { get; init; } = [1, 2];
 }
 
 /// <summary><c>jobs</c> of <see cref="CliServerCapabilities"/>.</summary>
