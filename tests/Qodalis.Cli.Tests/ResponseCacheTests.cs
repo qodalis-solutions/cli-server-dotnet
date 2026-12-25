@@ -73,6 +73,13 @@ public sealed class ResponseCacheTestController : ControllerBase
         return Content($"page {page}", "text/plain");
     }
 
+    [HttpGet("mixed/{id}"), CliResponseCache(Ttl = 60)]
+    public IActionResult Mixed(string id)
+    {
+        Interlocked.Increment(ref Calls);
+        return id.StartsWith("bad", StringComparison.Ordinal) ? NotFound("nope") : Content("ok " + id, "text/plain");
+    }
+
     [HttpGet("big"), CliResponseCache(Ttl = 60)]
     public async Task Big()
     {
@@ -277,5 +284,26 @@ public sealed class ResponseCacheTests : IAsyncLifetime
         Assert.Equal(1, await _cache.DeleteByTagAsync("rc:item:1"));
         Assert.Equal("MISS", XCache(await _client.GetAsync("/rc/item/1")));
         Assert.Equal("HIT", XCache(await _client.GetAsync("/rc/item/2")));
+    }
+
+    [Fact]
+    public async Task AKeyOverTheLengthLimit_IsAnsweredUncached_NotWith500()
+    {
+        var url = "/rc/plain?a=" + new string('x', 700);
+        var first = await _client.GetAsync(url);
+        var second = await _client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(2, ResponseCacheTestController.Calls);
+        Assert.Equal("none", XCache(second));
+    }
+
+    [Fact]
+    public async Task ManyDistinctPathsThatAreNotStored_NeverStopANewPathFromBeingCached()
+    {
+        for (var i = 0; i < 10_050; i++) await _client.GetAsync($"/rc/mixed/bad{i}");
+        await _client.GetAsync("/rc/mixed/good");
+        var second = await _client.GetAsync("/rc/mixed/good");
+        Assert.Equal("HIT", XCache(second));
     }
 }
