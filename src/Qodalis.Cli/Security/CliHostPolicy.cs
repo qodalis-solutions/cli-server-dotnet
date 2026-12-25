@@ -65,7 +65,18 @@ public static class CliHostPolicy
     public static bool IsRefused(HttpContext context)
     {
         var options = context.RequestServices.GetService<CliServerOptions>();
-        return options != null && Enforcing(options, context.RequestServices) && context.Request.Host.HasValue && !Knows(options, context.Request.Host.Host);
+        if (options == null || !Enforcing(options, context.RequestServices)) return false;
+        if (context.Request.Host.HasValue && !Knows(options, context.Request.Host.Host)) return true;
+        // With forwarded hosts trusted (the host configured ForwardedHeaders with XForwardedHost) the app builds its URLs from the forwarded host, so that one
+        // must be allowed as well as the Host the connection carries (contract 23). When the forwarded-headers middleware ran before this guard, the
+        // Host is already the forwarded one and the connection's own is kept in X-Original-Host
+        var forwarded = context.RequestServices.GetService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>>()?.Value;
+        if (forwarded == null || !forwarded.ForwardedHeaders.HasFlag(Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedHost)) return false;
+        foreach (var header in new[] { "X-Forwarded-Host", "X-Original-Host" })
+            foreach (var value in context.Request.Headers[header])
+                foreach (var host in (value ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                    if (!Knows(options, host)) return true;
+        return false;
     }
 }
 
