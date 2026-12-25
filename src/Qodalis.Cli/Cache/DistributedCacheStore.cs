@@ -12,11 +12,13 @@ namespace Qodalis.Cli.Cache;
 /// a delete by prefix records the prefix and the time, and an entry written before that time under it no longer reads. Counts of deleted entries are not known (they answer 0), the keys cannot be
 /// listed (<see cref="Lists"/> is false), the sizes are not known, and there is no lock: two copies may both run a factory.
 /// </summary>
-public sealed class DistributedCacheStore(IDistributedCache cache, TimeProvider? time = null) : ICliCacheStore
+public sealed class DistributedCacheStore(IDistributedCache cache, TimeProvider? time = null, string? deploymentId = null) : ICliCacheStore
 {
-    private const string EntryPrefix = "qcache:e:";
-    private const string TagPrefix = "qcache:t:";
-    private const string PrefixesKey = "qcache:prefixes";
+    // Deployments that share one distributed cache keep to their own keys: the deployment id is part of every key (contract 22)
+    private readonly string _root = string.IsNullOrEmpty(deploymentId) ? "qcache:" : $"qcache:{deploymentId}:";
+    private string EntryPrefix => _root + "e:";
+    private string TagPrefix => _root + "t:";
+    private string PrefixesKey => _root + "prefixes";
     private const int MaxPrefixes = 200;
     private static readonly TimeSpan PrefixMemory = TimeSpan.FromDays(1);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -111,5 +113,5 @@ public static class CliDistributedCacheExtensions
 {
     /// <summary>The server's cache store is <see cref="DistributedCacheStore"/> over the <see cref="IDistributedCache"/> the host registered (<c>QCLI_CACHE_BACKEND=distributed</c> then requires this).</summary>
     public static IServiceCollection AddCliCacheOverDistributedCache(this IServiceCollection services) =>
-        services.AddCliCacheStore(sp => new DistributedCacheStore(sp.GetRequiredService<IDistributedCache>(), sp.GetService<TimeProvider>()));
+        services.AddCliCacheStore(sp => new DistributedCacheStore(sp.GetRequiredService<IDistributedCache>(), sp.GetService<TimeProvider>(), sp.GetService<Qodalis.Cli.Security.CliServerOptions>()?.ResolveDeploymentId()));
 }
