@@ -445,6 +445,31 @@ public sealed partial class FlowsTasksTests
     }
 
     [Fact]
+    public async Task ClaimingPastTheDueTimeBeforeAnythingExpiresTheTask_ClosesItAsExpired_AndTheRunAdvancesOnItsNextTick()
+    {
+        // No worker, no sweep: only the claim and the ticks the test makes touch the task, so nothing can expire it first
+        await using var t = await Rig.StartAsync(configure: f => f.Background(false));
+        var worker = t.H.Service<FlowWorker>();
+        await t.MakeAsync("timed3", Obj("""{"due":"1s","form":[]}"""));
+        var runId = await t.StartRunAsync("timed3");
+        await worker.TickAsync();
+        await worker.SettleAsync();
+        var id = (await t.FirstTask())["id"]!.GetValue<string>();
+        Assert.Equal("open", (await t.Get($"/tasks/{id}", "ann")).Body!["status"]!.GetValue<string>());
+
+        t.Time.Skew = TimeSpan.FromSeconds(2);
+        var refused = await t.Post($"/tasks/{id}/claim", "ann");
+        Assert.Equal((409, "task_closed", "expired"), (refused.Code, refused["error"]!.GetValue<string>(), refused["status"]!.GetValue<string>()));
+        Assert.Equal("expired", (await t.Get($"/tasks/{id}", "ann")).Body!["status"]!.GetValue<string>());
+        Assert.NotEmpty(t.Events.OfType("flow:task-expired"));
+
+        await worker.TickAsync();
+        await worker.SettleAsync();
+        var run = await t.RunDone(runId);
+        Assert.Equal("""{"result":"late"}""", run.Output!.ToJsonString());
+    }
+
+    [Fact]
     public async Task AReminderNotifiesAgain_AsAWarning_OnceAtTheRemindTime()
     {
         await using var t = await Rig.StartAsync();
