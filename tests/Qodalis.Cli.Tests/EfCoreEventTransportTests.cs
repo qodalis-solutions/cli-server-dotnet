@@ -229,6 +229,34 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
         Assert.Same(finished, await Task.WhenAny(finished, Task.Delay(10000)));
         await Assert.ThrowsAsync<InvalidOperationException>(() => t.PublishAsync([new CliEvent { Type = "t:late", Id = "late", Timestamp = DateTime.UtcNow }]));
     }
+
+    [SkippableFact]
+    public async Task TheDeliveriesTable_HasAnIndexOnItsClaimToken_AlsoOnATableOfAnEarlierVersion()
+    {
+        var (a, _) = Copy("copy-a");
+        await a.StartAsync();
+        await a.DisposeAsync();
+        var factory = _providers[0].GetRequiredService<IDbContextFactory<EventsDbContext>>();
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            // a table of the first version had no such index
+            foreach (var name in await ClaimTokenIndexesAsync(db)) await db.Database.ExecuteSqlRawAsync($"DROP INDEX \"{name}\"");
+            Assert.Empty(await ClaimTokenIndexesAsync(db));
+        }
+        var (b, _) = Copy("copy-b");
+        await b.StartAsync();
+        await using var check = await factory.CreateDbContextAsync();
+        Assert.NotEmpty(await ClaimTokenIndexesAsync(check));
+    }
+
+    private static async Task<List<string>> ClaimTokenIndexesAsync(DbContext db)
+    {
+        var table = db.Model.FindEntityType(typeof(EventDeliveryEntity))!.GetTableName()!;
+        var sql = db.Database.ProviderName!.Contains("Sqlite", StringComparison.OrdinalIgnoreCase)
+            ? $"SELECT name AS \"Value\" FROM sqlite_master WHERE type = 'index' AND tbl_name = '{table}' AND name LIKE '%ClaimToken%'"
+            : $"SELECT indexname AS \"Value\" FROM pg_indexes WHERE tablename = '{table}' AND indexname LIKE '%ClaimToken%'";
+        return await db.Database.SqlQueryRaw<string>(sql).ToListAsync();
+    }
 }
 
 public sealed class EfCoreSqliteEventTransportTests : EfCoreEventTransportContract
