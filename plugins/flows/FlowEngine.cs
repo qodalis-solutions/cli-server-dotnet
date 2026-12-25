@@ -1075,10 +1075,11 @@ public sealed class FlowEngine
         var stepName = tok == null ? "" : (w.Graph.Definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => FlowModel.Text(n, "id") == tok.NodeId) is { } definitionNode && FlowModel.Text(definitionNode, "title") is { Length: > 0 } title ? title : tok?.NodeId ?? "";
         var row = tok != null && w.Rows.TryGetValue(w.State.StepCount, out var parked) ? parked : null;
         var (waitRef, waitDetail) = FlowWaiting.Describe(kind, row?.Output, row?.Error, tok != null ? tok.Attempt - 1 : 0, waitNode?.Policy.Retries, wakeAt, stepName);
+        var waitData = FlowWaiting.DataOf(kind, row?.Output, row?.Error, tok != null ? tok.Attempt - 1 : 0, waitNode?.Policy.Retries, stepName);
         var waitSince = Iso();
         if (!await CheckpointAsync(w, n => n with
             {
-                Status = FlowRunStatuses.Waiting, WakeAt = wakeAt, ClaimToken = null, LeaseUntil = null, WaitKind = kind, WaitNodeId = tok?.NodeId, WaitSince = waitSince, WaitRef = waitRef, WaitDetail = waitDetail,
+                Status = FlowRunStatuses.Waiting, WakeAt = wakeAt, ClaimToken = null, LeaseUntil = null, WaitKind = kind, WaitNodeId = tok?.NodeId, WaitSince = waitSince, WaitRef = waitRef, WaitDetail = waitDetail, WaitData = waitData,
             })) return false;
         await EmitAsync(w, "flow:run-waiting");
         var delay = ParseIso(wakeAt) - Now();
@@ -1100,7 +1101,7 @@ public sealed class FlowEngine
         var completedAt = Iso();
         Func<FlowRunRecord, FlowRunRecord> ending = n => n with
         {
-            Status = status, Output = maskedOutput, Error = masked, CompletedAt = completedAt, WakeAt = null, ClaimToken = null, LeaseUntil = null, WaitKind = null, WaitNodeId = null, WaitSince = null, WaitRef = null, WaitDetail = null,
+            Status = status, Output = maskedOutput, Error = masked, CompletedAt = completedAt, WakeAt = null, ClaimToken = null, LeaseUntil = null, WaitKind = null, WaitNodeId = null, WaitSince = null, WaitRef = null, WaitDetail = null, WaitData = null,
         };
         var flags = new FlowRunEndFlags(w.Graph.Nodes.Values.Any(n => n.Type == FlowTaskStep.StepType), w.Graph.Nodes.Values.Any(n => n.Type == "control.subflow"));
         var child = w.Run.Trigger is JsonObject trigger && FlowModel.Text(trigger, "kind") == "flow";
@@ -1168,7 +1169,7 @@ public sealed class FlowEngine
         var next = w.Run with
         {
             Status = FlowRunStatuses.Running, State = stateJson ?? w.State.ToJson(), WakeAt = null, ClaimToken = w.Token, LeaseUntil = Iso(Now() + Lease),
-            WaitKind = null, WaitNodeId = null, WaitSince = null, WaitRef = null, WaitDetail = null,
+            WaitKind = null, WaitNodeId = null, WaitSince = null, WaitRef = null, WaitDetail = null, WaitData = null,
         };
         if (patch != null) next = patch(next);
         if (!await _store.SaveRunAsync(next, w.Token, new FlowStepWrites(insert, update)))

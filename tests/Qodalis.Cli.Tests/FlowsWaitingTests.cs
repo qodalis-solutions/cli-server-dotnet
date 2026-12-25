@@ -55,6 +55,8 @@ public sealed class FlowsWaitingTests
         var item = await ItemAsync(env, runId);
         Assert.Equal(("timer", "nap"), (item.WaitingFor!.Kind, item.WaitingFor.NodeId));
         Assert.Equal(w.Detail, item.WaitingFor.Detail);
+        Assert.Null(w.Data);
+        Assert.Null(item.WaitingFor.Data);
         env.Advance(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(1));
         await env.SettleAsync();
         var done = await env.Service.RunAsync(Root, runId);
@@ -77,6 +79,8 @@ public sealed class FlowsWaitingTests
         Assert.Equal(("event", "hear", "order:paid"), (w.Kind, w.NodeId, w.Ref));
         Assert.Contains("order:paid matching", w.Detail);
         Assert.Contains("42", w.Detail);
+        Assert.Equal("""{"type":"order:paid","match":{"id":"42"}}""", w.Data!.ToJsonString());
+        Assert.Equal(w.Data.ToJsonString(), (await ItemAsync(env, runId)).WaitingFor!.Data!.ToJsonString());
     }
 
     [Fact]
@@ -93,6 +97,8 @@ public sealed class FlowsWaitingTests
         Assert.Equal(("retry", "boom"), (w.Kind, w.NodeId));
         Assert.StartsWith("attempt 1 of 3:", w.Detail);
         Assert.Contains("unknown command", w.Detail);
+        Assert.Equal((1, 3), ((int)w.Data!["attempt"]!, (int)w.Data["maxAttempts"]!));
+        Assert.Contains("unknown command", (string)w.Data["error"]!);
     }
 
     [Fact]
@@ -110,6 +116,9 @@ public sealed class FlowsWaitingTests
         Assert.Equal("child (waiting)", w.Detail);
         // in the list the detail is the one written at the park
         Assert.Equal("child", (await ItemAsync(env, runId)).WaitingFor!.Detail);
+        // the status is only on the single run
+        Assert.Equal("""{"flow":"child","status":"waiting"}""", w.Data!.ToJsonString());
+        Assert.Equal("""{"flow":"child"}""", (await ItemAsync(env, runId)).WaitingFor!.Data!.ToJsonString());
     }
 
     [Fact]
@@ -129,6 +138,7 @@ public sealed class FlowsWaitingTests
         Assert.Equal("queued", queued.Status);
         Assert.Equal("queue", queued.WaitingFor!.Kind);
         Assert.Equal("1 of 1 runs of this flow are active", queued.WaitingFor.Detail);
+        Assert.Equal("""{"active":1,"max":1}""", queued.WaitingFor.Data!.ToJsonString());
         // filters: queue finds it, worker does not (the flow has no room)
         Assert.Equal([second], (await env.Service.RunsAsync(Root, new FlowQuery { WaitingFor = "queue" })).Items.Select(r => r.Id));
         Assert.Empty((await env.Service.RunsAsync(Root, new FlowQuery { WaitingFor = "worker" })).Items);

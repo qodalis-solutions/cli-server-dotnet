@@ -105,6 +105,7 @@ public static class FlowsModelBuilderExtensions
             e.Property(r => r.WaitSince).HasMaxLength(30);
             e.Property(r => r.WaitRef).HasMaxLength(200);
             e.Property(r => r.WaitDetail).HasMaxLength(400);
+            e.Property(r => r.WaitDataJson).HasMaxLength(2048);
         });
         modelBuilder.Entity<FlowRunStepEntity>(e =>
         {

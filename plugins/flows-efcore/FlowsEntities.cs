@@ -87,6 +87,7 @@ public class FlowRunEntity
     public string? WaitSince { get; set; }
     public string? WaitRef { get; set; }
     public string? WaitDetail { get; set; }
+    public string? WaitDataJson { get; set; }
 }
 
 /// <summary>A row of <c>QcliFlowRunSteps</c>.</summary>
