@@ -66,6 +66,30 @@ public sealed record CliEventSubscriberDraft(
 public interface ICliEventSubscribersRegistrar
 {
     IDisposable Register(string? group, Func<CancellationToken, Task<IReadOnlyList<CliEventSubscriberDraft>>> provider);
+
+    /// <summary>
+    /// Reports what one flow or job did with an event (contract 27.1): <see cref="CliEventSubscriberOutcome.Started"/> (an event started it),
+    /// <see cref="CliEventSubscriberOutcome.Resumed"/> (an event resumed a run that waited), <see cref="CliEventSubscriberOutcome.Failed"/> (it could not start or resume).
+    /// The server counts it under the key of that flow (<c>flow~&lt;id&gt;</c>) or job (<c>job~&lt;id&gt;</c>), stamped with the plugin's source; the kind comes from
+    /// <paramref name="kind"/> (<c>flow</c> or <c>job</c>), else from the source (<c>flows</c> or <c>jobs</c> as its last part). Cheap (an integer increment): call it without
+    /// checking whether the numbers are on.
+    /// </summary>
+    void Count(string id, CliEventSubscriberOutcome outcome, string? kind = null)
+    {
+    }
+}
+
+/// <summary>What a flow or job reports through <see cref="ICliEventSubscribersRegistrar.Count"/>.</summary>
+public enum CliEventSubscriberOutcome
+{
+    /// <summary>An event started a run or the job.</summary>
+    Started,
+
+    /// <summary>An event resumed a run of the flow that waited for it.</summary>
+    Resumed,
+
+    /// <summary>The event could not start or resume it.</summary>
+    Failed,
 }
 
 /// <summary>The subscribers registry of the server (<c>events.subscribers</c>, also in the container): a plugin takes <c>ForSource(its id)</c>.</summary>
@@ -125,7 +149,7 @@ public static class CliEventSubscribers
 
     /// <summary>
     /// The list over entries already collected: an entry whose flow or job the caller may not read loses id, title, link and key first (so nothing hidden
-    /// can be searched or ordered by); entries with the same key are listed once, <c>count</c> being how many share it (a count they carry is added; the
+    /// can be searched or ordered by); handlers with the same key are listed once, <c>count</c> being how many share it (the
     /// first title is kept); then <c>type</c> (the bus's matching rule), <c>kind</c> and <c>q</c> (pattern, title, id, source, group) filter; the order is
     /// kind, pattern, title; then the page.
     /// </summary>
@@ -146,13 +170,14 @@ public static class CliEventSubscribers
             {
                 shown = entry with { ReadPermission = null, Id = null, Title = null, Link = null, Key = null };
             }
-            if (shown.Key != null && byKey.TryGetValue(shown.Key, out var at))
+            // Only handlers are merged (a socket or flow-wait entry keeps its own count)
+            if (shown.Kind == CliEventSubscriberKinds.Handler && shown.Key != null && byKey.TryGetValue(shown.Key, out var at))
             {
                 var first = visible[at];
                 visible[at] = first with { Count = (first.Count ?? 1) + (shown.Count ?? 1) };
                 continue;
             }
-            if (shown.Key != null) byKey[shown.Key] = visible.Count;
+            if (shown.Kind == CliEventSubscriberKinds.Handler && shown.Key != null) byKey[shown.Key] = visible.Count;
             visible.Add(shown);
         }
         var filtered = visible

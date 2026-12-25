@@ -118,6 +118,30 @@ public interface ICliEventTransportHost
     void LogError(string message, Exception? error = null);
     void HealthOk();
     void HealthFailing(string message);
+
+    /// <summary>
+    /// A transport tells the bus what happened to a delivery to one of this copy's groups (contract 27.1), so the bus can count it: a delivery that succeeded, a
+    /// failed attempt (<paramref name="error"/> is its message), a retry that was scheduled, an event that became a dead letter. Cheap; call it for every delivery.
+    /// </summary>
+    void Observe(string group, CliEventDelivery outcome, CliEvent e, string? error = null)
+    {
+    }
+}
+
+/// <summary>What a transport reports through <see cref="ICliEventTransportHost.Observe"/>.</summary>
+public enum CliEventDelivery
+{
+    /// <summary>The group's handler took the event.</summary>
+    Delivered,
+
+    /// <summary>An attempt failed (every one counts, retries included).</summary>
+    Failed,
+
+    /// <summary>A new attempt was scheduled after a failure.</summary>
+    Retried,
+
+    /// <summary>The attempts ran out: the event is a dead letter of the group.</summary>
+    Dead,
 }
 
 /// <summary>Moves events between copies of a server and to the groups (contract 4.4).</summary>
@@ -144,4 +168,11 @@ public interface ICliEventTransport
     Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default);
 
     Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// The events delivered to a group, newest first, for a transport that records its deliveries (<c>GET /events/history?subscriber=</c>); null when it does not (every
+    /// bundled one: the database transport deletes a delivery once it is handled).
+    /// </summary>
+    Task<(IReadOnlyList<CliEvent> Items, int Total)?> DeliveredToAsync(string group, int page, int size, CancellationToken ct = default) =>
+        Task.FromResult<(IReadOnlyList<CliEvent> Items, int Total)?>(null);
 }

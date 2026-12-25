@@ -79,6 +79,7 @@ public class CliEventSocketManager : ICliEventSocketManager
     private readonly ILogger<CliEventSocketManager> _logger;
     private readonly CliServerOptions? _serverOptions;
     private readonly ICliEventBus? _bus;
+    private readonly Qodalis.Cli.Events.CliEventStats? _stats;
     private readonly ICliEventCatalog? _catalog;
     private readonly IServiceProvider? _services;
     private ICliAuthBridge? _bridge;
@@ -110,6 +111,7 @@ public class CliEventSocketManager : ICliEventSocketManager
         _time = timeProvider ?? TimeProvider.System;
         _instanceId = instance?.InstanceId ?? Guid.NewGuid().ToString();
         // The fan-out is what the `socket` entries of the subscribers list stand for, so it is not listed as a handler of its own
+        _stats = (eventBus as CliEventBus)?.Stats;
         _subscription = eventBus is CliEventBus host ? host.SubscribeUnlisted("*", (e, _) => SendEventAsync(e)) : eventBus?.Subscribe("*", (e, _) => SendEventAsync(e));
         if (eventBus != null)
             _accountSubscriptions = [.. new[] { "user:*", "group:*", "token:*", "session:*" }.Select(p => eventBus.Subscribe(p, (e, _) => OnAccountEventAsync(e),
@@ -248,12 +250,14 @@ public class CliEventSocketManager : ICliEventSocketManager
             {
                 Interlocked.Increment(ref client.DroppedTotal);
                 Interlocked.Increment(ref client.DroppedSinceNotice);
+                _stats?.SocketDropped();
                 client.LagSince ??= _time.GetUtcNow();
                 client.Info.Dropped = Interlocked.Read(ref client.DroppedTotal);
                 return;
             }
             Interlocked.Increment(ref client.QueuedEvents);
             Interlocked.Add(ref client.QueuedBytes, bytes.Length);
+            _stats?.SocketSent();
         }
         client.Info.Queued = client.QueuedEvents;
         Interlocked.Increment(ref client.Pending);

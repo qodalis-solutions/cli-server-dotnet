@@ -320,11 +320,11 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         }
         if (task.IsCompletedSuccessfully)
         {
-            Succeeded(state);
+            Succeeded(state, entry);
             Finish(state);
             return;
         }
-        var run = Observe(state, task, error => Failed(state, entry, error), () => Finish(state));
+        var run = Observe(state, task, () => Succeeded(state, entry), error => Failed(state, entry, error), () => Finish(state));
         lock (_lock) _running.Add(run);
         _ = run.ContinueWith(t =>
         {
@@ -375,11 +375,11 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         }
         if (task.IsCompletedSuccessfully)
         {
-            Succeeded(state);
+            foreach (var entry in take) Succeeded(state, entry);
             FinishBatch();
             return;
         }
-        var run = Observe(state, task, FailedBatch, FinishBatch);
+        var run = Observe(state, task, () => { foreach (var entry in take) Succeeded(state, entry); }, FailedBatch, FinishBatch);
         lock (_lock) _running.Add(run);
         _ = run.ContinueWith(t =>
         {
@@ -387,12 +387,12 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         }, TaskScheduler.Default);
     }
 
-    private async Task Observe(GroupState state, Task task, Action<Exception> failed, Action finish)
+    private async Task Observe(GroupState state, Task task, Action succeeded, Action<Exception> failed, Action finish)
     {
         try
         {
             await task.WaitAsync(_options.HandlerTimeout, _options.Time);
-            Succeeded(state);
+            succeeded();
         }
         catch (TimeoutException)
         {
@@ -450,15 +450,17 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         }
     }
 
-    private void Succeeded(GroupState state)
+    private void Succeeded(GroupState state, Entry entry)
     {
         lock (_lock) state.LastDeliveredAt = CliEventWire.FormatTime(_options.Time.GetUtcNow().UtcDateTime);
+        _host?.Observe(state.Name, CliEventDelivery.Delivered, entry.Event);
     }
 
     private void Failed(GroupState state, Entry entry, Exception error, bool batch = false)
     {
         entry.Attempts++;
         var message = error.Message.Length > MaxErrorChars ? error.Message[..MaxErrorChars] : error.Message;
+        _host?.Observe(state.Name, CliEventDelivery.Failed, entry.Event, message);
         if (entry.Attempts >= state.MaxAttempts)
         {
             lock (_lock)
@@ -470,10 +472,12 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
                 };
                 while (state.Dead.Count > _options.MaxDeadLetters) state.Dead.Remove(state.Dead.Values.OrderBy(d => d.FailedAt, StringComparer.Ordinal).First().Id);
             }
+            _host?.Observe(state.Name, CliEventDelivery.Dead, entry.Event);
             _host?.LogError($"event {entry.Event.Type} ({entry.Event.Id}) is a dead letter of {state.Name}: {message}", error);
         }
         else if (!_stopped)
         {
+            _host?.Observe(state.Name, CliEventDelivery.Retried, entry.Event);
             Schedule(state, entry, _options.RetryDelay(entry.Attempts), batch);
         }
     }
