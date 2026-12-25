@@ -97,6 +97,8 @@ internal sealed class JobsHost : IAsyncDisposable
                 c.AddProcessor(new PluginTestProcessor("boom", (_, _) => { self!.Ran.Enqueue("boom"); throw new InvalidOperationException("it broke"); }));
                 c.AddProcessor(new PluginTestProcessor("slow", async (_, ct) => { self!.Ran.Enqueue("slow"); await Task.Delay(400, ct); return "slow ok"; }));
                 c.AddProcessor(new PluginTestProcessor("secret", (_, _) => { self!.Ran.Enqueue("secret"); return Task.FromResult("the secret"); }) { RequiredPermissions = ["secret:read"] });
+                // In memory: the notifications file of the default data directory is shared by every host (and survives a failed run)
+                c.ConfigureNotifications(o => o.Persist = false);
                 options.Configure?.Invoke(c);
                 if (options.Flows) c.AddFlows(f => { f.WorkerIntervalMs = 20; options.FlowsConfigure?.Invoke(f); });
                 c.ConfigureJobs(o =>
@@ -161,7 +163,8 @@ internal sealed class JobsHost : IAsyncDisposable
     public async Task<List<JobExecution>> FinishedAsync(string name, int count = 1)
     {
         var storage = Service<ICliJobStorageProvider>();
-        for (var i = 0; i < 400; i++)
+        var end = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < end)
         {
             var (items, _) = await storage.GetExecutionsAsync($"def:{name}", 50);
             var done = items.Where(e => e.Status != JobExecutionStatus.Running).ToList();
@@ -173,7 +176,7 @@ internal sealed class JobsHost : IAsyncDisposable
 
     public async Task<int> RunCountAsync(string name) => (await Service<ICliJobStorageProvider>().GetExecutionsAsync($"def:{name}", 50)).Total;
 
-    public static async Task<T> WaitAsync<T>(Func<T?> read, int ms = 5000) where T : class
+    public static async Task<T> WaitAsync<T>(Func<T?> read, int ms = 30000) where T : class
     {
         var end = DateTime.UtcNow.AddMilliseconds(ms);
         while (true)
@@ -184,7 +187,7 @@ internal sealed class JobsHost : IAsyncDisposable
         }
     }
 
-    public static async Task WaitAsync(Func<bool> condition, int ms = 5000)
+    public static async Task WaitAsync(Func<bool> condition, int ms = 30000)
     {
         var end = DateTime.UtcNow.AddMilliseconds(ms);
         while (!condition())

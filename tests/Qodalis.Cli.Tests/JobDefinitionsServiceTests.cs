@@ -483,11 +483,12 @@ public class JobDefinitionsServiceTests : IDisposable
     {
         await using var h = await JobsHost.StartAsync();
         var notes = h.Service<ICliNotifications>();
-        await h.Jobs.CreateAsync(System, Cmd("n", ["boom"], d => { d["notifyOnFailure"] = true; d["retry"] = J("""{"times":1,"delay":"1s"}"""); }));
+        await h.Jobs.CreateAsync(System, Cmd("n", ["boom"], d => { d["notifyOnFailure"] = true; d["retry"] = J("""{"times":1,"delay":"5s"}"""); }));
         await h.Scheduler.TriggerAsync("def:n");
-        await Task.Delay(300);
+        // The first attempt is over (the retry waits 5s, far longer than a loaded machine stalls): nothing is raised before the last attempt
+        await h.FinishedAsync("n", 1);
         Assert.Null(notes.Get("jobs:failed:n"));
-        var note = await JobsHost.WaitAsync(() => notes.Get("jobs:failed:n"), 5000);
+        var note = await JobsHost.WaitAsync(() => notes.Get("jobs:failed:n"), 30000);
         Assert.Contains("boom (exit code 1)", note.Message);
         Assert.Equal(2, (await h.FinishedAsync("n", 2)).Count);
         await h.Jobs.UpdateAsync(System, "n", Cmd("n", ["echo ok"], d => d["notifyOnFailure"] = true), JsonValue.Create(1));
@@ -533,7 +534,8 @@ public class JobDefinitionsServiceTests : IDisposable
         await JobsHost.WaitAsync(() => h.Ran.Count(r => r == "echo space") == 2);
         await h.FinishedAsync("space", 2);
         await bus.PublishAsync("thing:happened", new { n = 5 });
-        await JobsHost.WaitAsync(() => h.Ran.Contains("echo big"));
+        // the jobs of one event start independently: wait for each of them
+        await JobsHost.WaitAsync(() => h.Ran.Contains("echo big") && h.Ran.Count(r => r == "echo exact") == 2);
         Assert.Equal(2, h.Ran.Count(r => r == "echo exact"));
         var run = (await h.FinishedAsync("big"))[0];
         Assert.Equal("Started by the event thing:happened", (await h.Service<ICliJobStorageProvider>().GetExecutionAsync(run.Id))!.Logs[0].Message);
