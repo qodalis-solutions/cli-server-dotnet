@@ -49,7 +49,8 @@ public sealed class FlowEngineOptions
 /// <summary>What a finished run's graph holds that needs cleaning up when the run ends.</summary>
 /// <param name="Task">The graph has a <c>human.task</c> step: its open tasks are cancelled.</param>
 /// <param name="Subflow">The graph has a <c>control.subflow</c> step: the runs it waits for are cancelled.</param>
-public sealed record FlowRunEndFlags(bool Task, bool Subflow = false);
+/// <param name="EventWait">The graph has a <c>control.waitForEvent</c> step: the rows of its waits are deleted by run id.</param>
+public sealed record FlowRunEndFlags(bool Task, bool Subflow = false, bool EventWait = false);
 
 /// <summary>A token of a run: where it is, which visit of that node, which attempt, and whether it waits.</summary>
 /// <param name="Signal">The wait is for a signal: resuming by time is the port <c>timeout</c>.</param>
@@ -1103,7 +1104,9 @@ public sealed class FlowEngine
         {
             Status = status, Output = maskedOutput, Error = masked, CompletedAt = completedAt, WakeAt = null, ClaimToken = null, LeaseUntil = null, WaitKind = null, WaitNodeId = null, WaitSince = null, WaitRef = null, WaitDetail = null, WaitData = null,
         };
-        var flags = new FlowRunEndFlags(w.Graph.Nodes.Values.Any(n => n.Type == FlowTaskStep.StepType), w.Graph.Nodes.Values.Any(n => n.Type == "control.subflow"));
+        var flags = new FlowRunEndFlags(w.Graph.Nodes.Values.Any(n => n.Type == FlowTaskStep.StepType), w.Graph.Nodes.Values.Any(n => n.Type == "control.subflow"), w.Graph.Nodes.Values.Any(n => n.Type == "control.waitForEvent"));
+        // The waits of a run that ends are deleted by run id, by whichever process ends it (before the final save, so a crash in between repeats it)
+        if (flags.EventWait && !w.Lost) await DeleteEventWaitsAsync(w.Run.Id);
         var child = w.Run.Trigger is JsonObject trigger && FlowModel.Text(trigger, "kind") == "flow";
         var cleanUp = flags.Task || flags.Subflow || child;
         // Closing tasks, cancelling children and telling the parent come before the final save, so a crash in between repeats them when the run is reclaimed
@@ -1119,8 +1122,22 @@ public sealed class FlowEngine
             }
         }
         var ok = await CheckpointAsync(w, n => ending(n));
+        // A step abandoned by a cancel may have parked after the first pass
+        if (ok && flags.EventWait) await DeleteEventWaitsAsync(w.Run.Id);
         if (ok) await EmitAsync(w, status == FlowRunStatuses.TimedOut ? "flow:run-failed" : $"flow:run-{status}");
         if (ok && cleanUp) _options.OnRunEnd?.Invoke(w.Run, flags);
+    }
+
+    private async Task DeleteEventWaitsAsync(string runId)
+    {
+        try
+        {
+            await _store.DeleteEventWaitsOfRunAsync(runId);
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            _options.Logger?.LogWarning("flows: deleting the event waits of run {RunId} failed: {Message}", runId, failure.Message);
+        }
     }
 
     /// <summary>A run that ends while a step waits (for a signal, a time or a retry) closes that step with it: <c>cancelled</c> for a cancelled run, <c>timed_out</c> (with the run's error) for a run limit.</summary>

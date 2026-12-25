@@ -169,3 +169,15 @@ public class FlowHookEntity
     public string FlowId { get; set; } = "";
     public string CreatedAt { get; set; } = "";
 }
+
+/// <summary>A row of <c>QcliFlowEventWaits</c>: a run parked on <c>wait_for_event</c> (the event type, what it must match, until when, the permissions of the run).</summary>
+public class FlowEventWaitEntity
+{
+    public string Id { get; set; } = "";
+    public string RunId { get; set; } = "";
+    public string StepId { get; set; } = "";
+    public string TokenId { get; set; } = "";
+    public string Type { get; set; } = "";
+    public string? MatchJson { get; set; }
+    public string CreatedAt { get; set; } = "";
+}

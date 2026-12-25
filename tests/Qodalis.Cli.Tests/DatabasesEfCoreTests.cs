@@ -241,14 +241,14 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
             m => m.AddFlowsSchema("cli", db => db.ApplyMigrationsOnStartup()),
             cli => cli.AddFlowsEfCore(o => o.UseSqlite(ConnectionString)));
 
-        Assert.Equal(["qcli-flows:1 applied", "qcli-flows:2 applied", "qcli-flows:3 applied", "qcli-flows:4 applied", "qcli-flows:5 applied", "qcli-flows:6 applied", "qcli-flows:7 applied", "qcli-flows:8 applied", "qcli-flows:9 applied"],
+        Assert.Equal(["qcli-flows:1 applied", "qcli-flows:2 applied", "qcli-flows:3 applied", "qcli-flows:4 applied", "qcli-flows:5 applied", "qcli-flows:6 applied", "qcli-flows:7 applied", "qcli-flows:8 applied", "qcli-flows:9 applied", "qcli-flows:10 applied"],
             (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
         Assert.Equal("IX_QcliFlowRuns_Status_CreatedAt,IX_QcliFlowRuns_Status_FlowId",
             Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('IX_QcliFlowRuns_Status_CreatedAt', 'IX_QcliFlowRuns_Status_FlowId') ORDER BY name)"));
     }
 
     [Fact]
-    public async Task TheFlowsSchemaSource_RunsMigrationsOneToNine_OnADatabaseOfTheFirstRelease_KeepingItsRows()
+    public async Task TheFlowsSchemaSource_RunsMigrationsOneToTen_OnADatabaseOfTheFirstRelease_KeepingItsRows()
     {
         // A database of the first release: written by the store, then cut back to the tables, indexes and columns of that release
         string flowId;
@@ -263,18 +263,18 @@ public sealed class DatabasesEfCoreTests : IAsyncLifetime
             flowId = await FlowsStoreSeed.WriteAsync(seed, withRunners: false);
         }
         SqliteConnection.ClearAllPools();
-        Sql("DROP TABLE QcliFlowTaskActors; DROP TABLE QcliFlowTasks; DROP TABLE QcliFlowHooks; DROP TABLE QcliFlowActions; " +
+        Sql("DROP TABLE QcliFlowTaskActors; DROP TABLE QcliFlowTasks; DROP TABLE QcliFlowHooks; DROP TABLE QcliFlowActions; DROP TABLE QcliFlowEventWaits; " +
             "DROP INDEX IX_QcliFlowRuns_Status_CreatedAt; DROP INDEX IX_QcliFlowRuns_Status_FlowId; ALTER TABLE QcliFlows DROP COLUMN RunnersJson; ALTER TABLE QcliFlowRuns DROP COLUMN PendingJson; ALTER TABLE QcliFlowRuns DROP COLUMN Debug; ALTER TABLE QcliFlowRuns DROP COLUMN WaitKind; ALTER TABLE QcliFlowRuns DROP COLUMN WaitNodeId; ALTER TABLE QcliFlowRuns DROP COLUMN WaitSince; ALTER TABLE QcliFlowRuns DROP COLUMN WaitRef; ALTER TABLE QcliFlowRuns DROP COLUMN WaitDetail; ALTER TABLE QcliFlowRuns DROP COLUMN WaitDataJson; ALTER TABLE QcliFlowRunSteps DROP COLUMN TraceJson");
-        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('QcliFlowTasks', 'QcliFlowHooks', 'QcliFlowActions', 'QcliFlowTaskActors')"));
+        Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('QcliFlowTasks', 'QcliFlowHooks', 'QcliFlowActions', 'QcliFlowTaskActors', 'QcliFlowEventWaits')"));
 
         var migrations = await StartAsync(
             m => m.AddFlowsSchema("cli", db => db.ApplyMigrationsOnStartup()),
             cli => cli.AddFlowsEfCore(o => o.UseSqlite(ConnectionString)));
 
-        Assert.Equal(["qcli-flows:1 applied", "qcli-flows:2 applied", "qcli-flows:3 applied", "qcli-flows:4 applied", "qcli-flows:5 applied", "qcli-flows:6 applied", "qcli-flows:7 applied", "qcli-flows:8 applied", "qcli-flows:9 applied"],
+        Assert.Equal(["qcli-flows:1 applied", "qcli-flows:2 applied", "qcli-flows:3 applied", "qcli-flows:4 applied", "qcli-flows:5 applied", "qcli-flows:6 applied", "qcli-flows:7 applied", "qcli-flows:8 applied", "qcli-flows:9 applied", "qcli-flows:10 applied"],
             (await migrations.Require("cli").StatusAsync()).Select(s => $"{s.Source}:{s.Id} {s.Status}"));
         // what each migration added, checked on the file before the store touched it
-        Assert.Equal("QcliFlowActions,QcliFlowHooks,QcliFlowRunSteps,QcliFlowRuns,QcliFlowTaskActors,QcliFlowTasks,QcliFlowVersions,QcliFlows",
+        Assert.Equal("QcliFlowActions,QcliFlowEventWaits,QcliFlowHooks,QcliFlowRunSteps,QcliFlowRuns,QcliFlowTaskActors,QcliFlowTasks,QcliFlowVersions,QcliFlows",
             Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'QcliFlow%' ORDER BY name)"));
         Assert.Equal("IX_QcliFlowRuns_Status_CreatedAt,IX_QcliFlowRuns_Status_FlowId",
             Scalar("SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('IX_QcliFlowRuns_Status_CreatedAt', 'IX_QcliFlowRuns_Status_FlowId') ORDER BY name)"));

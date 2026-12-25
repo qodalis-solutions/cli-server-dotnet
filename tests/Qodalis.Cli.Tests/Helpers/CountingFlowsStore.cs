@@ -102,6 +102,11 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
     public Task<string?> FlowOfHookAsync(string token, CancellationToken ct = default) { Record(nameof(FlowOfHookAsync)); return Inner.FlowOfHookAsync(token, ct); }
     public Task<string?> HookOfFlowAsync(string flowId, CancellationToken ct = default) { Record(nameof(HookOfFlowAsync)); return Inner.HookOfFlowAsync(flowId, ct); }
     public Task<bool> SetHookAsync(string flowId, string token, string at, CancellationToken ct = default) { Record(nameof(SetHookAsync)); return Inner.SetHookAsync(flowId, token, at, ct); }
+    public Task AddEventWaitAsync(FlowEventWaitRow wait, CancellationToken ct = default) { Record(nameof(AddEventWaitAsync)); return Inner.AddEventWaitAsync(wait, ct); }
+    public Task<IReadOnlyList<FlowEventWaitRow>> ListEventWaitsAsync(IReadOnlyCollection<string> types, CancellationToken ct = default) { Record(nameof(ListEventWaitsAsync)); return Inner.ListEventWaitsAsync(types, ct); }
+    public Task<int> DeleteEventWaitsAsync(IReadOnlyCollection<string> ids, CancellationToken ct = default) { Record(nameof(DeleteEventWaitsAsync)); return Inner.DeleteEventWaitsAsync(ids, ct); }
+    public Task<int> DeleteEventWaitsOfRunAsync(string runId, CancellationToken ct = default) { Record(nameof(DeleteEventWaitsOfRunAsync)); return Inner.DeleteEventWaitsOfRunAsync(runId, ct); }
+    public Task<int> CountEventWaitsAsync(string? runId = null, CancellationToken ct = default) { Record(nameof(CountEventWaitsAsync)); return Inner.CountEventWaitsAsync(runId, ct); }
 
     public Task<FlowChangeStamp> ActionStampAsync(CancellationToken ct = default) { Record(nameof(ActionStampAsync)); return Inner.ActionStampAsync(ct); }
 

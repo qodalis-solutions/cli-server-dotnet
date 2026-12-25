@@ -1,90 +1,68 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Flows;
 using Qodalis.Cli.Expressions;
+using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Plugin.Flows;
 
 /// <summary>
-/// <c>control.waitForEvent</c> (contract section 7d): the waiting runs are indexed by event type in memory, so an event costs a map lookup and, only for a match, one
-/// signal (a store write). The index is rebuilt at start from the waiting step rows (their output says what each run waits for).
+/// <c>control.waitForEvent</c> (contract sections 7d and 8): a wait is a row of the flows store (<c>FlowEventWaits</c>), written when the step parks, so any copy of the server
+/// can resume the run. <c>flows.waits</c> is a batch group (<c>maxBatch</c> 200): for each batch it reads the waits whose type is one of the events' types in one query,
+/// evaluates <c>match</c> and <c>filter</c>, checks the run's permissions against the type (a wait stores its run's permissions) and signals each matching run. No timer,
+/// nothing in memory, nothing to rebuild at start. A wait can be satisfied by an event published shortly before the step began (queue latency).
 /// </summary>
 public sealed class FlowEventWaiters : IAsyncDisposable
 {
-    private sealed class Waiter
-    {
-        public required string RunId { get; init; }
-        public required string NodeId { get; init; }
-        public required int Visit { get; init; }
-        public required string Pattern { get; init; }
-        public FlowExpressionNode? Filter { get; init; }
-        public string? FilterText { get; init; }
-
-        /// <summary>Event paths and the values they must equal (rendered when the wait started).</summary>
-        public IReadOnlyList<(string[] Path, JsonNode? Value)>? Match { get; init; }
-
-        /// <summary>The deadline: after it the run leaves by <c>timeout</c> on its own and the waiter is dropped.</summary>
-        public required DateTimeOffset Until { get; init; }
-    }
-
-    private static readonly TimeSpan SweepEvery = TimeSpan.FromSeconds(60);
+    /// <summary>The group that resumes waiting runs.</summary>
+    public const string Group = "flows.waits";
 
     private readonly Func<FlowsService> _service;
     private readonly IFlowsStore _store;
     private readonly ICliEventBus _bus;
     private readonly TimeProvider _time;
     private readonly ILogger? _logger;
-    private readonly object _gate = new();
-    private readonly Dictionary<string, HashSet<Waiter>> _exact = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, HashSet<Waiter>> _namespaces = new(StringComparer.Ordinal);
+    private readonly Func<ICliEventCatalog?>? _catalog;
     private readonly CancellationTokenSource _cts = new();
-    private readonly ConcurrentDictionary<Task, byte> _background = new();
     private IDisposable? _subscription;
-    private ITimer? _timer;
+    private int _running;
     private bool _disposed;
 
-    public FlowEventWaiters(Func<FlowsService> service, IFlowsStore store, ICliEventBus bus, TimeProvider? time = null, ILogger? logger = null)
+    public FlowEventWaiters(Func<FlowsService> service, IFlowsStore store, ICliEventBus bus, TimeProvider? time = null, ILogger? logger = null, Func<ICliEventCatalog?>? catalog = null)
     {
         _service = service;
         _store = store;
         _bus = bus;
         _time = time ?? TimeProvider.System;
         _logger = logger;
+        _catalog = catalog;
     }
 
-    /// <summary>The number of runs waiting (tests).</summary>
-    public int Size
-    {
-        get
-        {
-            lock (_gate) return _exact.Values.Sum(s => s.Count) + _namespaces.Values.Sum(s => s.Count);
-        }
-    }
-
-    /// <summary>Deliveries to runs still in flight (tests wait for it).</summary>
-    public int Pending => _background.Count;
+    /// <summary>Deliveries of the group in flight right now (tests wait for it).</summary>
+    public int Pending => Volatile.Read(ref _running);
 
     /// <summary>The executor of the step type.</summary>
-    public Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> Execute => (ctx, _) => Task.FromResult(Wait(ctx));
+    public Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> Execute => WaitAsync;
 
-    private FlowStepResult Wait(FlowStepContext ctx)
+    private async Task<FlowStepResult> WaitAsync(FlowStepContext ctx, CancellationToken ct)
     {
         var c = ctx.Config;
-        var pattern = FlowExpression.IsString(c["event"], out var e) ? e : "";
+        var type = FlowExpression.IsString(c["event"], out var e) ? e : "";
+        if (type.Contains('*')) throw new FlowStepException("config_error", "event is one event type, not a pattern");
         if (FlowModel.ParseDuration(c["timeout"]) is not { } ms) throw new FlowStepException("config_error", "timeout must be a duration such as 30s, 5m or 2d");
         if (ms > FlowControlSteps.MaxWaitMs) throw new FlowStepException("config_error", "a wait is at most 30 days");
         var filter = FlowExpression.IsString(c["filter"], out var f) && f.Trim().Length > 0 ? f : null;
+        if (filter != null) _ = FlowExpression.Parse(filter);
         var match = c["match"] is JsonObject m && m.Count > 0 ? m : null;
         var until = ctx.Now().AddMilliseconds(ms);
-        Add(new Waiter
-        {
-            RunId = ctx.RunId, NodeId = ctx.NodeId, Visit = Math.Max(ctx.Visit, 1), Pattern = pattern,
-            Filter = filter != null ? FlowExpression.Parse(filter) : null, FilterText = filter, Match = match != null ? MatchEntries(match) : null, Until = until,
-        });
-        var note = new JsonObject { ["event"] = pattern };
+        var info = new JsonObject { ["until"] = FlowTime.Iso(until), ["permissions"] = new JsonArray([.. ctx.Caller.Permissions.Select(p => (JsonNode)JsonValue.Create(p)!)]) };
+        if (match != null) info["match"] = match.DeepClone();
+        if (filter != null) info["filter"] = filter;
+        // The row is written before the step parks: a signal that comes first is kept by the run for its park (the store does it)
+        await _store.AddEventWaitAsync(new FlowEventWaitRow(Guid.NewGuid().ToString(), ctx.RunId, ctx.NodeId, Math.Max(ctx.Visit, 1).ToString(System.Globalization.CultureInfo.InvariantCulture), type, info.ToJsonString(), FlowTime.Iso(ctx.Now())), ct);
+        var note = new JsonObject { ["event"] = type };
         if (filter != null) note["filter"] = filter;
         if (match != null) note["match"] = match.DeepClone();
         return FlowStepResult.WaitForSignal(FlowTime.Iso(until), note);
@@ -124,125 +102,94 @@ public sealed class FlowEventWaiters : IAsyncDisposable
         return true;
     }
 
-    // ------------------------------------------------------------------ the index
+    // ------------------------------------------------------------------ events
 
-    private HashSet<Waiter> Bucket(string pattern)
+    /// <summary>Subscribes the batch group <c>flows.waits</c>.</summary>
+    public Task StartAsync(CancellationToken ct = default)
     {
-        var ns = pattern.EndsWith(":*", StringComparison.Ordinal);
-        var map = ns ? _namespaces : _exact;
-        var key = ns ? pattern[..^1] : pattern;
-        if (!map.TryGetValue(key, out var set)) map[key] = set = [];
-        return set;
+        if (_disposed) return Task.CompletedTask;
+        _subscription = _bus.ForSource("flows").SubscribeBatch("*", OnEventsAsync, new CliEventSubscribeOptions { Group = Group, MaxBatch = 200 });
+        return Task.CompletedTask;
     }
 
-    private void Add(Waiter waiter)
+    private async Task OnEventsAsync(IReadOnlyList<CliEvent> events, CancellationToken ct)
     {
-        lock (_gate)
-        {
-            // A visit registers once (a retry of the step must not double it)
-            var set = Bucket(waiter.Pattern);
-            set.RemoveWhere(w => w.RunId == waiter.RunId && w.NodeId == waiter.NodeId && w.Visit == waiter.Visit);
-            set.Add(waiter);
-        }
-    }
-
-    private void Remove(Waiter waiter)
-    {
-        lock (_gate) Bucket(waiter.Pattern).Remove(waiter);
-    }
-
-    /// <summary>Reads the waiting step rows (their output says what each run waits for), then listens to the bus and sweeps the expired waiters every minute.</summary>
-    public async Task StartAsync(CancellationToken ct = default)
-    {
+        if (_disposed) return;
+        Interlocked.Increment(ref _running);
         try
         {
-            await RebuildAsync(ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger?.LogWarning("flows: the runs waiting for events could not be read: {Message}", ex.Message);
-        }
-        if (_disposed) return;
-        _subscription = _bus.Subscribe("*", (e, _) =>
-        {
-            OnEvent(e);
-            return Task.CompletedTask;
-        });
-        _timer = _time.CreateTimer(_ => Sweep(), null, SweepEvery, SweepEvery);
-    }
-
-    private async Task RebuildAsync(CancellationToken ct)
-    {
-        for (var page = 1; ; page++)
-        {
-            var runs = await _store.ListRunsAsync(new FlowRunQuery { Status = [FlowRunStatuses.Waiting], Paging = new FlowPageRequest(page, 100) }, ct);
-            foreach (var run in runs.Items)
+            var types = events.Select(e => e.Type).Distinct(StringComparer.Ordinal).ToList();
+            var waits = await _store.ListEventWaitsAsync(types, _cts.Token);
+            if (waits.Count == 0) return;
+            var now = _time.GetUtcNow();
+            var catalog = _catalog?.Invoke();
+            var done = new List<string>();
+            Exception? failure = null;
+            foreach (var wait in waits.GroupBy(w => w.Id).Select(g => g.First()))
             {
-                // Every waiting step of the run, whatever its position among the step rows
-                var steps = await _store.ListStepsByStatusAsync(run.Id, [FlowRunStepStatuses.Waiting], ct);
-                foreach (var row in steps)
+                var info = wait.MatchJson != null ? JsonNode.Parse(wait.MatchJson) as JsonObject : null;
+                var until = info != null && FlowExpression.IsString(info["until"], out var u) ? FlowEngine.ParseIso(u) : (DateTimeOffset?)null;
+                if (until != null && until <= now)
                 {
-                    if (row.Type != "control.waitForEvent" || row.Status != FlowRunStepStatuses.Waiting || row.Output is not JsonObject note || !FlowExpression.IsString(note["event"], out var pattern)) continue;
-                    var full = await _store.GetRunAsync(run.Id, ct);
-                    var until = full?.WakeAt != null ? FlowEngine.ParseIso(full.WakeAt) : _time.GetUtcNow().AddMilliseconds(FlowControlSteps.MaxWaitMs);
+                    // The step left by its timeout: the row is of no use
+                    done.Add(wait.Id);
+                    continue;
+                }
+                var permissions = info?["permissions"] is JsonArray list ? list.Select(p => FlowExpression.IsString(p, out var t) ? t : "").Where(t => t.Length > 0).ToList() : [];
+                foreach (var e in events.Where(e => e.Type == wait.Type))
+                {
+                    // What the run may read is checked now, from what it held when it parked
+                    if (CliEventPolicy.CheckTrigger(catalog?.Find(e.Type), p => CliPermissionMatcher.HasPermission(permissions, p)) != null) continue;
+                    var json = Describe(e);
+                    if (!Matches(info, json, e)) continue;
                     try
                     {
-                        var filter = FlowExpression.IsString(note["filter"], out var f) ? f : null;
-                        Add(new Waiter
-                        {
-                            RunId = run.Id, NodeId = row.NodeId, Visit = row.Visit, Pattern = pattern, Filter = filter != null ? FlowExpression.Parse(filter) : null, FilterText = filter,
-                            Match = note["match"] is JsonObject m ? MatchEntries(m) : null, Until = until,
-                        });
+                        await _service().SignalAsync(wait.RunId, wait.StepId, int.TryParse(wait.TokenId, out var visit) ? visit : 1, new FlowSignalResult("out", new JsonObject { ["event"] = json.DeepClone() }), _cts.Token);
+                        done.Add(wait.Id);
+                    }
+                    catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (FlowsException ex) when (ex.Status == 404)
+                    {
+                        // The run is gone
+                        done.Add(wait.Id);
                     }
                     catch (Exception ex)
                     {
-                        _logger?.LogWarning("flows: not waiting for events in run {Run}: {Message}", run.Id, ex.Message);
+                        // The group delivers the batch again: the waits already answered are gone, so a repeat signals nobody twice
+                        _logger?.LogWarning("flows: delivering {Type} to run {Run}: {Message}", e.Type, wait.RunId, ex.Message);
+                        failure ??= ex;
                     }
+                    break;
                 }
             }
-            if (page * 100 >= runs.Total) break;
+            if (done.Count > 0) await _store.DeleteEventWaitsAsync(done, _cts.Token);
+            if (failure != null) throw failure;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _running);
         }
     }
 
-    // ------------------------------------------------------------------ events
-
-    private void OnEvent(CliEvent e)
+    private static bool Matches(JsonObject? info, JsonObject json, CliEvent e)
     {
-        if (_disposed) return;
-        List<Waiter> candidates;
-        lock (_gate)
+        if (info?["match"] is JsonObject match && match.Count > 0 && !MatchEntries(match).All(m => SameValue(ValueAt(json, m.Path), m.Value, Exists(json, m.Path)))) return false;
+        if (info != null && FlowExpression.IsString(info["filter"], out var filter) && filter.Trim().Length > 0)
         {
-            if (_exact.Count == 0 && _namespaces.Count == 0) return;
-            candidates = _exact.TryGetValue(e.Type, out var exact) ? [.. exact] : [];
-            var colon = e.Type.IndexOf(':');
-            if (colon > 0 && _namespaces.TryGetValue(e.Type[..(colon + 1)], out var ns)) candidates.AddRange(ns);
-        }
-        if (candidates.Count == 0) return;
-        var now = _time.GetUtcNow();
-        JsonObject? json = null;
-        foreach (var waiter in candidates)
-        {
-            if (waiter.Until <= now)
+            try
             {
-                Remove(waiter);
-                continue;
+                var root = new JsonObject { ["event"] = json.DeepClone(), ["data"] = json["data"]?.DeepClone(), ["id"] = e.Id, ["timestamp"] = json["timestamp"]?.DeepClone(), ["source"] = e.Source };
+                if (!FlowExpression.IsTruthy(FlowExpression.Evaluate(FlowExpression.Parse(filter), root))) return false;
             }
-            json ??= Describe(e);
-            if (waiter.Match != null && !waiter.Match.All(m => SameValue(ValueAt(json, m.Path), m.Value, Exists(json, m.Path)))) continue;
-            if (waiter.Filter != null)
+            catch
             {
-                try
-                {
-                    var root = new JsonObject { ["event"] = json.DeepClone(), ["data"] = json["data"]?.DeepClone(), ["id"] = e.Id, ["timestamp"] = json["timestamp"]?.DeepClone(), ["source"] = e.Source };
-                    if (!FlowExpression.IsTruthy(FlowExpression.Evaluate(waiter.Filter, root))) continue;
-                }
-                catch
-                {
-                    continue;
-                }
+                return false;
             }
-            Deliver(waiter, json);
         }
+        return true;
     }
 
     /// <summary><c>{ type, id, data, timestamp, source }</c>.</summary>
@@ -252,56 +199,14 @@ public sealed class FlowEventWaiters : IAsyncDisposable
         return new JsonObject { ["type"] = e.Type, ["id"] = e.Id, ["data"] = data, ["timestamp"] = FlowTriggers.EventTime(e.Timestamp), ["source"] = e.Source };
     }
 
-    private void Deliver(Waiter waiter, JsonObject json)
-    {
-        Remove(waiter);
-        Track(Task.Run(async () =>
-        {
-            try
-            {
-                // A run that has not parked yet keeps the signal for its park (the store does it)
-                await _service().SignalAsync(waiter.RunId, waiter.NodeId, waiter.Visit, new FlowSignalResult("out", new JsonObject { ["event"] = json.DeepClone() }), _cts.Token);
-            }
-            catch (OperationCanceledException) when (_cts.IsCancellationRequested)
-            {
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogWarning("flows: delivering {Type} to run {Run}: {Message}", json["type"], waiter.RunId, ex.Message);
-            }
-        }));
-    }
-
-    /// <summary>Drops the waiters whose deadline passed (their runs left by <c>timeout</c>).</summary>
-    public void Sweep()
-    {
-        var now = _time.GetUtcNow();
-        lock (_gate)
-            foreach (var map in new[] { _exact, _namespaces })
-                foreach (var set in map.Values) set.RemoveWhere(w => w.Until <= now);
-    }
-
-    private void Track(Task task)
-    {
-        _background[task] = 0;
-        task.ContinueWith(t => _background.TryRemove(t, out _), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-    }
-
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
         _disposed = true;
         _subscription?.Dispose();
         _subscription = null;
-        if (_timer != null) await _timer.DisposeAsync();
-        _timer = null;
         await _cts.CancelAsync();
-        await Task.WhenAll(_background.Keys.ToArray());
-        lock (_gate)
-        {
-            _exact.Clear();
-            _namespaces.Clear();
-        }
+        for (var i = 0; i < 100 && Volatile.Read(ref _running) > 0; i++) await Task.Delay(20);
         _cts.Dispose();
     }
 }

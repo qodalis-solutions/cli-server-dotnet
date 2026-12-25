@@ -571,7 +571,30 @@ public interface IFlowsStore
 
     /// <summary>Gives the flow this token (replacing its old one). False when another flow has the token.</summary>
     Task<bool> SetHookAsync(string flowId, string token, string at, CancellationToken ct = default);
+
+    // ------------------------------------------------------------------ event waits (contract section 8)
+
+    /// <summary>Stores the wait of a <c>wait_for_event</c> step (the row of the same run, step and token is replaced).</summary>
+    Task AddEventWaitAsync(FlowEventWaitRow wait, CancellationToken ct = default);
+
+    /// <summary>The waits for any of these event types, oldest first (one query for a whole batch of events).</summary>
+    Task<IReadOnlyList<FlowEventWaitRow>> ListEventWaitsAsync(IReadOnlyCollection<string> types, CancellationToken ct = default);
+
+    /// <summary>Deletes waits by id; how many.</summary>
+    Task<int> DeleteEventWaitsAsync(IReadOnlyCollection<string> ids, CancellationToken ct = default);
+
+    /// <summary>Deletes every wait of a run (whichever process ends the run does it); how many.</summary>
+    Task<int> DeleteEventWaitsOfRunAsync(string runId, CancellationToken ct = default);
+
+    /// <summary>How many waits the store holds, for one run or all (tests, "needs attention").</summary>
+    Task<int> CountEventWaitsAsync(string? runId = null, CancellationToken ct = default);
 }
+
+/// <summary>
+/// A row of <c>FlowEventWaits</c>: a run parked on <c>wait_for_event</c>. <c>StepId</c> is the node id and <c>TokenId</c> the visit of that node (what a signal needs).
+/// <c>MatchJson</c> is <c>{ match?, filter?, until, permissions }</c>: what the event must carry, when the wait ends by itself and what the run may read (checked at delivery).
+/// </summary>
+public sealed record FlowEventWaitRow(string Id, string RunId, string StepId, string TokenId, string Type, string? MatchJson, string CreatedAt);
 
 /// <summary>What <see cref="IFlowsStore.SignalRunAsync"/> did with a signal.</summary>
 public enum FlowSignalOutcome

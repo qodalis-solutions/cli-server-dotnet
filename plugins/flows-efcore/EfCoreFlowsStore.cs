@@ -456,11 +456,53 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         // The tasks of the flow's runs and their actor rows go with them
         await l.Db.Set<FlowTaskActorEntity>().Where(a => l.Db.Set<FlowTaskEntity>().Any(t => t.Id == a.TaskId && t.FlowId == id)).ExecuteDeleteAsync(ct);
         await l.Db.Set<FlowTaskEntity>().Where(t => t.FlowId == id).ExecuteDeleteAsync(ct);
+        await l.Db.Set<FlowEventWaitEntity>().Where(w => l.Db.Set<FlowRunEntity>().Any(r => r.Id == w.RunId && r.FlowId == id)).ExecuteDeleteAsync(ct);
         await l.Db.Set<FlowRunEntity>().Where(r => r.FlowId == id).ExecuteDeleteAsync(ct);
         await l.Db.Set<FlowVersionEntity>().Where(v => v.FlowId == id).ExecuteDeleteAsync(ct);
         await l.Db.Set<FlowHookEntity>().Where(h => h.FlowId == id).ExecuteDeleteAsync(ct);
         await l.Db.Set<FlowEntity>().Where(f => f.Id == id).ExecuteDeleteAsync(ct);
         await tx.CommitAsync(ct);
+    }
+
+    // ---------------------------------------------------------------- event waits
+
+    public async Task AddEventWaitAsync(FlowEventWaitRow wait, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
+        await l.Db.Set<FlowEventWaitEntity>().Where(w => w.RunId == wait.RunId && w.StepId == wait.StepId && w.TokenId == wait.TokenId).ExecuteDeleteAsync(ct);
+        l.Db.Set<FlowEventWaitEntity>().Add(new FlowEventWaitEntity { Id = wait.Id, RunId = wait.RunId, StepId = wait.StepId, TokenId = wait.TokenId, Type = wait.Type, MatchJson = wait.MatchJson, CreatedAt = wait.CreatedAt });
+        await l.Db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<FlowEventWaitRow>> ListEventWaitsAsync(IReadOnlyCollection<string> types, CancellationToken ct = default)
+    {
+        if (types.Count == 0) return [];
+        await using var l = await OpenAsync(ct);
+        var wanted = types.ToList();
+        var rows = await l.Db.Set<FlowEventWaitEntity>().AsNoTracking().Where(w => wanted.Contains(w.Type)).OrderBy(w => w.CreatedAt).ToListAsync(ct);
+        return [.. rows.Select(w => new FlowEventWaitRow(w.Id, w.RunId, w.StepId, w.TokenId, w.Type, w.MatchJson, w.CreatedAt))];
+    }
+
+    public async Task<int> DeleteEventWaitsAsync(IReadOnlyCollection<string> ids, CancellationToken ct = default)
+    {
+        if (ids.Count == 0) return 0;
+        await using var l = await OpenWriteAsync(ct);
+        var wanted = ids.ToList();
+        return await l.Db.Set<FlowEventWaitEntity>().Where(w => wanted.Contains(w.Id)).ExecuteDeleteAsync(ct);
+    }
+
+    public async Task<int> DeleteEventWaitsOfRunAsync(string runId, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        return await l.Db.Set<FlowEventWaitEntity>().Where(w => w.RunId == runId).ExecuteDeleteAsync(ct);
+    }
+
+    public async Task<int> CountEventWaitsAsync(string? runId = null, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        return await l.Db.Set<FlowEventWaitEntity>().CountAsync(w => runId == null || w.RunId == runId, ct);
     }
 
     // ---------------------------------------------------------------- webhook tokens
