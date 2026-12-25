@@ -157,6 +157,7 @@ public static class MvcBuilderExtensions
                 Transport = transport,
                 Health = sp.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(),
                 Trusted = cliBuilder.EventTrust,
+                Stats = sp.GetRequiredService<CliServerOptions>().EventStatsEnabled(),
             });
         });
         builder.Services.TryAddSingleton<ICliEventBus>(sp => sp.GetRequiredService<CliEventBus>());

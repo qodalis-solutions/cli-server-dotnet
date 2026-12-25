@@ -45,6 +45,15 @@ public sealed class CliServerOptions
     /// </summary>
     public string? EventsTransport { get; set; }
 
+    /// <summary>
+    /// Keep the event numbers behind <c>GET /events/stats</c> (per type and per subscriber, with a history; contract 27.1). Unset: on, unless <c>QCLI_EVENT_STATS=0</c>;
+    /// <c>false</c> turns the counters and the sampler off, and the routes answer <c>{ "enabled": false }</c>.
+    /// </summary>
+    public bool? EventStats { get; set; }
+
+    /// <summary>Whether the event numbers are kept (the option, else <c>QCLI_EVENT_STATS</c>, on by default).</summary>
+    public bool EventStatsEnabled() => EventStats ?? Environment.GetEnvironmentVariable("QCLI_EVENT_STATS")?.Trim() != "0";
+
     /// <summary>The server's cache (contract section 11): the options and their environment variables.</summary>
     public CliCacheSettings Cache { get; } = new();
 

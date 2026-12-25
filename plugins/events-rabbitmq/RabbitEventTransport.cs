@@ -704,6 +704,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             }
             await AckAsync(channel, ea);
             runtime.LastDeliveredAt = CliEventWire.FormatTime(_o.Time.GetUtcNow().UtcDateTime);
+            _host?.Observe(runtime.Group.Name, CliEventDelivery.Delivered, e);
         }
         finally
         {
@@ -759,6 +760,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             {
                 foreach (var t in taken) await AckAsync(channel, t.Message);
                 runtime.LastDeliveredAt = CliEventWire.FormatTime(_o.Time.GetUtcNow().UtcDateTime);
+                foreach (var t in taken) _host?.Observe(runtime.Group.Name, CliEventDelivery.Delivered, t.Event);
             }
             else
             {
@@ -789,6 +791,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             [RabbitEventCodec.AttemptsHeader] = attempts, [RabbitEventCodec.ErrorHeader] = text, [RabbitEventCodec.FailedAtHeader] = CliEventWire.FormatTime(_o.Time.GetUtcNow().UtcDateTime),
         };
         var group = runtime.Group;
+        _host?.Observe(group.Name, CliEventDelivery.Failed, e, text);
+        _host?.Observe(group.Name, attempts >= group.MaxAttempts ? CliEventDelivery.Dead : CliEventDelivery.Retried, e);
         try
         {
             if (attempts >= group.MaxAttempts)

@@ -35,6 +35,15 @@ public sealed class CliEventSubscribersRegistry(
             lock (owner._lock) owner._registrations.Add(registration);
             return new Removal(() => { lock (owner._lock) owner._registrations.Remove(registration); });
         }
+
+        public void Count(string id, CliEventSubscriberOutcome outcome, string? kind = null) => owner.Count(source, id, outcome, kind);
+    }
+
+    private void Count(string source, string id, CliEventSubscriberOutcome outcome, string? kind)
+    {
+        // The kind is the plugin's to say; the official ones are known by their id
+        var k = kind ?? (source.EndsWith("flows", StringComparison.Ordinal) ? CliEventSubscriberKinds.Flow : source.EndsWith("jobs", StringComparison.Ordinal) ? CliEventSubscriberKinds.Job : null);
+        if (k is CliEventSubscriberKinds.Flow or CliEventSubscriberKinds.Job) bus()?.CountSubscriber(source, k, id, outcome);
     }
 
     private sealed class Removal(Action remove) : IDisposable

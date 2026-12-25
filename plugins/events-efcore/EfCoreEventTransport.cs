@@ -623,6 +623,20 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
     /// <summary>Success deletes the deliveries and sets the group's last delivery time; failure sets the next attempt, or <c>dead</c> after the last one.</summary>
     private async Task CompleteAsync(CliEventGroup group, List<Claimed> claimed, Exception? error, CancellationToken ct)
     {
+        // The bus counts what the handler did, whatever happens to the rows afterwards
+        if (_host != null)
+        {
+            var reported = error == null ? null : error.Message.Length > MaxErrorChars ? error.Message[..MaxErrorChars] : error.Message;
+            foreach (var c in claimed)
+            {
+                if (error == null) _host.Observe(group.Name, CliEventDelivery.Delivered, ToEvent(c.Event));
+                else
+                {
+                    _host.Observe(group.Name, CliEventDelivery.Failed, ToEvent(c.Event), reported);
+                    _host.Observe(group.Name, c.Attempts >= group.MaxAttempts ? CliEventDelivery.Dead : CliEventDelivery.Retried, ToEvent(c.Event));
+                }
+            }
+        }
         try
         {
             if (error == null)

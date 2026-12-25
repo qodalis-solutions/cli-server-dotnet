@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -28,6 +29,9 @@ public sealed class CliEventBusOptions
 
     /// <summary>Types a source may publish although another source declares them (the admin plugin publishes <c>config:changed</c>).</summary>
     public IReadOnlyDictionary<string, IReadOnlyCollection<string>>? Trusted { get; init; }
+
+    /// <summary>Keep the event numbers (contract 27.1; default true). <c>false</c> turns the counters and the sampler off.</summary>
+    public bool Stats { get; init; } = true;
 }
 
 /// <summary>One subscription of the bus as <c>GET /events/subscribers</c> lists it.</summary>
@@ -78,6 +82,15 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     private Task? _starting;
     private volatile bool _stopped;
     private readonly Host _host;
+    private readonly ConcurrentDictionary<string, (string Key, CliSubscriberMeta Meta)> _groupStat = new(StringComparer.Ordinal);
+    private ITimer? _sampler;
+    private int _sampling;
+
+    /// <summary>The clock of this bus (the numbers' timestamps and the sampler).</summary>
+    public TimeProvider Time => _time;
+
+    /// <summary>The event numbers of this copy (contract 27.1); null when switched off.</summary>
+    public CliEventStats? Stats { get; }
 
     /// <summary>Initializes a new instance of <see cref="CliEventBus"/>.</summary>
     /// <param name="logger">Logs the handlers' exceptions.</param>
@@ -90,6 +103,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         _options = options ?? new CliEventBusOptions();
         InstanceId = _options.InstanceId ?? Guid.NewGuid().ToString();
         _host = new Host(this);
+        if (_options.Stats) Stats = new CliEventStats(_time.GetUtcNow().ToUnixTimeMilliseconds());
         foreach (var (source, types) in _options.Trusted ?? new Dictionary<string, IReadOnlyCollection<string>>()) Trust(source, types);
         // The default transport is usable at once; a transport plugin's is attached when the server starts the bus
         _transport = _options.Transport ?? new MemoryEventTransport(new MemoryEventTransportOptions { Time = _time });
@@ -133,6 +147,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     public Task StartAsync(CancellationToken ct = default)
     {
         _stopped = false;
+        StartSampler();
         return StartTransportAsync(ct);
     }
 
@@ -188,10 +203,102 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     public async Task StopAsync(CancellationToken ct = default)
     {
         _stopped = true;
+        StopSampler();
         if (!_transportStarted) return;
         _transportStarted = false;
         lock (_lock) _starting = null;
         await _transport.StopAsync(ct);
+    }
+
+    private void StartSampler()
+    {
+        if (Stats == null || _sampler != null) return;
+        var interval = TimeSpan.FromSeconds(CliEventStatsMath.IntervalSeconds);
+        _sampler = _time.CreateTimer(_ =>
+        {
+            // One sample at a time: a slow transport must not pile them up
+            if (Interlocked.Exchange(ref _sampling, 1) == 1) return;
+            _ = SampleAsync().ContinueWith(_ => Interlocked.Exchange(ref _sampling, 0), TaskScheduler.Default);
+        }, null, interval, interval);
+    }
+
+    private void StopSampler()
+    {
+        _sampler?.Dispose();
+        _sampler = null;
+    }
+
+    /// <summary>Takes one sample of the numbers now (the sampler's tick; tests call it under a fake clock).</summary>
+    public async Task SampleAsync()
+    {
+        if (Stats is not { } stats) return;
+        try
+        {
+            stats.Sample(await SampleInputAsync());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Sampling the event numbers failed");
+        }
+    }
+
+    /// <summary>The gauges the sampler records: the transport's groups by subscriber key (none when the transport does not answer).</summary>
+    public async Task<CliStatsSampleInput> SampleInputAsync()
+    {
+        var gauges = new Dictionary<string, CliGroupGauges>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var g in (await _transport.StatsAsync()).Groups)
+                gauges[CliEventSubscribers.KeyOf(new CliEventSubscriber { Kind = CliEventSubscriberKinds.Handler, Pattern = g.Pattern, Source = g.Source, Group = g.Group })!] = new CliGroupGauges(g.Pending, g.InFlight, g.Dead);
+        }
+        catch
+        {
+            // The transport does not answer: the gauges are left out of this point
+        }
+        return new CliStatsSampleInput(_time.GetUtcNow().ToUnixTimeMilliseconds(), gauges);
+    }
+
+    /// <summary>The events delivered to a group, when the transport records deliveries; null when it does not.</summary>
+    public Task<(IReadOnlyList<CliEvent> Items, int Total)?> DeliveredToAsync(string group, int page, int size, CancellationToken ct = default) =>
+        _transport.DeliveredToAsync(group, page, size, ct);
+
+    /// <summary>What a transport tells about a delivery to one of this copy's groups (contract 27.1).</summary>
+    private void Observe(string group, CliEventDelivery outcome, CliEvent e, string? error)
+    {
+        if (Stats is not { } stats) return;
+        var (key, meta) = _groupStat.TryGetValue(group, out var known) ? known : GroupStatOf(group, null);
+        var counter = stats.Subscriber(key, meta);
+        var now = _time.GetUtcNow().ToUnixTimeMilliseconds();
+        switch (outcome)
+        {
+            case CliEventDelivery.Delivered:
+                stats.DeliveredTo(counter, now);
+                stats.TypeDelivered(e.Type);
+                break;
+            case CliEventDelivery.Failed: stats.FailedFor(counter, now, error ?? "failed"); break;
+            case CliEventDelivery.Retried: stats.RetriedFor(counter); break;
+            default: stats.DeadFor(counter); break;
+        }
+    }
+
+    private static (string Key, CliSubscriberMeta Meta) GroupStatOf(string name, CliEventGroup? g)
+    {
+        var source = g?.Source ?? CliEventPublishOptions.CoreSource;
+        return (CliEventSubscribers.KeyOf(new CliEventSubscriber { Kind = CliEventSubscriberKinds.Handler, Pattern = g?.Pattern ?? "", Source = source, Group = name })!,
+            new CliSubscriberMeta(CliEventSubscriberKinds.Handler, source, g?.Pattern, name));
+    }
+
+    /// <summary>Counts what one flow or job did with an event (the <c>events.subscribers</c> registrar's <c>Count</c>).</summary>
+    public void CountSubscriber(string source, string kind, string id, CliEventSubscriberOutcome outcome)
+    {
+        if (Stats is not { } stats) return;
+        var key = CliEventSubscribers.KeyOf(new CliEventSubscriber { Kind = kind, Pattern = "", Source = source, Id = id });
+        if (key == null) return;
+        var counter = stats.Subscriber(key, new CliSubscriberMeta(kind, source, null, null, id));
+        var now = _time.GetUtcNow().ToUnixTimeMilliseconds();
+        // A start and a resume are both an event handed to the flow or job
+        if (outcome == CliEventSubscriberOutcome.Failed) stats.FailedFor(counter, now);
+        else stats.DeliveredTo(counter, now);
     }
 
     /// <inheritdoc />
@@ -269,6 +376,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     {
         var cliEvent = Prepare(type, data, audience, options, strict: false);
         if (cliEvent == null) return;
+        Stats?.Publish(type, _time.GetUtcNow().ToUnixTimeMilliseconds());
         if (!cliEvent.Local) Remember(cliEvent);
         await RunBroadcastAsync(cliEvent, cancellationToken);
         // A local event never leaves this copy: no group, no transport
@@ -302,6 +410,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     public async Task PublishDurableAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options, CancellationToken cancellationToken = default)
     {
         var cliEvent = Prepare(type, data, audience, options, strict: true)!;
+        Stats?.Publish(type, _time.GetUtcNow().ToUnixTimeMilliseconds());
         if (!cliEvent.Local)
         {
             if (_stopped || !_transportStarted) throw new InvalidOperationException("the events transport is not started");
@@ -412,6 +521,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
 
     private async Task RunBroadcastAsync(CliEvent cliEvent, CancellationToken cancellationToken)
     {
+        var stats = Stats;
         foreach (var subscription in Volatile.Read(ref _subscriptions))
         {
             if (!CliEventPattern.Matches(cliEvent.Type, subscription.Pattern)) continue;
@@ -419,9 +529,16 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
             try
             {
                 await subscription.Handler(cliEvent, cancellationToken);
+                if (stats != null && !subscription.Unlisted)
+                {
+                    stats.DeliveredTo(stats.Subscriber(subscription.StatKey, subscription.StatMeta), _time.GetUtcNow().ToUnixTimeMilliseconds());
+                    stats.TypeDelivered(cliEvent.Type);
+                }
             }
             catch (Exception ex)
             {
+                if (stats != null && !subscription.Unlisted)
+                    stats.FailedFor(stats.Subscriber(subscription.StatKey, subscription.StatMeta), _time.GetUtcNow().ToUnixTimeMilliseconds(), ex.Message);
                 // A captured log line is an event too: failures while handling log events are not logged again
                 if (!cliEvent.Type.StartsWith("log:", StringComparison.Ordinal))
                     _logger.LogWarning(ex, "Event handler ({Pattern}) failed on {Type}", subscription.Pattern, cliEvent.Type);
@@ -450,6 +567,8 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         var subscription = new Subscription(this, pattern, handler)
         {
             Source = source, Title = string.IsNullOrWhiteSpace(title) ? null : title, System = system && CliEventSubscribers.MaySetSystem(source), Unlisted = unlisted,
+            StatKey = CliEventSubscribers.KeyOf(new CliEventSubscriber { Kind = CliEventSubscriberKinds.Handler, Pattern = pattern, Source = source })!,
+            StatMeta = new CliSubscriberMeta(CliEventSubscriberKinds.Handler, source, pattern),
         };
         lock (_lock) _subscriptions = [.. _subscriptions, subscription];
         return subscription;
@@ -522,6 +641,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         {
             if (_groups.ContainsKey(name)) throw new InvalidOperationException($"the event group {name} is already subscribed in this process");
             _groups[name] = group;
+            _groupStat[name] = GroupStatOf(name, group);
             _groupMeta[name] = (string.IsNullOrWhiteSpace(options.Title) ? null : options.Title, options.System && CliEventSubscribers.MaySetSystem(group.Source));
             started = _transportStarted;
         }
@@ -533,6 +653,8 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
                 if (!_groups.TryGetValue(name, out var current) || current != group) return;
                 _groups.Remove(name);
                 _groupMeta.Remove(name);
+                // The counter stays (its numbers are the group's history); only a later observation of an unknown group falls back to the core
+                _groupStat.TryRemove(name, out _);
             }
             if (_transportStarted) _ = _transport.RemoveGroupAsync(name).ContinueWith(_ => { }, TaskScheduler.Default);
         });
@@ -680,11 +802,14 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         public void LogError(string message, Exception? error = null) => bus._logger.LogError(error, "{Message}", message);
         public void HealthOk() => bus._options.Health?.ReportOk("events");
         public void HealthFailing(string message) => bus._options.Health?.ReportFailure("events", message);
+        public void Observe(string group, CliEventDelivery outcome, CliEvent e, string? error = null) => bus.Observe(group, outcome, e, error);
     }
 
     private sealed class Subscription(CliEventBus bus, string pattern, Func<CliEvent, CancellationToken, Task> handler) : IDisposable
     {
         public string Pattern { get; } = pattern;
+        public required string StatKey { get; init; }
+        public required CliSubscriberMeta StatMeta { get; init; }
         public Func<CliEvent, CancellationToken, Task> Handler { get; } = handler;
         public string Source { get; init; } = CliEventPublishOptions.CoreSource;
         public string? Title { get; init; }
