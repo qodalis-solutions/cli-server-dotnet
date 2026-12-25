@@ -142,11 +142,11 @@ internal sealed class IdentityHost(IdentityService service, AuthService auth, Id
         // The password form can be turned off for everyone but the operators
         auth.SetSignInPolicy((user, _) =>
             settings.Read().PasswordSignIn || IdentityService.IsOperator(user) ? null : new UsersSignInRefusal("password_sign_in_disabled", "password sign-in is disabled", 403));
-        // A deleted user's links go with them (A13)
-        _subscription = bus?.Subscribe(UsersEvents.UserDeleted, async (e, _) =>
+        // A deleted user's links go with them (A13): one copy of the group does it, a failure is delivered again
+        _subscription = bus?.ForSource("identity").Subscribe(UsersEvents.UserDeleted, async (e, _) =>
         {
             if (e.Data.TryGetValue("userId", out var id) && id is string userId && userId.Length > 0) await service.OnUserDeletedAsync(userId);
-        });
+        }, new CliEventSubscribeOptions { Group = "identity.links" });
         return base.StartAsync(cancellationToken);
     }
 
