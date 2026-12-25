@@ -228,6 +228,27 @@ public sealed class ConsoleModulesTests : IDisposable
     }
 
     [Fact]
+    public void Jobs_JobsPageWithOverviewAndPaletteWidgetsAndSearch_OrNone()
+    {
+        var builder = new CliBuilder(new ServiceCollection()).ConfigureConsoleModule("jobs", Build()).AddJob(new NoopJob());
+        var page = Assert.Single(builder.ConsoleExtensions);
+        Assert.Equal("jobs", page.Id);
+        Assert.Equal("Jobs", page.Title);
+        Assert.Equal("⏱", page.Icon);
+        Assert.Equal("operations", page.Group);
+        Assert.Equal(10, page.Order);
+        Assert.Equal("jobs:read", page.Permission);
+        Assert.Equal(["overview", "palette"], page.Widgets);
+        Assert.Equal("/?q=", page.Search);
+        Assert.Equal("Joburi", page.Titles!["ro"]);
+        Assert.Equal(["de", "es", "fr", "it", "ja", "ko", "pt", "ro", "ru", "zh"], page.Titles.Keys.Order());
+        Assert.Matches(@"^/qcli/modules/jobs/extension\.js\?v=[0-9a-f]{12}$", page.Entry);
+        // runtime jobs add no page of their own: the one Jobs page, whether or not the flows plugin is there
+        Assert.Single(new CliBuilder(new ServiceCollection()).ConfigureConsoleModule("jobs", Build()).AddJob(new NoopJob()).AddJob(new NoopJob()).ConsoleExtensions);
+        Assert.Empty(new CliBuilder(new ServiceCollection()).ConfigureConsoleModule("jobs", null).AddJob(new NoopJob()).ConsoleExtensions);
+    }
+
+    [Fact]
     public async Task ServesThePagesToAnyoneOnAProtectedServer_AndListsWidgetsAndSearch()
     {
         var jobs = Build("export default 'jobs';");

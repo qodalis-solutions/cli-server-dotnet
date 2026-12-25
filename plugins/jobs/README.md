@@ -363,7 +363,7 @@ and is always read-only (there is no `definitionMode` for jobs); a changed file 
 
 ## Console page
 
-The Qodalis Console's Jobs page (`@qodalis/console-module-jobs`, `jobs:read`) comes with this package, with its cards on the Console's Overview (active jobs, runs of the last 24 hours, failing jobs), the command palette's entries (jump to a job) and its job search. It is embedded in the package at build (from the sibling qodalis-console (or cli-server-dashboard) repo, else the npm package) and served at `/qcli/modules/jobs` outside the API; `cli.ConfigureConsoleModule("jobs", files)` serves another build, `null` leaves it out (see the root README's [Console modules](../../README.md#console-modules)).
+The Qodalis Console's Jobs page (`@qodalis/console-module-jobs`, `jobs:read`) comes with this package, with its cards on the Console's Overview (active jobs, runs of the last 24 hours, failing jobs), the command palette's entries (jump to a job) and its job search. It is embedded in the package at build (from the sibling qodalis-console (or cli-server-dashboard) repo, else the npm package) and served at `/qcli/modules/jobs` outside the API; `cli.ConfigureConsoleModule("jobs", files)` serves another build, `null` leaves it out (see the root README's [Console modules](../../README.md#console-modules)). The page also lists and edits the jobs defined at runtime (kind, when it runs, a Code view of the YAML, Test run with the job's `params`, Versions): it reads the definitions API, shows "New job", "Edit" and "Delete" only to accounts that hold `jobs:edit`, and a trigger form is built from the job's declared `params`. None of this changes the page's registration.
 
 ## Terminal commands
 
