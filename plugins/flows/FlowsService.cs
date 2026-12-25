@@ -1,11 +1,13 @@
 using Qodalis.Cli.Expressions;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Cli.Plugin.Flows.Yaml;
 using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Plugin.Flows;
@@ -199,6 +201,26 @@ public sealed record FlowRunView : FlowRunListRow
 }
 
 /// <summary>The result of <see cref="FlowsService.Validate"/>.</summary>
+/// <summary>The body of <c>POST /yaml</c>: stored flows (<c>Ids</c>: a list of ids or names) or one definition with its name, title, description and enabled state.</summary>
+public sealed record FlowYamlExportRequest
+{
+    public JsonNode? Ids { get; init; }
+    public JsonNode? Name { get; init; }
+    public JsonNode? Title { get; init; }
+    public JsonNode? Description { get; init; }
+    public JsonNode? Enabled { get; init; }
+    public JsonNode? Definition { get; init; }
+}
+
+/// <summary>The answer of <c>POST /yaml</c>.</summary>
+public sealed record FlowYamlText(string Yaml);
+
+/// <summary>One flow of an import.</summary>
+public sealed record FlowImported(string Id, string Name, bool Created);
+
+/// <summary>The answer of <c>POST /import</c>.</summary>
+public sealed record FlowImportResult(IReadOnlyList<FlowImported> Flows);
+
 public sealed record FlowValidation(bool Valid, IReadOnlyList<FlowIssue> Issues);
 
 /// <summary>A step type as a job sees it.</summary>
@@ -820,6 +842,125 @@ public sealed class FlowsService
                 return run;
             }
         }
+    }
+
+    // ------------------------------------------------------------------ YAML
+
+    private FlowYamlResult ReadYaml(JsonNode? yaml, FlowYamlDefaults? defaults)
+    {
+        if (!FlowExpression.IsString(yaml, out var text)) throw FlowsException.InvalidField("yaml", "yaml must be text");
+        return FlowYamlReader.Read(text, _registry, new FlowValidationContext(_options.HasPermission, _options.CommandPermissions), defaults);
+    }
+
+    /// <summary>The JSON Schema of a flow as YAML for the step types available now, with the registry signature it was built for (<c>GET /schema</c>).</summary>
+    public (JsonObject Schema, string Signature) YamlSchema(CliPrincipal caller)
+    {
+        Require(caller, FlowsPermissions.Read);
+        return FlowYamlSchema.Get(_registry);
+    }
+
+    /// <summary>The reader's result for a text: the flows it gives and the problems with line and column. Writes nothing.</summary>
+    /// <param name="defaults">An object <c>{ name?, title? }</c>: what a missing <c>name</c> and <c>title</c> keep (anything else is ignored).</param>
+    public Task<FlowYamlResult> YamlCheckAsync(CliPrincipal caller, JsonNode? yaml, JsonNode? defaults = null, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Read);
+        FlowYamlDefaults? read = null;
+        if (defaults is JsonObject d)
+            read = new FlowYamlDefaults(FlowExpression.IsString(d["name"], out var name) ? name : null, FlowExpression.IsString(d["title"], out var title) ? title : null);
+        return Task.FromResult(ReadYaml(yaml, read));
+    }
+
+    /// <summary>YAML text of the given flows (<c>Ids</c>: stored flows, by id or name) or of one definition given in the request.</summary>
+    public async Task<FlowYamlText> ToYamlAsync(CliPrincipal caller, FlowYamlExportRequest body, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Read);
+        if (body.Ids != null)
+        {
+            if (body.Ids is not JsonArray ids || ids.Count == 0 || ids.Any(i => !FlowExpression.IsString(i, out _)))
+                throw FlowsException.InvalidField("ids", "ids must be a list of flow ids or names");
+            var stored = new List<FlowYamlInput>();
+            foreach (var id in ids)
+            {
+                var flow = await LoadAsync(id!.GetValue<string>(), ct);
+                stored.Add(new FlowYamlInput(flow.Name, flow.Title, flow.Description, flow.Enabled, flow.Draft));
+            }
+            return new FlowYamlText(FlowYamlWriter.Write(stored, _registry));
+        }
+        var definition = DefinitionOf(body.Definition);
+        var name = FlowExpression.IsString(body.Name, out var n) && n.Length > 0 ? n : "flow";
+        var title = FlowExpression.IsString(body.Title, out var t) && t.Length > 0 ? t : name;
+        var description = FlowExpression.IsString(body.Description, out var d) ? d : null;
+        var enabled = body.Enabled is JsonValue v && v.TryGetValue<bool>(out var b) ? b : (bool?)null;
+        return new FlowYamlText(FlowYamlWriter.Write([new FlowYamlInput(name, title, description, enabled, definition)], _registry));
+    }
+
+    /// <summary>
+    /// Imports every flow of a text, or none: the text is read (any problem is 400 <c>invalid_yaml</c> with <c>errors</c>), the names are checked against the
+    /// store, then the flows are written as drafts (disabled; <c>enabled: true</c> publishes and enables them, with the publisher's permission check).
+    /// <c>overwrite</c> replaces the draft of an existing flow of the Console; a flow of a file or of code is never overwritten.
+    /// </summary>
+    public async Task<FlowImportResult> ImportYamlAsync(CliPrincipal caller, JsonNode? yaml, JsonNode? overwriteValue = null, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Edit);
+        var overwrite = overwriteValue is JsonValue ov && ov.TryGetValue<bool>(out var flag) && flag;
+        if (overwriteValue != null && !(overwriteValue is JsonValue { } bv && bv.TryGetValue<bool>(out _)))
+            throw FlowsException.InvalidField("overwrite", "overwrite must be true or false");
+        var read = ReadYaml(yaml, null);
+        if (read.Errors.Count > 0) throw FlowsException.InvalidYaml([.. read.Errors.Select(e => (JsonNode?)JsonSerializer.SerializeToNode(e, FlowsJsonAttribute.Options))]);
+        if (read.Flows.Count == 0) throw FlowsException.InvalidField("yaml", "the text holds no flow");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var existing = new Dictionary<string, FlowRecord>(StringComparer.Ordinal);
+        foreach (var flow in read.Flows)
+        {
+            if (!seen.Add(flow.Name)) throw FlowsException.NameTaken(flow.Name);
+            var found = await _store.GetFlowAsync(flow.Name, ct);
+            if (found == null) continue;
+            if (IsCode(found)) throw FlowsException.CodeFlow();
+            if (!overwrite) throw FlowsException.NameTaken(flow.Name);
+            existing[flow.Name] = found;
+        }
+        var publishing = read.Flows.Where(f => f.Enabled == true).ToList();
+        if (publishing.Count > 0)
+        {
+            Require(caller, FlowsPermissions.Publish);
+            foreach (var flow in publishing)
+            {
+                var lacking = (flow.Definition["permissions"] as JsonArray)?.Select(TextOf).OfType<string>().Where(p => !caller.Can(p)).ToList() ?? [];
+                if (lacking.Count > 0) throw FlowsException.PermissionEscalation(lacking);
+            }
+        }
+        var result = new List<FlowImported>();
+        foreach (var flow in read.Flows)
+        {
+            existing.TryGetValue(flow.Name, out var before);
+            FlowView view;
+            if (before != null)
+                view = await SaveDraftAsync(caller, before.Id, new FlowSaveRequest
+                {
+                    Title = JsonValue.Create(flow.Title), Description = JsonValue.Create(flow.Description ?? ""), Definition = flow.Definition.DeepClone(), ExpectedRevision = JsonValue.Create(before.DraftRevision),
+                }, audit: false, ct);
+            else
+                view = await CreateAsync(caller, new FlowCreateRequest
+                {
+                    Name = JsonValue.Create(flow.Name), Title = JsonValue.Create(flow.Title), Description = flow.Description == null ? null : JsonValue.Create(flow.Description), Definition = flow.Definition.DeepClone(),
+                }, audit: false, ct);
+            if (flow.Enabled == true)
+            {
+                try
+                {
+                    await PublishAsync(caller, view.Id, JsonValue.Create("Imported from YAML"), ct);
+                }
+                catch (FlowsException ex) when (ex.Code == "nothing_to_publish")
+                {
+                    // an overwrite that changed nothing has nothing new to publish
+                }
+                await SetEnabledAsync(caller, view.Id, true, ct);
+            }
+            await AuditAsync("flows.import", caller, $"flow:{flow.Name}", $"{(before != null ? "Replaced the draft of" : "Imported")} flow {flow.Name} from YAML",
+                new() { ["flowId"] = view.Id, ["overwrite"] = before != null }, ct);
+            result.Add(new FlowImported(view.Id, flow.Name, before == null));
+        }
+        return new FlowImportResult(result);
     }
 
     // ------------------------------------------------------------------ for other plugins (runtime jobs)

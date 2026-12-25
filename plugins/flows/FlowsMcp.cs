@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Mcp;
+using Qodalis.Cli.Plugin.Flows.Yaml;
 using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Plugin.Flows;
@@ -112,6 +113,49 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
             },
             new()
             {
+                Name = "flows_schema",
+                Description = "The JSON Schema (draft 2020-12) of a flow written as YAML, built from the step types available now: the keys of a document, the settings of every step type, the wiring (next, then, else, cases, default, on_error). Read it before writing YAML",
+                InputSchema = McpSchema.Object(),
+                RequiredPermissions = [FlowsPermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded((args, caller, ct) => Task.FromResult(Result(flows.YamlSchema(caller).Schema))),
+            },
+            new()
+            {
+                Name = "flows_check_yaml",
+                Description = "Checks a flow written as YAML (or JSON) and returns { flows, errors }: every error has line, column, code and message. Nothing is saved. Write the YAML, check it here until errors is empty, then save it with flows_save_draft or flows_import",
+                InputSchema = McpSchema.Object(new JsonObject { ["yaml"] = McpSchema.Property("string", "The flow as YAML") }, "yaml"),
+                RequiredPermissions = [FlowsPermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller, ct) => Result(await flows.YamlCheckAsync(caller, Take(args, "yaml"), null, ct))),
+            },
+            new()
+            {
+                Name = "flows_import",
+                Description = "Imports the flows of a YAML text as drafts, all or none (a problem anywhere imports nothing and returns invalid_yaml with the errors). A flow with enabled: true is published and enabled. overwrite replaces the draft of an existing flow of the same name",
+                InputSchema = McpSchema.Object(new JsonObject
+                {
+                    ["yaml"] = McpSchema.Property("string", "The flows as YAML, documents separated by ---"),
+                    ["overwrite"] = McpSchema.Property("boolean", "Replace the draft of a flow of the same name", JsonValue.Create(false)),
+                }, "yaml"),
+                RequiredPermissions = [FlowsPermissions.Edit],
+                CallAsync = Guarded(async (args, caller, ct) => Result(await flows.ImportYamlAsync(caller, Take(args, "yaml"), Take(args, "overwrite"), ct))),
+            },
+            new()
+            {
+                Name = "flows_export",
+                Description = "A flow as YAML text, the form to read, change and save back with flows_save_draft or flows_import",
+                InputSchema = McpSchema.Object(new JsonObject { ["name"] = name.DeepClone() }, "name"),
+                RequiredPermissions = [FlowsPermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                CallAsync = Guarded(async (args, caller, ct) =>
+                {
+                    var text = await flows.ToYamlAsync(caller, new FlowYamlExportRequest { Ids = new JsonArray(NameArg(args)) }, ct);
+                    return Result(text, text.Yaml);
+                }),
+            },
+            new()
+            {
                 Name = "flows_validate",
                 Description = "Checks the draft of a flow, or a definition object given in `definition` (nothing is saved); returns { valid, issues } with code, field and message per problem",
                 InputSchema = McpSchema.Object(new JsonObject { ["name"] = name.DeepClone(), ["definition"] = McpSchema.Property("object", "A definition to check instead of the saved draft") }, "name"),
@@ -127,12 +171,29 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
                 {
                     ["name"] = McpSchema.Property("string", "Lowercase letters, digits and dashes"), ["title"] = McpSchema.Property("string"), ["description"] = McpSchema.Property("string"),
                     ["definition"] = McpSchema.Property("object", "The flow definition: schema, nodes (id, type, config), edges (id, from, to, port)"),
+                    ["yaml"] = McpSchema.Property("string", "The flow as YAML instead of definition (check it first with flows_check_yaml); its name and title are used when name and title are left out"),
                     ["expectedRevision"] = McpSchema.Property("integer", "The draftRevision you loaded; required to change an existing flow"),
-                }, "name", "definition"),
+                }, "name"),
                 RequiredPermissions = [FlowsPermissions.Edit],
                 CallAsync = Guarded(async (args, caller, ct) =>
                 {
                     var flowName = NameArg(args);
+                    var title = Take(args, "title");
+                    var description = Take(args, "description");
+                    var definition = Take(args, "definition");
+                    if (args["yaml"] != null)
+                    {
+                        if (definition != null) throw FlowsException.InvalidField("yaml", "give either yaml or definition");
+                        var read = await flows.YamlCheckAsync(caller, Take(args, "yaml"), new JsonObject { ["name"] = flowName, ["title"] = McpSchema.GetString(args, "title") }, ct);
+                        if (read.Errors.Count > 0) throw FlowsException.InvalidYaml([.. read.Errors.Select(e => (JsonNode?)JsonSerializer.SerializeToNode(e, FlowsJsonAttribute.Options))]);
+                        if (read.Flows.Count != 1) throw FlowsException.InvalidField("yaml", "the YAML must hold exactly one flow");
+                        var flow = read.Flows[0];
+                        if (flow.Name != flowName) throw FlowsException.InvalidField("yaml", $"the YAML names the flow {flow.Name}, not {flowName}");
+                        definition = flow.Definition.DeepClone();
+                        title ??= JsonValue.Create(flow.Title);
+                        description ??= flow.Description == null ? null : JsonValue.Create(flow.Description);
+                    }
+                    else if (definition == null) throw FlowsException.InvalidField("definition", "give a definition or yaml");
                     var exists = true;
                     try
                     {
@@ -143,9 +204,9 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
                         exists = false;
                     }
                     if (!exists)
-                        return Result(await flows.CreateAsync(caller, new FlowCreateRequest { Name = JsonValue.Create(flowName), Title = Take(args, "title"), Description = Take(args, "description"), Definition = Take(args, "definition") }, ct: ct));
+                        return Result(await flows.CreateAsync(caller, new FlowCreateRequest { Name = JsonValue.Create(flowName), Title = title, Description = description, Definition = definition }, ct: ct));
                     return Result(await flows.SaveDraftAsync(caller, flowName,
-                        new FlowSaveRequest { Title = Take(args, "title"), Description = Take(args, "description"), Definition = Take(args, "definition"), ExpectedRevision = Take(args, "expectedRevision") }, ct: ct));
+                        new FlowSaveRequest { Title = title, Description = description, Definition = definition, ExpectedRevision = Take(args, "expectedRevision") }, ct: ct));
                 }),
             },
             new()

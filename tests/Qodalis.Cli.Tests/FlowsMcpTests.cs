@@ -13,7 +13,7 @@ namespace Qodalis.Cli.Tests;
 public sealed class FlowsMcpTests
 {
     private static readonly string[] Tools =
-        ["flows_list", "flows_get", "flows_steps", "flows_validate", "flows_save_draft", "flows_publish", "flows_set_enabled", "flows_run", "flows_runs", "flows_run_get", "flows_run_retry", "flows_run_cancel"];
+        ["flows_list", "flows_get", "flows_steps", "flows_schema", "flows_check_yaml", "flows_import", "flows_export", "flows_validate", "flows_save_draft", "flows_publish", "flows_set_enabled", "flows_run", "flows_runs", "flows_run_get", "flows_run_retry", "flows_run_cancel"];
 
     private static readonly CliPrincipal Sys = FlowsService.SystemCaller;
 
@@ -75,7 +75,7 @@ public sealed class FlowsMcpTests
             ["flows_list"] = "flows:read", ["flows_steps"] = "flows:read", ["flows_save_draft"] = "flows:edit", ["flows_publish"] = "flows:publish", ["flows_set_enabled"] = "flows:publish",
             ["flows_run"] = "flows:run", ["flows_run_retry"] = "flows:run", ["flows_run_cancel"] = "flows:run", ["flows_run_get"] = "flows:read",
         }) Assert.Equal(expected, perm[name]);
-        foreach (var name in new[] { "flows_list", "flows_get", "flows_steps", "flows_validate", "flows_runs", "flows_run_get" })
+        foreach (var name in new[] { "flows_list", "flows_get", "flows_steps", "flows_schema", "flows_check_yaml", "flows_export", "flows_validate", "flows_runs", "flows_run_get" })
         {
             var annotations = tools.Single(t => t.Name == name).Annotations;
             Assert.True(annotations?.ReadOnlyHint);
@@ -93,8 +93,8 @@ public sealed class FlowsMcpTests
         var own = (await OwnTools(h)).Select(t => t.Name).ToHashSet();
         Assert.Equal(Tools.Order(), await Names(h, "root", own));
         Assert.Empty(await Names(h, "none", own));
-        Assert.Equal(["flows_get", "flows_list", "flows_run_get", "flows_runs", "flows_steps", "flows_validate"], await Names(h, "reader", own));
-        Assert.Equal(["flows_get", "flows_list", "flows_run", "flows_run_cancel", "flows_run_get", "flows_run_retry", "flows_runs", "flows_steps", "flows_validate"], await Names(h, "runner", own));
+        Assert.Equal(["flows_check_yaml", "flows_export", "flows_get", "flows_list", "flows_run_get", "flows_runs", "flows_schema", "flows_steps", "flows_validate"], await Names(h, "reader", own));
+        Assert.Equal(["flows_check_yaml", "flows_export", "flows_get", "flows_list", "flows_run", "flows_run_cancel", "flows_run_get", "flows_run_retry", "flows_runs", "flows_schema", "flows_steps", "flows_validate"], await Names(h, "runner", own));
     }
 
     [Fact]
@@ -182,5 +182,33 @@ public sealed class FlowsMcpTests
         var direct = await publish.CallAsync(new JsonObject { ["name"] = "hello" }, Context(h, "flows:read"), CancellationToken.None);
         Assert.True(direct.IsError);
         Assert.Equal("forbidden", direct.Structured!["error"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task YamlTools_SchemaCheckImportExport_AndFlowsSaveDraftWithYaml()
+    {
+        await using var h = await StartAsync();
+        var service = h.Service<FlowsService>();
+        const string yaml = "name: shout\ntitle: Shout\ntrigger:\n  type: manual\nsteps:\n  - id: a\n    type: set\n    values: {n: 1}\n  - id: done\n    type: end\n";
+        var schema = await Call(h, "flows_schema", new { }, "reader");
+        Assert.Equal("https://json-schema.org/draft/2020-12/schema", Structured(schema)!["$schema"]!.GetValue<string>());
+        var checkedYaml = Structured(await Call(h, "flows_check_yaml", new { yaml }, "reader"))!;
+        Assert.Empty(checkedYaml["errors"]!.AsArray());
+        Assert.Equal("shout", checkedYaml["flows"]![0]!["name"]!.GetValue<string>());
+        var bad = Structured(await Call(h, "flows_check_yaml", new { yaml = "name: x\nfoo: 1\n" }, "reader"))!;
+        Assert.Equal((2, 1, "unknown_key"), (bad["errors"]![0]!["line"]!.GetValue<int>(), bad["errors"]![0]!["column"]!.GetValue<int>(), bad["errors"]![0]!["code"]!.GetValue<string>()));
+        Assert.True((await Call(h, "flows_import", new { yaml }, "reader"))["isError"]!.GetValue<bool>());
+        var imported = Structured(await Call(h, "flows_import", new { yaml }, "editor"))!;
+        Assert.Equal(("shout", true), (imported["flows"]![0]!["name"]!.GetValue<string>(), imported["flows"]![0]!["created"]!.GetValue<bool>()));
+        var failed = await Call(h, "flows_import", new { yaml = "name: z\ntrigger: manual\n" }, "editor");
+        Assert.True(failed["isError"]!.GetValue<bool>());
+        Assert.Equal("invalid_yaml", Structured(failed)!["error"]!.GetValue<string>());
+        Assert.Equal("invalid_type", Structured(failed)!["errors"]![0]!["code"]!.GetValue<string>());
+        var exported = Structured(await Call(h, "flows_export", new { name = "shout" }, "reader"))!;
+        Assert.Equal((await service.ToYamlAsync(Sys, new FlowYamlExportRequest { Ids = new JsonArray("shout") })).Yaml, exported["yaml"]!.GetValue<string>());
+        var saved = Structured(await Call(h, "flows_save_draft", new { name = "viayaml", yaml = yaml.Replace("name: shout", "name: viayaml") }, "editor"))!;
+        Assert.Equal(("viayaml", "Shout"), (saved["name"]!.GetValue<string>(), saved["title"]!.GetValue<string>()));
+        Assert.True((await Call(h, "flows_save_draft", new { name = "other", yaml }, "editor"))["isError"]!.GetValue<bool>());
+        Assert.True((await Call(h, "flows_save_draft", new { name = "viayaml", yaml, definition = Def(FlowsApiHost.Hello), expectedRevision = 1 }, "editor"))["isError"]!.GetValue<bool>());
     }
 }

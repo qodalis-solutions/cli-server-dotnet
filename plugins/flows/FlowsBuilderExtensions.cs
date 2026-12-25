@@ -81,6 +81,7 @@ public static class FlowsBuilderExtensions
             return registry;
         });
         builder.Services.AddSingleton<FlowStepsCatalogCache>();
+        builder.Services.AddSingleton<FlowYamlSchemaCache>();
         builder.Services.AddSingleton(sp =>
         {
             var catalog = sp.GetRequiredService<ICliPermissionCatalog>();
