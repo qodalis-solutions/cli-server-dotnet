@@ -26,6 +26,15 @@ public static class FlowsEvents
             .Add("flow:run-failed", "A run failed or timed out (status failed or timed_out)", group, read,
                 sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"failed","error":{"code":"command_failed","message":"exit 1","nodeId":"notify"}}"""))
             .Add("flow:run-cancelled", "A run was cancelled", group, read, sample: Sample("""{"flowId":"f1","name":"big-orders","runId":"r1","status":"cancelled"}"""))
+            .Add("flow:task-created", "A task for people was created (a flow waits for someone)", group, FlowsPermissions.Tasks,
+                sample: Sample("""{"taskId":"t1","runId":"r1","flowName":"refunds","title":"Approve the refund","actors":{"groups":["finance"]}}"""))
+            .Add("flow:task-claimed", "A person claimed a task", group, FlowsPermissions.Tasks,
+                sample: Sample("""{"taskId":"t1","runId":"r1","flowName":"refunds","claimedBy":{"id":"u1","name":"ann"}}"""))
+            .Add("flow:task-completed", "A person completed a task with an outcome", group, FlowsPermissions.Tasks,
+                sample: Sample("""{"taskId":"t1","runId":"r1","flowName":"refunds","outcome":"approve","completedBy":{"id":"u1","name":"ann"}}"""))
+            .Add("flow:task-expired", "A task passed its due time unanswered", group, FlowsPermissions.Tasks, sample: Sample("""{"taskId":"t1","runId":"r1","flowName":"refunds"}"""))
+            .Add("flow:task-cancelled", "A task was cancelled (by an administrator or because its run ended)", group, FlowsPermissions.Tasks,
+                sample: Sample("""{"taskId":"t1","runId":"r1","flowName":"refunds","reason":"run_ended"}"""))
             .Add("flow:action-created", "A custom action was created", group, read, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket"}"""))
             .Add("flow:action-updated", "A custom action was changed", group, read, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket","revision":2}"""))
             .Add("flow:action-deleted", "A custom action was deleted", group, read, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket"}"""))

@@ -100,23 +100,38 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
     public readonly FlowWorker Worker;
     public readonly FlowsService Service;
     public readonly FlowActionsService Actions;
+    public readonly FlowTasksService Tasks;
     public readonly IReadOnlyDictionary<string, string> Secrets;
     public readonly IReadOnlyDictionary<string, List<string>> People;
 
     /// <summary>Delivers a signal result <c>{ port?, output?, vars?, error?: { code, message } }</c> to the waiting step of a node of a run (the visit it is parked at).</summary>
     public Func<string, string, JsonObject?, Task>? Signal { get; set; }
 
-    /// <summary>The user <c>by</c> completes the task of a node (part 3c). Null until then.</summary>
+    /// <summary>The user <c>by</c> completes the task of a node of a run with an outcome and values: as a person who holds <c>flows:tasks</c> and is in the groups of the case's <c>people</c>.</summary>
     public Func<string, string, string, string, JsonObject?, Task>? CompleteTask { get; set; }
 
-    /// <summary>An administrator cancels the task of a node (part 3c). Null until then.</summary>
+    /// <summary>An administrator cancels the task of a node.</summary>
     public Func<string, string, Task>? CancelTask { get; set; }
 
-    /// <summary>Every task of a run as <c>{ nodeId, status, outcome? }</c> (part 3c). Null until then: a run has no tasks.</summary>
-    public Func<string, Task<IReadOnlyList<JsonObject>>>? Tasks { get; set; }
+    /// <summary>Every task of a run as <c>{ nodeId, status, outcome? }</c>, oldest first.</summary>
+    public Func<string, Task<IReadOnlyList<JsonObject>>>? TasksOf { get; set; }
 
-    /// <summary>Sweeps expired tasks and reminders (part 3c); called while settling.</summary>
+    /// <summary>Sweeps expired tasks and reminders; called while settling.</summary>
     public Func<Task>? SweepTasks { get; set; }
+
+    /// <summary>The accounts of the case's <c>people</c> (user to groups) as the directory of the users plugin would answer.</summary>
+    private sealed class PeopleDirectory(IReadOnlyDictionary<string, List<string>> people) : IFlowTaskDirectory
+    {
+        public Task<IReadOnlyList<string>> GroupsOfAsync(string userIdOrName, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>(people.TryGetValue(userIdOrName, out var groups) ? groups : []);
+
+        public Task<IReadOnlyList<string>> ResolvePeopleAsync(IReadOnlyList<string> users, IReadOnlyList<string> groups, CancellationToken cancellationToken = default)
+        {
+            var ids = people.Keys.Where(u => users.Contains(u, StringComparer.OrdinalIgnoreCase) || people[u].Any(g => groups.Contains(g, StringComparer.OrdinalIgnoreCase))).ToList();
+            ids.AddRange(users.Where(u => !people.ContainsKey(u)));
+            return Task.FromResult<IReadOnlyList<string>>([.. ids.Distinct()]);
+        }
+    }
 
     public FlowsServiceEnv(FlowsServiceEnvOptions? options = null)
     {
@@ -138,12 +153,19 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
             Type = "demo.park", Title = "Park", Group = "demo", Ports = ["out"], ConfigSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
             Execute = (_, _) => Task.FromResult(FlowStepResult.WaitForSignal(note: new JsonObject { ["parked"] = true })),
         }, "demo");
+        Tasks = new FlowTasksService(new FlowTasksServiceOptions
+        {
+            Store = Store, EventBus = Bus, TimeProvider = Time, Directory = () => new PeopleDirectory(People),
+            Signal = (runId, nodeId, visit, result, ct) => Service!.SignalAsync(runId, nodeId, visit, result, ct),
+        });
+        Registry.Register(FlowTaskStep.Create(Tasks), "flows");
         Compiled = new CompiledCache(Registry);
         var secrets = FlowSecrets.CreateResolver(new FlowSecretSources { Host = name => Secrets.GetValueOrDefault(name), Env = new Dictionary<string, string?>() });
         FlowWorker? worker = null;
         Engine = new FlowEngine(new FlowEngineOptions
         {
             Store = Store, Registry = Registry, Compiled = Compiled, EventBus = Bus, TimeProvider = Time, Settings = Settings, Secrets = secrets, Wake = after => worker?.Wake(after),
+            OnRunEnd = (run, _) => Tasks.RunEnded(run.Id),
         });
         Worker = worker = new FlowWorker(new FlowWorkerOptions { Store = Store, Engine = Engine, TimeProvider = Time, Settings = Settings, Limits = Compiled.MaxConcurrentRuns });
         Service = new FlowsService(new FlowsServiceOptions
@@ -151,6 +173,7 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
             Store = Store, Registry = Registry, EventBus = Bus, TimeProvider = Time, Settings = Settings,
             HasPermission = _ => true, CommandPermissions = command => Executor.RequiredPermissions(command),
         });
+        Service.ActorMatcher = (caller, actors, ct) => Tasks.MatchesAsync(caller, actors, ct);
         Actions = new FlowActionsService(new FlowActionsServiceOptions
         {
             Store = Store, Registry = Registry, EventBus = Bus, TimeProvider = Time, Secrets = secrets, OnChanged = Compiled.Clear,
@@ -167,6 +190,24 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
             var error = result?["error"] is JsonObject e ? new FlowStepErrorInfo((string)e["code"]!, (string)e["message"]!) : null;
             await Service.SignalAsync(runId, nodeId, visit, new FlowSignalResult((string?)result?["port"], result?["output"]?.DeepClone(), (JsonObject?)result?["vars"]?.DeepClone(), error));
         };
+        async Task<FlowTaskRecord> Find(string runId, string nodeId, params string[] statuses) =>
+            (await Raw.ListTasksAsync(new FlowTaskQuery { Run = runId, Status = statuses.Length > 0 ? statuses : null, Paging = FlowPageRequest.All })).Items.OrderBy(t => t.CreatedAt, StringComparer.Ordinal).Last(t => t.NodeId == nodeId);
+        CompleteTask = async (runId, nodeId, by, outcome, values) =>
+        {
+            var task = await Find(runId, nodeId, FlowTaskStatuses.Open);
+            var body = new JsonObject { ["outcome"] = outcome };
+            if (values != null) body["values"] = values.DeepClone();
+            await Tasks.CompleteAsync(new CliPrincipal(by, by, [FlowTasks.Permission]), task.Id, body);
+        };
+        CancelTask = async (runId, nodeId) => await Tasks.CancelAsync(SystemCaller, (await Find(runId, nodeId, FlowTaskStatuses.Open)).Id);
+        TasksOf = async runId => [.. (await Raw.ListTasksAsync(new FlowTaskQuery { Run = runId, Paging = FlowPageRequest.All })).Items.OrderBy(t => t.CreatedAt, StringComparer.Ordinal)
+            .Select(t =>
+            {
+                var row = new JsonObject { ["nodeId"] = t.NodeId, ["status"] = t.Status };
+                if (t.Outcome != null) row["outcome"] = t.Outcome;
+                return row;
+            })];
+        SweepTasks = async () => await Tasks.SweepAsync();
         return Actions.StartAsync(TimeSpan.Zero);
     }
 
@@ -175,6 +216,7 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Worker.DrainAsync();
+        await Tasks.DisposeAsync();
         await Actions.DisposeAsync();
         Worker.Dispose();
     }
@@ -194,7 +236,7 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
 
     // ------------------------------------------------------------------ settling
 
-    private long Progress() => Store.Calls.Count(c => c != nameof(IFlowsStore.ClaimRunsAsync));
+    private long Progress() => Store.Calls.Count(c => c is not (nameof(IFlowsStore.ClaimRunsAsync) or nameof(IFlowsStore.DueTasksAsync) or nameof(IFlowsStore.RemindableTasksAsync)));
 
     private async Task<bool> BusyAsync()
     {

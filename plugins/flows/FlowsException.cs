@@ -32,6 +32,13 @@ public sealed class FlowsException(int status, string code, string message, stri
     public static FlowsException InvalidDefinition(IEnumerable<FlowIssue> issues) => new(400, "invalid_definition", "the definition has errors", null, new JsonObject { ["issues"] = new JsonArray([.. issues.Select(i => (JsonNode?)i.ToJson())]) });
     public static FlowsException PermissionEscalation(IReadOnlyList<string> permissions) =>
         new(403, "permission_escalation", $"the flow grants permissions you do not hold: {string.Join(", ", permissions)}", "permissions", new JsonObject { ["permissions"] = new JsonArray([.. permissions.Select(p => (JsonNode?)JsonValue.Create(p))]) });
+    /// <summary>Saving something that starts a flow the saver may not start by hand (it names runners): the saver cannot lend what they lack.</summary>
+    public static FlowsException RunnerEscalation(string flow) =>
+        new(403, "permission_escalation", $"you may not start the flow {flow}, so you cannot save something that starts it", "flow", new JsonObject { ["flow"] = flow });
+    public static FlowsException NotRunner() => new(403, "not_runner", "you may not start this flow: it names who may");
+    public static FlowsException NotAnActor() => new(403, "not_actor", "this task is not for you");
+    public static FlowsException TaskClosed(string status) => new(409, "task_closed", $"the task is {status}", null, new JsonObject { ["status"] = status });
+    public static FlowsException TaskClaimed(string by) => new(409, "conflict", $"the task is claimed by {by}", null, new JsonObject { ["claimedBy"] = by });
     public static FlowsException NothingToPublish() => new(400, "nothing_to_publish", "the draft is the published definition");
     public static FlowsException NotPublished() => new(400, "not_published", "the flow has no published version");
     public static FlowsException InvalidInput(string? field, string message) => new(400, "invalid_input", message, field);

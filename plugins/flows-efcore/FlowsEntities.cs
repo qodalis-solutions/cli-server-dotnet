@@ -22,6 +22,10 @@ public class FlowEntity
     public int MaxConcurrentRuns { get; set; } = 10;
     public string Overlap { get; set; } = "queue";
     public int MaxQueued { get; set; } = 1000;
+
+    /// <summary>Who may start the flow by hand (JSON of the actors); null: anyone with <c>flows:run</c>.</summary>
+    public string? RunnersJson { get; set; }
+
     public string Origin { get; set; } = "ui";
     public string? OriginSource { get; set; }
     public string? OriginDetail { get; set; }
@@ -106,4 +110,41 @@ public class FlowActionEntity
     public string? CreatedBy { get; set; }
     public string UpdatedAt { get; set; } = "";
     public string? UpdatedBy { get; set; }
+}
+
+/// <summary>A row of <c>QcliFlowTasks</c>: a task for people (contract section 7c). The actors are also indexed in <see cref="FlowTaskActorEntity"/>.</summary>
+public class FlowTaskEntity
+{
+    public string Id { get; set; } = "";
+    public string RunId { get; set; } = "";
+    public string FlowId { get; set; } = "";
+    public string FlowName { get; set; } = "";
+    public string NodeId { get; set; } = "";
+    public int Visit { get; set; }
+    public string Title { get; set; } = "";
+    public string? Description { get; set; }
+    public string? FormJson { get; set; }
+    public string OutcomesJson { get; set; } = "[]";
+    public string ActorsJson { get; set; } = "{}";
+    public string Status { get; set; } = "open";
+    public string? ClaimedBy { get; set; }
+    public string? ClaimedByName { get; set; }
+    public string? ClaimedAt { get; set; }
+    public string? CompletedBy { get; set; }
+    public string? CompletedByName { get; set; }
+    public string? CompletedAt { get; set; }
+    public string? Outcome { get; set; }
+    public string? ValuesJson { get; set; }
+    public string? Comment { get; set; }
+    public string? DueAt { get; set; }
+    public string? RemindAt { get; set; }
+    public string CreatedAt { get; set; } = "";
+}
+
+/// <summary>A row of <c>QcliFlowTaskActors</c>: one key (<c>user</c>, <c>group</c> or <c>permission</c> and its value) of the actors of a task, so "my tasks" is one indexed query.</summary>
+public class FlowTaskActorEntity
+{
+    public string TaskId { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public string Value { get; set; } = "";
 }

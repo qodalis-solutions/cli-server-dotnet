@@ -57,6 +57,37 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
 
     public Task DeleteFlowAsync(string id, CancellationToken ct = default) { Record(nameof(DeleteFlowAsync)); return Inner.DeleteFlowAsync(id, ct); }
 
+    // Tasks for people
+    public Task<bool> InsertTaskAsync(FlowTaskRecord task, CancellationToken ct = default) { Record(nameof(InsertTaskAsync)); return Inner.InsertTaskAsync(task, ct); }
+
+    public Task<FlowTaskRecord?> GetTaskAsync(string id, CancellationToken ct = default) { Record(nameof(GetTaskAsync)); return Inner.GetTaskAsync(id, ct); }
+
+    public Task<FlowTaskRecord?> GetTaskByVisitAsync(string runId, string nodeId, int visit, CancellationToken ct = default) { Record(nameof(GetTaskByVisitAsync)); return Inner.GetTaskByVisitAsync(runId, nodeId, visit, ct); }
+
+    public Task<FlowPage<FlowTaskRecord>> ListTasksAsync(FlowTaskQuery query, CancellationToken ct = default) { Record(nameof(ListTasksAsync)); return Inner.ListTasksAsync(query, ct); }
+
+    public Task<FlowTaskCounts> CountTasksAsync(FlowTaskMine mine, CancellationToken ct = default) { Record(nameof(CountTasksAsync)); return Inner.CountTasksAsync(mine, ct); }
+
+    public Task<IReadOnlyList<string>> OpenTaskPermissionsAsync(CancellationToken ct = default) { Record(nameof(OpenTaskPermissionsAsync)); return Inner.OpenTaskPermissionsAsync(ct); }
+
+    public Task<bool> ClaimTaskAsync(string id, FlowTaskPerson by, string at, CancellationToken ct = default) { Record(nameof(ClaimTaskAsync)); return Inner.ClaimTaskAsync(id, by, at, ct); }
+
+    public Task<bool> ReleaseTaskAsync(string id, string? byId, CancellationToken ct = default) { Record(nameof(ReleaseTaskAsync)); return Inner.ReleaseTaskAsync(id, byId, ct); }
+
+    public Task<bool> CompleteTaskAsync(string id, FlowTaskPerson by, FlowTaskAnswer done, string at, CancellationToken ct = default) { Record(nameof(CompleteTaskAsync)); return Inner.CompleteTaskAsync(id, by, done, at, ct); }
+
+    public Task<bool> CloseTaskAsync(string id, string status, string at, CancellationToken ct = default) { Record(nameof(CloseTaskAsync)); return Inner.CloseTaskAsync(id, status, at, ct); }
+
+    public Task<IReadOnlyList<FlowTaskRecord>> CloseTasksOfRunAsync(string runId, string at, CancellationToken ct = default) { Record(nameof(CloseTasksOfRunAsync)); return Inner.CloseTasksOfRunAsync(runId, at, ct); }
+
+    public Task<bool> ReassignTaskAsync(string id, Qodalis.Cli.Abstractions.Flows.FlowActors actors, CancellationToken ct = default) { Record(nameof(ReassignTaskAsync)); return Inner.ReassignTaskAsync(id, actors, ct); }
+
+    public Task<IReadOnlyList<FlowTaskRecord>> DueTasksAsync(string now, int limit, CancellationToken ct = default) { Record(nameof(DueTasksAsync)); return Inner.DueTasksAsync(now, limit, ct); }
+
+    public Task<IReadOnlyList<FlowTaskRecord>> RemindableTasksAsync(string now, int limit, CancellationToken ct = default) { Record(nameof(RemindableTasksAsync)); return Inner.RemindableTasksAsync(now, limit, ct); }
+
+    public Task ClearRemindAsync(string id, CancellationToken ct = default) { Record(nameof(ClearRemindAsync)); return Inner.ClearRemindAsync(id, ct); }
+
     public Task<FlowPage<FlowActionRecord>> ListActionsAsync(string? q, FlowPageRequest paging, CancellationToken ct = default) { Record(nameof(ListActionsAsync)); return Inner.ListActionsAsync(q, paging, ct); }
 
     public Task<IReadOnlyList<FlowActionRecord>> AllActionsAsync(CancellationToken ct = default) { Record(nameof(AllActionsAsync)); return Inner.AllActionsAsync(ct); }

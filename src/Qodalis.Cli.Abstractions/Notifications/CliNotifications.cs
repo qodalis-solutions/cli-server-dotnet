@@ -105,6 +105,9 @@ public sealed class CliNotificationInput
     /// <summary>Only users holding this permission see it (on a server without sign-in everyone sees everything).</summary>
     public string? RequiredPermission { get; init; }
 
+    /// <summary>Only these accounts (user ids) see it, on top of <see cref="RequiredPermission"/> (on a server without sign-in everyone sees everything).</summary>
+    public IReadOnlyList<string>? AudienceUsers { get; init; }
+
     /// <summary>Machine-readable details (at most 8 KB of JSON).</summary>
     public JsonObject? Data { get; init; }
 
@@ -148,6 +151,13 @@ public sealed class CliNotificationInput
                 throw new ArgumentException("notification requiredPermission must be resource:action", nameof(RequiredPermission));
             permission = RequiredPermission;
         }
+        IReadOnlyList<string>? audience = null;
+        if (AudienceUsers != null)
+        {
+            if (AudienceUsers.Count is 0 or > 500 || AudienceUsers.Any(u => string.IsNullOrEmpty(u) || u.Length > 200))
+                throw new ArgumentException("notification audienceUsers must be 1-500 user ids", nameof(AudienceUsers));
+            audience = AudienceUsers.Distinct(StringComparer.Ordinal).ToList();
+        }
         JsonObject? data = null;
         if (Data != null)
         {
@@ -158,7 +168,7 @@ public sealed class CliNotificationInput
         }
         return new CliNotificationInput
         {
-            Key = Key!, Kind = kind, Severity = Severity, Title = title, Message = message, Link = link, RequiredPermission = permission, Data = data,
+            Key = Key!, Kind = kind, Severity = Severity, Title = title, Message = message, Link = link, RequiredPermission = permission, AudienceUsers = audience, Data = data,
         };
     }
 }
@@ -182,6 +192,10 @@ public sealed class CliNotification
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RequiredPermission { get; init; }
 
+    [JsonPropertyName("audienceUsers")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? AudienceUsers { get; init; }
+
     [JsonPropertyName("data")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonObject? Data { get; init; }
@@ -201,7 +215,7 @@ public sealed class CliNotification
     public CliNotification WithRead(bool? read) => new()
     {
         Id = Id, Key = Key, Kind = Kind, Severity = Severity, Title = Title, Message = Message, Link = Link,
-        RequiredPermission = RequiredPermission, Data = Data?.DeepClone().AsObject(), CreatedAt = CreatedAt, UpdatedAt = UpdatedAt, Read = read,
+        RequiredPermission = RequiredPermission, AudienceUsers = AudienceUsers, Data = Data?.DeepClone().AsObject(), CreatedAt = CreatedAt, UpdatedAt = UpdatedAt, Read = read,
     };
 }
 

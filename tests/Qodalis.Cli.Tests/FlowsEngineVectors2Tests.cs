@@ -21,7 +21,6 @@ public class FlowsEngineVectors2Tests
     {
         ["life: maxRunSteps ends a run that enters more steps"] = "3d: the loop block (the limit itself is tested in 3b with a cycle of control.set steps)",
         ["life: a run within maxRunSteps completes"] = "3d: the loop block",
-        ["task:"] = "3c: people (tasks, actors, outcomes)",
         ["loop:"] = "3d: the loop block",
         ["event wait:"] = "3d: the event wait block",
         ["subflow:"] = "3d: the run_flow block (subflow runs)",
@@ -35,8 +34,6 @@ public class FlowsEngineVectors2Tests
     private static IEnumerable<object[]> PendingOf(string part) => FlowVectors.Rows(File).Where(r => PendingPart(((FlowVectorCase)r[0]).Name)?.StartsWith(part, StringComparison.Ordinal) == true);
 
     public static IEnumerable<object[]> Pending3b() => PendingOf("3b");
-
-    public static IEnumerable<object[]> Pending3c() => PendingOf("3c");
 
     public static IEnumerable<object[]> Pending3d() => PendingOf("3d");
 
@@ -57,7 +54,6 @@ public class FlowsEngineVectors2Tests
     [Theory]
     [MemberData(nameof(Cases))]
     [MemberData(nameof(Pending3b), Skip = "pending 3b: signals, run limits, run.error")]
-    [MemberData(nameof(Pending3c), Skip = "pending 3c: people (tasks, actors, roles)")]
     [MemberData(nameof(Pending3d), Skip = "pending 3d: the blocks loop, event wait, subflow, log, check")]
     public async Task Vector(FlowVectorCase vector) => await RunAndCompareAsync(vector.Case);
 
@@ -119,11 +115,11 @@ public class FlowsEngineVectors2Tests
             if (s["advance"] is { } advance) env.Advance(FlowsServiceEnv.Duration((string)advance!));
             else if (s["event"] is JsonObject ev) await env.Bus.PublishAsync((string)ev["type"]!, ev["data"] ?? new JsonObject());
             else if (s["signal"] is JsonObject signal)
-                await (env.Signal ?? throw new NotSupportedException("pending 3b: a signal"))(runId, (string)signal["nodeId"]!, (JsonObject?)signal["result"]);
+                await (env.Signal ?? throw new NotSupportedException("no signal hook"))(runId, (string)signal["nodeId"]!, (JsonObject?)signal["result"]);
             else if (s["completeTask"] is JsonObject complete)
-                await (env.CompleteTask ?? throw new NotSupportedException("pending 3c: completing a task"))(runId, (string)complete["nodeId"]!, (string?)complete["by"] ?? "ann", (string)complete["outcome"]!, (JsonObject?)complete["values"]);
+                await (env.CompleteTask ?? throw new NotSupportedException("no complete-task hook"))(runId, (string)complete["nodeId"]!, (string?)complete["by"] ?? "ann", (string)complete["outcome"]!, (JsonObject?)complete["values"]);
             else if (s["cancelTask"] is JsonObject cancel)
-                await (env.CancelTask ?? throw new NotSupportedException("pending 3c: cancelling a task"))(runId, (string)cancel["nodeId"]!);
+                await (env.CancelTask ?? throw new NotSupportedException("no cancel-task hook"))(runId, (string)cancel["nodeId"]!);
             else if (s["cancelRun"] != null) await env.Service.CancelAsync(Root, runId);
             await env.SettleAsync();
         }
@@ -147,7 +143,7 @@ public class FlowsEngineVectors2Tests
             if (r.Status == "timed_out" && r.Error != null) row["error"] = new JsonObject { ["code"] = r.Error["code"]?.DeepClone() };
             return (JsonNode?)row;
         })]);
-        summary["tasks"] = new JsonArray([.. (env.Tasks != null ? await env.Tasks(runId) : []).Select(t => (JsonNode?)t)]);
+        summary["tasks"] = new JsonArray([.. (env.TasksOf != null ? await env.TasksOf(runId) : []).Select(t => (JsonNode?)t)]);
         lock (env.Http.Requests)
             summary["requests"] = new JsonArray([.. env.Http.Requests.Select(r =>
             {

@@ -64,11 +64,7 @@ public sealed class FlowsVectors2Tests
     /// <summary>Validation cases that wait for a later part, by name: they fail today for want of the block they test.</summary>
     public static readonly IReadOnlyDictionary<string, string> PendingValidation = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["a cycle through a human task is allowed"] = "3c: people (tasks, runners, lanes)",
         ["a cycle through wait_for_event is allowed"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["lane: 41 characters"] = "3c: people (tasks, runners, lanes)",
-        ["lane: a number"] = "3c: people (tasks, runners, lanes)",
-        ["lane: empty"] = "3c: people (tasks, runners, lanes)",
         ["log: a level that does not exist"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
         ["log: a message at a level"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
         ["log: the message is required"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
@@ -85,41 +81,6 @@ public sealed class FlowsVectors2Tests
         ["run_flow: the flow is required"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
         ["run_flow: wait that is not a boolean"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
         ["run_flow: without flows:run granted the flow is refused (missing_permission)"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["runners: a group that is not text"] = "3c: people (tasks, runners, lanes)",
-        ["runners: a list"] = "3c: people (tasks, runners, lanes)",
-        ["runners: an unknown key"] = "3c: people (tasks, runners, lanes)",
-        ["runners: not an object"] = "3c: people (tasks, runners, lanes)",
-        ["runners: users that is not a list"] = "3c: people (tasks, runners, lanes)",
-        ["task: 11 outcomes"] = "3c: people (tasks, runners, lanes)",
-        ["task: a form that is a parameter list with a problem"] = "3c: people (tasks, runners, lanes)",
-        ["task: a port that is not an outcome"] = "3c: people (tasks, runners, lanes)",
-        ["task: a valid form"] = "3c: people (tasks, runners, lanes)",
-        ["task: actors by users, groups and a permission together"] = "3c: people (tasks, runners, lanes)",
-        ["task: actors empty"] = "3c: people (tasks, runners, lanes)",
-        ["task: actors given as templates are accepted"] = "3c: people (tasks, runners, lanes)",
-        ["task: actors missing"] = "3c: people (tasks, runners, lanes)",
-        ["task: actors with a key that is not users, groups or permission (reported once, plus the missing actors)"] = "3c: people (tasks, runners, lanes)",
-        ["task: actors with an empty list"] = "3c: people (tasks, runners, lanes)",
-        ["task: an outcome name used twice"] = "3c: people (tasks, runners, lanes)",
-        ["task: an outcome name with a capital"] = "3c: people (tasks, runners, lanes)",
-        ["task: an outcome named error"] = "3c: people (tasks, runners, lanes)",
-        ["task: an outcome named timeout"] = "3c: people (tasks, runners, lanes)",
-        ["task: an outcome style outside default, primary, success, warning, danger"] = "3c: people (tasks, runners, lanes)",
-        ["task: an outcome styled success is accepted"] = "3c: people (tasks, runners, lanes)",
-        ["task: an outcome styled warning is accepted"] = "3c: people (tasks, runners, lanes)",
-        ["task: an outcome title that is too long"] = "3c: people (tasks, runners, lanes)",
-        ["task: due equal to maxRunDays"] = "3c: people (tasks, runners, lanes)",
-        ["task: due longer than maxRunDays (10 in this file) but under 30 days"] = "3c: people (tasks, runners, lanes)",
-        ["task: due of 31 days"] = "3c: people (tasks, runners, lanes)",
-        ["task: due that is a template is not checked"] = "3c: people (tasks, runners, lanes)",
-        ["task: due that is not a duration"] = "3c: people (tasks, runners, lanes)",
-        ["task: no title"] = "3c: people (tasks, runners, lanes)",
-        ["task: outcome names may be words of the step (retry, next, title)"] = "3c: people (tasks, runners, lanes)",
-        ["task: remind that is not a duration"] = "3c: people (tasks, runners, lanes)",
-        ["task: the default outcomes are gone once outcomes are given"] = "3c: people (tasks, runners, lanes)",
-        ["task: the port timeout needs a due"] = "3c: people (tasks, runners, lanes)",
-        ["task: the port timeout with a due"] = "3c: people (tasks, runners, lanes)",
-        ["task: the smallest valid task wired by its default outcomes"] = "3c: people (tasks, runners, lanes)",
         ["wait_for_event: a filter that does not parse"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
         ["wait_for_event: a timeout longer than maxRunDays"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
         ["wait_for_event: match is a map"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
@@ -136,22 +97,11 @@ public sealed class FlowsVectors2Tests
     /// <summary>YAML read cases that wait for a later part, by name.</summary>
     public static readonly IReadOnlyDictionary<string, string> PendingYamlRead = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["err-an-outcome-wired-by-next-and-by-a-step-key"] = "3c: people (tasks, runners, lanes)",
-        ["err-lane-is-a-map"] = "3c: people (tasks, runners, lanes)",
         ["err-loop-each-unknown-step"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["err-outcome-key-unknown-step"] = "3c: people (tasks, runners, lanes)",
-        ["err-outcome-next-unknown-step"] = "3c: people (tasks, runners, lanes)",
-        ["err-runners-is-text"] = "3c: people (tasks, runners, lanes)",
-        ["err-task-key-that-is-not-an-outcome"] = "3c: people (tasks, runners, lanes)",
         ["err-unknown-key-on-run_flow"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
         ["err-wait-for-event-on-timeout-unknown-step"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
         ["r-loop with each and done, a body that leads back"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["r-outcome names as step keys when an outcomes list exists"] = "3c: people (tasks, runners, lanes)",
         ["r-run_flow, log and check"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["r-runners and lanes"] = "3c: people (tasks, runners, lanes)",
-        ["r-task with default outcomes: approve and reject are step keys"] = "3c: people (tasks, runners, lanes)",
-        ["r-task with outcomes named like keys of a step: wired only by next"] = "3c: people (tasks, runners, lanes)",
-        ["r-task with outcomes that carry their wiring, a form, a due time and the timeout key"] = "3c: people (tasks, runners, lanes)",
         ["r-wait_for_event with match, filter, timeout as a setting and on_timeout as the port"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
         ["r-webhook trigger"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
     };
@@ -161,10 +111,6 @@ public sealed class FlowsVectors2Tests
     {
         ["w-loop with each and done, a body that leads back"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
         ["w-run_flow, log and check"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
-        ["w-runners and lanes"] = "3c: people (tasks, runners, lanes)",
-        ["w-task with default outcomes: approve and reject are step keys"] = "3c: people (tasks, runners, lanes)",
-        ["w-task with outcomes named like keys of a step: wired only by next"] = "3c: people (tasks, runners, lanes)",
-        ["w-task with outcomes that carry their wiring, a form, a due time and the timeout key"] = "3c: people (tasks, runners, lanes)",
         ["w-wait_for_event with match, filter, timeout as a setting and on_timeout as the port"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
         ["w-webhook trigger"] = "3d: the blocks loop, event wait, run_flow, log, check and the webhook trigger",
     };
@@ -185,15 +131,12 @@ public sealed class FlowsVectors2Tests
     }
 
     public static IEnumerable<object[]> ValidationCases() => ValidationRows(null);
-    public static IEnumerable<object[]> ValidationPending3c() => ValidationRows("3c");
     public static IEnumerable<object[]> ValidationPending3d() => ValidationRows("3d");
 
     public static IEnumerable<object[]> YamlReadCases() => Yaml("read", PendingYamlRead, null);
-    public static IEnumerable<object[]> YamlReadPending3c() => Yaml("read", PendingYamlRead, "3c");
     public static IEnumerable<object[]> YamlReadPending3d() => Yaml("read", PendingYamlRead, "3d");
 
     public static IEnumerable<object[]> YamlWriteCases() => Yaml("write", PendingYamlWrite, null);
-    public static IEnumerable<object[]> YamlWritePending3c() => Yaml("write", PendingYamlWrite, "3c");
     public static IEnumerable<object[]> YamlWritePending3d() => Yaml("write", PendingYamlWrite, "3d");
 
     [Fact]
@@ -232,7 +175,6 @@ public sealed class FlowsVectors2Tests
 
     [Theory]
     [MemberData(nameof(ValidationCases))]
-    [MemberData(nameof(ValidationPending3c), Skip = "pending 3c: people (tasks, runners, lanes)")]
     [MemberData(nameof(ValidationPending3d), Skip = "pending 3d: the blocks loop, event wait, run_flow, log, check, webhook")]
     public void ValidationVector(FlowVectorCase vector)
     {
@@ -258,7 +200,6 @@ public sealed class FlowsVectors2Tests
 
     [Theory]
     [MemberData(nameof(YamlWriteCases))]
-    [MemberData(nameof(YamlWritePending3c), Skip = "pending 3c: people (tasks, runners, lanes)")]
     [MemberData(nameof(YamlWritePending3d), Skip = "pending 3d: the blocks loop, event wait, run_flow, log, check, webhook")]
     public void YamlWriterVector(FlowYaml2Case vector)
     {
@@ -269,7 +210,6 @@ public sealed class FlowsVectors2Tests
 
     [Theory]
     [MemberData(nameof(YamlWriteCases))]
-    [MemberData(nameof(YamlWritePending3c), Skip = "pending 3c: people (tasks, runners, lanes)")]
     [MemberData(nameof(YamlWritePending3d), Skip = "pending 3d: the blocks loop, event wait, run_flow, log, check, webhook")]
     public void YamlWriteCase_ReadsBackToTheSameFlow(FlowYaml2Case vector)
     {
@@ -290,7 +230,6 @@ public sealed class FlowsVectors2Tests
 
     [Theory]
     [MemberData(nameof(YamlReadCases))]
-    [MemberData(nameof(YamlReadPending3c), Skip = "pending 3c: people (tasks, runners, lanes)")]
     [MemberData(nameof(YamlReadPending3d), Skip = "pending 3d: the blocks loop, event wait, run_flow, log, check, webhook")]
     public void YamlReaderVector(FlowYaml2Case vector)
     {

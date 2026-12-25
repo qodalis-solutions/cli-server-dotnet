@@ -10,21 +10,6 @@ public static class FlowsVectorSteps
     public const string Validation2 = "2026-12-24-flows-validation-vectors-2.json";
     public const string Yaml2 = "2026-12-24-flows-yaml-vectors-2.json";
 
-    /// <summary>The step <c>human.task</c> of the harness: its ports are its outcome names (default approve and reject), plus <c>timeout</c> when <c>due</c> is set. Its settings are not checked (part 3c adds the real type).</summary>
-    public static FlowStepType HumanTask() => new()
-    {
-        Type = "human.task", Title = "Task", Group = "human", Ports = ["approve", "reject"],
-        ConfigSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
-        PortsOf = config =>
-        {
-            var names = config["outcomes"] is JsonArray list && list.Count > 0
-                ? list.Select(o => (o as JsonObject)?["name"]?.GetValue<string>()).OfType<string>().ToList()
-                : ["approve", "reject"];
-            if (config["due"] != null) names.Add("timeout");
-            return names;
-        },
-    };
-
     private static void AddSteps(FlowStepRegistry registry, JsonArray steps, string plugin)
     {
         foreach (var step in steps)
@@ -49,7 +34,7 @@ public static class FlowsVectorSteps
         FlowBuiltInSteps.Register(registry);
         AddSteps(registry, (JsonArray)FlowVectors.Load(first)["steps"]!, "demo");
         if (FlowVectors.Load(second)["steps"] is JsonArray more) AddSteps(registry, more, "demo");
-        registry.Register(HumanTask(), "human");
+        registry.Register(FlowTaskStep.Create(), "flows");
         return registry;
     }
 

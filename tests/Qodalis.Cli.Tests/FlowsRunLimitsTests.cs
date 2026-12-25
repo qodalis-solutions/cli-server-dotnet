@@ -17,10 +17,10 @@ public class FlowsRunLimitsTests
 
     private static FlowStepRegistry WithTasks()
     {
-        // The task and event wait steps are not built in: the harness types stand for them (their settings are not checked)
+        // The task step is the real type (metadata only); the event wait is not built in yet: a harness type stands for it (its settings are not checked)
         var registry = new FlowStepRegistry();
         FlowBuiltInSteps.Register(registry);
-        registry.Register(FlowsVectorSteps.HumanTask() with { ConfigSchema = Schema("title", "actors", "due") }, "flows");
+        registry.Register(FlowTaskStep.Create(), "flows");
         registry.Register(new FlowStepType
         {
             Type = "control.waitForEvent", Title = "Wait for an event", Group = "control", Ports = ["out", "timeout"],

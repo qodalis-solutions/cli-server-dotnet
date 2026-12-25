@@ -154,7 +154,7 @@ public class FlowsSignalTests
         r.Env.Advance(TimeSpan.FromSeconds(30));
         await r.Env.SettleAsync();
         // only the claim queries of the idle worker; the parked run is never taken
-        Assert.Empty(r.Env.Store.Calls.Where(c => c != nameof(IFlowsStore.ClaimRunsAsync)));
+        Assert.Empty(r.Env.Store.Calls.Where(c => c is not (nameof(IFlowsStore.ClaimRunsAsync) or nameof(IFlowsStore.DueTasksAsync) or nameof(IFlowsStore.RemindableTasksAsync))));
         Assert.Equal("waiting", (await r.RunAsync()).Status);
     }
 

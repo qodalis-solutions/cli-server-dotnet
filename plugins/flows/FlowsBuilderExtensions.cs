@@ -48,9 +48,12 @@ public static class FlowsBuilderExtensions
             .Add(FlowsPermissions.Edit, "Create, change, duplicate, restore and delete flows")
             .Add(FlowsPermissions.Publish, "Publish versions of flows and enable or disable them")
             .Add(FlowsPermissions.Run, "Start, cancel and retry runs of flows")
-            .Add(FlowsPermissions.Admin, "Prune runs and manage the flow definition sources"));
+            .Add(FlowsPermissions.Tasks, "Work on the tasks of flows")
+            .Add(FlowsPermissions.Admin, "Prune runs, manage the flow definition sources, and every task of every flow (reassign, cancel)"));
         // Any signed-in caller with flows:read reaches the API; the service checks edit, publish, run and admin per action
         builder.AddRoutePermission(FlowsController.Prefix, FlowsPermissions.Read, FlowsPermissions.Read);
+        // A person who only works on tasks needs no other flows permission: the longest path wins
+        builder.AddRoutePermission($"{FlowsController.Prefix}/tasks", FlowsPermissions.Tasks, FlowsPermissions.Tasks);
         if (options.Time != null) builder.Services.Replace(ServiceDescriptor.Singleton(options.Time));
         else builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.AddSingleton(settings);
@@ -78,6 +81,8 @@ public static class FlowsBuilderExtensions
                 Catalog = sp.GetService<ICliEventCatalog>(),
                 Notifications = () => sp.GetService<ICliNotifications>(),
             });
+            // People: the step that asks a person (its task is made by the tasks service)
+            registry.Register(FlowTaskStep.Create(sp.GetRequiredService<FlowTasksService>()), "flows");
             foreach (var (step, plugin) in options.HostSteps) registry.Register(step, plugin);
             return registry;
         });
@@ -86,7 +91,7 @@ public static class FlowsBuilderExtensions
         builder.Services.AddSingleton(sp =>
         {
             var catalog = sp.GetRequiredService<ICliPermissionCatalog>();
-            return new FlowsService(new FlowsServiceOptions
+            var service = new FlowsService(new FlowsServiceOptions
             {
                 Store = sp.GetRequiredService<IFlowsStore>(),
                 Registry = sp.GetRequiredService<FlowStepRegistry>(),
@@ -100,7 +105,22 @@ public static class FlowsBuilderExtensions
                 // A run queued, cancelled or retried: the worker looks at it now instead of at its next poll
                 OnRunQueued = () => sp.GetService<FlowWorker>()?.Wake(),
             });
+            // Who may start a flow: users, groups (of the users plugin) or a permission
+            service.ActorMatcher = (caller, actors, ct) => sp.GetRequiredService<FlowTasksService>().MatchesAsync(caller, actors, ct);
+            return service;
         });
+        // Tasks for people (section 7c): the step human.task makes them, a person completes them, and the sweep expires and reminds
+        builder.Services.AddSingleton(sp => new FlowTasksService(new FlowTasksServiceOptions
+        {
+            Store = sp.GetRequiredService<IFlowsStore>(),
+            Signal = (runId, nodeId, visit, result, ct) => sp.GetRequiredService<FlowsService>().SignalAsync(runId, nodeId, visit, result, ct),
+            EventBus = sp.GetRequiredService<ICliEventBus>(),
+            Audit = audit(sp),
+            Notifications = () => sp.GetService<ICliNotifications>(),
+            Directory = options.TaskDirectory ?? (() => sp.GetService<IFlowTaskDirectory>()),
+            Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"),
+            TimeProvider = sp.GetRequiredService<TimeProvider>(),
+        }));
         builder.Services.AddSingleton(sp => new CompiledCache(sp.GetRequiredService<FlowStepRegistry>()));
         // Custom actions (section 7a): the step types custom.<name>; the ones in code are added now, the stored ones when the host starts
         builder.Services.AddSingleton<IFlowActionFlows>(sp => new FlowActionFlows(sp.GetRequiredService<FlowsService>()));
@@ -123,6 +143,7 @@ public static class FlowsBuilderExtensions
                 Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"),
                 TimeProvider = sp.GetRequiredService<TimeProvider>(),
                 OnChanged = compiled.Clear,
+                MayRun = (caller, flow, ct) => sp.GetRequiredService<FlowsService>().MayRunAsync(caller, flow, ct),
             });
             foreach (var definition in options.CodeActions) actions.AddCode(definition);
             return actions;
@@ -150,6 +171,8 @@ public static class FlowsBuilderExtensions
                 Settings = sp.GetRequiredService<FlowsServiceSettings>(),
                 Secrets = sp.GetRequiredService<FlowSecretResolver>(),
                 Wake = after => worker?.Wake(after),
+                // A run that ends cancels its open tasks
+                OnRunEnd = (run, _) => sp.GetRequiredService<FlowTasksService>().RunEnded(run.Id),
             });
             var compiled = sp.GetRequiredService<CompiledCache>();
             worker = new FlowWorker(new FlowWorkerOptions
@@ -209,6 +232,7 @@ public static class FlowsBuilderExtensions
         {
             builder.Services.AddHostedService(sp => sp.GetRequiredService<FlowWorker>());
             builder.Services.AddHostedService(sp => sp.GetRequiredService<FlowTriggers>());
+            builder.Services.AddHostedService(sp => new FlowTasksHost(sp.GetRequiredService<FlowTasksService>(), options.TaskSweep));
             builder.Services.AddHostedService(sp => new FlowsBackground(sp.GetRequiredService<FlowsService>(), sp.GetRequiredService<FlowsServiceSettings>(), sp.GetService<ICliJobRegistry>(),
                 sp.GetRequiredService<TimeProvider>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         }
@@ -221,4 +245,16 @@ public static class FlowsBuilderExtensions
         if (options.ConsolePage) builder.AddConsoleModule(FlowsConsolePage.Module, assembly);
         return builder;
     }
+}
+
+/// <summary>Starts the sweep of the tasks (expiry and reminders) when the host starts and stops it with the host.</summary>
+internal sealed class FlowTasksHost(FlowTasksService tasks, TimeSpan? sweep) : Microsoft.Extensions.Hosting.IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        tasks.Start(sweep);
+        return Task.CompletedTask;
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken) => await tasks.DisposeAsync();
 }

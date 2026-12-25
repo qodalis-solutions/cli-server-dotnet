@@ -98,7 +98,7 @@ public sealed class FlowYamlSchemaCache
 [Route(Prefix)]
 [FlowsErrors]
 [FlowsJson]
-public sealed class FlowsController(FlowsService flows, FlowActionsService actions, FlowStepsCatalogCache catalog, FlowYamlSchemaCache schema) : ControllerBase
+public sealed class FlowsController(FlowsService flows, FlowActionsService actions, FlowTasksService tasks, FlowStepsCatalogCache catalog, FlowYamlSchemaCache schema) : ControllerBase
 {
     public const string Prefix = "/api/v1/qcli/flows";
 
@@ -112,7 +112,7 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
 
     private FlowQuery Query() => new()
     {
-        Page = Q("page"), Size = Q("size"), Q = Q("q"), Enabled = Q("enabled"), Origin = Q("origin"), Flow = Q("flow"), Status = Q("status"), From = Q("from"), To = Q("to"),
+        Page = Q("page"), Size = Q("size"), Q = Q("q"), Enabled = Q("enabled"), Origin = Q("origin"), Flow = Q("flow"), Status = Q("status"), From = Q("from"), To = Q("to"), Run = Q("run"), Scope = Q("scope"),
     };
 
     private string? Q(string name) => Request.Query.TryGetValue(name, out var v) ? v.FirstOrDefault() : null;
@@ -263,6 +263,32 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
         var body = await BodyAsync(ct);
         return Ok((await actions.TestAsync(Caller, id, Take(body, "input"), ct)).ToJson());
     }
+
+    // ---------------------------------------------------------------- tasks for people (section 7c; `tasks` is a reserved flow name; permission flows:tasks)
+
+    [HttpGet("tasks")]
+    public async Task<IActionResult> Tasks(CancellationToken ct) => Ok(await tasks.ListAsync(Caller, Query(), ct));
+
+    [HttpGet("tasks/count")]
+    public async Task<IActionResult> TaskCount(CancellationToken ct) => Ok(await tasks.CountAsync(Caller, ct));
+
+    [HttpGet("tasks/{id}")]
+    public async Task<IActionResult> GetTask(string id, CancellationToken ct) => Ok(await tasks.GetAsync(Caller, id, ct));
+
+    [HttpPost("tasks/{id}/claim")]
+    public async Task<IActionResult> ClaimTask(string id, CancellationToken ct) => Ok(await tasks.ClaimAsync(Caller, id, ct));
+
+    [HttpPost("tasks/{id}/release")]
+    public async Task<IActionResult> ReleaseTask(string id, CancellationToken ct) => Ok(await tasks.ReleaseAsync(Caller, id, ct));
+
+    [HttpPost("tasks/{id}/complete")]
+    public async Task<IActionResult> CompleteTask(string id, CancellationToken ct) => Ok(await tasks.CompleteAsync(Caller, id, await BodyAsync(ct), ct));
+
+    [HttpPost("tasks/{id}/reassign")]
+    public async Task<IActionResult> ReassignTask(string id, CancellationToken ct) => Ok(await tasks.ReassignAsync(Caller, id, await BodyAsync(ct), ct));
+
+    [HttpPost("tasks/{id}/cancel")]
+    public async Task<IActionResult> CancelTask(string id, CancellationToken ct) => Ok(await tasks.CancelAsync(Caller, id, ct));
 
     // ---------------------------------------------------------------- runs
 

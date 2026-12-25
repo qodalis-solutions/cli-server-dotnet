@@ -17,7 +17,7 @@ namespace Qodalis.Cli.Plugin.Flows;
 /// <summary>The permissions of the flows API.</summary>
 public static class FlowsPermissions
 {
-    public const string Read = "flows:read", Edit = "flows:edit", Publish = "flows:publish", Run = "flows:run", Admin = "flows:admin";
+    public const string Read = "flows:read", Edit = "flows:edit", Publish = "flows:publish", Run = "flows:run", Admin = "flows:admin", Tasks = "flows:tasks";
 }
 
 /// <summary>The settings the plugin entry (or <see cref="CliFlowsBuilder.SetSettings"/>) reads live: what a change in the Console applies without a restart.</summary>
@@ -145,6 +145,12 @@ public sealed record FlowQuery
     public string? Status { get; init; }
     public string? From { get; init; }
     public string? To { get; init; }
+
+    /// <summary>A run id: the tasks of that run only (the tasks list).</summary>
+    public string? Run { get; init; }
+
+    /// <summary><c>all</c>: every task of every flow (the tasks list, <c>flows:admin</c>).</summary>
+    public string? Scope { get; init; }
 }
 
 /// <summary>
@@ -191,6 +197,10 @@ public record FlowListItem : FlowListRow
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? OriginTitle { get; init; }
+
+    /// <summary>The caller may start the flow by hand (<c>flows:run</c> and, when the flow names runners, a match): the Run button follows it. Set by list and get.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CanRun { get; init; }
 }
 
 /// <summary>A flow with its draft, the draft's revision and the issues of the draft.</summary>
@@ -365,6 +375,36 @@ public sealed partial class FlowsService
         return new FlowListItem(row) { OriginTitle = string.IsNullOrEmpty(title) ? null : title };
     }
 
+    /// <summary>Matches a caller against actors (users, groups, a permission): the plugin sets one that knows the users' groups; the default knows only the permission.</summary>
+    public Func<CliPrincipal, FlowActors, CancellationToken, Task<bool>> ActorMatcher { get; set; } =
+        (caller, actors, _) => Task.FromResult(!string.IsNullOrEmpty(actors.Permission) && caller.Can(actors.Permission));
+
+    /// <summary>Whether the caller may start a flow by hand: <c>flows:run</c>, and when the flow names runners, one of them (or <c>flows:admin</c>).</summary>
+    public async Task<bool> CanRunAsync(CliPrincipal caller, FlowActors? runners, CancellationToken ct = default)
+    {
+        if (!caller.Can(FlowsPermissions.Run)) return false;
+        if (runners == null || runners.IsEmpty || caller.Can(FlowsPermissions.Admin)) return true;
+        return await ActorMatcher(caller, runners, ct);
+    }
+
+    /// <summary>Whether the caller may start the flow by hand; null when there is no such flow. Jobs, custom actions and subflow steps are checked with this when they are saved.</summary>
+    public async Task<bool?> MayRunAsync(CliPrincipal caller, string idOrName, CancellationToken ct = default)
+    {
+        var flow = await _store.GetFlowAsync(idOrName, ct);
+        return flow == null ? null : await CanRunAsync(caller, flow.Runners, ct);
+    }
+
+    /// <summary>Saving a definition that starts other flows with <c>run_flow</c>: the saver may start each of them (a name written out; a template is only known at run time).</summary>
+    private async Task CheckSubflowRunnersAsync(CliPrincipal caller, JsonObject definition, CancellationToken ct)
+    {
+        foreach (var node in (definition["nodes"] as JsonArray)?.OfType<JsonObject>() ?? [])
+        {
+            if (TextOf(node["type"]) != "control.subflow") continue;
+            if (TextOf((node["config"] as JsonObject)?["flow"]) is not { Length: > 0 } name || name.Contains("{{", StringComparison.Ordinal)) continue;
+            if (await MayRunAsync(caller, name, ct) == false) throw FlowsException.RunnerEscalation(name);
+        }
+    }
+
     private FlowView View(FlowRecord flow)
     {
         var title = OriginTitleOf(flow.OriginSource);
@@ -491,6 +531,9 @@ public sealed partial class FlowsService
         return new FlowLimitColumns(Count("maxConcurrentRuns", FlowModel.DefaultMaxConcurrentRuns), TextOf(limits?["overlap"]) ?? FlowModel.DefaultOverlap, Count("maxQueued", FlowModel.DefaultMaxQueued));
     }
 
+    /// <summary>Who may start the flow: the definition's <c>runners</c>, null when it names nobody.</summary>
+    public static FlowActors? RunnersOf(JsonObject definition) => FlowActors.FromJson(definition["runners"]) is { IsEmpty: false } actors ? actors : null;
+
     // ------------------------------------------------------------------ flows
 
     public async Task<FlowPage<FlowListItem>> ListAsync(CliPrincipal caller, FlowQuery? query = null, CancellationToken ct = default)
@@ -505,7 +548,9 @@ public sealed partial class FlowsService
             enabled = query.Enabled == "true";
         }
         var page = await _store.ListFlowsAsync(new FlowListQuery { Q = Blank(query.Q), Enabled = enabled, Origin = Blank(query.Origin), Paging = paging }, ct);
-        return new FlowPage<FlowListItem>([.. page.Items.Select(Titled)], page.Total);
+        var items = new List<FlowListItem>();
+        foreach (var row in page.Items) items.Add(Titled(row) with { CanRun = await CanRunAsync(caller, row.Runners, ct) });
+        return new FlowPage<FlowListItem>(items, page.Total);
     }
 
     private static string? Blank(string? text) => string.IsNullOrEmpty(text) ? null : text;
@@ -513,7 +558,8 @@ public sealed partial class FlowsService
     public async Task<FlowView> GetAsync(CliPrincipal caller, string idOrName, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
-        return View(await LoadAsync(idOrName, ct));
+        var flow = await LoadAsync(idOrName, ct);
+        return View(flow) with { CanRun = await CanRunAsync(caller, flow.Runners, ct) };
     }
 
     /// <param name="audit">False when the caller writes its own audit entry (an import).</param>
@@ -528,7 +574,7 @@ public sealed partial class FlowsService
         var flow = new FlowRecord
         {
             Id = Guid.NewGuid().ToString(), Name = name, Title = title, Description = description, Enabled = false, PublishedVersion = null, HasDraftChanges = true,
-            Trigger = TriggerOf(draft), Limits = LimitsOf(draft), Origin = FlowOrigins.Ui, CreatedAt = now, CreatedBy = Actor(caller), UpdatedAt = now, UpdatedBy = Actor(caller),
+            Trigger = TriggerOf(draft), Limits = LimitsOf(draft), Runners = RunnersOf(draft), Origin = FlowOrigins.Ui, CreatedAt = now, CreatedBy = Actor(caller), UpdatedAt = now, UpdatedBy = Actor(caller),
             Draft = draft, DraftRevision = 1,
         };
         await InsertAsync(flow, ct);
@@ -570,6 +616,7 @@ public sealed partial class FlowsService
             // The trigger columns are those of the published version while there is one
             Trigger = flow.PublishedVersion == null ? TriggerOf(draft) : flow.Trigger,
             Limits = flow.PublishedVersion == null ? LimitsOf(draft) : flow.Limits,
+            Runners = flow.PublishedVersion == null ? RunnersOf(draft) : flow.Runners,
             UpdatedAt = Now(),
             UpdatedBy = Actor(caller),
         };
@@ -609,7 +656,7 @@ public sealed partial class FlowsService
         var now = Now();
         var flow = source with
         {
-            Id = Guid.NewGuid().ToString(), Name = name, Title = title, Enabled = false, PublishedVersion = null, HasDraftChanges = true, Trigger = TriggerOf(source.Draft), Limits = LimitsOf(source.Draft),
+            Id = Guid.NewGuid().ToString(), Name = name, Title = title, Enabled = false, PublishedVersion = null, HasDraftChanges = true, Trigger = TriggerOf(source.Draft), Limits = LimitsOf(source.Draft), Runners = RunnersOf(source.Draft),
             Origin = FlowOrigins.Ui, OriginSource = null, OriginDetail = null, ContentHash = null, Missing = false, EnabledBySource = false, LastRun = null,
             CreatedAt = now, CreatedBy = Actor(caller), UpdatedAt = now, UpdatedBy = Actor(caller), Draft = (JsonObject)source.Draft.DeepClone(), DraftRevision = 1,
         };
@@ -643,6 +690,7 @@ public sealed partial class FlowsService
         if (!await ChangedFromPublishedAsync(flow, flow.Draft, ct)) throw FlowsException.NothingToPublish();
         var lacking = (flow.Draft["permissions"] as JsonArray)?.Select(TextOf).OfType<string>().Where(p => !caller.Can(p)).ToList() ?? [];
         if (lacking.Count > 0) throw FlowsException.PermissionEscalation(lacking);
+        await CheckSubflowRunnersAsync(caller, flow.Draft, ct);
         var newest = (await _store.ListVersionsAsync(flow.Id, new FlowPageRequest(1, 1), ct)).Items.FirstOrDefault();
         var version = Math.Max(newest?.Version ?? 0, flow.PublishedVersion ?? 0) + 1;
         var now = Now();
@@ -651,7 +699,7 @@ public sealed partial class FlowsService
             FlowId = flow.Id, Version = version, Definition = (JsonObject)flow.Draft.DeepClone(), Note = text, PublishedAt = now, PublishedBy = Actor(caller),
         }, ct);
         await _store.SetFlowStateAsync(flow.Id,
-            new FlowStatePatch { PublishedVersion = new FlowSet<int?>(version), DraftChanged = false, Trigger = TriggerOf(flow.Draft), Limits = LimitsOf(flow.Draft) },
+            new FlowStatePatch { PublishedVersion = new FlowSet<int?>(version), DraftChanged = false, Trigger = TriggerOf(flow.Draft), Limits = LimitsOf(flow.Draft), Runners = new FlowSet<FlowActors?>(RunnersOf(flow.Draft)) },
             new FlowStamp(now, new FlowSet<string?>(Actor(caller))), ct);
         await AuditAsync("flows.publish", caller, $"flow:{flow.Name}", $"Published version {version} of flow {flow.Name}", new() { ["flowId"] = flow.Id, ["version"] = version }, ct);
         await EmitAsync("flow:published", flow, ct, version);
@@ -698,6 +746,7 @@ public sealed partial class FlowsService
             HasDraftChanges = await ChangedFromPublishedAsync(flow, draft, ct),
             Trigger = flow.PublishedVersion == null ? TriggerOf(draft) : flow.Trigger,
             Limits = flow.PublishedVersion == null ? LimitsOf(draft) : flow.Limits,
+            Runners = flow.PublishedVersion == null ? RunnersOf(draft) : flow.Runners,
             UpdatedAt = Now(),
             UpdatedBy = Actor(caller),
         };
@@ -711,7 +760,7 @@ public sealed partial class FlowsService
     // ------------------------------------------------------------------ runs
 
     /// <summary>Queues a run of a flow (a manual one by default; <paramref name="originKind"/> names the trigger kind). Answers the run's id.</summary>
-    public async Task<string> StartRunAsync(string idOrName, FlowRunRequest? request = null, CliPrincipal? caller = null, string originKind = "manual", CancellationToken ct = default)
+    public async Task<string> StartRunAsync(string idOrName, FlowRunRequest? request = null, CliPrincipal? caller = null, string originKind = "manual", bool checkedAtSave = false, CancellationToken ct = default)
     {
         caller ??= SystemCaller;
         request ??= new FlowRunRequest();
@@ -741,6 +790,9 @@ public sealed partial class FlowsService
             flowVersion = found.Version;
         }
 
+        // Who may start it by hand: the version's runners. Triggers start runs by themselves and are not checked; a job, a custom action or a subflow step
+        // (checkedAtSave) was checked when it was saved (MayRunAsync), not here
+        if (!checkedAtSave && !await CanRunAsync(caller, request.Version == null && !request.Draft ? flow.Runners : RunnersOf(definition), ct)) throw FlowsException.NotRunner();
         var triggerNode = (definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => TextOf(n["id"]) == FlowModel.TriggerNodeId);
         var manual = triggerNode != null && TextOf(triggerNode["type"]) == "trigger.manual" ? triggerNode["config"] as JsonObject : null;
         var schema = manual?["inputSchema"] as JsonObject;

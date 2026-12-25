@@ -40,6 +40,8 @@ public static class CliBuilderUsersExtensions
         services.AddSingleton<Qodalis.Cli.Abstractions.Reports.ICliReportContributor, UsersReports>();
 
         RegisterStore<IUserStore, InMemoryUserStore>(services, options, options.UserStore);
+        // The flows plugin's tasks for people ask the groups and the people of the accounts through this seam
+        services.AddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowTaskDirectory, UsersFlowTaskDirectory>();
         RegisterStore<ISessionStore, InMemorySessionStore>(services, options, options.SessionStore);
         RegisterStore<ICredentialStore, InMemoryCredentialStore>(services, options, options.CredentialStore);
         // The audit log is the audit plugin's: the users plugin records its events there and adds the plugin

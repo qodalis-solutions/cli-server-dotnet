@@ -102,6 +102,40 @@ public sealed class NotificationServiceTests : IDisposable
     }
 
     [Fact]
+    public void AudienceUsers_OnlyTheNamedAccountsSeeIt_OnTopOfRequiredPermission_TheOneReaderOfAServerWithoutSignInSeesIt_InvalidListsAreRefused()
+    {
+        var s = new CliNotificationService();
+        static CliNotificationInput For(string key, string[]? users, string? permission = null) => new()
+        {
+            Key = key, Kind = "test", Severity = "info", Title = $"Title {key}", Message = "Details", RequiredPermission = permission, AudienceUsers = users,
+        };
+        s.Notify(For("a", ["u1", "u2"]));
+        s.Notify(For("b", ["u1"], "x:y"));
+        Assert.Equal(["a", "b"], s.List(Viewer("u1", "x:y")).Items.Select(n => n.Key).Order());
+        Assert.Equal(["a"], s.List(Viewer("u1")).Items.Select(n => n.Key));
+        Assert.Empty(s.List(Viewer("u3", "x:y")).Items);
+        Assert.Equal(2, s.List(CliNotificationViewer.Anonymous).Items.Count);
+        Assert.Throws<ArgumentException>(() => s.Notify(For("c", [])));
+        Assert.Throws<ArgumentException>(() => s.Notify(For("c", [""])));
+        // changing the audience is a change: unread again
+        var first = s.List(Viewer("u1")).Items[0];
+        s.MarkRead(Viewer("u1"), first.Id);
+        s.Notify(For("a", ["u1", "u2", "u4"]));
+        Assert.Equal(["a"], s.List(Viewer("u4")).Items.Select(n => n.Key));
+        Assert.False(s.List(Viewer("u1")).Items.Single(n => n.Key == "a").Read);
+    }
+
+    [Fact]
+    public void AudienceUsers_TheChangedEventGoesToEachNamedAccountAndToNobodyElse()
+    {
+        var (bus, events) = Bus();
+        var s = new CliNotificationService(eventBus: () => bus);
+        s.Notify(new CliNotificationInput { Key = "a", Kind = "test", Severity = "info", Title = "T", Message = "m", AudienceUsers = ["u1", "u2"] });
+        var audiences = events.Select(e => e.Audience?.UserId).Order().ToList();
+        Assert.Equal(["u1", "u2"], audiences);
+    }
+
+    [Fact]
     public void Resolve_RemovesTheKey_ResolveMissingKeepsOnlyTheListedKeysOfAPrefix()
     {
         var s = new CliNotificationService();

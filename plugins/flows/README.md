@@ -158,6 +158,7 @@ Registered with `AddFlows()` and listed when MCP is on, by the caller's permissi
 | `flows_import` (`yaml`, `overwrite`) | `flows:edit` | |
 | `flows_publish`, `flows_set_enabled` | `flows:publish` | |
 | `flows_sources` | `flows:admin` | read-only hint; the definition sources and their errors |
+| `flows_tasks` (read-only hint), `flows_task_get`, `flows_task_complete` | `flows:tasks` | the caller's tasks, one task, completing a task with an outcome |
 | `flows_run` (`input`, `draft`, `wait`: up to 60 s), `flows_run_retry`, `flows_run_cancel` | `flows:run` | a draft run also needs `flows:edit` |
 
 A failed call is `isError: true` with the API's body (`{ error, message, ... }`) as structured content.
@@ -218,6 +219,30 @@ events `flow:action-created|updated|deleted`; audit `flows.action.create|update|
 `trigger.manual` takes `params` (the shared parameter list) instead of `inputSchema`: the run's input is checked with it (defaults applied; 400 `invalid_input` with `field`)
 and the flow detail answers `inputSchema` built from it. `trigger.schedule` takes `input`: every run gets `trigger.input = { ...input, scheduledAt }`.
 
+## People: tasks, actors, runners and lanes
+
+The step `human.task` (YAML `task`) asks a person: `{ title, description?, actors, form?, outcomes?, due?, remind? }`. `actors` is `{ users?, groups?, permission? }` (users by id or name,
+groups are the roles of the users plugin, a permission matches whoever holds it, templates allowed); `form` is a parameter list; `outcomes` are the buttons (`name`, `title?`, `style`:
+`default|primary|success|warning|danger`; default `approve` and `reject`) and the ports of the step, plus `timeout` with `due` (at most 30 days) and `error`. The run waits for a signal;
+a person claims and completes the task (`output = { outcome, values, comment, completedBy, completedAt }`); cancelling the task fails the step with `task_cancelled`; a run that ends cancels
+its open tasks; a sweep every 30 s expires tasks past due and sends reminders. Tasks are seen by their actors only (`flows:tasks` is the gate, `scope=all` and reassign or cancel need `flows:admin`).
+
+| Route | Permission | |
+|---|---|---|
+| `GET /tasks` (`status` open by default or a list, `flow`, `run`, `scope=all`) | `flows:tasks` | `{ items, total }` of the caller's tasks |
+| `GET /tasks/count`, `GET /tasks/{id}` | `flows:tasks` | `{ open, claimedByMe }`; one task (404 for a non-actor) |
+| `POST /tasks/{id}/claim`, `/release`, `/complete` `{ outcome, values?, comment? }` | `flows:tasks` and an actor | 409 `conflict` (claimed by another), `task_closed`; 403 `not_actor` |
+| `POST /tasks/{id}/reassign` `{ actors }`, `/cancel` | `flows:admin` | |
+
+Commands: `flows tasks [--all] [--status s]`, `flows tasks show|claim|release <id>`, `flows tasks complete <id> --outcome o [--values json] [--comment c]`. Events `flow:task-created|claimed|completed|expired|cancelled`,
+audit `flows.task.*`, a notification `flows:task:<id>` (kind `flows.task`) to the actors only: with a users plugin the named users and the members of the named groups (`AudienceUsers`), by
+permission for a permission actor. The groups and people come from an `IFlowTaskDirectory` in the container (the users plugin registers one; `SetTaskDirectory` replaces it; without one only a
+permission actor matches). `SetTaskSweep(TimeSpan)` sets the sweep (zero: none).
+
+`runners` on a flow (`{ users?, groups?, permission? }`) say who may start it by hand: a caller who has `flows:run` but does not match (and is not `flows:admin`) gets 403 `not_runner`; triggers are not checked.
+A job or custom action of kind flow is checked when it is saved (403 `permission_escalation` with `details.flow`) and then runs unchecked. `canRun` is on the list and detail answers.
+`lane` on a node is text of 1 to 40 characters naming who does the step: it only groups the picture and changes nothing about a run. Both are in the YAML (`runners:` after `permissions:`, `lane:` after `name:`).
+
 ## Still missing
 
-Signals, run limits, people (tasks), loops, event waits, subflows (parts 3b to 3d).
+Loops, event waits, subflows (part 3d); the publish-time runner check of a `control.subflow` step is written (`CheckSubflowRunnersAsync`) and is tested with that step.
