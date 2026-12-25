@@ -440,6 +440,9 @@ public class ConfigProvidersTests
         Assert.Equal("30m", CliConfigValues.AsString(sections[0].Entries.Single(e => e.Key == "sessionTimeout").Value));
         await provider.UpdateAsync("sessions", ConfigStoreContractTests.C("{\"sessionTimeout\":\"2h\",\"maxSessionLifetime\":\"1d\"}"), null, All);
         Assert.Equal((7_200_000L, 86_400_000L), (options.EffectiveSessionTimeoutMs, options.EffectiveMaxSessionLifetimeMs));
+        Assert.Equal(10, (int)CliConfigValues.AsNumber(sections[0].Entries.Single(e => e.Key == "principalCacheSeconds").Value)!);
+        await provider.UpdateAsync("sessions", ConfigStoreContractTests.C("{\"principalCacheSeconds\":3}"), null, All);
+        Assert.Equal(3, options.PrincipalCacheSeconds);
         await provider.UpdateAsync("security", ConfigStoreContractTests.C("{\"maxLoginAttempts\":3,\"lockout\":\"10m\",\"minPasswordLength\":12}"), null, All);
         Assert.Equal((3, 600_000L, 12), (options.MaxLoginAttempts, options.LockoutMs, options.MinPasswordLength));
         await provider.UpdateAsync("security", ConfigStoreContractTests.C("{\"minPasswordLength\":null}"), null, All);
@@ -464,6 +467,8 @@ public class ConfigProvidersTests
         Assert.Equal("must be at least 1m", ex.Errors!["sessionTimeout"]);
         var whole = await Assert.ThrowsAsync<CliConfigException>(() => service.UpdateAsync("users", "security", R("{\"maxLoginAttempts\":2.5}"), All));
         Assert.Equal("must be a whole number", whole.Errors!["maxLoginAttempts"]);
+        var tooLong = await Assert.ThrowsAsync<CliConfigException>(() => service.UpdateAsync("users", "sessions", R("{\"principalCacheSeconds\":120}"), All));
+        Assert.Contains("principalCacheSeconds", tooLong.Errors!.Keys);
     }
 
     // ---------------------------------------------------------------- persistence

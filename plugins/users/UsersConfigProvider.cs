@@ -18,6 +18,7 @@ public static class UsersConfigProvider
         var maxSessionLifetime = CliConfigValues.FormatDuration(options.EffectiveMaxSessionLifetimeMs);
         var lockout = CliConfigValues.FormatDuration(options.LockoutMs);
         var maxLoginAttempts = options.MaxLoginAttempts;
+        var principalCacheSeconds = options.PrincipalCacheSeconds;
         var minPasswordLength = options.MinPasswordLength;
         var serverAccess = options.ServerAccessPermission ?? string.Empty;
 
@@ -63,6 +64,15 @@ public static class UsersConfigProvider
                             Type = CliConfigEntryTypes.Duration, Default = maxSessionLifetime,
                             Validation = new CliConfigValidation { Min = Minute, Max = 365 * Day },
                             Apply = value => options.MaxSessionLifetimeMs = Ms(value, maxSessionLifetime),
+                        },
+                        new CliConfigSettingDefinition
+                        {
+                            Key = "principalCacheSeconds", Label = "Permissions kept in memory (seconds)",
+                            Description = "How long a copy keeps the permissions of a signed-in user before it reads them again (0 reads them on every request, at most 60). With the memory event transport another copy honours a removed session this long",
+                            Type = CliConfigEntryTypes.Number, Default = principalCacheSeconds,
+                            Validation = new CliConfigValidation { Min = 0, Max = Qodalis.Cli.Plugin.Users.Services.AuthService.MaxPrincipalCacheSeconds },
+                            Validate = Whole,
+                            Apply = value => options.PrincipalCacheSeconds = CliConfigValues.AsNumber(value) is { } n ? (int)n : principalCacheSeconds,
                         },
                     ],
                 },
