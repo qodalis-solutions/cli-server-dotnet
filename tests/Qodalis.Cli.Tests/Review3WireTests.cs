@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Security;
@@ -185,5 +186,39 @@ public sealed class Review3CacheNamespaceTests
         await mine.Local.SetAsync("k", 1);
         Assert.True((await cache.Namespace("acme").Local.GetAsync<int>("k")).Found);
         Assert.False((await cache.Namespace("users").Local.GetAsync<int>("k")).Found);
+    }
+}
+
+/// <summary>Contract 22: the CloudEvents reader is exact (time form, hops limit, no clock in the future).</summary>
+public sealed class Review3DecodeTests
+{
+    private static JsonObject Doc(string time = "2026-12-25T10:00:00.000Z", object? hops = null)
+    {
+        var d = new JsonObject { ["specversion"] = "1.0", ["id"] = "e1", ["type"] = "t:x", ["source"] = "qcli/acme", ["time"] = time, ["data"] = new JsonObject() };
+        if (hops != null) d["qclihops"] = JsonSerializer.SerializeToNode(hops);
+        return d;
+    }
+
+    private static readonly DateTime Now = new(2026, 12, 25, 10, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void TheTimeIsReadInItsExactForm_ATimeMoreThanFiveMinutesAheadIsRefused()
+    {
+        Assert.NotNull(CliEventWire.FromCloudEvent(Doc("2026-12-25T10:00:00.000Z"), Now));
+        Assert.NotNull(CliEventWire.FromCloudEvent(Doc("2026-12-25T10:00:00Z"), Now));
+        Assert.NotNull(CliEventWire.FromCloudEvent(Doc("2026-12-25T10:04:00.000Z"), Now));
+        Assert.Null(CliEventWire.FromCloudEvent(Doc("2026-12-25T10:06:00.000Z"), Now));
+        Assert.Null(CliEventWire.FromCloudEvent(Doc("12/25/2026 10:00:00"), Now));
+        Assert.Null(CliEventWire.FromCloudEvent(Doc("2026-12-25T10:00:00+02:00"), Now));
+        Assert.Null(CliEventWire.FromCloudEvent(Doc("Dec 25 2026"), Now));
+    }
+
+    [Fact]
+    public void Hops_AboveTheLimitAreRefused_NeverWrappedNegative()
+    {
+        Assert.NotNull(CliEventWire.FromCloudEvent(Doc(hops: CliEventPolicy.MaxHops), Now));
+        Assert.Null(CliEventWire.FromCloudEvent(Doc(hops: CliEventPolicy.MaxHops + 1), Now));
+        Assert.Null(CliEventWire.FromCloudEvent(Doc(hops: 4294967296d), Now));
+        Assert.Null(CliEventWire.FromCloudEvent(Doc(hops: 2147483648d), Now));
     }
 }
