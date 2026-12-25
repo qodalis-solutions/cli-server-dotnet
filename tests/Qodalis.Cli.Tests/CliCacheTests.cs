@@ -170,6 +170,28 @@ public class CliCacheTests
     }
 
     [Fact]
+    public async Task ACallerThatComesAfterADelete_DoesNotJoinAFlightStartedBefore()
+    {
+        var cache = Make();
+        var gate = new TaskCompletionSource();
+        var entered = new TaskCompletionSource();
+        var old = cache.GetOrCreateAsync("one:key", async () =>
+        {
+            entered.TrySetResult();
+            await gate.Task;
+            return new Item { N = 1 };
+        });
+        await entered.Task;
+        await cache.DeleteAsync("one:other"); // a delete in the namespace: what the flight reads may be what it removed
+        var fresh = await cache.GetOrCreateAsync("one:key", () => Task.FromResult(new Item { N = 2 }));
+        gate.SetResult();
+        Assert.Equal(2, fresh.N);
+        Assert.Equal(1, (await old).N);
+        // and the old flight did not store its stale value over the new one
+        Assert.Equal(2, (await cache.GetAsync<Item>("one:key")).Value!.N);
+    }
+
+    [Fact]
     public async Task AFactoryThatThrows_CachesNothing_AndEveryWaitingCallerGetsTheError()
     {
         var cache = Make();
