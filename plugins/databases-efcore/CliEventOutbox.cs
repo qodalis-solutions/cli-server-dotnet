@@ -226,9 +226,12 @@ public sealed class CliEventOutboxRelay<TContext>(IServiceProvider services, Cli
     {
         // One cycle at a time in this process
         await _gate.WaitAsync(ct);
-        var (db, scope) = await OpenAsync();
+        TContext? db = null;
+        IAsyncDisposable? scope = null;
         try
         {
+            // Opening the context is inside the try: a failure here must not leave the gate held
+            (db, scope) = await OpenAsync();
             db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
             await EnsureTableAsync(db, ct);
             var bus = services.GetRequiredService<CliEventBus>();
@@ -265,7 +268,7 @@ public sealed class CliEventOutboxRelay<TContext>(IServiceProvider services, Cli
         }
         finally
         {
-            await CloseAsync(db, scope);
+            if (db != null) await CloseAsync(db, scope);
             _gate.Release();
         }
     }
