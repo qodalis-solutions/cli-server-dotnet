@@ -134,7 +134,9 @@ public sealed class RuntimeJob(JsonObject definition, int? definitionVersion, Ru
                 ["type"] = e.Type, ["id"] = e.Id, ["data"] = JsonSerializer.SerializeToNode(e.Data) ?? new JsonObject(),
                 ["timestamp"] = FlowTimeText(e.Timestamp), ["source"] = e.Source,
             };
-        var options = new FlowEvalOptions { SecretResolver = scope?.Resolve };
+        // Only a command or an HTTP job reads secrets (contract 22.2); a command line is rendered word by word
+        var options = new FlowEvalOptions { SecretResolver = JobDefinitionModel.SecretKinds.Contains(Kind) ? scope?.Resolve : null };
+        var commandSchema = new JsonObject { ["properties"] = new JsonObject { ["commands"] = new JsonObject { ["items"] = new JsonObject { ["format"] = "command" } } } };
         JsonNode? Render(JsonNode? value, JsonObject? schema = null)
         {
             try
@@ -149,7 +151,7 @@ public sealed class RuntimeJob(JsonObject definition, int? definitionVersion, Ru
         var run = (JsonObject)Definition["run"]!.DeepClone();
         var with = run["with"];
         run.Remove("with");
-        var rendered = (JsonObject)Render(run)!;
+        var rendered = (JsonObject)Render(run, commandSchema)!;
         if (with != null)
         {
             var schema = host?.Catalog().FirstOrDefault(c => c.Type == rendered["type"]?.GetValue<string>())?.ConfigSchema;

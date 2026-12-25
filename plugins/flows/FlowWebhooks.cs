@@ -126,7 +126,7 @@ public sealed partial class FlowWebhooks
 
         var version = await _store.GetVersionAsync(flow.Id, flow.PublishedVersion.Value, ct);
         var triggerNode = (version?.Definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => FlowModel.Text(n, "id") == FlowModel.TriggerNodeId);
-        var secret = SecretOf((triggerNode?["config"] as JsonObject)?["secret"]);
+        var secret = SecretOf((triggerNode?["config"] as JsonObject)?["secret"], flow.Name);
         if (secret != null)
         {
             var given = headers.TryGetValue("x-signature", out var sig) ? sig : "";
@@ -165,13 +165,17 @@ public sealed partial class FlowWebhooks
     }
 
     /// <summary>The signature secret: written out, or <c>{{ secrets.NAME }}</c> (a secret of the server).</summary>
-    private string? SecretOf(JsonNode? value)
+    private string? SecretOf(JsonNode? value, string flowName)
     {
         if (!FlowExpression.IsString(value, out var text) || text.Length == 0) return null;
         var reference = SecretRef().Match(text.Trim());
-        if (!reference.Success) return text;
-        var resolved = _secrets?.Invoke(reference.Groups[1].Value);
-        if (string.IsNullOrEmpty(resolved)) throw new FlowsException(500, "secret_missing", $"the secret {reference.Groups[1].Value} of the webhook is not set");
+        var resolved = reference.Success ? _secrets?.Invoke(reference.Groups[1].Value) : null;
+        if (string.IsNullOrEmpty(resolved))
+        {
+            // A secret that is missing, or written out as a literal (a definition older than that rule), makes the webhook unusable: nothing for the caller, the name in the log
+            _logger?.LogWarning("flows: the webhook of flow {Flow} is not configured: {Why}", flowName, reference.Success ? $"the secret {reference.Groups[1].Value} is not set" : "its secret is not a reference {{ secrets.NAME }}");
+            throw new FlowsException(503, "not_configured", "the webhook is not configured");
+        }
         return resolved;
     }
 

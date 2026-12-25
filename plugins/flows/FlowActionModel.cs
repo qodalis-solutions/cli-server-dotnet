@@ -91,7 +91,11 @@ public static class FlowActionModel
             if (!text.Contains("{{", StringComparison.Ordinal)) return;
             var roots = new HashSet<string>(StringComparer.Ordinal);
             foreach (var part in FlowExpression.ParseTemplate(text).Parts)
-                if (part.Node != null) FlowExpression.ExpressionRoots(part.Node, roots);
+            {
+                if (part.Node == null) continue;
+                FlowExpression.ExpressionRoots(part.Node, roots);
+                if (FlowExpression.ReadsSecrets(part.Node) && !FlowExpression.IsBareSecretReference(part.Node)) issues.Add(Issue("secret_expression", field, $"{field}: {FlowExpression.SecretExpressionMessage}"));
+            }
             foreach (var root in roots)
                 if (!allowed.Contains(root)) issues.Add(Issue("invalid_expression", field, $"{field}: {root} is not available here (use {string.Join(", ", allowed)})"));
         }

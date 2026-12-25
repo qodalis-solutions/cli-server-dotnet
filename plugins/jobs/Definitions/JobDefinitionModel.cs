@@ -322,7 +322,10 @@ public static class JobDefinitionModel
 
     /// <summary>The names a template of this job may read: <c>secrets</c> only when the flows plugin is there, <c>event</c> only for an <c>on_event</c> job.</summary>
     public static List<string> TemplateRoots(JsonObject definition, RunKindContext context) =>
-        ["params", "job", "run", .. (definition.ContainsKey("onEvent") ? new[] { "event" } : []), .. (context.Actions != null ? new[] { "secrets" } : [])];
+        ["params", "job", "run", .. (definition.ContainsKey("onEvent") ? new[] { "event" } : []), .. (context.Actions != null && SecretKinds.Contains(KindOf(definition)) ? new[] { "secrets" } : [])];
+
+    /// <summary>The kinds of job whose templates may read <c>secrets</c> (contract section 22.2): the two that send a value out of the process.</summary>
+    public static readonly IReadOnlyList<string> SecretKinds = ["command", "http"];
 
     /// <summary>Checks every text below <c>run</c> as a template (it parses, reads only the allowed names); keys are not templates.</summary>
     private static void CheckTemplates(JsonNode? value, string field, List<string> allowed, List<JobIssue> issues, RunKindContext context)
@@ -337,11 +340,16 @@ public static class JobDefinitionModel
             }
             var roots = new HashSet<string>(StringComparer.Ordinal);
             foreach (var part in FlowExpression.ParseTemplate(text).Parts)
-                if (part.Node != null) FlowExpression.ExpressionRoots(part.Node, roots);
+            {
+                if (part.Node == null) continue;
+                FlowExpression.ExpressionRoots(part.Node, roots);
+                if (FlowExpression.ReadsSecrets(part.Node) && !FlowExpression.IsBareSecretReference(part.Node)) issues.Add(Issue("secret_expression", field, $"{field}: {FlowExpression.SecretExpressionMessage}"));
+            }
             foreach (var root in roots)
             {
                 if (allowed.Contains(root)) continue;
-                if (root == "secrets" && context.Actions == null)
+                if (root == "secrets" && context.Actions != null) issues.Add(Issue("secret_not_allowed", field, $"{field}: only a command or an HTTP job can read secrets"));
+                else if (root == "secrets" && context.Actions == null)
                 {
                     if (!context.DeferActions) issues.Add(Issue("flows_required", field, $"{field}: secrets need the flows plugin"));
                 }

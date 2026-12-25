@@ -26,6 +26,9 @@ public sealed class CompiledNode
     /// <summary>The type was registered and <c>Inline</c> (pure) when compiled.</summary>
     public bool Inline { get; init; }
 
+    /// <summary>The step type reads <c>secrets</c> in its settings (contract 22.2).</summary>
+    public bool Secrets { get; init; }
+
     public required CompiledPolicy Policy { get; init; }
 
     public required FlowConfigRenderer Render { get; init; }
@@ -72,6 +75,14 @@ public static class FlowCompiler
     {
         if (FlowExpression.IsString(value, out var text))
         {
+            // A verbatim field (the SQL of databases.query) is never a template: the text goes to the step as written
+            if (schema?["verbatim"] is JsonValue v && v.TryGetValue(out bool verbatim) && verbatim) return (_, _) => JsonValue.Create(text);
+            if (schema?["format"] is JsonValue c && c.TryGetValue(out string? commandFormat) && commandFormat == "command")
+            {
+                // Parsed now, so a template that does not parse is a compile error rendered later, as for any other field
+                FlowExpression.ParseTemplate(text);
+                return (context, options) => JsonValue.Create(FlowExpression.RenderCommandTemplate(text, context, options));
+            }
             if (schema?["format"] is JsonValue f && f.TryGetValue(out string? format) && format == "expression")
             {
                 if (text.Trim().Length == 0) return (_, _) => JsonValue.Create("");
@@ -154,6 +165,7 @@ public static class FlowCompiler
             Config = config,
             Schema = schema,
             Inline = step?.Inline == true,
+            Secrets = step?.Secrets == true,
             Policy = new CompiledPolicy(
                 Number("retries", FlowModel.DefaultRetries),
                 Duration("retryDelay", FlowModel.DefaultRetryDelay, 30_000),

@@ -22,6 +22,7 @@ public sealed class MessagingFlowSteps(ICliMessaging messaging) : IFlowStepProvi
         Icon = "✉️",
         Description = "Sends an email, SMS, push or chat message through the messaging plugin (queued; the delivery log shows what happened)",
         Ports = ["out"],
+        Secrets = true,
         ConfigSchema = new JsonObject
         {
             ["type"] = "object",

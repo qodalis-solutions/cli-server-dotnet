@@ -182,8 +182,8 @@ public static class FlowBuiltInSteps
         Trigger("trigger.webhook", "Webhook", "🪝", "Starts when `POST /api/qcli/flows/hooks/<token>` is called (the token is the credential; `GET /flows/{id}/webhook` shows it to who may edit). The JSON body is trigger.data, the headers trigger.headers",
             Obj(Props(("secret", Str("Secret", J(("description", "Optional: calls must carry X-Signature: sha256=<hmac of the body>. Write {{ secrets.NAME }} to use a secret of the server")))))));
 
-        void Step(string type, string title, string group, string icon, string description, IReadOnlyList<string> ports, JsonObject schema, JsonObject? output = null, bool inline = false, string[]? permissions = null, Func<JsonObject, IReadOnlyList<string>>? portsOf = null) =>
-            registry.Register(new FlowStepType { Type = type, Title = title, Group = group, Icon = icon, Description = description, Ports = ports, PortsOf = portsOf, Inline = inline, ConfigSchema = schema, OutputSchema = output, RequiredPermissions = permissions ?? [] });
+        void Step(string type, string title, string group, string icon, string description, IReadOnlyList<string> ports, JsonObject schema, JsonObject? output = null, bool inline = false, string[]? permissions = null, Func<JsonObject, IReadOnlyList<string>>? portsOf = null, bool secrets = false) =>
+            registry.Register(new FlowStepType { Type = type, Title = title, Group = group, Icon = icon, Description = description, Ports = ports, PortsOf = portsOf, Inline = inline, Secrets = secrets, ConfigSchema = schema, OutputSchema = output, RequiredPermissions = permissions ?? [] });
 
         Step("control.set", "Set variables", "control", "📝", "Sets variables: the rendered values are merged into `vars`", ["out"],
             Obj(Props(("values", J(("type", "object"), ("title", "Values"), ("description", "Name to value; strings are templates")))), "values"), J(("type", "object")), inline: true);
@@ -212,7 +212,7 @@ public static class FlowBuiltInSteps
 
         Step("action.command", "Run a command", "action", "💻", "Runs a terminal command as the flow; a non-zero exit is the error `command_failed`", ["out"],
             Obj(Props(("command", Str("Command", J(("format", "command"))))), "command"),
-            Obj(Props(("exitCode", J(("type", "integer"))), ("outputs", J(("type", "array"))), ("text", J(("type", "string"))))), permissions: ["commands:execute"]);
+            Obj(Props(("exitCode", J(("type", "integer"))), ("outputs", J(("type", "array"))), ("text", J(("type", "string"))))), permissions: ["commands:execute"], secrets: true);
         Step("action.http", "HTTP request", "action", "🌐", "Calls an HTTP API (public hosts only; `httpAllowedHosts` narrows them)", ["out"],
             Obj(Props(
                 ("method", Str("Method", J(("enum", Arr("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")), ("default", "GET")))),
@@ -220,7 +220,7 @@ public static class FlowBuiltInSteps
                 ("headers", J(("type", "object"), ("title", "Headers"))),
                 ("body", J(("title", "Body"), ("description", "A string is sent as is, anything else as JSON"))),
                 ("expectStatus", J(("type", "array"), ("title", "Expected status"), ("description", "Codes or classes such as 200, \"2xx\"; default 2xx"), ("items", J(("type", "string")))))), "url"),
-            Obj(Props(("status", J(("type", "integer"))), ("headers", J(("type", "object"))), ("body", new JsonObject()), ("truncated", J(("type", "boolean"))))), permissions: ["http:request"]);
+            Obj(Props(("status", J(("type", "integer"))), ("headers", J(("type", "object"))), ("body", new JsonObject()), ("truncated", J(("type", "boolean"))))), permissions: ["http:request"], secrets: true);
         Step("action.publishEvent", "Publish an event", "action", "📣", "Publishes an event on the server's bus (source `flows`)", ["out"],
             Obj(Props(("event", Str("Event", J(("format", "event-type")))), ("data", J(("type", "object"), ("title", "Data")))), "event"),
             Obj(Props(("id", J(("type", "string"))))), permissions: ["events:publish"]);
