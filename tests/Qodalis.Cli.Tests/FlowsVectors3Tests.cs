@@ -26,7 +26,7 @@ public sealed class FlowsVectors3Tests
     [Fact]
     public void TheFilesHaveTheirCases()
     {
-        Assert.Equal(17, ((JsonArray)FlowVectors.Load(Engine)["cases"]!).Count);
+        Assert.Equal(22, ((JsonArray)FlowVectors.Load(Engine)["cases"]!).Count);
         Assert.Equal(25, ((JsonArray)FlowVectors.Load(Validation)["cases"]!).Count);
         Assert.Equal(24, ((JsonArray)FlowVectors.Load(Expression)["cases"]!).Count);
         Assert.Equal(9, ((JsonArray)FlowVectors.Load(Actions)["cases"]!).Count);

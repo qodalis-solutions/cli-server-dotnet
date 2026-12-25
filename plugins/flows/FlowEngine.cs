@@ -68,6 +68,9 @@ internal sealed class FlowRunState
     /// <summary>The active time (milliseconds) the run used in earlier claims: <c>maxRunSeconds</c> counts it, so a reclaimed run does not get a new budget.</summary>
     public long ActiveMs { get; set; }
 
+    /// <summary>Debug runs only: the pause rules, breakpoints and mocks (contract 23.3).</summary>
+    public FlowDebugState? Debug { get; set; }
+
     /// <summary>The last failure that was routed on (an error branch or <c>continue</c>): <c>{ step, code, message }</c>, <c>run.error</c> in the context.</summary>
     public JsonObject? LastError { get; set; }
 
@@ -81,6 +84,7 @@ internal sealed class FlowRunState
             Steps = json["steps"] is JsonObject steps ? (JsonObject)steps.DeepClone() : new JsonObject(),
             StepCount = FlowExpression.IsNumber(json["stepCount"], out var count) ? (int)count : 0,
             ActiveMs = FlowExpression.IsNumber(json["activeMs"], out var active) ? (long)active : 0,
+            Debug = json["debug"] is JsonObject debug ? FlowDebugState.Parse(debug) : null,
             LastError = json["lastError"] is JsonObject lastError ? (JsonObject)lastError.DeepClone() : null,
         };
         foreach (var token in (json["tokens"] as JsonArray ?? []).OfType<JsonObject>())
@@ -123,6 +127,7 @@ internal sealed class FlowRunState
             ["stepCount"] = StepCount,
         };
         if (ActiveMs > 0) json["activeMs"] = ActiveMs;
+        if (Debug != null) json["debug"] = Debug.ToJson();
         if (LastError != null) json["lastError"] = LastError.DeepClone();
         return json;
     }
@@ -203,16 +208,19 @@ public sealed class FlowEngine
         public string StartedAt { get; set; } = "";
         public string? CompletedAt { get; set; }
 
+        /// <summary>Only a debug run's row has one (contract 23.2).</summary>
+        public JsonObject? Trace { get; set; }
+
         public FlowRunStepRecord ToRecord(string runId) => new()
         {
             RunId = runId, Seq = Seq, NodeId = NodeId, Type = Type, Status = Status, Visit = Visit, Attempt = Attempt, Port = Port, Input = Input?.DeepClone(), Output = Output?.DeepClone(),
-            Error = (JsonObject?)Error?.DeepClone(), StartedAt = StartedAt, CompletedAt = CompletedAt,
+            Error = (JsonObject?)Error?.DeepClone(), StartedAt = StartedAt, CompletedAt = CompletedAt, Trace = Trace == null ? null : FlowTrace.Seal(Trace),
         };
 
         public static StepRow From(FlowRunStepRecord r) => new()
         {
             Seq = r.Seq, NodeId = r.NodeId, Type = r.Type, Visit = r.Visit, Status = r.Status, Attempt = r.Attempt, Port = r.Port, Input = r.Input?.DeepClone(), Output = r.Output?.DeepClone(),
-            Error = (JsonObject?)r.Error?.DeepClone(), StartedAt = r.StartedAt, CompletedAt = r.CompletedAt,
+            Error = (JsonObject?)r.Error?.DeepClone(), StartedAt = r.StartedAt, CompletedAt = r.CompletedAt, Trace = (JsonObject?)r.Trace?.DeepClone(),
         };
     }
 
@@ -394,8 +402,75 @@ public sealed class FlowEngine
                 await FinishAsync(w, FlowRunStatuses.Failed, null, Error("step_limit", $"a run may enter at most {maxSteps} steps", node.Id));
                 return;
             }
+            if (w.Run.Debug && !entered && !await DebugGateAsync(w, node, tok)) return;
+            // a gate that released the pause changed the token (it is no longer a wait)
+            tok = state.Tokens.Count > 0 ? state.Tokens[0] : tok;
             if (!await RunNodeAsync(w, node, tok, entered)) return;
         }
+    }
+
+    /// <summary>
+    /// A debug run before a step (contract 23.3): a token that was paused here is released by the debugger's answer (<c>step</c>, <c>continue</c> or <c>stop</c>; silence for an hour
+    /// cancels the run with <c>debug_timeout</c>), and a run that should pause (first, each, a breakpoint, after a <c>step</c>) parks as a signal wait with the step not yet run.
+    /// False when the run stopped here.
+    /// </summary>
+    private async Task<bool> DebugGateAsync(Work w, CompiledNode node, FlowToken tok)
+    {
+        var debug = w.State.Debug ??= new FlowDebugState();
+        if (tok.Pause)
+        {
+            var answer = tok.Result;
+            if (answer == null)
+            {
+                await FinishAsync(w, FlowRunStatuses.Cancelled, null, Error("debug_timeout", "the run stood paused for more than an hour", node.Id));
+                return false;
+            }
+            var output = answer["output"] as JsonObject;
+            var action = FlowModel.Text(output, "action");
+            if (output?["breakpoints"] is JsonArray breakpoints) debug.Breakpoints = [.. breakpoints.Select(b => FlowExpression.ToText(b))];
+            if (output?["mocks"] is JsonObject mocks) debug.Mocks = (JsonObject)mocks.DeepClone();
+            w.State.Tokens = [new FlowToken(tok.Id, tok.NodeId, tok.Visit, tok.Attempt, From: tok.From, Via: tok.Via)];
+            if (action == "stop")
+            {
+                w.State.Tokens = [];
+                await FinishAsync(w, FlowRunStatuses.Cancelled, null, null);
+                return false;
+            }
+            if (action == "continue")
+            {
+                debug.Pause = null;
+                debug.Stepping = false;
+            }
+            else debug.Stepping = true;
+            debug.Released = $"{node.Id}:{tok.Visit}";
+            return true;
+        }
+        if (debug.Released == $"{node.Id}:{tok.Visit}") return true;
+        var pause = debug.Stepping || debug.Pause == "each" || (debug.Pause == "first" && w.State.StepCount == 0) || debug.Breakpoints.Contains(node.Id);
+        if (!pause) return true;
+        w.State.Tokens = [new FlowToken(tok.Id, tok.NodeId, tok.Visit, tok.Attempt, true, true, From: tok.From, Via: tok.Via, Pause: true)];
+        await ParkAsync(w, Iso(Now() + FlowTrace.PauseTimeout));
+        return false;
+    }
+
+    private JsonObject? TraceOf(Work w, StepRow row) => w.Run.Debug ? row.Trace ??= FlowTrace.New() : null;
+
+    private void TraceEvent(Work w, StepRow row, string what, string? detail = null)
+    {
+        if (TraceOf(w, row)?["events"] is not JsonArray events) return;
+        var item = new JsonObject { ["at"] = Iso(), ["what"] = what };
+        if (detail != null) item["detail"] = w.Masker.Text(detail);
+        events.Add(item);
+    }
+
+    /// <summary>What a step decided (23.2): the test of an <c>if</c>, the value a <c>switch</c> read, a loop's turn.</summary>
+    private void Decide(Work w, CompiledNode node, StepRow row, string port, JsonNode? output)
+    {
+        var trace = TraceOf(w, row)!;
+        string Source(string key) => FlowExpression.ToText(node.Config[key]);
+        if (node.Type == "control.if") trace["decision"] = new JsonObject { ["expression"] = Source("condition"), ["value"] = (output as JsonObject)?["result"]?.DeepClone(), ["port"] = port };
+        else if (node.Type == "control.switch") trace["decision"] = new JsonObject { ["expression"] = Source("value"), ["value"] = (row.Input as JsonObject)?["value"]?.DeepClone(), ["port"] = port };
+        else if (node.Type == "control.loop") trace["decision"] = new JsonObject { ["expression"] = "items", ["value"] = output?.DeepClone(), ["port"] = port };
     }
 
     private int MaxRunSeconds => _options.Settings.MaxRunSeconds ?? FlowsServiceSettings.DefaultMaxRunSeconds;
@@ -526,6 +601,21 @@ public sealed class FlowEngine
             row.CompletedAt = null;
         }
 
+        if (w.Run.Debug)
+        {
+            var trace = TraceOf(w, row)!;
+            if (trace["vars"] == null) trace["vars"] = FlowTrace.Vars(w.State.Vars, v => w.Masker.Value(v));
+            TraceEvent(w, row, "started", tok.Attempt > 1 ? $"attempt {tok.Attempt}" : null);
+            if (w.State.Debug?.Mocks[node.Id] is JsonObject mock)
+            {
+                trace["mocked"] = true;
+                var mockPort = FlowModel.Text(mock, "port") ?? "out";
+                TraceEvent(w, row, "mocked", $"port {mockPort}");
+                row.Input = null;
+                SetRow(w, row);
+                return await ApplyResultAsync(w, node, tok, row, FlowStepResult.Next(mockPort, mock["output"]?.DeepClone()));
+            }
+        }
         var step = _options.Registry.Get(node.Type);
         FlowStepExecutor? scripted = null;
         _options.Executors?.TryGetValue(node.Id, out scripted);
@@ -560,6 +650,7 @@ public sealed class FlowEngine
             }
         }
         row.Input = LimitRow(w.Masker.Value(rendered));
+        if (w.Run.Debug && rendered != null && failure == null) TraceOf(w, row)!["evaluations"] = FlowTrace.Evaluations(node.Config, rendered, node.Schema, v => w.Masker.Value(v));
         SetRow(w, row);
 
         if (failure != null) return await FailStepAsync(w, node, tok, row, failure);
@@ -579,6 +670,7 @@ public sealed class FlowEngine
             if (error is StepCancelledException)
             {
                 // The step ends cancelled (what it returns is discarded); the loop then ends the run cancelled
+                TraceEvent(w, row, "aborted", "the run was cancelled");
                 row.Status = FlowRunStepStatuses.Cancelled;
                 row.CompletedAt = Iso();
                 row.Error = null;
@@ -806,6 +898,9 @@ public sealed class FlowEngine
             row.CompletedAt = null;
             row.Error = null;
             if (wait.Note != null) row.Output = LimitRow(w.Masker.Value(wait.Note));
+            if (w.Run.Debug)
+                TraceEvent(w, row, "parked", wait.Note is JsonObject { } parkNote && FlowExpression.IsString(parkNote["event"], out var parkEvent) ? $"event {parkEvent}"
+                    : wait.Signal ? $"signal{(wait.Until != null ? $", until {wait.Until}" : "")}" : $"until {wakeAt}");
             SetRow(w, row);
             state.Tokens = [new FlowToken(tok.Id, node.Id, tok.Visit, tok.Attempt, true, wait.Signal, From: tok.From, Via: tok.Via)];
             return await ParkAsync(w, wakeAt);
@@ -836,6 +931,7 @@ public sealed class FlowEngine
         row.Output = LimitRow(w.Masker.Value(output));
         row.Error = null;
         row.CompletedAt = Iso();
+        if (w.Run.Debug && !(row.Trace?["mocked"] is JsonValue m && m.TryGetValue<bool>(out var wasMocked) && wasMocked)) Decide(w, node, row, next.Port, output);
         SetRow(w, row);
         state.Steps[node.Id] = new JsonObject { ["output"] = output?.DeepClone() };
         if (next.Vars != null)
@@ -851,15 +947,17 @@ public sealed class FlowEngine
     {
         var error = new JsonObject { ["code"] = failure.Code, ["message"] = w.Masker.Text(failure.Message) };
         row.Error = error;
+        if (failure.Code == "step_timeout") TraceEvent(w, row, "timed out", FlowExpression.ToText(error["message"]));
         if (failure.Output != null) row.Output = LimitRow(w.Masker.Value(failure.Output));
         var policy = node.Policy;
         if (!endRun && !NeverRetried.Contains(failure.Code) && tok.Attempt <= policy.Retries)
         {
             row.Status = FlowRunStepStatuses.Waiting;
             row.CompletedAt = null;
+            var delay = RetryDelayMs(policy.RetryStrategy, policy.RetryDelayMs, tok.Attempt);
+            TraceEvent(w, row, "retry scheduled", $"{FlowExpression.ToText(error["message"])}; next attempt at {Iso(Now().AddMilliseconds(delay))}");
             SetRow(w, row);
             w.State.Tokens = [new FlowToken(tok.Id, node.Id, tok.Visit, tok.Attempt + 1, From: tok.From, Via: tok.Via)];
-            var delay = RetryDelayMs(policy.RetryStrategy, policy.RetryDelayMs, tok.Attempt);
             return await ParkAsync(w, Iso(Now().AddMilliseconds(delay)));
         }
         row.Status = FlowRunStepStatuses.Failed;
@@ -929,6 +1027,12 @@ public sealed class FlowEngine
             // Woken by a signal: its result decides the port; woken by the clock: the step timed out
             var port = delivered != null ? FlowModel.Text(delivered, "port") ?? "out" : "timeout";
             var signalled = delivered != null ? delivered["output"]?.DeepClone() : new JsonObject { ["timedOut"] = true };
+            if (w.Run.Debug)
+            {
+                TraceEvent(w, row, "resumed", delivered != null ? $"signal: {port}" : "timer");
+                if (delivered == null) TraceEvent(w, row, "timed out", "no signal came before the deadline");
+                if (node.Type == "human.task") TraceOf(w, row)!["decision"] = new JsonObject { ["expression"] = "outcome", ["value"] = port, ["port"] = port };
+            }
             row.Status = FlowRunStepStatuses.Completed;
             row.Port = port;
             row.Output = LimitRow(w.Masker.Value(signalled));
@@ -942,6 +1046,7 @@ public sealed class FlowEngine
             return true;
         }
         var resumedAt = Iso();
+        TraceEvent(w, row, "resumed", "timer");
         var output = new JsonObject { ["resumedAt"] = resumedAt };
         row.Status = FlowRunStepStatuses.Completed;
         row.Port = "out";
