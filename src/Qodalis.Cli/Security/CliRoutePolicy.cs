@@ -208,7 +208,9 @@ public static class CliRoutePolicy
             var rest = path.Length > "/api/v1/qcli/events/".Length ? path["/api/v1/qcli/events/".Length..] : "";
             var first = rest.Split('/')[0];
             if (first == "publish") return new(true, false, EventsPublish, false);
-            if (first is "connections" or "dead-letters" or "subscribers") return new(true, false, EventsAdmin, false);
+            if (first is "connections" or "dead-letters" or "subscribers" or "stats") return new(true, false, EventsAdmin, false);
+            // The numbers of one type (`/types/<type>/stats`); `/history?subscriber=` is admin too, which the route checks itself
+            if (first == "types" && rest.EndsWith("/stats", StringComparison.Ordinal)) return new(true, false, EventsAdmin, false);
             // Custom types: read to list, admin to change; catalog, transport and history are read
             if (first == "types" && !isGet) return new(true, false, EventsAdmin, false);
             return new(true, false, EventsRead, false);

@@ -107,12 +107,21 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
     [HttpGet("transport")]
     public async Task<IActionResult> GetTransport(CancellationToken ct) => Ok(await api.TransportAsync(ct));
 
-    /// <summary>The last events this copy saw, newest first.</summary>
+    /// <summary>The last events this copy saw, newest first; <c>subscriber=&lt;key&gt;</c> asks what one subscriber received (<c>events:admin</c>; <c>recorded: false</c> unless the transport records deliveries).</summary>
     [HttpGet("history")]
-    public IActionResult GetHistory([FromQuery] string? type = null, [FromQuery] string? q = null, [FromQuery] string? correlationId = null)
+    public async Task<IActionResult> GetHistory([FromQuery] string? type = null, [FromQuery] string? q = null, [FromQuery] string? correlationId = null, [FromQuery] string? subscriber = null, CancellationToken ct = default)
     {
         CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
+        if (!string.IsNullOrEmpty(subscriber))
+        {
+            if (!api.Can(Caller, CliRoutePolicy.EventsAdmin)) return StatusCode(403, new { error = $"forbidden: missing permission {CliRoutePolicy.EventsAdmin}" });
+            return await Stats(async () =>
+            {
+                var (items, total, recorded) = await api.SubscriberHistoryAsync(subscriber, Caller, page, size, ct);
+                return new { items = items.Select(e => api.View(e, true)), total, recorded };
+            });
+        }
         var (items, total) = api.History(type, q, correlationId, Caller, page, size);
         return Ok(new { items, total });
     }
@@ -134,6 +143,59 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
         if (bad != null) return bad;
         var (items, total, incomplete) = await api.SubscribersAsync(new CliEventSubscribersQuery(page, size, type, kind, q), Caller, ct);
         return Ok(new CliEventSubscribersAnswer(items, total, incomplete ? true : null));
+    }
+
+    private async Task<IActionResult> Stats(Func<Task<object>> answer)
+    {
+        try
+        {
+            return Ok(await answer());
+        }
+        catch (CliStatsInputException e)
+        {
+            return BadRequest(new { error = e.Message, field = e.Field, code = "invalid_request" });
+        }
+        catch (CliStatsLookupException e)
+        {
+            return StatusCode(e.Status, e.Field != null ? new { error = e.Message, field = e.Field, code = e.Code } : new { error = e.Message, code = e.Code });
+        }
+    }
+
+    /// <summary>The numbers of the events: totals, the busiest types, the subscribers that need attention first (<c>events:admin</c>; <c>?types=</c> and <c>?subscribers=</c> 1 to 100, default 10; <c>enabled: false</c> when switched off).</summary>
+    [HttpGet("stats")]
+    public Task<IActionResult> GetStats([FromQuery] string? types = null, [FromQuery] string? subscribers = null, CancellationToken ct = default) =>
+        Stats(() => api.StatsAsync(types, subscribers, Caller, ct));
+
+    /// <summary>The history of the totals, of one <c>type</c> or of one <c>subscriber</c> key: 10-second points within the last hour, else 5-minute buckets.</summary>
+    [HttpGet("stats/history")]
+    public Task<IActionResult> GetStatsHistory([FromQuery] string? from = null, [FromQuery] string? to = null, [FromQuery] string? step = null, [FromQuery] string? type = null, [FromQuery] string? subscriber = null) =>
+        Stats(() => Task.FromResult(api.StatsHistory(from, to, step, type, subscriber)));
+
+    /// <summary>The numbers of one event type and its last hour.</summary>
+    [HttpGet("types/{type}/stats")]
+    public Task<IActionResult> GetTypeStats(string type) => Stats(() => Task.FromResult(api.TypeStats(type)));
+
+    /// <summary>The numbers of one subscriber and its last hour; the key as the list gives it (the raw path segment, or decoded once, or in its route form).</summary>
+    [HttpGet("subscribers/{key}/stats")]
+    public Task<IActionResult> GetSubscriberStats(string key, CancellationToken ct = default) => Stats(() => api.SubscriberStatsAsync(KeySpellings(key), Caller, ct));
+
+    /// <summary>
+    /// A key is already URL-safe (<c>shop~order%3A%2A</c>): the raw path segment is the key, a client that encoded it once more is understood too. The route value is the
+    /// segment decoded once, so its parts are encoded again as a last resort.
+    /// </summary>
+    private List<string> KeySpellings(string routeValue)
+    {
+        var spellings = new List<string>();
+        var raw = HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestFeature>()?.RawTarget?.Split('?')[0];
+        if (!string.IsNullOrEmpty(raw) && raw.Split('/') is { Length: >= 2 } parts && parts[^1] == "stats" && parts[^2].Length > 0)
+        {
+            var segment = parts[^2];
+            spellings.Add(segment);
+            try { spellings.Add(Uri.UnescapeDataString(segment)); } catch (UriFormatException) { }
+        }
+        spellings.Add(routeValue);
+        spellings.Add(string.Join('~', routeValue.Split('~').Select(Uri.EscapeDataString)));
+        return [.. spellings.Distinct(StringComparer.Ordinal)];
     }
 
     /// <summary>The dead letters of a group.</summary>

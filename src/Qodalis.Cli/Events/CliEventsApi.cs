@@ -21,7 +21,7 @@ public sealed record CliEventView(string Id, string Type, string Timestamp, stri
 /// What the events routes and the <c>events</c> command share (contract section 9): the catalog as a caller may see it, publishing by hand,
 /// the history shown by audience, the transport, the connected sockets and the dead letters. Permission checks are the routes'.
 /// </summary>
-public sealed class CliEventsApi(CliEventBus bus, CliEventCatalog catalog, CliEventCustomTypes custom, ICliEventSocketManager sockets, CliServerOptions options, IServiceProvider services, CliEventSubscribersRegistry? subscribers = null)
+public sealed partial class CliEventsApi(CliEventBus bus, CliEventCatalog catalog, CliEventCustomTypes custom, ICliEventSocketManager sockets, CliServerOptions options, IServiceProvider services, CliEventSubscribersRegistry? subscribers = null)
 {
     /// <summary>The principal as the server knows it now (a long listener asks every few seconds); null when its session ended. A server without an auth bridge keeps it as it is.</summary>
     public async Task<CliPrincipal?> RevalidateAsync(CliPrincipal? principal)
