@@ -109,6 +109,25 @@ public sealed class RabbitEventTransportTests : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task GroupsAddedWhileTheTransportConnects_AreAttachedOnce_SoEachEventIsHandledOnce()
+    {
+        for (var round = 0; round < 5; round++)
+        {
+            var group = $"t.race{round}";
+            Remember(group);
+            var (a, _) = Copy($"copy-a{round}");
+            var handled = 0;
+            var start = Task.Run(() => a.StartAsync());
+            a.Subscribe("t:*", (_, _) => { Interlocked.Increment(ref handled); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = group });
+            await start;
+            await a.PublishAsync($"t:{round}");
+            Assert.True(await UntilAsync(() => Volatile.Read(ref handled) >= 1));
+            await Task.Delay(150);
+            Assert.Equal(1, Volatile.Read(ref handled));
+        }
+    }
+
+    [SkippableFact]
     public async Task AGroupOfBothCopies_DeliversEachEventOnceInTotal()
     {
         Remember("t.work");
