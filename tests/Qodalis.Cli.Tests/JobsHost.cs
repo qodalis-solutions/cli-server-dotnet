@@ -174,6 +174,9 @@ internal sealed class JobsHost : IAsyncDisposable
         throw new TimeoutException($"the runs of {name} did not finish");
     }
 
+    /// <summary>Waits until the job released its run slot. A run is saved as finished a moment before its slot is free, and an event or trigger in between is skipped (the Skip policy), so wait for the slot before the next one.</summary>
+    public Task IdleAsync(string name) => Scheduler.WhenIdleAsync($"def:{name}").WaitAsync(TimeSpan.FromSeconds(30));
+
     public async Task<int> RunCountAsync(string name) => (await Service<ICliJobStorageProvider>().GetExecutionsAsync($"def:{name}", 50)).Total;
 
     public static async Task<T> WaitAsync<T>(Func<T?> read, int ms = 30000) where T : class

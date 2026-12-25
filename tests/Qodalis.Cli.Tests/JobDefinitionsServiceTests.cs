@@ -530,9 +530,13 @@ public class JobDefinitionsServiceTests : IDisposable
         Assert.DoesNotContain("echo big", h.Ran);
         await h.FinishedAsync("exact");
         await h.FinishedAsync("space");
+        // the slot of a finished run is released a moment after it is saved: an event before that would be skipped
+        await h.IdleAsync("exact");
+        await h.IdleAsync("space");
         await bus.PublishAsync("thing:other", new { n = 5 });
         await JobsHost.WaitAsync(() => h.Ran.Count(r => r == "echo space") == 2);
         await h.FinishedAsync("space", 2);
+        await h.IdleAsync("space");
         await bus.PublishAsync("thing:happened", new { n = 5 });
         // the jobs of one event start independently: wait for each of them
         await JobsHost.WaitAsync(() => h.Ran.Contains("echo big") && h.Ran.Count(r => r == "echo exact") == 2);
