@@ -26,7 +26,7 @@ public sealed class EventsRabbitMqPluginEntry : ICliPluginEntry
         new()
         {
             Key = "exchange", Label = "Exchange", Type = CliConfigEntryTypes.String, Default = "qcli.events", RequiresRestart = true, Validation = new CliConfigValidation { Max = 100 },
-            Description = "The topic exchange (and the prefix of the queues). Default qcli.events, or qcli.events.<id> with a deployment id (QCLI_DEPLOYMENT_ID). Every deployment that shares this broker needs its own",
+            Description = "The topic exchange (and the prefix of the queues). Default qcli.events.<id> (the deployment id, QCLI_DEPLOYMENT_ID, is `default` when not set). Every deployment that shares this broker needs its own",
         },
         new()
         {

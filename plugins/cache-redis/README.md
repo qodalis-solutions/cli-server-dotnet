@@ -21,7 +21,7 @@ cli.AddCacheRedis(o => o.Url = "redis://localhost:6379");
 | Setting | Default | |
 |---|---|---|
 | `url` (secret) | `QCLI_CACHE_REDIS_URL`, else the app's `IConnectionMultiplexer` | `redis://[:password@]host:6379/0`, `rediss://` for TLS |
-| `keyPrefix` | `qcli:cache:`, or `qcli:cache:<id>:` with a deployment id | prepended to every key |
+| `keyPrefix` | `qcli:cache:<id>:` (the id is `default` without the option) | prepended to every key |
 | `mode` | `hybrid` | `hybrid` or `redis` (`QCLI_CACHE_BACKEND` overrides it) |
 
 A connection registered by the host (`IConnectionMultiplexer`) is used when no url is set; the plugin never disposes a connection it did not create.
@@ -40,7 +40,7 @@ Tests need a Redis: `docker run --rm -d -p 56380:6379 redis:7` and `QCLI_TEST_RE
 ## Security and sharing a Redis
 
 - **Every deployment that shares a Redis with another needs its own deployment id** (`QCLI_DEPLOYMENT_ID` or `SetDeploymentId`: letters, digits, `-` and `_`, at most 32), which becomes part of the
-  default key prefix: staging and production on one Redis would otherwise read each other's entries (answers, schemas, Plugin store lists).
+  default key prefix (`default` without it, so the prefix is always `qcli:cache:<id>:`): staging and production on one Redis would otherwise read each other's entries (answers, schemas, Plugin store lists).
 - **Whoever can write to the Redis can change what the server answers from it** (public answers, schemas, store lists). Give the Redis a password, keep it on a private network, and do not share it
   with a less trusted deployment.
 - Who a caller is is never kept in Redis: the users plugin's principals live in each server's own memory (`cache.Local`), so Redis cannot sign anyone in or decide a permission.

@@ -228,5 +228,13 @@ public class DeploymentIdTests
     }
 
     [Fact]
-    public void WithoutAnId_NoneIsSet() => Assert.Null(new Qodalis.Cli.Security.CliServerOptions().ResolveDeploymentId());
+    public void WithoutAnId_ItIsDefault() => Assert.Equal("default", new Qodalis.Cli.Security.CliServerOptions().ResolveDeploymentId());
+
+    [Fact]
+    public void WithoutAnId_TheRedisPrefixAndTheExchangeCarryDefault()
+    {
+        var id = new Qodalis.Cli.Security.CliServerOptions().ResolveDeploymentId();
+        Assert.Equal("qcli:cache:default:", Qodalis.Cli.Plugin.Cache.Redis.CacheRedisExtensions.KeyPrefix(null, id));
+        Assert.Equal("qcli.events.default", Qodalis.Cli.Plugin.Events.RabbitMq.RabbitEventsExtensions.Exchange(null, id));
+    }
 }

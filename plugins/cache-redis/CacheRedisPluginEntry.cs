@@ -22,7 +22,7 @@ public sealed class CacheRedisPluginEntry : ICliPluginEntry
         new()
         {
             Key = "keyPrefix", Label = "Key prefix", Type = CliConfigEntryTypes.String, Default = RedisCacheStore.DefaultKeyPrefix, RequiresRestart = true, Validation = new CliConfigValidation { Max = 200 },
-            Description = "Prepended to every key: <prefix><key>. Default qcli:cache:, or qcli:cache:<id>: with a deployment id (QCLI_DEPLOYMENT_ID). Every deployment that shares this Redis needs its own",
+            Description = "Prepended to every key: <prefix><key>. Default qcli:cache:<id>: (the deployment id, QCLI_DEPLOYMENT_ID, is `default` when not set). Every deployment that shares this Redis needs its own",
         },
         new()
         {

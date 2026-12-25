@@ -12,7 +12,7 @@ public sealed class CacheRedisOptions
     /// <summary>The Redis URL; default the environment variable <c>QCLI_CACHE_REDIS_URL</c>, else the app's <see cref="IConnectionMultiplexer"/> from the container.</summary>
     public string? Url { get; set; }
 
-    /// <summary>Prepended to every key; default <c>qcli:cache:</c>, or <c>qcli:cache:&lt;id&gt;:</c> with a deployment id.</summary>
+    /// <summary>Prepended to every key; default <c>qcli:cache:&lt;id&gt;:</c> (the deployment id is <c>default</c> without the option).</summary>
     public string? KeyPrefix { get; set; }
 
     /// <summary><c>hybrid</c> (default: Redis with a memory in front) or <c>redis</c>. <c>QCLI_CACHE_BACKEND</c> overrides it.</summary>
@@ -50,10 +50,10 @@ public static class CacheRedisExtensions
         return builder.AddInstalledPlugin(typeof(RedisCacheStore).Assembly);
     }
 
-    /// <summary>The key prefix: the setting when given, else <c>qcli:cache:</c> with the deployment id (<c>qcli:cache:&lt;id&gt;:</c>) when there is one.</summary>
+    /// <summary>The key prefix: the setting when given, else <c>qcli:cache:&lt;id&gt;:</c>; the deployment id is <c>default</c> without the option (contract 25).</summary>
     public static string KeyPrefix(string? setting, string? deploymentId)
     {
         if (!string.IsNullOrWhiteSpace(setting) && setting != RedisCacheStore.DefaultKeyPrefix) return setting;
-        return string.IsNullOrEmpty(deploymentId) ? RedisCacheStore.DefaultKeyPrefix : $"{RedisCacheStore.DefaultKeyPrefix}{deploymentId}:";
+        return $"{RedisCacheStore.DefaultKeyPrefix}{(string.IsNullOrEmpty(deploymentId) ? "default" : deploymentId)}:";
     }
 }

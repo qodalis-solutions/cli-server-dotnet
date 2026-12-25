@@ -15,7 +15,7 @@ namespace Qodalis.Cli.Cache;
 public sealed class DistributedCacheStore(IDistributedCache cache, TimeProvider? time = null, string? deploymentId = null) : ICliCacheStore
 {
     // Deployments that share one distributed cache keep to their own keys: the deployment id is part of every key (contract 22)
-    private readonly string _root = string.IsNullOrEmpty(deploymentId) ? "qcache:" : $"qcache:{deploymentId}:";
+    private readonly string _root = $"qcache:{(string.IsNullOrEmpty(deploymentId) ? "default" : deploymentId)}:";
     private string EntryPrefix => _root + "e:";
     private string TagPrefix => _root + "t:";
     private string PrefixesKey => _root + "prefixes";

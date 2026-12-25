@@ -162,7 +162,7 @@ public sealed class RedisCacheTests : IAsyncLifetime
         await a.SetAsync("shared:key", Entry("a"));
         Assert.Null(await b.GetAsync("shared:key"));
         Assert.Equal(0, (await b.StatsAsync()).Entries);
-        Assert.Equal("qcli:cache:", CacheRedisExtensions.KeyPrefix(null, null));
+        Assert.Equal("qcli:cache:default:", CacheRedisExtensions.KeyPrefix(null, null));
         Assert.Equal("qcli:cache:stg:", CacheRedisExtensions.KeyPrefix("qcli:cache:", "stg"));
         Assert.Equal("mine:", CacheRedisExtensions.KeyPrefix("mine:", "stg"));
     }
