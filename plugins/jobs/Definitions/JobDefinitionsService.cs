@@ -278,6 +278,9 @@ public sealed class JobDefinitionsService : IDisposable
 
     private readonly HashSet<string> _warnedSkips = [];
 
+    /// <summary>Tells the events subscribers service what an event did to a job (contract 27.1); set by the host once it has the handle.</summary>
+    public Action<string, CliEventSubscriberOutcome>? Count { get; set; }
+
     /// <summary>Subscribes the <c>on_event</c> jobs to the server's event bus (once per bus).</summary>
     public void SetEventBus(ICliEventBus? bus)
     {
@@ -384,11 +387,17 @@ public sealed class JobDefinitionsService : IDisposable
             try
             {
                 await _scheduler.TriggerAsync(id, ct);
+                Count?.Invoke(id, CliEventSubscriberOutcome.Started);
             }
             catch (InvalidOperationException ex)
             {
                 // The scheduler refused (the job is running, the scheduler is stopping): not a failure to deliver again
                 _options.Logger?.LogDebug("jobs: {Name} was not started by {Type}: {Message}", name, e.Type, ex.Message);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Count?.Invoke(id, CliEventSubscriberOutcome.Failed);
+                throw;
             }
         }
     }
