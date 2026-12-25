@@ -47,7 +47,7 @@ public sealed class FlowTemplate
 /// <see cref="JsonNode"/> values. No reflection, no compilation, no culture. Parsing can fail (<see cref="FlowExpressionException"/>); evaluating never does.
 /// A result may be a node of the context itself: <see cref="JsonNode.DeepClone"/> it before storing it somewhere else.
 /// </summary>
-public static class FlowExpression
+public static partial class FlowExpression
 {
     public const int MaxLength = 2000;
     public const int MaxDepth = 32;
@@ -836,9 +836,15 @@ public static class FlowExpression
     /// <summary>A node to put into a new array: one that already has a parent is copied.</summary>
     private static JsonNode Parented(this JsonNode node) => node.Parent == null ? node : node.DeepClone();
 
-    /// <summary>Evaluates a parsed expression on a context (an object). Never throws. A whole number in the result has no fraction (see <see cref="WholeNumbers"/>).</summary>
-    public static JsonNode? Evaluate(FlowExpressionNode expression, JsonNode? context, FlowEvalOptions? options = null) =>
-        WholeNumbers(Run(expression, context, options ?? new FlowEvalOptions()));
+    /// <summary>
+    /// Evaluates a parsed expression on a context (an object). Throws only for a read of <c>secrets</c> that is not a bare reference (<see cref="SecretExpressionMessage"/>).
+    /// A whole number in the result has no fraction (see <see cref="WholeNumbers"/>).
+    /// </summary>
+    public static JsonNode? Evaluate(FlowExpressionNode expression, JsonNode? context, FlowEvalOptions? options = null)
+    {
+        CheckSecrets(expression);
+        return WholeNumbers(Run(expression, context, options ?? new FlowEvalOptions()));
+    }
 
     private const double MaxSafeInteger = 9007199254740991d;
 
@@ -1036,8 +1042,9 @@ public static class FlowExpression
     {
         if (IsString(config, out var text))
         {
-            var value = schema != null && schema["format"] is JsonValue f && f.TryGetValue(out string? format) && format == "expression"
-                ? Evaluate(text, context, options)
+            var kind = schema != null && schema["format"] is JsonValue f && f.TryGetValue(out string? format) ? format : null;
+            var value = kind == "expression" ? Evaluate(text, context, options)
+                : kind == "command" ? JsonValue.Create(RenderCommandTemplate(text, context, options))
                 : RenderTemplate(text, context, options);
             return value?.Parented();
         }
