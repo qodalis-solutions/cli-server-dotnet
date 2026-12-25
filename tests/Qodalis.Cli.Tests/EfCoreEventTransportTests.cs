@@ -298,6 +298,36 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
         await busy;
         Assert.True(arrived - sent < TimeSpan.FromMilliseconds(2 * 300 + 400), $"took {(arrived - sent).TotalMilliseconds} ms");
     }
+
+    private sealed class FlakyFactory(IDbContextFactory<EventsDbContext> inner, int failures) : IDbContextFactory<EventsDbContext>
+    {
+        private int _left = failures;
+
+        public EventsDbContext CreateDbContext() => Interlocked.Decrement(ref _left) >= 0 ? throw new InvalidOperationException("the database is away") : inner.CreateDbContext();
+
+        public Task<EventsDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
+            Interlocked.Decrement(ref _left) >= 0 ? Task.FromException<EventsDbContext>(new InvalidOperationException("the database is away")) : inner.CreateDbContextAsync(cancellationToken);
+    }
+
+    [SkippableFact]
+    public async Task ADatabaseThatIsAwayWhenTheTransportStarts_DoesNotStopTheStart_TheLoopsTryAgain()
+    {
+        // contract 23: a failed one-time setup is tried again, never remembered
+        var (probe, _) = Copy("probe");
+        var real = _providers[0].GetRequiredService<IDbContextFactory<EventsDbContext>>();
+        var transport = new EfCoreEventTransport(new FlakyFactory(real, 3), new EfCoreEventTransportOptions { PollMs = 20, RetryDelay = _ => TimeSpan.FromMilliseconds(80) });
+        var bus = new CliEventBus(null, null, new CliEventBusOptions { InstanceId = "late-db", Transport = transport });
+        _buses.Add(bus);
+        var seen = 0;
+        bus.Subscribe("t:*", (_, _) => { Interlocked.Increment(ref seen); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.late" });
+        await bus.StartAsync(); // must not throw
+        // the poll writes the instance and the group rows once the database answers
+        async Task<int> Rows() { await using var db = await real.CreateDbContextAsync(); return await db.Set<EventGroupEntity>().CountAsync(g => g.Name == "t.late"); }
+        Assert.True(await UntilAsync(() => Rows().Result == 1), "the group row was never written after the database came back");
+        await bus.PublishAsync("t:one");
+        Assert.True(await UntilAsync(() => Volatile.Read(ref seen) == 1), "the event never arrived after the database came back");
+        _ = probe;
+    }
 }
 
 public sealed class EfCoreSqliteEventTransportTests : EfCoreEventTransportContract
