@@ -390,7 +390,7 @@ public class CliEventSocketManager : ICliEventSocketManager
             _logger.LogWarning("Dropped a raw {Type} message: there is no event bus", type);
             return;
         }
-        await _bus.PublishAsync(type, data);
+        await _bus.PublishAsync(type, data, null, new CliEventPublishOptions(Source: CliEventPublishOptions.RawBroadcastSource));
     }
 
     /// <inheritdoc />
@@ -403,7 +403,7 @@ public class CliEventSocketManager : ICliEventSocketManager
             _logger.LogWarning("Dropped a raw {Type} message: there is no event bus", type);
             return;
         }
-        await _bus.PublishAsync(type, data, CliEventAudience.User(userId));
+        await _bus.PublishAsync(type, data, CliEventAudience.User(userId), new CliEventPublishOptions(Source: CliEventPublishOptions.RawBroadcastSource));
     }
 
     private static bool TryParse(string message, out string type, out JsonObject data)

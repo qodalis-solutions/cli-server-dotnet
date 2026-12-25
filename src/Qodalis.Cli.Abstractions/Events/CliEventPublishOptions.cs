@@ -23,6 +23,9 @@ public sealed record CliEventPublishOptions(
     /// <summary>The source of an event published without one: the server itself.</summary>
     public const string CoreSource = "core";
 
+    /// <summary>The source of what the obsolete raw broadcast of the socket manager publishes: never core, so it cannot forge the events of a plugin or of the server.</summary>
+    public const string RawBroadcastSource = "raw-broadcast";
+
     /// <summary>The source of an event a person published by hand (<c>events publish</c>).</summary>
     public const string ManualSource = "manual";
 }

@@ -128,7 +128,10 @@ public static class FlowActionSteps
         var eventId = Guid.NewGuid().ToString();
         // A job that runs the action is the source jobs, a flow is flows; the run's id is the correlation id either way
         var source = trigger != null && FlowExpression.IsString(trigger["kind"], out var triggerKind) && triggerKind == "job" ? "jobs" : FlowsEvents.Source;
-        await bus.PublishAsync(type, data, null, new CliEventPublishOptions(eventId, source, ctx.Context.Run.CorrelationId, causedBy, ctx.Context.Run.Hops + 1), ct);
+        // The server's time, whatever a data field named timestamp says; and a refusal fails the step instead of answering with an id that was never published
+        var problem = CliEventPolicy.LimitProblem(type, JsonSerializer.SerializeToNode(data) as JsonObject, eventId, source);
+        if (problem != null) throw new FlowStepException("invalid_event", problem);
+        await bus.PublishAsync(type, data, null, new CliEventPublishOptions(eventId, source, ctx.Context.Run.CorrelationId, causedBy, ctx.Context.Run.Hops + 1, ServerTime: true), ct);
         return FlowStepResult.Next("out", new JsonObject { ["id"] = eventId });
     };
 

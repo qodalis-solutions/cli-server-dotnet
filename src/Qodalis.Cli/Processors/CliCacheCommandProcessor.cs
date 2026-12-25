@@ -92,7 +92,7 @@ public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCo
         {
             var entry = await Api().EntryAsync(key);
             o.Text($"{entry.Key}  {entry.Bytes} bytes, expires {entry.ExpiresAt}{(entry.Tags.Count > 0 ? ", tags " + string.Join(", ", entry.Tags) : "")}");
-            o.Text(entry.Value + (entry.Truncated == true ? " ..." : ""));
+            o.Text(entry.Private == true ? "(the value of a stored HTTP answer is not shown)" : entry.Value + (entry.Truncated == true ? " ..." : ""));
             return 0;
         }
         catch (CliCacheApiException e) { o.Error($"Error: {e.Message}"); return 1; }

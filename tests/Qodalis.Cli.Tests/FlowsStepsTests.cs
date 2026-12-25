@@ -393,6 +393,19 @@ public sealed class FlowsStepsTests
     }
 
     [Fact]
+    public async Task ActionPublishEvent_TakesTheServersTime_AndAnOverLimitEventFailsTheStepWithInvalidEvent()
+    {
+        var (_, seen, step) = PublishSetup();
+        var before = DateTime.UtcNow;
+        await step(Ctx(J("""{"event":"shop:checked","data":{"timestamp":"2001-01-01T00:00:00Z","id":1}}""")), default);
+        var e = Assert.Single(seen.Events);
+        Assert.True(e.Timestamp >= before.AddSeconds(-1), $"the event got the time {e.Timestamp:o} from its data");
+        var big = new JsonObject { ["event"] = "shop:big", ["data"] = new JsonObject { ["body"] = new string('x', 300_000) } };
+        Assert.Equal("invalid_event", (await Fails(step(Ctx(big), default))).Code);
+        Assert.Single(seen.Events);
+    }
+
+    [Fact]
     public async Task ActionPublishEvent_RefusesATypeThatIsNotNamespaceNameWithConfigError_AndPublishesNothing()
     {
         var (_, seen, step) = PublishSetup();

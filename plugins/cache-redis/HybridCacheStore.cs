@@ -105,7 +105,7 @@ public sealed class HybridCacheStore : ICliCacheStore, IAsyncDisposable
         if (keys != null) data["keys"] = keys.ToList();
         if (tags != null) data["tags"] = tags.ToList();
         if (prefixes != null) data["prefixes"] = prefixes.ToList();
-        return _bus.PublishAsync(CliCacheLimitsAndNames.InvalidatedEvent, data, new CliEventAudience(Internal: true));
+        return _bus.PublishAsync(CliCacheLimitsAndNames.InvalidatedEvent, data, new CliEventAudience(Internal: true), new CliEventPublishOptions(Source: "cache-redis"));
     }
 
     private bool IsPending(string key, IReadOnlyList<string>? tags = null)
