@@ -604,6 +604,8 @@ public class CliJobsController : ControllerBase
 
     private NotFoundObjectResult JobNotFound() => NotFound(new { error = "Job not found", code = "JOB_NOT_FOUND" });
 
+    private static readonly JsonElement NullJson = JsonDocument.Parse("null").RootElement.Clone();
+
     internal static object MapJobDto(CliJobInfo j) => new
     {
         id = j.Id,
@@ -633,7 +635,8 @@ public class CliJobsController : ControllerBase
         lastRunStatus = j.LastRunStatus,
         lastRunDuration = j.LastRunDuration,
         actions = j.Actions,
-        historyRetention = j.HistoryRetention is { } h ? new HistoryRetentionDto(h) : null,
+        // null when no limit applies, and written as null whatever the host's serializer does with nulls: the Console tells "no limits" (null) from "an older server" (absent)
+        historyRetention = j.HistoryRetention is { } h ? (object)new HistoryRetentionDto(h) : NullJson,
         @params = j.Params,
         origin = j.Origin,
         kind = j.Kind,
