@@ -48,6 +48,11 @@ public sealed class FlowsPluginEntry : ICliPluginEntry
         },
         new()
         {
+            Key = "cacheNamespaces", Label = "Cache namespaces flows may clear", Description = "Cache namespaces besides flows.steps that the cache.invalidate step may name; empty: only flows.steps",
+            Type = CliConfigEntryTypes.StringList, Default = new System.Text.Json.Nodes.JsonArray(), Validation = new CliConfigValidation { Max = 100 },
+        },
+        new()
+        {
             Key = "maxRunSeconds", Label = "Max run seconds", Description = "A run that was active (since it started or was last resumed after a wait or a task) for longer than this ends timed_out", Type = CliConfigEntryTypes.Number,
             Default = FlowsServiceSettings.DefaultMaxRunSeconds, Validation = new CliConfigValidation { Min = 1, Max = 31536000 },
         },
@@ -106,6 +111,7 @@ public sealed class FlowsPluginEntry : ICliPluginEntry
             WorkerIntervalMs = (int)settings.Number("workerIntervalMs", FlowsServiceSettings.DefaultWorkerIntervalMs),
             MaxParallelRuns = (int)settings.Number("maxParallelRuns", FlowsServiceSettings.DefaultMaxParallelRuns),
             HttpAllowedHosts = [.. settings.List("httpAllowedHosts")],
+            CacheNamespaces = [.. settings.List("cacheNamespaces")],
         }));
     }
 }

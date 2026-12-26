@@ -117,11 +117,14 @@ public sealed class FlowStepContext
     /// </summary>
     public Func<string, string?>? Secrets { get; init; }
 
+    /// <summary>True in a debug run: a step that keeps results in the cache reads them there but never stores.</summary>
+    public bool Debug { get; init; }
+
     /// <summary>The same context for another caller (a custom action runs as the flow cut down to its own permission list).</summary>
     public FlowStepContext With(CliPrincipal caller) => new()
     {
         Config = Config, SourceConfig = SourceConfig, Context = Context, IdempotencyKey = IdempotencyKey, TimeoutMs = TimeoutMs, Caller = caller, Logger = Logger, Now = Now,
-        Flow = Flow, RunId = RunId, NodeId = NodeId, Visit = Visit, FromBody = FromBody, Secrets = Secrets,
+        Flow = Flow, RunId = RunId, NodeId = NodeId, Visit = Visit, FromBody = FromBody, Secrets = Secrets, Debug = Debug,
     };
 }
 

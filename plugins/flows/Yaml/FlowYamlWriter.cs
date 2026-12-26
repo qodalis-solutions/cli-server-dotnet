@@ -21,7 +21,19 @@ public static class FlowYamlWriter
         var keys = config.Select(p => p.Key).Where(k => !skip.Contains(k)).ToList();
         var first = known.Where(keys.Contains);
         var rest = keys.Where(k => !known.Contains(k)).OrderBy(k => k, StringComparer.Ordinal);
-        return [.. first.Concat(rest).Select(k => (k, (object?)config[k]))];
+        return [.. first.Concat(rest).Select(k => (k, k == "cache" ? CacheForYaml(config[k]) : (object?)config[k]))];
+    }
+
+    /// <summary>The <c>cache</c> option of a step as written: <c>{ key, ttl_seconds }</c>.</summary>
+    private static object? CacheForYaml(JsonNode? value)
+    {
+        if (value is not JsonObject cache) return value;
+        var written = new JsonObject();
+        if (cache["key"] != null) written["key"] = cache["key"]!.DeepClone();
+        if (cache["ttlSeconds"] != null) written["ttl_seconds"] = cache["ttlSeconds"]!.DeepClone();
+        foreach (var (k, v) in cache)
+            if (k is not ("key" or "ttlSeconds")) written[k] = v?.DeepClone();
+        return written;
     }
 
     private static string? Target(JsonArray edges, string from, string port)

@@ -14,7 +14,7 @@ namespace Qodalis.Cli.Plugin.Flows;
 public sealed class FlowPluginSteps(FlowStepRegistry registry, Func<IEnumerable<(string Plugin, IReadOnlyList<FlowStepType> Steps)>> source, ILogger? logger = null)
 {
     /// <summary>The prefixes the flows plugin owns.</summary>
-    public static readonly IReadOnlyList<string> ReservedPrefixes = ["trigger", "control", "action"];
+    public static readonly IReadOnlyList<string> ReservedPrefixes = ["trigger", "control", "action", "cache"];
 
     private static readonly Regex PluginId = new(@"^[a-z][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant);
     private static readonly Regex StepName = new(@"^[a-z][a-zA-Z0-9_]{0,39}\z", RegexOptions.CultureInvariant);

@@ -154,6 +154,20 @@ public static class FlowBuiltInSteps
 
     private static JsonArray Arr(params string[] items) => new([.. items.Select(i => (JsonNode?)JsonValue.Create(i))]);
 
+    /// <summary>The <c>cache</c> option of <c>action.http</c> (GET) and <c>action.command</c> (contract 35.6): the key is a template, the entry lives <c>ttlSeconds</c>.</summary>
+    private static JsonObject StepCacheSchema() => new()
+    {
+        ["type"] = "object",
+        ["title"] = "Cache the result",
+        ["description"] = "Keeps a successful result under the key for ttlSeconds (1 to 86400): the same key answers from the cache without the call, with `cached: true` in the output. The key is evaluated per run; the entries of a flow are dropped when it is published again, disabled or deleted. HTTP: GET only",
+        ["properties"] = Props(
+            ("key", Str("Key", J(("description", "A template, for example {{ trigger.input.code }}; text around a single placeholder keeps the key text")))),
+            ("ttlSeconds", J(("type", "integer"), ("title", "Lifetime (seconds)"), ("minimum", 1), ("maximum", 86400)))),
+        ["required"] = Arr("key", "ttlSeconds"),
+    };
+
+    private static JsonObject CachedOutput() => J(("type", "boolean"), ("description", "true when the result came from the cache"));
+
     /// <summary>
     /// Registers the built-in types. <paramref name="scheduleAvailable"/>: <c>trigger.schedule</c> is available only with the jobs plugin (default: available).
     /// <paramref name="deps"/>: the action steps' dependencies; without it (a registry made only to validate definitions) the action types are metadata that
@@ -212,16 +226,23 @@ public static class FlowBuiltInSteps
             Obj(Props(("message", Str("Message"))), "message"), inline: true);
 
         Step("action.command", "Run a command", "action", "💻", "Runs a terminal command as the flow; a non-zero exit is the error `command_failed`", ["out"],
-            Obj(Props(("command", Str("Command", J(("format", "command"))))), "command"),
-            Obj(Props(("exitCode", J(("type", "integer"))), ("outputs", J(("type", "array"))), ("text", J(("type", "string"))))), permissions: ["commands:execute"], secrets: true);
+            Obj(Props(("command", Str("Command", J(("format", "command")))), ("cache", StepCacheSchema())), "command"),
+            Obj(Props(("exitCode", J(("type", "integer"))), ("outputs", J(("type", "array"))), ("text", J(("type", "string"))), ("cached", CachedOutput()))), permissions: ["commands:execute"], secrets: true);
         Step("action.http", "HTTP request", "action", "🌐", "Calls an HTTP API (public hosts only; `httpAllowedHosts` narrows them)", ["out"],
             Obj(Props(
                 ("method", Str("Method", J(("enum", Arr("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")), ("default", "GET")))),
                 ("url", Str("URL")),
                 ("headers", J(("type", "object"), ("title", "Headers"))),
                 ("body", J(("title", "Body"), ("description", "A string is sent as is, anything else as JSON"))),
-                ("expectStatus", J(("type", "array"), ("title", "Expected status"), ("description", "Codes or classes such as 200, \"2xx\"; default 2xx"), ("items", J(("type", "string")))))), "url"),
-            Obj(Props(("status", J(("type", "integer"))), ("headers", J(("type", "object"))), ("body", new JsonObject()), ("truncated", J(("type", "boolean"))))), permissions: ["http:request"], secrets: true);
+                ("expectStatus", J(("type", "array"), ("title", "Expected status"), ("description", "Codes or classes such as 200, \"2xx\"; default 2xx"), ("items", J(("type", "string"))))),
+                ("cache", StepCacheSchema())), "url"),
+            Obj(Props(("status", J(("type", "integer"))), ("headers", J(("type", "object"))), ("body", new JsonObject()), ("truncated", J(("type", "boolean"))), ("cached", CachedOutput()))), permissions: ["http:request"], secrets: true);
+        Step("cache.invalidate", "Invalidate the cache", "action", "🧹", "Deletes cache entries of a namespace by tag and by key: `flows.steps` (the results kept by the `cache` option of steps) or a namespace named in the plugin option `cacheNamespaces`. At most 50 tags and 50 keys; the flow must grant flows:cache", ["out"],
+            Obj(Props(
+                ("namespace", Str("Namespace", J(("verbatim", true), ("description", "flows.steps, or a namespace of the option cacheNamespaces; written out, not a template")))),
+                ("tags", J(("type", "array"), ("title", "Tags"), ("description", "Tags of the namespace; every entry with one is deleted (at most 50)"), ("items", J(("type", "string"))))),
+                ("keys", J(("type", "array"), ("title", "Keys"), ("description", "Keys of the namespace (at most 50)"), ("items", J(("type", "string")))))), "namespace"),
+            Obj(Props(("namespace", J(("type", "string"))), ("deleted", J(("type", "integer"))))), permissions: ["flows:cache"]);
         Step("action.publishEvent", "Publish an event", "action", "📣", "Publishes an event on the server's bus (source `flows`)", ["out"],
             Obj(Props(("event", Str("Event", J(("format", "event-type")))), ("data", J(("type", "object"), ("title", "Data"))),
                 ("delaySeconds", J(("type", "number"), ("title", "Delay (seconds)"), ("description", "Deliver the event after this many seconds, at most 7 days; it waits in the scheduled events store")))), "event"),
@@ -262,8 +283,20 @@ public static class FlowBuiltInSteps
                 if (registry.Get(type) is not { } step) return;
                 registry.Register(ready ? step with { Execute = execute() } : step with { Available = () => false, UnavailableReason = () => reason });
             }
-            Attach("action.command", deps.Executor != null, "the server has no command executor (commands.executor)", () => FlowActionSteps.Command(deps.Executor!));
-            Attach("action.http", deps.Http != null, "the HTTP step is not configured", () => FlowActionSteps.Http(deps.Http!));
+            var stepCache = deps.StepCache ?? (() => null);
+            Attach("action.command", deps.Executor != null, "the server has no command executor (commands.executor)", () => FlowStepCache.Wrap(FlowActionSteps.Command(deps.Executor!), stepCache));
+            Attach("action.http", deps.Http != null, "the HTTP step is not configured", () => FlowStepCache.Wrap(FlowActionSteps.Http(deps.Http!), stepCache));
+            // The cache service may come up after the types are registered: the type follows it
+            if (registry.Get("cache.invalidate") is { } invalidate)
+            {
+                var service = deps.CacheService ?? (() => null);
+                registry.Register(invalidate with
+                {
+                    Execute = FlowCacheInvalidateStep.Create(service, deps.CacheNamespaces ?? (() => [])),
+                    Available = () => service() != null,
+                    UnavailableReason = () => service() != null ? null : "the server has no cache service",
+                });
+            }
             Attach("action.publishEvent", deps.EventBus != null, "the server has no event bus", () => FlowActionSteps.PublishEvent(deps.EventBus!, deps.Catalog));
             // Notifications may come up after the types are registered: the type follows the service
             if (registry.Get("action.notify") is { } notify)

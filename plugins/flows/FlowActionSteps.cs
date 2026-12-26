@@ -38,6 +38,15 @@ public sealed class FlowStepDeps
 
     /// <summary>The notifications service, asked at every use (the type follows it as it comes and goes).</summary>
     public Func<ICliNotifications?>? Notifications { get; init; }
+
+    /// <summary>The view of the cache namespace <c>flows.steps</c> that keeps step results (the <c>cache</c> option of <c>action.http</c> and <c>action.command</c>); null: the option is ignored.</summary>
+    public Func<Qodalis.Cli.Abstractions.Cache.ICliCache?>? StepCache { get; init; }
+
+    /// <summary>The server's cache service for the <c>cache.invalidate</c> step; the type is unavailable without it.</summary>
+    public Func<Qodalis.Cli.Abstractions.Cache.ICliCache?>? CacheService { get; init; }
+
+    /// <summary>The plugin option <c>cacheNamespaces</c>.</summary>
+    public Func<IReadOnlyList<string>>? CacheNamespaces { get; init; }
 }
 
 /// <summary>The executors of the <c>action.*</c> steps.</summary>

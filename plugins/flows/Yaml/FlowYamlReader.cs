@@ -580,7 +580,14 @@ public static class FlowYamlReader
                     Error(At(e.KeyNode), "unknown_key", $"{key} is not a setting of {written}{(builtIn ? "" : " (settings of this step go under with)")}");
                     continue;
                 }
-                config[property] = ToJson(e.Value);
+                var read = ToJson(e.Value);
+                // `cache: { key, ttl_seconds }` is written in snake_case like the other settings; the definition holds ttlSeconds
+                if (property == "cache" && read is JsonObject cache && cache["ttl_seconds"] is { } seconds && !cache.ContainsKey("ttlSeconds"))
+                {
+                    cache.Remove("ttl_seconds");
+                    cache["ttlSeconds"] = seconds;
+                }
+                config[property] = read;
             }
             foreach (var (keyName, keyNode) in wiredByKey)
                 if (wiredByOutcome.Contains(keyName)) Error(At(keyNode), "invalid_field", $"{keyName} is wired by its outcome already (outcomes[].next): remove the key {keyName}");

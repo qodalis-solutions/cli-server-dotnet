@@ -757,6 +757,7 @@ public sealed class FlowEngine
             Visit = w.State.VisitsOf(node.Id),
             FromBody = node.Body != null ? FromBody(w, node) : null,
             Secrets = masker.Reader(_options.Secrets),
+            Debug = w.Run.Debug,
         };
     }
 
@@ -932,6 +933,8 @@ public sealed class FlowEngine
         row.Output = LimitRow(w.Masker.Value(output));
         row.Error = null;
         row.CompletedAt = Iso();
+        // A step with the `cache` option that answered from the cache (contract 35.6)
+        if (node.Config["cache"] is JsonObject && output is JsonObject { } cachedOutput && cachedOutput["cached"] is JsonValue cachedFlag && cachedFlag.TryGetValue<bool>(out var fromCache) && fromCache) TraceEvent(w, row, "from cache");
         if (w.Run.Debug && !(row.Trace?["mocked"] is JsonValue m && m.TryGetValue<bool>(out var wasMocked) && wasMocked)) Decide(w, node, row, next.Port, output);
         SetRow(w, row);
         state.Steps[node.Id] = new JsonObject { ["output"] = output?.DeepClone() };

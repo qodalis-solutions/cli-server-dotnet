@@ -25,12 +25,17 @@ public interface IFlowValidationContext
 
     /// <summary>Why a literal event type may not start or resume a flow that holds these permissions (<c>event_not_triggerable</c>, <c>event_permission</c>), or null (contract 3A.1).</summary>
     (string Code, string Message)? EventTrigger(string type, IReadOnlyList<string> permissions) => null;
+
+    /// <summary>The plugin option <c>cacheNamespaces</c>: namespaces besides <c>flows.steps</c> a <c>cache.invalidate</c> step may name (default none).</summary>
+    IReadOnlyList<string> CacheNamespaces => [];
 }
 
 /// <summary>A validation context from two delegates.</summary>
 public sealed class FlowValidationContext(Func<string, bool> hasPermission, Func<string, IReadOnlyList<string>>? commandPermissions = null, int? maxRunDays = null, Func<string, bool>? reservedEventType = null,
-    Func<string, IReadOnlyList<string>, (string Code, string Message)?>? eventTrigger = null) : IFlowValidationContext
+    Func<string, IReadOnlyList<string>, (string Code, string Message)?>? eventTrigger = null, IReadOnlyList<string>? cacheNamespaces = null) : IFlowValidationContext
 {
+    public IReadOnlyList<string> CacheNamespaces => cacheNamespaces ?? [];
+
     public (string Code, string Message)? EventTrigger(string type, IReadOnlyList<string> permissions) => eventTrigger?.Invoke(type, permissions);
 
     public bool ReservedEventType(string type) => reservedEventType?.Invoke(type) ?? false;
@@ -63,6 +68,41 @@ public static class FlowValidator
     private static bool NonEmpty(JsonNode? value) => value != null && !(FlowExpression.IsString(value, out var s) && s.Length == 0);
 
     private static bool Whole(JsonNode? v, double min, double max) => FlowExpression.IsNumber(v, out var d) && d == Math.Floor(d) && double.IsFinite(d) && d >= min && d <= max;
+
+    /// <summary>The <c>cache</c> option of <c>action.http</c> (GET only) and <c>action.command</c> (contract 35.6): the generic check says missing members and wrong types; this adds the rule of the method.</summary>
+    private static void CheckStepCache(string? nodeId, string type, JsonObject config, List<FlowIssue> output)
+    {
+        if (config["cache"] == null || type != "action.http") return;
+        var method = config["method"];
+        if (method != null && !(FlowExpression.IsString(method, out var text) && (text.Length == 0 || text == "GET")))
+            output.Add(Problem("invalid_field", "a step can cache its result only for method GET (written as GET, not a template)", nodeId, field: "cache"));
+    }
+
+    private const int MaxInvalidateItems = 50;
+
+    /// <summary>The <c>cache.invalidate</c> step: a namespace the plugin allows, tags and/or keys, at most 50 of each (contract 35.6).</summary>
+    private static void CheckCacheInvalidate(string? nodeId, JsonObject config, IReadOnlyList<string> options, List<FlowIssue> output)
+    {
+        if (FlowExpression.IsString(config["namespace"], out var ns) && ns.Length > 0 && ns != FlowStepCache.Namespace && !options.Contains(ns))
+            output.Add(Problem("invalid_field", $"a flow may invalidate only {string.Join(", ", new[] { FlowStepCache.Namespace }.Concat(options))} (the plugin option cacheNamespaces adds more), not {ns}", nodeId, field: "namespace"));
+        var given = 0;
+        var listProblem = false;
+        foreach (var field in new[] { "tags", "keys" })
+        {
+            if (config[field] is not JsonArray list) continue; // missing, or not a list (the generic check says it must be one)
+            if (list.Count > MaxInvalidateItems) { output.Add(Problem("invalid_field", $"{field} has at most {MaxInvalidateItems} entries", nodeId, field: field)); listProblem = true; }
+            else given += list.Count;
+            for (var i = 0; i < list.Count; i++)
+                if (!(FlowExpression.IsString(list[i], out var item) && item.Length > 0))
+                {
+                    output.Add(Problem("invalid_field", $"{field}.{i} must be text that is not empty", nodeId, field: $"{field}.{i}"));
+                    listProblem = true;
+                }
+        }
+        // Nothing to delete (and no other problem with the lists to report instead)
+        if (given == 0 && !listProblem && !output.Any(i => i.NodeId == nodeId && (i.Field == "tags" || i.Field == "keys")))
+            output.Add(Problem("missing_field", "give tags or keys to delete", nodeId, field: "tags"));
+    }
 
     private static void CheckDuration(JsonNode? value, string field, string nodeId, double min, double max, List<FlowIssue> output)
     {
@@ -267,6 +307,8 @@ public static class FlowValidator
                 output.Add(Problem("invalid_expression", $"filter: {filterError.Message} (position {filterError.Position})", id, field: "filter"));
             if (type == "control.loop" && FlowExpression.IsString(config["as"], out var loopVar) && loopVar.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(loopVar, @"^[a-z][a-zA-Z0-9_]{0,39}\z"))
                 output.Add(Problem("invalid_field", "as must be a variable name: a letter, then letters, digits and _", id, field: "as"));
+            if (type is "action.http" or "action.command") CheckStepCache(id, type, config, output);
+            if (type == "cache.invalidate") CheckCacheInvalidate(id, config, context.CacheNamespaces, output);
             if (type == "human.task") foreach (var found in FlowTasks.Validate(config)) output.Add(found with { NodeId = id });
 
             if (context.MaxRunDays is { } days)

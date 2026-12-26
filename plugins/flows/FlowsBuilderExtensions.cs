@@ -49,6 +49,7 @@ public static class FlowsBuilderExtensions
             .Add(FlowsPermissions.Publish, "Publish versions of flows and enable or disable them")
             .Add(FlowsPermissions.Run, "Start, cancel and retry runs of flows")
             .Add(FlowsPermissions.Tasks, "Work on the tasks of flows")
+            .Add(FlowsPermissions.Cache, "Let flows delete cache entries (the cache.invalidate step): a flow that deletes entries must grant it, and whoever publishes the flow must hold it")
             .Add(FlowsPermissions.Admin, "Prune runs, manage the flow definition sources, and every task of every flow (reassign, cancel)"));
         // Any signed-in caller with flows:read reaches the API; the service checks edit, publish, run and admin per action
         builder.AddRoutePermission(FlowsController.Prefix, FlowsPermissions.Read, FlowsPermissions.Read);
@@ -85,6 +86,10 @@ public static class FlowsBuilderExtensions
                 EventBus = sp.GetRequiredService<ICliEventBus>(),
                 Catalog = sp.GetService<ICliEventCatalog>(),
                 Notifications = () => sp.GetService<ICliNotifications>(),
+                // Step results live in the namespace flows.steps of the server's cache (contract 35.6)
+                StepCache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace(FlowStepCache.Namespace),
+                CacheService = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>(),
+                CacheNamespaces = () => settings.CacheNamespaces,
             });
             // People: the step that asks a person (its task is made by the tasks service)
             registry.Register(FlowTaskStep.Create(sp.GetRequiredService<FlowTasksService>()), "flows");
@@ -123,6 +128,7 @@ public static class FlowsBuilderExtensions
                 CloseRunTasks = async runId => await sp.GetRequiredService<FlowTasksService>().RunEndedAsync(runId),
                 // `GET /flows/stats` is kept in the server's cache for 10 seconds (contract 35.5)
                 Cache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("flows"),
+                StepCache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace(FlowStepCache.Namespace),
             });
             // Who may start a flow: users, groups (of the users plugin) or a permission
             service.ActorMatcher = (caller, actors, ct) => sp.GetRequiredService<FlowTasksService>().MatchesAsync(caller, actors, ct);

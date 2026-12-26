@@ -17,7 +17,7 @@ namespace Qodalis.Cli.Plugin.Flows;
 /// <summary>The permissions of the flows API.</summary>
 public static class FlowsPermissions
 {
-    public const string Read = "flows:read", Edit = "flows:edit", Publish = "flows:publish", Run = "flows:run", Admin = "flows:admin", Tasks = "flows:tasks";
+    public const string Read = "flows:read", Edit = "flows:edit", Publish = "flows:publish", Run = "flows:run", Admin = "flows:admin", Tasks = "flows:tasks", Cache = "flows:cache";
 }
 
 /// <summary>The settings the plugin entry (or <see cref="CliFlowsBuilder.SetSettings"/>) reads live: what a change in the Console applies without a restart.</summary>
@@ -30,6 +30,9 @@ public sealed record FlowsRuntimeSettings
     public int WorkerIntervalMs { get; init; } = FlowsServiceSettings.DefaultWorkerIntervalMs;
     public int MaxParallelRuns { get; init; } = FlowsServiceSettings.DefaultMaxParallelRuns;
     public IReadOnlyList<string> HttpAllowedHosts { get; init; } = [];
+
+    /// <summary>The plugin option <c>cacheNamespaces</c>: namespaces besides <c>flows.steps</c> that the <c>cache.invalidate</c> step may name (default none).</summary>
+    public IReadOnlyList<string> CacheNamespaces { get; init; } = [];
 }
 
 /// <summary>The settings of the service the plugin reads from the configuration.</summary>
@@ -96,6 +99,15 @@ public sealed class FlowsServiceSettings
     /// <summary>The hosts <c>action.http</c> may call (empty or unset: any public host); the plugin setting <c>httpAllowedHosts</c>. Read at every call.</summary>
     public Func<IReadOnlyList<string>>? HttpAllowedHosts { get; set; }
 
+    private IReadOnlyList<string>? _cacheNamespaces;
+
+    /// <summary>The plugin option <c>cacheNamespaces</c>: namespaces besides <c>flows.steps</c> a <c>cache.invalidate</c> step may name (default none). Read at every use.</summary>
+    public IReadOnlyList<string> CacheNamespaces
+    {
+        get => Live != null ? Live().CacheNamespaces : _cacheNamespaces ?? [];
+        set => _cacheNamespaces = value;
+    }
+
     /// <summary>What <c>action.http</c> sends through (default: the SSRF-guarded client); tests reach a local server with it.</summary>
     public Qodalis.Cli.Abstractions.Actions.HttpActionDeps? HttpAction { get; set; }
 }
@@ -139,6 +151,9 @@ public sealed class FlowsServiceOptions
 
     /// <summary>The server's cache, the namespace <c>flows</c>: <c>GET /flows/stats</c> is kept in it (contract 35.5). Null: nothing is kept.</summary>
     public Func<Qodalis.Cli.Abstractions.Cache.ICliCache?>? Cache { get; init; }
+
+    /// <summary>The view of the cache namespace <c>flows.steps</c>: where the results kept by the <c>cache</c> option of steps live; their entries of a flow go when it is published, disabled or deleted (contract 35.6).</summary>
+    public Func<Qodalis.Cli.Abstractions.Cache.ICliCache?>? StepCache { get; init; }
 }
 
 /// <summary>
@@ -387,6 +402,18 @@ public sealed partial class FlowsService
     {
         var data = new Dictionary<string, object?> { ["flowId"] = flow.Id, ["name"] = flow.Name };
         if (version != null) data["version"] = version;
+        // The results kept by the `cache` option of its steps go when a new version is published and when the flow is disabled or deleted (contract 35.6)
+        if (type is "flow:published" or "flow:disabled" or "flow:deleted")
+        {
+            try
+            {
+                if (_options.StepCache?.Invoke() is { } steps) await steps.DeleteByTagAsync(FlowStepCache.Tag(flow.Id), CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _options.Logger?.LogWarning("flows: dropping the cached results of flow {Flow} failed: {Message}", flow.Name, ex.Message);
+            }
+        }
         // As Node's emit(): awaited by every caller and not caught, so a bus that fails fails the change that was already saved
         await _bus.PublishAsync(type, data, CliEventAudience.WithPermission(FlowsPermissions.Read), ct);
     }
@@ -409,7 +436,7 @@ public sealed partial class FlowsService
     private static bool IsCode(FlowListRow flow) => flow.Origin == FlowOrigins.Code;
 
     private List<FlowIssue> IssuesOf(JsonObject definition) =>
-        FlowValidator.Validate(definition, _registry, new FlowValidationContext(_options.HasPermission, _options.CommandPermissions, _options.Settings?.MaxRunDays, _options.ReservedEventType, _options.EventTrigger));
+        FlowValidator.Validate(definition, _registry, new FlowValidationContext(_options.HasPermission, _options.CommandPermissions, _options.Settings?.MaxRunDays, _options.ReservedEventType, _options.EventTrigger, _options.Settings?.CacheNamespaces));
 
     private FlowListItem Titled(FlowListRow row)
     {
@@ -1218,7 +1245,7 @@ public sealed partial class FlowsService
     private FlowYamlResult ReadYaml(JsonNode? yaml, FlowYamlDefaults? defaults)
     {
         if (!FlowExpression.IsString(yaml, out var text)) throw FlowsException.InvalidField("yaml", "yaml must be text");
-        return FlowYamlReader.Read(text, _registry, new FlowValidationContext(_options.HasPermission, _options.CommandPermissions, null, _options.ReservedEventType, _options.EventTrigger), defaults);
+        return FlowYamlReader.Read(text, _registry, new FlowValidationContext(_options.HasPermission, _options.CommandPermissions, null, _options.ReservedEventType, _options.EventTrigger, _options.Settings?.CacheNamespaces), defaults);
     }
 
     /// <summary>The JSON Schema of a flow as YAML for the step types available now, with the registry signature it was built for (<c>GET /schema</c>).</summary>

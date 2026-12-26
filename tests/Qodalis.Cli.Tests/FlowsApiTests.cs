@@ -296,7 +296,8 @@ public sealed class FlowsApiTests
         var catalog = (await h.SendAsync(HttpMethod.Get, "", null)).Code; // the host has no events route of its own: the catalog is the service
         Assert.Equal(200, catalog);
         var permissions = h.Service<ICliPermissionCatalog>().All.Where(p => p.Name.StartsWith("flows:")).Select(p => p.Name).Order().ToArray();
-        Assert.Equal(All.Order().ToArray(), permissions);
+        // the six of the API and the permission of the cache.invalidate step (contract 35.6)
+        Assert.Equal(All.Concat(["flows:cache"]).Order().ToArray(), permissions);
     }
 
     [Fact]
