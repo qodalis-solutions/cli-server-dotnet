@@ -40,6 +40,7 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
             Events.CliEventsApi Api() => api() ?? throw new InvalidOperationException("the events service is not available");
             Task<int> Done(ICliOutput o, string text) { o.Success(text); return Task.FromResult(0); }
             string? Group(CliProcessCommand c) => Arg(c, "group");
+            string? Confirm(CliProcessCommand c) => Arg(c, "confirm") is { Length: > 0 } cf && cf != "true" ? cf : null;
             IReadOnlyList<string>? Ids(CliProcessCommand c) => Arg(c, "id") is { Length: > 0 } id && id != "true" ? id.Split(',', StringSplitOptions.RemoveEmptyEntries) : null;
             CliCommandParameterDescriptor P(string name, string description, CommandParameterType type = CommandParameterType.String) => new() { Name = name, Description = description, Type = type };
             var paging = new ICliCommandParameterDescriptor[] { P("page", "Page, from 1", CommandParameterType.Number), P("size", "Rows per page (1 to 100)", CommandParameterType.Number), P("json", "Print the result as JSON", CommandParameterType.Boolean) };
@@ -185,14 +186,14 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                 }
                 catch (Events.CliEventsApiException e) { o.Error($"Error: {e.Message}"); return 1; }
             }));
-            list.Add(new Sub("replay", "Puts the dead letters of a group back (events replay --group <name> [--id <a,b>])", [Qodalis.Cli.Security.CliRoutePolicy.EventsAdmin], [P("group", "The group"), P("id", "Dead letter ids, comma separated (default all)")], async (c, o, ct) =>
+            list.Add(new Sub("replay", "Puts the dead letters of a group back (events replay --group <name> [--id <a,b>])", [Qodalis.Cli.Security.CliRoutePolicy.EventsOperate], [P("group", "The group"), P("id", "Dead letter ids, comma separated, at most 500 (default: up to 500)"), P("confirm", "The group name again: a system group needs it")], async (c, o, ct) =>
             {
-                try { return await Done(o, $"Replayed {await Api().ReplayAsync(Group(c), Ids(c), who(), ct)}."); }
+                try { return await Done(o, $"Replayed {await Api().ReplayAsync(Group(c), Ids(c), Confirm(c), who(), ct)}."); }
                 catch (Events.CliEventsApiException e) { o.Error($"Error: {e.Message}"); return 1; }
             }));
-            list.Add(new Sub("discard", "Discards the dead letters of a group (events discard --group <name> [--id <a,b>])", [Qodalis.Cli.Security.CliRoutePolicy.EventsAdmin], [P("group", "The group"), P("id", "Dead letter ids, comma separated (default all)")], async (c, o, ct) =>
+            list.Add(new Sub("discard", "Discards the dead letters of a group (events discard --group <name> [--id <a,b>])", [Qodalis.Cli.Security.CliRoutePolicy.EventsOperate], [P("group", "The group"), P("id", "Dead letter ids, comma separated, at most 500 (default: up to 500)"), P("confirm", "The group name again: a system group needs it")], async (c, o, ct) =>
             {
-                try { return await Done(o, $"Discarded {await Api().DiscardAsync(Group(c), Ids(c), who(), ct)}."); }
+                try { return await Done(o, $"Discarded {await Api().DiscardAsync(Group(c), Ids(c), Confirm(c), who(), ct)}."); }
                 catch (Events.CliEventsApiException e) { o.Error($"Error: {e.Message}"); return 1; }
             }));
             list.Add(new Sub("groups", "The event groups, which are the queues: state, depth and limits (events groups [--q <text>])", [Qodalis.Cli.Security.CliRoutePolicy.EventsAdmin], [P("q", "Text in the group, pattern or title"), .. paging], async (c, o, ct) =>
@@ -208,10 +209,13 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                 return 0;
             }));
             list.Add(new GroupProcessor(Api, who));
-            list.Add(new Sub("scheduled", "The delayed events waiting for their time (events scheduled [--type <pattern>])", [ReadPermission], [P("type", "An event type, `ns:*` or `*`"), .. paging], async (c, o, ct) =>
+            list.Add(new Sub("scheduled", "The delayed events waiting for their time (events scheduled [--type <pattern>])", [Qodalis.Cli.Security.CliRoutePolicy.EventsAdmin], [P("type", "An event type, `ns:*` or `*`"), .. paging], async (c, o, ct) =>
             {
                 var (page, size) = (Int(c, "page", 1, 1, 1_000_000), Int(c, "size", 20, 1, 100));
-                var (items, total) = await Api().ScheduledAsync(Arg(c, "type") is { Length: > 0 } t && t != "true" ? t : null, page, size, who(), includeChain: false, ct);
+                (IReadOnlyList<System.Text.Json.Nodes.JsonObject> Items, int Total) listed;
+                try { listed = await Api().ScheduledAsync(Arg(c, "type") is { Length: > 0 } t && t != "true" ? t : null, page, size, who(), includeChain: false, ct); }
+                catch (Events.CliEventsApiException e) { o.Error($"Error: {e.Message}"); return 1; }
+                var (items, total) = listed;
                 if (Flag(c, "json")) { o.Json(new { items, total }); return 0; }
                 if (items.Count == 0) { o.Info("Nothing is scheduled."); return 0; }
                 Tbl(o, items.Select(e => new object?[] { (string?)e["id"], (string?)e["type"], (string?)e["notBefore"], (string?)e["requestedAt"], (string?)e["source"] }),

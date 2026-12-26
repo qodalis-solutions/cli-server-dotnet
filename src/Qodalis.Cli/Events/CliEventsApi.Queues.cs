@@ -104,11 +104,11 @@ public sealed partial class CliEventsApi
         return json;
     }
 
-    /// <summary>The scheduled events (<c>GET /events/scheduled</c>): rows whose audience the caller is not in are left out and the total counts what is left.</summary>
+    /// <summary>The scheduled events (<c>GET /events/scheduled</c>, section 32): needs <c>events:admin</c>, who sees every row, so the list is one paged query.</summary>
     public async Task<(IReadOnlyList<JsonObject> Items, int Total)> ScheduledAsync(string? pattern, int page, int size, CliPrincipal? principal, bool includeChain, CancellationToken ct = default)
     {
-        var admin = Can(principal, CliRoutePolicy.EventsAdmin);
-        var (items, total) = await bus.ListScheduledAsync(pattern, page, size, admin ? null : e => CanSee(e, principal), ct);
+        if (!Can(principal, CliRoutePolicy.EventsAdmin)) throw new CliEventsApiException(403, "forbidden", $"forbidden: missing permission {CliRoutePolicy.EventsAdmin}");
+        var (items, total) = await bus.ListScheduledAsync(pattern, page, size, ct);
         return ([.. items.Select(e => ScheduledView(e, principal, includeChain))], total);
     }
 
