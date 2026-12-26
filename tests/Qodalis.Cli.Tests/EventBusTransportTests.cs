@@ -182,11 +182,11 @@ public class EventBusTransportTests
     public async Task DiscardRemovesDeadLetters()
     {
         var bus = Bus();
-        bus.Subscribe("*", (e, _) => throw new InvalidOperationException("no"), new CliEventSubscribeOptions { Group = "t.dead", MaxAttempts = 1 });
+        bus.Subscribe("*", (e, _) => throw new InvalidOperationException("no"), new CliEventSubscribeOptions { Group = "t.failing", MaxAttempts = 1 });
         await bus.PublishAsync("a:1");
-        Assert.Equal(1, (await bus.DeadLettersAsync("t.dead", 1, 10)).Total);
-        Assert.Equal(1, await bus.DiscardAsync("t.dead"));
-        Assert.Equal(0, (await bus.DeadLettersAsync("t.dead", 1, 10)).Total);
+        Assert.Equal(1, (await bus.DeadLettersAsync("t.failing", 1, 10)).Total);
+        Assert.Equal(1, await bus.DiscardAsync("t.failing"));
+        Assert.Equal(0, (await bus.DeadLettersAsync("t.failing", 1, 10)).Total);
     }
 
     [Fact]

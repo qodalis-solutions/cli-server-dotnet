@@ -106,16 +106,16 @@ public sealed class EventsApiTests
         Assert.Equal((404, "unknown_group"), ((await Call(h, HttpMethod.Get, "/dead-letters?group=no.such")).Status, (await Call(h, HttpMethod.Get, "/dead-letters?group=no.such")).Body.GetProperty("error").GetString()));
         var bus = h.Service<CliEventBus>();
         var fail = true;
-        bus.Subscribe("fail:*", (_, _) => fail ? throw new InvalidOperationException("nope") : Task.CompletedTask, new CliEventSubscribeOptions { Group = "test.dead", MaxAttempts = 1 });
+        bus.Subscribe("fail:*", (_, _) => fail ? throw new InvalidOperationException("nope") : Task.CompletedTask, new CliEventSubscribeOptions { Group = "test.failing", MaxAttempts = 1 });
         await Call(h, HttpMethod.Post, "/publish", new { type = "fail:once" });
-        var list = (await Call(h, HttpMethod.Get, "/dead-letters?group=test.dead")).Body;
+        var list = (await Call(h, HttpMethod.Get, "/dead-letters?group=test.failing")).Body;
         Assert.Equal(1, list.GetProperty("total").GetInt32());
         Assert.Equal("nope", list.GetProperty("items")[0].GetProperty("error").GetString());
         fail = false;
-        Assert.Equal(1, (await Call(h, HttpMethod.Post, "/dead-letters/replay", new { group = "test.dead" })).Body.GetProperty("replayed").GetInt32());
+        Assert.Equal(1, (await Call(h, HttpMethod.Post, "/dead-letters/replay", new { group = "test.failing" })).Body.GetProperty("replayed").GetInt32());
         await bus.IdleAsync();
-        Assert.Equal(0, (await Call(h, HttpMethod.Get, "/dead-letters?group=test.dead")).Body.GetProperty("total").GetInt32());
-        Assert.Equal(0, (await Call(h, HttpMethod.Post, "/dead-letters/discard", new { group = "test.dead" })).Body.GetProperty("discarded").GetInt32());
+        Assert.Equal(0, (await Call(h, HttpMethod.Get, "/dead-letters?group=test.failing")).Body.GetProperty("total").GetInt32());
+        Assert.Equal(0, (await Call(h, HttpMethod.Post, "/dead-letters/discard", new { group = "test.failing" })).Body.GetProperty("discarded").GetInt32());
     }
 
     [Fact]

@@ -160,10 +160,10 @@ public class EventBusReviewTests
     {
         var bus = Bus(transport: new MemoryEventTransportOptions { RetryDelay = _ => TimeSpan.Zero, MaxDeadLetters = 5 });
         await bus.StartAsync();
-        bus.Subscribe("d:*", (_, _) => throw new InvalidOperationException("no"), new CliEventSubscribeOptions { Group = "t.dead", MaxAttempts = 1 });
+        bus.Subscribe("d:*", (_, _) => throw new InvalidOperationException("no"), new CliEventSubscribeOptions { Group = "t.failing", MaxAttempts = 1 });
         for (var i = 0; i < 9; i++) await bus.PublishAsync("d:x", new { n = i });
         await bus.IdleAsync();
-        var (items, total) = await bus.DeadLettersAsync("t.dead", 1, 100);
+        var (items, total) = await bus.DeadLettersAsync("t.failing", 1, 100);
         Assert.Equal(5, total);
         Assert.Equal(5, items.Count);
     }
