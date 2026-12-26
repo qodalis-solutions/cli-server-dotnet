@@ -119,5 +119,10 @@ internal sealed class MigrationsStartupService(CliDatabases databases) : IHosted
 {
     public Task StartAsync(CancellationToken cancellationToken) => databases.ApplyOnStartupAsync(cancellationToken);
 
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        // The databases leave the health list with the plugin (contract 38)
+        databases.ClearHealth();
+        return Task.CompletedTask;
+    }
 }
