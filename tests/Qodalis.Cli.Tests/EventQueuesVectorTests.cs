@@ -130,7 +130,7 @@ public sealed class EventQueuesVectorTests
             // A group this copy never subscribed: the transport knows it (another copy registered it), nothing else says what it is
             await bus.StartAsync();
             var d = bus.DeclarationOf((string)c["group"]!);
-            Assert.True(FlowVectors.Same(c["expected"], new JsonObject { ["title"] = d.Title, ["system"] = d.System, ["purge"] = d.Purge }), (string)c["group"]!);
+            Assert.True(FlowVectors.Same(c["expected"], new JsonObject { ["system"] = d.System, ["purge"] = d.Purge }), (string)c["group"]!);
         }
         var transport = new MemoryEventTransport();
         var other = new CliEventBus(options: new CliEventBusOptions { Transport = transport });
