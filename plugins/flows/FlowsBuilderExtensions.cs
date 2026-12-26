@@ -87,7 +87,7 @@ public static class FlowsBuilderExtensions
                 Catalog = sp.GetService<ICliEventCatalog>(),
                 Notifications = () => sp.GetService<ICliNotifications>(),
                 // Step results live in the namespace flows.steps of the server's cache (contract 35.6)
-                StepCache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace(FlowStepCache.Namespace),
+                StepCache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace(FlowStepCache.Namespace, new Qodalis.Cli.Abstractions.Cache.CliCacheNamespaceOptions { Private = true }),
                 CacheService = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>(),
                 CacheNamespaces = () => settings.CacheNamespaces,
             });
@@ -128,7 +128,7 @@ public static class FlowsBuilderExtensions
                 CloseRunTasks = async runId => await sp.GetRequiredService<FlowTasksService>().RunEndedAsync(runId),
                 // `GET /flows/stats` is kept in the server's cache for 10 seconds (contract 35.5)
                 Cache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("flows"),
-                StepCache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace(FlowStepCache.Namespace),
+                StepCache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace(FlowStepCache.Namespace, new Qodalis.Cli.Abstractions.Cache.CliCacheNamespaceOptions { Private = true }),
             });
             // Who may start a flow: users, groups (of the users plugin) or a permission
             service.ActorMatcher = (caller, actors, ct) => sp.GetRequiredService<FlowTasksService>().MatchesAsync(caller, actors, ct);

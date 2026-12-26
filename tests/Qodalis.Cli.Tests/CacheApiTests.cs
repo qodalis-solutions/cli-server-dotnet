@@ -94,6 +94,37 @@ public sealed class CacheApiTests
     }
 
     [Fact]
+    public async Task APrivateNamespace_ShowsKeySizeExpiryAndTags_NeverTheValue_TheEntryRouteTheCommandAndTheKeysList()
+    {
+        await using var h = await ConfigTestHost.StartAsync();
+        var cache = h.Service<ICliCache>();
+        var vault = cache.Namespace("vault", new CliCacheNamespaceOptions { Private = true });
+        await vault.SetAsync("k1", new { token = "SECRET-IN-VAULT" }, new CliCacheOptions { Tags = ["t"] });
+        var entry = (await Call(h, HttpMethod.Get, "/entry?key=vault:k1")).Body;
+        Assert.True(entry.GetProperty("private").GetBoolean());
+        Assert.Equal("vault:k1", entry.GetProperty("key").GetString());
+        Assert.Equal(["vault:t"], entry.GetProperty("tags").EnumerateArray().Select(t => t.GetString()));
+        Assert.True(entry.GetProperty("size").GetInt32() > 10);
+        Assert.StartsWith("20", entry.GetProperty("expiresAt").GetString());
+        Assert.False(entry.TryGetProperty("value", out _));
+        Assert.DoesNotContain("SECRET", entry.GetRawText());
+        var keys = (await Call(h, HttpMethod.Get, "/keys?namespace=vault")).Body;
+        Assert.True(keys.GetProperty("items")[0].GetProperty("private").GetBoolean());
+        var response = await h.Client.PostAsJsonAsync("/api/v1/qcli/execute", new { command = "cache", chainCommands = new[] { "get" }, rawCommand = "cache get vault:k1", args = new { key = "vault:k1" } });
+        var shown = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("SECRET", shown);
+        Assert.Contains("private", shown);
+        // a nested namespace of a private one is private too, and the step results of the flows plugin are
+        await cache.Namespace("flows.steps").SetAsync("f:1", new { auth = "SECRET-STEP" });
+        Assert.DoesNotContain("SECRET", (await Call(h, HttpMethod.Get, "/entry?key=" + Uri.EscapeDataString("flows.steps:f:1"))).Body.GetRawText());
+        await vault.Namespace("inner").SetAsync("x", "SECRET-INNER");
+        Assert.DoesNotContain("SECRET", (await Call(h, HttpMethod.Get, "/entry?key=vault:inner:x")).Body.GetRawText());
+        // the local side (never shared) and a namespace that is not private stay as they were
+        await cache.Namespace("open").SetAsync("y", "VISIBLE");
+        Assert.Contains("VISIBLE", (await Call(h, HttpMethod.Get, "/entry?key=open:y")).Body.GetRawText());
+    }
+
+    [Fact]
     public async Task Clear_TakesExactlyOneOfKeyTagNamespaceAll_AndAnythingElseIs400()
     {
         await using var h = await ConfigTestHost.StartAsync();
