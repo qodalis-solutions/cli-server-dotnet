@@ -86,7 +86,8 @@ public class FlowsEngineTests
     [Fact]
     public async Task AWaitDueWhileTheWorkerWasStopped_ResumesOnTheNextTick()
     {
-        var e = new FlowsEnv();
+        // No step of this flow waits on a timer but the wait itself, which the test moves by hand: a quiet moment of a slow process must not push the clock
+        var e = new FlowsEnv { AdvanceClock = false };
         var flow = await e.AddFlowAsync(Chain(S("w", "control.wait", """{"duration":"5m"}"""), S("done", "control.end", """{"output":"{{ steps.w.output.resumedAt }}"}""")));
         var run = await e.AddRunAsync(flow);
         await e.Worker.TickAsync();

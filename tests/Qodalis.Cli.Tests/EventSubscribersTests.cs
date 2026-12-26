@@ -142,7 +142,7 @@ public sealed class EventSubscribersTests
     [Fact]
     public async Task AnUnlistedSubscription_StillReceivesEvents_AndADisposedOneLeavesTheList()
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         var seen = 0;
         using var fanOut = bus.SubscribeUnlisted("*", (_, _) => { seen++; return Task.CompletedTask; });
         var handler = bus.Subscribe("a:b", (_, _) => Task.CompletedTask);
@@ -163,7 +163,7 @@ public sealed class EventSubscribersTests
     [Fact]
     public async Task AProvider_IsStampedWithThePluginsSource_ItsGroupReplacesTheHandlerEntry_AndSystemFollowsTheRule()
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         bus.ForSource("jobs")!.Subscribe("*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "jobs.events" });
         bus.ForSource("jobs")!.Subscribe("job:failed", (_, _) => Task.CompletedTask);
         var registry = Registry(bus);
@@ -185,7 +185,7 @@ public sealed class EventSubscribersTests
     [Fact]
     public async Task AProviderThatThrows_IsLeftOut_TheAnswerIsIncomplete_AndItsGroupIsStillReplaced()
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         bus.ForSource("flows")!.Subscribe("*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "flows.triggers" });
         var registry = Registry(bus);
         using var bad = registry.ForSource("flows").Register("flows.triggers", _ => throw new InvalidOperationException("the store is down"));
@@ -205,8 +205,11 @@ public sealed class EventSubscribersTests
         using var slow = registry.ForSource("flows").Register(null, _ => never.Task);
         using var fast = registry.ForSource("jobs").Register(null, Drafts(new CliEventSubscriberDraft("job", "a:b", "def:a")));
         var pending = registry.CollectAsync();
-        var end = DateTime.UtcNow.AddSeconds(10);
-        while (time.ActiveTimers == 0 && DateTime.UtcNow < end) await Task.Delay(5);
+        // Both providers are asked at once, each with a 2 s timer. The fast one's timer is gone when its answer was taken: only then is the clock free to move,
+        // or a busy process that had not yet run the fast provider would see its timer fire together with the slow one's
+        var end = DateTime.UtcNow.AddSeconds(60);
+        while (time.ActiveTimers != 1 && DateTime.UtcNow < end) await Task.Delay(5);
+        Assert.Equal(1, time.ActiveTimers);
         Assert.False(pending.IsCompleted);
         time.Advance(TimeSpan.FromMilliseconds(1999));
         await Task.Delay(50);
