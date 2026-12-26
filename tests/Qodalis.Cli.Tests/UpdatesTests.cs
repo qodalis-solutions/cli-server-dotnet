@@ -55,15 +55,19 @@ internal sealed class FakeNuGetFeed : HttpMessageHandler
     public bool Down { get; set; }
     public ConcurrentQueue<string> Calls { get; } = new();
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    /// <summary>When set, a request waits for it (a check that is slow, so that another copy meets its lock).</summary>
+    public Task? Gate { get; set; }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var url = request.RequestUri!.AbsoluteUri;
         Calls.Enqueue(url);
+        if (Gate != null) await Gate;
         if (Down) throw new HttpRequestException("connection refused");
         if (url != $"{Feed}/qodalis.cli/index.json" || Versions == null)
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{}") });
+            return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{}") };
         var body = new JsonObject { ["versions"] = new JsonArray(Versions.Select(v => (JsonNode?)v).ToArray()) };
-        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") });
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
     }
 }
 

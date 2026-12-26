@@ -26,6 +26,9 @@ public sealed record CliCacheOptions
     /// <summary><c>GetOrCreate</c> only: seconds a factory may run (default 30); after that its callers fail with a timeout and the key is free again.</summary>
     public int? FactoryTimeout { get; init; }
 
+    /// <summary><c>GetOrCreate</c> only: seconds the cross-copy lock of a shared store is held for (default the cache's own, 10); for a factory that is slow and must run on one copy only.</summary>
+    public int? LockSeconds { get; init; }
+
     /// <summary><c>GetOrCreate</c> only: more tags, computed from the value the factory made (added to <see cref="Tags"/>).</summary>
     public Func<object?, IEnumerable<string>>? TagsFrom { get; init; }
 }
