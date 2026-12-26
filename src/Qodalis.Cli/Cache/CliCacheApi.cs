@@ -13,15 +13,20 @@ public sealed class CliCacheApiException(int status, string code, string message
 
 /// <summary>
 /// What <c>GET /cache/entry</c> answers: the value is the JSON text, cut at 4,096 characters. A private entry (the server's <c>users</c> namespace, a per-caller HTTP answer)
-/// answers <c>{ private: true, size }</c> and no value, in every store (contract 24.1).
+/// answers <c>{ key, private: true, size, bytes, expiresAt, tags, value: "" }</c>, the value present and empty, in every store and as the Node and Python servers do (contract 24.1).
 /// </summary>
-public sealed record CliCacheEntryAnswer(string Key, int Bytes, string ExpiresAt, IReadOnlyList<string> Tags,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Value,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Truncated,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Private = null)
+public sealed record CliCacheEntryAnswer(
+    [property: System.Text.Json.Serialization.JsonPropertyOrder(1)] string Key,
+    [property: System.Text.Json.Serialization.JsonPropertyOrder(4)] int Bytes,
+    [property: System.Text.Json.Serialization.JsonPropertyOrder(5)] string ExpiresAt,
+    [property: System.Text.Json.Serialization.JsonPropertyOrder(6)] IReadOnlyList<string> Tags,
+    [property: System.Text.Json.Serialization.JsonPropertyOrder(7)] string Value,
+    [property: System.Text.Json.Serialization.JsonPropertyOrder(8), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Truncated,
+    [property: System.Text.Json.Serialization.JsonPropertyOrder(2), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Private = null)
 {
-    /// <summary>The size of the value in bytes (the same as <see cref="Bytes"/>), the one field a private entry shows besides its key.</summary>
-    public int Size => Bytes;
+    /// <summary>The size of the value in bytes (the same as <see cref="Bytes"/>), the one field a private entry shows besides its key; absent from any other entry.</summary>
+    [System.Text.Json.Serialization.JsonPropertyOrder(3), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? Size => Private == true ? Bytes : null;
 }
 
 /// <summary>What the cache routes and the <c>cache</c> command share (contract sections 14 and 24.1). Permission checks are the routes' and the command's.</summary>
@@ -57,7 +62,7 @@ public sealed class CliCacheApi(CliCache cache, IServiceProvider services)
         if (string.IsNullOrEmpty(key) || CliCacheLimitsAndNames.KeyProblem(key) != null) throw new CliCacheApiException(400, "invalid_request", "key is a cache key");
         if (!target.Store.Lists) throw new CliCacheApiException(400, "not_supported", $"the {target.Id} store cannot show entries: it offers stats and clear only");
         var entry = await cache.EntryAsync(key, store) ?? throw new CliCacheApiException(404, "not_found", $"no cache entry {key}");
-        if (cache.IsPrivate(entry.Key)) return new CliCacheEntryAnswer(entry.Key, entry.Bytes, entry.ExpiresAt, entry.Tags, null, null, true);
+        if (cache.IsPrivate(entry.Key)) return new CliCacheEntryAnswer(entry.Key, entry.Bytes, entry.ExpiresAt, entry.Tags, "", null, true);
         var cut = entry.Value.Length > ValueLimit;
         return new CliCacheEntryAnswer(entry.Key, entry.Bytes, entry.ExpiresAt, entry.Tags, cut ? entry.Value[..ValueLimit] : entry.Value, cut ? true : null);
     }

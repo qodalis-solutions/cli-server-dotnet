@@ -114,8 +114,15 @@ public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCo
         try
         {
             var entry = await Api().EntryAsync(Text(c, "store"), key);
-            o.Text($"{entry.Key}  {entry.Bytes} bytes, expires {entry.ExpiresAt}{(entry.Tags.Count > 0 ? ", tags " + string.Join(", ", entry.Tags) : "")}");
-            o.Text(entry.Private == true ? $"(private: the value is never shown, {entry.Size} bytes)" : entry.Value + (entry.Truncated == true ? " ..." : ""));
+            var tags = entry.Tags.Count > 0 ? ", tags " + string.Join(", ", entry.Tags) : "";
+            if (entry.Private == true)
+            {
+                // As the Node server's command: one line, the value never shown
+                o.Text($"{entry.Key}: private, {entry.Bytes} bytes, expires {entry.ExpiresAt}{tags}; its value is never shown");
+                return 0;
+            }
+            o.Text($"{entry.Key}  {entry.Bytes} bytes, expires {entry.ExpiresAt}{tags}");
+            o.Text(entry.Value + (entry.Truncated == true ? " ..." : ""));
             return 0;
         }
         catch (CliCacheApiException e) { o.Error($"Error: {e.Message}"); return 1; }
