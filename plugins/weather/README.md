@@ -131,6 +131,10 @@ Its settings (config provider `weather` unless noted; code options are their def
 `defaultLocation` (default London), read on every command and API request. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
 [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
+## Health
+
+Open-Meteo is listed in the server's health list at start as `weather` (name `Weather`, description `Open-Meteo`): `unknown` until the first call, `ok` after an answer (an unknown place is an answer), `failing` when a call cannot reach Open-Meteo or it answers 5xx. The commands and the API share the one watched client. The entry leaves the list when the server stops.
+
 ## License
 
 MIT

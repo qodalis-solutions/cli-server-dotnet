@@ -115,6 +115,10 @@ Started             Dir  Status    Count Trigger
 2026-11-25 10:00:00 up   succeeded     2 startup
 ```
 
+## Health
+
+Every database is listed in the server's health list at start as `databases:<name>` (name `Database: <name>`, description the dialect): `unknown` until a session was opened on it, `ok` after one was (by anything that uses the connection, the other plugins' stores included), `failing` when opening one failed (a query that fails inside a session does not count). The entries leave the list when the server stops.
+
 ## Console page
 
 The admin console shows a Databases page (group Data, `databases:read`): the databases with their size, and for each

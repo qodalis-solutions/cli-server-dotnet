@@ -380,6 +380,10 @@ The structured provider has no remove or prune tool.
 - Nothing the plugin answers contains TLS key paths, registry credentials or unmasked secret-like environment values
   (names containing password, passwd, secret, token, key, credential or auth show `••••••`).
 
+## Health
+
+Every Docker host is listed in the server's health list at start as `docker:<host>` (name `Docker: <host>`, description the endpoint): `unknown` until the engine was asked once, `ok` when it answered (any status), `failing` when it could not be reached: a connection that could not be made. A request that timed out or was cancelled on a connection that worked leaves the entry as it was. A host removed from the settings leaves the list at the next read of the settings; all of them leave when the server stops.
+
 ## Console page
 
 The page is the Console module `@qodalis/console-module-docker` (group Operations, `docker:read`, with an Overview card),
