@@ -17,15 +17,18 @@ public sealed class ConfigReloaderTests
         private readonly InMemoryConfigStore _inner = new();
         public int Reads;
         public int FailReads;
+        /// <summary>When set, a read waits for it before it answers (so that two reloads are in flight at once).</summary>
+        public volatile TaskCompletionSource? ReadGate;
         public readonly List<IReadOnlyList<(string, string)>> VersionCalls = [];
         public string Source => "database";
 
-        public Task<CliConfigStoredSection> ReadAsync(string provider, string section, CancellationToken cancellationToken = default)
+        public async Task<CliConfigStoredSection> ReadAsync(string provider, string section, CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref Reads);
-            if (Interlocked.Decrement(ref FailReads) >= 0) return Task.FromException<CliConfigStoredSection>(new InvalidOperationException("the store is down"));
+            if (ReadGate is { } gate) await gate.Task;
+            if (Interlocked.Decrement(ref FailReads) >= 0) throw new InvalidOperationException("the store is down");
             Interlocked.Exchange(ref FailReads, 0);
-            return _inner.ReadAsync(provider, section, cancellationToken);
+            return await _inner.ReadAsync(provider, section, cancellationToken);
         }
 
         public async Task<IReadOnlyList<long>?> VersionsAsync(IReadOnlyList<(string Provider, string Section)> sections, CancellationToken cancellationToken = default)
@@ -202,6 +205,27 @@ public sealed class ConfigReloaderTests
         rig.Time.Advance(TimeSpan.FromHours(1));
         Assert.Equal(0, rig.Store.VersionQueries);
         Assert.Equal(1, rig.Store.Reads);
+    }
+
+    [Fact]
+    public async Task TwoFailingReloadsOfOneSectionAtOnce_LeaveOneRetryTimer_AndStopLeavesNoneToFire()
+    {
+        using var rig = new Rig();
+        await rig.StartAsync();
+        rig.Store.FailReads = 1000;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Store.ReadGate = gate;
+        var first = rig.Event();
+        var second = rig.Event();
+        // Both took the (empty) retry slot before either failed; the provider runs them one after the other
+        Assert.True(await Until(() => rig.Store.Reads == 1));
+        gate.SetResult();
+        await Task.WhenAll(first, second);
+        Assert.Equal(1, rig.Time.ActiveTimers); // the second timer replaced the first, which was disposed
+        rig.Reloader.Stop();
+        Assert.Equal(0, rig.Time.ActiveTimers);
+        rig.Time.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(2, rig.Store.Reads); // the two reloads only: nothing fired after Stop
     }
 
     [Fact]
