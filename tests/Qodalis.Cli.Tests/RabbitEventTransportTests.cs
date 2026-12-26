@@ -52,7 +52,7 @@ public sealed class RabbitEventTransportTests : IAsyncLifetime
         foreach (var g in groups)
         {
             var q = $"{_exchange}.{g}";
-            _queues.AddRange([q, .. new[] { "5s", "30s", "3m", "18m" }.Select(s => $"{q}.retry.{s}"), $"{q}.dead"]);
+            _queues.AddRange([q, .. new[] { "5s", "30s", "3m", "18m" }.Select(s => $"{q}.retry.{s}"), $"{q}.dead", $"{_exchange}.paused.{g}"]);
         }
     }
 
@@ -93,23 +93,14 @@ public sealed class RabbitEventTransportTests : IAsyncLifetime
         Assert.Equal(seenA.Order(), seenB.Order());
     }
 
-    private sealed class MemoryStates : IRabbitGroupStateStore
-    {
-        private readonly HashSet<string> _paused = [];
-        public bool Durable => true;
-        public Task<IReadOnlyList<string>> ReadAsync(CancellationToken ct = default) { lock (_paused) return Task.FromResult<IReadOnlyList<string>>([.. _paused]); }
-        public Task SetAsync(string group, bool paused, CancellationToken ct = default) { lock (_paused) { if (paused) _paused.Add(group); else _paused.Remove(group); } return Task.CompletedTask; }
-    }
-
     [SkippableFact]
     public async Task APausedGroup_CancelsItsConsumer_IsAnnouncedToTheOtherCopy_AndStaysPausedAfterARestart()
     {
-        var states = new MemoryStates();
         Remember("t.paused");
         var seen = 0;
         CliEventBus Make(string id, out RabbitEventTransport t)
         {
-            var (bus, transport) = Copy(id, o => { o.GroupStates = states; o.StateRefresh = TimeSpan.FromMilliseconds(300); });
+            var (bus, transport) = Copy(id, o => o.StateRefresh = TimeSpan.FromMilliseconds(300));
             bus.Subscribe("t:*", (_, _) => { Interlocked.Increment(ref seen); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.paused", PauseEffect = "Stops it" });
             t = transport;
             return bus;
@@ -167,9 +158,8 @@ public sealed class RabbitEventTransportTests : IAsyncLifetime
     [SkippableFact]
     public async Task APurge_OfOneCopy_DropsWhatWaitedInTheSharedQueue()
     {
-        var states = new MemoryStates();
-        var (a, _) = Copy("copy-a", o => o.GroupStates = states);
-        var (b, _) = Copy("copy-b", o => o.GroupStates = states);
+        var (a, _) = Copy("copy-a");
+        var (b, _) = Copy("copy-b");
         Remember("t.purge");
         a.Subscribe("t:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "t.purge" });
         await a.StartAsync();
@@ -473,5 +463,89 @@ public sealed class RabbitEventTransportTests : IAsyncLifetime
         public void LogError(string message, Exception? error = null) { }
         public void HealthOk() { }
         public void HealthFailing(string message) { }
+    }
+
+    private async Task<bool> MarkerExistsAsync(string group)
+    {
+        var factory = new ConnectionFactory { Uri = new Uri(Url!) };
+        await using var connection = await factory.CreateConnectionAsync();
+        await using var channel = await connection.CreateChannelAsync();
+        try
+        {
+            await channel.QueueDeclarePassiveAsync($"{_exchange}.paused.{group}");
+            return true;
+        }
+        catch (RabbitMQ.Client.Exceptions.OperationInterruptedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Section 32: the paused state is a marker queue in the broker, read by a copy that starts later; two pauses of different groups at the same moment both hold.</summary>
+    [SkippableFact]
+    public async Task APause_IsAMarkerQueueInTheBroker_TwoConcurrentPausesBothHold_AndARestartedCopyReadsThem()
+    {
+        Remember("t.one", "t.two");
+        var seen = 0;
+        CliEventBus Make(string id)
+        {
+            var (bus, _) = Copy(id);
+            foreach (var g in new[] { "t.one", "t.two" })
+                bus.Subscribe("t:*", (_, _) => { Interlocked.Increment(ref seen); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = g });
+            return bus;
+        }
+        var a = Make("copy-a");
+        var b = Make("copy-b");
+        await a.StartAsync();
+        await b.StartAsync();
+        var results = await Task.WhenAll(a.SetGroupStateAsync("t.one", true), b.SetGroupStateAsync("t.two", true));
+        Assert.All(results, r => Assert.True(r.Durable));
+        Assert.True(await MarkerExistsAsync("t.one"));
+        Assert.True(await MarkerExistsAsync("t.two"));
+        // a copy that starts later (or restarts) reads both
+        await b.DisposeAsync();
+        var c = Make("copy-c");
+        await c.StartAsync();
+        Assert.True(await UntilAsync(() => c.ListGroupsAsync().GetAwaiter().GetResult().Count(g => g.State == "paused") == 2));
+        await c.PublishAsync("t:x");
+        await Task.Delay(500);
+        Assert.Equal(0, Volatile.Read(ref seen));
+        await c.SetGroupStateAsync("t.one", false);
+        Assert.False(await MarkerExistsAsync("t.one"));
+        Assert.True(await MarkerExistsAsync("t.two"));
+        // the second one is still paused on the copy that did not resume it
+        Assert.True(await UntilAsync(() => a.ListGroupsAsync().GetAwaiter().GetResult().Single(g => g.Group == "t.two").State == "paused"));
+    }
+
+    /// <summary>Section 32: a state that cannot be read at start means no consumer: a paused group never consumes meanwhile, and the next read starts it when it is running.</summary>
+    [SkippableFact]
+    public async Task AGroupWhoseStateCannotBeRead_ConsumesNothing_UntilItIsRead()
+    {
+        Remember("t.blind");
+        var seen = 0;
+        var blind = true;
+        var (paused, _) = Copy("copy-p");
+        paused.Subscribe("t:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "t.blind" });
+        await paused.StartAsync();
+        await paused.SetGroupStateAsync("t.blind", true);
+        var (b, _) = Copy("copy-b", o =>
+        {
+            o.StateRefresh = TimeSpan.FromMilliseconds(300);
+            o.StateReadHook = _ => blind ? throw new InvalidOperationException("the broker refused the read") : Task.CompletedTask;
+        });
+        b.Subscribe("t:*", (_, _) => { Interlocked.Increment(ref seen); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.blind" });
+        await b.StartAsync();
+        for (var i = 0; i < 20; i++) await paused.PublishAsync("t:x", new { i });
+        await Task.Delay(1000);
+        Assert.Equal(0, Volatile.Read(ref seen));
+        // readable again, still paused: still nothing
+        blind = false;
+        await Task.Delay(800);
+        Assert.Equal(0, Volatile.Read(ref seen));
+        await paused.SetGroupStateAsync("t.blind", false);
+        // the other copy shares the queue and may have drained what waited: after it followed (its read, 300 ms) new events reach it too
+        await Task.Delay(1500);
+        for (var i = 0; i < 40; i++) await paused.PublishAsync("t:y", new { i });
+        Assert.True(await UntilAsync(() => Volatile.Read(ref seen) >= 1));
     }
 }
