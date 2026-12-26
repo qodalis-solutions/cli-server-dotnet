@@ -240,8 +240,10 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
             Ok();
             return result;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
+            // No store call carries a caller's token, so a cancellation that ends one is the store giving up (StackExchange.Redis cancels the commands waiting
+            // for a Redis that hangs or reconnects): a failure like any other, answered as empty
             Fail(ex);
             return fallback;
         }
@@ -562,7 +564,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
                 release = await Store.LockAsync(key, (int)lockFor.TotalMilliseconds);
                 Ok();
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex)
             {
                 Fail(ex);
                 unreachable = true;
@@ -754,7 +756,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         {
             return await call();
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception)
         {
             return fallback;
         }
@@ -892,7 +894,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         {
             await Store.PingAsync(ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             unanswered = ex.Message;
         }
