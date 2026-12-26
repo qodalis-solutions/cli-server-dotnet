@@ -117,12 +117,32 @@ public static class CliDatabasesExtensions
 /// <summary>Applies the pending migrations of the databases marked <c>ApplyOnStartup</c> before the server takes requests.</summary>
 internal sealed class MigrationsStartupService(CliDatabases databases) : IHostedService
 {
-    public Task StartAsync(CancellationToken cancellationToken) => databases.ApplyOnStartupAsync(cancellationToken);
+    private readonly CancellationTokenSource _stopping = new();
+    private Task _probe = Task.CompletedTask;
 
-    public Task StopAsync(CancellationToken cancellationToken)
+    /// <summary>How long the start-up probe waits for a database to open a session.</summary>
+    internal static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(15);
+
+    public async Task StartAsync(CancellationToken cancellationToken)
     {
+        await databases.ApplyOnStartupAsync(cancellationToken);
+        // The stores of other plugins reach their database through their own connections, which the health entries do not see: one session per database says whether it answers
+        _stopping.CancelAfter(ProbeTimeout);
+        _probe = Task.Run(() => databases.ProbeAsync(_stopping.Token));
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        _stopping.Cancel();
+        try
+        {
+            await _probe.WaitAsync(cancellationToken);
+        }
+        catch (Exception)
+        {
+            // stopping: nothing more to say about a probe
+        }
         // The databases leave the health list with the plugin (contract 38)
         databases.ClearHealth();
-        return Task.CompletedTask;
     }
 }

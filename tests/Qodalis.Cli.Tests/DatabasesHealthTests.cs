@@ -32,16 +32,30 @@ public sealed class DatabasesHealthTests : IAsyncLifetime
     private static CliServiceStatus? Entry(UsersTestHost h) => h.Host.Services.GetRequiredService<ICliServiceHealth>().GetAll().FirstOrDefault(s => s.Id == "databases:main");
 
     [Fact]
-    public async Task EachDatabaseIsListedAtStartAsUnknown_AndOkAfterASessionOpened()
+    public async Task EachDatabaseIsListed_AndOkRightAfterStart_WithoutAnyUse_BecauseThePluginProbesIt()
     {
+        // The stores of other plugins open their own connections (Entity Framework), which the entry does not see: the plugin's own start-up probe is what makes it say ok
         var h = await StartAsync($"Data Source={_file}");
         var entry = Entry(h)!;
         Assert.Equal("Database: main", entry.Name);
         Assert.Equal("SQLite", entry.Description);
-        Assert.Equal("unknown", entry.State);
-        var databases = h.Host.Services.GetRequiredService<CliDatabases>();
-        await databases.StatsAsync("main");
+        await WaitForAsync(h, "ok");
         Assert.Equal("ok", Entry(h)!.State);
+    }
+
+    [Fact]
+    public async Task ADatabaseThatCannotBeOpened_IsFailingRightAfterStart_WithoutAnyUse()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), $"no-such-dir-{Guid.NewGuid():N}", "x.db");
+        var h = await StartAsync($"Data Source={missing};Mode=ReadOnly");
+        await WaitForAsync(h, "failing");
+        Assert.False(string.IsNullOrEmpty(Entry(h)!.LastError));
+    }
+
+    private static async Task WaitForAsync(UsersTestHost h, string state)
+    {
+        for (var i = 0; i < 200 && Entry(h)?.State != state; i++) await Task.Delay(25);
+        Assert.Equal(state, Entry(h)?.State);
     }
 
     [Fact]

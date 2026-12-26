@@ -1036,7 +1036,7 @@ Every WebSocket is also served without the version segment (`/ws/qcli/events`, .
 
 | plugin | id | name | description | `ok` after | `failing` after |
 |---|---|---|---|---|---|
-| databases | `databases:<name>` | Database: `<name>` | `PostgreSQL`, `MySQL`, `SQL Server`, `SQLite` | a session was opened on it (any user of the connection: the jobs, flows, reports, content and messaging stores, the events transport) | opening a session failed (the connection; a query that fails inside a session does not count) |
+| databases | `databases:<name>` | Database: `<name>` | `PostgreSQL`, `MySQL`, `SQL Server`, `SQLite` | a session was opened on it: the plugin's own probe at start (one session per database, in the background, 15 s at most), a migration run, stats, the overview or the `databases.query` step (the stores of other plugins open their own Entity Framework connections, which this entry does not see) | opening a session failed (the connection; a query that fails inside a session does not count) |
 | messaging | `messaging:<provider id>` | Messaging: `<provider id>` | `<type> provider` (not for `console` and `capture`) | the provider accepted a send | a send failed with a temporary error (a permanent one is about the message) |
 | docker | `docker:<host>` | Docker: `<host>` | the endpoint | the engine answered (any status) | the engine could not be reached (a failed connection; a timeout on a connection that worked does not count) |
 | weather | `weather` | Weather | Open-Meteo | a call was answered (an unknown place is an answer) | a call failed or answered 5xx |
@@ -1044,7 +1044,7 @@ Every WebSocket is also served without the version segment (`/ws/qcli/events`, .
 | admin | `plugin-store` | Plugin store | its URL (the server plugins' store, else the Console's) | an update check read it | an update check could not |
 | admin | `nuget-registry` | NuGet registry | the feed (`https://api.nuget.org/v3-flatcontainer`) | an update check read the server package's versions | an update check could not |
 
-The jobs, flows, reports, content and users stores and the events-database transport reach their database through a `databases:<name>` entry; the Redis cache and settings stores and the RabbitMQ transport are `cache`, `config` and `events`. What is not listed (the PDF renderer's browser, the S3 file system, the AWS commands, the data explorer sources, the public API, `url-fetch`) has no cheap place to see a first use and is used per request with the caller's own credentials.
+The jobs, flows, reports, content and users stores and the events-database transport reach their database on their own connections, so the `databases:<name>` entry of the same database reports what the databases plugin's own sessions (its start-up probe among them) see; the Redis cache and settings stores and the RabbitMQ transport are `cache`, `config` and `events`. What is not listed (the PDF renderer's browser, the S3 file system, the AWS commands, the data explorer sources, the public API, `url-fetch`) has no cheap place to see a first use and is used per request with the caller's own credentials.
 
 ## Server events
 
