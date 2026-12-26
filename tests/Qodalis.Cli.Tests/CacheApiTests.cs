@@ -89,7 +89,7 @@ public sealed class CacheApiTests
         await cache.SetAsync("http:GET:host:/x?|en|token:tok1", new { secret = "for token one" });
         var body = (await Call(h, HttpMethod.Get, "/entry?key=" + Uri.EscapeDataString("http:GET:host:/x?|en|token:tok1"))).Body;
         Assert.True(body.GetProperty("bytes").GetInt32() > 0);
-        Assert.False(body.TryGetProperty("value", out _));
+        Assert.Equal("", body.GetProperty("value").GetString());
         Assert.Equal(body.GetProperty("bytes").GetInt32(), body.GetProperty("size").GetInt32());
         Assert.True(body.GetProperty("private").GetBoolean());
     }
@@ -107,14 +107,17 @@ public sealed class CacheApiTests
         Assert.Equal(["vault:t"], entry.GetProperty("tags").EnumerateArray().Select(t => t.GetString()));
         Assert.True(entry.GetProperty("size").GetInt32() > 10);
         Assert.StartsWith("20", entry.GetProperty("expiresAt").GetString());
-        Assert.False(entry.TryGetProperty("value", out _));
+        // as Node and Python answer: the value is there and empty, in this order of fields
+        Assert.Equal("", entry.GetProperty("value").GetString());
+        Assert.Equal(["key", "private", "size", "bytes", "expiresAt", "tags", "value"], entry.EnumerateObject().Select(f => f.Name));
         Assert.DoesNotContain("SECRET", entry.GetRawText());
         var keys = (await Call(h, HttpMethod.Get, "/keys?namespace=vault")).Body;
         Assert.True(keys.GetProperty("items")[0].GetProperty("private").GetBoolean());
         var response = await h.Client.PostAsJsonAsync("/api/v1/qcli/execute", new { command = "cache", chainCommands = new[] { "get" }, rawCommand = "cache get vault:k1", args = new { key = "vault:k1" } });
         var shown = await response.Content.ReadAsStringAsync();
         Assert.DoesNotContain("SECRET", shown);
-        Assert.Contains("private", shown);
+        Assert.Contains("vault:k1: private, ", shown);
+        Assert.Contains("; its value is never shown", shown);
         // a nested namespace of a private one is private too, and the step results of the flows plugin are
         await cache.Namespace("flows.steps").SetAsync("f:1", new { auth = "SECRET-STEP" });
         Assert.DoesNotContain("SECRET", (await Call(h, HttpMethod.Get, "/entry?key=" + Uri.EscapeDataString("flows.steps:f:1"))).Body.GetRawText());
