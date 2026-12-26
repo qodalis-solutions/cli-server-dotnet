@@ -148,6 +148,7 @@ public static class CliBuilderDockerExtensions
         builder.AddSocket(DockerExecSocket.Endpoint);
         builder.Services.AddMcpToolProvider<DockerMcpToolProvider>();
         // only docker:admin sees the log and message of a compose operation in the docker:operation event; stopping the server kills the compose processes
+        builder.Services.AddHostedService(sp => new Qodalis.Cli.Cache.CliLocalCacheRegistrar(sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>(), [sp.GetRequiredService<DockerService>().FolderChecksRegistration()]));
         builder.Services.AddHostedService(sp => new DockerStartup(sp.GetRequiredService<DockerService>(), sp.GetService<Qodalis.Cli.Services.ICliEventSocketManager>()));
         builder.AddApplicationPart(assembly);
         // The Console's Docker page, when the package carries its build (the module is not published yet)

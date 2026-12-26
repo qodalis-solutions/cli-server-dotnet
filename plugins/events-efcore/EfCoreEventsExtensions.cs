@@ -26,6 +26,15 @@ public static class EfCoreEventsExtensions
             o.UseQcliTables(tables);
         });
         builder.Services.AddSingleton<ICliEventTransport>(sp => new EfCoreEventTransport(sp.GetRequiredService<IDbContextFactory<EventsDbContext>>(), transportOptions));
+        // The group rows are kept in the transport's own memory (the events never use the cache service): the plugin hands the Cache tab a function that reads their numbers
+        builder.Services.AddHostedService(sp => new Qodalis.Cli.Cache.CliLocalCacheRegistrar(sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>(),
+        [
+            new Qodalis.Cli.Abstractions.Cache.CliLocalCacheRegistration
+            {
+                Name = "events-database.groups", Title = "Event groups read from the database",
+                Stats = () => { var (entries, hits, misses) = ((EfCoreEventTransport)sp.GetRequiredService<ICliEventTransport>()).GroupRowStats(); return new(entries, 0, hits, misses); },
+            },
+        ]));
         return builder.AddInstalledPlugin(typeof(EfCoreEventTransport).Assembly);
     }
 }

@@ -274,11 +274,23 @@ public sealed class CompiledCache(FlowStepRegistry registry, int max = 200)
 
     public static string Key(string flowId, int version, string runId) => version == 0 ? $"draft:{runId}" : $"{flowId}:{version}";
 
+    private long _hits, _misses;
+
+    /// <summary>Reads that found a graph and reads that did not (the Cache tab).</summary>
+    public long Hits => Interlocked.Read(ref _hits);
+
+    public long Misses => Interlocked.Read(ref _misses);
+
     public CompiledGraph? Peek(string key)
     {
         lock (_lock)
         {
-            if (!_graphs.TryGetValue(key, out var hit)) return null;
+            if (!_graphs.TryGetValue(key, out var hit))
+            {
+                Interlocked.Increment(ref _misses);
+                return null;
+            }
+            Interlocked.Increment(ref _hits);
             _order.Remove(hit);
             _order.AddLast(hit);
             return hit.Value.Graph;

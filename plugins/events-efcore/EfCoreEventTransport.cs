@@ -341,9 +341,19 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         return Task.CompletedTask;
     }
 
+    private long _groupRowHits, _groupRowMisses;
+
+    /// <summary>The numbers of the group rows this copy keeps for a few seconds (the plugin shows them on the Cache tab; the transport itself never uses the cache service).</summary>
+    public (int Entries, long Hits, long Misses) GroupRowStats() => (_groupCache?.Count ?? 0, Interlocked.Read(ref _groupRowHits), Interlocked.Read(ref _groupRowMisses));
+
     private async Task<List<GroupRow>> GroupsAsync(CancellationToken ct)
     {
-        if (_groupCache != null && _o.Time.GetUtcNow() - _groupCacheAt < _o.GroupCache) return _groupCache;
+        if (_groupCache != null && _o.Time.GetUtcNow() - _groupCacheAt < _o.GroupCache)
+        {
+            Interlocked.Increment(ref _groupRowHits);
+            return _groupCache;
+        }
+        Interlocked.Increment(ref _groupRowMisses);
         await using var db = await OpenAsync(ct);
         var rows = await db.Set<EventGroupEntity>().Select(g => new GroupRow(g.Name, g.Pattern, g.Kind)).ToListAsync(ct);
         _groupCache = rows;

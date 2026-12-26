@@ -237,6 +237,14 @@ public sealed partial class DockerService
     // ---- the folders a stack may not live in (section 14.7) ------------------------------------------------------------
 
     private readonly ConcurrentDictionary<string, (long At, bool Forbidden)> _folderChecks = new();
+    private long _folderCheckHits, _folderCheckMisses;
+
+    /// <summary>The folder checks as a cache on the Cache tab (contract 35.4): their count and hit rate, clearable on this copy.</summary>
+    public Qodalis.Cli.Abstractions.Cache.CliLocalCacheRegistration FolderChecksRegistration() => new()
+    {
+        Name = "docker.folder-checks", Title = "Stack folder checks",
+        Stats = () => new(_folderChecks.Count, 0, Interlocked.Read(ref _folderCheckHits), Interlocked.Read(ref _folderCheckMisses)), Clear = _folderChecks.Clear,
+    };
 
     /// <summary>
     /// A stack folder that is the server's data folder or the plugin's, lies inside one, or contains one (found by device and inode,
@@ -247,7 +255,12 @@ public sealed partial class DockerService
     {
         var targets = new[] { Options.ServerDataDir, Options.DataDir }.Where(x => !string.IsNullOrEmpty(x)).Select(x => x!).ToList();
         if (targets.Count == 0) return false;
-        if (_folderChecks.TryGetValue(folder, out var cached) && Environment.TickCount64 - cached.At < 10_000) return cached.Forbidden;
+        if (_folderChecks.TryGetValue(folder, out var cached) && Environment.TickCount64 - cached.At < 10_000)
+        {
+            Interlocked.Increment(ref _folderCheckHits);
+            return cached.Forbidden;
+        }
+        Interlocked.Increment(ref _folderCheckMisses);
         var ids = new HashSet<string>();
         var reals = new List<string>();
         foreach (var t in targets)
