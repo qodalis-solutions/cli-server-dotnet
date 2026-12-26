@@ -540,6 +540,8 @@ public class JobConcurrencyTests : IDisposable
         await IdleAsync(reg);
 
         Assert.Equal(JobExecutionStatus.TimedOut, Assert.Single((await _storage.GetExecutionsAsync(reg.Id)).Items).Status);
+        // The event is delivered to the handler on its own task, a moment after the run was stored
+        await Until.TrueAsync(() => _events.Contains("job:timed_out"), "the timeout event was delivered");
         Assert.Contains("job:timed_out", _events);
         Assert.DoesNotContain("job:cancelled", _events);
     }
@@ -832,6 +834,7 @@ public class JobConcurrencyTests : IDisposable
 
         Assert.IsType<OkObjectResult>(await controller.UpdateJob(reg.Id, new UpdateJobRequest { MaxConcurrentRuns = 3 }, CancellationToken.None));
         Assert.Equal(3, (await GetJobAsync(controller, reg.Id)).GetProperty("maxConcurrentRuns").GetInt32());
+        await Until.TrueAsync(() => _events.Contains("job:updated"), "the update event was delivered");
         Assert.Contains("job:updated", _events);
 
         foreach (var invalid in new[] { 0, -1 })
