@@ -117,10 +117,11 @@ public sealed class UpdateChecker : IDisposable
     /// <summary>The key of the last result in the namespace <c>admin</c> of the cache.</summary>
     public const string CacheKey = "updates";
 
-    /// <summary>The key whose cross-copy lock makes one copy check at a time (contract 36), and how long it is held.</summary>
+    /// <summary>The key whose cross-copy lock makes one copy check at a time (contract 36).</summary>
     public const string CheckLockKey = "updates-check";
 
-    public const int LockSeconds = 60;
+    /// <summary>How long the lock is held beyond the check's own time limit, so that it outlives a check that runs to its limit (contract 38).</summary>
+    public const int LockMarginSeconds = 30;
 
     /// <summary>The Console tab the update notifications open.</summary>
     public const string Link = "/plugins?tab=updates";
@@ -133,6 +134,15 @@ public sealed class UpdateChecker : IDisposable
 
     private const int MaxPages = 10;
     private const int PageSize = 100;
+
+    /// <summary>
+    /// The most a check can take: every fetch has its own time limit and a check makes up to <c>MaxPages</c> requests to each of the two lists and one to the registry,
+    /// so its limit is their sum (contract 38). The cache's factory limit is this, not its default 30 seconds.
+    /// </summary>
+    internal int FactoryTimeoutSeconds => (int)Math.Ceiling((2 * MaxPages + 1) * _sources.Timeout.TotalSeconds);
+
+    /// <summary>How long the check's cross-copy lock is held: the check's limit and a margin, so the lock outlives it.</summary>
+    internal int LockSeconds => FactoryTimeoutSeconds + LockMarginSeconds;
 
     private readonly UpdateCheckerSources _sources;
     private readonly AdminUpdateCheckOptions _options;
@@ -209,7 +219,7 @@ public sealed class UpdateChecker : IDisposable
 
     /// <summary>
     /// A check that keeps its result in the cache (<c>admin:updates</c>, twice the interval). One copy checks at a time (contract 36): the check runs under the cache's cross-copy lock
-    /// of the key <c>admin:updates-check</c> (held for 60 seconds), and a copy that does not get it waits for the result of the one that has it and takes that. The kept result is never
+    /// of the key <c>admin:updates-check</c> (held for the time its fetches can take and 30 seconds more), and a copy that does not get it waits for the result of the one that has it and takes that. The kept result is never
     /// deleted first (a copy that is late would throw away what another just stored); <paramref name="force"/> is a check somebody asked for, a scheduled one takes the kept result instead
     /// when it is younger than 0.9 intervals, also when it was stored while this copy waited for the lock. A check that failed (the result has an error) is not stored: the next one runs again.
     /// </summary>
@@ -231,7 +241,7 @@ public sealed class UpdateChecker : IDisposable
             return result;
         },
         // The result is kept for a second only: what copies that were waiting for the lock take; the real entry is admin:updates
-        new CliCacheOptions { Ttl = 1, LockSeconds = LockSeconds });
+        new CliCacheOptions { Ttl = 1, LockSeconds = LockSeconds, FactoryTimeout = FactoryTimeoutSeconds });
         if (!ran) Adopt(kept);
         return Result();
     }
