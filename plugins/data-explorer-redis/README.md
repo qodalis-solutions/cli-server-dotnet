@@ -15,6 +15,7 @@ using Qodalis.Cli.Plugin.DataExplorer.Redis;
 
 builder.Services.AddControllers().AddCli(cli =>
 {
+    // a StackExchange.Redis configuration string ("localhost:6379,password=...") or a URL ("redis://user:password@host:6379/2", "rediss://" for TLS)
     cli.AddDataExplorerRedis("localhost:6379", o =>
     {
         o.Name = "my-redis";
