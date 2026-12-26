@@ -64,10 +64,10 @@ public sealed class FlowsStatsTests : IAsyncLifetime
 
     private static string? S(JsonNode? n) => n?.GetValue<string>();
 
-    private static async Task SeedAsync(IFlowsStore store, IEnumerable<JsonNode?> runs)
+    private static async Task SeedAsync(IFlowsStore store, IEnumerable<JsonNode?> runs, JsonArray? flowsOf = null)
     {
         await store.ReadyAsync();
-        foreach (var f in (JsonArray)Vectors["flows"]!)
+        foreach (var f in flowsOf ?? (JsonArray)Vectors["flows"]!)
             await store.InsertFlowAsync(new FlowRecord
             {
                 Id = S(f!["id"])!, Name = S(f["name"])!, Title = S(f["name"])!, Enabled = f["enabled"]!.GetValue<bool>(), HasDraftChanges = true, CreatedAt = "2026-12-01T00:00:00.000Z", CreatedBy = "root", UpdatedAt = "2026-12-01T00:00:00.000Z", UpdatedBy = "root",
@@ -76,7 +76,7 @@ public sealed class FlowsStatsTests : IAsyncLifetime
         var records = runs.Select(r => new FlowRunRecord
         {
             Id = S(r!["id"])!, FlowId = S(r["flowId"])!, FlowName = S(r["flowName"])!, FlowVersion = 1, Status = S(r["status"])!, CorrelationId = $"c-{S(r["id"])}", CreatedAt = S(r["createdAt"])!,
-            StartedAt = S(r["startedAt"]), CompletedAt = S(r["completedAt"]), WaitSince = S(r["waitSince"]),
+            StartedAt = S(r["startedAt"]), CompletedAt = S(r["completedAt"]), WaitSince = S(r["waitSince"]), Debug = r["debug"]?.GetValue<bool>() == true,
             Error = r["error"] is JsonObject e ? (JsonObject)e.DeepClone() : null,
         }).ToList();
         for (var i = 0; i < records.Count; i += 100) await store.InsertRunsAsync(records.Skip(i).Take(100).ToList());
@@ -94,6 +94,29 @@ public sealed class FlowsStatsTests : IAsyncLifetime
         await SeedAsync(store, noRuns ? [] : (JsonArray)Vectors["runs"]!);
         var answer = Answer(await ServiceOver(store, S(Vectors["now"])!).StatsAsync(Reader, [S(c["range"])!]));
         Assert.True(FlowVectors.Same(c["expected"], answer), $"{kind} {S(c["range"])}{(noRuns ? " noRuns" : "")}:\nexpected {c["expected"]!.ToJsonString()}\nactual   {answer.ToJsonString()}");
+    }
+
+    public static IEnumerable<object[]> Rules()
+    {
+        var count = ((JsonArray)Vectors["rules"]!).Count;
+        foreach (var store in new[] { "memory", "sqlite" })
+            for (var i = 0; i < count; i++) yield return [store, i];
+    }
+
+    /// <summary>The rules of the review of 2026-12-26 (the key <c>rules</c>): the average on .5, a negative duration, now off a bucket boundary, debug runs, equal failure times, equal names and counts, waiting without waitSince.</summary>
+    [Theory]
+    [MemberData(nameof(Rules))]
+    public async Task TheRuleScenarios_WholeAnswers(string kind, int index)
+    {
+        var sc = (JsonObject)((JsonArray)Vectors["rules"]!)[index]!;
+        var store = Make(kind);
+        await SeedAsync(store, (JsonArray)sc["runs"]!, (JsonArray)sc["flows"]!);
+        var service = ServiceOver(store, S(sc["now"])!);
+        foreach (var c in (JsonArray)sc["cases"]!)
+        {
+            var answer = Answer(await service.StatsAsync(Reader, [S(c!["range"])!]));
+            Assert.True(FlowVectors.Same(c["expected"], answer), $"{kind} {S(sc["name"])} {S(c["range"])}:\nexpected {c["expected"]!.ToJsonString()}\nactual   {answer.ToJsonString()}");
+        }
     }
 
     [Theory]
