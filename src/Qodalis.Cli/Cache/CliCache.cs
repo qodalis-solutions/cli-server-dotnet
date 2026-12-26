@@ -234,7 +234,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         try
         {
             await Store.PingAsync();
-            if (Interlocked.Exchange(ref _failing, 0) == 1) _health?.ReportOk(HealthId);
+            Recovered();
         }
         catch (Exception)
         {
@@ -249,6 +249,62 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
     private void Fail(Exception ex)
     {
         if (Interlocked.Exchange(ref _failing, 1) == 0) _health?.ReportFailure(HealthId, $"the cache store {Store.Name} failed: {ex.Message}");
+        StartRecovery();
+    }
+
+    /// <summary>How often a failing store is pinged until it answers (contract 40), so an idle server's <c>cache</c> entry turns ok by itself.</summary>
+    public static readonly TimeSpan RecoveryInterval = TimeSpan.FromSeconds(5);
+
+    private readonly object _recoveryLock = new();
+    private ITimer? _recovery;
+    private bool _stopped;
+
+    /// <summary>The store answered a ping: the entry turns ok and the pings stop.</summary>
+    private void Recovered()
+    {
+        StopRecovery();
+        if (Interlocked.Exchange(ref _failing, 0) == 1) _health?.ReportOk(HealthId);
+    }
+
+    private void StopRecovery()
+    {
+        ITimer? timer;
+        lock (_recoveryLock)
+        {
+            timer = _recovery;
+            _recovery = null;
+        }
+        timer?.Dispose();
+    }
+
+    /// <summary>Starts the pings of a failing store (one chain, never two pings at once): every <see cref="RecoveryInterval"/> until one answers. Nothing starts after the cache stopped.</summary>
+    private void StartRecovery()
+    {
+        if (_health == null) return;
+        lock (_recoveryLock)
+        {
+            if (_stopped || _recovery != null) return;
+            _recovery = _time.CreateTimer(_ => _ = RecoverAsync(), null, RecoveryInterval, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private async Task RecoverAsync()
+    {
+        try
+        {
+            await Store.PingAsync();
+            lock (_recoveryLock) if (_stopped) return;
+            Recovered();
+            return;
+        }
+        catch (Exception)
+        {
+            // still down: try again in five seconds
+        }
+        lock (_recoveryLock)
+        {
+            if (!_stopped) _recovery?.Change(RecoveryInterval, Timeout.InfiniteTimeSpan);
+        }
     }
 
     /// <summary>One store call; a failure is reported and answers <paramref name="fallback"/>.</summary>
@@ -922,10 +978,12 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         {
             Interlocked.Exchange(ref _failing, 1);
             _health.ReportFailure(HealthId, $"the cache store does not answer: {unanswered}");
+            StartRecovery();
         }
         else
         {
             // An answered ping is the proof, whatever failed before it
+            StopRecovery();
             Interlocked.Exchange(ref _failing, 0);
             _health.ReportOk(HealthId);
         }
@@ -933,6 +991,8 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
 
     public async Task StopAsync(CancellationToken ct = default)
     {
+        lock (_recoveryLock) _stopped = true;
+        StopRecovery();
         _announceSubscription?.Dispose();
         _announceSubscription = null;
         _announcing = false;
