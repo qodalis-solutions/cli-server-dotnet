@@ -42,10 +42,10 @@ public sealed class CliCacheApi(CliCache cache, IServiceProvider services)
     {
         Target(store);
         var (items, total) = await cache.KeysAsync(string.IsNullOrWhiteSpace(ns) ? null : ns, q ?? "", page, size, store);
-        return ([.. items.Select(i => i with { Private = IsPrivate(i.Key) })], total);
+        return ([.. items.Select(i => i with { Private = cache.IsPrivate(i.Key) })], total);
     }
 
-    /// <summary>Whether the value of an entry is never shown: every entry of the server's <c>users</c> namespace (principals) and the per-caller HTTP answers.</summary>
+    /// <summary>Whether the value of an entry is never shown by its key alone: every entry of the server's <c>users</c> namespace (principals) and the per-caller HTTP answers.</summary>
     public static bool IsPrivate(string key) =>
         key.StartsWith("users:", StringComparison.Ordinal)
         || key.StartsWith("http:", StringComparison.Ordinal) && key[(key.LastIndexOf('|') + 1)..].StartsWith("token:", StringComparison.Ordinal);
@@ -57,7 +57,7 @@ public sealed class CliCacheApi(CliCache cache, IServiceProvider services)
         if (string.IsNullOrEmpty(key) || CliCacheLimitsAndNames.KeyProblem(key) != null) throw new CliCacheApiException(400, "invalid_request", "key is a cache key");
         if (!target.Store.Lists) throw new CliCacheApiException(400, "not_supported", $"the {target.Id} store cannot show entries: it offers stats and clear only");
         var entry = await cache.EntryAsync(key, store) ?? throw new CliCacheApiException(404, "not_found", $"no cache entry {key}");
-        if (IsPrivate(key)) return new CliCacheEntryAnswer(entry.Key, entry.Bytes, entry.ExpiresAt, entry.Tags, null, null, true);
+        if (cache.IsPrivate(entry.Key)) return new CliCacheEntryAnswer(entry.Key, entry.Bytes, entry.ExpiresAt, entry.Tags, null, null, true);
         var cut = entry.Value.Length > ValueLimit;
         return new CliCacheEntryAnswer(entry.Key, entry.Bytes, entry.ExpiresAt, entry.Tags, cut ? entry.Value[..ValueLimit] : entry.Value, cut ? true : null);
     }

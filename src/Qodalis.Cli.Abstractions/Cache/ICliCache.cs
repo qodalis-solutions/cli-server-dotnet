@@ -79,6 +79,13 @@ public interface ICliCache
     /// <summary>A view whose keys, prefixes and tags are prefixed with <c>name:</c>.</summary>
     ICliCache Namespace(string name);
 
+    /// <summary>
+    /// <see cref="Namespace(string)"/> with options: <see cref="CliCacheNamespaceOptions.Private"/> declares the namespace (and every namespace inside it) private (contract 36): the Cache
+    /// page, <c>GET /cache/entry</c> and the <c>cache</c> command show its entries' key, size, expiry and tags, never the value. Use it for what holds secrets. A cache that does
+    /// not know private namespaces ignores the option.
+    /// </summary>
+    ICliCache Namespace(string name, CliCacheNamespaceOptions? options) => Namespace(name);
+
     /// <summary>Deletes the tags <paramref name="tags"/> names when an event arrives (a broadcast subscription); dispose to unsubscribe.</summary>
     IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags);
 
@@ -122,6 +129,13 @@ public sealed record CliCacheStored
 public sealed record CliCacheKeyInfo(string Key, int Bytes, string ExpiresAt, IReadOnlyList<string> Tags)
 {
     /// <summary>True for an entry whose value is never shown (set by the cache API, so a list can badge it).</summary>
+    public bool Private { get; init; }
+}
+
+/// <summary>Options of <see cref="ICliCache.Namespace(string, CliCacheNamespaceOptions)"/>.</summary>
+public sealed record CliCacheNamespaceOptions
+{
+    /// <summary>The entries' values are never shown (contract 36).</summary>
     public bool Private { get; init; }
 }
 

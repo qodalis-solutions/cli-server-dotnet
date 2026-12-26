@@ -90,6 +90,8 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
     internal int RefreshesRunning { get { lock (_refreshing) return _refreshing.Count; } }
     private readonly ConcurrentDictionary<string, long> _refreshBackoff = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _namespaceOwners = new(StringComparer.Ordinal);
+    // The key prefixes (`name:`) of the namespaces declared private (contract 36): one set for the cache and its Local; the step results of the flows plugin are private from the start
+    private ConcurrentDictionary<string, byte> _privatePrefixes = new(StringComparer.Ordinal) { ["flows.steps:"] = 0 };
     private readonly ICliEventBus? _bus;
     // This copy's id and whether it announces its deletes: a store that is not shared, on an event transport the copies share (contract 35.3)
     private string _origin = "";
@@ -110,6 +112,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
                 DefaultTtl = init.DefaultTtl, MaxEntryBytes = init.MaxEntryBytes, Time = init.Time, Bus = init.Bus, WithLocal = false,
             });
             _local._registrations = _registrations;
+            _local._privatePrefixes = _privatePrefixes;
         }
         Store = init.Store;
         DefaultTtl = init.DefaultTtl;
@@ -604,23 +607,42 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
     /// The namespace of a plugin: one owner each (contract 20.1). A second owner of the same name is a mount error naming both, so a plugin cannot end up writing in
     /// another's namespace.
     /// </summary>
-    public ICliCache NamespaceFor(string name, string owner)
+    public ICliCache NamespaceFor(string name, string owner) => NamespaceFor(name, owner, null);
+
+    /// <summary><see cref="NamespaceFor(string, string)"/> with options (<see cref="CliCacheNamespaceOptions.Private"/>).</summary>
+    public ICliCache NamespaceFor(string name, string owner, CliCacheNamespaceOptions? options)
     {
         // What the server's own plugins keep (the principals of the users plugin among them) is out of reach of a plugin of the Plugin store or of the host's code
         if (HostNamespaces.Contains(name) && owner != "core") throw new InvalidOperationException($"the cache namespace {name} belongs to the server: {owner} cannot use it");
         var current = _namespaceOwners.GetOrAdd(name, owner);
         if (current != owner) throw new InvalidOperationException($"the cache namespace {name} is used by {current} and {owner}: give one of the plugins another id");
         if (CliCacheLimitsAndNames.KeyProblem(name) != null || name.Contains(':')) throw new ArgumentException("a namespace is text without `:` or control characters");
+        if (options?.Private == true) _privatePrefixes[$"{name}:"] = 0;
         return new CliCacheView(this, $"{name}:", owner);
     }
 
     /// <summary>The namespaces the server's own plugins keep (<see cref="NamespaceFor"/> refuses them to any other owner).</summary>
     public static readonly IReadOnlySet<string> HostNamespaces = new HashSet<string>(["admin", "content", "data-explorer", "default", "http", "public-api", "users", "weather"], StringComparer.Ordinal);
 
-    public ICliCache Namespace(string name)
+    public ICliCache Namespace(string name) => Namespace(name, null);
+
+    public ICliCache Namespace(string name, CliCacheNamespaceOptions? options)
     {
         if (CliCacheLimitsAndNames.KeyProblem(name) != null || name.Contains(':')) throw new ArgumentException("a namespace is text without `:` or control characters");
+        if (options?.Private == true) _privatePrefixes[$"{name}:"] = 0;
         return new CliCacheView(this, $"{name}:");
+    }
+
+    /// <summary>Declares a namespace (a prefix ending in <c>:</c>) private; used by the views for nested namespaces.</summary>
+    internal void DeclarePrivate(string prefix) => _privatePrefixes[prefix] = 0;
+
+    /// <summary>Whether the value of an entry is never shown: a private namespace (or one inside it), the server's <c>users</c> namespace, or a per-caller HTTP answer (see <see cref="CliCacheApi.IsPrivate(string)"/>).</summary>
+    public bool IsPrivate(string key)
+    {
+        if (CliCacheApi.IsPrivate(key)) return true;
+        foreach (var prefix in _privatePrefixes.Keys)
+            if (key.StartsWith(prefix, StringComparison.Ordinal)) return true;
+        return false;
     }
 
     public IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags) => InvalidateOn(pattern, tags, "", null);
@@ -863,9 +885,12 @@ internal sealed class CliCacheView(CliCache root, string prefix, string? owner =
 
     public Task<int> DeleteByPrefixAsync(string p, CancellationToken cancellationToken = default) => root.DeleteByPrefixAsync(prefix + p, cancellationToken);
 
-    public ICliCache Namespace(string name)
+    public ICliCache Namespace(string name) => Namespace(name, null);
+
+    public ICliCache Namespace(string name, CliCacheNamespaceOptions? options)
     {
         if (CliCacheLimitsAndNames.KeyProblem(name) != null || name.Contains(':')) throw new ArgumentException("a namespace is text without `:` or control characters");
+        if (options?.Private == true) root.DeclarePrivate($"{prefix}{name}:");
         return new CliCacheView(root, $"{prefix}{name}:", owner);
     }
 
