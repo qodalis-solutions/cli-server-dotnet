@@ -33,6 +33,7 @@ public sealed class CliServiceHealth(TimeProvider? timeProvider = null) : ICliSe
     public void Register(string id, string name, string? description = null)
     {
         ValidateId(id);
+        description = CliUrlRedaction.RedactUrlsInText(description);
         lock (_lock)
         {
             _removed.Remove(id);
@@ -71,6 +72,7 @@ public sealed class CliServiceHealth(TimeProvider? timeProvider = null) : ICliSe
     private void Report(string id, string? error)
     {
         ValidateId(id);
+        error = CliUrlRedaction.RedactUrlsInText(error);
         var now = _time.GetUtcNow();
         lock (_lock)
         {

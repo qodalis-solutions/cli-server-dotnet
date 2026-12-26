@@ -56,16 +56,4 @@ public static class CliPluginHealth
         health?.Register(id, name, description);
         return new CliPluginHealthHandle(health, id);
     }
-
-    /// <summary>
-    /// A configured URL as a health description: scheme, host, port (when not the scheme's own) and path, never the user info, the query string or the fragment (a feed token
-    /// in <c>?apikey=</c> is not shown to everyone who reads the health list). Text that is not an absolute URL is returned as it is.
-    /// </summary>
-    public static string DescribeUrl(string url)
-    {
-        if (!Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host)) return url ?? string.Empty;
-        var path = uri.AbsolutePath.TrimEnd('/');
-        var host = uri.HostNameType == UriHostNameType.IPv6 ? $"[{uri.Host.Trim('[', ']')}]" : uri.Host;
-        return $"{uri.Scheme}://{host}{(uri.IsDefaultPort ? "" : $":{uri.Port}")}{path}";
-    }
 }

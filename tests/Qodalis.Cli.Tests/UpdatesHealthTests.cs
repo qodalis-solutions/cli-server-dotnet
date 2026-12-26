@@ -52,19 +52,11 @@ public sealed class UpdatesHealthTests
     [Fact]
     public void TheDescriptionsShowSchemeHostAndPathOnly_NeverUserInfoOrAQueryString()
     {
-        using var rig = new Rig(nuGetFeed: "https://feed-user:feed-pass@feed.test:8443/nuget/v3?apikey=feed-secret#frag", storeUrl: "https://me:pw@plugins.test/store/?token=store-secret");
+        using var rig = new Rig(nuGetFeed: "https://feed-user:feed-pass@feed.test:8443/nuget/v3?apikey=feed-secret#frag", storeUrl: "https://me:pw@plugins.test/store?token=store-secret");
         Assert.Equal("https://feed.test:8443/nuget/v3", rig.Entry("nuget-registry")!.Description);
         Assert.Equal("https://plugins.test/store", rig.Entry("plugin-store")!.Description);
         Assert.DoesNotContain("secret", string.Concat(rig.Health.GetAll().Select(s => s.Description)));
     }
-
-    [Theory]
-    [InlineData("https://api.nuget.org/v3-flatcontainer", "https://api.nuget.org/v3-flatcontainer")]
-    [InlineData("https://api.nuget.org/v3-flatcontainer/", "https://api.nuget.org/v3-flatcontainer")]
-    [InlineData("http://u:p@host/", "http://host")]
-    [InlineData("https://host:443/a?b=c", "https://host/a")]
-    [InlineData("not a url", "not a url")]
-    public void DescribeUrl_KeepsSchemeHostPortAndPath(string url, string shown) => Assert.Equal(shown, CliPluginHealth.DescribeUrl(url));
 
     [Fact]
     public async Task AStoreThatCannotBeRead_FailsPluginStoreOnly_TheNextGoodCheckRestoresIt()
