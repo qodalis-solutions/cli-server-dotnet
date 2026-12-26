@@ -22,6 +22,9 @@ public sealed class FlowStepRegistry
     private readonly object _lock = new();
     private int _changes;
 
+    /// <summary>The parsed expressions and templates of this host's flows (one registry per host): its numbers on the Cache tab, cleared by it, never shared with another host in the process.</summary>
+    public FlowExpressionCache Expressions { get; } = new();
+
     /// <summary>Adds a type, or replaces the one of the same name (a plugin collected again after <c>server:plugins-changed</c>).</summary>
     public void Register(FlowStepType step, string plugin = "flows")
     {

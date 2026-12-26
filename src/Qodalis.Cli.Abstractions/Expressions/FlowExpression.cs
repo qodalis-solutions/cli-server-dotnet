@@ -28,10 +28,35 @@ public sealed class FlowEvalOptions
     /// secret is null. When set, <c>secrets</c> is an object with no keys of its own (as the Node reader), and the context's own <c>secrets</c> is ignored.
     /// </summary>
     public Func<string, string?>? SecretResolver { get; init; }
+
+    /// <summary>The parse caches this evaluation uses (default: <see cref="FlowExpression.Shared"/>); the flows plugin gives each host its own.</summary>
+    public FlowExpressionCache? Cache { get; init; }
 }
 
 /// <summary>A parsed expression (opaque).</summary>
 public abstract class FlowExpressionNode;
+
+/// <summary>
+/// The parsed expressions and templates of one owner (a small least-recently-used cache of 1,000 each) with its hit and miss counts. The flows plugin keeps one per host
+/// (on its step registry), so two hosts in a process neither share entries nor numbers; callers that give none use <see cref="FlowExpression.Shared"/>.
+/// </summary>
+public sealed class FlowExpressionCache
+{
+    internal const int Size = 1000;
+    internal readonly FlowExpression.Lru<FlowExpressionNode> Expressions = new(Size);
+    internal readonly FlowExpression.Lru<FlowTemplate> Templates = new(Size);
+    internal long Hits, Misses;
+
+    /// <summary>What the caches hold and how often they answered; for the Cache tab, never the text.</summary>
+    public FlowExpressionCacheStats Stats() => new(Expressions.Count + Templates.Count, Interlocked.Read(ref Hits), Interlocked.Read(ref Misses));
+
+    /// <summary>Empties the caches (they fill again on use).</summary>
+    public void Clear()
+    {
+        Expressions.Clear();
+        Templates.Clear();
+    }
+}
 
 /// <summary>What the parse caches hold and how often they answered (see <see cref="FlowExpression.CacheStats"/>).</summary>
 public readonly record struct FlowExpressionCacheStats(long Entries, long Hits, long Misses);
@@ -401,7 +426,7 @@ public static partial class FlowExpression
     // ------------------------------------------------------------------------------------------------ parse and cache
 
     /// <summary>A small least-recently-used cache.</summary>
-    private sealed class Lru<T>(int capacity) where T : class
+    internal sealed class Lru<T>(int capacity) where T : class
     {
         private readonly Dictionary<string, LinkedListNode<(string Key, T Value)>> _map = new(StringComparer.Ordinal);
         private readonly LinkedList<(string Key, T Value)> _list = new();
@@ -450,41 +475,37 @@ public static partial class FlowExpression
         }
     }
 
-    private static readonly Lru<FlowExpressionNode> ExpressionCache = new(CacheSize);
-    private static readonly Lru<FlowTemplate> TemplateCache = new(CacheSize);
-    private static long _parseHits, _parseMisses;
+    /// <summary>The caches of callers that name none (validators and tools outside a host); a host's flows plugin has its own.</summary>
+    public static FlowExpressionCache Shared { get; } = new();
 
-    /// <summary>What the parse caches (parsed expressions and templates) hold and how often they answered; for the Cache tab, never the text.</summary>
-    public static FlowExpressionCacheStats CacheStats() => new(ExpressionCache.Count + TemplateCache.Count, Interlocked.Read(ref _parseHits), Interlocked.Read(ref _parseMisses));
+    /// <summary>What the shared parse caches hold and how often they answered.</summary>
+    public static FlowExpressionCacheStats CacheStats() => Shared.Stats();
 
-    /// <summary>Empties the parse caches (they fill again on use).</summary>
-    public static void ClearCaches()
-    {
-        ExpressionCache.Clear();
-        TemplateCache.Clear();
-    }
+    /// <summary>Empties the shared parse caches (they fill again on use).</summary>
+    public static void ClearCaches() => Shared.Clear();
 
     /// <summary>Parses an expression (a small LRU keeps the last 1000). Throws <see cref="FlowExpressionException"/>.</summary>
-    public static FlowExpressionNode Parse(string source)
+    public static FlowExpressionNode Parse(string source, FlowExpressionCache? cache = null)
     {
-        if (ExpressionCache.Get(source) is { } hit)
+        cache ??= Shared;
+        if (cache.Expressions.Get(source) is { } hit)
         {
-            Interlocked.Increment(ref _parseHits);
+            Interlocked.Increment(ref cache.Hits);
             return hit;
         }
-        Interlocked.Increment(ref _parseMisses);
+        Interlocked.Increment(ref cache.Misses);
         if (source.Length > MaxLength) throw new FlowExpressionException("expression_limit", $"the expression is longer than {MaxLength} characters", 1);
         var ast = new Parser(Tokenize(source)).Parse();
-        ExpressionCache.Set(source, ast);
+        cache.Expressions.Set(source, ast);
         return ast;
     }
 
     /// <summary>The parse error of an expression, or null when it parses.</summary>
-    public static FlowExpressionException? Check(string source)
+    public static FlowExpressionException? Check(string source, FlowExpressionCache? cache = null)
     {
         try
         {
-            Parse(source);
+            Parse(source, cache);
             return null;
         }
         catch (FlowExpressionException error)
@@ -923,19 +944,20 @@ public static partial class FlowExpression
 
     /// <summary>Parses and evaluates an expression. Throws <see cref="FlowExpressionException"/> when it does not parse.</summary>
     public static JsonNode? Evaluate(string expression, JsonNode? context, FlowEvalOptions? options = null) =>
-        Evaluate(Parse(expression), context, options);
+        Evaluate(Parse(expression, options?.Cache), context, options);
 
     // ------------------------------------------------------------------------------------------------ templates
 
     /// <summary>Splits a string at its <c>{{ expr }}</c> placeholders and parses each; errors carry positions in the whole string.</summary>
-    public static FlowTemplate ParseTemplate(string template)
+    public static FlowTemplate ParseTemplate(string template, FlowExpressionCache? cache = null)
     {
-        if (TemplateCache.Get(template) is { } hit)
+        cache ??= Shared;
+        if (cache.Templates.Get(template) is { } hit)
         {
-            Interlocked.Increment(ref _parseHits);
+            Interlocked.Increment(ref cache.Hits);
             return hit;
         }
-        Interlocked.Increment(ref _parseMisses);
+        Interlocked.Increment(ref cache.Misses);
         var parts = new List<(string?, FlowExpressionNode?)>();
         var text = new StringBuilder();
         var i = 0;
@@ -978,7 +1000,7 @@ public static partial class FlowExpression
             FlowExpressionNode node;
             try
             {
-                node = Parse(source);
+                node = Parse(source, cache);
             }
             catch (FlowExpressionException error)
             {
@@ -991,16 +1013,16 @@ public static partial class FlowExpression
         }
         if (text.Length > 0) parts.Add((text.ToString(), null));
         var parsed = new FlowTemplate { Parts = parts, Single = parts.Count == 1 && parts[0].Item2 != null };
-        TemplateCache.Set(template, parsed);
+        cache.Templates.Set(template, parsed);
         return parsed;
     }
 
     /// <summary>The parse error of a template, or null.</summary>
-    public static FlowExpressionException? CheckTemplate(string template)
+    public static FlowExpressionException? CheckTemplate(string template, FlowExpressionCache? cache = null)
     {
         try
         {
-            ParseTemplate(template);
+            ParseTemplate(template, cache);
             return null;
         }
         catch (FlowExpressionException error)
@@ -1062,7 +1084,7 @@ public static partial class FlowExpression
     public static JsonNode? RenderTemplate(string template, JsonNode? context, FlowEvalOptions? options = null)
     {
         if (!template.Contains("{{", StringComparison.Ordinal) && !template.Contains('\\')) return JsonValue.Create(template);
-        var parsed = ParseTemplate(template);
+        var parsed = ParseTemplate(template, options?.Cache);
         if (parsed.Single) return Evaluate(parsed.Parts[0].Node!, context, options);
         var sb = new StringBuilder();
         foreach (var (text, node) in parsed.Parts) sb.Append(text ?? ToText(Evaluate(node!, context, options)));

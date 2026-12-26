@@ -109,7 +109,7 @@ public static class FlowCompiler
 
     private static JsonNode? Own(JsonNode? value) => value?.Parent == null ? value : value.DeepClone();
 
-    private static FlowConfigRenderer CompileValue(JsonNode? value, JsonObject? schema)
+    private static FlowConfigRenderer CompileValue(JsonNode? value, JsonObject? schema, FlowExpressionCache cache)
     {
         if (FlowExpression.IsString(value, out var text))
         {
@@ -118,16 +118,16 @@ public static class FlowCompiler
             if (schema?["format"] is JsonValue c && c.TryGetValue(out string? commandFormat) && commandFormat == "command")
             {
                 // Parsed now, so a template that does not parse is a compile error rendered later, as for any other field
-                FlowExpression.ParseTemplate(text);
+                FlowExpression.ParseTemplate(text, cache);
                 return (context, options) => JsonValue.Create(FlowExpression.RenderCommandTemplate(text, context, options));
             }
             if (schema?["format"] is JsonValue f && f.TryGetValue(out string? format) && format == "expression")
             {
                 if (text.Trim().Length == 0) return (_, _) => JsonValue.Create("");
-                var expression = FlowExpression.Parse(text);
+                var expression = FlowExpression.Parse(text, cache);
                 return (context, options) => Own(FlowExpression.Evaluate(expression, context, options));
             }
-            var template = FlowExpression.ParseTemplate(text);
+            var template = FlowExpression.ParseTemplate(text, cache);
             if (template.Parts.All(p => p.Node == null))
             {
                 var literal = string.Concat(template.Parts.Select(p => p.Text));
@@ -156,13 +156,13 @@ public static class FlowCompiler
         if (value is JsonArray array)
         {
             var items = schema?["items"] as JsonObject;
-            var renderers = array.Select(item => CompileValue(item, items)).ToList();
+            var renderers = array.Select(item => CompileValue(item, items, cache)).ToList();
             return (context, options) => new JsonArray([.. renderers.Select(r => r(context, options))]);
         }
         if (value is JsonObject obj)
         {
             var properties = schema?["properties"] as JsonObject;
-            var entries = obj.Select(kv => (kv.Key, Render: CompileValue(kv.Value, properties?[kv.Key] as JsonObject))).ToList();
+            var entries = obj.Select(kv => (kv.Key, Render: CompileValue(kv.Value, properties?[kv.Key] as JsonObject, cache))).ToList();
             return (context, options) =>
             {
                 var result = new JsonObject();
@@ -186,7 +186,7 @@ public static class FlowCompiler
         FlowConfigRenderer render;
         try
         {
-            render = CompileValue(config, schema);
+            render = CompileValue(config, schema, registry.Expressions);
         }
         catch (Exception error)
         {
@@ -211,17 +211,17 @@ public static class FlowCompiler
                 Duration("timeout", FlowModel.DefaultTimeout(type), 300_000),
                 TextOf(policy, "onError") ?? (hasErrorEdge ? "branch" : "fail")),
             Render = render,
-            RenderWhileLooping = type == "control.loop" ? LoopRenderer(config, schema) : null,
+            RenderWhileLooping = type == "control.loop" ? LoopRenderer(config, schema, registry.Expressions) : null,
         };
     }
 
-    private static FlowConfigRenderer? LoopRenderer(JsonObject config, JsonObject? schema)
+    private static FlowConfigRenderer? LoopRenderer(JsonObject config, JsonObject? schema, FlowExpressionCache cache)
     {
         try
         {
             var copy = (JsonObject)config.DeepClone();
             copy["items"] = new JsonArray();
-            return CompileValue(copy, schema);
+            return CompileValue(copy, schema, cache);
         }
         catch
         {

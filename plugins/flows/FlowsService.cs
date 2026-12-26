@@ -1362,7 +1362,10 @@ public sealed partial class FlowsService
 
     // ------------------------------------------------------------------ for other plugins (runtime jobs)
 
-    private FlowEvalOptions EvalOptions() => new() { Now = () => UtcNow };
+    private FlowEvalOptions EvalOptions() => new() { Now = () => UtcNow, Cache = _registry.Expressions };
+
+    /// <summary>This host's parse caches (see <see cref="FlowStepRegistry.Expressions"/>).</summary>
+    public FlowExpressionCache Expressions => _registry.Expressions;
 
     /// <summary>Evaluates an expression of the flows language against <paramref name="context"/> (the jobs plugin's event filters).</summary>
     public JsonNode? Evaluate(string expression, JsonNode? context) => FlowExpression.Evaluate(expression, context, EvalOptions());
@@ -1371,7 +1374,7 @@ public sealed partial class FlowsService
     public bool Matches(string expression, JsonNode? context) => FlowExpression.IsTruthy(Evaluate(expression, context));
 
     /// <summary>The problem of an expression's text, or null when it parses.</summary>
-    public string? CheckExpression(string expression) => FlowExpression.Check(expression)?.Message;
+    public string? CheckExpression(string expression) => FlowExpression.Check(expression, _registry.Expressions)?.Message;
 
     /// <summary>A step type of the registry as a job sees it: null for an unknown type.</summary>
     public FlowStepKind? StepKind(string type)
