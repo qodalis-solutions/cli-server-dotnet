@@ -95,6 +95,9 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
         }, new CliEventSubscribeOptions { Source = "cache-redis", Title = "Drops the entries another copy invalidated", System = true });
     }
 
+    /// <summary>Redis is the store that can be down: the memory in front always answers.</summary>
+    public Task PingAsync(CancellationToken ct = default) => _back.PingAsync(ct);
+
     public async Task StopAsync(CancellationToken ct = default)
     {
         _retryTimer?.Dispose();

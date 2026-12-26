@@ -330,11 +330,11 @@ public sealed partial class CliEventBus
         try
         {
             await _transport.PublishAsync([e]);
-            _options.Health?.ReportOk("events");
+            EventsOk();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _options.Health?.ReportFailure("events", $"events transport {_transport.Name}: {ex.Message}");
+            EventsFailed($"events transport {_transport.Name}: {ex.Message}");
             LogOnce("scheduled-release", $"releasing the scheduled event {e.Type} failed, trying again: {ex.Message}", true);
             try { await store.UnclaimAsync(claim); } catch { }
             return false;

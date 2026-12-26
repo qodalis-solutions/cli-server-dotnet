@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Cache;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Health;
+using Qodalis.Cli.Health;
 
 namespace Qodalis.Cli.Cache;
 
@@ -128,7 +129,8 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         _bus = init.Bus;
         _logger = init.Logger;
         Store.EvictionListener = key => Count(key).AddEviction();
-        _health?.Register(HealthId, "Cache", "The server's cache store");
+        // Listed from the start (contract 37): unknown until the store started and answered
+        _health?.Register(HealthId, "Cache");
     }
 
     public ICliCacheStore Store { get; private set; }
@@ -870,6 +872,37 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
                 new CliEventSubscribeOptions { Source = "cache", Title = "Drops the entries another copy deleted", System = true });
         await Store.StartAsync(new CliCacheStoreHost(instanceId, bus), ct);
         if (_local != null) await _local.Store.StartAsync(new CliCacheStoreHost(instanceId, bus), ct);
+        await StartedAsync(ct);
+    }
+
+    /// <summary>
+    /// The start is the first check (contract 37): the entry says what the store is. A store that connects lazily (Redis) is <c>ok</c> only after it answered a ping, and
+    /// <c>failing</c> when it did not (contract 38); a store without a ping is ready when it started.
+    /// </summary>
+    private async Task StartedAsync(CancellationToken ct)
+    {
+        if (_health == null || _local == null) return;
+        _health.Register(HealthId, "Cache", CliHealthDescriptions.CacheStore(Store));
+        string? unanswered = null;
+        try
+        {
+            await Store.PingAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            unanswered = ex.Message;
+        }
+        if (unanswered != null)
+        {
+            Interlocked.Exchange(ref _failing, 1);
+            _health.ReportFailure(HealthId, $"the cache store {Store.Name} does not answer: {unanswered}");
+        }
+        else
+        {
+            // An answered ping is the proof, whatever failed before it
+            Interlocked.Exchange(ref _failing, 0);
+            _health.ReportOk(HealthId);
+        }
     }
 
     public async Task StopAsync(CancellationToken ct = default)

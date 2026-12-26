@@ -150,11 +150,18 @@ public sealed class CliConfigReloader : IDisposable
                 {
                     var message = $"the setting section {key} is behind the store (this copy holds version {item.Held}, the store {known[items.IndexOf(item)]})";
                     lock (_failing) _failing[key] = message;
-                    _health?.ReportFailure(HealthId, message);
+                    BehindOrFailed(message);
                 }
                 await ReloadAsync(item.Provider, item.Section, ct);
             }
         }
+    }
+
+    /// <summary>Raises the entry; it is named only now, because it is listed only while a section is behind (contract 37).</summary>
+    private void BehindOrFailed(string message)
+    {
+        _health?.Register(HealthId, "Settings reload");
+        _health?.ReportFailure(HealthId, message);
     }
 
     /// <summary>The handler of the subscription: <paramref name="source"/> is the plugin that subscribes (<c>core</c>, or a plugin for the providers that name it).</summary>
@@ -195,7 +202,7 @@ public sealed class CliConfigReloader : IDisposable
             var message = $"could not reload the setting section {key}: {ex.Message}";
             _logger.LogWarning("[config] {Message}", message);
             lock (_failing) _failing[key] = message;
-            _health?.ReportFailure(HealthId, message);
+            BehindOrFailed(message);
             lock (_lock)
             {
                 if (_stopped) return;

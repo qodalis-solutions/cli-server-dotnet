@@ -185,6 +185,12 @@ public interface ICliEventTransport
     /// <summary>Groups and dead letters survive a restart.</summary>
     bool Durable { get; }
 
+    /// <summary>
+    /// Optional: how the health entry <c>events</c> words this transport (contract 37), e.g. <c>database (PostgreSQL)</c>. Null: the server words it from <see cref="Name"/>
+    /// (<c>memory</c>, <c>database</c>, <c>RabbitMQ</c>, else the name itself).
+    /// </summary>
+    string? Describe() => null;
+
     Task StartAsync(ICliEventTransportHost host, CancellationToken ct = default);
     Task StopAsync(CancellationToken ct = default);
 

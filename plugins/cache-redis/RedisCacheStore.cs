@@ -347,6 +347,13 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
 
     public virtual Task StartAsync(CliCacheStoreHost host, CancellationToken ct = default) => Task.CompletedTask;
 
+    /// <summary>Contacts Redis (connecting when it connects lazily); throws when it does not answer (contract 38).</summary>
+    public virtual async Task PingAsync(CancellationToken ct = default)
+    {
+        var db = await DbAsync();
+        await db.PingAsync();
+    }
+
     public virtual async Task StopAsync(CancellationToken ct = default)
     {
         if (_ownsConnection && _connection != null)
