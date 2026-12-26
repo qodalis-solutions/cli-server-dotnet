@@ -441,7 +441,7 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
         CliScheduledEvent Row(int i, string? owner = null) => new() { Id = $"cap-{i}", Type = "a:b", NotBefore = "2099-01-01T00:00:00.000Z", RequestedAt = "2026-12-26T10:00:00.000Z", RequestedBy = owner, Source = "x" };
         var all = await Task.WhenAll(Enumerable.Range(0, 24).Select(i => Task.Run(() => store.AddAsync(Row(i), new CliScheduledLimits(6, 500)))));
         Assert.Equal((6, 18), (all.Count(r => r == CliScheduledAddResult.Added), all.Count(r => r == CliScheduledAddResult.Full)));
-        Assert.Equal(CliScheduledAddResult.Exists, await store.AddAsync(Row(0), new CliScheduledLimits(6, 500)));
+        Assert.Equal(CliScheduledAddResult.Exists, await store.AddAsync(Row(Array.IndexOf(all, CliScheduledAddResult.Added)), new CliScheduledLimits(6, 500)));
         Assert.Equal(6, await store.CountAsync());
         foreach (var id in Enumerable.Range(0, 24).Select(i => $"cap-{i}")) await store.CancelAsync(id);
         var owned = await Task.WhenAll(Enumerable.Range(100, 20).Select(i => Task.Run(() => store.AddAsync(Row(i, "ana"), new CliScheduledLimits(1000, 5)))));
