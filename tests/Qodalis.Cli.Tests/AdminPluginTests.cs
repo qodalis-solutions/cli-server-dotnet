@@ -241,7 +241,7 @@ public class LogRingBufferTests
     [Fact]
     public async Task Add_PublishesLogEntry_OnTheEventBus_ForLogsReaders()
     {
-        var bus = EventTestBuses.With((Qodalis.Cli.Plugin.Admin.AdminEvents.Source, Qodalis.Cli.Plugin.Admin.AdminEvents.Declare));
+        await using var bus = EventTestBuses.With((Qodalis.Cli.Plugin.Admin.AdminEvents.Source, Qodalis.Cli.Plugin.Admin.AdminEvents.Declare));
         using var recorder = new EventRecorder(bus);
         var buffer = new LogRingBuffer(100);
         using var events = new LogEntryEvents(buffer, bus);
@@ -264,7 +264,7 @@ public class LogRingBufferTests
     public async Task ALineLoggedWhileDelivering_IsKeptButNotPublishedAgain()
     {
         // The bus logs a failing handler, a socket its failed send: those lines must not start a publish loop
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         using var recorder = new EventRecorder(bus);
         var buffer = new LogRingBuffer(100);
         var logger = buffer.CreateLogger("Qodalis.Cli.Services.CliEventBus");

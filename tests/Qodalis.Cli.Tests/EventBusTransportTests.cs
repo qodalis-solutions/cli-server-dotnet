@@ -88,7 +88,7 @@ public class EventBusTransportTests
     public async Task EventsPublishedBeforeTheTransportStarts_AreHeldAndSentInOrder()
     {
         var transport = new RecordingTransport();
-        var bus = new CliEventBus(null, null, new CliEventBusOptions { Transport = transport });
+        await using var bus = new CliEventBus(null, null, new CliEventBusOptions { Transport = transport });
         await bus.PublishAsync("a:1");
         await bus.PublishAsync("a:2");
         Assert.Empty(transport.Published);
@@ -104,7 +104,7 @@ public class EventBusTransportTests
     public async Task APublishNeverFails_WhenTheTransportRefuses()
     {
         var transport = new RecordingTransport { Fail = true };
-        var bus = new CliEventBus(null, null, new CliEventBusOptions { Transport = transport });
+        await using var bus = new CliEventBus(null, null, new CliEventBusOptions { Transport = transport });
         await bus.StartAsync();
         await bus.PublishAsync("a:1");
         Assert.Single(bus.History());

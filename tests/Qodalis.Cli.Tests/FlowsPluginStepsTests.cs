@@ -146,7 +146,7 @@ public class FlowsPluginStepsTests
     [Fact]
     public async Task AStepAddedAfterPluginsChanged_AppearsWithoutARestart()
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         var p = new Plugins();
         var starter = new FlowPluginStepsStarter(p.Steps, bus);
         await starter.StartAsync(CancellationToken.None);

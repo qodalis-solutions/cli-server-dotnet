@@ -230,7 +230,7 @@ public sealed class EventStatsTests
     public async Task TheSamplerIsATimerOnTheBusClock_AndStopsWithTheBus()
     {
         var time = new FakeTimeProvider();
-        var bus = new CliEventBus(null, time);
+        await using var bus = new CliEventBus(null, time);
         await bus.StartAsync();
         // The sampler, and the sweep that releases scheduled events
         Assert.Equal(2, time.ActiveTimers);
@@ -263,7 +263,7 @@ public sealed class EventStatsTests
     [Fact]
     public async Task Bus_HandlersGroupsRetriesAndDeadLettersOfAFailingGroup()
     {
-        var bus = new CliEventBus(null, null, new CliEventBusOptions { Transport = new MemoryEventTransport(new MemoryEventTransportOptions { RetryDelay = _ => TimeSpan.FromMilliseconds(5) }) });
+        await using var bus = new CliEventBus(null, null, new CliEventBusOptions { Transport = new MemoryEventTransport(new MemoryEventTransportOptions { RetryDelay = _ => TimeSpan.FromMilliseconds(5) }) });
         var broadcast = 0;
         bus.Subscribe("a:*", (_, _) => { broadcast++; return Task.CompletedTask; }, new CliEventSubscribeOptions { Source = "plug" });
         bus.Subscribe("a:*", (_, _) => throw new InvalidOperationException(new string('y', 500)), new CliEventSubscribeOptions { Source = "plug2" });
@@ -293,7 +293,7 @@ public sealed class EventStatsTests
     [Fact]
     public async Task Bus_TurnedOff_NothingIsCounted()
     {
-        var bus = new CliEventBus(null, null, new CliEventBusOptions { Stats = false });
+        await using var bus = new CliEventBus(null, null, new CliEventBusOptions { Stats = false });
         bus.Subscribe("a:*", (_, _) => Task.CompletedTask);
         await bus.PublishAsync("a:one");
         Assert.Null(bus.Stats);
@@ -678,7 +678,7 @@ public sealed class EventStatsTests
     [Fact]
     public async Task ALocalEvent_IsNotPublishedTraffic_NoCounterNoTotal()
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         var seen = 0;
         bus.Subscribe("log:*", (_, _) => { seen++; return Task.CompletedTask; });
         await bus.PublishAsync("log:entry", new { level = "INFO" }, null, new CliEventPublishOptions(Local: true));

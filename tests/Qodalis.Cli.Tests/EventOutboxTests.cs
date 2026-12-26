@@ -74,6 +74,8 @@ public sealed class SwitchTransport : ICliEventTransport
 public abstract class EventOutboxContract : IAsyncLifetime
 {
     private readonly List<ServiceProvider> _providers = [];
+    // The container does not dispose an instance it was handed: the bus of each copy is stopped here
+    private readonly List<CliEventBus> _buses = [];
     protected string Connection = "";
 
     protected abstract Task<string> PrepareAsync();
@@ -85,6 +87,7 @@ public abstract class EventOutboxContract : IAsyncLifetime
     public async Task DisposeAsync()
     {
         foreach (var p in _providers) await p.DisposeAsync();
+        foreach (var b in _buses) await b.DisposeAsync();
         await CleanupAsync();
     }
 
@@ -105,6 +108,7 @@ public abstract class EventOutboxContract : IAsyncLifetime
         transport ??= new SwitchTransport();
         var bus = new CliEventBus(null, null, new CliEventBusOptions { Catalog = () => catalog, Transport = transport });
         services.AddSingleton(bus);
+        _buses.Add(bus);
         services.AddCliEventOutbox<OutboxHostContext>(o => o.Interval = loopInterval ?? TimeSpan.FromHours(1));
         var sp = services.BuildServiceProvider();
         _providers.Add(sp);

@@ -80,7 +80,7 @@ public class CliEventBusTests
     [Fact]
     public async Task Publish_DeliversToMatchingHandlers_InSubscriptionOrder()
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         var calls = new List<string>();
         bus.Subscribe("*", (e, _) => { calls.Add($"all:{e.Type}"); return Task.CompletedTask; });
         bus.Subscribe("job:*", (e, _) => { calls.Add($"jobs:{e.Type}"); return Task.CompletedTask; });
@@ -96,7 +96,7 @@ public class CliEventBusTests
     public async Task Publish_HandlerErrors_AreLoggedAndDoNotStopDelivery()
     {
         var logger = new Mock<ILogger<CliEventBus>>();
-        var bus = new CliEventBus(logger.Object);
+        await using var bus = new CliEventBus(logger.Object);
         var delivered = new List<string>();
         bus.Subscribe("*", (_, _) => throw new InvalidOperationException("sync boom"));
         bus.Subscribe("*", async (_, _) =>
@@ -116,7 +116,7 @@ public class CliEventBusTests
     [Fact]
     public async Task Subscribe_Dispose_StopsDelivery()
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         var count = 0;
         var subscription = bus.Subscribe("*", (_, _) => { count++; return Task.CompletedTask; });
         await bus.PublishAsync("a:b");
@@ -128,7 +128,7 @@ public class CliEventBusTests
     [Fact]
     public async Task Publish_ObjectData_IsCamelCase_WithClrValues_AndAudience()
     {
-        var bus = EventTestBuses.Jobs();
+        await using var bus = EventTestBuses.Jobs();
         using var recorder = new EventRecorder(bus);
 
         await bus.PublishAsync("job:completed", new { JobId = "cleanup", Duration = 1520L, Ok = true, Nested = new { A = 1 } },
@@ -147,7 +147,7 @@ public class CliEventBusTests
     [Fact]
     public async Task Serialize_IsFlat_TypeAndTimestampReserved()
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         using var recorder = new EventRecorder(bus);
 
         await bus.PublishAsync("job:failed", new Dictionary<string, object?>
@@ -174,7 +174,7 @@ public class CliEventBusTests
     [Fact]
     public async Task Publish_EpochMillisecondsTimestamp_BecomesTheEventTime()
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         using var recorder = new EventRecorder(bus);
         await bus.PublishAsync("audit:recorded", new { timestamp = 1_762_424_100_000L, @event = "login" });
 
@@ -187,7 +187,7 @@ public class CliEventBusTests
     [Fact]
     public async Task Publish_NonObjectData_Throws()
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         await Assert.ThrowsAsync<ArgumentException>(() => bus.PublishAsync("a:b", 42));
     }
 
@@ -343,7 +343,7 @@ public class ServerEventsAudienceTests
     [Fact]
     public async Task Publish_DoesNotWaitForASlowSocket()
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         using var manager = new CliEventSocketManager(NullLogger<CliEventSocketManager>.Instance, bus);
         using var cts = new CancellationTokenSource();
         _ = manager.HandleConnectionAsync(new StalledWebSocket(), cts.Token);
@@ -500,7 +500,7 @@ public class ServerEventsJobsTests
         manager.Setup(m => m.DeleteExecutionsAsync("custom", null, It.IsAny<CancellationToken>())).ReturnsAsync(3);
         manager.Setup(m => m.GetJobAsync("custom", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new CliJobInfo { Id = "custom", Name = "custom" });
-        var bus = EventTestBuses.Jobs();
+        await using var bus = EventTestBuses.Jobs();
         using var recorder = new EventRecorder(bus);
         var controller = new CliJobsController(manager.Object, bus);
 
@@ -523,7 +523,7 @@ public class ServerEventsJobsTests
         // CallBase: the API triggers through TriggerWithOutcomeAsync, whose default calls TriggerAsync
         var manager = new Mock<ICliJobManager> { CallBase = true };
         manager.Setup(m => m.TriggerAsync("x", It.IsAny<CancellationToken>())).ThrowsAsync(new KeyNotFoundException());
-        var bus = EventTestBuses.Jobs();
+        await using var bus = EventTestBuses.Jobs();
         using var recorder = new EventRecorder(bus);
 
         await new CliJobsController(manager.Object, bus).TriggerJob("x", CancellationToken.None);
@@ -718,7 +718,7 @@ public class ServerEventsFilesAndCommandsTests
     [Fact]
     public async Task FileProvider_MoveAndCopy_CarryNewPath_FailuresPublishNothing()
     {
-        var bus = EventTestBuses.Core();
+        await using var bus = EventTestBuses.Core();
         using var recorder = new EventRecorder(bus);
         var provider = new CliEventFileStorageProvider(new InMemoryFileStorageProvider(), bus);
 

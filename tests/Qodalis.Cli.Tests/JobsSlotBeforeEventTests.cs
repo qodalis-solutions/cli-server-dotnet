@@ -39,7 +39,7 @@ public class JobsSlotBeforeEventTests
     [InlineData("job:failed", true)]
     public async Task AJobEventHandlerThatTriggersTheJobAgain_IsNeverSkipped_12Times(string type, bool fail)
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         using var scheduler = Scheduler(bus);
         var job = new Quick(fail);
         scheduler.Register(job, new CliJobOptions { Name = "j", MaxRetries = 0 });

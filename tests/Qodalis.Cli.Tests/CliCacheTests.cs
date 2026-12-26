@@ -374,7 +374,7 @@ public class CliCacheTests
     [Fact]
     public async Task InvalidateOn_DeletesTheTagsAnEventNames_OfItsViewOnly()
     {
-        var bus = new CliEventBus(null, null);
+        await using var bus = new CliEventBus(null, null);
         var cache = Make(bus: bus);
         var content = cache.Namespace("content");
         await content.SetAsync("a", 1, new CliCacheOptions { Tags = ["article:1"] });
