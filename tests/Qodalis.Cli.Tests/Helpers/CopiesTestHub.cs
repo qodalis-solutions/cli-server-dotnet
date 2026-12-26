@@ -76,3 +76,33 @@ internal sealed class CopiesHubTransport(CopiesHub hub, TimeProvider? time = nul
     public Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => _inner.ReplayAsync(group, ids, ct);
     public Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => _inner.DiscardAsync(group, ids, ct);
 }
+
+/// <summary>A copies source with nothing to say, for tests of a transport.</summary>
+internal static class CopiesTestSource
+{
+    public static CliCopiesSource Minimal(string host) => new()
+    {
+        Version = "1.0.0", Host = host, Plugins = () => [], Runs = () => (null, null, null), Failing = () => [], Status = () => (null, null), EventsFailing = () => false,
+    };
+
+    /// <summary>Two copies' services over their buses: each sees the other's heartbeat over the transport (checked with the real clock).</summary>
+    public static async Task BothSeeEachOthersHeartbeatAsync(CliEventBus a, CliEventBus b)
+    {
+        await a.StartAsync();
+        await b.StartAsync();
+        using var serviceA = new CliCopiesService(a, Minimal("host-a"));
+        using var serviceB = new CliCopiesService(b, Minimal("host-b"));
+        serviceA.Start();
+        serviceB.Start();
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (DateTime.UtcNow < deadline && (serviceA.Copies().Count < 2 || serviceB.Copies().Count < 2)) await Task.Delay(25);
+        Assert.Equal([a.InstanceId, b.InstanceId], serviceA.Copies().Select(c => c.InstanceId).Order(StringComparer.Ordinal));
+        Assert.Equal([a.InstanceId, b.InstanceId], serviceB.Copies().Select(c => c.InstanceId).Order(StringComparer.Ordinal));
+        Assert.Equal("host-b", serviceA.Copies().Single(c => !c.Self).Host);
+        Assert.Equal("host-a", serviceB.Copies().Single(c => !c.Self).Host);
+        // Each lists itself first, live; the other by its last heartbeat
+        Assert.True(serviceA.Copies()[0].Self);
+        Assert.Equal(0, serviceA.DroppedHeartbeats);
+        Assert.Equal(0, serviceB.DroppedHeartbeats);
+    }
+}

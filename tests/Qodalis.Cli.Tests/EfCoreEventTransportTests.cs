@@ -60,6 +60,14 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task TwoCopies_SeeEachOthersHeartbeat_OverTheDatabase()
+    {
+        var (a, _) = Copy("copy-a");
+        var (b, _) = Copy("copy-b");
+        await Helpers.CopiesTestSource.BothSeeEachOthersHeartbeatAsync(a, b);
+    }
+
+    [SkippableFact]
     public async Task ABroadcastSubscriberOfEachCopy_SeesAnEventPublishedByTheOther()
     {
         var (a, _) = Copy("copy-a");

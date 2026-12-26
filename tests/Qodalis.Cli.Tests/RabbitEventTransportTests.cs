@@ -67,6 +67,14 @@ public sealed class RabbitEventTransportTests : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task TwoCopies_SeeEachOthersHeartbeat_OverRabbitMq()
+    {
+        var (a, _) = Copy("copy-a");
+        var (b, _) = Copy("copy-b");
+        await Helpers.CopiesTestSource.BothSeeEachOthersHeartbeatAsync(a, b);
+    }
+
+    [SkippableFact]
     public async Task ABroadcastSubscriberOfEachCopy_SeesAnEventPublishedByTheOther()
     {
         var (a, _) = Copy("copy-a");
