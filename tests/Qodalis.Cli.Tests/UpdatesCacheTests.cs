@@ -155,9 +155,8 @@ public sealed class UpdatesCacheTests : IAsyncLifetime
         for (var i = 0; i < 1000 && time.ActiveTimers == 0; i++) await Task.Delay(10);
         Assert.True(time.ActiveTimers > 0, "the factory timer was never created");
         // A slow NuGet: three minutes later the fetch is still allowed (its own limit is 15 s a request, the check's is the sum)
+        // The fake clock runs every due timer inside Advance, so a factory that was cut would be cut by now; the marker is the gate: the fetch is released after the advance and must still answer
         time.Advance(TimeSpan.FromMinutes(3));
-        await Task.Delay(200);
-        Assert.False(check.IsCompleted);
         gate.SetResult();
         Assert.Equal("1.0.0-beta.99", (await check).Server!.Latest);
     }
