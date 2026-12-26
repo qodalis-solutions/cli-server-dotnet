@@ -331,5 +331,95 @@
         "adminSees": true
       }
     ]
+  },
+  "oldDeadLetterBodies": {
+    "about": "Bodies of POST /events/dead-letters/replay and /discard (contract 34), sent with `group` set to a group the server has. `ids` absent means the whole group; present it is a non-empty list of strings (at most 500). `before`, when present, is a time that can be read. The permission is checked before the body, and a refused body is audited (`<group> refused invalid_request`). The cases without `ids` are also sent to POST /groups/{group}/dead-letters/replay-all and discard-all.",
+    "cases": [
+      {
+        "body": {},
+        "status": 200
+      },
+      {
+        "body": {
+          "ids": [
+            "a"
+          ]
+        },
+        "status": 200
+      },
+      {
+        "body": {
+          "ids": []
+        },
+        "status": 400,
+        "code": "invalid_request"
+      },
+      {
+        "body": {
+          "ids": null
+        },
+        "status": 400,
+        "code": "invalid_request"
+      },
+      {
+        "body": {
+          "ids": "a"
+        },
+        "status": 400,
+        "code": "invalid_request"
+      },
+      {
+        "body": {
+          "ids": [
+            1
+          ]
+        },
+        "status": 400,
+        "code": "invalid_request"
+      },
+      {
+        "body": {
+          "before": "2026-12-26T10:00:00Z"
+        },
+        "status": 200
+      },
+      {
+        "body": {
+          "before": "not a time"
+        },
+        "status": 400,
+        "code": "invalid_request"
+      },
+      {
+        "body": {
+          "before": ""
+        },
+        "status": 400,
+        "code": "invalid_request"
+      },
+      {
+        "body": {
+          "before": null
+        },
+        "status": 400,
+        "code": "invalid_request"
+      },
+      {
+        "body": {
+          "before": 5
+        },
+        "status": 400,
+        "code": "invalid_request"
+      },
+      {
+        "body": {
+          "before": [
+            "2026-12-26T10:00:00Z"
+          ]
+        },
+        "status": 400,
+        "code": "invalid_request"
+      }
+    ]
   }
 }

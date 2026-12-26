@@ -185,4 +185,35 @@ public class Review6Tests
     [InlineData("identity.links")]
     [InlineData("demo.always-fails")]
     public void R6_TheOfficialGroups_AreValidNames(string name) => Assert.True(CliEventGroups.IsValidName(name));
+
+    /// <summary>The bodies of the older routes from the shared vectors (<c>oldDeadLetterBodies</c>), also sent to the group actions when they have no <c>ids</c>.</summary>
+    [Fact]
+    public async Task R6_OldDeadLetterBodies_SharedVectors()
+    {
+        using var stream = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("events-vectors.2026-12-26-review5-vectors.json")!;
+        var cases = System.Text.Json.Nodes.JsonNode.Parse(stream)!["oldDeadLetterBodies"]!["cases"]!.AsArray();
+        Assert.NotEmpty(cases);
+        await using var h = await UsersTestHost.StartAsync();
+        h.Service<CliEventBus>().Subscribe("t:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "w.work" });
+        var root = await h.RootTokenAsync();
+        var operate = await h.UserWithPermissionsAsync(root, "evop", "events:read", "events:operate");
+        foreach (var c in cases)
+        {
+            var body = (System.Text.Json.Nodes.JsonObject)c!["body"]!.DeepClone();
+            var status = c["status"]!.GetValue<int>();
+            var code = c["code"]?.GetValue<string>();
+            var withGroup = (System.Text.Json.Nodes.JsonObject)body.DeepClone();
+            withGroup["group"] = "w.work";
+            foreach (var action in new[] { "replay", "discard" })
+            {
+                var got = await Send(h, AsJson(HttpMethod.Post, $"{E}/dead-letters/{action}", operate, withGroup.ToJsonString()));
+                Assert.True((status, code) == ((int)got.Status, got.Code), $"{action} {body.ToJsonString()}: {got.Status} {got.Code}");
+                if (!body.ContainsKey("ids"))
+                {
+                    var all = await Send(h, AsJson(HttpMethod.Post, $"{E}/groups/w.work/dead-letters/{action}-all", operate, body.ToJsonString()));
+                    Assert.True((status, code) == ((int)all.Status, all.Code), $"{action}-all {body.ToJsonString()}: {all.Status} {all.Code}");
+                }
+            }
+        }
+    }
 }
