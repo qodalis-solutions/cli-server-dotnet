@@ -30,6 +30,28 @@ public sealed record CliCacheOptions
     public Func<object?, IEnumerable<string>>? TagsFrom { get; init; }
 }
 
+/// <summary>The numbers a registered local cache reports (contract 35.4); a number that is negative counts as 0.</summary>
+public readonly record struct CliLocalCacheNumbers(long Entries, long Bytes = 0, long Hits = 0, long Misses = 0);
+
+/// <summary>
+/// A cache a plugin keeps in its own process (compiled graphs, parsed expressions, ...), made visible with <see cref="ICliCache.RegisterLocal"/> (contract 35.4): the Cache tab,
+/// <c>GET /cache/stats</c> and the <c>cache</c> command show its numbers, and <see cref="Clear"/> (when given) can be run by an administrator, on this copy only. Keys and values are never exposed.
+/// </summary>
+public sealed class CliLocalCacheRegistration
+{
+    /// <summary><c>&lt;plugin&gt;.&lt;what&gt;</c>, unique.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>What a person reads.</summary>
+    public required string Title { get; init; }
+
+    /// <summary>Read on every listing; a function that throws is listed with zeros and <c>unavailable</c>.</summary>
+    public required Func<CliLocalCacheNumbers> Stats { get; init; }
+
+    /// <summary>Empties the cache; null: an administrator cannot clear it.</summary>
+    public Action? Clear { get; init; }
+}
+
 /// <summary>
 /// The server's cache (contract 2026-12-25-events-transport-and-cache-design.md, section 11): JSON values under text keys, namespaces, tags, single-flight
 /// <c>GetOrCreate</c> with stale-while-revalidate, counters, invalidation by events. A plugin gets the namespace of its id.
@@ -74,6 +96,9 @@ public interface ICliCache
     /// API, the command or MCP. Used for what must not come from a shared store (who a caller is).
     /// </summary>
     ICliCache Local { get; }
+
+    /// <summary>Makes a cache the plugin keeps in its own process visible (contract 35.4); dispose the result to unregister it (the host also does when the plugin stops). Throws for a name that is not <c>&lt;plugin&gt;.&lt;what&gt;</c> or is taken.</summary>
+    IDisposable RegisterLocal(CliLocalCacheRegistration registration);
 }
 
 /// <summary>What a store keeps for a key. <see cref="Value"/> is the JSON text. Times are epoch milliseconds.</summary>

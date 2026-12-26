@@ -25,7 +25,7 @@ public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCo
                 [P("namespace", "Only this namespace"), P("store", "main (default), memory or local"), P("q", "Text in the key"), P("page", "Page, from 1", CommandParameterType.Number), P("size", "Rows per page (1 to 100)", CommandParameterType.Number), P("json", "Print the result as JSON", CommandParameterType.Boolean)], Keys),
             new Sub("get", "One entry with its value (cache get <key>)", [CliRoutePolicy.CacheManage], [P("key", "The key"), P("store", "main (default), memory or local")], Get),
             new Sub("clear", "Deletes entries (cache clear --key <k> | --tag <t> | --namespace <n> | --all)", [CliRoutePolicy.CacheManage],
-                [P("store", "main (default), memory or local: memory and local clear this copy only"), P("key", "One key"), P("tag", "Every entry of a tag"), P("namespace", "A whole namespace"), P("all", "Everything", CommandParameterType.Boolean), P("yes", "Do not ask to confirm", CommandParameterType.Boolean)], Clear),
+                [P("store", "main (default), memory or local: memory and local clear this copy only"), P("key", "One key"), P("tag", "Every entry of a tag"), P("namespace", "A whole namespace"), P("all", "Everything", CommandParameterType.Boolean), P("registered", "Empty a cache a plugin keeps in its own process (see `cache stats`), on this copy only"), P("yes", "Do not ask to confirm", CommandParameterType.Boolean)], Clear),
         ];
     }
 
@@ -74,10 +74,18 @@ public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCo
         var rows = stats.Namespaces.Where(x => only == null || x.Name == only).ToList();
         if (Flag(c, "json")) { o.Json(new { stats.Backend, stats.Shared, stats.Lists, stats.Entries, stats.Bytes, stats.MaxEntries, stats.MaxBytes, stats.DefaultTtl, namespaces = rows, stores = stats.Stores }); return 0; }
         o.Text($"Store {store ?? "main"}: {stats.Backend} ({(stats.Shared ? "shared" : "this copy only")}), {stats.Entries} entries, {Kb(stats.Bytes)}, default ttl {stats.DefaultTtl} s");
-        if (stats.Stores.Count > 1) o.Text("Stores: " + string.Join(", ", stats.Stores.Select(x => $"{x.Id} ({x.Kind}, {x.Entries} entries)")));
-        if (rows.Count == 0) { o.Info("No namespaces."); return 0; }
-        o.Table(rows.Select(x => new object?[] { x.Name, x.Entries, Kb(x.Bytes), x.Hits, x.Misses, x.Hits + x.Misses == 0 ? "" : $"{100.0 * x.Hits / (x.Hits + x.Misses):F0}%", x.Evictions }),
-            [Col.Code("Namespace"), Col.Text("Entries"), Col.Text("Size"), Col.Text("Hits"), Col.Text("Misses"), Col.Text("Hit rate"), Col.Text("Evictions")]);
+        var registered = stats.Stores.Where(x => x.Kind == "registered").ToList();
+        if (stats.Stores.Count - registered.Count > 1) o.Text("Stores: " + string.Join(", ", stats.Stores.Where(x => x.Kind != "registered").Select(x => $"{x.Id} ({x.Kind}, {x.Entries} entries)")));
+        if (rows.Count == 0) o.Info("No namespaces.");
+        else
+            o.Table(rows.Select(x => new object?[] { x.Name, x.Entries, Kb(x.Bytes), x.Hits, x.Misses, x.Hits + x.Misses == 0 ? "" : $"{100.0 * x.Hits / (x.Hits + x.Misses):F0}%", x.Evictions }),
+                [Col.Code("Namespace"), Col.Text("Entries"), Col.Text("Size"), Col.Text("Hits"), Col.Text("Misses"), Col.Text("Hit rate"), Col.Text("Evictions")]);
+        if (only == null && store == null && registered.Count > 0)
+        {
+            o.Info("Kept in this process (registered by plugins, this copy only):");
+            o.Table(registered.Select(x => new object?[] { x.Id, x.Title, x.Entries, Kb(x.Bytes), x.Hits + x.Misses == 0 ? "" : $"{100.0 * x.Hits / (x.Hits + x.Misses):F0}%", x.CanClear == true ? "yes" : "" }),
+                [Col.Code("Name"), Col.Text("What"), Col.Text("Entries"), Col.Text("Size"), Col.Text("Hit rate"), Col.Text("Clearable")]);
+        }
         return 0;
     }
 
@@ -119,6 +127,12 @@ public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCo
         var all = Flag(c, "all");
         try
         {
+            if (Text("registered") is { } registered)
+            {
+                var cleared = await Api().ClearAsync(null, Text("key"), Text("tag"), Text("namespace"), all, _caller(), registered);
+                o.Success($"Cleared {registered}: {cleared} {(cleared == 1 ? "entry" : "entries")} on this copy.");
+                return 0;
+            }
             var deleted = await Api().ClearAsync(Text("store"), Text("key"), Text("tag"), Text("namespace"), all, _caller());
             o.Success($"Deleted {deleted} {(deleted == 1 ? "entry" : "entries")}.");
             return 0;
