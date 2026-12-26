@@ -137,6 +137,78 @@ public sealed class CacheRegisteredPluginsTests : ComposeTestBase
         }
     }
 
+    /// <summary>
+    /// Holds the answer of the first group-rows query that comes after <see cref="Arm"/>: the rows are read in full from the database (so the connection is free), then the result waits
+    /// at a gate until the test lets it go. That is a read that is "in flight" while the test adds a group, with nothing to time.
+    /// </summary>
+    private sealed class GroupReadGate : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        private int _armed;
+        private readonly TaskCompletionSource _held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Held => _held.Task;
+
+        public void Arm() => Interlocked.Exchange(ref _armed, 1);
+
+        public void Release() => _release.TrySetResult();
+
+        public override async ValueTask<System.Data.Common.DbDataReader> ReaderExecutedAsync(System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandExecutedEventData eventData, System.Data.Common.DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            if (!command.CommandText.Contains("QcliEventGroups", StringComparison.OrdinalIgnoreCase) && command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase) || Interlocked.CompareExchange(ref _armed, 0, 1) != 1) return result;
+            var table = new System.Data.DataTable();
+            table.Load(result);
+            await result.DisposeAsync();
+            _held.TrySetResult();
+            await _release.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+            return table.CreateDataReader();
+        }
+    }
+
+    /// <summary>
+    /// A group-rows read that began before a group was added must not make the rows look fresh (199fbd56): the read in flight is held after it read the rows, a group is added, the read
+    /// is let go, and the next write has to read the rows again and see the new group. With the old code the stale rows were served for the whole cache time.
+    /// </summary>
+    [Fact]
+    public async Task TheEventsDatabaseTransport_AGroupRowsReadInFlightWhenAGroupIsAdded_DoesNotMakeTheStaleRowsFresh()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"qcli-race-events-{Guid.NewGuid():N}.db");
+        try
+        {
+            var gate = new GroupReadGate();
+            await using var h = await ConfigTestHost.StartAsync(cli => cli.AddEventsEfCore(o => o.UseSqlite($"Data Source={file}").AddInterceptors(gate)));
+            var transport = (EfCoreEventTransport)h.Service<Qodalis.Cli.Abstractions.Events.ICliEventTransport>();
+            Qodalis.Cli.Abstractions.Events.CliEventGroup Group(string name) => new(name, "app:*", 3, "test", (_, _) => Task.CompletedTask);
+            Qodalis.Cli.Abstractions.Events.CliEvent Event(string type) => new() { Type = type, Source = "test", Data = new Dictionary<string, object?>() };
+
+            await transport.AddGroupAsync(Group("race.one"));
+            gate.Arm();
+            var first = transport.PublishAsync([Event("app:one")]);
+            await gate.Held.WaitAsync(TimeSpan.FromSeconds(30));
+            // the read has its rows (one group) and waits; a group is added now
+            await transport.AddGroupAsync(Group("race.two"));
+            gate.Release();
+            await first;
+            // (the host's own groups are rows too: count against what the stale read held)
+            var stale = transport.GroupRowStats();
+            Assert.True(stale.Entries >= 1);
+            var misses = stale.Misses;
+
+            // the next write must read again (not take the stale snapshot) and see both groups
+            await transport.PublishAsync([Event("app:two")]);
+            var again = transport.GroupRowStats();
+            Assert.Equal(misses + 1, again.Misses);
+            Assert.Equal(stale.Hits, again.Hits);
+            Assert.Equal(stale.Entries + 1, again.Entries);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(file)) File.Delete(file);
+        }
+    }
+
     [Fact]
     public void TheEventsTransport_NeverCallsTheCache()
     {
