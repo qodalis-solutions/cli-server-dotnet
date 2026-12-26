@@ -105,6 +105,44 @@ public sealed class DockerHealthTests
     }
 
     [Fact]
+    public async Task ATimeoutBeforeTheConnectionWasMade_FailsTheEntry_ASilentPeerDuringTheTlsHandshake_WhileATimeoutOnAWorkingConnectionDoesNot()
+    {
+        // A peer that accepts the TCP connection and never says a word: the TLS handshake (part of making the connection) hangs until the request's time runs out
+        var silent = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        silent.Start();
+        var accepted = new List<System.Net.Sockets.TcpClient>();
+        var accepting = Task.Run(async () =>
+        {
+            try
+            {
+                while (true) accepted.Add(await silent.AcceptTcpClientAsync());
+            }
+            catch (Exception)
+            {
+                // stopped
+            }
+        });
+        try
+        {
+            var health = new Qodalis.Cli.Health.CliServiceHealth();
+            var handle = CliPluginHealth.Register(health, "docker:blackhole", "Docker: blackhole");
+            using var client = new DockerEngine("blackhole", new DockerHostConfig { Endpoint = $"https://127.0.0.1:{((System.Net.IPEndPoint)silent.LocalEndpoint).Port}", TlsVerify = false }, TimeSpan.FromSeconds(5)) { Reach = handle };
+            var error = await Assert.ThrowsAsync<DockerEngineException>(() => client.JsonAsync("GET", "/version", new EngineRequestOptions { Timeout = TimeSpan.FromMilliseconds(300) }));
+            Assert.Equal("cannot reach Docker at blackhole: timed out", error.Message);
+            // the connection was never made, so the host is not there: failing (the same words as a timeout on a connection that worked, which leaves the entry as it was)
+            var entry = health.GetAll().Single();
+            Assert.Equal("failing", entry.State);
+            Assert.Equal("cannot reach Docker at blackhole: timed out", entry.LastError);
+        }
+        finally
+        {
+            silent.Stop();
+            await accepting;
+            foreach (var c in accepted) c.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task AHostRemovedFromTheSettingsLeavesTheList_AtTheNextReadOfTheSettings_WhateverReadsThem()
     {
         await using var h = await DockerHarness.StartAsync();
