@@ -144,6 +144,8 @@ public sealed class FlowsMcpTests
         Assert.Equal("1h", Structured(stats)!["range"]!.GetValue<string>());
         Assert.Equal(60, Structured(stats)!["bucketSeconds"]!.GetValue<int>());
         Assert.Equal(2, Structured(stats)!["runs"]!["completed"]!.GetValue<int>());
+        // `range: null` is the default range (contract 25, review of 2026-12-26)
+        Assert.Equal("24h", Structured(await Call(h, "flows_stats", new { range = (string?)null }, "reader"))!["range"]!.GetValue<string>());
         var badRange = await Call(h, "flows_stats", new { range = "2h" }, "reader");
         Assert.True(badRange["isError"]!.GetValue<bool>());
         Assert.Equal("invalid_field", Structured(badRange)!["error"]!.GetValue<string>());
