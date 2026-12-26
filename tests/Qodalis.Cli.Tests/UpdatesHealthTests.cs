@@ -16,15 +16,15 @@ public sealed class UpdatesHealthTests
         public UpdateChecker Checker { get; }
         public UpdateCheckerStartup Startup { get; }
 
-        public Rig(bool consoleStore = true)
+        public Rig(bool consoleStore = true, string? nuGetFeed = null, string? storeUrl = null)
         {
             Checker = new UpdateChecker(new UpdateCheckerSources
             {
                 ServerVersion = () => "1.0.0-beta.33",
-                NuGetFeed = FakeNuGetFeed.Feed,
+                NuGetFeed = nuGetFeed ?? FakeNuGetFeed.Feed,
                 HttpHandler = Feed,
                 ConsoleSearch = consoleStore ? (_, _, _) => StoreDown ? throw new InvalidOperationException("the Plugin store is unreachable") : Task.FromResult(new JsonObject { ["items"] = new JsonArray(), ["total"] = 0 }) : null,
-                StoreUrl = consoleStore ? "https://plugins.test" : null,
+                StoreUrl = consoleStore ? storeUrl ?? "https://plugins.test" : null,
                 Health = () => Health,
             }, new AdminUpdateCheckOptions { Enabled = false });
             Startup = new UpdateCheckerStartup(Checker, null, null);
@@ -48,6 +48,23 @@ public sealed class UpdatesHealthTests
         Assert.Equal("ok", rig.Entry("plugin-store")!.State);
         Assert.Equal("ok", rig.Entry("nuget-registry")!.State);
     }
+
+    [Fact]
+    public void TheDescriptionsShowSchemeHostAndPathOnly_NeverUserInfoOrAQueryString()
+    {
+        using var rig = new Rig(nuGetFeed: "https://feed-user:feed-pass@feed.test:8443/nuget/v3?apikey=feed-secret#frag", storeUrl: "https://me:pw@plugins.test/store/?token=store-secret");
+        Assert.Equal("https://feed.test:8443/nuget/v3", rig.Entry("nuget-registry")!.Description);
+        Assert.Equal("https://plugins.test/store", rig.Entry("plugin-store")!.Description);
+        Assert.DoesNotContain("secret", string.Concat(rig.Health.GetAll().Select(s => s.Description)));
+    }
+
+    [Theory]
+    [InlineData("https://api.nuget.org/v3-flatcontainer", "https://api.nuget.org/v3-flatcontainer")]
+    [InlineData("https://api.nuget.org/v3-flatcontainer/", "https://api.nuget.org/v3-flatcontainer")]
+    [InlineData("http://u:p@host/", "http://host")]
+    [InlineData("https://host:443/a?b=c", "https://host/a")]
+    [InlineData("not a url", "not a url")]
+    public void DescribeUrl_KeepsSchemeHostPortAndPath(string url, string shown) => Assert.Equal(shown, CliPluginHealth.DescribeUrl(url));
 
     [Fact]
     public async Task AStoreThatCannotBeRead_FailsPluginStoreOnly_TheNextGoodCheckRestoresIt()
