@@ -38,6 +38,7 @@ internal sealed class UpdateCheckerStartup(UpdateChecker? checker, ICliEventBus?
             {
                 _subscriptions.AddRange(subscriptions);
                 subscriptions.Clear();
+                checker.ListInHealth();
                 if (lifetime != null) _started = lifetime.ApplicationStarted.Register(checker.Start);
                 else checker.Start();
             }
@@ -62,6 +63,7 @@ internal sealed class UpdateCheckerStartup(UpdateChecker? checker, ICliEventBus?
         started.Dispose();
         foreach (var subscription in subscriptions) subscription.Dispose();
         checker?.Stop();
+        checker?.ClearHealth();
         return Task.CompletedTask;
     }
 }
