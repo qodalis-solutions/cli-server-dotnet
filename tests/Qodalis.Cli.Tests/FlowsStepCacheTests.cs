@@ -35,19 +35,23 @@ public sealed class FlowsStepCacheTests
     public void TheEntryKeyAndTheTagOfAStepResult(int index)
     {
         var k = (JsonObject)((JsonArray)Vectors()["stepCache"]!["keys"]!)[index]!;
-        Assert.Equal((string)k["entryKey"]!, FlowStepCache.EntryKey((string)k["flowId"]!, (string)k["nodeId"]!, (string)k["key"]!));
+        var kind = Enum.Parse<FlowStepCacheKind>((string)k["kind"]!, ignoreCase: true);
+        var request = FlowStepCache.Request(kind, (JsonObject)Expand(k["config"])!);
+        Assert.Equal((string)k["request"]!, request);
+        Assert.Equal((string)k["requestDigest"]!, FlowStepCache.Sha256Hex(request));
+        Assert.Equal((string)k["entryKey"]!, FlowStepCache.EntryKey((string)k["flowId"]!, (int)k["version"]!, (string)k["nodeId"]!, (string)k["key"]!, request));
         Assert.Equal((string)k["tag"]!, FlowStepCache.Tag((string)k["flowId"]!));
     }
 
     public static IEnumerable<object[]> BehaviourCases() => ((JsonArray)Vectors()["stepCache"]!["behaviour"]!).Select((c, i) => new object[] { i, (string)c!["name"]! });
 
-    private static FlowStepContext Ctx(JsonObject config, string flowId, string nodeId, bool debug) => new()
+    private static FlowStepContext Ctx(JsonObject config, string flowId, string nodeId, bool debug, int version = 1) => new()
     {
         Config = config,
-        Context = new FlowContext { Run = new FlowRunRef("r", "c"), Flow = new FlowRef(flowId, "x", 1) },
+        Context = new FlowContext { Run = new FlowRunRef("r", "c"), Flow = new FlowRef(flowId, "x", version) },
         IdempotencyKey = "r:n:1",
         Caller = new Qodalis.Cli.Security.CliPrincipal("flow:x", "flow:x", []),
-        Flow = new FlowRef(flowId, "x", 1),
+        Flow = new FlowRef(flowId, "x", version),
         RunId = "r",
         NodeId = nodeId,
         Debug = debug,
@@ -68,12 +72,12 @@ public sealed class FlowsStepCacheTests
         var c = (JsonObject)((JsonArray)Vectors()["stepCache"]!["behaviour"]!)[index]!;
         var executed = 0;
         JsonObject next = new();
-        var wrapped = FlowStepCache.Wrap((_, _) =>
+        Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> Wrapped(FlowStepCacheKind kind) => FlowStepCache.Wrap((_, _) =>
         {
             executed++;
             if (next["error"] is JsonObject error) throw new FlowStepException((string)error["code"]!, "failed");
             return Task.FromResult(FlowStepResult.Next("out", Expand(next["output"])));
-        }, () => steps);
+        }, () => steps, kind);
         foreach (var call in ((JsonArray)c["calls"]!).Cast<JsonObject>())
         {
             var op = (string)call["op"]!;
@@ -81,12 +85,17 @@ public sealed class FlowsStepCacheTests
             if (op == "invalidateFlow") { await steps.DeleteByTagAsync(FlowStepCache.Tag((string)call["flowId"]!)); continue; }
             next = (JsonObject)call["result"]!;
             var before = executed;
-            var config = new JsonObject { ["cache"] = new JsonObject { ["key"] = (string)call["key"]!, ["ttlSeconds"] = (int)call["ttlSeconds"]! } };
+            // A call may carry the rest of the node's config, the flow version (default 1) and the kind (http by default)
+            var config = call["config"] is JsonObject rest ? (JsonObject)Expand(rest)! : new JsonObject();
+            config["cache"] = new JsonObject { ["key"] = (string)call["key"]!, ["ttlSeconds"] = (int)call["ttlSeconds"]! };
+            var kind = call["kind"] is JsonNode kn ? Enum.Parse<FlowStepCacheKind>((string)kn!, ignoreCase: true) : FlowStepCacheKind.Http;
+            var wrapped = Wrapped(kind);
+            var version = call["version"] is JsonNode vn ? (int)vn : 1;
             var expect = (JsonObject)call["expect"]!;
             FlowStepResult result;
             try
             {
-                result = await wrapped(Ctx(config, (string)call["flowId"]!, (string)call["nodeId"]!, call["debug"]?.GetValue<bool>() == true), CancellationToken.None);
+                result = await wrapped(Ctx(config, (string)call["flowId"]!, (string)call["nodeId"]!, call["debug"]?.GetValue<bool>() == true, version), CancellationToken.None);
             }
             catch (FlowStepException)
             {
@@ -107,10 +116,10 @@ public sealed class FlowsStepCacheTests
         var runs = 0;
         var execute = new Func<FlowStepContext, CancellationToken, Task<FlowStepResult>>((_, _) => Task.FromResult(FlowStepResult.Next("out", new JsonObject { ["n"] = ++runs })));
         var config = new JsonObject { ["cache"] = new JsonObject { ["key"] = "k", ["ttlSeconds"] = 10 } };
-        var none = FlowStepCache.Wrap(execute, () => null);
+        var none = FlowStepCache.Wrap(execute, () => null, FlowStepCacheKind.Http);
         Assert.Equal(1, (int)((FlowStepNext)await none(Ctx(config, "f", "n", false), CancellationToken.None)).Output!["n"]!);
         var broken = new FailingCache();
-        var wrapped = FlowStepCache.Wrap(execute, () => broken);
+        var wrapped = FlowStepCache.Wrap(execute, () => broken, FlowStepCacheKind.Http);
         Assert.Equal(2, (int)((FlowStepNext)await wrapped(Ctx(config, "f", "n", false), CancellationToken.None)).Output!["n"]!);
         Assert.Equal(3, (int)((FlowStepNext)await wrapped(Ctx(new JsonObject(), "f", "n", false), CancellationToken.None)).Output!["n"]!);
     }
@@ -128,6 +137,56 @@ public sealed class FlowsStepCacheTests
         public IDisposable InvalidatePrefixOn(string pattern, Func<Qodalis.Cli.Abstractions.Events.CliEvent, IEnumerable<string>> prefixes) => throw new NotSupportedException();
         public ICliCache Local => this;
         public IDisposable RegisterLocal(CliLocalCacheRegistration registration) => throw new NotSupportedException();
+    }
+
+    // ------------------------------------------------------------------ canonical JSON (contract 36): what System.Text.Json does differently from JavaScript
+
+    [Theory]
+    [InlineData("1e21", "1e+21")]
+    [InlineData("123456789012345680000", "123456789012345680000")]
+    [InlineData("1234567890123456800000", "1.2345678901234568e+21")]
+    [InlineData("0.1", "0.1")]
+    [InlineData("0.000001", "0.000001")]
+    [InlineData("1e-7", "1e-7")]
+    [InlineData("123e-20", "1.23e-18")]
+    [InlineData("-0", "0")]
+    [InlineData("-0.0", "0")]
+    [InlineData("100", "100")]
+    [InlineData("1.0", "1")]
+    [InlineData("4.35", "4.35")]
+    [InlineData("1234.5678", "1234.5678")]
+    [InlineData("9007199254740993", "9007199254740992")]
+    [InlineData("5e-324", "5e-324")]
+    [InlineData("1.7976931348623157e308", "1.7976931348623157e+308")]
+    [InlineData("-12.5e3", "-12500")]
+    public void NumbersAreWrittenAsJavaScriptWritesThem(string json, string expected) =>
+        Assert.Equal(expected, FlowStepCache.CanonicalJson(JsonNode.Parse(json)));
+
+    [Fact]
+    public void StringsAreEscapedAsJsonStringifyDoes_NotAsSystemTextJsonDoesByDefault()
+    {
+        // <, >, &, +, ' and everything outside ASCII stay raw (System.Text.Json escapes them by default); U+2028 and DEL too
+        Assert.Equal("\"<>&+'ü✓\u2028\u007f😀\"", FlowStepCache.CanonicalJson(JsonValue.Create("<>&+'ü✓\u2028\u007f😀")));
+        // the escapes JSON.stringify writes: lower case hex for the other control characters, a lone surrogate escaped
+        Assert.Equal("\"\\\"\\\\\\b\\f\\n\\r\\t\\u0001\\u001f\"", FlowStepCache.CanonicalJson(JsonValue.Create("\"\\\b\f\n\r\t\u0001\u001f")));
+        // a low surrogate first and then a high one are two lone surrogates, not a pair
+        Assert.Equal("\"\\udc00\\ud800\"", FlowStepCache.CanonicalJson(JsonValue.Create("\udc00\ud800")));
+        Assert.Equal("\"\\ud83d\"", FlowStepCache.CanonicalJson(JsonValue.Create("\ud83d")));
+        Assert.Equal("\"\ud83d\ude00\"", FlowStepCache.CanonicalJson(JsonValue.Create("\ud83d\ude00")));
+    }
+
+    [Fact]
+    public void KeysAreSortedByTheirUtf8Bytes_NotByUtf16Units_AtEveryDepth()
+    {
+        // U+FF5E is EF BD 9E in UTF-8 and U+1F600 is F0 9F 98 80, so the emoji sorts last; in UTF-16 it is D83D DE00, which sorts before U+FF5E
+        var node = JsonNode.Parse("{\"\ud83d\ude00\":1,\"\uff5e\":2,\"b\":{\"z\":1,\"a\":[{\"y\":1,\"x\":2}]},\"B\":3,\"a\":4}");
+        Assert.Equal("{\"B\":3,\"a\":4,\"b\":{\"a\":[{\"x\":2,\"y\":1}],\"z\":1},\"\uff5e\":2,\"\ud83d\ude00\":1}", FlowStepCache.CanonicalJson(node));
+    }
+
+    [Fact]
+    public void WhitespaceIsDropped_ArrayOrderIsKept_NullsStay()
+    {
+        Assert.Equal("{\"a\":[3,1,2,null,true,\"x y\"],\"b\":null}", FlowStepCache.CanonicalJson(JsonNode.Parse(" { \"b\" : null , \"a\" : [ 3, 1, 2, null, true, \"x y\" ] } ")));
     }
 
     // ------------------------------------------------------------------ validation vectors
