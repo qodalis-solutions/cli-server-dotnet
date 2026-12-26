@@ -75,11 +75,11 @@ public static class CliEventGroupDeclarations
     /// <summary>The official groups and what they declare.</summary>
     public static readonly IReadOnlyDictionary<string, CliEventGroupDeclaration> Official = new Dictionary<string, CliEventGroupDeclaration>(StringComparer.Ordinal)
     {
-        ["flows.triggers"] = new(System: true, Purge: true, PauseEffect: "No flow is started by an event while this is paused"),
-        ["flows.waits"] = new(System: true, Purge: true, PauseEffect: "Waiting runs still reach their timeouts while this is paused, and the events they missed are not delivered again after the timeout"),
-        ["jobs.events"] = new(System: true, Purge: true, PauseEffect: "No job set to start on an event is started while this is paused"),
-        ["jobs.run-requests"] = new(System: true, Purge: true, PauseEffect: "No job that was asked to run now is started while this is paused"),
-        ["identity.links"] = new(System: true, Purge: false, PauseEffect: "The linked sign-in accounts of a deleted user are not removed while this is paused"),
+        ["flows.triggers"] = new(Title: "Starts the flows an event triggers", System: true, Purge: true, PauseEffect: "No flow is started by an event while this is paused"),
+        ["flows.waits"] = new(Title: "Resumes the flow runs that wait for an event", System: true, Purge: true, PauseEffect: "Waiting runs still reach their timeouts while this is paused, and the events they missed are not delivered again after the timeout"),
+        ["jobs.events"] = new(Title: "Starts the jobs set to run on an event", System: true, Purge: true, PauseEffect: "No job set to start on an event is started while this is paused"),
+        ["jobs.run-requests"] = new(Title: "Starts the jobs that were asked to run now", System: true, Purge: true, PauseEffect: "No job that was asked to run now is started while this is paused"),
+        ["identity.links"] = new(Title: "Unlinks the sign-in accounts of a deleted user", System: true, Purge: false, PauseEffect: "The linked sign-in accounts of a deleted user are not removed while this is paused"),
     };
 
     /// <summary>The declaration of an official group; null for any other.</summary>
@@ -87,7 +87,7 @@ public static class CliEventGroupDeclarations
 
     /// <summary>The subscribe options an official group declares (<c>System</c>, <c>Purge</c>, <c>PauseEffect</c>); none for any other group.</summary>
     public static CliEventSubscribeOptions Apply(string group, CliEventSubscribeOptions options) =>
-        OfficialFor(group) is { } d ? options with { System = true, Purge = d.Purge, PauseEffect = d.PauseEffect } : options;
+        OfficialFor(group) is { } d ? options with { Title = d.Title ?? options.Title, System = true, Purge = d.Purge, PauseEffect = d.PauseEffect } : options;
 }
 
 /// <summary>A delayed event waiting for its time (contract 28.1): not on the transport until it is due.</summary>
