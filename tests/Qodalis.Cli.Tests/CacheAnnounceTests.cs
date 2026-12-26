@@ -106,6 +106,27 @@ public sealed class CacheAnnounceTests : IAsyncLifetime
         return await condition();
     }
 
+    /// <summary>
+    /// Waits until every copy received a marker published now, after the action under test: what the action published (or did not) is complete once the marker is there, so an
+    /// assertion that nothing happened needs no sleep. The marker is a <c>cache:invalidated</c> event of its own origin (the same stream and subscription as what is under test).
+    /// </summary>
+    private static async Task SettleAsync(params Copy[] copies)
+    {
+        var id = $"marker-{Guid.NewGuid():N}";
+        await copies[0].Bus.PublishAsync("cache:invalidated", new Dictionary<string, object?> { ["origin"] = id, ["namespace"] = "marker", ["keys"] = new List<string> { $"marker:{id}" } },
+            new CliEventAudience(Internal: true));
+        Assert.True(await UntilAsync(() => Task.FromResult(copies.All(c =>
+        {
+            lock (c.Published) return c.Published.Any(d => (string?)d["origin"] == id);
+        }))));
+    }
+
+    /// <summary>What the copies published, without the markers of <see cref="SettleAsync"/>.</summary>
+    private static int Announced(params Copy[] copies) => copies.Sum(c =>
+    {
+        lock (c.Published) return c.Published.Count(d => !((string?)d["origin"] ?? "").StartsWith("marker-", StringComparison.Ordinal));
+    });
+
     private static async Task<bool> Gone(CliCache cache, string key) => !(await cache.GetAsync<int>(key)).Found;
 
     private static string Describe(IEnumerable<Dictionary<string, object?>> events) =>
@@ -123,7 +144,7 @@ public sealed class CacheAnnounceTests : IAsyncLifetime
         Assert.True(await a.Cache.DeleteAsync("x:k"));
         Assert.True(await UntilAsync(() => Gone(b.Cache, "x:k")));
         Assert.Equal(2, (await b.Cache.GetAsync<int>("x:other")).Value);
-        await Task.Delay(150);
+        await SettleAsync(a, b);
         Assert.Equal("keys=[x:k],namespace=x,origin=copy-a", Describe(a.Published.Where(d => (string?)d["origin"] == "copy-a")));
         // B did not announce what it applied
         Assert.Empty(b.Published.Where(d => (string?)d["origin"] == "copy-b"));
@@ -159,8 +180,8 @@ public sealed class CacheAnnounceTests : IAsyncLifetime
         await b.Cache.SetAsync("t", 1, new CliCacheOptions { Tags = ["t"] });
         await a.Bus.PublishAsync("config:changed", new Dictionary<string, object?> { ["provider"] = "p", ["section"] = "s", ["keys"] = new List<string>() });
         Assert.True(await UntilAsync(async () => await Gone(b.Cache, "t") && await Gone(a.Cache, "t")));
-        await Task.Delay(150);
-        Assert.Equal(0, a.Published.Count + b.Published.Count);
+        await SettleAsync(a, b);
+        Assert.Equal(0, Announced(a, b));
     }
 
     [Fact]
@@ -169,8 +190,8 @@ public sealed class CacheAnnounceTests : IAsyncLifetime
         var solo = await CopyAsync("copy-a", null);
         await solo.Cache.SetAsync("x:k", 1);
         await solo.Cache.DeleteAsync("x:k");
-        await Task.Delay(100);
-        Assert.Empty(solo.Published);
+        await SettleAsync(solo);
+        Assert.Equal(0, Announced(solo));
 
         var bridge = NewBridge();
         var a = await CopyAsync("copy-s", bridge, new SharedMemoryCacheStore());
@@ -178,8 +199,8 @@ public sealed class CacheAnnounceTests : IAsyncLifetime
         await a.Cache.DeleteAsync("x:k");
         await a.Cache.DeleteByTagAsync("x:t");
         await a.Cache.DeleteByPrefixAsync("x:");
-        await Task.Delay(150);
-        Assert.Empty(a.Published);
+        await SettleAsync(a);
+        Assert.Equal(0, Announced(a));
     }
 
     [Fact]
