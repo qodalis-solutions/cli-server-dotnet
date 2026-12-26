@@ -281,8 +281,8 @@ public sealed class ConsolePluginsConfigProvider : ICliConfigProvider, ICliConfi
         lock (_lock)
         {
             old = _cache.GetValueOrDefault(sectionId);
-            // Only a snapshot newer than the one this copy holds is applied (contract 36)
-            if (old != null && fresh.Version <= old.Version) return false;
+            // A snapshot with another version than the one this copy holds is applied, not only a greater one: a store that lost a section counts again from 1 (contract 38)
+            if (old != null && fresh.Version == old.Version) return false;
             _cache[sectionId] = fresh;
         }
         static string Json(CliConfigStoredSection s) => new JsonObject(s.Values.OrderBy(kv => kv.Key, StringComparer.Ordinal)

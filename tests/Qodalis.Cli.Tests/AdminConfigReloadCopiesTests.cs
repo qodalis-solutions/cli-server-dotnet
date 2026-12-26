@@ -20,7 +20,7 @@ public sealed class AdminConfigReloadCopiesTests : IAsyncLifetime
 
     public async Task DisposeAsync() => await _servers.DisposeAsync();
 
-    private async Task<MarketplaceTestHost> CopyAsync(FakeMarketplaceNet net, CopiesHub hub, InMemoryConfigStore store, string id)
+    private async Task<MarketplaceTestHost> CopyAsync(FakeMarketplaceNet net, CopiesHub hub, ICliConfigStore store, string id)
     {
         var h = await _servers.StartAsync(net, configure: cli =>
         {
@@ -59,5 +59,26 @@ public sealed class AdminConfigReloadCopiesTests : IAsyncLifetime
         // the admin plugin's source is its id: the assembly's name
         Assert.Equal(["Qodalis.Cli.Plugin.Admin", "core"], mine.Select(s => s.GetProperty("source").GetString()!).Order(StringComparer.Ordinal).ToArray());
         Assert.All(mine, s => { Assert.Equal("config:changed", s.GetProperty("pattern").GetString()); Assert.True(s.GetProperty("system").GetBoolean()); });
+    }
+
+    [Fact]
+    public async Task AStoreWhoseVersionsWentBack_IsFollowedByB_AndASaveOnBWorks()
+    {
+        var net = new FakeMarketplaceNet();
+        net.Publish(Tickets, [new FakeVersion("1.0.0", Config: JsonNode.Parse("""{"entries":[{"key":"refreshSeconds","type":"number","default":30,"validation":{"min":5,"max":3600}}]}"""))], title: "Tickets");
+        var hub = new CopiesHub();
+        var store = new ConfigReloadCopiesTests.ResettableStore();
+        var a = await CopyAsync(net, hub, store, "copy-a");
+        var b = await CopyAsync(net, hub, store, "copy-b");
+        foreach (var n in new[] { 41, 42, 43 })
+        {
+            Assert.Equal(200, (int)(await a.Put(Tickets, JsonNode.Parse($"{{\"config\":{{\"refreshSeconds\":{n}}}}}")!)).StatusCode);
+            Assert.True(await CopyServer.UntilAsync(async () => await RefreshAsync(b) == n));
+        }
+        store.Reset();
+        Assert.Equal(200, (int)(await a.Put(Tickets, JsonNode.Parse("""{"config":{"refreshSeconds":50}}""")!)).StatusCode);
+        Assert.True(await CopyServer.UntilAsync(async () => await RefreshAsync(b) == 50));
+        Assert.Equal(200, (int)(await b.Put(Tickets, JsonNode.Parse("""{"config":{"refreshSeconds":55}}""")!)).StatusCode);
+        Assert.Equal(55, await RefreshAsync(b));
     }
 }
