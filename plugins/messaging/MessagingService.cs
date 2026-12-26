@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Abstractions.Health;
 
 namespace Qodalis.Cli.Plugin.Messaging;
 
@@ -83,6 +84,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
 
     public void Dispose()
     {
+        ClearHealth();
         _providersChanged?.Dispose();
         if (_http.IsValueCreated) _http.Value.Dispose();
     }
@@ -219,8 +221,54 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
     public IReadOnlyList<MessageProviderType> ProviderTypes => [.. _providerTypes.Values.OrderBy(t => t.Type, StringComparer.Ordinal)];
 
     /// <summary>Registers a provider instance made in code (read-only in the Console); <paramref name="priority"/> orders the failover (lower first).</summary>
-    public void AddProvider(ICliMessageProvider provider, int priority = 100) =>
+    public void AddProvider(ICliMessageProvider provider, int priority = 100)
+    {
         _providers[provider.Id] = new ProviderEntry { Provider = provider, Priority = priority, ReadOnly = true, Channels = provider.Channels };
+        SyncHealth();
+    }
+
+    // ---------------------------------------------------------------- the health list (contract 37)
+
+    private readonly Dictionary<string, CliPluginHealthHandle> _healthHandles = new(StringComparer.Ordinal);
+    private readonly object _healthLock = new();
+    private bool _healthOn;
+
+    /// <summary>Lists every provider that reaches something outside the process (not <c>console</c> and <c>capture</c>) as <c>messaging:&lt;id&gt;</c>: <c>unknown</c> until its first send. Called after every change of the providers.</summary>
+    private void SyncHealth()
+    {
+        lock (_healthLock)
+        {
+            if (!_healthOn) return;
+            var health = _services.GetService<ICliServiceHealth>();
+            var wanted = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (id, entry) in _providers)
+                if (entry.Provider.Type is not ("console" or "capture")) wanted[id] = entry.Provider.Type;
+            foreach (var (id, handle) in _healthHandles.ToArray())
+                if (!wanted.ContainsKey(id))
+                {
+                    handle.Unregister();
+                    _healthHandles.Remove(id);
+                }
+            foreach (var (id, type) in wanted)
+                if (!_healthHandles.ContainsKey(id)) _healthHandles[id] = CliPluginHealth.Register(health, $"messaging:{id}", $"Messaging: {id}", $"{type} provider");
+        }
+    }
+
+    /// <summary>Takes the entries out of the health list (the plugin stops).</summary>
+    internal void ClearHealth()
+    {
+        lock (_healthLock)
+        {
+            _healthOn = false;
+            foreach (var handle in _healthHandles.Values) handle.Unregister();
+            _healthHandles.Clear();
+        }
+    }
+
+    private CliPluginHealthHandle? HealthOf(string providerId)
+    {
+        lock (_healthLock) return _healthHandles.GetValueOrDefault(providerId);
+    }
 
     /// <summary>Starts the stored providers and requeues messages a crash left in <c>sending</c> (called when the server starts).</summary>
     public async Task StartAsync(CancellationToken ct = default)
@@ -228,6 +276,8 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
         if (Options.DevProvider is "console" or "capture")
             AddProvider(_providerTypes[Options.DevProvider].Create(Options.DevProvider, [], _deps), 1000);
         await StartStoredAsync(ct);
+        lock (_healthLock) _healthOn = true;
+        SyncHealth();
         await Store.RequeueStuckAsync(Now - StuckAfter, Now, ct);
         // A provider changed on another copy: read the providers again now (contract 35.7); the one-minute reload stays as the safety net
         _providersChanged ??= _services.GetService<ICliEventBus>().ForSource(MessagingEvents.Source)?.Subscribe(MessagingEvents.ProvidersChangedEvent, async (_, _) =>
@@ -305,6 +355,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
                     _providerErrors[record.Id] = ex.Message;
                 }
             }
+            SyncHealth();
             Interlocked.Increment(ref _reloads);
         }
         finally
@@ -846,6 +897,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             await OnFailureAsync(message, provider.Id, ex, guard);
             return;
         }
+        HealthOf(provider.Id)?.Ok();
         message.ProviderMessageId = result.ProviderMessageId;
         message.Error = null;
         message.NextAttemptAt = null;
@@ -862,6 +914,8 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
     {
         var pe = error as ProviderException ?? new ProviderException(error.Message, false, "unexpected");
         message.Error = pe.Message;
+        // A temporary error (the provider unreachable, a deadline, a rate limit) fails the entry; a permanent one is about the message, not the provider
+        if (!pe.Permanent) HealthOf(providerId)?.Failing(pe.Message);
         if (pe.Permanent)
         {
             if (await MoveAsync(message, MessageStatuses.Failed, $"{providerId}: {pe.Message}", guard))

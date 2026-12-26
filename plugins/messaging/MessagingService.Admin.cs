@@ -374,6 +374,7 @@ public sealed partial class MessagingService
             throw new MessagingException($"invalid settings: {field}", 400, field);
         }
         await Store.SaveProviderAsync(record, ct);
+        SyncHealth();
         MarkLocalChange(id); // after the write too: a reload that read the store before it must not undo it
         _providerErrors.TryRemove(id, out _);
         ProvidersChanged(id);
@@ -397,6 +398,7 @@ public sealed partial class MessagingService
         MarkLocalChange(id);
         _providers.TryRemove(id, out _);
         _providerErrors.TryRemove(id, out _);
+        SyncHealth();
         ProvidersChanged(id);
         await AuditAsync("messaging.provider.delete", caller, $"messaging:provider/{id}", $"Provider deleted: {id}", new() { ["id"] = id });
     }
