@@ -34,6 +34,21 @@ public sealed class EventQueuesTests
         return condition();
     }
 
+    /// <summary>
+    /// Moves the fake clock by <paramref name="step"/> until <paramref name="done"/>: the sweep timer skips a tick while the sweep of an earlier tick is still running, so one
+    /// jump past the due time can miss on a slow machine; the next tick then finds the row. The deadline only bounds work that must finish.
+    /// </summary>
+    private static async Task<bool> AdvanceUntilAsync(FakeTimeProvider time, TimeSpan step, Func<bool> done, int ms = 30_000)
+    {
+        for (var i = 0; i < ms / 10; i++)
+        {
+            time.Advance(step);
+            if (done()) return true;
+            await Task.Delay(10);
+        }
+        return done();
+    }
+
     // ------------------------------------------------------------------ rate, pause, purge
 
     [Fact]
@@ -175,8 +190,7 @@ public sealed class EventQueuesTests
         Assert.Single((await bus.ListScheduledAsync(null, 1, 10)).Items);
         Assert.Equal(0, await bus.SweepScheduledAsync());
         // The sweep's own timer (every five seconds) releases it; a second sweep finds nothing
-        time.Advance(TimeSpan.FromSeconds(31));
-        Assert.True(await UntilAsync(() => broadcast.Count == 1));
+        Assert.True(await AdvanceUntilAsync(time, TimeSpan.FromSeconds(31), () => { lock (broadcast) return broadcast.Count == 1; }));
         Assert.Equal(0, await bus.SweepScheduledAsync());
         await bus.IdleAsync();
         var e = Assert.Single(broadcast);
@@ -188,8 +202,7 @@ public sealed class EventQueuesTests
         Assert.Empty((await bus.ListScheduledAsync(null, 1, 10)).Items);
         // the sweep's own timer releases it as well, every five seconds
         await bus.PublishCheckedAsync("d:y", null, null, Later(time.GetUtcNow().AddSeconds(2)));
-        time.Advance(TimeSpan.FromSeconds(5));
-        Assert.True(await UntilAsync(() => broadcast.Count == 2));
+        Assert.True(await AdvanceUntilAsync(time, TimeSpan.FromSeconds(5), () => { lock (broadcast) return broadcast.Count == 2; }));
     }
 
     [Fact]

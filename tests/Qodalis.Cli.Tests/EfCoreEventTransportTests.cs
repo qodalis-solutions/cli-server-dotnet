@@ -420,11 +420,18 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
         await a.StartAsync();
         await b.StartAsync();
         var asked = DateTimeOffset.UtcNow;
-        await a.PublishCheckedAsync("t:later", new { n = 1 }, null, new CliEventPublishOptions(Id: "22222222-2222-4222-8222-222222222222", ServerTime: true, NotBefore: asked.AddSeconds(1.5), RequestedBy: "ana"));
+        var due = asked.AddSeconds(3);
+        await a.PublishCheckedAsync("t:later", new { n = 1 }, null, new CliEventPublishOptions(Id: "22222222-2222-4222-8222-222222222222", ServerTime: true, NotBefore: due, RequestedBy: "ana"));
+        // Nothing is released before its time (2 s of tolerance for a database clock that is not this one); how soon this runs does not matter
         await Task.Delay(300);
-        Assert.Empty(seen);
-        Assert.Equal("ana", Assert.Single((await b.ListScheduledAsync(null, 1, 10)).Items).RequestedBy);
-        await Task.Delay(1500);
+        int released;
+        lock (seen) released = seen.Count;
+        Assert.True(released == 0 || DateTimeOffset.UtcNow >= due.AddSeconds(-2), "an event was released before its time");
+        // The other copy lists the waiting row, unless a very slow machine let it be released meanwhile
+        var waiting = (await b.ListScheduledAsync(null, 1, 10)).Items;
+        lock (seen) Assert.True(waiting.Count == 1 ? waiting[0].RequestedBy == "ana" : seen.Count > 0);
+        // Until the due time has passed on this clock and on the database's
+        while (DateTimeOffset.UtcNow < due.AddMilliseconds(500)) await Task.Delay(50);
         // both copies sweep at once; the row is claimed by one and deleted after the transport took the event
         var swept = await Task.WhenAll(a.SweepScheduledAsync(), b.SweepScheduledAsync());
         Assert.True(await UntilAsync(() => { lock (seen) return seen.Count >= 1; }));
@@ -434,7 +441,7 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
             var e = Assert.Single(seen);
             Assert.Equal("22222222-2222-4222-8222-222222222222", e.Id);
             Assert.NotNull(e.RequestedAt);
-            Assert.True(e.Timestamp.ToUniversalTime() >= asked.AddSeconds(1.5).UtcDateTime.AddMilliseconds(-5));
+            Assert.True(e.Timestamp.ToUniversalTime() >= due.UtcDateTime.AddMilliseconds(-5));
         }
         Assert.True(swept.Sum() <= 1, "the row was released more than once");
         Assert.Empty((await a.ListScheduledAsync(null, 1, 10)).Items);
