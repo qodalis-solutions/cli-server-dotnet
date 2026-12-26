@@ -60,8 +60,8 @@ public static partial class CliEventGroups
     /// <summary>The fixed delays before the 2nd, 3rd, ... delivery of one event to one group; the last repeats.</summary>
     public static readonly IReadOnlyList<TimeSpan> RetryDelays = [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(18)];
 
-    // Not `paused.`: on RabbitMQ `<exchange>.paused.<group>` is the marker of a paused group (contract 32)
-    [GeneratedRegex("^(?!paused\\.)[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$")]
+    // Reserved (contract 32 and 34): on RabbitMQ `<exchange>.paused.<group>` is the marker of a paused group, `<exchange>.instance.<id>` the queue of a copy, and `<group>.dead` and `<group>.retry.<delay>` the dead and retry queues of another group
+    [GeneratedRegex("^(?!(?:paused|instance)\\.)(?!.*\\.dead$)(?!.*\\.retry\\.)[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$")]
     private static partial Regex NamePattern();
 
     /// <summary>A group name: <c>&lt;plugin&gt;.&lt;purpose&gt;</c>.</summary>
