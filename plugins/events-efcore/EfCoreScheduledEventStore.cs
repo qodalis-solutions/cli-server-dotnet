@@ -104,7 +104,7 @@ public sealed class EfCoreScheduledEventStore(IDbContextFactory<EventsDbContext>
 
     /// <summary>
     /// One conditional insert: the row goes in only while the table is under <c>MaxRows</c> and the caller under <c>MaxOwnerRows</c> (the counts are part of the statement, so the caps
-    /// hold without a count-then-insert gap; on PostgreSQL two concurrent statements can both pass, which is accepted). The same id answers <c>Exists</c>.
+    /// hold without a count-then-insert gap; on PostgreSQL an advisory lock makes the count and the insert one step across copies). The same id answers <c>Exists</c>.
     /// </summary>
     public async Task<CliScheduledAddResult> AddAsync(CliScheduledEvent e, CliScheduledLimits limits, CancellationToken ct = default)
     {
@@ -127,17 +127,35 @@ public sealed class EfCoreScheduledEventStore(IDbContextFactory<EventsDbContext>
         var owner = !string.IsNullOrEmpty(e.RequestedBy);
         var provider = db.Database.ProviderName ?? "";
         var from = provider.Contains("MySql", StringComparison.OrdinalIgnoreCase) || provider.Contains("Pomelo", StringComparison.OrdinalIgnoreCase) ? " FROM DUAL" : "";
-        var sql = $"INSERT INTO {table} ({string.Join(", ", columns.Select(Q))}) SELECT {string.Join(", ", columns.Select((_, i) => "{" + i + "}"))}{from} WHERE (SELECT COUNT(*) FROM {table}) < {{{columns.Length}}}";
+        var sql = $"INSERT INTO {table} ({string.Join(", ", columns.Select(Q))}) SELECT {string.Join(", ", columns.Select((_, i) => "@p" + i))}{from} WHERE (SELECT COUNT(*) FROM {table}) < @p{columns.Length}";
         values.Add(limits.MaxRows);
         if (owner)
         {
-            sql += $" AND (SELECT COUNT(*) FROM {table} WHERE {Q(nameof(ScheduledEventEntity.RequestedBy))} = {{{columns.Length + 1}}}) < {{{columns.Length + 2}}}";
+            sql += $" AND (SELECT COUNT(*) FROM {table} WHERE {Q(nameof(ScheduledEventEntity.RequestedBy))} = @p{columns.Length + 1}) < @p{columns.Length + 2}";
             values.Add(e.RequestedBy);
             values.Add(limits.MaxOwnerRows);
         }
         try
         {
-            await db.Database.ExecuteSqlRawAsync(sql, [.. values.Select(v => v ?? DBNull.Value)], ct);
+            // Typed parameters: a null is a typed NULL (a bare DBNull has no store type mapping, and PostgreSQL cannot infer the type of an untyped one in a SELECT list)
+            using var factory = db.Database.GetDbConnection().CreateCommand();
+            var parameters = values.Select((v, i) =>
+            {
+                var parameter = factory.CreateParameter();
+                parameter.ParameterName = "@p" + i;
+                parameter.DbType = v is int ? System.Data.DbType.Int32 : System.Data.DbType.String;
+                parameter.Value = v ?? DBNull.Value;
+                return parameter;
+            }).ToArray<object>();
+            if (provider.Contains("Npgsql", StringComparison.OrdinalIgnoreCase))
+            {
+                // Two concurrent statements both count the table before either inserts (read committed): one advisory lock per table makes the count and the insert one step across copies
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(7243901)", ct);
+                await db.Database.ExecuteSqlRawAsync(sql, parameters, ct);
+                await tx.CommitAsync(ct);
+            }
+            else await db.Database.ExecuteSqlRawAsync(sql, parameters, ct);
         }
         catch (Exception ex) when (QcliEfStoreSchema.IsUniqueViolation(ex))
         {

@@ -326,6 +326,129 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
             Interlocked.Decrement(ref _left) >= 0 ? Task.FromException<EventsDbContext>(new InvalidOperationException("the database is away")) : inner.CreateDbContextAsync(cancellationToken);
     }
 
+    // ------------------------------------------------------------------ groups as queues and delayed events (contract 28 and 30)
+
+    [SkippableFact]
+    public async Task ARateUnderOnePerSecond_StartsOneAtOnce_AndTheRestWaitWithoutAnAttemptOrADeadLetter()
+    {
+        var (a, _) = Copy("copy-a");
+        var handled = 0;
+        a.Subscribe("t:*", (_, _) => { Interlocked.Increment(ref handled); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.rate", RatePerSecond = 0.1, MaxAttempts = 1 });
+        await a.StartAsync();
+        for (var i = 0; i < 8; i++) await a.PublishAsync("t:x", new { i });
+        Assert.True(await UntilAsync(() => Volatile.Read(ref handled) >= 1));
+        await Task.Delay(400);
+        Assert.Equal(1, Volatile.Read(ref handled));
+        var group = (await a.ListGroupsAsync()).Single(g => g.Group == "t.rate");
+        Assert.Equal((7, 0, 0.1), (group.Pending, group.Dead, group.RatePerSecond));
+        await using var db = await _providers[0].GetRequiredService<IDbContextFactory<EventsDbContext>>().CreateDbContextAsync();
+        Assert.Equal(0, await db.Set<EventDeliveryEntity>().CountAsync(d => d.Attempts > 1));
+    }
+
+    [SkippableFact]
+    public async Task APausedGroup_ClaimsNothing_OnEitherCopy_StaysPausedAfterARestart_AndResumes()
+    {
+        var (a, _) = Copy("copy-a");
+        var (b, _) = Copy("copy-b");
+        var seen = 0;
+        foreach (var bus in new[] { a, b })
+            bus.Subscribe("t:*", (_, _) => { Interlocked.Increment(ref seen); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.pause", PauseEffect = "Nothing runs" });
+        await a.StartAsync();
+        await b.StartAsync();
+        var paused = await a.SetGroupStateAsync("t.pause", true);
+        Assert.Equal(("paused", true), (paused.State, paused.Durable));
+        await a.PublishAsync("t:x");
+        await b.PublishAsync("t:x");
+        await Task.Delay(500);
+        Assert.Equal(0, seen);
+        Assert.Equal("paused", (await b.ListGroupsAsync()).Single(g => g.Group == "t.pause").State);
+        // A copy that starts later (the restart of this server) reads the state before it claims anything
+        await a.DisposeAsync();
+        await b.DisposeAsync();
+        var (c, _) = Copy("copy-c");
+        c.Subscribe("t:*", (_, _) => { Interlocked.Increment(ref seen); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.pause" });
+        await c.StartAsync();
+        await Task.Delay(500);
+        Assert.Equal(0, seen);
+        Assert.Equal("paused", (await c.ListGroupsAsync()).Single(g => g.Group == "t.pause").State);
+        await c.SetGroupStateAsync("t.pause", false);
+        Assert.True(await UntilAsync(() => Volatile.Read(ref seen) == 2));
+    }
+
+    [SkippableFact]
+    public async Task PurgeDropsWhatWaits_AndReplayAllAndDiscardAllWorkInRunsWithABeforeTime()
+    {
+        var (a, _) = Copy("copy-a");
+        var fail = true;
+        var handled = 0;
+        a.Subscribe("t:*", (e, _) => { Interlocked.Increment(ref handled); return fail && e.Type == "t:bad" ? throw new InvalidOperationException("nope") : Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.runs", MaxAttempts = 1 });
+        await a.StartAsync();
+        for (var i = 0; i < 3; i++) await a.PublishAsync("t:bad", new { i });
+        Assert.True(await UntilAsync(() => DeadAsync(a, "t.runs").Result.Total == 3));
+        await a.SetGroupStateAsync("t.runs", true);
+        for (var i = 0; i < 4; i++) await a.PublishAsync("t:good", new { i });
+        Assert.Equal(4, await a.PurgeGroupAsync("t.runs"));
+        Assert.Equal(3, (await DeadAsync(a, "t.runs")).Total);
+        await a.SetGroupStateAsync("t.runs", false);
+        // A handler that fails at once cannot keep replay-all going: only dead letters that failed before the run started are taken
+        var run = await a.ActOnAllDeadLettersAsync("t.runs", replay: true, before: null);
+        Assert.Equal((3, false), (run.Count, run.More));
+        Assert.True(await UntilAsync(() => DeadAsync(a, "t.runs").Result.Total == 3));
+        var again = await a.ActOnAllDeadLettersAsync("t.runs", replay: false, before: run.Before);
+        Assert.Equal((0, false), (again.Count, again.More));
+        var discard = await a.ActOnAllDeadLettersAsync("t.runs", replay: false, before: null);
+        Assert.Equal((3, false), (discard.Count, discard.More));
+        Assert.Equal(0, (await DeadAsync(a, "t.runs")).Total);
+    }
+
+    [SkippableFact]
+    public async Task ADelayedEvent_WaitsInTheDatabase_IsReleasedOnceByTwoCopies_WithItsIdAndRequestedAt()
+    {
+        var (a, _) = Copy("copy-a");
+        var (b, _) = Copy("copy-b");
+        var seen = new List<CliEvent>();
+        foreach (var bus in new[] { a, b })
+            bus.Subscribe("t:*", (e, _) => { lock (seen) seen.Add(e); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.delayed" });
+        await a.StartAsync();
+        await b.StartAsync();
+        var asked = DateTimeOffset.UtcNow;
+        await a.PublishCheckedAsync("t:later", new { n = 1 }, null, new CliEventPublishOptions(Id: "22222222-2222-4222-8222-222222222222", ServerTime: true, NotBefore: asked.AddSeconds(1.5), RequestedBy: "ana"));
+        await Task.Delay(300);
+        Assert.Empty(seen);
+        Assert.Equal("ana", Assert.Single((await b.ListScheduledAsync(null, 1, 10)).Items).RequestedBy);
+        await Task.Delay(1500);
+        // both copies sweep at once; the row is claimed by one and deleted after the transport took the event
+        var swept = await Task.WhenAll(a.SweepScheduledAsync(), b.SweepScheduledAsync());
+        Assert.True(await UntilAsync(() => { lock (seen) return seen.Count >= 1; }));
+        await Task.Delay(400);
+        lock (seen)
+        {
+            var e = Assert.Single(seen);
+            Assert.Equal("22222222-2222-4222-8222-222222222222", e.Id);
+            Assert.NotNull(e.RequestedAt);
+            Assert.True(e.Timestamp.ToUniversalTime() >= asked.AddSeconds(1.5).UtcDateTime.AddMilliseconds(-5));
+        }
+        Assert.Equal(1, swept.Sum());
+        Assert.Empty((await a.ListScheduledAsync(null, 1, 10)).Items);
+    }
+
+    [SkippableFact]
+    public async Task TheScheduledStore_EnforcesItsCapsByTheInsert_AndKnowsASecondInsertOfTheSameId()
+    {
+        var (a, t) = Copy("copy-a");
+        await a.StartAsync();
+        var store = t.ScheduledEvents!;
+        CliScheduledEvent Row(int i, string? owner = null) => new() { Id = $"cap-{i}", Type = "a:b", NotBefore = "2099-01-01T00:00:00.000Z", RequestedAt = "2026-12-26T10:00:00.000Z", RequestedBy = owner, Source = "x" };
+        var all = await Task.WhenAll(Enumerable.Range(0, 24).Select(i => Task.Run(() => store.AddAsync(Row(i), new CliScheduledLimits(6, 500)))));
+        Assert.Equal((6, 18), (all.Count(r => r == CliScheduledAddResult.Added), all.Count(r => r == CliScheduledAddResult.Full)));
+        Assert.Equal(CliScheduledAddResult.Exists, await store.AddAsync(Row(0), new CliScheduledLimits(6, 500)));
+        Assert.Equal(6, await store.CountAsync());
+        foreach (var id in Enumerable.Range(0, 24).Select(i => $"cap-{i}")) await store.CancelAsync(id);
+        var owned = await Task.WhenAll(Enumerable.Range(100, 20).Select(i => Task.Run(() => store.AddAsync(Row(i, "ana"), new CliScheduledLimits(1000, 5)))));
+        Assert.Equal((5, 15), (owned.Count(r => r == CliScheduledAddResult.Added), owned.Count(r => r == CliScheduledAddResult.OwnerFull)));
+        Assert.Equal(CliScheduledAddResult.Added, await store.AddAsync(Row(200, "bob"), new CliScheduledLimits(1000, 5)));
+    }
+
     [SkippableFact]
     public async Task ADatabaseThatIsAwayWhenTheTransportStarts_DoesNotStopTheStart_TheLoopsTryAgain()
     {
