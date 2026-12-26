@@ -37,7 +37,7 @@ public sealed class RedisCacheTests : IAsyncLifetime
 
     private static string NewPrefix() => $"qcli:cache:test-{Guid.NewGuid():N}:";
 
-    private async Task<IDatabase> RawAsync() => (_raw ??= await ConnectionMultiplexer.ConnectAsync(Url!)).GetDatabase();
+    private async Task<IDatabase> RawAsync() => (_raw ??= await ConnectionMultiplexer.ConnectAsync(RedisCacheStore.ParseUrl(Url!))).GetDatabase();
 
     private static CliCacheStored Entry(string value = "\"v\"", int seconds = 60, params string[] tags) => new()
     {
