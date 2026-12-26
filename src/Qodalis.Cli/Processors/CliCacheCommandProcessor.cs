@@ -129,6 +129,8 @@ public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCo
         {
             if (Text("registered") is { } registered)
             {
+                // It deletes entries: confirmed with --yes, as on the Node server
+                if (!Flag(c, "yes")) { o.Error("Error: this deletes cache entries: add --yes to confirm"); return 1; }
                 var cleared = await Api().ClearAsync(null, Text("key"), Text("tag"), Text("namespace"), all, _caller(), registered);
                 o.Success($"Cleared {registered}: {cleared} {(cleared == 1 ? "entry" : "entries")} on this copy.");
                 return 0;

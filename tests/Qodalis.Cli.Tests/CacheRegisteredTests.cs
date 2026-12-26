@@ -134,6 +134,9 @@ public sealed class CacheRegisteredTests
         var (status, body) = await Call(h, HttpMethod.Post, "/clear", new { registered = "clear.me" });
         Assert.Equal(200, status);
         Assert.Equal(4, body.GetProperty("deleted").GetInt32());
+        // it says it was cleared and where: this copy, by the name its heartbeats use (contract 36)
+        Assert.True(body.GetProperty("cleared").GetBoolean());
+        Assert.Equal(h.Service<Qodalis.Cli.Events.CliServerInstance>().InstanceId, body.GetProperty("copy").GetString());
         var entry = Assert.Single(audit.Entries);
         Assert.Equal(("cache.clear", "registered clear.me (this copy only): 4 cleared"), (entry.Event, entry.Target));
     }
@@ -178,7 +181,12 @@ public sealed class CacheRegisteredTests
         Assert.Contains("cmd.cache", text);
         Assert.Contains("Title of cmd.cache", text);
         Assert.Equal(1, (await Run("clear", "cache clear --registered no.such --yes", new { registered = "no.such", yes = true })).Item1);
-        Assert.Equal(1, (await Run("clear", "cache clear --registered cmd.cache --key a:b", new { registered = "cmd.cache", key = "a:b" })).Item1);
+        Assert.Equal(1, (await Run("clear", "cache clear --registered cmd.cache --key a:b --yes", new { registered = "cmd.cache", key = "a:b", yes = true })).Item1);
+        // it deletes entries: without --yes it refuses, as on the Node server
+        var (refused, refusedText) = await Run("clear", "cache clear --registered cmd.cache", new { registered = "cmd.cache" });
+        Assert.Equal(1, refused);
+        Assert.Contains("--yes", refusedText);
+        Assert.Equal(3, entries);
         var (cleared, clearedText) = await Run("clear", "cache clear --registered cmd.cache --yes", new { registered = "cmd.cache", yes = true });
         Assert.Equal(0, cleared);
         Assert.Contains("Cleared cmd.cache: 3 entries on this copy", clearedText);
