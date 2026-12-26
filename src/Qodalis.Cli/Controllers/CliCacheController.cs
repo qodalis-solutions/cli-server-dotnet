@@ -11,7 +11,7 @@ namespace Qodalis.Cli.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/v1/qcli/cache")]
-public class CliCacheController(CliCacheApi api) : ControllerBase
+public class CliCacheController(CliCacheApi api, Qodalis.Cli.Events.CliServerInstance? instance = null) : ControllerBase
 {
     private IActionResult Fail(CliCacheApiException e) => StatusCode(e.Status, new { error = e.Code, message = e.Message });
 
@@ -64,7 +64,11 @@ public class CliCacheController(CliCacheApi api) : ControllerBase
         var all = body?["all"] is JsonValue a && a.TryGetValue<bool>(out var b) && b;
         try
         {
-            return Ok(new { deleted = await api.ClearAsync(Text("store"), Text("key"), Text("tag"), Text("namespace"), all, HttpContext.GetCliPrincipal(), Text("registered") ?? (body?["registered"] != null ? "" : null)) });
+            var registered = Text("registered") ?? (body?["registered"] != null ? "" : null);
+            var deleted = await api.ClearAsync(Text("store"), Text("key"), Text("tag"), Text("namespace"), all, HttpContext.GetCliPrincipal(), registered);
+            // A registered cache is cleared on this copy only: the answer says it was and which copy (the name its heartbeats use), contract 36
+            if (registered != null) return Ok(new { cleared = true, copy = instance?.InstanceId ?? "", deleted });
+            return Ok(new { deleted });
         }
         catch (CliCacheApiException e)
         {
