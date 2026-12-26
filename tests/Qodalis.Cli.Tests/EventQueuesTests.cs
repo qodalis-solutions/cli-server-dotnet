@@ -273,7 +273,7 @@ public sealed class EventQueuesTests
         Assert.Equal(5, results.Count(r => r == CliScheduledAddResult.Added));
         Assert.Equal(25, results.Count(r => r == CliScheduledAddResult.Full));
         Assert.Equal(5, await store.CountAsync());
-        Assert.Equal(CliScheduledAddResult.Exists, await store.AddAsync(Row(0), new CliScheduledLimits(5, 500)));
+        Assert.Equal(CliScheduledAddResult.Exists, await store.AddAsync(Row(Array.IndexOf(results, CliScheduledAddResult.Added)), new CliScheduledLimits(5, 500)));
         var owned = new MemoryScheduledEventStore();
         var own = await Task.WhenAll(Enumerable.Range(0, 20).Select(i => Task.Run(() => owned.AddAsync(Row(i, "ana"), new CliScheduledLimits(100, 4)))));
         Assert.Equal(4, own.Count(r => r == CliScheduledAddResult.Added));
