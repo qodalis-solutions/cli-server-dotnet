@@ -78,14 +78,21 @@ public class LogsController : ControllerBase
 
         return Ok(new
         {
-            entries = page.Entries.Select(e => new
+            entries = page.Entries.Select(e =>
             {
-                timestamp = e.Timestamp.UtcDateTime.ToString("o"),
-                level = e.Level,
-                message = e.Message,
-                source = e.Source,
-                service = e.Service,
-                exception = e.Exception,
+                var entry = new Dictionary<string, object?>
+                {
+                    ["timestamp"] = e.Timestamp.UtcDateTime.ToString("o"),
+                    ["level"] = e.Level,
+                    ["message"] = e.Message,
+                    ["source"] = e.Source,
+                    ["service"] = e.Service,
+                    ["exception"] = e.Exception,
+                };
+                // A line forwarded from another copy of the server (contract 29.1) says which
+                if (e.Copy != null) entry["copy"] = e.Copy;
+                if (e.InstanceId != null) entry["instanceId"] = e.InstanceId;
+                return entry;
             }),
             total = page.Total,
             limit = options.Limit,

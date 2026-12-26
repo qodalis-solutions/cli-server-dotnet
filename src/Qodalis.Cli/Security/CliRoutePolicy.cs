@@ -115,6 +115,8 @@ public static class CliRoutePolicy
     [
         "/api/qcli/versions", "/api/cli/versions", "/api/v1/qcli/version", "/api/v1/qcli/capabilities",
         "/api/qcli/health", "/api/v1/qcli/health", "/api/cli/health",
+        // The probes of a load balancer or an orchestrator: nothing of the server is revealed (contract 29.1); /status/copies stays admin:access
+        "/api/v1/qcli/status/live", "/api/v1/qcli/status/ready",
         // The Qodalis Console: which sign-in to show (password form or the host's sign-in).
         "/api/v1/qcli/auth/mode",
     ];

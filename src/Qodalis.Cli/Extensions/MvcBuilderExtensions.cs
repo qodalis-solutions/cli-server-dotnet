@@ -186,6 +186,11 @@ public static class MvcBuilderExtensions
         });
         builder.Services.TryAddSingleton<ICliEventSubscribers>(sp => sp.GetRequiredService<CliEventSubscribersRegistry>());
         builder.Services.TryAddSingleton<CliEventsApi>();
+        // Every copy is visible (contract 29.1): heartbeats, the copies list, forwarded warnings, the readiness probe
+        builder.Services.TryAddSingleton(sp => CliCopiesFactory.Create(sp, cliBuilder.PluginServices));
+        builder.Services.TryAddSingleton(sp => new CliRemoteLogs(sp.GetRequiredService<CliEventBus>(), () => cliBuilder.PluginServices.Get<Action<CliRemoteLogEntry>>(CliRemoteLogs.Service)));
+        builder.Services.TryAddSingleton<CliReadiness>();
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Qodalis.Cli.Abstractions.Health.ICliAttentionProvider, CliCopiesAttentionProvider>());
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.AspNetCore.Hosting.IStartupFilter, CliHostGuardStartupFilter>());
         // Outside services the host reports on and "needs attention": the built-in contributor lists the failing services
         builder.Services.TryAddSingleton<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(sp =>
@@ -394,6 +399,12 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
         // The first start of the host: events published while the plugins mounted were held
         var bus = _bus = services.GetService<CliEventBus>();
         if (bus != null) await bus.StartAsync(cancellationToken);
+        if (bus != null)
+        {
+            services.GetService<CliCopiesService>()?.Start();
+            services.GetService<CliRemoteLogs>()?.Start();
+            services.GetService<CliReadiness>()?.EventsStarted(true);
+        }
         try
         {
             if (services.GetService<CliEventCustomTypes>() is { } custom)
@@ -452,6 +463,9 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
     {
         _timerCts?.Cancel();
         _reload?.Dispose();
+        services.GetService<CliReadiness>()?.EventsStarted(false);
+        services.GetService<CliCopiesService>()?.Stop();
+        services.GetService<CliRemoteLogs>()?.Stop();
         if (_bus != null) await _bus.StopAsync(cancellationToken);
     }
 

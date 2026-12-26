@@ -62,8 +62,8 @@ public sealed partial class CliEventBus
     // ---- groups ------------------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// The groups of the transport as <c>GET /events/groups</c> shows them. A copy's own broadcast group is never listed. <c>Consumers</c> is this copy when it
-    /// consumes the group (0 otherwise): the other copies are not counted in this version (contract 29 is not built).
+    /// The groups of the transport as <c>GET /events/groups</c> shows them. A copy's own broadcast group is never listed. <c>Consumers</c> is how many copies consume the group, from their
+    /// heartbeats (this copy alone when there is no copies service).
     /// </summary>
     public async Task<IReadOnlyList<CliEventGroupInfo>> ListGroupsAsync(CancellationToken ct = default)
     {
@@ -81,7 +81,7 @@ public sealed partial class CliEventBus
                 Parallel = local != null ? (local.Batch != null ? 1 : local.Parallel) : CliEventGroups.DefaultParallel,
                 RatePerSecond = local?.RatePerSecond,
                 MaxAttempts = local?.MaxAttempts ?? g.MaxAttempts ?? CliEventGroups.DefaultAttempts,
-                Pending = g.Pending, InFlight = g.InFlight, Dead = g.Dead, Consumers = local is { Consume: true } ? 1 : 0,
+                Pending = g.Pending, InFlight = g.InFlight, Dead = g.Dead, Consumers = ConsumersOf?.Invoke(g.Group) ?? (local is { Consume: true } ? 1 : 0),
             });
         }
         return list;

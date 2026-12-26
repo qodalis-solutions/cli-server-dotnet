@@ -26,6 +26,9 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
     private volatile bool _stopping;
     private volatile bool _running;
 
+    /// <summary>Whether this copy runs the scheduler now (started and not stopping): what its heartbeat says (contract 29.1).</summary>
+    public bool IsRunning => _running && !_stopping;
+
     /// <summary>The error of a run a previous process left running (finished as cancelled on start).</summary>
     internal const string InterruptedError = "Interrupted: the server stopped during the run";
 
@@ -1077,4 +1080,10 @@ internal sealed class EmptyServices : IServiceProvider
     public static readonly EmptyServices Instance = new();
 
     public object? GetService(Type serviceType) => null;
+}
+
+/// <summary>Tells the heartbeat whether this copy runs the jobs scheduler.</summary>
+internal sealed class JobsCopyRuns(CliJobScheduler scheduler) : Qodalis.Cli.Abstractions.Events.ICliCopyRuns
+{
+    public bool? Jobs => scheduler.IsRunning;
 }
