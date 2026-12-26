@@ -115,6 +115,8 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         InstanceId = _options.InstanceId ?? Guid.NewGuid().ToString();
         _host = new Host(this);
         if (_options.Stats) Stats = new CliEventStats(_time.GetUtcNow().ToUnixTimeMilliseconds()) { Declared = type => _options.Catalog?.Invoke()?.Find(type) != null, Internal = type => _options.Catalog?.Invoke()?.Find(type)?.Audience.Kind == CliEventAudienceKind.Internal };
+        // The cache and the Redis cache plugin announce their invalidations (the type is reserved: nobody else publishes it)
+        foreach (var source in new[] { "cache", "cache-redis" }) Trust(source, ["cache:invalidated"]);
         foreach (var (source, types) in _options.Trusted ?? new Dictionary<string, IReadOnlyCollection<string>>()) Trust(source, types);
         // The default transport is usable at once; a transport plugin's is attached when the server starts the bus
         _transport = _options.Transport ?? new MemoryEventTransport(new MemoryEventTransportOptions { Time = _time });
