@@ -110,6 +110,35 @@ public sealed class FlowsStepCacheTests
             var op = (string)call["op"]!;
             if (op == "advance") { time.Advance(TimeSpan.FromSeconds((double)call["seconds"]!)); continue; }
             if (op == "invalidateFlow") { await steps.DeleteByTagAsync(FlowStepCache.Tag((string)call["flowId"]!)); continue; }
+            if (op == "together")
+            {
+                // `count` calls start at once (each execution takes about 20 ms); the n-th execution gets results[min(n, len-1)]
+                var executions = 0;
+                var results = (JsonArray)call["results"]!;
+                async Task<FlowStepResult> Slow(FlowStepContext _, CancellationToken __)
+                {
+                    var result = (JsonObject)results[Math.Min(Interlocked.Increment(ref executions) - 1, results.Count - 1)]!;
+                    await Task.Delay(20);
+                    if (result["error"] is JsonNode error) throw new FlowStepException((string)error!, "failed");
+                    return FlowStepResult.Next("out", Expand(result["output"]));
+                }
+                var keys = call["keys"] is JsonArray list ? list.Select(k => (string)k!).ToList() : [(string)call["key"]!];
+                var togetherKind = call["kind"] is JsonNode tk ? Enum.Parse<FlowStepCacheKind>((string)tk!, ignoreCase: true) : FlowStepCacheKind.Http;
+                var together = FlowStepCache.Wrap(Slow, () => steps, togetherKind, TestKey);
+                var togetherVersion = call["version"] is JsonNode tv ? (int)tv : 1;
+                var count = (int)call["count"]!;
+                var outcomes = await Task.WhenAll(Enumerable.Range(0, count).Select(async i =>
+                {
+                    var config = new JsonObject { ["cache"] = new JsonObject { ["key"] = keys[i % keys.Count], ["ttlSeconds"] = (int)call["ttlSeconds"]! } };
+                    try { return (Result: (FlowStepResult?)await together(Ctx(config, (string)call["flowId"]!, (string)call["nodeId"]!, false, togetherVersion), CancellationToken.None), Error: (Exception?)null); }
+                    catch (Exception ex) { return (null, ex); }
+                }));
+                var expectTogether = (JsonObject)call["expect"]!;
+                Assert.Equal((int)expectTogether["executed"]!, executions);
+                Assert.Equal((int)expectTogether["cached"]!, outcomes.Count(o => o.Result is FlowStepNext { Output: JsonObject { } o2 } && o2["cached"]?.GetValue<bool>() == true));
+                Assert.Equal((int)expectTogether["failed"]!, outcomes.Count(o => o.Error != null));
+                continue;
+            }
             next = (JsonObject)call["result"]!;
             var before = executed;
             // A call may carry the rest of the node's config, the flow version (default 1) and the kind (http by default)

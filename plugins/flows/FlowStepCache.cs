@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -254,35 +255,94 @@ public static class FlowStepCache
         }
         if (secret == null) return await execute(ctx, ct);
         var entryKey = EntryKey(ctx.Flow.Id, ctx.Flow.Version, ctx.NodeId, key, Request(kind, ctx.Config), secret);
-        try
+        if (ctx.Debug)
         {
-            var hit = await store.GetAsync<JsonNode>(entryKey, ct);
-            if (hit.Found && hit.Value != null)
-            {
-                var stored = hit.Value;
-                if (stored is JsonObject obj) obj["cached"] = true;
-                else stored = new JsonObject { ["value"] = stored, ["cached"] = true };
-                return FlowStepResult.Next("out", stored);
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            ctx.Logger?.Log("warn", $"flows: reading the step cache failed: {ex.Message}");
-        }
-        var result = await execute(ctx, ct);
-        if (!ctx.Debug && result is FlowStepNext { Port: "out", Output: { } output } && Encoding.UTF8.GetByteCount(output.ToJsonString(Measure)) <= MaxBytes)
-        {
+            // A debug run reads and never stores (and so never holds the lock)
             try
             {
-                await store.SetAsync(entryKey, output, new CliCacheOptions { Ttl = ttl, Tags = [Tag(ctx.Flow.Id)] }, ct);
+                var hit = await store.GetAsync<JsonNode>(entryKey, ct);
+                if (hit.Found && hit.Value != null) return HitOutput(hit.Value);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                ctx.Logger?.Log("warn", $"flows: storing a step result in the cache failed: {ex.Message}");
+                ctx.Logger?.Log("warn", $"flows: reading the step cache failed: {ex.Message}");
+            }
+            return await execute(ctx, ct);
+        }
+        // The wait for another call is bounded by the step's own timeout, which is also the lock's time (contract 40)
+        var waitSeconds = Math.Max(1, (int)Math.Ceiling((ctx.TimeoutMs is > 0 ? ctx.TimeoutMs.Value : 300_000) / 1000d));
+        while (true)
+        {
+            var called = false;
+            FlowStepResult? own = null;
+            try
+            {
+                // One call per key: the call is the factory of the cache's get-or-create, so concurrent first runs of one key (in this process by its single flight, on other copies
+                // by the store's lock) make one call and the others answer its stored result
+                var value = await store.GetOrCreateAsync<JsonNode>(entryKey, async () =>
+                {
+                    called = true;
+                    try
+                    {
+                        own = await execute(ctx, ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        throw new StepCallFailed(ex);
+                    }
+                    // Not stored: thrown out of the factory, the result travels in `own`
+                    if (!Storable(own)) throw new StepResultNotStored();
+                    return ((FlowStepNext)own).Output!;
+                }, new CliCacheOptions { Ttl = ttl, Tags = [Tag(ctx.Flow.Id)], LockSeconds = waitSeconds, FactoryTimeout = waitSeconds + 5 }, ct);
+                return called ? own! : HitOutput(value);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || called)
+            {
+                if (called)
+                {
+                    if (ex is StepCallFailed failed) ExceptionDispatchInfo.Capture(failed.Original).Throw();
+                    if (ex is StepResultNotStored) return own!;
+                    // The call succeeded but the cache could not keep it: the step is served uncached; a call that did not finish in the cache's time fails the step
+                    if (own != null)
+                    {
+                        ctx.Logger?.Log("warn", $"flows: storing a step result in the cache failed: {ex.Message}");
+                        return own;
+                    }
+                    throw;
+                }
+                // A caller that waited on another's call whose result was not stored calls itself (nothing will be stored, so without the lock)
+                if (ex is StepResultNotStored) return await execute(ctx, ct);
+                // The call of the caller it waited on failed: this one calls in turn (the next waiter), unless the run was cancelled meanwhile
+                if (ex is StepCallFailed failedBefore)
+                {
+                    if (ct.IsCancellationRequested) ExceptionDispatchInfo.Capture(failedBefore.Original).Throw();
+                    continue;
+                }
+                ctx.Logger?.Log("warn", $"flows: the step cache failed: {ex.Message}");
+                return await execute(ctx, ct);
             }
         }
-        return result;
     };
+
+    /// <summary>The call of this caller failed: the error is shared by the callers that waited on it, and each of them calls in turn (contract 40).</summary>
+    private sealed class StepCallFailed(Exception original) : Exception(original.Message)
+    {
+        public Exception Original { get; } = original;
+    }
+
+    /// <summary>The call of this caller succeeded but its result must not be stored (not the <c>out</c> port, no output, too large): thrown out of the factory so nothing is kept.</summary>
+    private sealed class StepResultNotStored : Exception;
+
+    /// <summary>A success on the <c>out</c> port with an output (not absent, not null) of at most 256 KB.</summary>
+    private static bool Storable(FlowStepResult? result) =>
+        result is FlowStepNext { Port: "out", Output: { } output } && Encoding.UTF8.GetByteCount(output.ToJsonString(Measure)) <= MaxBytes;
+
+    private static FlowStepResult HitOutput(JsonNode stored)
+    {
+        if (stored is JsonObject obj) obj["cached"] = true;
+        else stored = new JsonObject { ["value"] = stored, ["cached"] = true };
+        return FlowStepResult.Next("out", stored);
+    }
 }
 
 /// <summary><c>cache.invalidate</c>: deletes entries of a cache namespace by tag and by key (tags and keys are those of the namespace).</summary>
