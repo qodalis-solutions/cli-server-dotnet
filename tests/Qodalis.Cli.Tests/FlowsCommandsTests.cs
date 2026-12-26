@@ -85,6 +85,47 @@ public sealed class FlowsCommandsTests
     }
 
     [Fact]
+    public async Task Stats_TextAndBlocks_JsonIsTheServiceAnswer_RangeBadRangeAndPermission()
+    {
+        await using var h = await StartAsync();
+        var service = h.Service<FlowsService>();
+        await h.MakeAsync("hello", publish: true);
+        await h.MakeAsync("boom", Boom, publish: true);
+        await service.WaitForRunAsync(Sys, await service.StartRunAsync("hello"));
+        await service.WaitForRunAsync(Sys, await service.StartRunAsync("boom"));
+        var json = Parsed((await Run(h, "flows stats --json")).Text)!;
+        Assert.Equal("24h", json["range"]!.GetValue<string>());
+        Assert.Equal(2, json["flows"]!["total"]!.GetValue<int>());
+        Assert.Equal(1, json["runs"]!["completed"]!.GetValue<int>());
+        Assert.Equal(1, json["runs"]!["failed"]!.GetValue<int>());
+        Assert.Equal("1h", Parsed((await Run(h, "flows stats --range 1h --json")).Text)!["range"]!.GetValue<string>());
+        Assert.Equal("7d", Parsed((await Run(h, "flows stats --range 7d --json")).Text)!["range"]!.GetValue<string>());
+
+        var text = (await Run(h, "flows stats")).Text;
+        foreach (var word in new[] { "Top flows", "Failing flows", "hello", "boom" }) Assert.Contains(word, text);
+        Assert.Contains("Flows: the last 24h", text);
+
+        var types = await BlockTypes(h, "flows stats");
+        foreach (var expected in new[] { "heading", "key-value", "table" }) Assert.Contains(expected, types);
+        Assert.Equal(2, types.Count(t => t == "table"));
+
+        var bad = await Run(h, "flows stats --range 2h");
+        Assert.Equal(1, bad.ExitCode);
+        Assert.Matches("Error: .*range", bad.Text);
+        Assert.Equal(403, (await Run(h, "flows stats", FlowsApiHost.User("nobody", "commands:execute"))).Status);
+    }
+
+    [Fact]
+    public async Task Stats_WithNoRuns_IsZerosAndNoTables()
+    {
+        await using var h = await StartAsync();
+        Assert.DoesNotContain("table", await BlockTypes(h, "flows stats"));
+        var text = (await Run(h, "flows stats")).Text;
+        Assert.Contains("No runs in the last 24h.", text);
+        Assert.Contains("Total", text);
+    }
+
+    [Fact]
     public async Task OutputV2Blocks_ATableForLists_KeyValueForAFlowAndARun()
     {
         await using var h = await StartAsync();
