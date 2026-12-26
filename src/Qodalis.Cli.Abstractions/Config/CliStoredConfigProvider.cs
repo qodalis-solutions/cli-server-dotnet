@@ -134,6 +134,9 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
     private ICliConfigStore? _fallback;
     private Task _loading = Task.CompletedTask;
 
+    /// <summary>Reloads and saves of one section run one at a time (contract 36).</summary>
+    private readonly CliSectionQueue _queue = new();
+
     public CliStoredConfigProvider(CliStoredConfigProviderOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -281,14 +284,21 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
     /// contract 35.2). Answers whether anything changed. A store that cannot be read, or an <c>Apply</c> that throws, leaves the section as it was (the
     /// values already applied are applied back) and throws.
     /// </summary>
-    public async Task<bool> ReloadSectionAsync(string sectionId, CancellationToken cancellationToken = default)
+    public Task<bool> ReloadSectionAsync(string sectionId, CancellationToken cancellationToken = default)
     {
         var section = Section(sectionId);
-        if (section == null) return false;
+        if (section == null) return Task.FromResult(false);
+        return _queue.RunAsync(sectionId, () => ReloadNowAsync(sectionId, section, cancellationToken));
+    }
+
+    private async Task<bool> ReloadNowAsync(string sectionId, CliConfigSectionDefinition section, CancellationToken cancellationToken)
+    {
         await ReadyAsync();
         var fresh = await Store.ReadAsync(Id, sectionId, cancellationToken);
         CliConfigStoredSection? old;
         lock (_lock) old = _cache.GetValueOrDefault(sectionId);
+        // Only a snapshot newer than the one this copy holds is applied (contract 36)
+        if (old != null && fresh.Version <= old.Version) return false;
         static string Effective(CliConfigStoredSection? stored, CliConfigSettingDefinition setting) =>
             (stored != null && stored.Values.TryGetValue(setting.Key, out var v) ? v : setting.Default)?.ToJsonString() ?? "null";
         static JsonNode? Value(CliConfigStoredSection? stored, CliConfigSettingDefinition setting) =>
@@ -430,10 +440,17 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
         return Task.FromResult<IReadOnlyDictionary<string, string>>(errors);
     }
 
-    public virtual async Task<CliConfigUpdateResult> UpdateAsync(string sectionId, IReadOnlyDictionary<string, JsonNode?> changes,
+    public virtual Task<CliConfigUpdateResult> UpdateAsync(string sectionId, IReadOnlyDictionary<string, JsonNode?> changes,
         string? expectedVersion, CliConfigContext context, CancellationToken cancellationToken = default)
     {
-        var section = Section(sectionId) ?? throw new ArgumentException($"unknown config section: {Id}.{sectionId}");
+        var section = Section(sectionId);
+        if (section == null) return Task.FromException<CliConfigUpdateResult>(new ArgumentException($"unknown config section: {Id}.{sectionId}"));
+        return _queue.RunAsync(sectionId, () => UpdateNowAsync(sectionId, section, changes, expectedVersion, cancellationToken));
+    }
+
+    private async Task<CliConfigUpdateResult> UpdateNowAsync(string sectionId, CliConfigSectionDefinition section,
+        IReadOnlyDictionary<string, JsonNode?> changes, string? expectedVersion, CancellationToken cancellationToken)
+    {
         await ReadyAsync();
         long? expected = null;
         if (expectedVersion != null)
