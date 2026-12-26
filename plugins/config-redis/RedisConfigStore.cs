@@ -150,17 +150,47 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
         };
     }
 
-    /// <summary>Contacts Redis; throws when it does not answer. The settings health entry turns ok again only when this works (contract 40).</summary>
+    /// <summary>Redis can be pinged: the settings health entry turns ok again only when a ping works (contract 40).</summary>
+    public bool CanPing => true;
+
+    /// <summary>Contacts Redis; throws when it does not answer.</summary>
     public Task PingAsync(CancellationToken cancellationToken = default) => Client.PingAsync(cancellationToken);
 
+    /// <summary>Redis not answering (a timeout, a lost or refused connection, a command refused at once while the store is unavailable); an error reply is Redis answering.</summary>
+    private static bool NotAnswered(Exception ex, CancellationToken ct) =>
+        ex is RedisConfigUnavailableException or TimeoutException or RedisException and not RedisServerException
+        || (ex is OperationCanceledException && !ct.IsCancellationRequested);
+
+    private static string Reason(Exception ex) => ex switch
+    {
+        RedisConfigUnavailableException => "it did not answer a moment ago",
+        RedisTimeoutException or TimeoutException => "the command timed out",
+        RedisConnectionException => "the connection failed",
+        OperationCanceledException => "the command was cancelled",
+        _ => ex.Message.Split('\n')[0],
+    };
+
+    /// <summary>Runs a store call; a Redis that does not answer is a <see cref="CliConfigStoreUnavailableException"/> (HTTP 503 <c>store_unavailable</c>).</summary>
+    private static async Task<T> Reaching<T>(Func<Task<T>> call, CancellationToken ct)
+    {
+        try
+        {
+            return await call();
+        }
+        catch (Exception ex) when (NotAnswered(ex, ct))
+        {
+            throw new CliConfigStoreUnavailableException($"the settings store (Redis) cannot be reached: {Reason(ex)}", ex);
+        }
+    }
+
     /// <summary>Connects to Redis (once): config ready fails when it cannot.</summary>
-    public Task ReadyAsync(CancellationToken cancellationToken = default) => Client.ConnectAsync(cancellationToken);
+    public Task ReadyAsync(CancellationToken cancellationToken = default) => Reaching(async () => { await Client.ConnectAsync(cancellationToken); return true; }, cancellationToken);
 
     /// <summary>The section's key: <c>&lt;prefix&gt;&lt;provider&gt;:&lt;section&gt;</c>.</summary>
     public string KeyOf(string provider, string section) => $"{KeyPrefix}{provider}:{section}";
 
     public async Task<CliConfigStoredSection> ReadAsync(string provider, string section, CancellationToken cancellationToken = default) =>
-        Parse(await Client.HashGetAllAsync(KeyOf(provider, section)));
+        Parse(await Reaching(() => Client.HashGetAllAsync(KeyOf(provider, section)), cancellationToken));
 
     public async Task<IReadOnlyList<long>?> VersionsAsync(IReadOnlyList<(string Provider, string Section)> sections, CancellationToken cancellationToken = default)
     {
@@ -168,7 +198,7 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
         RedisResult reply;
         try
         {
-            reply = await Client.EvaluateAsync(VersionsScript, sections.Select(s => KeyOf(s.Provider, s.Section)).ToArray(), []);
+            reply = await Reaching(() => Client.EvaluateAsync(VersionsScript, sections.Select(s => KeyOf(s.Provider, s.Section)).ToArray(), []), cancellationToken);
         }
         catch (NotSupportedException)
         {
@@ -191,13 +221,13 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
                 throw new CliConfigConflictException(current.Version.ToString(CultureInfo.InvariantCulture));
             var values = CliConfigStoreHelpers.ApplyChanges(current.Values, changes);
             var json = new CliConfigStoredSection(values, 0).ValuesToJson().ToJsonString();
-            var reply = await Client.EvaluateAsync(WriteScript, key,
+            var reply = await Reaching(() => Client.EvaluateAsync(WriteScript, key,
             [
                 current.Version,
                 json,
                 _time.GetUtcNow().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
                 _ttlSeconds,
-            ]);
+            ]), cancellationToken);
             var (ok, version) = ReadReply(reply);
             if (ok == 1) return new CliConfigStoredSection(values, version).Clone();
             // Another write came first

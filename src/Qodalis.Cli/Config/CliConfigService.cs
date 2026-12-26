@@ -156,7 +156,31 @@ public sealed class CliConfigService : ICliConfigService
     public CliConfigStoreDescription? DescribeProviderStore(ICliConfigProvider provider) =>
         Registry.StoreOf(provider) is { } store ? CliConfigStoreHelpers.Describe(store) : null;
 
-    public async Task<IReadOnlyList<CliConfigProviderView>> ListAsync(CliConfigContext context, CancellationToken cancellationToken = default)
+    /// <summary>A store that cannot be reached is a 503 <c>store_unavailable</c> (contract 40), and fails the <c>config</c> health entry until the store answers a ping.</summary>
+    private async Task<T> Reaching<T>(Func<Task<T>> call)
+    {
+        try
+        {
+            return await call();
+        }
+        catch (CliConfigStoreUnavailableException ex)
+        {
+            _services?.GetService<CliConfigStoreHealth>()?.Failing(ex.Message);
+            throw new CliConfigException(503, ex.Message, code: CliConfigStoreUnavailableException.Code);
+        }
+    }
+
+    public Task<IReadOnlyList<CliConfigProviderView>> ListAsync(CliConfigContext context, CancellationToken cancellationToken = default) =>
+        Reaching(() => ListCoreAsync(context, cancellationToken));
+
+    public Task<CliConfigProviderView> GetAsync(string providerId, CliConfigContext context, CancellationToken cancellationToken = default) =>
+        Reaching(() => GetCoreAsync(providerId, context, cancellationToken));
+
+    public Task<CliConfigUpdateResponse> UpdateAsync(string providerId, string sectionId, CliConfigUpdateRequest request,
+        CliConfigContext context, CancellationToken cancellationToken = default) =>
+        Reaching(() => UpdateCoreAsync(providerId, sectionId, request, context, cancellationToken));
+
+    private async Task<IReadOnlyList<CliConfigProviderView>> ListCoreAsync(CliConfigContext context, CancellationToken cancellationToken)
     {
         RequirePermission(context, CliConfigPermissions.Read);
         await ReadyAsync();
@@ -168,24 +192,24 @@ public sealed class CliConfigService : ICliConfigService
             {
                 views.Add(await ViewAsync(provider, context, cancellationToken));
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException and not CliConfigStoreUnavailableException)
             {
-                // One failing provider does not hide the others
+                // One failing provider does not hide the others (a store that cannot be reached fails the whole list: 503)
                 _logger.LogError(ex, "Config provider '{Provider}' failed", provider.Id);
             }
         }
         return views;
     }
 
-    public async Task<CliConfigProviderView> GetAsync(string providerId, CliConfigContext context, CancellationToken cancellationToken = default)
+    private async Task<CliConfigProviderView> GetCoreAsync(string providerId, CliConfigContext context, CancellationToken cancellationToken)
     {
         RequirePermission(context, CliConfigPermissions.Read);
         await ReadyAsync();
         return await ViewAsync(Provider(providerId, context), context, cancellationToken);
     }
 
-    public async Task<CliConfigUpdateResponse> UpdateAsync(string providerId, string sectionId, CliConfigUpdateRequest request,
-        CliConfigContext context, CancellationToken cancellationToken = default)
+    private async Task<CliConfigUpdateResponse> UpdateCoreAsync(string providerId, string sectionId, CliConfigUpdateRequest request,
+        CliConfigContext context, CancellationToken cancellationToken)
     {
         RequirePermission(context, CliConfigPermissions.Write);
         await ReadyAsync();

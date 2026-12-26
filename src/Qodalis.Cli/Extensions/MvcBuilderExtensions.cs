@@ -330,6 +330,9 @@ public static class MvcBuilderExtensions
         // Settings saved on another copy are read again here (contract 35.2); the admin plugin does the same for the Console plugins' settings
         services.TryAddSingleton(sp => new CliConfigReloader(sp.GetRequiredService<CliConfigRegistry>(), sp.GetRequiredService<CliServerInstance>().InstanceId,
             sp.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Config"), cliBuilder.ConfigOptions.CatchUp));
+        // The settings store that cannot be reached fails the `config` entry and is pinged until it answers (contract 40)
+        services.TryAddSingleton(sp => new CliConfigStoreHealth(sp.GetRequiredService<CliConfigRegistry>(), sp.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(),
+            cliBuilder.ConfigOptions.CatchUp.TimeProvider));
         services.AddHostedService<CliConfigStartup>();
         services.AddMcpToolProvider<ConfigMcpToolProvider>();
     }
@@ -562,7 +565,7 @@ internal sealed class CliNotificationsStartup(CliNotificationService notificatio
 
 /// <summary>Loads and applies the stored settings when the server starts.</summary>
 internal sealed class CliConfigStartup(CliConfigRegistry registry, ILogger<CliConfigStartup> logger, CliConfigReloader? reloader = null,
-    Qodalis.Cli.Abstractions.Health.ICliServiceHealth? health = null) : IHostedService
+    Qodalis.Cli.Abstractions.Health.ICliServiceHealth? health = null, CliConfigStoreHealth? storeHealth = null) : IHostedService
 {
     /// <summary>The health entry of the settings store, listed only while the settings are kept in a store (contract 37).</summary>
     public const string HealthId = "config";
@@ -579,7 +582,11 @@ internal sealed class CliConfigStartup(CliConfigRegistry registry, ILogger<CliCo
         catch (Exception ex)
         {
             logger.LogError(ex, "Loading the stored config settings failed");
-            if (listed) health!.ReportFailure(HealthId, ex.GetBaseException().Message);
+            if (listed)
+            {
+                if (storeHealth != null) storeHealth.Failing(ex.GetBaseException().Message);
+                else health!.ReportFailure(HealthId, ex.GetBaseException().Message);
+            }
         }
         // The comparison of the held versions with the store (contract 36)
         reloader?.Start();
@@ -588,6 +595,7 @@ internal sealed class CliConfigStartup(CliConfigRegistry registry, ILogger<CliCo
     public Task StopAsync(CancellationToken cancellationToken)
     {
         reloader?.Stop();
+        storeHealth?.Dispose();
         return Task.CompletedTask;
     }
 }

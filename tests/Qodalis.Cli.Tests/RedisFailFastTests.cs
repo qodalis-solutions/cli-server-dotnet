@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using Qodalis.Cli.Abstractions.Cache;
+using Qodalis.Cli.Abstractions.Config;
 using Qodalis.Cli.Cache;
 using Qodalis.Cli.Plugin.Cache.Redis;
 using Qodalis.Cli.Plugin.Config.Redis;
@@ -137,15 +138,16 @@ public sealed class RedisFailFastTests
         fake.Hang = true;
         var timedOut = Stopwatch.StartNew();
         var first = await Assert.ThrowsAnyAsync<Exception>(() => store.ReadAsync("p", "s"));
-        Assert.IsNotType<RedisConfigUnavailableException>(first);
+        Assert.IsType<CliConfigStoreUnavailableException>(first);
+        Assert.IsNotType<RedisConfigUnavailableException>(first.InnerException); // Redis was asked and did not answer
         Assert.InRange(timedOut.Elapsed.TotalSeconds, 1, 5);
 
         var reached = Count(fake, "HGETALL");
         var quick = Stopwatch.StartNew();
         for (var i = 0; i < 10; i++)
         {
-            await Assert.ThrowsAsync<RedisConfigUnavailableException>(() => store.ReadAsync("p", "s"));
-            await Assert.ThrowsAsync<RedisConfigUnavailableException>(() => store.WriteAsync("p", "s", new Dictionary<string, System.Text.Json.Nodes.JsonNode?> { ["k"] = 1 }));
+            await Assert.ThrowsAsync<CliConfigStoreUnavailableException>(() => store.ReadAsync("p", "s"));
+            await Assert.ThrowsAsync<CliConfigStoreUnavailableException>(() => store.WriteAsync("p", "s", new Dictionary<string, System.Text.Json.Nodes.JsonNode?> { ["k"] = 1 }));
         }
         Assert.True(quick.Elapsed < TimeSpan.FromMilliseconds(500), $"20 calls took {quick.Elapsed}");
         Assert.Equal(reached, Count(fake, "HGETALL"));

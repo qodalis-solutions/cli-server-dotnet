@@ -63,6 +63,15 @@ public interface ICliConfigStore
     /// </summary>
     Task ReadyAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
+    /// <summary>
+    /// Whether <see cref="PingAsync"/> really contacts the store. A store that can be pinged is pinged every 5 seconds while the <c>config</c> health entry fails, and the entry turns ok once
+    /// every such store answers (contract 40). Default false.
+    /// </summary>
+    bool CanPing => false;
+
+    /// <summary>Contacts the store; throws when it does not answer. Only called when <see cref="CanPing"/>.</summary>
+    Task PingAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
     /// <summary>A section's values; empty with version 0 when nothing is stored.</summary>
     Task<CliConfigStoredSection> ReadAsync(string provider, string section, CancellationToken cancellationToken = default);
 

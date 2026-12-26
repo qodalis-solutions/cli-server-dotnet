@@ -324,6 +324,16 @@ public sealed class CliConfigConflictException(string currentVersion) : Exceptio
     public string CurrentVersion { get; } = currentVersion;
 }
 
+/// <summary>
+/// The store behind the settings cannot be reached (a Redis that does not answer): the API answers 503 with the code <c>store_unavailable</c> (contract 40), and the
+/// <c>config</c> health entry fails until the store answers a ping.
+/// </summary>
+public sealed class CliConfigStoreUnavailableException(string message, Exception? inner = null) : Exception(message, inner)
+{
+    /// <summary>The code of the 503 answer.</summary>
+    public const string Code = "store_unavailable";
+}
+
 /// <summary>Per-key validation errors found while updating (HTTP 400).</summary>
 public sealed class CliConfigValidationException(IReadOnlyDictionary<string, string> errors) : Exception("validation failed")
 {
@@ -332,17 +342,21 @@ public sealed class CliConfigValidationException(IReadOnlyDictionary<string, str
 
 /// <summary>
 /// A refused read or change, as the API answers it: <see cref="Status"/> is the HTTP status and the body is
-/// <c>{ error, errors?, version? }</c> (<c>errors</c>: per-key messages on 400; <c>version</c>: the current version on 409).
+/// <c>{ error, errors?, version?, code? }</c> (<c>errors</c>: per-key messages on 400; <c>version</c>: the current version on 409; <c>code</c>: <c>store_unavailable</c> on 503).
 /// </summary>
 public sealed class CliConfigException : Exception
 {
-    public CliConfigException(int status, string message, IReadOnlyDictionary<string, string>? errors = null, string? version = null)
+    public CliConfigException(int status, string message, IReadOnlyDictionary<string, string>? errors = null, string? version = null, string? code = null)
         : base(message)
     {
         Status = status;
         Errors = errors;
         Version = version;
+        Code = code;
     }
+
+    /// <summary>A machine-readable reason, in the body as <c>code</c> (503: <c>store_unavailable</c>).</summary>
+    public string? Code { get; }
 
     public int Status { get; }
     public IReadOnlyDictionary<string, string>? Errors { get; }
@@ -359,6 +373,7 @@ public sealed class CliConfigException : Exception
             body["errors"] = errors;
         }
         if (Version != null) body["version"] = Version;
+        if (Code != null) body["code"] = Code;
         return body;
     }
 }
