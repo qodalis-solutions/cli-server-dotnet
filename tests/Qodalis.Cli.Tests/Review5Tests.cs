@@ -365,4 +365,21 @@ public class Review5Tests
         Assert.Equal(CliCopyLimits.MaxCount, sum.Groups["g"].Delivered);
         Assert.Equal(CliCopyLimits.MaxCount, sum.Types["t:x"]);
     }
+
+    /// <summary>Section 32: the heartbeat and the forwarded log line are declared by the core, so a server without the admin plugin does not treat them as undeclared types.</summary>
+    [Fact]
+    public void R5_TheCoreDeclares_ServerHeartbeat_AndLogRemote()
+    {
+        var catalog = new CliEventCatalog();
+        var declarations = new CliEventCatalogBuilder();
+        CliCoreEvents.Declare(declarations);
+        catalog.Add(CliCoreEvents.Source, declarations.Entries);
+        foreach (var type in new[] { "server:heartbeat", "log:remote" })
+        {
+            var declared = catalog.Find(type);
+            Assert.NotNull(declared);
+            Assert.False(declared!.Triggers);
+            Assert.False(declared.History);
+        }
+    }
 }
