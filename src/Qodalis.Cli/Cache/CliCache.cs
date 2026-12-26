@@ -71,6 +71,10 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
     private readonly ConcurrentDictionary<string, long> _refreshBackoff = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _namespaceOwners = new(StringComparer.Ordinal);
     private readonly ICliEventBus? _bus;
+    // This copy's id and whether it announces its deletes: a store that is not shared, on an event transport the copies share (contract 35.3)
+    private string _origin = "";
+    private volatile bool _announcing;
+    private IDisposable? _announceSubscription;
     private readonly List<IDisposable> _subscriptions = [];
     private readonly ConcurrentDictionary<string, long> _generations = new(StringComparer.Ordinal);
     private long _globalGeneration;
@@ -275,13 +279,53 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         }
     }
 
-    public Task<bool> DeleteAsync(string key, CancellationToken cancellationToken = default)
+    public async Task<bool> DeleteAsync(string key, CancellationToken cancellationToken = default)
     {
         Check(key);
-        return Invalidating(CliCacheLimitsAndNames.NamespaceOf(key), () => Guard(() => Store.DeleteAsync(key), false));
+        var existed = await Invalidating(CliCacheLimitsAndNames.NamespaceOf(key), () => Guard(() => Store.DeleteAsync(key), false));
+        await AnnounceAsync(new CliCacheChange { Keys = [key] });
+        return existed;
     }
 
-    public Task<int> DeleteByTagAsync(string tag, CancellationToken cancellationToken = default) => DeleteTag(tag, false);
+    /// <summary>
+    /// Tells the other copies what this one deleted (contract 35.3), when the store is not shared and the event transport is. A store that announces its own deletes
+    /// (the Redis hybrid) is shared, so this does nothing for it. A refused or failed publish never fails the delete.
+    /// </summary>
+    private async Task AnnounceAsync(CliCacheChange change)
+    {
+        if (!_announcing || _bus == null) return;
+        foreach (var data in CliCacheInvalidation.Events(_origin, change))
+        {
+            try
+            {
+                await _bus.PublishAsync(CliCacheLimitsAndNames.InvalidatedEvent, data, new CliEventAudience(Internal: true));
+            }
+            catch (Exception)
+            {
+                // best effort
+            }
+        }
+    }
+
+    /// <summary>What another copy announced: removes it here (never announced again).</summary>
+    private async Task ApplyAnnouncedAsync(IReadOnlyDictionary<string, object?> data)
+    {
+        if (data.TryGetValue("origin", out var origin) && origin?.ToString() == _origin) return;
+        var targets = CliCacheInvalidation.Targets(data);
+        foreach (var key in targets.Keys)
+            await Invalidating(CliCacheLimitsAndNames.NamespaceOf(key), () => Guard(() => Store.DeleteAsync(key), false));
+        foreach (var tag in targets.Tags)
+            try { await DeleteTag(tag, true); } catch (Exception) { /* a bad name from the wire changes nothing */ }
+        foreach (var prefix in targets.Prefixes)
+            try { await DeletePrefix(prefix, true); } catch (Exception) { /* as above */ }
+    }
+
+    public async Task<int> DeleteByTagAsync(string tag, CancellationToken cancellationToken = default)
+    {
+        var n = await DeleteTag(tag, false);
+        await AnnounceAsync(new CliCacheChange { Tags = [tag] });
+        return n;
+    }
 
     /// <summary><paramref name="quiet"/>: the delete follows an event every copy received (<c>InvalidateOn</c>): a store that announces its deletes does not.</summary>
     private Task<int> DeleteTag(string tag, bool quiet)
@@ -291,7 +335,12 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         return Invalidating(CliCacheLimitsAndNames.NamespaceOf(tag), () => Guard(() => Store.DeleteByTagAsync(tag, quiet), 0));
     }
 
-    public Task<int> DeleteByPrefixAsync(string prefix, CancellationToken cancellationToken = default) => DeletePrefix(prefix, false);
+    public async Task<int> DeleteByPrefixAsync(string prefix, CancellationToken cancellationToken = default)
+    {
+        var n = await DeletePrefix(prefix, false);
+        await AnnounceAsync(new CliCacheChange { Prefixes = [prefix] });
+        return n;
+    }
 
     private Task<int> DeletePrefix(string prefix, bool quiet)
     {
@@ -680,14 +729,23 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
 
     public Task<int> ClearAllAsync() => ClearAllInAsync(MainStore);
 
-    public async Task StartAsync(string instanceId, ICliEventBus bus, CancellationToken ct = default)
+    /// <param name="transportShared">Whether the event transport is shared between copies (default: the bus's transport is not <c>memory</c>): a store that is not shared announces its deletes only then.</param>
+    public async Task StartAsync(string instanceId, ICliEventBus bus, CancellationToken ct = default, Func<bool>? transportShared = null)
     {
+        _origin = instanceId;
+        _announcing = !Store.Shared && _local != null && (transportShared?.Invoke() ?? bus is Qodalis.Cli.Services.CliEventBus { TransportName: not "memory" });
+        if (_announcing)
+            _announceSubscription = bus.Subscribe(CliCacheLimitsAndNames.InvalidatedEvent, (e, _) => ApplyAnnouncedAsync(e.Data),
+                new CliEventSubscribeOptions { Source = "cache", Title = "Drops the entries another copy deleted", System = true });
         await Store.StartAsync(new CliCacheStoreHost(instanceId, bus), ct);
         if (_local != null) await _local.Store.StartAsync(new CliCacheStoreHost(instanceId, bus), ct);
     }
 
     public async Task StopAsync(CancellationToken ct = default)
     {
+        _announceSubscription?.Dispose();
+        _announceSubscription = null;
+        _announcing = false;
         if (_local != null) await _local.StopAsync(ct);
         List<IDisposable> subs;
         lock (_subscriptions)

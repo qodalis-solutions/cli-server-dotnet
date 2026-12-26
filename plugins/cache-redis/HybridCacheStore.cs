@@ -76,18 +76,20 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
         {
             if (e.Data.TryGetValue("origin", out var origin) && origin as string == _instanceId) return;
             Interlocked.Increment(ref _drops);
-            foreach (var key in List(e.Data, "keys")) await _front.DeleteAsync(key);
-            foreach (var tag in List(e.Data, "tags")) await _front.DeleteByTagAsync(tag);
-            foreach (var prefix in List(e.Data, "prefixes")) await _front.DeleteByPrefixAsync(prefix);
+            // The same reading of the event as the cache service's: keys, tags, and prefixes (`all` is the namespace's prefix)
+            var targets = CliCacheInvalidation.Targets(e.Data);
+            foreach (var key in targets.Keys) await _front.DeleteAsync(key);
+            foreach (var tag in targets.Tags) await _front.DeleteByTagAsync(tag);
+            foreach (var prefix in targets.Prefixes) await _front.DeleteByPrefixAsync(prefix);
             // The origin's Redis delete was refused: the old entry is still behind, so this copy does not read or keep it either, for 60 seconds or until the
             // origin announces the same target again without `pending` (its retry succeeded)
-            var isPending = e.Data.TryGetValue("pending", out var pending) && (pending is true || pending is JsonElement { ValueKind: JsonValueKind.True } || pending is System.Text.Json.Nodes.JsonNode { } node && node.GetValueKind() == JsonValueKind.True);
+            var isPending = CliCacheInvalidation.IsPending(e.Data);
             var until = _time.GetUtcNow().ToUnixTimeMilliseconds() + RemotePendingSeconds * 1000L;
             lock (_pendingLock)
             {
-                Note(_remoteKeys, List(e.Data, "keys"), isPending, until);
-                Note(_remoteTags, List(e.Data, "tags"), isPending, until);
-                Note(_remotePrefixes, List(e.Data, "prefixes"), isPending, until);
+                Note(_remoteKeys, targets.Keys, isPending, until);
+                Note(_remoteTags, targets.Tags, isPending, until);
+                Note(_remotePrefixes, targets.Prefixes, isPending, until);
             }
             Interlocked.Increment(ref _drops);
         }, new CliEventSubscribeOptions { Source = "cache-redis", Title = "Drops the entries another copy invalidated", System = true });
@@ -105,7 +107,7 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
 
     public async ValueTask DisposeAsync() => await StopAsync();
 
-    private static void Note(Dictionary<string, long> map, List<string> targets, bool pending, long until)
+    private static void Note(Dictionary<string, long> map, IReadOnlyList<string> targets, bool pending, long until)
     {
         foreach (var target in targets)
         {
@@ -114,38 +116,15 @@ public sealed class HybridCacheStore : ICliCacheStore, ICliTwoLevelCacheStore, I
         }
     }
 
-    private static List<string> List(IReadOnlyDictionary<string, object?> data, string name)
+    private async Task AnnounceAsync(IEnumerable<string>? keys = null, IEnumerable<string>? tags = null, IEnumerable<string>? prefixes = null)
     {
-        if (!data.TryGetValue(name, out var value) || value == null) return [];
-        return value switch
-        {
-            JsonElement { ValueKind: JsonValueKind.Array } json => json.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList(),
-            System.Collections.IEnumerable items and not string => items.Cast<object?>().Select(Text).OfType<string>().ToList(),
-            _ => [],
-        };
-    }
-
-    /// <summary>One list item: a string as it is, or a JSON string node (what a transport that read the event back gives).</summary>
-    private static string? Text(object? item) => item switch
-    {
-        string text => text,
-        System.Text.Json.Nodes.JsonNode { } node when node.GetValueKind() == JsonValueKind.String => node.GetValue<string>(),
-        JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
-        _ => null,
-    };
-
-    private Task AnnounceAsync(IEnumerable<string>? keys = null, IEnumerable<string>? tags = null, IEnumerable<string>? prefixes = null)
-    {
-        if (_bus == null) return Task.CompletedTask;
-        var data = new Dictionary<string, object?> { ["origin"] = _instanceId };
+        if (_bus == null) return;
         bool pending;
         lock (_pendingLock)
             pending = (keys?.Any(_pendingKeys.Contains) ?? false) || (tags?.Any(_pendingTags.Contains) ?? false) || (prefixes?.Any(_pendingPrefixes.Contains) ?? false);
-        if (pending) data["pending"] = true;
-        if (keys != null) data["keys"] = keys.ToList();
-        if (tags != null) data["tags"] = tags.ToList();
-        if (prefixes != null) data["prefixes"] = prefixes.ToList();
-        return _bus.PublishAsync(CliCacheLimitsAndNames.InvalidatedEvent, data, new CliEventAudience(Internal: true), new CliEventPublishOptions(Source: "cache-redis"));
+        var change = new CliCacheChange { Keys = keys?.ToList(), Tags = tags?.ToList(), Prefixes = prefixes?.ToList(), Pending = pending };
+        foreach (var data in CliCacheInvalidation.Events(_instanceId, change))
+            await _bus.PublishAsync(CliCacheLimitsAndNames.InvalidatedEvent, data, new CliEventAudience(Internal: true), new CliEventPublishOptions(Source: "cache-redis"));
     }
 
     private async Task AnnounceQuietlyAsync(IEnumerable<string>? keys = null, IEnumerable<string>? tags = null, IEnumerable<string>? prefixes = null)

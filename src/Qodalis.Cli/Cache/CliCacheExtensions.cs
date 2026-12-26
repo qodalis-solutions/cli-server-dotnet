@@ -60,7 +60,7 @@ internal static class CliCacheStores
 /// <summary>Starts the cache's store when the server starts (after the event bus) and stops it with the server.</summary>
 internal sealed class CliCacheStartup(CliCache cache, CliEventBus bus, CliServerInstance instance) : IHostedService
 {
-    public Task StartAsync(CancellationToken cancellationToken) => cache.StartAsync(instance.InstanceId, bus, cancellationToken);
+    public Task StartAsync(CancellationToken cancellationToken) => cache.StartAsync(instance.InstanceId, bus, cancellationToken, () => bus.TransportName != "memory");
 
     public Task StopAsync(CancellationToken cancellationToken) => cache.StopAsync(cancellationToken);
 }
