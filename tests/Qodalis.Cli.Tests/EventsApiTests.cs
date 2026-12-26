@@ -35,12 +35,12 @@ public sealed class EventsApiTests
     {
         await using var h = await Host();
         var (ok, body) = await Call(h, HttpMethod.Post, "/publish", new { type = "shop:order", data = new { id = "o1" } });
-        Assert.Equal(200, ok);
+        Assert.Equal(201, ok);
         Assert.False(string.IsNullOrEmpty(body.GetProperty("id").GetString()));
         Assert.Equal("invalid_data", (await Call(h, HttpMethod.Post, "/publish", new { type = "shop:order", data = new { } })).Body.GetProperty("error").GetString());
         var (reserved, reservedBody) = await Call(h, HttpMethod.Post, "/publish", new { type = "shop:internal" });
         Assert.Equal((403, "reserved_event_type"), (reserved, reservedBody.GetProperty("error").GetString()));
-        Assert.Equal(200, (await Call(h, HttpMethod.Post, "/publish", new { type = "free:thing" })).Status);
+        Assert.Equal(201, (await Call(h, HttpMethod.Post, "/publish", new { type = "free:thing" })).Status);
         Assert.Equal(400, (await Call(h, HttpMethod.Post, "/publish", new { type = "nonsense" })).Status);
         var history = h.Service<CliEventBus>().History();
         Assert.Equal("manual", history.First(e => e.Type == "shop:order").Source);
@@ -57,7 +57,7 @@ public sealed class EventsApiTests
         var (bad, badBody) = await Call(h, HttpMethod.Post, "/types", new { type = "wrong", description = "", audience = 3 });
         Assert.Equal((400, "invalid_type"), (bad, badBody.GetProperty("error").GetString()));
         Assert.Equal(1, (await Call(h, HttpMethod.Get, "/types")).Body.GetProperty("total").GetInt32());
-        Assert.Equal(200, (await Call(h, HttpMethod.Post, "/publish", new { type = "app:order.paid" })).Status);
+        Assert.Equal(201, (await Call(h, HttpMethod.Post, "/publish", new { type = "app:order.paid" })).Status);
 
         Assert.Equal(200, (await Call(h, HttpMethod.Put, "/types/app:order.paid", new { description = "Paid now", audience = "orders:read" })).Status);
         Assert.Equal("Paid now", h.Service<CliEventCatalog>().Find("app:order.paid")!.Description);
@@ -186,7 +186,7 @@ public sealed class EventsApiTests
         var (status, body) = await Call(h, HttpMethod.Post, "/publish", new { type = "free:" + new string('x', 300) });
         Assert.Equal((400, "invalid_event"), (status, body.GetProperty("error").GetString()));
         Assert.Equal(400, (await Call(h, HttpMethod.Post, "/publish", new { type = "free:big", data = new { blob = new string('y', 300_000) } })).Status);
-        Assert.Equal(200, (await Call(h, HttpMethod.Post, "/publish", new { type = "free:timed", data = new { timestamp = "2001-02-03T04:05:06Z" } })).Status);
+        Assert.Equal(201, (await Call(h, HttpMethod.Post, "/publish", new { type = "free:timed", data = new { timestamp = "2001-02-03T04:05:06Z" } })).Status);
         var timed = h.Service<CliEventBus>().History().Single(e => e.Type == "free:timed");
         Assert.True(timed.Timestamp > DateTime.UtcNow.AddMinutes(-1));
         Assert.DoesNotContain("timestamp", timed.Data.Keys);

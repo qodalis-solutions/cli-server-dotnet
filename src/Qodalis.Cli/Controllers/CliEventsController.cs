@@ -39,7 +39,7 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
             var type = body["type"] is JsonValue t && t.TryGetValue<string>(out var s) ? s : null;
             // A delay (contract 28.1): notBefore or delaySeconds, not both; the event waits in the scheduled events store until it is due
             var (id, due) = await api.PublishAsync(type ?? "", body["data"] as JsonObject, body["notBefore"], body["delaySeconds"], Caller, ct);
-            return Ok(due is { } at ? new { id, type, notBefore = CliScheduledEvents.Iso(at) } : (object)new { id, type });
+            return StatusCode(201, due is { } at ? new { id, type, notBefore = CliScheduledEvents.Iso(at) } : (object)new { id, type });
         }
         catch (CliEventsApiException e)
         {
@@ -236,8 +236,8 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
 
     /// <summary>The numbers of the events: totals, the busiest types, the subscribers that need attention first (<c>events:admin</c>; <c>?types=</c> and <c>?subscribers=</c> 1 to 100, default 10; <c>enabled: false</c> when switched off).</summary>
     [HttpGet("stats")]
-    public Task<IActionResult> GetStats([FromQuery] string? types = null, [FromQuery] string? subscribers = null, CancellationToken ct = default) =>
-        Stats(() => api.StatsAsync(types, subscribers, Caller, ct));
+    public Task<IActionResult> GetStats([FromQuery] string? types = null, [FromQuery] string? subscribers = null, [FromQuery] string? copy = null, CancellationToken ct = default) =>
+        Stats(() => api.StatsAsync(types, subscribers, Caller, ct, copy));
 
     /// <summary>The history of the totals, of one <c>type</c> or of one <c>subscriber</c> key: 10-second points within the last hour, else 5-minute buckets.</summary>
     [HttpGet("stats/history")]
