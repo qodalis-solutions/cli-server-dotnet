@@ -84,7 +84,7 @@ public class FlowsRunLimitsTests
     [Fact]
     public async Task EveryReservedFlowNameIsRefusedByTheService_OneListForTheServiceAndTheYamlReader()
     {
-        Assert.Equal(["actions", "hooks", "import", "runs", "schema", "sources", "steps", "tasks", "validate", "yaml"], FlowModel.ReservedFlowNames.Order(StringComparer.Ordinal));
+        Assert.Equal(["actions", "hooks", "import", "runs", "schema", "sources", "stats", "steps", "tasks", "validate", "yaml"], FlowModel.ReservedFlowNames.Order(StringComparer.Ordinal));
         await using var env = new FlowsServiceEnv();
         foreach (var name in FlowModel.ReservedFlowNames)
         {
