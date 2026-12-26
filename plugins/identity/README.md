@@ -62,6 +62,10 @@ In memory by default. `Qodalis.Cli.Plugin.Users.EfCore` keeps them in the `QcliI
 
 Implement `ICliIdentityProvider` (`Id`, `Title`, `AuthorizeUrlAsync`, `ProfileAsync`, `Configured`, optional `Enabled`/`Icon`) and register it with `cli.AddIdentityProvider(provider)`, which also opens its `start` and `callback` routes on a protected server. Throw `IdentityProviderException(code, message)` from `ProfileAsync` for a failure a person should see.
 
+## Health
+
+Every sign-in provider is listed in the server's health list at start as `identity:<provider id>` (name `Sign-in: <title>`, description `<title> sign-in`): `unknown` until its first profile read, `ok` after one, `failing` when the provider could not be read (`provider_error`); a person's refusal (access denied, not allowed) says the provider answered and does not fail it. The entries leave the list when the server stops.
+
 ## Security
 
 PKCE S256 and `state` on every attempt; the cookie (AES-256-GCM, key derived with HKDF-SHA256 from the secret) is the only place the verifier lives; `returnTo` is validated at `/start` and again at `/callback`; a profile email counts only when the provider marks it verified; the provider's access token is never stored or logged; every outcome is audited (`identity.signIn`, `identity.signUp`, `identity.link`, `identity.unlink`, `identity.failed`).

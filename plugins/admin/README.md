@@ -642,6 +642,10 @@ Lists hold only packages with a newer version (`serverPlugins` and `consolePlugi
 `canUpdate` from the trust policy; `codePlugins`: added in code, `install` per platform, this one first). A category
 that does not answer keeps its last items; an install, update or removal drops the updates it applied at once.
 
+### Health
+
+The update check is also the check of what it reads: `plugin-store` (the Plugin store, description its URL; listed only when a store is on) and `nuget-registry` (the NuGet registry, description the feed) are listed in the server's health list at start, `unknown` until the first check, `ok` after a check that read them, `failing` after one that could not (the error is the entry's `lastError`). Both leave the list when the server stops. The check's limit is the sum of its fetches' time limits (two lists of up to 10 pages and the registry, 15 s each by default) and the cross-copy lock is held 30 s longer than that.
+
 ## Without CLI routes
 
 On a service built with `cli.WithoutCliRoutes()` the Console's API does not exist, so `UseQodalisAdmin()` serves
