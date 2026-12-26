@@ -190,7 +190,7 @@ public sealed partial class CliEventsApi
 
     /// <summary>What the other copies did, added to this copy's rows and totals (contract 29.1).</summary>
     private static (double Published, double Delivered, double Failed) AddCopies(IEnumerable<CliHeartbeat> others, List<CliSubscriberStatsRow> rows, List<CliTypeStatsRow> typeRows,
-        IReadOnlyDictionary<string, (string Key, string Source)> groupKeys, IReadOnlyDictionary<string, CliEventSubscriber> items)
+        IReadOnlyDictionary<string, (string Key, string Source)> groupKeys, IReadOnlyDictionary<string, CliEventSubscriber> items, Func<string, bool> declared)
     {
         var sum = CliCopyProblems.Sum(others);
         foreach (var g in sum.Groups.Values)
@@ -209,11 +209,25 @@ public sealed partial class CliEventsApi
                 });
             }
         }
+        // One pass over a map; undeclared types of the peers share the budget of 200 names that the local counters have (section 30 and 32), the rest add to "(other undeclared)"
+        var typeAt = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < typeRows.Count; i++) typeAt[typeRows[i].Type] = i;
+        var undeclared = typeRows.Count(t => t.Type != CliEventStatsMath.OtherUndeclaredType && !declared(t.Type));
         foreach (var (type, published) in sum.Types)
         {
-            var index = typeRows.FindIndex(t => t.Type == type);
-            if (index >= 0) typeRows[index] = typeRows[index] with { Published = typeRows[index].Published + (long)published };
-            else typeRows.Add(new CliTypeStatsRow { Type = type, Published = (long)published });
+            var name = type;
+            if (!typeAt.ContainsKey(name) && !declared(name))
+            {
+                if (undeclared < CliEventStatsMath.MaxUndeclaredTypes) undeclared++;
+                else name = CliEventStatsMath.OtherUndeclaredType;
+            }
+            var add = (long)published;
+            if (typeAt.TryGetValue(name, out var index)) typeRows[index] = typeRows[index] with { Published = (long)Math.Min(typeRows[index].Published + add, CliCopyLimits.MaxCount) };
+            else
+            {
+                typeAt[name] = typeRows.Count;
+                typeRows.Add(new CliTypeStatsRow { Type = name, Published = add });
+            }
         }
         return (sum.Published, sum.Delivered, sum.Failed);
     }
@@ -243,13 +257,13 @@ public sealed partial class CliEventsApi
             // One other copy: its heartbeat is all that is known, the backlog is the transport's and is shared
             rows = [];
             typeRows = [];
-            (published, delivered, failed) = AddCopies([other], rows, typeRows, groupKeys, await VisibleSubscribersAsync(principal, ct));
+            (published, delivered, failed) = AddCopies([other], rows, typeRows, groupKeys, await VisibleSubscribersAsync(principal, ct), t => catalog.Find(t) != null);
             for (var i = 0; i < rows.Count; i++)
                 if (gauges.TryGetValue(rows[i].Key, out var g)) rows[i] = rows[i] with { Pending = g.Pending, InFlight = g.InFlight, Dead = g.Dead };
         }
         else if (copy == null && copies != null)
         {
-            var (p, d, f) = AddCopies(copies.Heartbeats().Skip(1), rows, typeRows, groupKeys, await VisibleSubscribersAsync(principal, ct));
+            var (p, d, f) = AddCopies(copies.Heartbeats().Skip(1), rows, typeRows, groupKeys, await VisibleSubscribersAsync(principal, ct), t => catalog.Find(t) != null);
             (published, delivered, failed) = (published + p, delivered + d, failed + f);
         }
         long pending = 0, inFlight = 0, dead = 0;

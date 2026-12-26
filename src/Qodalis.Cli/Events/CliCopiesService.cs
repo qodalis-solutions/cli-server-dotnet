@@ -47,6 +47,7 @@ public sealed class CliCopiesService : IDisposable
     private long _startedAt;
     private long _dropped;
     private int _ticking;
+    private (double? Cpu, double? Memory) _status;
     private HashSet<string> _reportedKeys = new(StringComparer.Ordinal);
 
     public CliCopiesService(CliEventBus bus, CliCopiesSource source)
@@ -123,7 +124,9 @@ public sealed class CliCopiesService : IDisposable
                 .OrderByDescending(c => c.Item2).ThenBy(c => c.Type, StringComparer.Ordinal).Take(CliCopyLimits.Types));
         }
         var runs = _source.Runs();
-        var status = _source.Status();
+        // Sampled once per beat, never when an answer is built: a read right after another measures the time between two calls, not the interval (section 32)
+        (double? Cpu, double? Memory) status;
+        lock (_lock) status = _status;
         return new CliHeartbeat(_bus.InstanceId, _source.Role, _source.Version, CliCopyHeartbeats.Iso(DateTimeOffset.FromUnixTimeMilliseconds(_startedAt)), Host,
             [.. _source.Plugins().Take(CliCopyLimits.Plugins)],
             new CliHeartbeatRuns(runs.Jobs, runs.Flows, runs.Outbox, [.. _bus.ConsumedGroups().Take(CliCopyLimits.Groups)]),
@@ -157,10 +160,10 @@ public sealed class CliCopiesService : IDisposable
         lock (_lock)
         {
             Expire(now);
+            // Full of copies: the stalest goes, a new copy is never refused (section 32)
             if (!_seen.ContainsKey(heartbeat.InstanceId) && _seen.Count >= CliCopyLimits.MaxCopies)
             {
-                Interlocked.Increment(ref _dropped);
-                return;
+                _seen.Remove(_seen.MinBy(s => s.Value.At).Key);
             }
             _seen[heartbeat.InstanceId] = (heartbeat, now);
         }
@@ -224,6 +227,8 @@ public sealed class CliCopiesService : IDisposable
         Volatile.Write(ref _ticking, 1);
         try
         {
+            var sampled = _source.Status();
+            lock (_lock) _status = sampled;
             if (_bus.TransportName != "memory")
             {
                 // A heartbeat is internal data: never audited, never counted as an error when the transport is away

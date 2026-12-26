@@ -83,7 +83,8 @@ public sealed record CliHeartbeat(
 /// <summary>What a heartbeat from a peer is, as data (the shape and the sizes are checked, text is cleaned, lists are cut, unknown fields left out).</summary>
 public static partial class CliCopyHeartbeats
 {
-    [GeneratedRegex("[\u0000-\u001f\u007f-\u009f]")]
+    // C0 and C1 controls, bidirectional and zero-width characters (the format class Cf) and the line and paragraph separators: nothing in peer text may reorder, hide or break what a person reads
+    [GeneratedRegex("[\u0000-\u001f\u007f-\u009f\u2028\u2029\\p{Cf}]")]
     private static partial Regex Control();
 
     /// <summary>Text from a peer: no control characters, at most <paramref name="max"/> characters.</summary>
@@ -160,20 +161,23 @@ public sealed record CliCopyProblem(string Kind, string Key, string Title, strin
 /// <summary>What the problems of the set are, and when they count.</summary>
 public static class CliCopyProblems
 {
+    /// <summary>A sum never goes past the largest whole number every server reads exactly.</summary>
+    public static double Clamp(double value) => Math.Min(value, CliCopyLimits.MaxCount);
+
     public static CliSummedEvents Sum(IEnumerable<CliHeartbeat> heartbeats)
     {
         var sum = new CliSummedEvents();
         foreach (var hb in heartbeats)
         {
-            sum.Published += hb.Published;
-            sum.Delivered += hb.Delivered;
-            sum.Failed += hb.Failed;
+            sum.Published = Clamp(sum.Published + hb.Published);
+            sum.Delivered = Clamp(sum.Delivered + hb.Delivered);
+            sum.Failed = Clamp(sum.Failed + hb.Failed);
             foreach (var g in hb.Groups)
             {
                 sum.Groups[g.Group] = sum.Groups.TryGetValue(g.Group, out var at)
-                    ? new(g.Group, at.Delivered + g.Delivered, at.Failed + g.Failed, at.Retried + g.Retried, at.Dead + g.Dead) : g;
+                    ? new(g.Group, Clamp(at.Delivered + g.Delivered), Clamp(at.Failed + g.Failed), Clamp(at.Retried + g.Retried), Clamp(at.Dead + g.Dead)) : g;
             }
-            foreach (var (type, published) in hb.Types) sum.Types[type] = sum.Types.GetValueOrDefault(type) + published;
+            foreach (var (type, published) in hb.Types) sum.Types[type] = Clamp(sum.Types.GetValueOrDefault(type) + published);
         }
         return sum;
     }

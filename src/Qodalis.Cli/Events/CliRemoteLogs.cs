@@ -21,7 +21,7 @@ public sealed class CliRemoteLogs(CliEventBus bus, Func<Action<CliRemoteLogEntry
 
     private readonly object _lock = new();
     private readonly CliEventTokenBucket _send = new(PerSecond, bus.Time.GetTimestamp() * 1000.0 / bus.Time.TimestampFrequency);
-    private readonly Dictionary<string, CliEventTokenBucket> _peers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (CliEventTokenBucket Bucket, double LastMs)> _peers = new(StringComparer.Ordinal);
     private readonly string _host = CliCopyHeartbeats.Clean(JsonValue.Create(Environment.MachineName), 100);
     private List<IDisposable> _offs = [];
     private long _skipped;
@@ -118,21 +118,28 @@ public sealed class CliRemoteLogs(CliEventBus bus, Func<Action<CliRemoteLogEntry
         return new CliRemoteLogEntry(time, level, message, CliCopyHeartbeats.Clean(r["source"], 100), copy.Length > 0 ? copy : instanceId[..Math.Min(8, instanceId.Length)], instanceId);
     }
 
+    /// <summary>Forgets the senders that wrote nothing for 2 minutes (the copy time-to-live); when that frees nothing the stalest goes, so a new copy is never refused (section 32).</summary>
+    private void Forget(double now)
+    {
+        foreach (var id in _peers.Where(p => now - p.Value.LastMs > CliCopyLimits.CopyTtlMs).Select(p => p.Key).ToList()) _peers.Remove(id);
+        if (_peers.Count >= CliCopyLimits.MaxCopies) _peers.Remove(_peers.MinBy(p => p.Value.LastMs).Key);
+    }
+
     private void Receive(CliEvent e)
     {
         var entry = Validate(CliEventWire.DataToJson(e.Data), bus.Time.GetUtcNow().UtcDateTime);
         if (entry == null || entry.InstanceId == bus.InstanceId) return;
         if (sink() is not { } target) return;
         var now = NowMs();
-        CliEventTokenBucket? bucket;
         lock (_lock)
         {
-            if (!_peers.TryGetValue(entry.InstanceId, out bucket))
+            if (!_peers.TryGetValue(entry.InstanceId, out var peer))
             {
-                if (_peers.Count >= CliCopyLimits.MaxCopies) return;
-                _peers[entry.InstanceId] = bucket = new CliEventTokenBucket(PerSecond, now);
+                if (_peers.Count >= CliCopyLimits.MaxCopies) Forget(now);
+                peer = (new CliEventTokenBucket(PerSecond, now), now);
             }
-            if (bucket.Take(1, now) < 1) return;
+            _peers[entry.InstanceId] = (peer.Bucket, now);
+            if (peer.Bucket.Take(1, now) < 1) return;
         }
         target(entry);
     }

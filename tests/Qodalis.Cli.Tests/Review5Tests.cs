@@ -325,4 +325,44 @@ public class Review5Tests
         lock (host.Warnings) Assert.Equal(2, host.Warnings.Count);
         await transport.StopAsync();
     }
+
+    /// <summary>
+    /// The remote-log peer buckets are capped at 200 and never forgotten: after 200 copies have come and gone (instance ids are a fresh UUID per start by default), a new
+    /// copy's warnings never reach this copy's logs page.
+    /// </summary>
+    [Fact]
+    public async Task R5_3_RemoteLogsOfANewCopy_AreShown_After200CopiesCameAndWent()
+    {
+        var clock = new FakeTimeProvider();
+        var bus = new CliEventBus(null, clock);
+        await using var _ = bus;
+        var shown = new List<CliRemoteLogEntry>();
+        using var logs = new CliRemoteLogs(bus, () => e => { lock (shown) shown.Add(e); });
+        logs.Start();
+        Task Line(string instance) => bus.PublishAsync(CliCopyLimits.LogRemoteEvent, new Dictionary<string, object?>
+        {
+            ["instanceId"] = instance, ["host"] = instance, ["level"] = "WARN", ["message"] = "disk almost full", ["source"] = "x", ["timestamp"] = "2026-12-26T10:00:00.000Z",
+        });
+        for (var i = 0; i < 200; i++) await Line($"old-{i}");
+        Assert.Equal(200, shown.Count);
+        // a day later every one of those copies is long gone (restarted with new ids)
+        clock.Advance(TimeSpan.FromDays(1));
+        await Line("new-copy");
+        Assert.Contains(shown, e => e.InstanceId == "new-copy");
+    }
+
+
+    /// <summary>Section 32: text from a peer loses bidirectional and zero-width characters; sums are clamped; a heartbeat sum builds in one pass.</summary>
+    [Fact]
+    public void R5_PeerText_LosesBidiAndZeroWidthCharacters_AndSumsAreClamped()
+    {
+        Assert.DoesNotContain('\u202e', CliCopyHeartbeats.Clean(JsonValue.Create("x\u202ey")));
+        Assert.DoesNotContain('\u200b', CliCopyHeartbeats.Clean(JsonValue.Create("x\u200by")));
+        CliHeartbeat Big(string id) => new(id, "all", "1", "2026-12-26T00:00:00.000Z", id, [], new CliHeartbeatRuns(null, null, null, []), [], null, null,
+            CliCopyLimits.MaxCount, CliCopyLimits.MaxCount, CliCopyLimits.MaxCount, [new CliHeartbeatGroup("g", CliCopyLimits.MaxCount, 0, 0, 0)], [("t:x", CliCopyLimits.MaxCount)]);
+        var sum = CliCopyProblems.Sum([Big("a"), Big("b"), Big("c")]);
+        Assert.Equal(CliCopyLimits.MaxCount, sum.Published);
+        Assert.Equal(CliCopyLimits.MaxCount, sum.Groups["g"].Delivered);
+        Assert.Equal(CliCopyLimits.MaxCount, sum.Types["t:x"]);
+    }
 }
