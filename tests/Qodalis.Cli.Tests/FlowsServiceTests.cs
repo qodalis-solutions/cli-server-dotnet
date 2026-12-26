@@ -502,7 +502,8 @@ public class FlowsServiceTests
         Assert.Equal(0, (await t.Service.RunsAsync(Admin, new FlowQuery { From = "2999-01-01T00:00:00Z" })).Total);
         await Fails(t.Service.RunsAsync(Admin, new FlowQuery { Status = "bogus" }), 400, "invalid_field", "status");
         await Fails(t.Service.RunsAsync(Admin, new FlowQuery { From = "yesterday" }), 400, "invalid_field", "from");
-        await Fails(t.Service.RunsAsync(Admin, new FlowQuery { Flow = "nope" }), 404, "not_found");
+        // a value that names no flow is used as a flow id (contract 25, review of 2026-12-26): an empty page, not 404
+        Assert.Equal(0, (await t.Service.RunsAsync(Admin, new FlowQuery { Flow = "nope" })).Total);
     }
 
     [Fact]
