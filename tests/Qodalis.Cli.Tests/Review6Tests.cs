@@ -162,4 +162,27 @@ public class Review6Tests
         Assert.Contains("events.group.pause|evread|test.queue refused forbidden", Entries());
         Assert.Contains("events.discard|evread|test.queue refused forbidden", Entries());
     }
+
+    /// <summary>Section 34: on RabbitMQ a name starting with <c>paused</c> or <c>instance</c>, ending with <c>dead</c> or holding <c>retry</c> before another segment is a queue of another group or of a copy.</summary>
+    [Theory]
+    [InlineData("paused.flows", false)]
+    [InlineData("instance.abc", false)]
+    [InlineData("a.b.dead", false)]
+    [InlineData("a.b.retry.x", false)]
+    [InlineData("a.retry", true)]
+    [InlineData("a.dead.b", true)]
+    [InlineData("a.paused", true)]
+    [InlineData("flows.triggers", true)]
+    [InlineData("flows", false)]
+    public void R6_ReservedGroupNames(string name, bool valid) => Assert.Equal(valid, CliEventGroups.IsValidName(name));
+
+    /// <summary>Every group the server declares itself is still a valid name.</summary>
+    [Theory]
+    [InlineData("flows.triggers")]
+    [InlineData("flows.waits")]
+    [InlineData("jobs.events")]
+    [InlineData("jobs.run-requests")]
+    [InlineData("identity.links")]
+    [InlineData("demo.always-fails")]
+    public void R6_TheOfficialGroups_AreValidNames(string name) => Assert.True(CliEventGroups.IsValidName(name));
 }
