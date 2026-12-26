@@ -277,7 +277,19 @@ public sealed class DockerEngine : IDockerEngine
         _defaultTimeout = defaultTimeout ?? TimeSpan.FromSeconds(15);
         _http = new Lazy<HttpClient>(() => new HttpClient(new SocketsHttpHandler
         {
-            ConnectCallback = async (_, ct) => await ConnectAsync(ct).ConfigureAwait(false),
+            ConnectCallback = async (context, ct) =>
+            {
+                try
+                {
+                    return await ConnectAsync(ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // The connection of this request could not be made (also when the time ran out while it was made): that is the host not being there
+                    if (context.InitialRequestMessage?.Options.TryGetValue(AttemptKey, out var attempt) == true) attempt.ConnectFailed = true;
+                    throw;
+                }
+            },
             UseProxy = false,
             AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.None,
@@ -323,10 +335,23 @@ public sealed class DockerEngine : IDockerEngine
         }
     }
 
-    private DockerEngineException Unreachable(Exception ex, bool timedOut = false)
+    /// <summary>What one request found out about its connection: whether making it failed.</summary>
+    private sealed class Attempt
+    {
+        public volatile bool ConnectFailed;
+    }
+
+    private static readonly HttpRequestOptionsKey<Attempt> AttemptKey = new("qcli.docker.attempt");
+
+    /// <summary>
+    /// The error of a request that could not complete. The health entry fails only when the host could not be reached: a refused or failed connection. A timeout or a cancellation
+    /// on a connection that worked (the engine took it and was slow to answer, the caller gave up) leaves the entry as it was (contract 38).
+    /// </summary>
+    private DockerEngineException Unreachable(Exception ex, Attempt attempt, bool timedOut = false)
     {
         var error = Describe(ex, timedOut);
-        if (error.IsConnection) Reach?.Failing(error.Message);
+        var slow = timedOut || error.Message.EndsWith("timed out", StringComparison.Ordinal);
+        if (error.IsConnection && (attempt.ConnectFailed || !slow)) Reach?.Failing(error.Message);
         return error;
     }
 
@@ -460,13 +485,14 @@ public sealed class DockerEngine : IDockerEngine
 
     private static byte[]? Payload(object? body) => body == null ? null : JsonSerializer.SerializeToUtf8Bytes(body, DockerJson.Engine);
 
-    private HttpRequestMessage Build(string method, string path, EngineRequestOptions options)
+    private HttpRequestMessage Build(string method, string path, EngineRequestOptions options, Attempt attempt)
     {
         var request = new HttpRequestMessage(new HttpMethod(method), $"http://docker{path}{QueryString(options.Query)}")
         {
             Version = HttpVersion.Version11,
             VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
         };
+        request.Options.Set(AttemptKey, attempt);
         var payload = Payload(options.Body);
         if (payload != null)
         {
@@ -528,9 +554,10 @@ public sealed class DockerEngine : IDockerEngine
         options ??= new EngineRequestOptions();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(options.Timeout ?? _defaultTimeout);
+        var attempt = new Attempt();
         try
         {
-            using var request = Build(method, path, options);
+            using var request = Build(method, path, options, attempt);
             using var res = await _http.Value.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
             Reach?.Ok();
             var status = (int)res.StatusCode;
@@ -539,8 +566,8 @@ public sealed class DockerEngine : IDockerEngine
         }
         catch (DockerEngineException) { throw; }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (OperationCanceledException ex) { throw Unreachable(ex, timedOut: true); }
-        catch (Exception ex) { throw Unreachable(ex); }
+        catch (OperationCanceledException ex) { throw Unreachable(ex, attempt, timedOut: true); }
+        catch (Exception ex) { throw Unreachable(ex, attempt); }
     }
 
     public async Task<JsonNode?> JsonAsync(string method, string path, EngineRequestOptions? options = null, CancellationToken ct = default)
@@ -564,9 +591,10 @@ public sealed class DockerEngine : IDockerEngine
         cts.CancelAfter(options.Timeout ?? _defaultTimeout);
         HttpRequestMessage? request = null;
         HttpResponseMessage? res = null;
+        var attempt = new Attempt();
         try
         {
-            request = Build(method, path, options);
+            request = Build(method, path, options, attempt);
             res = await _http.Value.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
             Reach?.Ok();
             if ((int)res.StatusCode >= 400) throw await RefusalAsync(res, cts.Token).ConfigureAwait(false);
@@ -579,7 +607,7 @@ public sealed class DockerEngine : IDockerEngine
             request?.Dispose();
             if (ex is DockerEngineException) throw;
             if (ex is OperationCanceledException && ct.IsCancellationRequested) throw;
-            throw Unreachable(ex, timedOut: ex is OperationCanceledException);
+            throw Unreachable(ex, attempt, timedOut: ex is OperationCanceledException);
         }
     }
 
@@ -588,9 +616,18 @@ public sealed class DockerEngine : IDockerEngine
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout ?? _defaultTimeout);
         Stream? connection = null;
+        var attempt = new Attempt();
         try
         {
-            connection = await ConnectAsync(cts.Token).ConfigureAwait(false);
+            try
+            {
+                connection = await ConnectAsync(cts.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                attempt.ConnectFailed = true;
+                throw;
+            }
             var payload = Payload(body)!;
             var head = Encoding.ASCII.GetBytes($"POST {path} HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\nContent-Length: {payload.Length}\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n");
             await connection.WriteAsync(head, cts.Token).ConfigureAwait(false);
@@ -633,7 +670,7 @@ public sealed class DockerEngine : IDockerEngine
             connection?.Dispose();
             if (ex is DockerEngineException) throw;
             if (ex is OperationCanceledException && ct.IsCancellationRequested) throw;
-            throw Unreachable(ex, timedOut: ex is OperationCanceledException);
+            throw Unreachable(ex, attempt, timedOut: ex is OperationCanceledException);
         }
     }
 
