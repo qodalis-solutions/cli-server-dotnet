@@ -131,7 +131,8 @@ public sealed class EventsApiTests
         Assert.Equal("events:admin", Need("DELETE", $"{Events}/types/app:x"));
         Assert.Equal("events:admin", Need("GET", $"{Events}/connections"));
         Assert.Equal("events:admin", Need("GET", $"{Events}/dead-letters"));
-        Assert.Equal("events:admin", Need("POST", $"{Events}/dead-letters/replay"));
+        // the action is checked by the handler (events:operate), the gate asks what a reader has
+        Assert.Equal("events:read", Need("POST", $"{Events}/dead-letters/replay"));
         Assert.Equal("events:admin", Need("GET", "/api/v1/qcli/ws/clients"));
     }
 

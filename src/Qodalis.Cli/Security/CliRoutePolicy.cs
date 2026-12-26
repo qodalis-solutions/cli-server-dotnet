@@ -213,6 +213,9 @@ public static class CliRoutePolicy
             var rest = path.Length > "/api/v1/qcli/events/".Length ? path["/api/v1/qcli/events/".Length..] : "";
             var first = rest.Split('/')[0];
             if (first == "publish") return new(true, false, EventsPublish, false);
+            // The actions (contract 34): pause, resume, purge and replay-all / discard-all of a group, and the older replay / discard by ids. The gate asks only events:read; the controller asks events:operate and
+            // audits the refusal, so a holder of events:operate without events:admin can use them, as the commands already allow
+            if (!isGet && IsEventAction(rest)) return new(true, false, EventsRead, false);
             if (first is "connections" or "dead-letters" or "subscribers" or "stats") return new(true, false, EventsAdmin, false);
             // The queues (contract 28 and 32): the groups and the scheduled list need events:admin. Acting on a group and cancelling a scheduled event need events:operate, which the controller
             // checks and audits itself (a refusal must leave its entry, so the gate in front asks only what a reader of the list has)
@@ -255,6 +258,14 @@ public static class CliRoutePolicy
         if (!path.StartsWith(link + "/", StringComparison.Ordinal)) return false;
         var rest = path[(link.Length + 1)..];
         return rest.Length > 0 && !rest.Contains('/') && rest != "code";
+    }
+
+    /// <summary>The paths under <c>/events</c> of an action: <c>groups/&lt;g&gt;/pause|resume|purge|dead-letters/replay-all|discard-all</c> and <c>dead-letters/replay|discard</c>.</summary>
+    private static bool IsEventAction(string rest)
+    {
+        var parts = rest.Split('/');
+        if (parts is ["dead-letters", "replay" or "discard"]) return true;
+        return parts is ["groups", _, "pause" or "resume" or "purge"] || parts is ["groups", _, "dead-letters", "replay-all" or "discard-all"];
     }
 
     private static bool HttpMethodsEquals(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);

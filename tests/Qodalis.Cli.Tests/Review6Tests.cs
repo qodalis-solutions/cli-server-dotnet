@@ -123,4 +123,43 @@ public class Review6Tests
             lock (audit.Entries) Assert.Contains(audit.Entries, e => e.Event == $"events.{action}" && e.Target.StartsWith("test.queue failed broker away"));
         }
     }
+
+    /// <summary>Section 34: the route policy lets <c>events:read</c> reach the actions, the handler asks <c>events:operate</c>; nothing else under /events gets wider.</summary>
+    [Fact]
+    public void R6_TheRoutePolicy_LetsEventsReadReachTheActions_AndNothingElse()
+    {
+        string? Need(string method, string path) => Qodalis.Cli.Security.CliRoutePolicy.Resolve(method, path).Permission;
+        foreach (var path in new[] { "groups/a.b/pause", "groups/a.b/resume", "groups/a.b/purge", "groups/a.b/dead-letters/replay-all", "groups/a.b/dead-letters/discard-all", "dead-letters/replay", "dead-letters/discard" })
+            Assert.Equal("events:read", Need("POST", $"{E}/{path}"));
+        // reading stays admin
+        foreach (var path in new[] { "groups", "dead-letters", "connections", "subscribers", "stats", "scheduled" })
+            Assert.Equal("events:admin", Need("GET", $"{E}/{path}"));
+        Assert.Equal("events:admin", Need("POST", $"{E}/types"));
+        Assert.Equal("events:admin", Need("DELETE", $"{E}/types/app:x"));
+        Assert.Equal("events:publish", Need("POST", $"{E}/publish"));
+        Assert.Equal("events:admin", Need("POST", $"{E}/dead-letters/other"));
+        Assert.Equal("events:admin", Need("POST", $"{E}/groups"));
+    }
+
+    [Fact]
+    public async Task R6_AHolderOfEventsOperateWithoutEventsAdmin_UsesTheActions_AndARefusalIsAudited()
+    {
+        var audit = new R5Audit();
+        await using var h = await UsersTestHost.StartAsync(configureServices: s => s.AddSingleton<Qodalis.Cli.Abstractions.Audit.IAuditStore>(audit));
+        h.Service<CliEventBus>().Subscribe("t:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "test.queue" });
+        var root = await h.RootTokenAsync();
+        var operate = await h.UserWithPermissionsAsync(root, "evop", "events:read", "events:operate");
+        var reader = await h.UserWithPermissionsAsync(root, "evread", "events:read");
+        string[] Entries() { lock (audit.Entries) return [.. audit.Entries.Select(e => $"{e.Event}|{e.Username}|{e.Target}")]; }
+        Assert.Equal(HttpStatusCode.OK, (await h.Client.SendAsync(As(HttpMethod.Post, $"{E}/groups/test.queue/pause", operate))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await h.Client.SendAsync(As(HttpMethod.Post, $"{E}/groups/test.queue/resume", operate))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await h.Client.SendAsync(As(HttpMethod.Post, $"{E}/dead-letters/replay", operate, new { group = "test.queue" }))).StatusCode);
+        // the list is still admin
+        Assert.Equal(HttpStatusCode.Forbidden, (await h.Client.SendAsync(As(HttpMethod.Get, $"{E}/groups", operate))).StatusCode);
+        // a reader reaches the handler, which refuses and audits
+        Assert.Equal(HttpStatusCode.Forbidden, (await h.Client.SendAsync(As(HttpMethod.Post, $"{E}/groups/test.queue/pause", reader))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await h.Client.SendAsync(As(HttpMethod.Post, $"{E}/dead-letters/discard", reader, new { group = "test.queue" }))).StatusCode);
+        Assert.Contains("events.group.pause|evread|test.queue refused forbidden", Entries());
+        Assert.Contains("events.discard|evread|test.queue refused forbidden", Entries());
+    }
 }
