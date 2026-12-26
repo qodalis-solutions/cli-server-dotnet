@@ -59,7 +59,8 @@ public static class FlowStepCache
                 break;
             case JsonObject obj:
                 var members = obj.Where(p => p.Key != null).ToList();
-                if (sort) members = [.. members.OrderBy(p => Encoding.UTF8.GetBytes(p.Key), ByteOrder)];
+                // Canonical: UTF-8 byte order. JSON.stringify: the integer-like keys first in ascending order, the others as they were written (what JavaScript does to an object)
+                members = sort ? [.. members.OrderBy(p => Encoding.UTF8.GetBytes(p.Key), ByteOrder)] : JsPropertyOrder(members);
                 text.Append('{');
                 var first = true;
                 foreach (var (name, member) in members)
@@ -88,6 +89,18 @@ public static class FlowStepCache
                 else text.Append(value.ToJsonString(Measure));
                 break;
         }
+    }
+
+    /// <summary>The order JavaScript gives an object's own keys: canonical array indexes (<c>0</c> to <c>4294967294</c>, no leading zero) ascending, then the others in insertion order.</summary>
+    private static List<KeyValuePair<string, JsonNode?>> JsPropertyOrder(List<KeyValuePair<string, JsonNode?>> members)
+    {
+        static bool Index(string key, out uint value)
+        {
+            value = 0;
+            return key.Length > 0 && key.Length <= 10 && (key == "0" || key[0] != '0') && key.All(char.IsAsciiDigit) && uint.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value != uint.MaxValue;
+        }
+        var indexes = members.Where(m => Index(m.Key, out _)).OrderBy(m => { Index(m.Key, out var v); return v; }).ToList();
+        return indexes.Count == 0 ? members : [.. indexes, .. members.Where(m => !Index(m.Key, out _))];
     }
 
     private sealed class ByteOrderComparer : IComparer<byte[]>
@@ -165,8 +178,19 @@ public static class FlowStepCache
         if (value == null) return fallback;
         if (FlowExpression.IsString(value, out var text)) return text;
         if (FlowExpression.IsNumber(value, out var number)) return JsNumber(number);
-        return JsStringify(value);
+        return JsString(value);
     }
+
+    /// <summary>JavaScript's <c>String(value)</c> for an array, an object or a boolean: an array joins its elements with a comma (null as nothing), an object is <c>[object Object]</c>.</summary>
+    private static string JsString(JsonNode? value) => value switch
+    {
+        null => "",
+        JsonArray array => string.Join(",", array.Select(JsString)),
+        JsonObject => "[object Object]",
+        _ when FlowExpression.IsString(value, out var text) => text,
+        _ when FlowExpression.IsNumber(value, out var number) => JsNumber(number),
+        _ => JsStringify(value),
+    };
 
     /// <summary>
     /// The canonical JSON of the request a step is about to make, taken from its rendered config (templates and secrets resolved): for HTTP <c>{ body, headers, method, url }</c>
