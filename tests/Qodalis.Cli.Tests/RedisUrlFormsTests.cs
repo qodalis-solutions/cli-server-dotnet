@@ -11,7 +11,7 @@ public sealed class RedisUrlFormsTests
     public static IEnumerable<object[]> Parsers() =>
     [
         [(Func<string, ConfigurationOptions>)RedisCacheStore.ParseUrl],
-        [(Func<string, ConfigurationOptions>)RedisConfigClient.ParseUrl],
+        [(Func<string, ConfigurationOptions>)(u => RedisConfigClient.ParseUrl(u))],
         [(Func<string, ConfigurationOptions>)RedisDataExplorerProvider.ParseConnection],
     ];
 

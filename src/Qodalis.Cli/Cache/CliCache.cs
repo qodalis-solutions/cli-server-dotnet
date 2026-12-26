@@ -221,9 +221,29 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         }
     }
 
-    private void Ok()
+    private int _probing;
+
+    /// <summary>
+    /// A call worked. While the entry is failing that is not proof the store is back (a hybrid answers hits from its memory with Redis down): the entry turns ok only when
+    /// the store answers a ping, one probe at a time.
+    /// </summary>
+    private async Task Ok()
     {
-        if (Interlocked.Exchange(ref _failing, 0) == 1) _health?.ReportOk(HealthId);
+        if (Volatile.Read(ref _failing) == 0) return;
+        if (Interlocked.Exchange(ref _probing, 1) == 1) return;
+        try
+        {
+            await Store.PingAsync();
+            if (Interlocked.Exchange(ref _failing, 0) == 1) _health?.ReportOk(HealthId);
+        }
+        catch (Exception)
+        {
+            // still down: the entry stays failing
+        }
+        finally
+        {
+            Volatile.Write(ref _probing, 0);
+        }
     }
 
     private void Fail(Exception ex)
@@ -237,7 +257,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         try
         {
             var result = await call();
-            Ok();
+            await Ok();
             return result;
         }
         catch (Exception ex)
@@ -562,7 +582,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
             try
             {
                 release = await Store.LockAsync(key, (int)lockFor.TotalMilliseconds);
-                Ok();
+                await Ok();
             }
             catch (Exception ex)
             {
