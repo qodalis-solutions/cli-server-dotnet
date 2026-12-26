@@ -111,6 +111,11 @@ public sealed class UpdateChecker : IDisposable
     /// <summary>The key of the last result in the namespace <c>admin</c> of the cache.</summary>
     public const string CacheKey = "updates";
 
+    /// <summary>The key whose cross-copy lock makes one copy check at a time (contract 36), and how long it is held.</summary>
+    public const string CheckLockKey = "updates-check";
+
+    public const int LockSeconds = 60;
+
     /// <summary>The Console tab the update notifications open.</summary>
     public const string Link = "/plugins?tab=updates";
 
@@ -169,19 +174,22 @@ public sealed class UpdateChecker : IDisposable
     }
 
     /// <summary>Checks now; a check already running is joined.</summary>
-    public async Task<CliUpdatesResult> CheckAsync()
+    public Task<CliUpdatesResult> CheckAsync() => CheckAsync(force: true);
+
+    /// <summary>Checks; <paramref name="force"/> is a check somebody asked for (a scheduled one takes the kept result when it is younger than 0.9 intervals). A check already running is joined.</summary>
+    public async Task<CliUpdatesResult> CheckAsync(bool force)
     {
         Task<CliUpdatesResult> running;
-        lock (_lock) running = _running ??= Task.Run(RunAndClearAsync);
+        lock (_lock) running = _running ??= Task.Run(() => RunAndClearAsync(force));
         await running;
         return Result();
     }
 
-    private async Task<CliUpdatesResult> RunAndClearAsync()
+    private async Task<CliUpdatesResult> RunAndClearAsync(bool force)
     {
         try
         {
-            return await CheckSharedAsync();
+            return await CheckSharedAsync(force);
         }
         finally
         {
@@ -192,21 +200,30 @@ public sealed class UpdateChecker : IDisposable
     private ICliCache? Cache => _sources.Cache?.Invoke();
 
     /// <summary>
-    /// A check that keeps its result in the cache (<c>admin:updates</c>, twice the interval): the entry is dropped first so the check really runs, and
-    /// <c>GetOrCreate</c> lets one copy of a shared cache do it while the others wait for its result and take it.
+    /// A check that keeps its result in the cache (<c>admin:updates</c>, twice the interval). One copy checks at a time (contract 36): the check runs under the cache's cross-copy lock
+    /// of the key <c>admin:updates-check</c> (held for 60 seconds), and a copy that does not get it waits for the result of the one that has it and takes that. The kept result is never
+    /// deleted first (a copy that is late would throw away what another just stored); <paramref name="force"/> is a check somebody asked for, a scheduled one takes the kept result instead
+    /// when it is younger than 0.9 intervals, also when it was stored while this copy waited for the lock. A check that failed (the result has an error) is not stored: the next one runs again.
     /// </summary>
-    private async Task<CliUpdatesResult> CheckSharedAsync()
+    private async Task<CliUpdatesResult> CheckSharedAsync(bool force)
     {
         if (Cache is not { } cache) return await RunAsync(_stopping.Token);
         var ran = false;
-        await cache.DeleteAsync(CacheKey);
-        var kept = await cache.GetOrCreateAsync(CacheKey, async () =>
+        var kept = await cache.GetOrCreateAsync(CheckLockKey, async () =>
         {
+            if (!force && await cache.GetAsync<CliUpdatesResult>(CacheKey) is { Found: true, Value: { CheckedAt: { } at } recent }
+                && DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var checkedAt)
+                && (_time.GetUtcNow() - checkedAt).TotalMilliseconds < _options.Interval.TotalMilliseconds * 0.9)
+                return recent;
             ran = true;
             var result = await RunAsync(_stopping.Token);
             result.Checking = false;
+            if (string.IsNullOrEmpty(result.Error))
+                await cache.SetAsync(CacheKey, result, new CliCacheOptions { Ttl = (int)Math.Max(1, Math.Ceiling(2 * _options.Interval.TotalSeconds)) });
             return result;
-        }, new CliCacheOptions { Ttl = (int)Math.Max(1, Math.Ceiling(2 * _options.Interval.TotalSeconds)) });
+        },
+        // The result is kept for a second only: what copies that were waiting for the lock take; the real entry is admin:updates
+        new CliCacheOptions { Ttl = 1, LockSeconds = LockSeconds });
         if (!ran) Adopt(kept);
         return Result();
     }
@@ -264,7 +281,7 @@ public sealed class UpdateChecker : IDisposable
             if (mine == null || string.CompareOrdinal(at, mine) > 0) Adopt(kept);
             return Result();
         }
-        return await CheckAsync();
+        return await CheckAsync(force: false);
     }
 
     /// <summary>

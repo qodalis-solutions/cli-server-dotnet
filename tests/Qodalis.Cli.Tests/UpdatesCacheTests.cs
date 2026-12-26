@@ -82,6 +82,8 @@ public sealed class UpdatesCacheTests : IAsyncLifetime
         Assert.Single(b.Feed.Calls);
         // A reads what B just wrote
         Assert.Equal(b.Checker.Result().CheckedAt, (await a.Checker.CurrentAsync()).CheckedAt);
+        // a forced check runs (a check that another copy finished in the last second is the one it takes)
+        time.Advance(TimeSpan.FromSeconds(2));
         await a.Checker.CheckAsync();
         Assert.Equal(2, a.Feed.Calls.Count);
     }
@@ -106,12 +108,76 @@ public sealed class UpdatesCacheTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ItShowsOnTheCacheStats_UnderTheAdminNamespace()
+    public async Task ItShowsOnTheCacheStats_UnderTheAdminNamespace_TheResultAndTheOneSecondMarkerTheWaitingCopiesTake()
     {
         var time = new FakeTimeProvider();
         var a = NewCopy(new SharedMemoryCacheStore(time), time);
         await a.Checker.CheckAsync();
         var stats = await a.Cache.StatisticsAsync();
-        Assert.Equal(1, stats.Namespaces.First(n => n.Name == "admin").Entries);
+        Assert.Equal(2, stats.Namespaces.First(n => n.Name == "admin").Entries);
+        Assert.NotNull(await a.Cache.EntryAsync("admin:updates"));
+    }
+
+    // ------------------------------------------------------------------ one copy checks (contract 36)
+
+    [Fact]
+    public async Task TwoCopiesThatTickTogether_OneAsksNuGet_BothEndWithTheResult()
+    {
+        var time = new FakeTimeProvider();
+        var store = new SharedMemoryCacheStore(time, locks: true);
+        var a = NewCopy(store, time);
+        var b = NewCopy(store, time);
+        var gate = new TaskCompletionSource();
+        a.Feed.Gate = gate.Task;
+        b.Feed.Gate = gate.Task;
+        var first = a.Checker.CheckIfDueAsync();
+        var second = b.Checker.CheckIfDueAsync();
+        // the copy that got the lock is inside its fetch; the other one waits for it
+        Assert.True(await CopyServer.UntilAsync(() => a.Feed.Calls.Count + b.Feed.Calls.Count == 1));
+        Assert.True(await CopyServer.UntilAsync(() => store.LockRequests.Count >= 2));
+        gate.SetResult();
+        var results = await Task.WhenAll(first, second);
+        Assert.Equal(1, a.Feed.Calls.Count + b.Feed.Calls.Count);
+        Assert.All(results, r => Assert.Equal("1.0.0-beta.99", r.Server?.Latest));
+    }
+
+    [Fact]
+    public async Task TheCheckTakesTheCacheLockFor60Seconds_BeforeItFetches_AndNeverDeletesTheKeptResultFirst()
+    {
+        var time = new FakeTimeProvider();
+        var store = new SharedMemoryCacheStore(time, locks: true);
+        var a = NewCopy(store, time);
+        await a.Checker.CheckAsync();
+        time.Advance(TimeSpan.FromSeconds(2)); // the one-second marker of the first check is gone
+        await a.Checker.CheckAsync();
+        Assert.Equal(2, a.Feed.Calls.Count);
+        Assert.NotEmpty(store.LockRequests);
+        Assert.All(store.LockRequests, ms => Assert.Equal(60_000, ms));
+        Assert.DoesNotContain("admin:updates", store.Deleted);
+        Assert.Empty(store.Deleted);
+    }
+
+    [Fact]
+    public async Task ACopyThatChecksLate_ReadsWhatTheOtherStored_InsteadOfFetching()
+    {
+        var time = new FakeTimeProvider();
+        var store = new SharedMemoryCacheStore(time, locks: true);
+        var a = NewCopy(store, time);
+        var b = NewCopy(store, time);
+        await a.Checker.CheckIfDueAsync();
+        var read = await b.Checker.CheckIfDueAsync();
+        Assert.Empty(b.Feed.Calls);
+        Assert.Equal("1.0.0-beta.99", read.Server?.Latest);
+    }
+
+    [Fact]
+    public async Task ACheckThatFailed_IsNotStored()
+    {
+        var time = new FakeTimeProvider();
+        var a = NewCopy(new SharedMemoryCacheStore(time, locks: true), time);
+        a.Feed.Down = true;
+        var result = await a.Checker.CheckAsync();
+        Assert.False(string.IsNullOrEmpty(result.Error));
+        Assert.Null(await a.Cache.EntryAsync("admin:updates"));
     }
 }
