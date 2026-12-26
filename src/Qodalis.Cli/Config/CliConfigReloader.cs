@@ -183,16 +183,22 @@ public sealed class CliConfigReloader : IDisposable
     private async Task ReloadAsync(ICliReloadableConfigProvider provider, string sectionId, CancellationToken ct)
     {
         var key = $"{provider.Id}.{sectionId}";
-        Retry? pending;
+        // The retry slot of a section is changed only under the lock, and a timer that leaves it is disposed there: two reloads of one section at once leave one timer
         lock (_lock)
         {
-            _retries.TryGetValue(key, out pending);
+            if (_retries.TryGetValue(key, out var waiting) && waiting.Timer != null)
+            {
+                waiting.Timer.Dispose();
+                waiting.Timer = null;
+            }
         }
-        pending?.Timer?.Dispose();
         try
         {
             await provider.ReloadSectionAsync(sectionId, ct);
-            lock (_lock) _retries.Remove(key);
+            lock (_lock)
+            {
+                if (_retries.Remove(key, out var done)) done.Timer?.Dispose();
+            }
             bool recovered;
             lock (_failing) recovered = _failing.Remove(key) && _failing.Count == 0;
             if (recovered) _health?.ReportOk(HealthId);
@@ -206,12 +212,26 @@ public sealed class CliConfigReloader : IDisposable
             lock (_lock)
             {
                 if (_stopped) return;
-                var attempts = pending?.Attempts ?? 0;
+                var attempts = 0;
+                if (_retries.TryGetValue(key, out var known))
+                {
+                    attempts = known.Attempts;
+                    known.Timer?.Dispose();
+                }
                 var retry = new Retry { Attempts = attempts + 1 };
-                retry.Timer = _time.CreateTimer(_ => _ = ReloadAsync(provider, sectionId, CancellationToken.None), null,
+                retry.Timer = _time.CreateTimer(_ => RetryFired(provider, sectionId), null,
                     RetryDelay(attempts, _retryBase, _retryMax), Timeout.InfiniteTimeSpan);
                 _retries[key] = retry;
             }
         }
+    }
+
+    private void RetryFired(ICliReloadableConfigProvider provider, string sectionId)
+    {
+        lock (_lock)
+        {
+            if (_stopped) return;
+        }
+        _ = ReloadAsync(provider, sectionId, CancellationToken.None);
     }
 }
