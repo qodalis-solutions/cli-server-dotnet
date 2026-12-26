@@ -69,6 +69,7 @@ public sealed partial class CliEventBus
     {
         var stats = await _transport.StatsAsync(ct);
         var list = new List<CliEventGroupInfo>();
+        var consumersOf = ConsumersSnapshot?.Invoke() ?? ConsumersOf;
         foreach (var g in stats.Groups.Where(g => !IsInstanceGroup(g.Group)))
         {
             CliEventGroup? local;
@@ -81,7 +82,7 @@ public sealed partial class CliEventBus
                 Parallel = local != null ? (local.Batch != null ? 1 : local.Parallel) : CliEventGroups.DefaultParallel,
                 RatePerSecond = local?.RatePerSecond,
                 MaxAttempts = local?.MaxAttempts ?? g.MaxAttempts ?? CliEventGroups.DefaultAttempts,
-                Pending = g.Pending, InFlight = g.InFlight, Dead = g.Dead, Consumers = ConsumersOf?.Invoke(g.Group) ?? (local is { Consume: true } ? 1 : 0),
+                Pending = g.Pending, InFlight = g.InFlight, Dead = g.Dead, Consumers = consumersOf?.Invoke(g.Group) ?? (local is { Consume: true } ? 1 : 0),
             });
         }
         return list;

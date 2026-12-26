@@ -102,7 +102,7 @@ public sealed class EventQueuesTests
     }
 
     [Fact]
-    public async Task APausedGroupThatIsFull_RefusesPublishes_InsteadOfDeadLetteringWhatNobodyTried()
+    public async Task APausedGroupThatIsFull_TakesNoMore_InsteadOfDeadLetteringWhatNobodyTried()
     {
         var (bus, transport, _) = Make(o => o = o);
         var small = new MemoryEventTransport(new MemoryEventTransportOptions { MaxPending = 3 });
@@ -111,8 +111,8 @@ public sealed class EventQueuesTests
         await tight.StartAsync();
         await tight.SetGroupStateAsync("test.full", true);
         for (var i = 0; i < 3; i++) await tight.PublishAsync("p:x");
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => small.PublishAsync([new CliEvent { Type = "p:x" }]));
-        Assert.Contains("test.full", refused.Message);
+        // only that group's delivery is lost (section 32): the publish itself does not fail, nothing is dead-lettered
+        await small.PublishAsync([new CliEvent { Type = "p:x" }]);
         Assert.Equal(0, (await tight.ListGroupsAsync()).Single().Dead);
         Assert.Equal(3, (await tight.ListGroupsAsync()).Single().Pending);
         _ = (bus, transport);

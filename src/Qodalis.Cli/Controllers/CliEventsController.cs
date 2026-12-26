@@ -37,13 +37,16 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
         try
         {
             var type = body["type"] is JsonValue t && t.TryGetValue<string>(out var s) ? s : null;
+            // data is an object when it is given (an array or a string is not published as an empty event)
+            if (body["data"] != null && body["data"] is not JsonObject) return BadRequest(new { error = "data is an object", code = "invalid_request" });
             // A delay (contract 28.1): notBefore or delaySeconds, not both; the event waits in the scheduled events store until it is due
             var (id, due) = await api.PublishAsync(type ?? "", body["data"] as JsonObject, body["notBefore"], body["delaySeconds"], Caller, ct);
             return StatusCode(201, due is { } at ? new { id, type, notBefore = CliScheduledEvents.Iso(at) } : (object)new { id, type });
         }
         catch (CliEventsApiException e)
         {
-            return Fail(e);
+            // One shape on this route, as on the other servers: { error: <message>, code }; a bad type is invalid_request
+            return StatusCode(e.Status, new { error = e.Message, code = e.Code == "invalid_type" ? "invalid_request" : e.Code, issues = e.Details });
         }
         catch (CliEventScheduleException e)
         {
@@ -303,7 +306,9 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
     {
         try
         {
-            return Ok(new { replayed = await api.ReplayAsync(Str(body, "group"), Ids(body), Str(body, "confirm"), Caller, ct) });
+            if (BadIds(body)) return BadRequest(new { error = "ids is a non-empty list of ids", code = "invalid_request" });
+            var done = await api.ReplayAsync(Str(body, "group"), Ids(body), Str(body, "confirm"), Str(body, "before"), Caller, ct);
+            return Answered("replayed", done);
         }
         catch (CliEventsApiException e)
         {
@@ -317,7 +322,9 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
     {
         try
         {
-            return Ok(new { discarded = await api.DiscardAsync(Str(body, "group"), Ids(body), Str(body, "confirm"), Caller, ct) });
+            if (BadIds(body)) return BadRequest(new { error = "ids is a non-empty list of ids", code = "invalid_request" });
+            var done = await api.DiscardAsync(Str(body, "group"), Ids(body), Str(body, "confirm"), Str(body, "before"), Caller, ct);
+            return Answered("discarded", done);
         }
         catch (CliEventsApiException e)
         {
@@ -327,7 +334,21 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
 
     private static string? Str(JsonObject body, string name) => body[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
-    private static IReadOnlyList<string>? Ids(JsonObject body) => body["ids"] is JsonArray a ? [.. a.Select(i => i?.GetValue<string>() ?? "")] : null;
+    private IActionResult Answered(string key, CliEventsApi.CliDeadLetterAnswer done)
+    {
+        var answer = new JsonObject { [key] = done.Count };
+        if (done.More != null)
+        {
+            answer["more"] = done.More;
+            answer["before"] = done.Before;
+        }
+        return Ok(answer);
+    }
+
+    /// <summary><c>ids</c> is given but is not a non-empty list of text.</summary>
+    private static bool BadIds(JsonObject body) => body["ids"] is { } ids && (ids is not JsonArray a || a.Count == 0 || a.Any(i => i is not JsonValue v || !v.TryGetValue<string>(out _)));
+
+    private static IReadOnlyList<string>? Ids(JsonObject body) => body["ids"] is JsonArray a ? [.. a.Select(i => i!.GetValue<string>())] : null;
 
     private object Project(CliEventDeadLetter d) => new { id = d.Id, group = d.Group, attempts = d.Attempts, error = d.Error, failedAt = d.FailedAt, @event = api.View(d.Event, true) };
 }

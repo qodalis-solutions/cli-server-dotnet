@@ -141,6 +141,7 @@ public class CliCopiesController(CliCopiesService copies, CliReadiness readiness
 {
     /// <summary>The server is up.</summary>
     [HttpGet("live")]
+    [HttpHead("live")]
     public IActionResult Live()
     {
         Response.Headers.CacheControl = "no-store";
@@ -149,6 +150,7 @@ public class CliCopiesController(CliCopiesService copies, CliReadiness readiness
 
     /// <summary>The stores, the transport and the plugins are started; 503 with no body until then.</summary>
     [HttpGet("ready")]
+    [HttpHead("ready")]
     public IActionResult Ready()
     {
         Response.Headers.CacheControl = "no-store";
@@ -175,7 +177,8 @@ public class CliCopiesController(CliCopiesService copies, CliReadiness readiness
             items = copies.Copies().Select(c => new
             {
                 instanceId = c.InstanceId, self = c.Self, role = c.Role, version = c.Version, startedAt = c.StartedAt, host = c.Host, heartbeatAge = c.HeartbeatAge, plugins = c.Plugins,
-                runs = new { jobs = c.Runs.Jobs, flows = c.Runs.Flows, outbox = c.Runs.Outbox, groups = c.Runs.Groups },
+                // a JsonObject keeps the members that are null (the plugin is not mounted on that copy), as the other servers do
+                runs = new System.Text.Json.Nodes.JsonObject { ["jobs"] = c.Runs.Jobs, ["flows"] = c.Runs.Flows, ["outbox"] = c.Runs.Outbox, ["groups"] = System.Text.Json.JsonSerializer.SerializeToNode(c.Runs.Groups) },
                 health = c.Health.Select(h => h.Error == null ? (object)new { id = h.Id, name = h.Name } : new { id = h.Id, name = h.Name, error = h.Error }),
                 status = c.Cores is { } cores ? (object)new { cpu = c.Cpu, cores, memory = c.Memory } : new { cpu = c.Cpu, memory = c.Memory },
             }),

@@ -103,6 +103,17 @@ public sealed class EfCoreScheduledEventStore(IDbContextFactory<EventsDbContext>
     }
 
     /// <summary>
+    /// The advisory lock key of one table (section 32): a 64-bit FNV-1a hash of its purpose and its schema-qualified name, so deployments or schemas that share a database do not
+    /// serialize on one constant, and unrelated code that takes advisory locks does not collide with it by accident. Stable across processes.
+    /// </summary>
+    public static long LockKey(string? schema, string table)
+    {
+        var hash = 14695981039346656037UL;
+        foreach (var b in System.Text.Encoding.UTF8.GetBytes($"qcli-scheduled-events:{schema}.{table}")) hash = (hash ^ b) * 1099511628211UL;
+        return unchecked((long)hash);
+    }
+
+    /// <summary>
     /// One conditional insert: the row goes in only while the table is under <c>MaxRows</c> and the caller under <c>MaxOwnerRows</c> (the counts are part of the statement, so the caps
     /// hold without a count-then-insert gap; on PostgreSQL an advisory lock makes the count and the insert one step across copies). The same id answers <c>Exists</c>.
     /// </summary>
@@ -151,7 +162,7 @@ public sealed class EfCoreScheduledEventStore(IDbContextFactory<EventsDbContext>
             {
                 // Two concurrent statements both count the table before either inserts (read committed): one advisory lock per table makes the count and the insert one step across copies
                 await using var tx = await db.Database.BeginTransactionAsync(ct);
-                await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(7243901)", ct);
+                await db.Database.ExecuteSqlRawAsync($"SELECT pg_advisory_xact_lock({LockKey(entity.GetSchema(), entity.GetTableName()!)})", ct);
                 await db.Database.ExecuteSqlRawAsync(sql, parameters, ct);
                 await tx.CommitAsync(ct);
             }

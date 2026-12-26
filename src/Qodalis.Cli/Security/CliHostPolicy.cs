@@ -66,6 +66,10 @@ public static class CliHostPolicy
     {
         var options = context.RequestServices.GetService<CliServerOptions>();
         if (options == null || !Enforcing(options, context.RequestServices)) return false;
+        // The probes of a load balancer or an ingress come with whatever Host it sends; they answer a fixed word and reveal nothing (contract 29.1 and section 32)
+        if ((HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+            && context.Request.Path.Value?.TrimEnd('/') is { } probe
+            && (probe.Equals("/api/v1/qcli/status/live", StringComparison.OrdinalIgnoreCase) || probe.Equals("/api/v1/qcli/status/ready", StringComparison.OrdinalIgnoreCase))) return false;
         if (context.Request.Host.HasValue && !Knows(options, context.Request.Host.Host)) return true;
         // With forwarded hosts trusted (the host configured ForwardedHeaders with XForwardedHost) the app builds its URLs from the forwarded host, so that one
         // must be allowed as well as the Host the connection carries (contract 23). When the forwarded-headers middleware ran before this guard, the

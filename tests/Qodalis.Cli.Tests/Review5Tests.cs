@@ -382,4 +382,72 @@ public class Review5Tests
             Assert.False(declared.History);
         }
     }
+
+    /// <summary>Section 32, the shared vectors: <c>system: true</c> is honoured for the core and the fixed list of official plugin ids, never for a name that only starts like one.</summary>
+    [Fact]
+    public void R5_OfficialPlugins_AreAFixedList_SharedWithTheOtherServers()
+    {
+        using var stream = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("events-vectors.2026-12-26-review5-vectors.json")!;
+        var vectors = JsonNode.Parse(stream)!["officialPlugins"]!;
+        // Every case of the shared list, with this server's name for the same id (Node's scoped package names are ids here; "flows" alone is an id here too)
+        const string Scope = "@qodalis/cli-server-plugin-";
+        foreach (var c in vectors["cases"]!.AsArray())
+        {
+            var source = c!["source"]!.GetValue<string>();
+            var expected = c["official"]!.GetValue<bool>();
+            if (source == "flows") continue;
+            var mine = source.StartsWith(Scope, StringComparison.Ordinal) ? source[Scope.Length..] : source;
+            Assert.Equal(expected, CliEventSubscribers.MaySetSystem(mine));
+        }
+        // The ids this server has from the shared list, and the names it must not honour
+        foreach (var id in vectors["ids"]!.AsArray().Select(i => i!.GetValue<string>()).Where(i => CliEventSubscribers.OfficialPluginIds.Contains(i)))
+            Assert.True(CliEventSubscribers.MaySetSystem(id), id);
+        Assert.True(CliEventSubscribers.MaySetSystem("Qodalis.Cli.Plugin.Flows"));
+        Assert.True(CliEventSubscribers.MaySetSystem("core"));
+        foreach (var name in new[] { "Qodalis.Cli.Plugin.Evil", "Qodalis.Cli.Plugin.Flows.Extra", "Qodalis.Cli.Anything", "Qodalis.Cli.Plugin", "evil", "flows-extra", "" })
+            Assert.False(CliEventSubscribers.MaySetSystem(name), name);
+        // every id has an assembly name and nothing else is in the table
+        Assert.Equal(CliEventSubscribers.OfficialPluginIds.Order(), CliEventSubscribers.OfficialAssemblies.Keys.Order());
+    }
+
+    /// <summary>The ids of the list match the plugin folders of this repository (a new plugin must be added to the list on purpose).</summary>
+    [Fact]
+    public void R5_OfficialPluginIds_AreThePluginsOfThisRepository()
+    {
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
+        var plugins = Path.Combine(root, "plugins");
+        if (!Directory.Exists(plugins)) return;
+        var folders = Directory.GetDirectories(plugins).Select(Path.GetFileName).Where(n => Directory.GetFiles(Path.Combine(plugins, n!), "*.csproj").Length > 0).Order().ToList();
+        Assert.Equal(folders, CliEventSubscribers.OfficialPluginIds.Order());
+    }
+
+    /// <summary>Section 32: the PostgreSQL advisory lock of the scheduled events is one key per table, not one constant for the database.</summary>
+    [Fact]
+    public void R5_TheAdvisoryLockKey_IsDerivedFromTheTable()
+    {
+        var a = Qodalis.Cli.Plugin.Events.EfCore.EfCoreScheduledEventStore.LockKey(null, "QcliScheduledEvents");
+        Assert.Equal(a, Qodalis.Cli.Plugin.Events.EfCore.EfCoreScheduledEventStore.LockKey(null, "QcliScheduledEvents"));
+        Assert.NotEqual(a, Qodalis.Cli.Plugin.Events.EfCore.EfCoreScheduledEventStore.LockKey(null, "other_ScheduledEvents"));
+        Assert.NotEqual(a, Qodalis.Cli.Plugin.Events.EfCore.EfCoreScheduledEventStore.LockKey("tenant2", "QcliScheduledEvents"));
+        Assert.NotEqual(7243901L, a);
+    }
+
+    /// <summary>Section 32: a malformed entry of a provider is left out, the answer is incomplete, and the route does not fail.</summary>
+    [Fact]
+    public async Task R5_AMalformedProviderEntry_IsLeftOut_AndTheAnswerIsIncomplete()
+    {
+        var registry = new CliEventSubscribersRegistry(() => null, () => []);
+        registry.ForSource("Qodalis.Cli.Plugin.Flows").Register(null, _ => Task.FromResult<IReadOnlyList<CliEventSubscriberDraft>>(
+        [
+            new CliEventSubscriberDraft("handler", "a:*"),
+            null!,
+            new CliEventSubscriberDraft("webhook", "a:*"),
+            new CliEventSubscriberDraft("handler", ""),
+            new CliEventSubscriberDraft("flow-wait", "a:*", Count: -1),
+            new CliEventSubscriberDraft("flow", "user:*", "f1", "Welcome", "/flows/f1", ReadPermission: "flows:read"),
+        ]));
+        var (entries, incomplete) = await registry.CollectAsync();
+        Assert.True(incomplete);
+        Assert.Equal(["a:*", "user:*"], entries.Select(e => e.Pattern).Order());
+    }
 }

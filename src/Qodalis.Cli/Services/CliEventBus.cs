@@ -130,6 +130,9 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     /// <summary>How many copies consume a group, from their heartbeats (contract 29.1); set by the copies service. Without it only this copy counts.</summary>
     public Func<string, int>? ConsumersOf { get; set; }
 
+    /// <summary>One read of the copies' heartbeats that answers <c>ConsumersOf</c> for many groups (a groups list builds them once, not once per group).</summary>
+    public Func<Func<string, int>>? ConsumersSnapshot { get; set; }
+
     /// <summary>The groups this copy consumes (what its heartbeat says).</summary>
     public IReadOnlyList<string> ConsumedGroups()
     {
