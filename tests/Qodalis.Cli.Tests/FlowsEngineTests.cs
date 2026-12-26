@@ -955,7 +955,8 @@ public class FlowsEngineTests
     [Fact]
     public async Task ARunWaiting30Days_EndsCancelledOnTheNextTickAfterCancel()
     {
-        var e = new FlowsEnv(new FlowsEnvOptions { MaxRunSeconds = 100 * 86_400 });
+        // The test asserts that the clock never moved: a quiet moment of a slow process must not push it
+        var e = new FlowsEnv(new FlowsEnvOptions { MaxRunSeconds = 100 * 86_400 }) { AdvanceClock = false };
         var flow = await e.AddFlowAsync(Chain(S("w", "control.wait", """{"duration":"30d"}"""), S("s", "control.set", """{"values":{"a":1}}""")));
         var run = await e.AddRunAsync(flow);
         await e.Worker.TickAsync();
