@@ -146,6 +146,9 @@ public sealed partial class CliEventBus
     {
         var info = await RequireGroupAsync(name, ct);
         Confirmed(info, confirm);
+        // A `before` that is given must be a time that can be read (contract 34): it was ignored before
+        if (before != null && (before.Length > 40 || CliScheduledEvents.ParseRealIso(before) is null))
+            throw new CliEventGroupException(400, "invalid_request", "before is a time, as returned by the previous call");
         var runBefore = before != null && CliScheduledEvents.ParseRealIso(before) is { } asked ? CliScheduledEvents.Iso(asked) : CliEventWire.FormatTime(_time.GetUtcNow().UtcDateTime);
         var count = replay ? await _transport.ReplayAsync(name, null, DeadLetterBatch, runBefore, ct) : await _transport.DiscardAsync(name, null, DeadLetterBatch, runBefore, ct);
         var more = false;

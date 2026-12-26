@@ -76,7 +76,7 @@ public sealed partial class CliEventsApi
     public Task<OperateResult> ActOnAllDeadLettersAsync(string group, bool replay, string? confirm, string? before, CliPrincipal? principal, CancellationToken ct = default) =>
         OperateGroupAsync(replay ? "events.group.replay-all" : "events.group.discard-all", group, principal, async () =>
         {
-            var done = await bus.ActOnAllDeadLettersAsync(group, replay, confirm, before is { Length: <= 40 } ? before : null, ct);
+            var done = await bus.ActOnAllDeadLettersAsync(group, replay, confirm, before, ct);
             return (new { group, count = done.Count, more = done.More, before = done.Before }, $"{done.Count}{(done.More ? "+" : "")}");
         });
 

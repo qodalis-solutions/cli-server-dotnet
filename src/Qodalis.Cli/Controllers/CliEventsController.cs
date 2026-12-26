@@ -93,7 +93,9 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
     {
         static string? Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
         var query = Request.Query;
-        return (query.TryGetValue("confirm", out var c) ? c.ToString() : Text(body?["confirm"]), query.TryGetValue("before", out var b) ? b.ToString() : Text(body?["before"]));
+        // A `before` in the body that is not text is passed on as one that cannot be read (400), not ignored
+        var bodyBefore = body is JsonObject o && o.ContainsKey("before") ? Text(o["before"]) ?? CliEventsApi.UnreadableBefore : null;
+        return (query.TryGetValue("confirm", out var c) ? c.ToString() : Text(body?["confirm"]), query.TryGetValue("before", out var b) ? b.ToString() : bodyBefore);
     }
 
     private IActionResult Operated(CliEventsApi.OperateResult r) => StatusCode(r.Status, r.Body);
@@ -306,13 +308,13 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
     {
         try
         {
-            if (BadIds(body)) return BadRequest(new { error = "ids is a non-empty list of ids", code = "invalid_request" });
-            var done = await api.ReplayAsync(Str(body, "group"), Ids(body), Str(body, "confirm"), Str(body, "before"), Caller, ct);
+            var done = await api.ReplayAsync(body, Caller, ct);
             return Answered("replayed", done);
         }
         catch (CliEventsApiException e)
         {
-            return Fail(e);
+            // The shape of the group actions: { error: message, code }
+            return StatusCode(e.Status, new { error = e.Message, code = e.Code });
         }
     }
 
@@ -322,17 +324,15 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
     {
         try
         {
-            if (BadIds(body)) return BadRequest(new { error = "ids is a non-empty list of ids", code = "invalid_request" });
-            var done = await api.DiscardAsync(Str(body, "group"), Ids(body), Str(body, "confirm"), Str(body, "before"), Caller, ct);
+            var done = await api.DiscardAsync(body, Caller, ct);
             return Answered("discarded", done);
         }
         catch (CliEventsApiException e)
         {
-            return Fail(e);
+            // The shape of the group actions: { error: message, code }
+            return StatusCode(e.Status, new { error = e.Message, code = e.Code });
         }
     }
-
-    private static string? Str(JsonObject body, string name) => body[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     private IActionResult Answered(string key, CliEventsApi.CliDeadLetterAnswer done)
     {
@@ -344,11 +344,6 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
         }
         return Ok(answer);
     }
-
-    /// <summary><c>ids</c> is given but is not a non-empty list of text.</summary>
-    private static bool BadIds(JsonObject body) => body["ids"] is { } ids && (ids is not JsonArray a || a.Count == 0 || a.Any(i => i is not JsonValue v || !v.TryGetValue<string>(out _)));
-
-    private static IReadOnlyList<string>? Ids(JsonObject body) => body["ids"] is JsonArray a ? [.. a.Select(i => i!.GetValue<string>())] : null;
 
     private object Project(CliEventDeadLetter d) => new { id = d.Id, group = d.Group, attempts = d.Attempts, error = d.Error, failedAt = d.FailedAt, @event = api.View(d.Event, true) };
 }

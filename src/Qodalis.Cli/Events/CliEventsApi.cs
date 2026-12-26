@@ -146,20 +146,47 @@ public sealed partial class CliEventsApi(CliEventBus bus, CliEventCatalog catalo
         return await bus.DeadLettersAsync(group!, page, size, ct);
     }
 
-    /// <summary>Puts dead letters of a group back (section 32: the rules of the group actions).</summary>
-    public Task<CliDeadLetterAnswer> ReplayAsync(string? group, IReadOnlyList<string>? ids, string? confirm, string? before, CliPrincipal? principal, CancellationToken ct = default) => ActOnDeadLettersAsync(true, group, ids, confirm, before, principal, ct);
+    /// <summary>What <c>before</c> is set to when the body gave one that is not text: the bus refuses it as a time that cannot be read.</summary>
+    public const string UnreadableBefore = "\u0000";
 
-    /// <summary>Discards dead letters of a group (section 32: the rules of the group actions).</summary>
-    public Task<CliDeadLetterAnswer> DiscardAsync(string? group, IReadOnlyList<string>? ids, string? confirm, string? before, CliPrincipal? principal, CancellationToken ct = default) => ActOnDeadLettersAsync(false, group, ids, confirm, before, principal, ct);
+    /// <summary>Puts dead letters of a group back (section 32 and 34: the rules of the group actions).</summary>
+    public Task<CliDeadLetterAnswer> ReplayAsync(string? group, IReadOnlyList<string>? ids, string? confirm, string? before, CliPrincipal? principal, CancellationToken ct = default) => ActOnDeadLettersAsync(true, group, () => (ids, before), confirm, principal, ct);
+
+    /// <summary>Discards dead letters of a group (section 32 and 34: the rules of the group actions).</summary>
+    public Task<CliDeadLetterAnswer> DiscardAsync(string? group, IReadOnlyList<string>? ids, string? confirm, string? before, CliPrincipal? principal, CancellationToken ct = default) => ActOnDeadLettersAsync(false, group, () => (ids, before), confirm, principal, ct);
+
+    /// <summary>The body of the older route (<c>{ group, ids?, confirm?, before? }</c>), read after the permission is checked (section 34).</summary>
+    public Task<CliDeadLetterAnswer> ReplayAsync(JsonObject body, CliPrincipal? principal, CancellationToken ct = default) => ActOnDeadLettersAsync(true, Text(body, "group"), () => ReadBody(body), Text(body, "confirm"), principal, ct);
+
+    /// <summary>The body of the older route (<c>{ group, ids?, confirm?, before? }</c>), read after the permission is checked (section 34).</summary>
+    public Task<CliDeadLetterAnswer> DiscardAsync(JsonObject body, CliPrincipal? principal, CancellationToken ct = default) => ActOnDeadLettersAsync(false, Text(body, "group"), () => ReadBody(body), Text(body, "confirm"), principal, ct);
+
+    private static string? Text(JsonObject body, string name) => body[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    /// <summary><c>ids</c> absent is the whole group; present it is a non-empty list of text (<c>[]</c> and <c>null</c> are refused); <c>before</c> present is passed on to be read as a time.</summary>
+    private static (IReadOnlyList<string>? Ids, string? Before) ReadBody(JsonObject body)
+    {
+        IReadOnlyList<string>? ids = null;
+        if (body.ContainsKey("ids"))
+        {
+            if (body["ids"] is not JsonArray a || a.Count == 0 || a.Any(i => i is not JsonValue v || !v.TryGetValue<string>(out _)))
+                throw new CliEventGroupException(400, "invalid_request", "ids is a non-empty list of ids; leave it out for the whole group");
+            ids = [.. a.Select(i => i!.GetValue<string>())];
+        }
+        string? before = null;
+        if (body.ContainsKey("before")) before = body["before"] is JsonValue b && b.TryGetValue<string>(out var text) ? text : UnreadableBefore;
+        return (ids, before);
+    }
 
     /// <summary>What a replay or discard did: <see cref="Count"/>, and for the form without ids whether more are left (<see cref="More"/>) and the time the run began (<see cref="Before"/>).</summary>
     public sealed record CliDeadLetterAnswer(int Count, bool? More = null, string? Before = null);
 
     /// <summary>
-    /// The older replay and discard by ids: they need <c>events:operate</c> (a caller of a server without sign-in is refused where that permission needs one), <c>confirm</c> for a system group, at most
-    /// <see cref="CliEventBus.DeadLetterBatch"/> ids a call, and every attempt is audited, the refusals too. Without ids it is the group's replay-all or discard-all.
+    /// The older replay and discard by ids: they need <c>events:operate</c> (checked before the body; a caller of a server without sign-in is refused where that permission needs one), <c>confirm</c> for a system group,
+    /// at most <see cref="CliEventBus.DeadLetterBatch"/> ids a call, and every attempt is audited: what was done, the refusals (a body that cannot be read too) and a failure of the transport, which is answered 500 <c>action_failed</c>.
+    /// Without ids it is the group's replay-all or discard-all.
     /// </summary>
-    private async Task<CliDeadLetterAnswer> ActOnDeadLettersAsync(bool replay, string? group, IReadOnlyList<string>? ids, string? confirm, string? before, CliPrincipal? principal, CancellationToken ct)
+    private async Task<CliDeadLetterAnswer> ActOnDeadLettersAsync(bool replay, string? group, Func<(IReadOnlyList<string>? Ids, string? Before)> readBody, string? confirm, CliPrincipal? principal, CancellationToken ct)
     {
         var eventName = replay ? "events.replay" : "events.discard";
         var shown = Printable(group is { Length: > 200 } ? group[..200] : group ?? "");
@@ -170,6 +197,16 @@ public sealed partial class CliEventsApi(CliEventBus bus, CliEventCatalog catalo
         }
         if (!Can(principal, OperatePermission)) throw await Refuse(403, "forbidden", $"forbidden: missing permission {OperatePermission}");
         if (string.IsNullOrEmpty(group)) throw await Refuse(400, "group_required", "group is required");
+        IReadOnlyList<string>? ids;
+        string? before;
+        try
+        {
+            (ids, before) = readBody();
+        }
+        catch (CliEventGroupException e)
+        {
+            throw await Refuse(e.Status, e.Code, e.Message);
+        }
         if (ids is { Count: > CliEventBus.DeadLetterBatch }) throw await Refuse(400, "too_many_ids", $"at most {CliEventBus.DeadLetterBatch} ids a call");
         try
         {
@@ -178,7 +215,7 @@ public sealed partial class CliEventsApi(CliEventBus bus, CliEventCatalog catalo
             CliDeadLetterAnswer answer;
             if (ids == null)
             {
-                var run = await bus.ActOnAllDeadLettersAsync(group, replay, confirm, before is { Length: <= 40 } ? before : null, ct);
+                var run = await bus.ActOnAllDeadLettersAsync(group, replay, confirm, before, ct);
                 answer = new CliDeadLetterAnswer(run.Count, run.More, run.Before);
             }
             else answer = new CliDeadLetterAnswer(replay ? await bus.ReplayAsync(group, ids, ct) : await bus.DiscardAsync(group, ids, ct));
@@ -188,6 +225,13 @@ public sealed partial class CliEventsApi(CliEventBus bus, CliEventCatalog catalo
         catch (CliEventGroupException e)
         {
             throw await Refuse(e.Status, e.Code, e.Message);
+        }
+        catch (Exception e) when (e is not OperationCanceledException and not CliEventsApiException)
+        {
+            // The detail of a failure goes to the audit entry, never to the caller
+            var detail = Printable(e.Message);
+            await AuditAsync(eventName, principal, $"{shown} failed {(detail.Length > 200 ? detail[..200] : detail)}");
+            throw new CliEventsApiException(500, "action_failed", $"{shown}: the action failed");
         }
     }
 
