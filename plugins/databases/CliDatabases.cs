@@ -74,9 +74,10 @@ public sealed class CliDatabases
     private static readonly Dictionary<string, string> DialectLabels = new() { ["postgres"] = "PostgreSQL", ["mysql"] = "MySQL", ["mssql"] = "SQL Server", ["sqlite"] = "SQLite" };
 
     /// <summary>
-    /// Lists every database as <c>databases:&lt;name&gt;</c> in the health list (contract 37): <c>unknown</c> until a session was opened on it (a migration run, stats, the
-    /// overview, the flow step), <c>ok</c> after one opened, <c>failing</c> when opening one failed. The stores of other plugins that keep their own tables in the database
-    /// (Entity Framework contexts on its connection string) do not go through these sessions and are not seen here.
+    /// Lists every database as <c>databases:&lt;name&gt;</c> in the health list (contract 37): <c>unknown</c> until a session was opened on it (the start-up probe, a migration run,
+    /// stats, the overview, the flow step), <c>ok</c> after one opened, <c>failing</c> when opening one failed. The stores of other plugins that keep their own tables in the database
+    /// (Entity Framework contexts on its connection string) do not go through these sessions and are not seen here: that is why the plugin probes each database once at start
+    /// (<see cref="ProbeAsync"/>), so a database the server's own stores use is <c>ok</c> (or <c>failing</c>) right after the start, as in the Node server, whose stores share the connection.
     /// </summary>
     private void ListInHealth()
     {
@@ -94,6 +95,26 @@ public sealed class CliDatabases
             }
             runner.Health = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(health, $"databases:{runner.Name}", $"Database: {runner.Name}", label);
         }
+    }
+
+    /// <summary>
+    /// Opens (and closes) one session on every database, so each health entry says whether it can be reached; the failure is on the entry, never thrown. Run in the background at
+    /// start, so a database that does not answer never delays the server.
+    /// </summary>
+    public async Task ProbeAsync(CancellationToken ct = default)
+    {
+        await Task.WhenAll(_runners.Values.Select(async runner =>
+        {
+            try
+            {
+                await runner.WithSessionAsync(_ => Task.FromResult(0), ct);
+            }
+            catch (Exception ex)
+            {
+                // The entry carries the failure (a connection that did not open); a probe that was cancelled says nothing
+                _logger?.LogDebug(ex, "databases: the start-up probe of {Database} did not open a session", runner.Name);
+            }
+        }));
     }
 
     /// <summary>Takes the entries out of the health list (the plugin stops).</summary>
