@@ -1082,9 +1082,9 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
                 foreach (var part in ids.Chunk(400))
                 {
                     var batch = part.ToList();
-                    await db.Set<EventDeliveryEntity>().Where(d => d.Status == Pending && (d.LeaseUntil == null || string.Compare(d.LeaseUntil, now) < 0) && batch.Contains(d.Id)).ExecuteDeleteAsync(ct);
+                    // What was deleted, not what was selected: another copy may have claimed a row in between
+                    total += await db.Set<EventDeliveryEntity>().Where(d => d.Status == Pending && (d.LeaseUntil == null || string.Compare(d.LeaseUntil, now) < 0) && batch.Contains(d.Id)).ExecuteDeleteAsync(ct);
                 }
-                total += ids.Count;
                 if (ids.Count < 1000) return total;
             }
             finally

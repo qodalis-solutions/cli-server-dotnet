@@ -147,19 +147,22 @@ public sealed partial class CliEventsApi(CliEventBus bus, CliEventCatalog catalo
     }
 
     /// <summary>Puts dead letters of a group back (section 32: the rules of the group actions).</summary>
-    public Task<int> ReplayAsync(string? group, IReadOnlyList<string>? ids, string? confirm, CliPrincipal? principal, CancellationToken ct = default) => ActOnDeadLettersAsync(true, group, ids, confirm, principal, ct);
+    public Task<CliDeadLetterAnswer> ReplayAsync(string? group, IReadOnlyList<string>? ids, string? confirm, string? before, CliPrincipal? principal, CancellationToken ct = default) => ActOnDeadLettersAsync(true, group, ids, confirm, before, principal, ct);
 
     /// <summary>Discards dead letters of a group (section 32: the rules of the group actions).</summary>
-    public Task<int> DiscardAsync(string? group, IReadOnlyList<string>? ids, string? confirm, CliPrincipal? principal, CancellationToken ct = default) => ActOnDeadLettersAsync(false, group, ids, confirm, principal, ct);
+    public Task<CliDeadLetterAnswer> DiscardAsync(string? group, IReadOnlyList<string>? ids, string? confirm, string? before, CliPrincipal? principal, CancellationToken ct = default) => ActOnDeadLettersAsync(false, group, ids, confirm, before, principal, ct);
+
+    /// <summary>What a replay or discard did: <see cref="Count"/>, and for the form without ids whether more are left (<see cref="More"/>) and the time the run began (<see cref="Before"/>).</summary>
+    public sealed record CliDeadLetterAnswer(int Count, bool? More = null, string? Before = null);
 
     /// <summary>
     /// The older replay and discard by ids: they need <c>events:operate</c> (a caller of a server without sign-in is refused where that permission needs one), <c>confirm</c> for a system group, at most
     /// <see cref="CliEventBus.DeadLetterBatch"/> ids a call, and every attempt is audited, the refusals too. Without ids it is the group's replay-all or discard-all.
     /// </summary>
-    private async Task<int> ActOnDeadLettersAsync(bool replay, string? group, IReadOnlyList<string>? ids, string? confirm, CliPrincipal? principal, CancellationToken ct)
+    private async Task<CliDeadLetterAnswer> ActOnDeadLettersAsync(bool replay, string? group, IReadOnlyList<string>? ids, string? confirm, string? before, CliPrincipal? principal, CancellationToken ct)
     {
         var eventName = replay ? "events.replay" : "events.discard";
-        var shown = Printable(group is { Length: > 64 } ? group[..64] : group ?? "");
+        var shown = Printable(group is { Length: > 200 } ? group[..200] : group ?? "");
         async Task<CliEventsApiException> Refuse(int status, string code, string message)
         {
             await AuditAsync(eventName, principal, $"{shown} refused {code}");
@@ -172,11 +175,15 @@ public sealed partial class CliEventsApi(CliEventBus bus, CliEventCatalog catalo
         {
             var info = await bus.RequireGroupAsync(group, ct);
             CliEventBus.Confirmed(info, confirm);
-            var count = ids == null
-                ? (await bus.ActOnAllDeadLettersAsync(group, replay, confirm, null, ct)).Count
-                : replay ? await bus.ReplayAsync(group, ids, ct) : await bus.DiscardAsync(group, ids, ct);
-            await AuditAsync(eventName, principal, $"{shown}: {count}");
-            return count;
+            CliDeadLetterAnswer answer;
+            if (ids == null)
+            {
+                var run = await bus.ActOnAllDeadLettersAsync(group, replay, confirm, before is { Length: <= 40 } ? before : null, ct);
+                answer = new CliDeadLetterAnswer(run.Count, run.More, run.Before);
+            }
+            else answer = new CliDeadLetterAnswer(replay ? await bus.ReplayAsync(group, ids, ct) : await bus.DiscardAsync(group, ids, ct));
+            await AuditAsync(eventName, principal, $"{shown}: {answer.Count}{(answer.More == true ? "+" : "")}");
+            return answer;
         }
         catch (CliEventGroupException e)
         {

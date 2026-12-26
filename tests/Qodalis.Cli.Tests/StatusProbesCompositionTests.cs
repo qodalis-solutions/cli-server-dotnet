@@ -62,6 +62,10 @@ public sealed class StatusProbesCompositionTests
         Assert.Equal(HttpStatusCode.OK, live.StatusCode);
         Assert.Equal("""{"status":"ok"}""", await live.Content.ReadAsStringAsync());
 
+        // HEAD answers like GET without a body (section 32)
+        var head = await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, $"{V1}/status/live"));
+        Assert.Equal(HttpStatusCode.OK, head.StatusCode);
+
         var ready = HttpStatusCode.ServiceUnavailable;
         for (var i = 0; i < 100 && ready != HttpStatusCode.OK; i++)
         {
@@ -69,6 +73,7 @@ public sealed class StatusProbesCompositionTests
             if (ready != HttpStatusCode.OK) await Task.Delay(50);
         }
         Assert.Equal(HttpStatusCode.OK, ready);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, $"{V1}/status/ready"))).StatusCode);
 
         if (users || admin)
         {

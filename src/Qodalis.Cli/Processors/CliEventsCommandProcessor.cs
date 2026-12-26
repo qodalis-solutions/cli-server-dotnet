@@ -186,14 +186,17 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                 }
                 catch (Events.CliEventsApiException e) { o.Error($"Error: {e.Message}"); return 1; }
             }));
-            list.Add(new Sub("replay", "Puts the dead letters of a group back (events replay --group <name> [--id <a,b>])", [Qodalis.Cli.Security.CliRoutePolicy.EventsOperate], [P("group", "The group"), P("id", "Dead letter ids, comma separated, at most 500 (default: up to 500)"), P("confirm", "The group name again: a system group needs it")], async (c, o, ct) =>
+            list.Add(new Sub("replay", "Puts dead letters of a group back (events replay --group <name> --id <a,b> | --all)", [Qodalis.Cli.Security.CliRoutePolicy.EventsOperate], [P("group", "The group"), P("id", "Dead letter ids, comma separated, at most 500"), P("all", "Every dead letter of the group, up to 500 a call", CommandParameterType.Boolean), P("confirm", "The group name again: a system group needs it")], async (c, o, ct) =>
             {
-                try { return await Done(o, $"Replayed {await Api().ReplayAsync(Group(c), Ids(c), Confirm(c), who(), ct)}."); }
+                if (Ids(c) == null && !Flag(c, "all")) { o.Error("Error: give --id <a,b> or --all"); return 1; }
+                try { return await Done(o, $"Replayed {(await Api().ReplayAsync(Group(c), Ids(c), Confirm(c), null, who(), ct)).Count}."); }
                 catch (Events.CliEventsApiException e) { o.Error($"Error: {e.Message}"); return 1; }
             }));
-            list.Add(new Sub("discard", "Discards the dead letters of a group (events discard --group <name> [--id <a,b>])", [Qodalis.Cli.Security.CliRoutePolicy.EventsOperate], [P("group", "The group"), P("id", "Dead letter ids, comma separated, at most 500 (default: up to 500)"), P("confirm", "The group name again: a system group needs it")], async (c, o, ct) =>
+            list.Add(new Sub("discard", "Discards dead letters of a group (events discard --group <name> --id <a,b> | --all, with --yes)", [Qodalis.Cli.Security.CliRoutePolicy.EventsOperate], [P("group", "The group"), P("id", "Dead letter ids, comma separated, at most 500"), P("all", "Every dead letter of the group, up to 500 a call", CommandParameterType.Boolean), P("yes", "Confirms the discard", CommandParameterType.Boolean), P("confirm", "The group name again: a system group needs it")], async (c, o, ct) =>
             {
-                try { return await Done(o, $"Discarded {await Api().DiscardAsync(Group(c), Ids(c), Confirm(c), who(), ct)}."); }
+                if (Ids(c) == null && !Flag(c, "all")) { o.Error("Error: give --id <a,b> or --all"); return 1; }
+                if (!Flag(c, "yes")) { o.Error("Error: discarding cannot be undone: add --yes"); return 1; }
+                try { return await Done(o, $"Discarded {(await Api().DiscardAsync(Group(c), Ids(c), Confirm(c), null, who(), ct)).Count}."); }
                 catch (Events.CliEventsApiException e) { o.Error($"Error: {e.Message}"); return 1; }
             }));
             list.Add(new Sub("groups", "The event groups, which are the queues: state, depth and limits (events groups [--q <text>])", [Qodalis.Cli.Security.CliRoutePolicy.EventsAdmin], [P("q", "Text in the group, pattern or title"), .. paging], async (c, o, ct) =>

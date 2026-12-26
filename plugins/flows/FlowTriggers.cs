@@ -668,7 +668,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 {
                     Id = $"flows.dropped:{flowId}", Level = CliAttentionLevels.Warning, Source = "flows",
                     Title = $"{entry.Name} dropped {total.ToString("N0", CultureInfo.InvariantCulture)} starts in the last hour",
-                    Detail = "Its queue limit (maxQueued), its overlap setting or the start queue was full", Count = total, Time = now, Path = $"/flows/{entry.Name}",
+                    Detail = "Its queue limit (maxQueued), its overlap setting or the start queue was full", Count = total, Time = now, Path = $"/flows/{Uri.EscapeDataString(entry.Name)}",
                 });
             }
         }
@@ -676,14 +676,14 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
             items.Add(new CliAttentionItem
             {
                 Id = $"flows.filter:{flowId}", Level = CliAttentionLevels.Error, Source = "flows", Title = $"{entry.Name}: the trigger filter does not parse",
-                Detail = $"{entry.Message}. The trigger is switched off until the filter is fixed.", Path = $"/flows/{entry.Name}",
+                Detail = $"{entry.Message}. The trigger is switched off until the filter is fixed.", Path = $"/flows/{Uri.EscapeDataString(entry.Name)}",
             });
         if (_options.Jobs == null)
             foreach (var row in Index.ScheduleRows())
                 items.Add(new CliAttentionItem
                 {
                     Id = $"flows.schedule:{row.Id}", Level = CliAttentionLevels.Warning, Source = "flows", Title = $"{row.Name}: its schedule trigger is not running",
-                    Detail = "The jobs plugin is not installed, so schedule triggers are unavailable", Path = $"/flows/{row.Name}",
+                    Detail = "The jobs plugin is not installed, so schedule triggers are unavailable", Path = $"/flows/{Uri.EscapeDataString(row.Name)}",
                 });
         return items;
     }

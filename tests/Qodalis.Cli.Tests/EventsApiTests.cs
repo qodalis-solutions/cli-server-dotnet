@@ -37,11 +37,18 @@ public sealed class EventsApiTests
         var (ok, body) = await Call(h, HttpMethod.Post, "/publish", new { type = "shop:order", data = new { id = "o1" } });
         Assert.Equal(201, ok);
         Assert.False(string.IsNullOrEmpty(body.GetProperty("id").GetString()));
-        Assert.Equal("invalid_data", (await Call(h, HttpMethod.Post, "/publish", new { type = "shop:order", data = new { } })).Body.GetProperty("error").GetString());
+        Assert.Equal("invalid_data", (await Call(h, HttpMethod.Post, "/publish", new { type = "shop:order", data = new { } })).Body.GetProperty("code").GetString());
         var (reserved, reservedBody) = await Call(h, HttpMethod.Post, "/publish", new { type = "shop:internal" });
-        Assert.Equal((403, "reserved_event_type"), (reserved, reservedBody.GetProperty("error").GetString()));
+        Assert.Equal((403, "reserved_event_type"), (reserved, reservedBody.GetProperty("code").GetString()));
         Assert.Equal(201, (await Call(h, HttpMethod.Post, "/publish", new { type = "free:thing" })).Status);
-        Assert.Equal(400, (await Call(h, HttpMethod.Post, "/publish", new { type = "nonsense" })).Status);
+        var (nonsense, nonsenseBody) = await Call(h, HttpMethod.Post, "/publish", new { type = "nonsense" });
+        Assert.Equal((400, "invalid_request"), (nonsense, nonsenseBody.GetProperty("code").GetString()));
+        // data is an object when it is given
+        foreach (var data in new object[] { new[] { 1 }, "text", 5 })
+        {
+            var (status, wrong) = await Call(h, HttpMethod.Post, "/publish", new { type = "free:thing", data });
+            Assert.Equal((400, "invalid_request"), (status, wrong.GetProperty("code").GetString()));
+        }
         var history = h.Service<CliEventBus>().History();
         Assert.Equal("manual", history.First(e => e.Type == "shop:order").Source);
     }
@@ -184,7 +191,7 @@ public sealed class EventsApiTests
     {
         await using var h = await Host();
         var (status, body) = await Call(h, HttpMethod.Post, "/publish", new { type = "free:" + new string('x', 300) });
-        Assert.Equal((400, "invalid_event"), (status, body.GetProperty("error").GetString()));
+        Assert.Equal((400, "invalid_event"), (status, body.GetProperty("code").GetString()));
         Assert.Equal(400, (await Call(h, HttpMethod.Post, "/publish", new { type = "free:big", data = new { blob = new string('y', 300_000) } })).Status);
         Assert.Equal(201, (await Call(h, HttpMethod.Post, "/publish", new { type = "free:timed", data = new { timestamp = "2001-02-03T04:05:06Z" } })).Status);
         var timed = h.Service<CliEventBus>().History().Single(e => e.Type == "free:timed");

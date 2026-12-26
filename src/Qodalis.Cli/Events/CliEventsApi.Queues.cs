@@ -12,7 +12,7 @@ public sealed partial class CliEventsApi
 
     /// <summary>Control characters out of text printed to a terminal or an audit entry (an event type is data someone published).</summary>
     public static string Printable(string? value) =>
-        string.Concat((value ?? "").Select(c => c <= '\u001f' || (c >= '\u007f' && c <= '\u009f') ? ' ' : c));
+        string.Concat((value ?? "").Select(c => c <= '\u001f' || (c >= '\u007f' && c <= '\u009f') || c is '\u2028' or '\u2029' || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format ? ' ' : c));
 
     /// <summary>The groups (<c>GET /events/groups</c>) that match <paramref name="q"/> in the group, pattern, title or source, sorted by name.</summary>
     public async Task<IReadOnlyList<CliEventGroupInfo>> GroupsAsync(string? q, CancellationToken ct = default)
@@ -30,7 +30,7 @@ public sealed partial class CliEventsApi
     /// </summary>
     public async Task<OperateResult> OperateGroupAsync(string eventName, string group, CliPrincipal? principal, Func<Task<(object Body, string Audit)>> action)
     {
-        var shown = Printable(group.Length > 64 ? group[..64] : group);
+        var shown = Printable(group.Length > 200 ? group[..200] : group);
         if (!Can(principal, OperatePermission))
         {
             await AuditAsync(eventName, principal, $"{shown} refused forbidden");

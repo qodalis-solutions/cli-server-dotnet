@@ -58,6 +58,7 @@ public sealed class CliCopiesService : IDisposable
         _startedAt = Now();
         Host = CliCopyHeartbeats.Clean(JsonValue.Create(source.Host ?? Environment.MachineName));
         bus.ConsumersOf = ConsumersOf;
+        bus.ConsumersSnapshot = () => { var heartbeats = Heartbeats(); return group => CliCopyProblems.ConsumersOf(heartbeats, group); };
     }
 
     /// <summary>This copy's host name.</summary>

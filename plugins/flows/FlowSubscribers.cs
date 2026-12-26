@@ -19,10 +19,10 @@ internal sealed class FlowSubscribersHost(IFlowsStore store, ICliEventSubscriber
         Add(registrar.Register(FlowTriggers.Group, async ct =>
             [.. (await store.ListTriggerFlowsAsync(ct))
                 .Where(row => row.Trigger.Type == "trigger.event" && !string.IsNullOrEmpty(row.Trigger.Event))
-                .Select(row => new CliEventSubscriberDraft(CliEventSubscriberKinds.Flow, row.Trigger.Event!, row.Id, row.Name, $"/flows/{row.Id}", ReadPermission: FlowsPermissions.Read))]));
+                .Select(row => new CliEventSubscriberDraft(CliEventSubscriberKinds.Flow, row.Trigger.Event!, row.Id, row.Name, $"/flows/{Uri.EscapeDataString(row.Id)}", ReadPermission: FlowsPermissions.Read))]));
         Add(registrar.Register(FlowEventWaiters.Group, async ct =>
             [.. (await store.EventWaitCountsAsync(CliEventSubscribers.MaxWaitEntries, ct))
-                .Select(w => new CliEventSubscriberDraft(CliEventSubscriberKinds.FlowWait, w.Type, w.FlowId, w.FlowName, $"/flows/{w.FlowId}", Count: w.Count, ReadPermission: FlowsPermissions.Read))]));
+                .Select(w => new CliEventSubscriberDraft(CliEventSubscriberKinds.FlowWait, w.Type, w.FlowId, w.FlowName, $"/flows/{Uri.EscapeDataString(w.FlowId)}", Count: w.Count, ReadPermission: FlowsPermissions.Read))]));
         return Task.CompletedTask;
     }
 

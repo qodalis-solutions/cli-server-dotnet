@@ -78,6 +78,13 @@ public sealed class CliEventSubscribersRegistry(
             var source = registrations[i].Source;
             foreach (var d in drafts!)
             {
+                // A malformed entry (null, an unknown kind, no pattern, a negative count) is left out and the answer says it is incomplete; it never fails the route
+                if (!IsValid(d))
+                {
+                    incomplete = true;
+                    logger?.LogWarning("events: a malformed subscriber entry of {Source} is left out", source);
+                    continue;
+                }
                 entries.Add(new CliEventSubscriber
                 {
                     Kind = d.Kind, Pattern = d.Pattern, Source = source, Id = d.Id, Title = d.Title, Link = d.Link, Group = d.Group, Count = d.Count,
@@ -103,6 +110,15 @@ public sealed class CliEventSubscribersRegistry(
         foreach (var (pattern, count) in perPattern) entries.Add(new CliEventSubscriber { Kind = CliEventSubscriberKinds.Socket, Pattern = pattern, Source = "core", Count = count });
         return (entries, incomplete);
     }
+
+    private static readonly HashSet<string> KnownKinds = new(StringComparer.Ordinal)
+    {
+        CliEventSubscriberKinds.Flow, CliEventSubscriberKinds.FlowWait, CliEventSubscriberKinds.Job, CliEventSubscriberKinds.Handler, CliEventSubscriberKinds.Socket,
+    };
+
+    /// <summary>A known kind, a non-empty pattern and a count of 0 or more (the shared vectors of section 32).</summary>
+    private static bool IsValid(CliEventSubscriberDraft? d) =>
+        d != null && d.Kind != null && KnownKinds.Contains(d.Kind) && !string.IsNullOrWhiteSpace(d.Pattern) && (d.Count is null or >= 0);
 
     private async Task<(IReadOnlyList<CliEventSubscriberDraft>? Drafts, string? Error)> AskAsync(Registration registration, CancellationToken ct)
     {

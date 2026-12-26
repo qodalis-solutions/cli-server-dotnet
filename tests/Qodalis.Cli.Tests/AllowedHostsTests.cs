@@ -43,6 +43,20 @@ public sealed class AllowedHostsTests
     }
 
     [Fact]
+    public async Task TheProbes_AnswerForAnyHost_OnAServerWithoutSignIn()
+    {
+        await using var h = await ConfigTestHost.StartAsync();
+        foreach (var path in new[] { "/api/v1/qcli/status/live", "/api/v1/qcli/status/ready" })
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Host = "lb.internal.example:8047";
+            Assert.NotEqual(HttpStatusCode.Forbidden, (await h.Client.SendAsync(request)).StatusCode);
+        }
+        // everything else of that host is still refused
+        Assert.Equal(HttpStatusCode.Forbidden, (await Get(h, "lb.internal.example:8047")).StatusCode);
+    }
+
+    [Fact]
     public async Task WhenForwardedHostsAreTrusted_BothTheForwardedHostAndTheHostMustBeAllowed()
     {
         await using var h = await ConfigTestHost.StartAsync(cli =>
