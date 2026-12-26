@@ -317,7 +317,9 @@ public sealed class CacheAnnounceTests : IAsyncLifetime
         public bool Durable => false;
         public Task StartAsync(ICliEventTransportHost host, CancellationToken ct = default) => _inner.StartAsync(host, ct);
         public Task StopAsync(CancellationToken ct = default) => _inner.StopAsync(ct);
-        public Task PublishAsync(IReadOnlyList<CliEvent> events, CancellationToken ct = default) => Task.FromException(new InvalidOperationException("the transport is down"));
+        /// <summary>Whether a publish fails (default); set to false and the memory transport delivers.</summary>
+        public volatile bool Down = true;
+        public Task PublishAsync(IReadOnlyList<CliEvent> events, CancellationToken ct = default) => Down ? Task.FromException(new InvalidOperationException("the transport is down")) : _inner.PublishAsync(events, ct);
         public Task AddGroupAsync(CliEventGroup group, CancellationToken ct = default) => _inner.AddGroupAsync(group, ct);
         public Task RemoveGroupAsync(string name, CancellationToken ct = default) => _inner.RemoveGroupAsync(name, ct);
         public Task<CliEventTransportStats> StatsAsync(CancellationToken ct = default) => _inner.StatsAsync(ct);
@@ -347,8 +349,17 @@ public sealed class CacheAnnounceTests : IAsyncLifetime
         Assert.Equal(3, (await cache.StatisticsAsync()).AnnounceFailures);
         Assert.Single(log.Warnings);
         Assert.Contains("the transport is down", log.Warnings[0]);
-        // dropped, not kept for another try: nothing is delivered later, whatever the clock does
-        await Task.Delay(100);
+        // dropped, not kept for another try: when the transport is back, a marker published after is the first and only thing delivered
+        var delivered = new List<string>();
+        bus.Subscribe("cache:invalidated", (e, _) =>
+        {
+            lock (delivered) delivered.Add(e.Data["origin"]?.ToString() ?? "");
+            return Task.CompletedTask;
+        });
+        transport.Down = false;
+        await bus.PublishAsync("cache:invalidated", new Dictionary<string, object?> { ["origin"] = "marker", ["namespace"] = "marker", ["keys"] = new List<string> { "marker:k" } }, new CliEventAudience(Internal: true));
+        Assert.True(await UntilAsync(() => Task.FromResult(delivered.Contains("marker"))));
+        lock (delivered) Assert.Equal(["marker"], delivered);
         Assert.Equal(3, (await cache.StatisticsAsync()).AnnounceFailures);
     }
 
