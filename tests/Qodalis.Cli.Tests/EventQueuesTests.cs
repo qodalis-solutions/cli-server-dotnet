@@ -379,9 +379,10 @@ public sealed class EventQueuesTests
     {
         Assert.Equal("events:admin", CliRoutePolicy.Resolve("GET", $"{E}/groups").Permission);
         foreach (var path in new[] { "/groups/a.b/pause", "/groups/a.b/resume", "/groups/a.b/purge", "/groups/a.b/dead-letters/replay-all", "/groups/a.b/dead-letters/discard-all" })
-            Assert.Equal("events:operate", CliRoutePolicy.Resolve("POST", E + path).Permission);
-        Assert.Equal("events:operate", CliRoutePolicy.Resolve("DELETE", $"{E}/scheduled/abc").Permission);
-        Assert.Equal("events:read", CliRoutePolicy.Resolve("GET", $"{E}/scheduled").Permission);
+            Assert.Equal("events:admin", CliRoutePolicy.Resolve("POST", E + path).Permission);
+        // events:operate is checked (and a refusal audited) by the controller, not by the gate in front of it (section 32)
+        Assert.Equal("events:read", CliRoutePolicy.Resolve("DELETE", $"{E}/scheduled/abc").Permission);
+        Assert.Equal("events:admin", CliRoutePolicy.Resolve("GET", $"{E}/scheduled").Permission);
         var audit = new CapturingAudit();
         await using var h = await UsersTestHost.StartAsync(configureServices: s => s.AddSingleton<IAuditStore>(audit));
         var bus = h.Service<CliEventBus>();
@@ -400,6 +401,7 @@ public sealed class EventQueuesTests
         var denied = await Call(h.Client, HttpMethod.Post, $"{E}/groups/test.queue/pause", admin);
         Assert.Equal(HttpStatusCode.Forbidden, denied.Status);
         Assert.Contains("events:operate", denied.Body.GetRawText());
+        lock (audit.Entries) Assert.Contains("events.group.pause|evadmin|test.queue refused forbidden", audit.Entries.Select(e => $"{e.Event}|{e.Username}|{e.Target}"));
 
         var paused = await Call(h.Client, HttpMethod.Post, $"{E}/groups/test.queue/pause", operatorToken);
         Assert.Equal(HttpStatusCode.OK, paused.Status);
@@ -450,14 +452,11 @@ public sealed class EventQueuesTests
         Assert.Equal(1, asAdmin.Body.GetProperty("total").GetInt32());
         var row = asAdmin.Body.GetProperty("items")[0];
         Assert.Equal((id, "shop:secret", "manual", "evadmin", "7"), (row.GetProperty("id").GetString(), row.GetProperty("type").GetString(), row.GetProperty("source").GetString(), row.GetProperty("requestedBy").GetString(), row.GetProperty("data").GetProperty("n").GetString()));
-        // a caller outside the audience sees no row at all (the total counts what is left), and cannot cancel it
-        var asOutsider = await Call(h.Client, HttpMethod.Get, $"{E}/scheduled", publisher);
-        Assert.Equal((0, 0), (asOutsider.Body.GetProperty("total").GetInt32(), asOutsider.Body.GetProperty("items").GetArrayLength()));
+        // the list is for events:admin (section 32); a caller outside the audience cannot cancel a row
+        Assert.Equal(HttpStatusCode.Forbidden, (await Call(h.Client, HttpMethod.Get, $"{E}/scheduled", publisher)).Status);
         var hidden = await Call(h.Client, HttpMethod.Delete, $"{E}/scheduled/{id}", publisher);
         Assert.Equal((HttpStatusCode.NotFound, "unknown_scheduled"), (hidden.Status, hidden.Body.GetProperty("code").GetString()));
-        var asInside = await Call(h.Client, HttpMethod.Get, $"{E}/scheduled?type=shop:*", secretReader);
-        Assert.Equal(1, asInside.Body.GetProperty("total").GetInt32());
-        Assert.False(asInside.Body.GetProperty("items")[0].TryGetProperty("requestedBy", out _));
+        Assert.Equal(HttpStatusCode.Forbidden, (await Call(h.Client, HttpMethod.Get, $"{E}/scheduled?type=shop:*", secretReader)).Status);
         Assert.Equal(HttpStatusCode.NoContent, (await Call(h.Client, HttpMethod.Delete, $"{E}/scheduled/{id}", secretReader)).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await Call(h.Client, HttpMethod.Delete, $"{E}/scheduled/{id}", secretReader)).Status);
 

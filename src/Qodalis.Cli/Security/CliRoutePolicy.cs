@@ -214,10 +214,9 @@ public static class CliRoutePolicy
             var first = rest.Split('/')[0];
             if (first == "publish") return new(true, false, EventsPublish, false);
             if (first is "connections" or "dead-letters" or "subscribers" or "stats") return new(true, false, EventsAdmin, false);
-            // The queues (contract 28): the groups are listed with events:admin; acting on a group and cancelling a scheduled event need events:operate (the routes check it again, so a caller
-            // without it is refused with the same answer where no gate is in front); the scheduled list is read (each row is filtered by the caller's audience)
-            if (first == "groups") return new(true, false, isGet ? EventsAdmin : EventsOperate, false);
-            if (first == "scheduled" && !isGet) return new(true, false, EventsOperate, false);
+            // The queues (contract 28 and 32): the groups and the scheduled list need events:admin. Acting on a group and cancelling a scheduled event need events:operate, which the controller
+            // checks and audits itself (a refusal must leave its entry, so the gate in front asks only what a reader of the list has)
+            if (first == "groups" || (first == "scheduled" && isGet)) return new(true, false, EventsAdmin, false);
             // The numbers of one type (`/types/<type>/stats`); `/history?subscriber=` is admin too, which the route checks itself
             if (first == "types" && rest.EndsWith("/stats", StringComparison.Ordinal)) return new(true, false, EventsAdmin, false);
             // Custom types: read to list, admin to change; catalog, transport and history are read

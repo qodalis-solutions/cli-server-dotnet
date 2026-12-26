@@ -51,14 +51,21 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
         }
     }
 
-    /// <summary>The delayed events waiting for their time (contract 28.1); the data is shown only to a caller inside the event's audience, and rows outside it are left out (<c>total</c> counts what is left).</summary>
+    /// <summary>The delayed events waiting for their time (contract 28.1 and 32; <c>events:admin</c>, who sees every row).</summary>
     [HttpGet("scheduled")]
     public async Task<IActionResult> GetScheduled([FromQuery] string? type = null, CancellationToken ct = default)
     {
         CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
         if (bad != null) return bad;
-        var (items, total) = await api.ScheduledAsync(string.IsNullOrEmpty(type) ? null : type, page, size, Caller, includeChain: true, ct);
-        return Ok(new { total, items });
+        try
+        {
+            var (items, total) = await api.ScheduledAsync(string.IsNullOrEmpty(type) ? null : type, page, size, Caller, includeChain: true, ct);
+            return Ok(new { total, items });
+        }
+        catch (CliEventsApiException e)
+        {
+            return Fail(e);
+        }
     }
 
     /// <summary>Cancels a scheduled event (<c>events:operate</c>): 204, or 404 <c>unknown_scheduled</c> when it went out already or the caller could not see it.</summary>
@@ -296,7 +303,7 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
     {
         try
         {
-            return Ok(new { replayed = await api.ReplayAsync(Str(body, "group"), Ids(body), Caller, ct) });
+            return Ok(new { replayed = await api.ReplayAsync(Str(body, "group"), Ids(body), Str(body, "confirm"), Caller, ct) });
         }
         catch (CliEventsApiException e)
         {
@@ -310,7 +317,7 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
     {
         try
         {
-            return Ok(new { discarded = await api.DiscardAsync(Str(body, "group"), Ids(body), Caller, ct) });
+            return Ok(new { discarded = await api.DiscardAsync(Str(body, "group"), Ids(body), Str(body, "confirm"), Caller, ct) });
         }
         catch (CliEventsApiException e)
         {

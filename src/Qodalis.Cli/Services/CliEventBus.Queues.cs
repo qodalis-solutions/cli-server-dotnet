@@ -112,7 +112,7 @@ public sealed partial class CliEventBus
         await FindGroupAsync(name, ct) ?? throw new CliEventGroupException(404, "unknown_group", $"unknown group {name}");
 
     /// <summary>An action on a system group needs <c>confirm</c> to be the group's name (contract 28.2): an acknowledgement, not an access control.</summary>
-    private static void Confirmed(CliEventGroupInfo info, string? confirm)
+    public static void Confirmed(CliEventGroupInfo info, string? confirm)
     {
         if (info.System == true && confirm != info.Group)
             throw new CliEventGroupException(409, "confirm_required", $"{info.Group} is a system group: repeat its name as confirm to act on it");
@@ -251,29 +251,11 @@ public sealed partial class CliEventBus
         if (e != null) await PublishPreparedAsync(e, cancellationToken);
     }
 
-    /// <summary>
-    /// Lists the scheduled events (a bus pattern for the type), oldest due first. With <paramref name="visible"/>, rows it refuses are left out and the total counts what is left
-    /// (contract 30); the rows are read in pages of 200 and filtered, so the page is taken after the filter.
-    /// </summary>
-    public async Task<(IReadOnlyList<CliScheduledEvent> Items, int Total)> ListScheduledAsync(string? pattern, int page, int size, Func<CliScheduledEvent, bool>? visible = null, CancellationToken ct = default)
+    /// <summary>Lists the scheduled events (a bus pattern for the type), oldest due first, one paged query.</summary>
+    public async Task<(IReadOnlyList<CliScheduledEvent> Items, int Total)> ListScheduledAsync(string? pattern, int page, int size, CancellationToken ct = default)
     {
         if (ScheduledStore is not { } store) return ([], 0);
-        var skip = (Math.Max(page, 1) - 1) * size;
-        if (visible == null) return await store.ListAsync(pattern, skip, size, ct);
-        var items = new List<CliScheduledEvent>();
-        var total = 0;
-        for (var at = 0; ; at += 200)
-        {
-            var (chunk, all) = await store.ListAsync(pattern, at, 200, ct);
-            foreach (var e in chunk)
-            {
-                if (!visible(e)) continue;
-                if (total >= skip && items.Count < size) items.Add(e);
-                total++;
-            }
-            if (chunk.Count < 200 || at + 200 >= all) break;
-        }
-        return (items, total);
+        return await store.ListAsync(pattern, (Math.Max(page, 1) - 1) * size, size, ct);
     }
 
     /// <summary>One scheduled event that is still waiting.</summary>

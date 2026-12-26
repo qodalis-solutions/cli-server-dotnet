@@ -146,22 +146,42 @@ public sealed partial class CliEventsApi(CliEventBus bus, CliEventCatalog catalo
         return await bus.DeadLettersAsync(group!, page, size, ct);
     }
 
-    /// <summary>Puts dead letters of a group back; audited.</summary>
-    public async Task<int> ReplayAsync(string? group, IReadOnlyList<string>? ids, CliPrincipal? principal, CancellationToken ct = default)
-    {
-        await KnownGroupAsync(group, ct);
-        var count = await bus.ReplayAsync(group!, ids, ct);
-        await AuditAsync("events.replay", principal, $"{group}: {count}");
-        return count;
-    }
+    /// <summary>Puts dead letters of a group back (section 32: the rules of the group actions).</summary>
+    public Task<int> ReplayAsync(string? group, IReadOnlyList<string>? ids, string? confirm, CliPrincipal? principal, CancellationToken ct = default) => ActOnDeadLettersAsync(true, group, ids, confirm, principal, ct);
 
-    /// <summary>Discards dead letters of a group; audited.</summary>
-    public async Task<int> DiscardAsync(string? group, IReadOnlyList<string>? ids, CliPrincipal? principal, CancellationToken ct = default)
+    /// <summary>Discards dead letters of a group (section 32: the rules of the group actions).</summary>
+    public Task<int> DiscardAsync(string? group, IReadOnlyList<string>? ids, string? confirm, CliPrincipal? principal, CancellationToken ct = default) => ActOnDeadLettersAsync(false, group, ids, confirm, principal, ct);
+
+    /// <summary>
+    /// The older replay and discard by ids: they need <c>events:operate</c> (a caller of a server without sign-in is refused where that permission needs one), <c>confirm</c> for a system group, at most
+    /// <see cref="CliEventBus.DeadLetterBatch"/> ids a call, and every attempt is audited, the refusals too. Without ids it is the group's replay-all or discard-all.
+    /// </summary>
+    private async Task<int> ActOnDeadLettersAsync(bool replay, string? group, IReadOnlyList<string>? ids, string? confirm, CliPrincipal? principal, CancellationToken ct)
     {
-        await KnownGroupAsync(group, ct);
-        var count = await bus.DiscardAsync(group!, ids, ct);
-        await AuditAsync("events.discard", principal, $"{group}: {count}");
-        return count;
+        var eventName = replay ? "events.replay" : "events.discard";
+        var shown = Printable(group is { Length: > 64 } ? group[..64] : group ?? "");
+        async Task<CliEventsApiException> Refuse(int status, string code, string message)
+        {
+            await AuditAsync(eventName, principal, $"{shown} refused {code}");
+            return new CliEventsApiException(status, code, message);
+        }
+        if (!Can(principal, OperatePermission)) throw await Refuse(403, "forbidden", $"forbidden: missing permission {OperatePermission}");
+        if (string.IsNullOrEmpty(group)) throw await Refuse(400, "group_required", "group is required");
+        if (ids is { Count: > CliEventBus.DeadLetterBatch }) throw await Refuse(400, "too_many_ids", $"at most {CliEventBus.DeadLetterBatch} ids a call");
+        try
+        {
+            var info = await bus.RequireGroupAsync(group, ct);
+            CliEventBus.Confirmed(info, confirm);
+            var count = ids == null
+                ? (await bus.ActOnAllDeadLettersAsync(group, replay, confirm, null, ct)).Count
+                : replay ? await bus.ReplayAsync(group, ids, ct) : await bus.DiscardAsync(group, ids, ct);
+            await AuditAsync(eventName, principal, $"{shown}: {count}");
+            return count;
+        }
+        catch (CliEventGroupException e)
+        {
+            throw await Refuse(e.Status, e.Code, e.Message);
+        }
     }
 
     private async Task KnownGroupAsync(string? group, CancellationToken ct)

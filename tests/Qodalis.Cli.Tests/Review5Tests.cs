@@ -48,6 +48,7 @@ public class Review5Tests
 {
     private const string E = "/api/v1/qcli/events";
 
+
     private static async Task<(ServiceProvider Sp, CliEventBus Bus, string File)> OutboxAsync(ICliEventTransport transport)
     {
         var file = Path.Combine(Path.GetTempPath(), $"r5-outbox-{Guid.NewGuid():N}.db");
@@ -203,5 +204,78 @@ public class Review5Tests
             SqliteConnection.ClearAllPools();
             try { File.Delete(file); } catch { }
         }
+    }
+    /// <summary>Contract 30: every operate action is audited when it is refused. With the users middleware in front, the policy refuses events:operate before the controller audits.</summary>
+    [Fact]
+    public async Task R5_1_ARefusedPause_ThroughTheUsersMiddleware_IsAudited()
+    {
+        var audit = new R5Audit();
+        await using var h = await UsersTestHost.StartAsync(configureServices: s => s.AddSingleton<IAuditStore>(audit));
+        var bus = h.Service<CliEventBus>();
+        bus.Subscribe("t:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "test.queue" });
+        var root = await h.RootTokenAsync();
+        var admin = await h.UserWithPermissionsAsync(root, "evadmin", "events:read", "events:admin");
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{E}/groups/test.queue/purge");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", admin);
+        var response = await h.Client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        string[] entries;
+        lock (audit.Entries) entries = [.. audit.Entries.Select(e => $"{e.Event}|{e.Username}|{e.Target}")];
+        Assert.Contains("events.group.purge|evadmin|test.queue refused forbidden", entries);
+    }
+
+
+    private static HttpRequestMessage As(HttpMethod method, string url, string token, object? body = null)
+    {
+        var request = new HttpRequestMessage(method, url) { Content = body == null ? null : JsonContent.Create(body) };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        return request;
+    }
+
+    /// <summary>Section 32: the older replay and discard obey the rules of the group actions: events:operate (audited when refused), confirm for a system group, at most 500 ids.</summary>
+    [Fact]
+    public async Task R5_OldDeadLetterRoutes_ObeyTheGroupActionRules()
+    {
+        var audit = new R5Audit();
+        await using var h = await UsersTestHost.StartAsync(configureServices: s => s.AddSingleton<IAuditStore>(audit));
+        var bus = h.Service<CliEventBus>();
+        bus.Subscribe("t:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "test.queue" });
+        bus.Subscribe("s:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "sys.queue", System = true });
+        var root = await h.RootTokenAsync();
+        var admin = await h.UserWithPermissionsAsync(root, "evadmin", "events:read", "events:admin");
+        var operate = await h.UserWithPermissionsAsync(root, "evop", "events:read", "events:admin", "events:operate");
+        string[] Entries() { lock (audit.Entries) return [.. audit.Entries.Select(e => $"{e.Event}|{e.Username}|{e.Target}")]; }
+
+        // events:admin alone: refused and audited, for both routes
+        Assert.Equal(HttpStatusCode.Forbidden, (await h.Client.SendAsync(As(HttpMethod.Post, $"{E}/dead-letters/replay", admin, new { group = "test.queue" }))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await h.Client.SendAsync(As(HttpMethod.Post, $"{E}/dead-letters/discard", admin, new { group = "test.queue" }))).StatusCode);
+        Assert.Contains("events.replay|evadmin|test.queue refused forbidden", Entries());
+        Assert.Contains("events.discard|evadmin|test.queue refused forbidden", Entries());
+
+        // too many ids
+        var many = Enumerable.Range(0, 501).Select(i => $"id{i}").ToArray();
+        var tooMany = await h.Client.SendAsync(As(HttpMethod.Post, $"{E}/dead-letters/discard", operate, new { group = "test.queue", ids = many }));
+        Assert.Equal(HttpStatusCode.BadRequest, tooMany.StatusCode);
+        Assert.Contains("events.discard|evop|test.queue refused too_many_ids", Entries());
+
+        // a system group needs its name as confirm
+        var noConfirm = await h.Client.SendAsync(As(HttpMethod.Post, $"{E}/dead-letters/replay", operate, new { group = "sys.queue" }));
+        Assert.Equal(HttpStatusCode.Conflict, noConfirm.StatusCode);
+        Assert.Contains("events.replay|evop|sys.queue refused confirm_required", Entries());
+        var confirmed = await h.Client.SendAsync(As(HttpMethod.Post, $"{E}/dead-letters/replay", operate, new { group = "sys.queue", confirm = "sys.queue" }));
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        Assert.Contains("events.replay|evop|sys.queue: 0", Entries());
+    }
+
+    /// <summary>Section 32: the scheduled list needs events:admin and is not filtered by audience.</summary>
+    [Fact]
+    public async Task R5_TheScheduledList_NeedsEventsAdmin()
+    {
+        await using var h = await UsersTestHost.StartAsync();
+        var root = await h.RootTokenAsync();
+        var reader = await h.UserWithPermissionsAsync(root, "evreader", "events:read");
+        var admin = await h.UserWithPermissionsAsync(root, "evadmin", "events:read", "events:admin");
+        Assert.Equal(HttpStatusCode.Forbidden, (await h.Client.SendAsync(As(HttpMethod.Get, $"{E}/scheduled", reader))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await h.Client.SendAsync(As(HttpMethod.Get, $"{E}/scheduled", admin))).StatusCode);
     }
 }
