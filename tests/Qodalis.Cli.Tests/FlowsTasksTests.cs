@@ -615,7 +615,7 @@ public sealed partial class FlowsTasksTests
     [Fact]
     public async Task EveryReservedFlowNameIsRefusedByTheService_TasksIncluded()
     {
-        Assert.Equal(["actions", "hooks", "import", "runs", "schema", "sources", "steps", "tasks", "validate", "yaml"], FlowModel.ReservedFlowNames.Order());
+        Assert.Equal(["actions", "hooks", "import", "runs", "schema", "sources", "stats", "steps", "tasks", "validate", "yaml"], FlowModel.ReservedFlowNames.Order());
         await using var t = await Rig.StartAsync();
         foreach (var name in FlowModel.ReservedFlowNames)
         {
