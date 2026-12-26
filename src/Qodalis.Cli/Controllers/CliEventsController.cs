@@ -37,13 +37,86 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
         try
         {
             var type = body["type"] is JsonValue t && t.TryGetValue<string>(out var s) ? s : null;
-            var id = await api.PublishAsync(type ?? "", body["data"] as JsonObject, Caller, ct);
-            return Ok(new { id });
+            // A delay (contract 28.1): notBefore or delaySeconds, not both; the event waits in the scheduled events store until it is due
+            var (id, due) = await api.PublishAsync(type ?? "", body["data"] as JsonObject, body["notBefore"], body["delaySeconds"], Caller, ct);
+            return Ok(due is { } at ? new { id, type, notBefore = CliScheduledEvents.Iso(at) } : (object)new { id, type });
         }
         catch (CliEventsApiException e)
         {
             return Fail(e);
         }
+        catch (CliEventScheduleException e)
+        {
+            return StatusCode(e.Status, new { error = e.Message, code = e.Code });
+        }
+    }
+
+    /// <summary>The delayed events waiting for their time (contract 28.1); the data is shown only to a caller inside the event's audience, and rows outside it are left out (<c>total</c> counts what is left).</summary>
+    [HttpGet("scheduled")]
+    public async Task<IActionResult> GetScheduled([FromQuery] string? type = null, CancellationToken ct = default)
+    {
+        CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
+        if (bad != null) return bad;
+        var (items, total) = await api.ScheduledAsync(string.IsNullOrEmpty(type) ? null : type, page, size, Caller, includeChain: true, ct);
+        return Ok(new { total, items });
+    }
+
+    /// <summary>Cancels a scheduled event (<c>events:operate</c>): 204, or 404 <c>unknown_scheduled</c> when it went out already or the caller could not see it.</summary>
+    [HttpDelete("scheduled/{id}")]
+    public async Task<IActionResult> CancelScheduled(string id, CancellationToken ct)
+    {
+        var (cancelled, forbidden) = await api.CancelScheduledAsync(id, Caller, ct);
+        if (forbidden) return StatusCode(403, new { error = $"forbidden: missing permission {CliRoutePolicy.EventsOperate}" });
+        return cancelled ? NoContent() : NotFound(new { error = $"no scheduled event {id} (it may have gone out already)", code = "unknown_scheduled" });
+    }
+
+    /// <summary>The groups, which are the queues (contract 28.3; <c>events:admin</c>).</summary>
+    [HttpGet("groups")]
+    public async Task<IActionResult> GetGroups([FromQuery] string? q = null, CancellationToken ct = default)
+    {
+        CliListPage.TryRead(CliListPage.QueryOf(this), out var page, out var size, out var bad);
+        if (bad != null) return bad;
+        return Ok(CliListPage.Of(await api.GroupsAsync(q, ct), page, size));
+    }
+
+    private (string? Confirm, string? Before) ConfirmAndBefore(JsonNode? body)
+    {
+        static string? Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        var query = Request.Query;
+        return (query.TryGetValue("confirm", out var c) ? c.ToString() : Text(body?["confirm"]), query.TryGetValue("before", out var b) ? b.ToString() : Text(body?["before"]));
+    }
+
+    private IActionResult Operated(CliEventsApi.OperateResult r) => StatusCode(r.Status, r.Body);
+
+    /// <summary>Pauses a group (<c>events:operate</c>, audited; a system group needs <c>confirm=&lt;group&gt;</c>).</summary>
+    [HttpPost("groups/{group}/pause")]
+    public async Task<IActionResult> PauseGroup(string group, [FromBody] JsonNode? body = null, CancellationToken ct = default) =>
+        Operated(await api.SetGroupStateAsync(group, true, ConfirmAndBefore(body).Confirm, Caller, ct));
+
+    /// <summary>Resumes a paused group.</summary>
+    [HttpPost("groups/{group}/resume")]
+    public async Task<IActionResult> ResumeGroup(string group, [FromBody] JsonNode? body = null, CancellationToken ct = default) =>
+        Operated(await api.SetGroupStateAsync(group, false, ConfirmAndBefore(body).Confirm, Caller, ct));
+
+    /// <summary>Drops a group's pending deliveries, never the ones in flight, the dead letters or the events.</summary>
+    [HttpPost("groups/{group}/purge")]
+    public async Task<IActionResult> PurgeGroup(string group, [FromBody] JsonNode? body = null, CancellationToken ct = default) =>
+        Operated(await api.PurgeGroupAsync(group, ConfirmAndBefore(body).Confirm, Caller, ct));
+
+    /// <summary>Puts up to 500 dead letters of a group back; answers <c>{ group, count, more, before }</c>, and a repeated call sends <c>before</c> back.</summary>
+    [HttpPost("groups/{group}/dead-letters/replay-all")]
+    public async Task<IActionResult> ReplayAll(string group, [FromBody] JsonNode? body = null, CancellationToken ct = default)
+    {
+        var (confirm, before) = ConfirmAndBefore(body);
+        return Operated(await api.ActOnAllDeadLettersAsync(group, true, confirm, before, Caller, ct));
+    }
+
+    /// <summary>Deletes up to 500 dead letters of a group.</summary>
+    [HttpPost("groups/{group}/dead-letters/discard-all")]
+    public async Task<IActionResult> DiscardAll(string group, [FromBody] JsonNode? body = null, CancellationToken ct = default)
+    {
+        var (confirm, before) = ConfirmAndBefore(body);
+        return Operated(await api.ActOnAllDeadLettersAsync(group, false, confirm, before, Caller, ct));
     }
 
     /// <summary>The custom types.</summary>
@@ -168,12 +241,12 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
 
     /// <summary>The history of the totals, of one <c>type</c> or of one <c>subscriber</c> key: 10-second points within the last hour, else 5-minute buckets.</summary>
     [HttpGet("stats/history")]
-    public Task<IActionResult> GetStatsHistory([FromQuery] string? from = null, [FromQuery] string? to = null, [FromQuery] string? step = null, [FromQuery] string? type = null, [FromQuery] string? subscriber = null) =>
-        Stats(() => Task.FromResult(api.StatsHistory(from, to, step, type, subscriber)));
+    public Task<IActionResult> GetStatsHistory([FromQuery] string? from = null, [FromQuery] string? to = null, [FromQuery] string? step = null, [FromQuery] string? type = null, [FromQuery] string? subscriber = null, CancellationToken ct = default) =>
+        Stats(() => api.StatsHistoryAsync(from, to, step, type, subscriber, Caller, ct));
 
     /// <summary>The numbers of one event type and its last hour.</summary>
     [HttpGet("types/{type}/stats")]
-    public Task<IActionResult> GetTypeStats(string type) => Stats(() => Task.FromResult(api.TypeStats(type)));
+    public Task<IActionResult> GetTypeStats(string type, CancellationToken ct = default) => Stats(() => api.TypeStatsAsync(type, ct));
 
     /// <summary>The numbers of one subscriber and its last hour; the key as the list gives it (the raw path segment, or decoded once, or in its route form).</summary>
     [HttpGet("subscribers/{key}/stats")]

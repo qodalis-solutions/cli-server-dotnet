@@ -238,7 +238,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
             if (!_stopped && e.Source == FlowsEvents.Source && LocalChangeEvents.Contains(e.Type)) _ = SyncAsync();
             return Task.CompletedTask;
         }, new CliEventSubscribeOptions { Title = "Keeps the trigger index up to date when a flow changes", System = true });
-        _subscription = view.SubscribeBatch("*", OnEventsAsync, new CliEventSubscribeOptions { Group = Group, MaxBatch = InsertBatchSize });
+        _subscription = view.SubscribeBatch("*", OnEventsAsync, CliEventGroupDeclarations.Apply(Group, new CliEventSubscribeOptions { Group = Group, MaxBatch = InsertBatchSize }));
         _checkTimer = _time.CreateTimer(_ => OnCheckTimer(), null, _options.IndexCheck, _options.IndexCheck);
         _writer = Task.Run(() => WriterLoopAsync(_cts.Token));
     }

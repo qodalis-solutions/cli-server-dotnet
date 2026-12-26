@@ -92,14 +92,23 @@ public static class CliEventOutboxExtensions
     /// <see cref="EnqueueCliEvent(DbContext, string, object?, CliEventAudience?, CliEventPublishOptions?)"/> for a plugin: the row is stamped with the id the LOADER
     /// gave the plugin (<see cref="Qodalis.Cli.Plugins.CliPluginContext.PluginId"/>), whatever <c>options.Source</c> says, so a plugin cannot enqueue as another one.
     /// </summary>
-    public static string EnqueueCliEvent(this DbContext db, Qodalis.Cli.Plugins.CliPluginContext plugin, string type, object? data = null, CliEventAudience? audience = null, CliEventPublishOptions? options = null) =>
-        db.EnqueueCliEvent(type, data, audience, (options ?? new CliEventPublishOptions()) with { Source = plugin.PluginId });
+    public static string EnqueueCliEvent(this DbContext db, Qodalis.Cli.Plugins.CliPluginContext plugin, string type, object? data = null, CliEventAudience? audience = null, CliEventPublishOptions? options = null, TimeSpan? delay = null) =>
+        db.EnqueueCliEvent(type, data, audience, (options ?? new CliEventPublishOptions()) with { Source = plugin.PluginId }, delay);
 
-    public static string EnqueueCliEvent(this DbContext db, string type, object? data = null, CliEventAudience? audience = null, CliEventPublishOptions? options = null)
+    /// <param name="delay">Deliver the event after this long (at most 7 days). The outbox stores the absolute time (<c>NotBefore</c>, computed here), so an outage of the relay does not push the event later: a row relayed
+    /// after its time is published at once; before it, the event waits in the scheduled events store (contract 28.1). Not with <c>options.NotBefore</c>.</param>
+    public static string EnqueueCliEvent(this DbContext db, string type, object? data = null, CliEventAudience? audience = null, CliEventPublishOptions? options = null, TimeSpan? delay = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(type);
         var id = options?.Id ?? Guid.NewGuid().ToString();
         var rest = (options ?? new CliEventPublishOptions()) with { Id = null };
+        if (delay != null && rest.NotBefore != null) throw new ArgumentException("give a notBefore or a delay, not both");
+        // The absolute time and the time it was asked for are fixed now, in the caller's transaction
+        var now = DateTimeOffset.UtcNow;
+        var due = delay != null ? now + delay : rest.NotBefore;
+        if (due - now > CliScheduledEvents.MaxDelay) throw new ArgumentException("an event can be delayed by at most 7 days");
+        if (delay is { } d && d < TimeSpan.Zero) throw new ArgumentException("the delay is 0 or more");
+        rest = due > now ? rest with { NotBefore = due, RequestedAt = CliScheduledEvents.Iso(now) } : rest with { NotBefore = null };
         db.Set<CliEventOutboxEntity>().Add(new CliEventOutboxEntity
         {
             Id = id,
@@ -297,7 +306,7 @@ public sealed class CliEventOutboxRelay<TContext>(IServiceProvider services, Cli
                     await bus.PublishDurableAsync(row.Type, data, audience, stamped with { Id = row.Id }, ct);
                     done.Add(row.Id);
                 }
-                catch (CliEventRefusedException ex)
+                catch (Exception ex) when (ex is CliEventRefusedException or CliEventScheduleException { Refused: true })
                 {
                     // Refused for good (the stamped source does not own the type, a limit, too many hops): kept, it would block the relay for ever
                     Interlocked.Increment(ref _refused);

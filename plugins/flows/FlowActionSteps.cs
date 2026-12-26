@@ -131,8 +131,30 @@ public static class FlowActionSteps
         // The server's time, whatever a data field named timestamp says; and a refusal fails the step instead of answering with an id that was never published
         var problem = CliEventPolicy.LimitProblem(type, JsonSerializer.SerializeToNode(data) as JsonObject, eventId, source);
         if (problem != null) throw new FlowStepException("invalid_event", problem);
-        await bus.PublishAsync(type, data, null, new CliEventPublishOptions(eventId, source, ctx.Context.Run.CorrelationId, causedBy, ctx.Context.Run.Hops + 1, ServerTime: true), ct);
-        return FlowStepResult.Next("out", new JsonObject { ["id"] = eventId });
+        // `delaySeconds` (a number, 0 to 7 days) becomes the absolute time the event is due; the publish then waits in the scheduled events store (contract 28.1)
+        var rawDelay = ctx.Config["delaySeconds"];
+        if (rawDelay is JsonValue textDelay && textDelay.TryGetValue<string>(out var delayText))
+            rawDelay = string.IsNullOrWhiteSpace(delayText) ? null : double.TryParse(delayText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? JsonValue.Create(parsed) : rawDelay;
+        var delay = CliScheduledEvents.ResolveDelay(null, rawDelay, DateTimeOffset.UtcNow);
+        if (!delay.Ok) throw new FlowStepException("config_error", delay.Message!);
+        var options = new CliEventPublishOptions(eventId, source, ctx.Context.Run.CorrelationId, causedBy, ctx.Context.Run.Hops + 1, ServerTime: true, NotBefore: delay.NotBefore);
+        if (delay.NotBefore == null)
+            await bus.PublishAsync(type, data, null, options, ct);
+        else
+        {
+            // A delayed publish the server refuses (no store for it, too many scheduled) fails the step: it never reports a publish that cannot happen
+            try
+            {
+                await bus.PublishCheckedAsync(type, data, null, options, ct);
+            }
+            catch (CliEventScheduleException ex)
+            {
+                throw new FlowStepException(ex.Code, ex.Message);
+            }
+        }
+        var output = new JsonObject { ["id"] = eventId };
+        if (delay.NotBefore is { } due) output["notBefore"] = CliScheduledEvents.Iso(due);
+        return FlowStepResult.Next("out", output);
     };
 
     /// <summary><c>action.notify</c>: a system notification with the key <c>flows:&lt;flowId&gt;:&lt;nodeId&gt;</c>, so a second run updates it instead of adding one.</summary>

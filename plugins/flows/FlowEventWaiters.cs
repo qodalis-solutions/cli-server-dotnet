@@ -125,7 +125,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
     public Task StartAsync(CancellationToken ct = default)
     {
         if (_disposed) return Task.CompletedTask;
-        _subscription = _bus.ForSource("flows").SubscribeBatch("*", OnEventsAsync, new CliEventSubscribeOptions { Group = Group, MaxBatch = 200 });
+        _subscription = _bus.ForSource("flows").SubscribeBatch("*", OnEventsAsync, CliEventGroupDeclarations.Apply(Group, new CliEventSubscribeOptions { Group = Group, MaxBatch = 200 }));
         return Task.CompletedTask;
     }
 

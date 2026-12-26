@@ -79,6 +79,9 @@ public static class CliRoutePolicy
     public const string EventsPublish = "events:publish";
     /// <summary>Custom event types, the transport, history, connections and dead letters of the event bus.</summary>
     public const string EventsAdmin = "events:admin";
+
+    /// <summary>Pause, resume and purge event groups, replay or discard all dead letters and cancel scheduled events (these can stop every flow and job).</summary>
+    public const string EventsOperate = "events:operate";
     /// <summary>See the cache's statistics and keys (<c>GET /api/v1/qcli/cache/stats</c>, <c>/keys</c>, <c>cache stats</c>, <c>cache keys</c>).</summary>
     public const string CacheRead = "cache:read";
     /// <summary>Read an entry's value and clear entries (<c>GET /cache/entry</c>, <c>POST /cache/clear</c>, <c>cache get</c>, <c>cache clear</c>).</summary>
@@ -209,6 +212,10 @@ public static class CliRoutePolicy
             var first = rest.Split('/')[0];
             if (first == "publish") return new(true, false, EventsPublish, false);
             if (first is "connections" or "dead-letters" or "subscribers" or "stats") return new(true, false, EventsAdmin, false);
+            // The queues (contract 28): the groups are listed with events:admin; acting on a group and cancelling a scheduled event need events:operate (the routes check it again, so a caller
+            // without it is refused with the same answer where no gate is in front); the scheduled list is read (each row is filtered by the caller's audience)
+            if (first == "groups") return new(true, false, isGet ? EventsAdmin : EventsOperate, false);
+            if (first == "scheduled" && !isGet) return new(true, false, EventsOperate, false);
             // The numbers of one type (`/types/<type>/stats`); `/history?subscriber=` is admin too, which the route checks itself
             if (first == "types" && rest.EndsWith("/stats", StringComparison.Ordinal)) return new(true, false, EventsAdmin, false);
             // Custom types: read to list, admin to change; catalog, transport and history are read

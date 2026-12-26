@@ -36,6 +36,9 @@ public sealed record CliTypeStatsRow
     [JsonPropertyName("delivered")] public long Delivered { get; init; }
     [JsonPropertyName("rate")] public double Rate { get; init; }
     [JsonPropertyName("lastPublishedAt"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? LastPublishedAt { get; init; }
+
+    /// <summary>Delayed events of this type waiting for their time (contract 28.1); set by the API.</summary>
+    [JsonPropertyName("scheduled"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Scheduled { get; init; }
 }
 
 /// <summary>A subscriber's row of <c>GET /events/stats</c>.</summary>
