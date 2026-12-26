@@ -43,6 +43,26 @@ public sealed class FlowsStepCacheTests
         Assert.Equal((string)k["tag"]!, FlowStepCache.Tag((string)k["flowId"]!));
     }
 
+    // What JSON.stringify and String() give in JavaScript (checked in Node for these inputs): the server sends a header value that is not text as JSON.stringify writes it
+    // (the integer-like keys of an object first, in ascending order, then the others as they were written), and a url or command that is not text as String() does
+    [Theory]
+    [InlineData("""{"headers":{"X":{"b":1,"2":2,"1":1}}}""", """{"body":null,"headers":{"x":"{\"1\":1,\"2\":2,\"b\":1}"},"method":"GET","url":""}""")]
+    [InlineData("""{"headers":{"X":{"b":1,"01":2,"4294967295":3,"4294967294":4,"0":5,"a":{"y":1,"3":2,"-1":3}}}}""", """{"body":null,"headers":{"x":"{\"0\":5,\"4294967294\":4,\"b\":1,\"01\":2,\"4294967295\":3,\"a\":{\"3\":2,\"y\":1,\"-1\":3}}"},"method":"GET","url":""}""")]
+    [InlineData("""{"url":[1,2,[3,null],"a"]}""", """{"body":null,"headers":{},"method":"GET","url":"1,2,3,,a"}""")]
+    [InlineData("""{"url":{"a":1}}""", """{"body":null,"headers":{},"method":"GET","url":"[object Object]"}""")]
+    [InlineData("""{"url":true}""", """{"body":null,"headers":{},"method":"GET","url":"true"}""")]
+    [InlineData("""{"url":12.5}""", """{"body":null,"headers":{},"method":"GET","url":"12.5"}""")]
+    public void TheRequestTextOfAHeaderObjectAndOfANonTextUrl_IsWhatNodeWrites(string config, string expected) =>
+        Assert.Equal(expected, FlowStepCache.Request(FlowStepCacheKind.Http, (JsonObject)JsonNode.Parse(config)!));
+
+    [Fact]
+    public void TheRequestTextOfANonTextCommand_IsWhatStringGivesInJavaScript()
+    {
+        Assert.Equal("""{"args":null,"command":"1,2,3","input":null}""", FlowStepCache.Request(FlowStepCacheKind.Command, (JsonObject)JsonNode.Parse("""{"command":[1,[2,3]]}""")!));
+        Assert.Equal("""{"args":null,"command":"[object Object]","input":null}""", FlowStepCache.Request(FlowStepCacheKind.Command, (JsonObject)JsonNode.Parse("""{"command":{"a":1}}""")!));
+        Assert.Equal("""{"args":null,"command":"","input":null}""", FlowStepCache.Request(FlowStepCacheKind.Command, (JsonObject)JsonNode.Parse("""{"command":null}""")!));
+    }
+
     public static IEnumerable<object[]> BehaviourCases() => ((JsonArray)Vectors()["stepCache"]!["behaviour"]!).Select((c, i) => new object[] { i, (string)c!["name"]! });
 
     private static FlowStepContext Ctx(JsonObject config, string flowId, string nodeId, bool debug, int version = 1) => new()
