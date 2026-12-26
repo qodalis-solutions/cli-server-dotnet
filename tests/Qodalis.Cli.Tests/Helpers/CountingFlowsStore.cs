@@ -176,6 +176,10 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
 
     public Task<FlowPage<FlowRunListRow>> ListRunsAsync(FlowRunQuery query, CancellationToken ct = default) { Record(nameof(ListRunsAsync)); return Inner.ListRunsAsync(query, ct); }
 
+    public Task<FlowStatsRows> RunStatsAsync(FlowStatsQuery query, CancellationToken ct = default) { Record(nameof(RunStatsAsync)); return Inner.RunStatsAsync(query, ct); }
+
+    public Task<IReadOnlyDictionary<string, string?>> LastFailureCodesAsync(IReadOnlyCollection<string> flowIds, string from, string to, CancellationToken ct = default) { Record(nameof(LastFailureCodesAsync)); return Inner.LastFailureCodesAsync(flowIds, from, to, ct); }
+
     public Task<bool> RequestCancelAsync(string runId, CancellationToken ct = default) { Record(nameof(RequestCancelAsync)); return Inner.RequestCancelAsync(runId, ct); }
 
     public Task<bool> IsCancelRequestedAsync(string runId, CancellationToken ct = default) { Record(nameof(IsCancelRequestedAsync)); return Inner.IsCancelRequestedAsync(runId, ct); }

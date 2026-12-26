@@ -253,6 +253,30 @@ public readonly record struct FlowPageRequest(int Page, int Size)
     public static FlowPageRequest All => new(1, int.MaxValue);
 }
 
+/// <summary>The duration sample of <c>GET /flows/stats</c> holds at most this many finished runs (the most recently completed).</summary>
+public static class FlowStatsLimits
+{
+    public const int SampleLimit = 5000;
+}
+
+/// <summary>ISO times on <c>CreatedAt</c> (<paramref name="From"/> inclusive, <paramref name="To"/> exclusive); <paramref name="BucketSeconds"/> is 60 or 3600.</summary>
+public sealed record FlowStatsQuery(string From, string To, int BucketSeconds, int SampleLimit);
+
+/// <summary>Runs in the range by flow id, the name stored on the run and status: how many, the latest <c>CreatedAt</c> and the latest <c>CompletedAt ?? CreatedAt</c>.</summary>
+public sealed record FlowStatsFlowGroup(string FlowId, string FlowName, string Status, int Runs, string LastCreatedAt, string LastDoneAt);
+
+/// <summary>Runs in the range by bucket start (an ISO time at a bucket boundary) and status; empty buckets are absent.</summary>
+public sealed record FlowStatsBucketGroup(string At, string Status, int Runs);
+
+/// <summary>A finished run of the duration sample.</summary>
+public sealed record FlowStatsSample(string FlowId, string StartedAt, string CompletedAt);
+
+/// <summary>The runs in each active status at this moment (not limited by the range) and the oldest <c>WaitSince</c> of the waiting ones.</summary>
+public sealed record FlowStatsNow(int Queued, int Running, int Waiting, string? WaitingSince);
+
+/// <summary>What the store groups for the stats answer; <see cref="FlowStats"/> assembles the answer from it.</summary>
+public sealed record FlowStatsRows(int FlowsTotal, int FlowsEnabled, FlowStatsNow Now, IReadOnlyList<FlowStatsFlowGroup> ByFlow, IReadOnlyList<FlowStatsBucketGroup> ByBucket, IReadOnlyList<FlowStatsSample> Sample);
+
 public sealed record FlowPage<T>(IReadOnlyList<T> Items, int Total);
 
 public sealed record FlowListQuery
@@ -531,6 +555,15 @@ public interface IFlowsStore
 
     /// <summary>Newest first.</summary>
     Task<FlowPage<FlowRunListRow>> ListRunsAsync(FlowRunQuery query, CancellationToken ct = default);
+
+    /// <summary>The grouped counts and the duration sample behind <c>GET /flows/stats</c>: counts are grouped in the store, only the sample reads rows.</summary>
+    Task<FlowStatsRows> RunStatsAsync(FlowStatsQuery query, CancellationToken ct = default);
+
+    /// <summary>
+    /// The error code of the most recent failed or timed-out run (by <c>CompletedAt ?? CreatedAt</c>, then the larger id) of each flow among the runs created in
+    /// <c>[from, to)</c>; null when that run has no error code. A flow without such a run is absent.
+    /// </summary>
+    Task<IReadOnlyDictionary<string, string?>> LastFailureCodesAsync(IReadOnlyCollection<string> flowIds, string from, string to, CancellationToken ct = default);
 
     /// <summary>Sets <c>CancelRequested</c> on a <c>queued</c>, <c>running</c> or <c>waiting</c> run; false for a finished or unknown run.</summary>
     Task<bool> RequestCancelAsync(string runId, CancellationToken ct = default);

@@ -1277,6 +1277,53 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         return new FlowPage<FlowRunListRow>([.. rows.Select(ToListRow)], total);
     }
 
+    public async Task<FlowStatsRows> RunStatsAsync(FlowStatsQuery query, CancellationToken ct = default)
+    {
+        await using var l = await OpenAsync(ct);
+        var from = query.From;
+        var to = query.To;
+        var active = FlowRunStatuses.Active.ToArray();
+        var finished = FlowRunStatuses.Finished.ToArray();
+        var flowsTotal = await l.Db.Set<FlowEntity>().CountAsync(ct);
+        var flowsEnabled = await l.Db.Set<FlowEntity>().CountAsync(f => f.Enabled, ct);
+        // Runs in each active status now, whatever their age (the Status index holds them)
+        var nowRows = await l.Db.Set<FlowRunEntity>().Where(r => active.Contains(r.Status)).GroupBy(r => r.Status).Select(g => new { Status = g.Key, N = g.Count(), Since = g.Min(r => r.WaitSince) }).ToListAsync(ct);
+        IQueryable<FlowRunEntity> inRange = l.Db.Set<FlowRunEntity>().Where(r => string.Compare(r.CreatedAt, from) >= 0 && string.Compare(r.CreatedAt, to) < 0);
+        var flowGroups = await inRange.GroupBy(r => new { r.FlowId, r.FlowName, r.Status })
+            .Select(g => new { g.Key.FlowId, g.Key.FlowName, g.Key.Status, N = g.Count(), LastCreated = g.Max(r => r.CreatedAt), LastDone = g.Max(r => r.CompletedAt ?? r.CreatedAt) }).ToListAsync(ct);
+        // Times are stored as ISO text, so a bucket is a prefix of CreatedAt (minute: 16 characters, hour: 13); the length is a literal, not a parameter, so SELECT and GROUP BY hold the same expression on every provider
+        var minute = query.BucketSeconds == 60;
+        var bucketGroups = minute
+            ? await inRange.GroupBy(r => new { Bucket = r.CreatedAt.Substring(0, 16), r.Status }).Select(g => new { g.Key.Bucket, g.Key.Status, N = g.Count() }).ToListAsync(ct)
+            : await inRange.GroupBy(r => new { Bucket = r.CreatedAt.Substring(0, 13), r.Status }).Select(g => new { g.Key.Bucket, g.Key.Status, N = g.Count() }).ToListAsync(ct);
+        var limit = query.SampleLimit;
+        var sample = await inRange.Where(r => finished.Contains(r.Status) && r.StartedAt != null && r.CompletedAt != null)
+            .OrderByDescending(r => r.CompletedAt).ThenByDescending(r => r.Id).Take(limit).Select(r => new { r.FlowId, r.StartedAt, r.CompletedAt }).ToListAsync(ct);
+        int Count(string status) => nowRows.FirstOrDefault(r => r.Status == status)?.N ?? 0;
+        var rest = minute ? ":00.000Z" : ":00:00.000Z";
+        return new FlowStatsRows(flowsTotal, flowsEnabled, new FlowStatsNow(Count(FlowRunStatuses.Queued), Count(FlowRunStatuses.Running), Count(FlowRunStatuses.Waiting), nowRows.FirstOrDefault(r => r.Status == FlowRunStatuses.Waiting)?.Since),
+            [.. flowGroups.Select(g => new FlowStatsFlowGroup(g.FlowId, g.FlowName, g.Status, g.N, g.LastCreated ?? "", g.LastDone ?? ""))],
+            [.. bucketGroups.Select(g => new FlowStatsBucketGroup(g.Bucket + rest, g.Status, g.N))],
+            [.. sample.Select(r => new FlowStatsSample(r.FlowId, r.StartedAt!, r.CompletedAt!))]);
+    }
+
+    public async Task<IReadOnlyDictionary<string, string?>> LastFailureCodesAsync(IReadOnlyCollection<string> flowIds, string from, string to, CancellationToken ct = default)
+    {
+        var codes = new Dictionary<string, string?>(StringComparer.Ordinal);
+        if (flowIds.Count == 0) return codes;
+        await using var l = await OpenAsync(ct);
+        string[] failed = [FlowRunStatuses.Failed, FlowRunStatuses.TimedOut];
+        // One small query per flow (at most 10): the most recent failure, by when it ended
+        foreach (var flowId in flowIds)
+        {
+            var id = flowId;
+            var rows = await l.Db.Set<FlowRunEntity>().Where(r => r.FlowId == id && failed.Contains(r.Status) && string.Compare(r.CreatedAt, from) >= 0 && string.Compare(r.CreatedAt, to) < 0)
+                .OrderByDescending(r => r.CompletedAt ?? r.CreatedAt).ThenByDescending(r => r.Id).Select(r => r.ErrorJson).Take(1).ToListAsync(ct);
+            if (rows.Count > 0) codes[flowId] = Read<JsonObject>(rows[0])?["code"] is JsonValue v && v.TryGetValue<string>(out var code) ? code : null;
+        }
+        return codes;
+    }
+
     public async Task<bool> RequestCancelAsync(string runId, CancellationToken ct = default)
     {
         await using var l = await OpenWriteAsync(ct);

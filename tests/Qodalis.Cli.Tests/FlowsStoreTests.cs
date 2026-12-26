@@ -202,6 +202,31 @@ public sealed partial class EfCoreFlowsStoreTests : FlowsStoreContract
         Assert.Equal("open", (await store.GetTaskAsync("t1"))!.Status);
     }
 
+    [Fact]
+    public async Task RunStats_GroupsInSql_BucketIsAPrefixOfCreatedAt_OnlyTheSampleReadsRows_AndWritesNothing()
+    {
+        var recorder = new SqlRecorder();
+        var store = Open(recorder);
+        var f = Flow();
+        await store.InsertFlowAsync(f);
+        await store.InsertRunsAsync([Run(f.Id, r => r with { Status = "completed", StartedAt = At(2), CompletedAt = At(3) })]);
+        recorder.Reset();
+        var query = new FlowStatsQuery("2026-12-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z", 60, 5000);
+        Assert.Single((await store.RunStatsAsync(query)).Sample);
+        var sql = recorder.Statements;
+        Assert.All(sql, s => Assert.StartsWith("SELECT", s, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(6, sql.Count);
+        var bucket = Assert.Single(sql, s => s.Contains("substr(", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("GROUP BY", bucket, StringComparison.OrdinalIgnoreCase);
+        // the length is a literal (EF inlines a constant), and the SELECT/GROUP BY go over the one alias of an inner query
+        Assert.Matches(@"substr\(""\w+""\.""CreatedAt"", 0 \+ 1, 16\)", bucket);
+        Assert.Equal(3, sql.Count(s => s.Contains("GROUP BY", StringComparison.OrdinalIgnoreCase)));
+        Assert.Single(sql, s => s.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase) && s.Contains("LIMIT", StringComparison.OrdinalIgnoreCase));
+        recorder.Reset();
+        await store.RunStatsAsync(query with { BucketSeconds = 3600 });
+        Assert.Contains(recorder.Statements, s => s.Contains(", 0 + 1, 13)", StringComparison.OrdinalIgnoreCase));
+    }
+
     protected override async Task CleanupAsync()
     {
         foreach (var sp in _providers) await sp.DisposeAsync();
