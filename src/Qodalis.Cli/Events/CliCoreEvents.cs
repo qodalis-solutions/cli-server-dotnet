@@ -42,10 +42,11 @@ internal static class CliCoreEvents
         .Add("events:group-changed", "An event group was paused or resumed (RabbitMQ): the other copies read the group states again at once", "Events", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
             schema: F("group", "state"),
             sample: JsonNode.Parse("""{"group":"flows.triggers","state":"paused"}""")!.AsObject())
-        // The two-level cache store of the cache-redis plugin tells every other copy to drop what it kept in memory; never shown to a socket, never kept
-        .Add("cache:invalidated", "Entries of the cache changed; the other copies drop them from memory", "Cache", audience: CliEventAudienceSpec.Internal, triggers: false, history: false, publishable: true,
-            schema: F("origin", "keys", "tags", "prefixes", "pending"),
-            sample: JsonNode.Parse("""{"origin":"instance-1","keys":["users:principal:s1"]}""")!.AsObject())
+        // Entries of the cache were deleted or replaced: the other copies drop them (a store that is not shared announces its explicit deletes, the Redis hybrid its memory in front; contract 35.3);
+        // declared by the core, never shown to a socket, never kept, not a flow trigger
+        .Add("cache:invalidated", "Entries of the cache were deleted or replaced: the other copies drop them (a store that is not shared announces its explicit deletes, the Redis hybrid its memory in front)", "Cache", audience: CliEventAudienceSpec.Internal, triggers: false, history: false, publishable: true,
+            schema: F("origin", "namespace", "keys", "tags", "prefixes", "all", "pending"),
+            sample: JsonNode.Parse("""{"origin":"instance-1","namespace":"users","keys":["users:principal:s1"]}""")!.AsObject())
         .Add("server:restarting", "The server accepted a restart and is shutting down", "Server", audience: P("admin:access"),
             schema: F("by", "pending", "mode"),
             sample: JsonNode.Parse("""{"by":"root","pending":[],"mode":"supervisor"}""")!.AsObject());
