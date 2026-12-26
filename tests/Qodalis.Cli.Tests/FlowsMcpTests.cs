@@ -13,7 +13,7 @@ namespace Qodalis.Cli.Tests;
 public sealed class FlowsMcpTests
 {
     private static readonly string[] Tools =
-        ["flows_list", "flows_get", "flows_steps", "flows_sources", "flows_schema", "flows_check_yaml", "flows_import", "flows_export", "flows_validate", "flows_save_draft", "flows_publish", "flows_set_enabled", "flows_run", "flows_runs", "flows_run_explain", "flows_run_get", "flows_run_retry", "flows_run_cancel", "flows_actions_list", "flows_action_get", "flows_action_save", "flows_action_delete", "flows_action_test", "flows_tasks", "flows_task_get", "flows_task_complete"];
+        ["flows_list", "flows_get", "flows_steps", "flows_sources", "flows_schema", "flows_check_yaml", "flows_import", "flows_export", "flows_validate", "flows_save_draft", "flows_publish", "flows_set_enabled", "flows_run", "flows_runs", "flows_stats", "flows_run_explain", "flows_run_get", "flows_run_retry", "flows_run_cancel", "flows_actions_list", "flows_action_get", "flows_action_save", "flows_action_delete", "flows_action_test", "flows_tasks", "flows_task_get", "flows_task_complete"];
 
     private static readonly CliPrincipal Sys = FlowsService.SystemCaller;
 
@@ -75,10 +75,10 @@ public sealed class FlowsMcpTests
         foreach (var (name, expected) in new Dictionary<string, string>
         {
             ["flows_list"] = "flows:read", ["flows_steps"] = "flows:read", ["flows_save_draft"] = "flows:edit", ["flows_publish"] = "flows:publish", ["flows_set_enabled"] = "flows:publish",
-            ["flows_run"] = "flows:run", ["flows_run_retry"] = "flows:run", ["flows_run_cancel"] = "flows:run", ["flows_run_get"] = "flows:read", ["flows_run_explain"] = "flows:read", ["flows_sources"] = "flows:admin",
+            ["flows_run"] = "flows:run", ["flows_run_retry"] = "flows:run", ["flows_run_cancel"] = "flows:run", ["flows_run_get"] = "flows:read", ["flows_stats"] = "flows:read", ["flows_run_explain"] = "flows:read", ["flows_sources"] = "flows:admin",
             ["flows_actions_list"] = "flows:read", ["flows_action_get"] = "flows:read", ["flows_action_save"] = "flows:edit", ["flows_action_delete"] = "flows:edit", ["flows_action_test"] = "flows:run",
         }) Assert.Equal(expected, perm[name]);
-        foreach (var name in new[] { "flows_list", "flows_get", "flows_steps", "flows_sources", "flows_schema", "flows_check_yaml", "flows_export", "flows_validate", "flows_runs", "flows_run_get", "flows_run_explain", "flows_actions_list", "flows_action_get" })
+        foreach (var name in new[] { "flows_list", "flows_get", "flows_steps", "flows_sources", "flows_schema", "flows_check_yaml", "flows_export", "flows_validate", "flows_runs", "flows_stats", "flows_run_get", "flows_run_explain", "flows_actions_list", "flows_action_get" })
         {
             var annotations = tools.Single(t => t.Name == name).Annotations;
             Assert.True(annotations?.ReadOnlyHint);
@@ -96,8 +96,8 @@ public sealed class FlowsMcpTests
         var own = (await OwnTools(h)).Select(t => t.Name).ToHashSet();
         Assert.Equal(Tools.Order(), await Names(h, "root", own));
         Assert.Empty(await Names(h, "none", own));
-        Assert.Equal(["flows_action_get", "flows_actions_list", "flows_check_yaml", "flows_export", "flows_get", "flows_list", "flows_run_explain", "flows_run_get", "flows_runs", "flows_schema", "flows_steps", "flows_validate"], await Names(h, "reader", own));
-        Assert.Equal(["flows_action_get", "flows_action_test", "flows_actions_list", "flows_check_yaml", "flows_export", "flows_get", "flows_list", "flows_run", "flows_run_cancel", "flows_run_explain", "flows_run_get", "flows_run_retry", "flows_runs", "flows_schema", "flows_steps", "flows_validate"], await Names(h, "runner", own));
+        Assert.Equal(["flows_action_get", "flows_actions_list", "flows_check_yaml", "flows_export", "flows_get", "flows_list", "flows_run_explain", "flows_run_get", "flows_runs", "flows_schema", "flows_stats", "flows_steps", "flows_validate"], await Names(h, "reader", own));
+        Assert.Equal(["flows_action_get", "flows_action_test", "flows_actions_list", "flows_check_yaml", "flows_export", "flows_get", "flows_list", "flows_run", "flows_run_cancel", "flows_run_explain", "flows_run_get", "flows_run_retry", "flows_runs", "flows_schema", "flows_stats", "flows_steps", "flows_validate"], await Names(h, "runner", own));
     }
 
     [Fact]
@@ -140,6 +140,15 @@ public sealed class FlowsMcpTests
         Assert.Contains("control.if", Structured(await Call(h, "flows_steps", new { }, "reader"))!["items"]!.AsArray().Select(s => s!["type"]!.GetValue<string>()));
         var runs = await Call(h, "flows_runs", new { flow = "hello", status = "completed" }, "reader");
         Assert.Equal(2, Structured(runs)!["total"]!.GetValue<int>());
+        var stats = await Call(h, "flows_stats", new { range = "1h" }, "reader");
+        Assert.Equal("1h", Structured(stats)!["range"]!.GetValue<string>());
+        Assert.Equal(60, Structured(stats)!["bucketSeconds"]!.GetValue<int>());
+        Assert.Equal(2, Structured(stats)!["runs"]!["completed"]!.GetValue<int>());
+        var badRange = await Call(h, "flows_stats", new { range = "2h" }, "reader");
+        Assert.True(badRange["isError"]!.GetValue<bool>());
+        Assert.Equal("invalid_field", Structured(badRange)!["error"]!.GetValue<string>());
+        // a range that is not text is refused by the tool's schema before the service sees it
+        Assert.True((await Call(h, "flows_stats", new { range = 5 }, "reader"))["isError"]!.GetValue<bool>());
         var runId = run["id"]!.GetValue<string>();
         var got = Structured(await Call(h, "flows_run_get", new { id = runId }, "reader"))!;
         Assert.Equal("completed", got["status"]!.GetValue<string>());

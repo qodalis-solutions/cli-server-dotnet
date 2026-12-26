@@ -289,6 +289,9 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
 
     // ---------------------------------------------------------------- runs
 
+    [HttpGet("stats")]
+    public async Task<IActionResult> Stats(CancellationToken ct) => Ok(await flows.StatsAsync(Caller, Request.Query.TryGetValue("range", out var range) ? range.ToArray()! : null, ct));
+
     [HttpGet("runs")]
     public async Task<IActionResult> Runs(CancellationToken ct) => Ok(await flows.RunsAsync(Caller, Query(), ct));
 
