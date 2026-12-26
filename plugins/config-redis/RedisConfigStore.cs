@@ -53,6 +53,9 @@ public sealed class RedisConfigStoreOptions
 
     /// <summary>How often a write without an expected version is retried when another write came first (default 10).</summary>
     public int MaxRetries { get; set; } = 10;
+
+    /// <summary>How long a command, or the connection attempt, waits for a Redis that does not answer before it fails (default 2000 ms; a <see cref="Url"/> configuration string that sets its own timeouts keeps them).</summary>
+    public int CommandTimeoutMs { get; set; } = RedisConfigClient.DefaultCommandTimeoutMs;
 }
 
 /// <summary>
@@ -113,7 +116,7 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
     {
         ArgumentNullException.ThrowIfNull(options);
         if (options.Client != null) Client = options.Client;
-        else if (!string.IsNullOrWhiteSpace(options.Url)) Client = RedisConfigClient.FromUrl(options.Url);
+        else if (!string.IsNullOrWhiteSpace(options.Url)) Client = RedisConfigClient.FromUrl(options.Url, options.CommandTimeoutMs);
         else if (options.Connection != null) Client = new RedisConfigClient(options.Connection, options.Database);
         else throw new ArgumentException("RedisConfigStore needs a Url, a Connection or a Client");
         if (options.TtlSeconds is < 0) throw new ArgumentException("TtlSeconds must be a whole number of seconds, 0 or more");
@@ -271,7 +274,9 @@ public sealed class RedisConfigClient : IRedisConfigClient, IAsyncDisposable, ID
     }
 
     /// <summary>A client connecting (on first use) to a <c>redis://</c> / <c>rediss://</c> URL or a StackExchange.Redis configuration string.</summary>
-    public static RedisConfigClient FromUrl(string url) => new(ParseUrl(url));
+    public static RedisConfigClient FromUrl(string url, int commandTimeoutMs = DefaultCommandTimeoutMs) => new(ParseUrl(url, commandTimeoutMs));
+
+    public const int DefaultCommandTimeoutMs = 2000;
 
     public string Where { get; }
 
@@ -279,7 +284,7 @@ public sealed class RedisConfigClient : IRedisConfigClient, IAsyncDisposable, ID
     /// <c>redis://[[user]:password@]host[:port][/db]</c> (<c>rediss://</c>: TLS) as StackExchange.Redis options; anything
     /// else is read as a configuration string. Connecting does not abort on failure (it retries in the background).
     /// </summary>
-    public static ConfigurationOptions ParseUrl(string url)
+    public static ConfigurationOptions ParseUrl(string url, int commandTimeoutMs = DefaultCommandTimeoutMs)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
         ConfigurationOptions options;
@@ -312,6 +317,11 @@ public sealed class RedisConfigClient : IRedisConfigClient, IAsyncDisposable, ID
             options = ConfigurationOptions.Parse(url);
         }
         options.AbortOnConnectFail = false;
+        // A Redis that drops packets or hangs must not hold every settings call for the library's 5 seconds (or for ever): short timeouts unless the configuration string sets its own
+        if (options.ConnectTimeout == 5000) options.ConnectTimeout = commandTimeoutMs;
+        if (options.ConnectRetry == 3) options.ConnectRetry = 1; // the library tries three times, each as long as the timeout
+        if (options.SyncTimeout == 5000) options.SyncTimeout = commandTimeoutMs;
+        if (options.AsyncTimeout == 5000) options.AsyncTimeout = commandTimeoutMs;
         return options;
     }
 
