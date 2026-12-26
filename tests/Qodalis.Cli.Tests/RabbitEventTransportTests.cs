@@ -120,11 +120,19 @@ public sealed class RabbitEventTransportTests : IAsyncLifetime
         await b.StartAsync();
         var paused = await a.SetGroupStateAsync("t.paused", true);
         Assert.Equal(("paused", true), (paused.State, paused.Durable));
+        // The other copy follows the announcement (or its refresh): events are published once it did, so none can reach its consumer before it stops
+        var follows = false;
+        for (var i = 0; i < 1500 && !follows; i++)
+        {
+            follows = (await b.ListGroupsAsync()).Single(g => g.Group == "t.paused").State == "paused";
+            if (!follows) await Task.Delay(10);
+        }
+        Assert.True(follows, "the other copy did not learn that the group is paused");
         await a.PublishAsync("t:x");
         await a.PublishAsync("t:y");
-        await Task.Delay(800);
+        // A window in which nothing may be delivered; a slow machine only makes it less likely to catch a delivery, never a failure
+        await Task.Delay(500);
         Assert.Equal(0, seen);
-        Assert.Equal("paused", (await b.ListGroupsAsync()).Single(g => g.Group == "t.paused").State);
         await a.DisposeAsync();
         await b.DisposeAsync();
         var c = Make("copy-c", out _);
@@ -144,10 +152,14 @@ public sealed class RabbitEventTransportTests : IAsyncLifetime
         var handled = 0;
         a.Subscribe("t:*", (_, _) => { Interlocked.Increment(ref handled); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.rate", RatePerSecond = 0.5, MaxAttempts = 1 });
         await a.StartAsync();
+        var started = System.Diagnostics.Stopwatch.StartNew();
         for (var i = 0; i < 6; i++) await a.PublishAsync("t:x", new { i });
         Assert.True(await UntilAsync(() => Volatile.Read(ref handled) >= 1));
         await Task.Delay(700);
-        Assert.Equal(1, Volatile.Read(ref handled));
+        // The bucket holds one token and refills at 0.5 a second: another delivery cannot start before 2 s after the first, which started after `started`.
+        // However slow the machine is, it never starts more than the elapsed time allows.
+        var allowed = 1 + (int)(started.Elapsed.TotalSeconds / 2);
+        Assert.InRange(Volatile.Read(ref handled), 1, allowed);
         Assert.Equal(0, (await a.DeadLettersAsync("t.rate", 1, 10)).Total);
         Assert.True(await UntilAsync(() => Volatile.Read(ref handled) == 2, 5000));
     }
