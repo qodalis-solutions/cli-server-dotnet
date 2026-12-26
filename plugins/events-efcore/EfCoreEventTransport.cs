@@ -78,8 +78,11 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
     private Task? _writer, _poller;
     private volatile bool _stopped = true, _initialized, _registered;
     private string _instanceGroup = "";
-    private List<GroupRow>? _groupCache;
-    private DateTimeOffset _groupCacheAt;
+    // The group rows a write reads, kept for GroupCache: a snapshot says when and under which generation it was read; adding or removing a group raises the generation, which makes every
+    // snapshot older than it stale (never a null that a read in flight could overwrite with rows read before the change)
+    private sealed record GroupSnapshot(List<GroupRow> Rows, DateTimeOffset At, long Generation);
+    private volatile GroupSnapshot? _groupSnapshot;
+    private long _groupGeneration;
     private DateTimeOffset _lastRefresh = DateTimeOffset.MinValue, _lastRetention = DateTimeOffset.MinValue;
     private int _active, _queued;
     private readonly Dictionary<string, LocalState> _local = new(StringComparer.Ordinal);
@@ -273,7 +276,7 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
                     // another copy registered it first
                 }
             }
-            _groupCache = null;
+            GroupsChanged();
         }
         finally
         {
@@ -344,20 +347,25 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
     private long _groupRowHits, _groupRowMisses;
 
     /// <summary>The numbers of the group rows this copy keeps for a few seconds (the plugin shows them on the Cache tab; the transport itself never uses the cache service).</summary>
-    public (int Entries, long Hits, long Misses) GroupRowStats() => (_groupCache?.Count ?? 0, Interlocked.Read(ref _groupRowHits), Interlocked.Read(ref _groupRowMisses));
+    public (int Entries, long Hits, long Misses) GroupRowStats() => (_groupSnapshot?.Rows.Count ?? 0, Interlocked.Read(ref _groupRowHits), Interlocked.Read(ref _groupRowMisses));
+
+    /// <summary>The group rows changed (a group was added or removed): the next write reads them again.</summary>
+    private void GroupsChanged() => Interlocked.Increment(ref _groupGeneration);
 
     private async Task<List<GroupRow>> GroupsAsync(CancellationToken ct)
     {
-        if (_groupCache != null && _o.Time.GetUtcNow() - _groupCacheAt < _o.GroupCache)
+        var held = _groupSnapshot;
+        if (held != null && held.Generation == Interlocked.Read(ref _groupGeneration) && _o.Time.GetUtcNow() - held.At < _o.GroupCache)
         {
             Interlocked.Increment(ref _groupRowHits);
-            return _groupCache;
+            return held.Rows;
         }
         Interlocked.Increment(ref _groupRowMisses);
+        // The generation is read before the rows: a change that lands while they are read leaves the snapshot stale, so the next write reads again
+        var generation = Interlocked.Read(ref _groupGeneration);
         await using var db = await OpenAsync(ct);
         var rows = await db.Set<EventGroupEntity>().Select(g => new GroupRow(g.Name, g.Pattern, g.Kind)).ToListAsync(ct);
-        _groupCache = rows;
-        _groupCacheAt = _o.Time.GetUtcNow();
+        _groupSnapshot = new GroupSnapshot(rows, _o.Time.GetUtcNow(), generation);
         return rows;
     }
 
@@ -536,7 +544,7 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
             lock (_lock) unwritten = [.. _subscribed.Values, .. _registerOnly.Values];
             foreach (var group in unwritten) await UpsertGroupAsync(group.Name, group.Pattern, group.Source, GroupKind, group.MaxAttempts, group.Declaration, ct);
             _groupsUnwritten = false;
-            _groupCache = null;
+            GroupsChanged();
         }
         List<CliEventGroup> groups;
         lock (_lock) groups = [.. _subscribed.Values];
@@ -889,7 +897,7 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
             {
                 await db.Set<EventDeliveryEntity>().Where(d => dead.Contains(d.GroupName)).ExecuteDeleteAsync(ct);
                 await db.Set<EventGroupEntity>().Where(g => dead.Contains(g.Name)).ExecuteDeleteAsync(ct);
-                _groupCache = null;
+                GroupsChanged();
             }
             var abandoned = At(-_o.GroupTtl);
             var old = await db.Set<EventGroupEntity>().Where(g => g.Kind == GroupKind && string.Compare(g.SeenAt, abandoned) < 0).Select(g => g.Name).ToListAsync(ct);
@@ -897,7 +905,7 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
             {
                 await db.Set<EventDeliveryEntity>().Where(d => old.Contains(d.GroupName)).ExecuteDeleteAsync(ct);
                 await db.Set<EventGroupEntity>().Where(g => old.Contains(g.Name)).ExecuteDeleteAsync(ct);
-                _groupCache = null;
+                GroupsChanged();
             }
             if (_o.Time.GetUtcNow() - _lastRetention >= TimeSpan.FromHours(1))
             {
@@ -922,7 +930,7 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         foreach (var group in lost)
         {
             await UpsertGroupAsync(group.Name, group.Pattern, group.Source, GroupKind, group.MaxAttempts, group.Declaration, ct);
-            _groupCache = null;
+            GroupsChanged();
         }
     }
 

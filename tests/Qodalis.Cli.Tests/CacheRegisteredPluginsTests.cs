@@ -64,6 +64,11 @@ public sealed class CacheRegisteredPluginsTests : ComposeTestBase
         Assert.NotSame(first, FlowExpression.Parse(source));
     }
 
+    /// <summary>
+    /// The group rows the transport keeps are read by a write (publish) and dropped by a group that is added. The test drives the transport itself and awaits every step: the bus adds a group
+    /// in the background, so a test that subscribes and publishes through the bus cannot know whether the row was read before or after the add that drops them (it used to wait 5 s for rows
+    /// that an add had just dropped, with no later write to read them again).
+    /// </summary>
     [Fact]
     public async Task TheEventsDatabaseTransport_RegistersItsGroupRows_StatsOnly_AFunctionThePluginPasses()
     {
@@ -73,13 +78,27 @@ public sealed class CacheRegisteredPluginsTests : ComposeTestBase
             await using var h = await ConfigTestHost.StartAsync(cli => cli.AddEventsEfCore(o => o.UseSqlite($"Data Source={file}")));
             var row = Registered(h.Host.Services)["events-database.groups"];
             Assert.Equal(("registered", "events-database", false), (row.Kind, row.Plugin, row.CanClear));
-            var bus = h.Service<Qodalis.Cli.Abstractions.Events.ICliEventBus>();
-            bus.Subscribe("app:*", (_, _) => Task.CompletedTask, new Qodalis.Cli.Abstractions.Events.CliEventSubscribeOptions { Group = "test.reg" });
-            await bus.PublishAsync("app:one", new { });
-            for (var i = 0; i < 200 && Registered(h.Host.Services)["events-database.groups"].Entries == 0; i++) await Task.Delay(25);
+            var transport = (EfCoreEventTransport)h.Service<Qodalis.Cli.Abstractions.Events.ICliEventTransport>();
+            Qodalis.Cli.Abstractions.Events.CliEventGroup Group(string name) =>
+                new(name, "app:*", 3, "test", (_, _) => Task.CompletedTask);
+            Qodalis.Cli.Abstractions.Events.CliEvent Event(string type) => new() { Type = type, Source = "test", Data = new Dictionary<string, object?>() };
+
+            await transport.AddGroupAsync(Group("test.reg"));
+            await transport.PublishAsync([Event("app:one")]);
+            var read = transport.GroupRowStats();
+            Assert.True(read.Entries > 0);
+            Assert.True(read.Hits + read.Misses > 0);
+            // what the Cache tab shows is those numbers
             row = Registered(h.Host.Services)["events-database.groups"];
-            Assert.True(row.Entries > 0);
-            Assert.True(row.Hits + row.Misses > 0);
+            Assert.Equal((read.Entries, read.Hits + read.Misses), ((int)row.Entries, row.Hits + row.Misses));
+
+            // A group added drops the rows for the next write: the rows held are still counted until it reads them again, and that read sees the new group
+            await transport.AddGroupAsync(Group("test.reg2"));
+            Assert.Equal(read.Entries, transport.GroupRowStats().Entries);
+            await transport.PublishAsync([Event("app:two")]);
+            var again = transport.GroupRowStats();
+            Assert.Equal(read.Entries + 1, again.Entries);
+            Assert.Equal(read.Misses + 1, again.Misses);
         }
         finally
         {
