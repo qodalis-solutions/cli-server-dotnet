@@ -12,6 +12,16 @@ public sealed class DockerHealthTests
 
     private static DockerHarnessOptions NoStartProbe() => new();
 
+    private static async Task UntilAsync(Func<bool> condition)
+    {
+        var end = DateTime.UtcNow.AddSeconds(15);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < end, "the engine did not get the request");
+            await Task.Delay(5);
+        }
+    }
+
     [Fact]
     public async Task TheLocalHostIsListedAtStartAsUnknown_AndOkOnceTheEngineAnswered()
     {
@@ -83,18 +93,27 @@ public sealed class DockerHealthTests
         using var client = new DockerEngine("slow", new DockerHostConfig { Endpoint = slow.Endpoint }, TimeSpan.FromSeconds(5)) { Reach = handle };
         await client.JsonAsync("GET", "/containers/json");
         Assert.Equal("ok", health.GetAll().Single().State);
-        // The engine took the connection and never answered: the request timed out, the host is there
+        // The engine took the connection and never answered: the request timed out, the host is there. The request goes out on the connection the first one left in the pool (nothing is
+        // connected inside its 200 ms: on a loaded machine a connection made in that time is what a timeout there would be racing)
         var timedOut = await Assert.ThrowsAsync<DockerEngineException>(() => client.JsonAsync("GET", "/version", new EngineRequestOptions { Timeout = TimeSpan.FromMilliseconds(200) }));
         Assert.Equal("cannot reach Docker at slow: timed out", timedOut.Message);
         Assert.Equal("ok", health.GetAll().Single().State);
-        // The caller gave up
-        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.JsonAsync("GET", "/version", null, cts.Token));
+        // The caller gave up: not after a time, but once the engine has the request (a new connection was made for it; the hung one was dropped)
+        await client.JsonAsync("GET", "/containers/json");
+        using var cts = new CancellationTokenSource();
+        var hungBefore = slow.Calls("GET", "/version").Count;
+        var gaveUp = client.JsonAsync("GET", "/version", null, cts.Token);
+        await UntilAsync(() => slow.Calls("GET", "/version").Count > hungBefore);
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => gaveUp);
         Assert.Equal("ok", health.GetAll().Single().State);
 
-        // A first request that times out on a connection that was made does not fail it either: the entry stays unknown
+        // A first request that times out on a connection that was made does not fail it either: the entry stays unknown. The connection is made (and the engine answered) before the
+        // entry is handed to the engine, so the timeout cannot fall inside the making of it
         var fresh = new Qodalis.Cli.Health.CliServiceHealth();
-        using var other = new DockerEngine("slow2", new DockerHostConfig { Endpoint = slow.Endpoint }, TimeSpan.FromSeconds(5)) { Reach = CliPluginHealth.Register(fresh, "docker:slow2", "Docker: slow2") };
+        using var other = new DockerEngine("slow2", new DockerHostConfig { Endpoint = slow.Endpoint }, TimeSpan.FromSeconds(5));
+        await other.JsonAsync("GET", "/containers/json");
+        other.Reach = CliPluginHealth.Register(fresh, "docker:slow2", "Docker: slow2");
         await Assert.ThrowsAsync<DockerEngineException>(() => other.JsonAsync("GET", "/version", new EngineRequestOptions { Timeout = TimeSpan.FromMilliseconds(200) }));
         Assert.Equal("unknown", fresh.GetAll().Single().State);
 
