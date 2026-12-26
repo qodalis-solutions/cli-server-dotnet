@@ -127,8 +127,10 @@ public sealed class FlowsStepsEndToEndTests
             if (enable)
             {
                 await Service.SetEnabledAsync(FlowsService.SystemCaller, flow.Id, true);
-                // The index follows the flow's events a moment later: an event or a firing at once would be missed
+                // The index follows the flow's events a moment later: an event or a firing at once would be missed. The index is rebuilt first and the schedule jobs are
+                // registered after it, so the index alone is not "ready": the sync that follows the change has to end (SyncAsync joins the one that runs and asks for another)
                 await WaitUntil(() => Task.FromResult(Triggers.Index.Get(flow.Id) != null));
+                await Triggers.SyncAsync();
             }
             return flow;
         }
@@ -329,6 +331,23 @@ public sealed class FlowsStepsEndToEndTests
     }
 
     private static readonly HttpActionDeps Local = new() { AllowPrivate = true };
+
+    /// <summary>
+    /// The trigger index knows a flow before its schedule job is registered (the sync rebuilds the index, then reconciles the jobs): a test that fires the job as soon as the
+    /// index has the flow reached a missing job once in a while (KeyNotFoundException). With a registry that takes 300 ms to register it fails every time unless the publish
+    /// waits for the sync to finish.
+    /// </summary>
+    [Fact]
+    public async Task APublishedScheduleFlow_HasItsJobWhenThePublishReturns_EvenWhenTheRegistryIsSlow()
+    {
+        await using var server = await WeatherServer.StartAsync();
+        await using var e = await Live.StartAsync("memory", Local);
+        e.Jobs.RegisterDelay = TimeSpan.FromMilliseconds(300);
+        var flow = await e.PublishAsync("weather-slow-registry", Weather(server.Base, "/warn"));
+        Assert.True(e.Jobs.IsRegistered($"flows:{flow.Id}"));
+        var run = await e.FinishedAsync((string)(await e.Jobs.FireAsync(flow.Id))["runId"]!);
+        Assert.Equal(FlowRunStatuses.Completed, run.Status);
+    }
 
     [Theory]
     [InlineData("memory")]

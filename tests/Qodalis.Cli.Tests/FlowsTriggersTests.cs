@@ -19,22 +19,36 @@ namespace Qodalis.Cli.Tests;
 /// <summary>A job registry that records what the triggers do to it, and fires a job the way the scheduler does.</summary>
 internal sealed class FlowsFakeJobRegistry : ICliJobRegistry
 {
-    public Dictionary<string, (ICliJob Job, CliJobOptions Options)> Jobs { get; } = [];
-    public List<string> Log { get; } = [];
+    // The triggers register and unregister on their own thread while a test reads: both are safe to read at any time
+    public System.Collections.Concurrent.ConcurrentDictionary<string, (ICliJob Job, CliJobOptions Options)> Jobs { get; } = [];
+    private readonly List<string> _log = [];
+
+    /// <summary>What was registered and unregistered, in order (a copy).</summary>
+    public List<string> Log
+    {
+        get
+        {
+            lock (_log) return [.. _log];
+        }
+    }
+
+    /// <summary>How long a registration takes (a real registry saves the job first): a test that fires a job too early then fails every time, not once in a while.</summary>
+    public TimeSpan RegisterDelay { get; set; }
 
     public bool IsRegistered(string id) => Jobs.ContainsKey(id);
 
     public string Register(ICliJob job, CliJobOptions options)
     {
-        Log.Add($"register {options.Id}");
+        if (RegisterDelay > TimeSpan.Zero) Thread.Sleep(RegisterDelay);
+        lock (_log) _log.Add($"register {options.Id}");
         Jobs[options.Id!] = (job, options);
         return options.Id!;
     }
 
     public bool Unregister(string id)
     {
-        Log.Add($"unregister {id}");
-        return Jobs.Remove(id);
+        lock (_log) _log.Add($"unregister {id}");
+        return Jobs.TryRemove(id, out _);
     }
 
     public async Task<IDictionary<string, object?>> FireAsync(string flowId)

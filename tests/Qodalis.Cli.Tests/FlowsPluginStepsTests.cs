@@ -562,17 +562,32 @@ public class FlowsPluginStepsIntegrationTests
         await WaitUntilAsync(() => s.Host.Service<ICliJobScheduler>().Jobs["slow"].ActiveRuns == 0);
     }
 
+    /// <summary>A job that runs until the test lets it end: what the queue tests hold a run open with (a timed job would have to outlast a busy machine).</summary>
+    private sealed class GatedJob : ICliJob
+    {
+        private readonly SemaphoreSlim _gate = new(0);
+
+        public Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken) => _gate.WaitAsync(cancellationToken);
+
+        /// <summary>Lets <paramref name="runs"/> runs end (a run that starts later passes at once while permits are left).</summary>
+        public void Release(int runs) => _gate.Release(runs);
+    }
+
     [Fact]
     public async Task JobsTrigger_WithWait_AQueuedRunIsFollowedWhenItStarts_WithoutWaitItAnswersQueued()
     {
-        await using var s = await Server.StartAsync(jobs: true);
+        var gate = new GatedJob();
+        await using var s = await Server.StartAsync(jobs: true, more: cli => cli.AddJob(gate, o => { o.Id = "gated"; o.Name = "Gated job"; o.OverlapPolicy = JobOverlapPolicy.Queue; o.MaxConcurrentRuns = 1; o.MaxRetries = 0; }));
         var step = Step(s);
-        var first = Assert.IsType<FlowStepNext>(await step.Execute!(Ctx(J("""{"job":"slow"}"""), ["jobs:manage"]), CancellationToken.None));
+        var first = Assert.IsType<FlowStepNext>(await step.Execute!(Ctx(J("""{"job":"gated"}"""), ["jobs:manage"]), CancellationToken.None));
         Assert.False(string.IsNullOrEmpty((string?)first.Output!["runId"]));
-        var queued = Assert.IsType<FlowStepNext>(await step.Execute!(Ctx(J("""{"job":"slow"}"""), ["jobs:manage"]), CancellationToken.None));
+        // the first run holds the only slot until the gate lets it end, however long the machine takes to get here
+        var queued = Assert.IsType<FlowStepNext>(await step.Execute!(Ctx(J("""{"job":"gated","wait":false}"""), ["jobs:manage"]), CancellationToken.None));
         Assert.True((bool)queued.Output!["queued"]!);
-        // another one while a run goes and one waits: with wait the step follows the run that starts after the first ended
-        var waited = Assert.IsType<FlowStepNext>(await step.Execute!(Ctx(J("""{"job":"slow","wait":true}"""), ["jobs:manage"], timeoutMs: 20_000), CancellationToken.None));
+        // with wait the step follows a run that starts after the first one ended: it can only end once the gate lets the runs through
+        var waiting = step.Execute!(Ctx(J("""{"job":"gated","wait":true}"""), ["jobs:manage"], timeoutMs: 20_000), CancellationToken.None);
+        gate.Release(10);
+        var waited = Assert.IsType<FlowStepNext>(await waiting);
         Assert.Equal("completed", (string?)waited.Output!["status"]);
         Assert.NotEqual((string?)first.Output["runId"], (string?)waited.Output["runId"]);
     }
