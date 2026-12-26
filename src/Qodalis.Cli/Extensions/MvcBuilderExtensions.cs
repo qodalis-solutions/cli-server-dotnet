@@ -195,7 +195,12 @@ public static class MvcBuilderExtensions
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.AspNetCore.Hosting.IStartupFilter, CliHostGuardStartupFilter>());
         // Outside services the host reports on and "needs attention": the built-in contributor lists the failing services
         builder.Services.TryAddSingleton<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(sp =>
-            new Qodalis.Cli.Health.CliServiceHealth(sp.GetService<TimeProvider>()));
+        {
+            var health = new Qodalis.Cli.Health.CliServiceHealth(sp.GetService<TimeProvider>());
+            // For plugins (contract 37): the registry as the plugin service `health`
+            cliBuilder.PluginServices.Set(Qodalis.Cli.Abstractions.Health.CliPluginHealth.Service, health);
+            return health;
+        });
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Qodalis.Cli.Abstractions.Health.ICliAttentionProvider, Qodalis.Cli.Health.ServiceHealthAttentionProvider>());
         builder.Services.TryAddSingleton<Qodalis.Cli.Health.CliAttentionService>();
         builder.Services.TryAddSingleton(_ => Qodalis.Cli.Health.CliAppInfo.FromEnvironment());

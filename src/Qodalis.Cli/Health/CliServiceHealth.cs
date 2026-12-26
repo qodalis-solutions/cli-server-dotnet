@@ -10,6 +10,8 @@ public sealed class CliServiceHealth(TimeProvider? timeProvider = null) : ICliSe
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly object _lock = new();
     private readonly Dictionary<string, Entry> _services = new(StringComparer.Ordinal);
+    // Ids unregistered: late reports for them are ignored until the id is registered again (contract 38)
+    private readonly HashSet<string> _removed = new(StringComparer.Ordinal);
 
     private sealed class Entry
     {
@@ -33,6 +35,7 @@ public sealed class CliServiceHealth(TimeProvider? timeProvider = null) : ICliSe
         ValidateId(id);
         lock (_lock)
         {
+            _removed.Remove(id);
             if (_services.TryGetValue(id, out var entry))
             {
                 entry.Name = string.IsNullOrWhiteSpace(name) ? id : name;
@@ -42,6 +45,17 @@ public sealed class CliServiceHealth(TimeProvider? timeProvider = null) : ICliSe
             {
                 _services[id] = new Entry { Id = id, Name = string.IsNullOrWhiteSpace(name) ? id : name, Description = description, Since = _time.GetUtcNow() };
             }
+        }
+    }
+
+    /// <inheritdoc />
+    public void Unregister(string id)
+    {
+        ValidateId(id);
+        lock (_lock)
+        {
+            _services.Remove(id);
+            _removed.Add(id);
         }
     }
 
@@ -60,6 +74,7 @@ public sealed class CliServiceHealth(TimeProvider? timeProvider = null) : ICliSe
         var now = _time.GetUtcNow();
         lock (_lock)
         {
+            if (_removed.Contains(id)) return;
             if (!_services.TryGetValue(id, out var entry))
                 _services[id] = entry = new Entry { Id = id, Name = id, Since = now };
 
