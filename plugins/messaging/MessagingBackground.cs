@@ -124,6 +124,8 @@ internal sealed class MessagingBackground(MessagingService service, IServiceProv
     /// <summary>Stops claiming at once and lets the sends in flight finish (up to 30 s); it does not cancel them.</summary>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // The providers leave the health list with the plugin (contract 38)
+        service.ClearHealth();
         // StopAsync after Dispose (a host stopped twice, or disposed first) is a stop that already happened
         try
         {
