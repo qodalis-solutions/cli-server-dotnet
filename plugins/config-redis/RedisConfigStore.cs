@@ -24,6 +24,9 @@ public interface IRedisConfigClient
 
     /// <summary><c>EVAL script N key... args...</c> with several keys; a client without it makes <see cref="RedisConfigStore.VersionsAsync"/> answer null.</summary>
     Task<RedisResult> EvaluateAsync(string script, string[] keys, RedisValue[] args) => throw new NotSupportedException("this Redis client runs scripts with one key only");
+
+    /// <summary>Contacts Redis and throws when it does not answer; a client without a ping reads a key instead.</summary>
+    Task PingAsync(CancellationToken cancellationToken = default) => HashGetAllAsync("qcli:config:~ping");
 }
 
 /// <summary>Options of <see cref="RedisConfigStore"/>: a <see cref="Url"/>, a shared <see cref="Connection"/> or a <see cref="Client"/>.</summary>
@@ -116,8 +119,8 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
     {
         ArgumentNullException.ThrowIfNull(options);
         if (options.Client != null) Client = options.Client;
-        else if (!string.IsNullOrWhiteSpace(options.Url)) Client = RedisConfigClient.FromUrl(options.Url, options.CommandTimeoutMs);
-        else if (options.Connection != null) Client = new RedisConfigClient(options.Connection, options.Database);
+        else if (!string.IsNullOrWhiteSpace(options.Url)) Client = RedisConfigClient.FromUrl(options.Url, options.CommandTimeoutMs, time);
+        else if (options.Connection != null) Client = new RedisConfigClient(options.Connection, options.Database, time);
         else throw new ArgumentException("RedisConfigStore needs a Url, a Connection or a Client");
         if (options.TtlSeconds is < 0) throw new ArgumentException("TtlSeconds must be a whole number of seconds, 0 or more");
         KeyPrefix = options.KeyPrefix ?? DefaultKeyPrefix;
@@ -146,6 +149,9 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
             Persistent = true,
         };
     }
+
+    /// <summary>Contacts Redis; throws when it does not answer. The settings health entry turns ok again only when this works (contract 40).</summary>
+    public Task PingAsync(CancellationToken cancellationToken = default) => Client.PingAsync(cancellationToken);
 
     /// <summary>Connects to Redis (once): config ready fails when it cannot.</summary>
     public Task ReadyAsync(CancellationToken cancellationToken = default) => Client.ConnectAsync(cancellationToken);
@@ -253,20 +259,23 @@ public sealed class RedisConfigClient : IRedisConfigClient, IAsyncDisposable, ID
     private readonly ConfigurationOptions? _configuration;
     private readonly int? _database;
     private readonly SemaphoreSlim _connectLock = new(1, 1);
+    private readonly RedisFailFast _gate;
     private IConnectionMultiplexer? _connection;
     private readonly bool _ownsConnection;
 
     /// <summary>Uses <paramref name="connection"/> (never closed by the store), database <paramref name="database"/> (default the connection's).</summary>
-    public RedisConfigClient(IConnectionMultiplexer connection, int? database = null)
+    public RedisConfigClient(IConnectionMultiplexer connection, int? database = null, TimeProvider? time = null)
     {
+        _gate = new RedisFailFast(time ?? TimeProvider.System);
         _connection = connection ?? throw new ArgumentNullException(nameof(connection));
         _database = database;
         var endPoint = connection.GetEndPoints().FirstOrDefault();
         Where = $"{EndPointText(endPoint)}/{database ?? 0}";
     }
 
-    private RedisConfigClient(ConfigurationOptions configuration)
+    private RedisConfigClient(ConfigurationOptions configuration, TimeProvider? time)
     {
+        _gate = new RedisFailFast(time ?? TimeProvider.System);
         _configuration = configuration;
         _ownsConnection = true;
         _database = configuration.DefaultDatabase;
@@ -274,7 +283,7 @@ public sealed class RedisConfigClient : IRedisConfigClient, IAsyncDisposable, ID
     }
 
     /// <summary>A client connecting (on first use) to a <c>redis://</c> / <c>rediss://</c> URL or a StackExchange.Redis configuration string.</summary>
-    public static RedisConfigClient FromUrl(string url, int commandTimeoutMs = DefaultCommandTimeoutMs) => new(ParseUrl(url, commandTimeoutMs));
+    public static RedisConfigClient FromUrl(string url, int commandTimeoutMs = DefaultCommandTimeoutMs, TimeProvider? time = null) => new(ParseUrl(url, commandTimeoutMs), time);
 
     public const int DefaultCommandTimeoutMs = 2000;
 
@@ -334,7 +343,7 @@ public sealed class RedisConfigClient : IRedisConfigClient, IAsyncDisposable, ID
         _ => endPoint.ToString() ?? "localhost:6379",
     };
 
-    public async Task ConnectAsync(CancellationToken cancellationToken = default) => await ConnectionAsync(cancellationToken);
+    public async Task ConnectAsync(CancellationToken cancellationToken = default) => await _gate.RunAsync(async () => await ConnectionAsync(cancellationToken));
 
     private async Task<IConnectionMultiplexer> ConnectionAsync(CancellationToken cancellationToken = default)
     {
@@ -354,15 +363,19 @@ public sealed class RedisConfigClient : IRedisConfigClient, IAsyncDisposable, ID
 
     public async Task<IReadOnlyDictionary<string, string>> HashGetAllAsync(string key)
     {
-        var entries = await (await DatabaseAsync()).HashGetAllAsync(key);
+        var entries = await _gate.RunAsync(async () => await (await DatabaseAsync()).HashGetAllAsync(key));
         return entries.ToDictionary(e => e.Name.ToString(), e => e.Value.ToString());
     }
 
     public async Task<RedisResult> EvaluateAsync(string script, string key, RedisValue[] args) =>
-        await (await DatabaseAsync()).ScriptEvaluateAsync(script, [key], args);
+        await _gate.RunAsync(async () => await (await DatabaseAsync()).ScriptEvaluateAsync(script, [key], args));
 
     public async Task<RedisResult> EvaluateAsync(string script, string[] keys, RedisValue[] args) =>
-        await (await DatabaseAsync()).ScriptEvaluateAsync(script, keys.Select(k => (RedisKey)k).ToArray(), args);
+        await _gate.RunAsync(async () => await (await DatabaseAsync()).ScriptEvaluateAsync(script, keys.Select(k => (RedisKey)k).ToArray(), args));
+
+    /// <summary>The probe: it always goes to Redis, whatever the window says; an answer closes the window.</summary>
+    public async Task PingAsync(CancellationToken cancellationToken = default) =>
+        await _gate.ProbeAsync(async () => await (await DatabaseAsync()).PingAsync());
 
     public async ValueTask DisposeAsync()
     {

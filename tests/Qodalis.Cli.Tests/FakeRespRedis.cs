@@ -26,6 +26,9 @@ internal sealed class FakeRespRedis : IDisposable
     /// <summary>When set, <c>PING</c> answers this error instead of <c>PONG</c> (a Redis that cannot serve).</summary>
     public string? PingError { get; set; }
 
+    /// <summary>While true a command is read but its reply is held back (a Redis that hangs); the held replies go out when it turns false.</summary>
+    public volatile bool Hang;
+
     public FakeRespRedis()
     {
         _listener.Start();
@@ -59,13 +62,20 @@ internal sealed class FakeRespRedis : IDisposable
         {
             using var stream = client.GetStream();
             var reader = new StreamReader(stream, Encoding.Latin1, false, 4096, leaveOpen: true);
+            // Commands are read and noted at once; the replies go out in order, held back while <see cref="Hang"/> is true
+            var tail = Task.CompletedTask;
             while (!_stop.IsCancellationRequested)
             {
                 var args = await ReadCommandAsync(reader);
                 if (args == null) return;
-                var reply = Handle(args);
-                var bytes = Encoding.Latin1.GetBytes(reply);
-                await stream.WriteAsync(bytes, _stop.Token);
+                var bytes = Encoding.Latin1.GetBytes(Handle(args));
+                var previous = tail;
+                tail = Task.Run(async () =>
+                {
+                    await previous;
+                    while (Hang && !_stop.IsCancellationRequested) await Task.Delay(10);
+                    await stream.WriteAsync(bytes, _stop.Token);
+                });
             }
         }
         catch (Exception)
@@ -113,6 +123,12 @@ internal sealed class FakeRespRedis : IDisposable
             case "HELLO":
                 // HELLO is refused as an old Redis does, so the client stays on RESP2
                 return name == "HELLO" ? "-ERR unknown command 'HELLO'\r\n" : "+OK\r\n";
+            case "GET":
+                lock (Commands) Commands.Add("GET");
+                return "$-1\r\n";
+            case "HGETALL":
+                lock (Commands) Commands.Add("HGETALL");
+                return "*0\r\n";
             case "CONFIG":
                 return "*0\r\n";
             case "EVAL":

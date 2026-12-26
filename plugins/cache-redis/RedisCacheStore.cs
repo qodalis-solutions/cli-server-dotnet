@@ -98,6 +98,7 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
     private readonly TimeProvider _time;
     private readonly bool _ownsConnection;
     private readonly SemaphoreSlim _connecting = new(1, 1);
+    private readonly RedisFailFast _gate;
     private IConnectionMultiplexer? _connection;
 
     public RedisCacheStore(RedisCacheStoreOptions options)
@@ -105,6 +106,7 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
         if (options.Connection == null && string.IsNullOrWhiteSpace(options.Url)) throw new ArgumentException("RedisCacheStore needs a Url or a Connection");
         _options = options;
         _time = options.Time ?? TimeProvider.System;
+        _gate = new RedisFailFast(_time);
         _connection = options.Connection;
         _ownsConnection = options.Connection == null;
         KeyPrefix = options.KeyPrefix;
@@ -189,7 +191,7 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
     public virtual async Task<CliCacheStored?> GetAsync(string key, CancellationToken ct = default)
     {
         if (Internal(key)) return null;
-        var text = await (await DbAsync()).StringGetAsync(EntryKey(key));
+        var text = await _gate.RunAsync(async () => await (await DbAsync()).StringGetAsync(EntryKey(key)));
         if (text.IsNull) return null;
         var stored = JsonSerializer.Deserialize<CliCacheStored>((string)text!, Json);
         return stored == null || Now >= stored.StaleUntil ? null : stored;
@@ -208,25 +210,24 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
         keys[0] = EntryKey(key);
         for (var i = 0; i < tags.Count; i++) keys[i + 1] = TagPrefix + tags[i];
         RedisValue[] args = [JsonSerializer.Serialize(entry, Json), px, key, TagPrefix, now, entry.StaleUntil];
-        var replaced = await (await DbAsync()).ScriptEvaluateAsync(SetScript, keys, args);
+        var replaced = await _gate.RunAsync(async () => await (await DbAsync()).ScriptEvaluateAsync(SetScript, keys, args));
         return (long)replaced == 1;
     }
 
     public virtual async Task<bool> DeleteAsync(string key, CancellationToken ct = default)
     {
         if (Internal(key)) return false;
-        var n = await (await DbAsync()).ScriptEvaluateAsync(DeleteScript, [EntryKey(key)], [key, TagPrefix]);
+        var n = await _gate.RunAsync(async () => await (await DbAsync()).ScriptEvaluateAsync(DeleteScript, [EntryKey(key)], [key, TagPrefix]));
         return (long)n > 0;
     }
 
     public virtual async Task<int> DeleteByTagAsync(string tag, bool quiet = false, CancellationToken ct = default)
     {
         if (Internal(tag)) return 0;
-        var db = await DbAsync();
         var deleted = 0;
         while (true)
         {
-            var result = (RedisResult[])(await db.ScriptEvaluateAsync(DeleteByTagScript, [TagPrefix + tag], [KeyPrefix, TagPrefix, TagBatch, Now]))!;
+            var result = (RedisResult[])(await _gate.RunAsync(async () => await (await DbAsync()).ScriptEvaluateAsync(DeleteByTagScript, [TagPrefix + tag], [KeyPrefix, TagPrefix, TagBatch, Now])))!;
             deleted += (int)(long)result[0];
             if ((long)result[1] == 0) return deleted;
         }
@@ -235,13 +236,12 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
     /// <summary>The cache keys under <paramref name="prefix"/> (SCAN; internal keys left out), in pages as the server answers them.</summary>
     private async IAsyncEnumerable<List<string>> ScanKeysAsync(string prefix)
     {
-        var db = await DbAsync();
         var cursor = "0";
         var match = GlobEscape(KeyPrefix + prefix) + "*";
         var internalPrefix = $"{KeyPrefix}~";
         do
         {
-            var result = (RedisResult[])(await db.ExecuteAsync("SCAN", cursor, "MATCH", match, "COUNT", 500))!;
+            var result = (RedisResult[])(await _gate.RunAsync(async () => await (await DbAsync()).ExecuteAsync("SCAN", cursor, "MATCH", match, "COUNT", 500)))!;
             cursor = (string)result[0]!;
             var keys = ((RedisResult[])result[1]!).Select(r => (string)r!).Distinct().Where(k => !k.StartsWith(internalPrefix, StringComparison.Ordinal)).Select(k => k[KeyPrefix.Length..]).ToList();
             if (keys.Count > 0) yield return keys;
@@ -254,7 +254,7 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
     public virtual async Task<int> DeleteByPrefixAsync(string prefix, bool quiet = false, CancellationToken ct = default)
     {
         if (Internal(prefix)) return 0;
-        var db = await DbAsync();
+        var db = await _gate.RunAsync(DbAsync);
         var deleted = 0;
         await foreach (var keys in ScanKeysAsync(prefix))
         {
@@ -264,7 +264,7 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
             foreach (var task in tasks)
             {
                 try { if ((long)await task > 0) deleted++; }
-                catch (RedisException) { /* counted as not deleted */ }
+                catch (RedisException ex) { _gate.Note(ex); /* counted as not deleted */ }
             }
         }
         if (prefix.Length == 0)
@@ -273,10 +273,10 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
             var cursor = "0";
             do
             {
-                var result = (RedisResult[])(await db.ExecuteAsync("SCAN", cursor, "MATCH", GlobEscape(TagPrefix) + "*", "COUNT", 500))!;
+                var result = (RedisResult[])(await _gate.RunAsync(async () => await db.ExecuteAsync("SCAN", cursor, "MATCH", GlobEscape(TagPrefix) + "*", "COUNT", 500)))!;
                 cursor = (string)result[0]!;
                 var found = ((RedisResult[])result[1]!).Select(r => (RedisKey)(string)r!).ToArray();
-                if (found.Length > 0) await db.KeyDeleteAsync(found);
+                if (found.Length > 0) await _gate.RunAsync(async () => await db.KeyDeleteAsync(found));
             }
             while (cursor != "0");
         }
@@ -286,7 +286,7 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
     /// <summary>Every entry under <paramref name="prefix"/> with its stored data (one GET each, in batches).</summary>
     private async Task<List<(string Key, CliCacheStored Stored)>> EntriesAsync(string prefix)
     {
-        var db = await DbAsync();
+        var db = await _gate.RunAsync(DbAsync);
         var output = new List<(string, CliCacheStored)>();
         var now = Now;
         await foreach (var keys in ScanKeysAsync(prefix))
@@ -298,7 +298,7 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
             {
                 RedisValue text;
                 try { text = await tasks[i]; }
-                catch (RedisException) { continue; }
+                catch (RedisException ex) { _gate.Note(ex); continue; }
                 if (text.IsNull) continue;
                 var stored = JsonSerializer.Deserialize<CliCacheStored>((string)text!, Json);
                 if (stored != null && now < stored.StaleUntil) output.Add((keys[i], stored));
@@ -339,11 +339,11 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
     public async Task<Func<Task>?> LockAsync(string key, int milliseconds, CancellationToken ct = default)
     {
         if (Internal(key)) return null;
-        var db = await DbAsync();
+        var db = await _gate.RunAsync(DbAsync);
         var lockKey = $"{KeyPrefix}~lock:{key}";
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-        if (!await db.StringSetAsync(lockKey, token, TimeSpan.FromMilliseconds(Math.Max(1, milliseconds)), When.NotExists)) return null;
-        return async () => await db.ScriptEvaluateAsync(UnlockScript, [lockKey], [token]);
+        if (!await _gate.RunAsync(async () => await db.StringSetAsync(lockKey, token, TimeSpan.FromMilliseconds(Math.Max(1, milliseconds)), When.NotExists))) return null;
+        return async () => await _gate.RunAsync(async () => await db.ScriptEvaluateAsync(UnlockScript, [lockKey], [token]));
     }
 
     public virtual Task StartAsync(CliCacheStoreHost host, CancellationToken ct = default) => Task.CompletedTask;
@@ -351,8 +351,12 @@ public class RedisCacheStore : ICliCacheStore, IAsyncDisposable
     /// <summary>Contacts Redis (connecting when it connects lazily); throws when it does not answer (contract 38).</summary>
     public virtual async Task PingAsync(CancellationToken ct = default)
     {
-        var db = await DbAsync();
-        await db.PingAsync();
+        // The probe: it always goes to Redis, whatever the window says (an answer closes it)
+        await _gate.ProbeAsync(async () =>
+        {
+            var db = await DbAsync();
+            return await db.PingAsync();
+        });
     }
 
     public virtual async Task StopAsync(CancellationToken ct = default)
