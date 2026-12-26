@@ -136,6 +136,9 @@ public sealed class FlowsServiceOptions
 
     /// <summary>The title of a definition source (<c>OriginTitle</c> of a flow).</summary>
     public Func<string, string?>? OriginTitle { get; init; }
+
+    /// <summary>The server's cache, the namespace <c>flows</c>: <c>GET /flows/stats</c> is kept in it (contract 35.5). Null: nothing is kept.</summary>
+    public Func<Qodalis.Cli.Abstractions.Cache.ICliCache?>? Cache { get; init; }
 }
 
 /// <summary>
@@ -1060,8 +1063,15 @@ public sealed partial class FlowsService
         Require(caller, FlowsPermissions.Read);
         var raw = range is null or { Count: 0 } ? FlowStatsRanges.Default : range.Count == 1 ? (range[0].Length == 0 ? FlowStatsRanges.Default : range[0]) : null;
         if (raw == null || !FlowStatsRanges.All.ContainsKey(raw)) throw FlowsException.InvalidField("range", $"range must be one of {string.Join(", ", FlowStatsRanges.All.Keys)}");
-        return await FlowStats.ComputeAsync(_store, raw, UtcNow, ct);
+        if (_options.Cache?.Invoke() is not { } cache) return await FlowStats.ComputeAsync(_store, raw, UtcNow, ct);
+        // The answer does not depend on the caller (only flows:read, checked above): one computation per range for 10 seconds, whichever copy and viewer asks; its `to` and
+        // buckets are those of the computation that is kept. Nothing invalidates it: the time is the bound (contract 35.5).
+        return await cache.GetOrCreateAsync($"stats:{raw}", () => FlowStats.ComputeAsync(_store, raw, UtcNow, CancellationToken.None),
+            new Qodalis.Cli.Abstractions.Cache.CliCacheOptions { Ttl = StatsCacheSeconds, Tags = ["stats"] }, ct);
     }
+
+    /// <summary>Seconds <c>GET /flows/stats</c> is kept in the cache (contract 35.5).</summary>
+    public const int StatsCacheSeconds = 10;
 
     private async Task<FlowRunRecord> LoadRunAsync(string id, CancellationToken ct) =>
         await _store.GetRunAsync(id, ct) ?? throw FlowsException.NotFound("run");

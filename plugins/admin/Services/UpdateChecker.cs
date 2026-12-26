@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Qodalis.Cli.Abstractions.Cache;
 using Qodalis.Cli.Abstractions.Jobs;
 using Qodalis.Cli.Abstractions.Notifications;
 
@@ -71,6 +72,12 @@ public sealed class UpdateCheckerSources
     /// <summary>The jobs plugin's registry when it is mounted (read when the checks start).</summary>
     public Func<ICliJobRegistry?>? Jobs { get; init; }
 
+    /// <summary>
+    /// The cache the last result is kept in, the namespace <c>admin</c> (key <c>updates</c>, twice the interval): one copy checks, the others read (contract 35.5).
+    /// Without one the result is kept in this object.
+    /// </summary>
+    public Func<ICliCache?>? Cache { get; init; }
+
     /// <summary>The file the last result is kept in (none: memory only).</summary>
     public string? File { get; init; }
 
@@ -100,6 +107,9 @@ public sealed class UpdateChecker : IDisposable
 
     /// <summary>The file the last result is kept in, below the data directory.</summary>
     public const string FileName = "updates.json";
+
+    /// <summary>The key of the last result in the namespace <c>admin</c> of the cache.</summary>
+    public const string CacheKey = "updates";
 
     /// <summary>The Console tab the update notifications open.</summary>
     public const string Link = "/plugins?tab=updates";
@@ -171,12 +181,90 @@ public sealed class UpdateChecker : IDisposable
     {
         try
         {
-            return await RunAsync(_stopping.Token);
+            return await CheckSharedAsync();
         }
         finally
         {
             lock (_lock) _running = null;
         }
+    }
+
+    private ICliCache? Cache => _sources.Cache?.Invoke();
+
+    /// <summary>
+    /// A check that keeps its result in the cache (<c>admin:updates</c>, twice the interval): the entry is dropped first so the check really runs, and
+    /// <c>GetOrCreate</c> lets one copy of a shared cache do it while the others wait for its result and take it.
+    /// </summary>
+    private async Task<CliUpdatesResult> CheckSharedAsync()
+    {
+        if (Cache is not { } cache) return await RunAsync(_stopping.Token);
+        var ran = false;
+        await cache.DeleteAsync(CacheKey);
+        var kept = await cache.GetOrCreateAsync(CacheKey, async () =>
+        {
+            ran = true;
+            var result = await RunAsync(_stopping.Token);
+            result.Checking = false;
+            return result;
+        }, new CliCacheOptions { Ttl = (int)Math.Max(1, Math.Ceiling(2 * _options.Interval.TotalSeconds)) });
+        if (!ran) Adopt(kept);
+        return Result();
+    }
+
+    /// <summary>The result another copy kept, as this copy's last one: its server version is this copy's own and what this copy installed meanwhile is taken off.</summary>
+    private void Adopt(CliUpdatesResult kept)
+    {
+        var next = new CliUpdatesResult
+        {
+            CheckedAt = kept.CheckedAt,
+            Error = kept.Error,
+            Server = kept.Server,
+            ConsolePlugins = kept.ConsolePlugins ?? [],
+            ServerPlugins = kept.ServerPlugins ?? [],
+            CodePlugins = kept.CodePlugins ?? [],
+        };
+        if (next.Server != null)
+        {
+            var current = _sources.ServerVersion();
+            next.Server.Current = current;
+            next.Server.UpdateAvailable = Newer(next.Server.Latest, current);
+        }
+        next.Count = next.CountUpdates();
+        lock (_lock)
+        {
+            _last = next;
+            Save();
+        }
+        var prefix = CliNotificationKeys.UpdatePrefix;
+        Publish(next, [$"{prefix}dashboard:", $"{prefix}code:dashboard:", $"{prefix}server:", $"{prefix}code:server:", $"{prefix}core:"]);
+        RefreshInstalled();
+    }
+
+    /// <summary>The last result, newer than this copy's own when another copy checked since (<c>GET /updates</c>, the <c>admin updates</c> command, the MCP tool).</summary>
+    public async Task<CliUpdatesResult> CurrentAsync()
+    {
+        if (Cache is { } cache && await cache.GetAsync<CliUpdatesResult>(CacheKey) is { Found: true, Value: { CheckedAt: { } at } kept })
+        {
+            string? mine;
+            lock (_lock) mine = _last.CheckedAt;
+            if (mine == null || string.CompareOrdinal(at, mine) > 0) Adopt(kept);
+        }
+        return Result();
+    }
+
+    /// <summary>A scheduled check: runs unless a copy of the server checked less than 0.9 intervals ago, whose result is taken instead.</summary>
+    public async Task<CliUpdatesResult> CheckIfDueAsync()
+    {
+        if (Cache is { } cache && await cache.GetAsync<CliUpdatesResult>(CacheKey) is { Found: true, Value: { CheckedAt: { } at } kept }
+            && DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var checkedAt)
+            && (_time.GetUtcNow() - checkedAt).TotalMilliseconds < _options.Interval.TotalMilliseconds * 0.9)
+        {
+            string? mine;
+            lock (_lock) mine = _last.CheckedAt;
+            if (mine == null || string.CompareOrdinal(at, mine) > 0) Adopt(kept);
+            return Result();
+        }
+        return await CheckAsync();
     }
 
     /// <summary>
@@ -248,7 +336,7 @@ public sealed class UpdateChecker : IDisposable
     {
         try
         {
-            await CheckAsync();
+            await CheckIfDueAsync();
         }
         catch (Exception ex)
         {
@@ -637,7 +725,7 @@ public sealed class UpdateChecker : IDisposable
     {
         public async Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken)
         {
-            var result = await checker.CheckAsync();
+            var result = await checker.CheckIfDueAsync();
             context.Logger.Info($"{result.Count} update(s) available{(result.Error != null ? $" ({result.Error})" : "")}");
             if (result.Error != null) throw new InvalidOperationException(result.Error);
         }

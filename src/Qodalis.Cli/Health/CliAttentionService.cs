@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Abstractions.Cache;
 using Qodalis.Cli.Abstractions.Health;
 
 namespace Qodalis.Cli.Health;
@@ -16,13 +17,18 @@ public sealed class CliAttentionResult
 /// <summary>
 /// Collects the attention items of every registered <see cref="ICliAttentionProvider"/>. A provider that throws or
 /// takes longer than <see cref="ProviderTimeout"/> is skipped and listed as one warning; the result is cached for
-/// <see cref="CacheDuration"/> per process.
+/// <see cref="CacheDuration"/> per process: in the server's process-memory cache (<c>cache.Local</c>, namespace <c>attention</c>, key <c>items</c>: it is about
+/// this machine's health, so never shared) where <c>GetOrCreate</c> is the single flight (contract 35.5), else in this object.
 /// </summary>
 public sealed class CliAttentionService(
     IEnumerable<ICliAttentionProvider> providers,
     TimeProvider? timeProvider = null,
-    ILogger<CliAttentionService>? logger = null)
+    ILogger<CliAttentionService>? logger = null,
+    ICliCache? cache = null)
 {
+    /// <summary>The key of the list in the cache (the namespace <c>attention</c>, this machine's cache).</summary>
+    public const string CacheKey = "items";
+
     /// <summary>How long a provider may take.</summary>
     public TimeSpan ProviderTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
@@ -38,19 +44,19 @@ public sealed class CliAttentionService(
     /// <summary>The items now (cached).</summary>
     public async Task<CliAttentionResult> GetAsync(CancellationToken cancellationToken = default)
     {
+        if (cache?.Local.Namespace("attention") is { } kept)
+        {
+            // One computation at a time, shared by the callers; a caller leaving does not cancel what the others wait for (every provider has its own timeout)
+            return await kept.GetOrCreateAsync(CacheKey, () => CollectAllAsync(CancellationToken.None),
+                new CliCacheOptions { Ttl = (int)Math.Max(1, Math.Ceiling(CacheDuration.TotalSeconds)) }, cancellationToken);
+        }
         await _gate.WaitAsync(cancellationToken);
         try
         {
             var now = _time.GetUtcNow();
             if (_cached != null && now - _cachedAt < CacheDuration) return _cached;
 
-            var lists = await Task.WhenAll(_providers.Select(p => CollectAsync(p, cancellationToken)));
-            var items = lists.SelectMany(l => l)
-                .OrderBy(i => i.Level == CliAttentionLevels.Error ? 0 : 1)
-                .ThenByDescending(i => i.Time ?? DateTimeOffset.MinValue)
-                .ThenBy(i => i.Title, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            _cached = new CliAttentionResult { Items = items, GeneratedAt = now };
+            _cached = await CollectAllAsync(cancellationToken);
             _cachedAt = now;
             return _cached;
         }
@@ -58,6 +64,18 @@ public sealed class CliAttentionService(
         {
             _gate.Release();
         }
+    }
+
+    private async Task<CliAttentionResult> CollectAllAsync(CancellationToken cancellationToken)
+    {
+        var now = _time.GetUtcNow();
+        var lists = await Task.WhenAll(_providers.Select(p => CollectAsync(p, cancellationToken)));
+        var items = lists.SelectMany(l => l)
+            .OrderBy(i => i.Level == CliAttentionLevels.Error ? 0 : 1)
+            .ThenByDescending(i => i.Time ?? DateTimeOffset.MinValue)
+            .ThenBy(i => i.Title, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return new CliAttentionResult { Items = items, GeneratedAt = now };
     }
 
     private async Task<IReadOnlyList<CliAttentionItem>> CollectAsync(ICliAttentionProvider provider, CancellationToken cancellationToken)

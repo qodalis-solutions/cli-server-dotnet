@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Abstractions.Cache;
 using Qodalis.Cli.Abstractions.Helpers;
 
 namespace Qodalis.Cli.Plugin.Docker;
@@ -112,6 +114,13 @@ public sealed partial class DockerService
         var h = Host(hostName);
         if (!ComposeHostNames().Contains(h.Name)) return new ComposeInfo(false, null, roots, $"compose is not enabled for host {h.Name}");
         var key = JsonSerializer.Serialize(new object[] { ComposeWords(), h.Name });
+        // About this machine's binary: the cache of this process (`cache.Local`, the namespace `docker`), one check at a time, for 60 seconds (contract 35.5)
+        if (Services.GetService<ICliCache>()?.Namespace("docker").Local is { } kept)
+        {
+            var hash = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(key))).Replace('+', '-').Replace('/', '_')[..32];
+            var check = await kept.GetOrCreateAsync($"compose-check:{hash}", () => RunComposeCheckAsync(h), new CliCacheOptions { Ttl = (int)(ComposeCheckCacheMs / 1000) }, ct).ConfigureAwait(false);
+            return check.Error != null ? new ComposeInfo(false, null, roots, check.Error) : new ComposeInfo(true, check.Version, roots, null);
+        }
         Task? pending = null;
         lock (_composeLock)
         {
@@ -133,36 +142,42 @@ public sealed partial class DockerService
         return entry.Error != null ? new ComposeInfo(false, null, roots, entry.Error) : new ComposeInfo(true, entry.Version, roots, null);
     }
 
+    /// <summary>What a compose check found: the version, or why it is not available.</summary>
+    public sealed record ComposeCheckEntry(string? Version, string? Error);
+
     private async Task CheckComposeAsync(DockerHostContext h, string key)
     {
         try
         {
-            List<string> argv;
-            Dictionary<string, string> env;
-            try
-            {
-                (argv, env) = ComposeInvocation(h, ["version", "--short"]);
-            }
-            catch (DockerEngineException ex)
-            {
-                // a host the CLI cannot reach (docker-compose on a TLS host): not available, with the reason
-                lock (_composeLock) _composeCheck[key] = (Environment.TickCount64, null, ex.Message);
-                return;
-            }
-            var res = await WithComposeSlotAsync(() => DockerCompose.RunAsync(new ComposeRunOptions
-            {
-                Argv = argv, Cwd = Directory.GetCurrentDirectory(), Env = env, Timeout = TimeSpan.FromSeconds(5), Registry = _composeProcesses, Redact = TlsPaths(h),
-            })).ConfigureAwait(false);
-            string? version = null, error = null;
-            if (res.SpawnError != null || res.TimedOut || res.ExitCode != 0)
-                error = res.SpawnError != null || res.TimedOut ? ComposeNotFound : res.Lines.LastOrDefault() ?? ComposeNotFound;
-            else version = res.Lines.LastOrDefault() ?? "";
-            lock (_composeLock) _composeCheck[key] = (Environment.TickCount64, version, error);
+            var entry = await RunComposeCheckAsync(h).ConfigureAwait(false);
+            lock (_composeLock) _composeCheck[key] = (Environment.TickCount64, entry.Version, entry.Error);
         }
         finally
         {
             lock (_composeLock) _composeChecking.Remove(key);
         }
+    }
+
+    private async Task<ComposeCheckEntry> RunComposeCheckAsync(DockerHostContext h)
+    {
+        List<string> argv;
+        Dictionary<string, string> env;
+        try
+        {
+            (argv, env) = ComposeInvocation(h, ["version", "--short"]);
+        }
+        catch (DockerEngineException ex)
+        {
+            // a host the CLI cannot reach (docker-compose on a TLS host): not available, with the reason
+            return new ComposeCheckEntry(null, ex.Message);
+        }
+        var res = await WithComposeSlotAsync(() => DockerCompose.RunAsync(new ComposeRunOptions
+        {
+            Argv = argv, Cwd = Directory.GetCurrentDirectory(), Env = env, Timeout = TimeSpan.FromSeconds(5), Registry = _composeProcesses, Redact = TlsPaths(h),
+        })).ConfigureAwait(false);
+        if (res.SpawnError != null || res.TimedOut || res.ExitCode != 0)
+            return new ComposeCheckEntry(null, res.SpawnError != null || res.TimedOut ? ComposeNotFound : res.Lines.LastOrDefault() ?? ComposeNotFound);
+        return new ComposeCheckEntry(res.Lines.LastOrDefault() ?? "", null);
     }
 
     private async Task AssertComposeAsync(string? hostName)
