@@ -341,7 +341,12 @@ public sealed class ConsolePluginsConfigProvider : ICliConfigProvider, ICliConfi
         var store = Store;
         var stored = await store.ReadAsync(Id, sectionId, cancellationToken);
         stored = await CopyLegacyAsync(store, sectionId, stored, cancellationToken);
-        lock (_lock) _cache[sectionId] = stored;
+        lock (_lock)
+        {
+            // A save or a reload that finished while this first read was running holds a newer version: it stays
+            if (_cache.TryGetValue(sectionId, out var held) && held.Version >= stored.Version) return held;
+            _cache[sectionId] = stored;
+        }
         return stored;
     }
 

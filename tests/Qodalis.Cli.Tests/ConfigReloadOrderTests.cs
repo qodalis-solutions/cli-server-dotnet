@@ -193,4 +193,22 @@ public sealed class ConfigReloadOrderTests
         Assert.False(await p.ReloadSectionAsync("tickets"));
         Assert.Equal("new", await ConsoleValue(p));
     }
+
+    [Fact]
+    public async Task ConsolePlugins_AFirstReadOfASection_NeverPutsOlderValuesOverASaveThatCameDuringIt()
+    {
+        // .NET only: a section nobody read yet is read from the store the first time it is asked for, outside the queue of the reloads and saves
+        var store = new HeldStore();
+        var p = MakeConsole();
+        await p.AttachStoreAsync(store);
+        p.SetSection("late", "Late", ConsolePluginConfigs.Parse(JsonNode.Parse("""{"entries":[{"key":"k","type":"string","default":"d"}]}"""))!);
+        store.Hold = true;
+        var first = p.ValuesAsync("late"); // its read took the snapshot of nothing stored
+        await store.WaitForGatesAsync(1);
+        store.Hold = false;
+        await p.UpdateAsync("late", new Dictionary<string, JsonNode?> { ["k"] = "saved" }, null, CliConfigContext.For(null));
+        store.Release();
+        await first;
+        Assert.Equal("saved", (string?)(await p.ValuesAsync("late"))!.Value.Values["k"]);
+    }
 }
