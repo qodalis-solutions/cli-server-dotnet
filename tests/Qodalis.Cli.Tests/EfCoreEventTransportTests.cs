@@ -526,3 +526,62 @@ public sealed class EfCorePostgresEventTransportTests : EfCoreEventTransportCont
         if (_drop != null) await _drop();
     }
 }
+
+/// <summary>A database made by an earlier version (no group state, declaration, requestedAt or scheduled events table) gets what it lacks when the transport starts (contract 28).</summary>
+public sealed class EfCoreEventsUpgradeTests
+{
+    [Fact]
+    public async Task OldTables_GetTheNewColumnsAndTheScheduledTable_AndKeepTheirRows()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"qcli-events-up-{Guid.NewGuid():N}.db");
+        var cs = $"Data Source={file};Pooling=False";
+        try
+        {
+            var tables = QcliEfTables.Resolve(new Qodalis.Cli.Abstractions.Helpers.QcliTableNameOptions(), EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => "qcli_" + n));
+            var services = new ServiceCollection();
+            services.AddDbContextFactory<EventsDbContext>(o => { o.UseSqlite(cs); o.UseQcliTables(tables); });
+            await using var sp = services.BuildServiceProvider();
+            var factory = sp.GetRequiredService<IDbContextFactory<EventsDbContext>>();
+            async Task<CliEventBus> StartAsync(string id, Action<CliEventBus>? setup = null)
+            {
+                var transport = new EfCoreEventTransport(factory, new EfCoreEventTransportOptions { PollMs = 20 });
+                var bus = new CliEventBus(null, null, new CliEventBusOptions { InstanceId = id, Transport = transport });
+                setup?.Invoke(bus);
+                await bus.StartAsync();
+                return bus;
+            }
+            var got = 0;
+            var first = await StartAsync("old", b => b.Subscribe("u:*", (_, _) => { Interlocked.Increment(ref got); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "u.group" }));
+            await first.PublishAsync("u:one");
+            for (var i = 0; i < 500 && Volatile.Read(ref got) == 0; i++) await Task.Delay(10);
+            Assert.Equal(1, got);
+            await first.DisposeAsync();
+            SqliteConnection.ClearAllPools();
+            // Back to the old shape
+            await using (var db = await factory.CreateDbContextAsync())
+            {
+                string T(Type entity) => db.Model.FindEntityType(entity)!.GetTableName()!;
+                foreach (var sql in new[]
+                {
+                    $"ALTER TABLE \"{T(typeof(EventGroupEntity))}\" DROP COLUMN \"State\"", $"ALTER TABLE \"{T(typeof(EventGroupEntity))}\" DROP COLUMN \"DeclarationJson\"",
+                    $"ALTER TABLE \"{T(typeof(EventEntity))}\" DROP COLUMN \"RequestedAt\"", $"DROP TABLE \"{T(typeof(ScheduledEventEntity))}\"",
+                })
+                    await db.Database.ExecuteSqlRawAsync(sql);
+            }
+            SqliteConnection.ClearAllPools();
+            var seen = 0;
+            var second = await StartAsync("new", b => b.Subscribe("u:*", (_, _) => { Interlocked.Increment(ref seen); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "u.group", PauseEffect = "Stops it" }));
+            var group = Assert.Single(await second.ListGroupsAsync());
+            Assert.Equal(("running", "Stops it"), (group.State, group.PauseEffect));
+            Assert.Equal("paused", (await second.SetGroupStateAsync("u.group", true)).State);
+            await second.PublishCheckedAsync("u:later", null, null, new CliEventPublishOptions(NotBefore: DateTimeOffset.UtcNow.AddMinutes(5)));
+            Assert.Single((await second.ListScheduledAsync(null, 1, 10)).Items);
+            await second.DisposeAsync();
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            foreach (var f in Directory.GetFiles(Path.GetDirectoryName(file)!, Path.GetFileName(file) + "*")) File.Delete(f);
+        }
+    }
+}
