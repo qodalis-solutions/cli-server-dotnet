@@ -160,6 +160,8 @@ public static class CliBuilderAdminExtensions
                 ServerVersion = () => sp.GetService<Qodalis.Cli.Models.CliInstalledPlugins>()?.All
                     .FirstOrDefault(p => p.Id == UpdateChecker.ServerPackage)?.Version,
                 NuGetFeed = options.NuGetFeed ?? ServerPluginMarketplace.DefaultNuGetFeed,
+                Health = () => sp.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(),
+                StoreUrl = server?.Url ?? Console.Url,
                 HttpHandler = options.HttpHandler,
                 Timeout = options.Timeout,
                 Notifications = () => sp.GetService<Qodalis.Cli.Abstractions.Notifications.ICliNotifications>(),

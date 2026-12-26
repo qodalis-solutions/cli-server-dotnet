@@ -78,6 +78,12 @@ public sealed class UpdateCheckerSources
     /// </summary>
     public Func<ICliCache?>? Cache { get; init; }
 
+    /// <summary>The server's health list (contract 37): <c>plugin-store</c> and <c>nuget-registry</c> are ok after a check that read them, failing after one that could not.</summary>
+    public Func<Qodalis.Cli.Abstractions.Health.ICliServiceHealth?>? Health { get; init; }
+
+    /// <summary>The Plugin store's URL, the description of its health entry (null: no entry, the store is off).</summary>
+    public string? StoreUrl { get; init; }
+
     /// <summary>The file the last result is kept in (none: memory only).</summary>
     public string? File { get; init; }
 
@@ -136,6 +142,8 @@ public sealed class UpdateChecker : IDisposable
     private readonly CancellationTokenSource _stopping = new();
     private readonly object _lock = new();
     private readonly List<ITimer> _timers = [];
+    private volatile Qodalis.Cli.Abstractions.Health.CliPluginHealthHandle? _storeHealth;
+    private volatile Qodalis.Cli.Abstractions.Health.CliPluginHealthHandle? _nugetHealth;
     private CliUpdatesResult _last;
     private Task<CliUpdatesResult>? _running;
     private bool _started;
@@ -361,6 +369,22 @@ public sealed class UpdateChecker : IDisposable
         }
     }
 
+    /// <summary>Lists the Plugin store (when a marketplace is on) and the NuGet registry in the health list: unknown until a check read them (the host starts).</summary>
+    public void ListInHealth()
+    {
+        if (_sources.Health?.Invoke() is not { } health) return;
+        if (_sources.StoreUrl != null && (_sources.ConsoleSearch != null || _sources.ServerSearch != null))
+            _storeHealth = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(health, "plugin-store", "Plugin store", _sources.StoreUrl);
+        _nugetHealth = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(health, "nuget-registry", "NuGet registry", _sources.NuGetFeed);
+    }
+
+    /// <summary>Takes both entries out of the health list; a check that is still running no longer reports (the host stops).</summary>
+    public void ClearHealth()
+    {
+        _storeHealth?.Unregister();
+        _nugetHealth?.Unregister();
+    }
+
     /// <summary>Stops the periodic checks (the job of the jobs plugin stays registered; it stops with the server).</summary>
     public void Stop()
     {
@@ -423,6 +447,9 @@ public sealed class UpdateChecker : IDisposable
         var answered = new List<string>();
         var next = Empty();
         var prefix = CliNotificationKeys.UpdatePrefix;
+        // What the Plugin store did: null did not matter (off), "" read, else the error
+        string? consoleStore = null;
+        string? serverStore = null;
 
         if (_sources.ConsoleSearch is { } consoleSearch)
         {
@@ -454,10 +481,12 @@ public sealed class UpdateChecker : IDisposable
                     }
                 }
                 answered.AddRange([$"{prefix}dashboard:", $"{prefix}code:dashboard:"]);
+                consoleStore = "";
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 errors.Add($"Console plugins: {Reason(ex)}");
+                consoleStore = Reason(ex);
             }
         }
 
@@ -491,12 +520,18 @@ public sealed class UpdateChecker : IDisposable
                     }
                 }
                 answered.AddRange([$"{prefix}server:", $"{prefix}code:server:"]);
+                serverStore = "";
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 errors.Add($"server plugins: {Reason(ex)}");
+                serverStore = Reason(ex);
             }
         }
+
+        // The Plugin store as the health list sees it: a check that read it, or the first error of the lists that could not be read
+        if (new[] { consoleStore, serverStore }.FirstOrDefault(r => !string.IsNullOrEmpty(r)) is { } storeError) _storeHealth?.Failing(storeError);
+        else if (consoleStore != null || serverStore != null) _storeHealth?.Ok();
 
         var running = _sources.ServerVersion();
         CliUpdatesResult last;
@@ -512,9 +547,11 @@ public sealed class UpdateChecker : IDisposable
                 Install = new() { [ServerPluginMarketplace.Platform] = $"dotnet add package {ServerPackage}{(latest != null ? $" --version {latest}" : "")}" },
             };
             answered.Add($"{prefix}core:");
+            _nugetHealth?.Ok();
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            _nugetHealth?.Failing(Reason(ex));
             errors.Add($"server package: {Reason(ex)}");
             next.Server = last.Server;
             if (next.Server != null)
