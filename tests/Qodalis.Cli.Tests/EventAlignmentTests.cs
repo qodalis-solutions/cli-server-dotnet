@@ -136,4 +136,48 @@ public sealed class EventAlignmentTests
             try { File.Delete(file); } catch (IOException) { }
         }
     }
+
+    [Fact]
+    public void SummedTypeRows_KeepTheBudgetOfTwoHundredUndeclaredNames_TheRestIsOtherUndeclared()
+    {
+        var rows = new List<CliTypeStatsRow> { new() { Type = "job:done", Published = 5 } };
+        var types = new List<(string, double)> { ("job:done", 3), ("job:new", 2) };
+        for (var i = 0; i < 1000; i++) types.Add(($"junk{i}", CliCopyLimits.MaxCount));
+        var peer = new CliHeartbeat("b", "web", "1", "2026-12-26T10:00:00.000Z", "h", [], new CliHeartbeatRuns(null, null, null, []), [], null, null, 0, 0, 0, [], types);
+        CliEventsApi.AddCopies([peer], [], rows, new Dictionary<string, (string Key, string Source)>(), new Dictionary<string, CliEventSubscriber>(), t => t.Contains(':'));
+        Assert.Equal(8, rows.Single(r => r.Type == "job:done").Published);
+        Assert.Equal(2, rows.Single(r => r.Type == "job:new").Published);
+        Assert.Equal(200, rows.Count(r => r.Type.StartsWith("junk", StringComparison.Ordinal)));
+        Assert.Equal(CliCopyLimits.MaxCount, rows.Single(r => r.Type == CliEventStatsMath.OtherUndeclaredType).Published);
+        Assert.Equal(1 + 1 + 200 + 1, rows.Count);
+    }
+
+    [Fact]
+    public void SummedTypeRows_CountTheUndeclaredNamesThisCopyAlreadyHas()
+    {
+        var rows = Enumerable.Range(0, 190).Select(i => new CliTypeStatsRow { Type = $"mine{i}", Published = 1 }).ToList();
+        var types = Enumerable.Range(0, 30).Select(i => ($"theirs{i}", 1.0)).ToList();
+        var peer = new CliHeartbeat("b", "web", "1", "2026-12-26T10:00:00.000Z", "h", [], new CliHeartbeatRuns(null, null, null, []), [], null, null, 0, 0, 0, [], types);
+        CliEventsApi.AddCopies([peer], [], rows, new Dictionary<string, (string Key, string Source)>(), new Dictionary<string, CliEventSubscriber>(), _ => false);
+        Assert.Equal(10, rows.Count(r => r.Type.StartsWith("theirs", StringComparison.Ordinal)));
+        Assert.Equal(20, rows.Single(r => r.Type == CliEventStatsMath.OtherUndeclaredType).Published);
+    }
+
+    [Fact]
+    public async Task TheLinksOfFlowSubscribers_PercentEncodeTheFlowId()
+    {
+        var providers = new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<CliEventSubscriberDraft>>>>();
+        var registrar = new Mock<ICliEventSubscribersRegistrar>();
+        registrar.Setup(r => r.Register(It.IsAny<string?>(), It.IsAny<Func<CancellationToken, Task<IReadOnlyList<CliEventSubscriberDraft>>>>()))
+            .Returns((string? g, Func<CancellationToken, Task<IReadOnlyList<CliEventSubscriberDraft>>> p) => { providers[g!] = p; return Mock.Of<IDisposable>(); });
+        var subscribers = new Mock<ICliEventSubscribers>();
+        subscribers.Setup(s => s.ForSource(It.IsAny<string>())).Returns(registrar.Object);
+        var store = new Mock<IFlowsStore>();
+        store.Setup(s => s.ListTriggerFlowsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
+            [new FlowTriggerRow("a/b?c#d", "n", 1, new FlowTrigger { Type = "trigger.event", Event = "x:*" }, default!)]);
+        store.Setup(s => s.EventWaitCountsAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync([new FlowEventWaitCount("../x y", "w", "x:y", 1)]);
+        await new FlowSubscribersHost(store.Object, subscribers.Object).StartAsync(CancellationToken.None);
+        Assert.Equal("/flows/a%2Fb%3Fc%23d", Assert.Single(await providers[FlowTriggers.Group](default)).Link);
+        Assert.Equal("/flows/..%2Fx%20y", Assert.Single(await providers[FlowEventWaiters.Group](default)).Link);
+    }
 }

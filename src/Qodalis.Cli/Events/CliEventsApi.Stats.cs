@@ -189,7 +189,7 @@ public sealed partial class CliEventsApi
     }
 
     /// <summary>What the other copies did, added to this copy's rows and totals (contract 29.1).</summary>
-    private static (double Published, double Delivered, double Failed) AddCopies(IEnumerable<CliHeartbeat> others, List<CliSubscriberStatsRow> rows, List<CliTypeStatsRow> typeRows,
+    internal static (double Published, double Delivered, double Failed) AddCopies(IEnumerable<CliHeartbeat> others, List<CliSubscriberStatsRow> rows, List<CliTypeStatsRow> typeRows,
         IReadOnlyDictionary<string, (string Key, string Source)> groupKeys, IReadOnlyDictionary<string, CliEventSubscriber> items, Func<string, bool> declared)
     {
         var sum = CliCopyProblems.Sum(others);
