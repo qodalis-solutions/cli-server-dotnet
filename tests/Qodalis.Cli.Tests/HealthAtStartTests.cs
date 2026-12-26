@@ -372,6 +372,8 @@ public sealed class HealthAtStartTests : IAsyncLifetime
         {
             Assert.Equal("failing", c.State);
             Assert.Contains("ECONNREFUSED", c.LastError);
+            // The same words as Node's: no store name in it
+            Assert.StartsWith("the cache store does not answer: ", c.LastError);
         }
     }
 
