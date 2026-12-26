@@ -90,7 +90,13 @@ public sealed class ConfigReloadCopiesTests : IAsyncLifetime
         Assert.True(await CopyServer.UntilAsync(() => Due(b) == 45));
         Assert.Equal([45], b.Applied);
         // A applied its own save once; the event it published itself did not make it read the section again
-        await Task.Delay(200);
+        // a marker event published after the save reached both copies: what the save published is complete by then
+        var marker = $"marker-{Guid.NewGuid():N}";
+        var seen = new List<string>();
+        using var watchA = a.Server.Service<ICliEventBus>().Subscribe("config:changed", (e, _) => { lock (seen) seen.Add($"a:{e.Data["provider"]}"); return Task.CompletedTask; });
+        using var watchB = b.Server.Service<ICliEventBus>().Subscribe("config:changed", (e, _) => { lock (seen) seen.Add($"b:{e.Data["provider"]}"); return Task.CompletedTask; });
+        await a.Server.Service<ICliEventBus>().PublishAsync("config:changed", new Dictionary<string, object?> { ["provider"] = marker, ["section"] = "m", ["keys"] = new List<string>() });
+        Assert.True(await CopyServer.UntilAsync(() => { lock (seen) return seen.Contains($"a:{marker}") && seen.Contains($"b:{marker}"); }));
         Assert.Equal([45], a.Applied);
         Assert.Equal(45, Due(a));
     }
