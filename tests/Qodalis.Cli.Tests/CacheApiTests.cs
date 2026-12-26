@@ -42,6 +42,7 @@ public sealed class CacheApiTests
         Assert.Equal(200, status);
         Assert.Equal(("memory", false, true, 4), (body.GetProperty("backend").GetString(), body.GetProperty("shared").GetBoolean(), body.GetProperty("lists").GetBoolean(), body.GetProperty("entries").GetInt32()));
         Assert.Equal(300, body.GetProperty("defaultTtl").GetInt32());
+        Assert.Equal(0, body.GetProperty("announceFailures").GetInt64());
         Assert.Equal(10000, body.GetProperty("maxEntries").GetInt32());
         var names = body.GetProperty("namespaces").EnumerateArray().Select(n => n.GetProperty("name").GetString()).ToList();
         Assert.Equal(["default", "other", "shop"], names.Where(n => !n!.EndsWith("(local)")));

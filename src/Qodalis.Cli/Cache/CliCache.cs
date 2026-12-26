@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Cache;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Health;
@@ -23,6 +24,9 @@ public sealed class CliCacheInit
 
     /// <summary>How long <c>GetOrCreate</c> takes a backend lock for (default 10 s).</summary>
     public TimeSpan Lock { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>Where a warning goes (a delete this copy could not announce to the others).</summary>
+    public Microsoft.Extensions.Logging.ILogger? Logger { get; set; }
 
     /// <summary>The bus <c>InvalidateOn</c> subscribes to.</summary>
     public ICliEventBus? Bus { get; set; }
@@ -58,7 +62,8 @@ public sealed record CliCacheStoreRow(string Id, string Kind, bool Shared, bool 
 }
 
 /// <summary>What <c>GET /cache/stats</c> answers: the totals and namespaces of the asked store (<c>main</c> by default) and every store the server holds.</summary>
-public sealed record CliCacheStats(string Backend, bool Shared, bool Lists, int Entries, long Bytes, int? MaxEntries, long? MaxBytes, int DefaultTtl, IReadOnlyList<CliCacheNamespaceStats> Namespaces, IReadOnlyList<CliCacheStoreRow> Stores);
+public sealed record CliCacheStats(string Backend, bool Shared, bool Lists, int Entries, long Bytes, int? MaxEntries, long? MaxBytes, int DefaultTtl, IReadOnlyList<CliCacheNamespaceStats> Namespaces, IReadOnlyList<CliCacheStoreRow> Stores,
+    long AnnounceFailures = 0);
 
 /// <summary>A store of the server as the API reaches it: the store, and the cache that owns its counters and invalidation (none for a memory level).</summary>
 public sealed record CliCacheTarget(string Id, ICliCacheStore Store, CliCache? Owner, ICliTwoLevelCacheStore? Level);
@@ -121,6 +126,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         _health = init.Health;
         _lockFor = init.Lock;
         _bus = init.Bus;
+        _logger = init.Logger;
         Store.EvictionListener = key => Count(key).AddEviction();
         _health?.Register(HealthId, "Cache", "The server's cache store");
     }
@@ -385,11 +391,29 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
             {
                 await _bus.PublishAsync(CliCacheLimitsAndNames.InvalidatedEvent, data, new CliEventAudience(Internal: true));
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // best effort
+                // Never fails the delete; but the other copies keep the entry until it expires, so it is counted and shown
+                AnnounceFailed(ex);
             }
         }
+    }
+
+    private long _announceFailures;
+    private long _lastAnnounceWarning = long.MinValue;
+    private readonly Microsoft.Extensions.Logging.ILogger? _logger;
+
+    /// <summary>A lost announcement leaves other copies serving the entry until it expires: counted (<c>announceFailures</c>) and warned about once a minute (contract 36).</summary>
+    private void AnnounceFailed(Exception ex)
+    {
+        var failures = Interlocked.Increment(ref _announceFailures);
+        var now = Now;
+        lock (_flights)
+        {
+            if (_lastAnnounceWarning != long.MinValue && now - _lastAnnounceWarning < 60_000) return;
+            _lastAnnounceWarning = now;
+        }
+        _logger?.LogWarning("[cache] could not announce a delete to the other copies ({Failures} so far), they keep the entry until it expires: {Error}", failures, ex.Message);
     }
 
     /// <summary>What another copy announced: removes it here (never announced again).</summary>
@@ -761,7 +785,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         var names = chosen.Stored.Namespaces.Select(n => n.Name).Concat(counters.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
         var rows = names.Select(name => Row(name, chosen.Stored.Namespaces.FirstOrDefault(n => n.Name == name), counters.GetValueOrDefault(name))).ToList();
         var r = chosen.Row;
-        return new CliCacheStats(asked.Store.Name, r.Shared, r.Lists, r.Entries, r.Bytes, r.MaxEntries, r.MaxBytes, DefaultTtl, rows, stores);
+        return new CliCacheStats(asked.Store.Name, r.Shared, r.Lists, r.Entries, r.Bytes, r.MaxEntries, r.MaxBytes, DefaultTtl, rows, stores, Interlocked.Read(ref _announceFailures));
     }
 
     /// <summary>The keys of a namespace (all when null), sorted, filtered by text, paged; empty when the store cannot list.</summary>
