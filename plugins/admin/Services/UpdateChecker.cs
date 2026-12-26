@@ -384,8 +384,8 @@ public sealed class UpdateChecker : IDisposable
     {
         if (_sources.Health?.Invoke() is not { } health) return;
         if (_sources.StoreUrl != null && (_sources.ConsoleSearch != null || _sources.ServerSearch != null))
-            _storeHealth = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(health, "plugin-store", "Plugin store", _sources.StoreUrl);
-        _nugetHealth = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(health, "nuget-registry", "NuGet registry", _sources.NuGetFeed);
+            _storeHealth = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(health, "plugin-store", "Plugin store", Qodalis.Cli.Abstractions.Health.CliPluginHealth.DescribeUrl(_sources.StoreUrl));
+        _nugetHealth = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(health, "nuget-registry", "NuGet registry", Qodalis.Cli.Abstractions.Health.CliPluginHealth.DescribeUrl(_sources.NuGetFeed));
     }
 
     /// <summary>Takes both entries out of the health list; a check that is still running no longer reports (the host stops).</summary>
