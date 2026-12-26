@@ -87,6 +87,43 @@ public sealed class FlowsApiTests
     }
 
     [Fact]
+    public async Task Stats_TheAnswer_ABadOrRepeatedRangeIs400_AndTheRouteIsNotTakenForAFlowId()
+    {
+        await using var h = await StartAsync();
+        var reader = Perms("reader", "flows:read");
+        var id = await h.MakeAsync("f", publish: true);
+        var run = (await h.Post($"/{id}/run", """{"input":{"name":"Ana"}}"""))["runId"]!.GetValue<string>();
+        await h.FinishedAsync(run);
+        var stats = await h.Get("/stats", reader);
+        Assert.Equal(200, stats.Code);
+        Assert.Equal("24h", stats["range"]!.GetValue<string>());
+        Assert.Equal(3600, stats["bucketSeconds"]!.GetValue<int>());
+        Assert.Equal(1, stats["flows"]!["total"]!.GetValue<int>());
+        Assert.Equal(1, stats["runs"]!["total"]!.GetValue<int>());
+        Assert.Equal(1, stats["runs"]!["completed"]!.GetValue<int>());
+        Assert.Equal(1, stats["durationMs"]!["sample"]!.GetValue<int>());
+        Assert.Equal(24, stats["buckets"]!.AsArray().Count);
+        Assert.Equal(id, stats["topFlows"]![0]!["flowId"]!.GetValue<string>());
+        Assert.True(stats.Body!.AsObject().ContainsKey("failing"));
+        var hour = await h.Get("/stats?range=1h", reader);
+        Assert.Equal(60, hour["bucketSeconds"]!.GetValue<int>());
+        Assert.Equal(60, hour["buckets"]!.AsArray().Count);
+        Assert.Equal(168, (await h.Get("/stats?range=7d", reader))["buckets"]!.AsArray().Count);
+        Assert.Equal("24h", (await h.Get("/stats?range=", reader))["range"]!.GetValue<string>());
+        foreach (var bad in new[] { "/stats?range=2h", "/stats?range=1H", "/stats?range=a&range=b", "/stats?range=24h&range=24h" })
+        {
+            var res = await h.Get(bad, reader);
+            Assert.Equal(400, res.Code);
+            Assert.Equal("invalid_field", res["error"]!.GetValue<string>());
+            Assert.Equal("range", res["field"]!.GetValue<string>());
+        }
+        // 403 comes before 400
+        Assert.Equal(403, (await h.Get("/stats?range=2h", Perms("nobody"))).Code);
+        // a flow named like the route is not reached by it
+        Assert.Equal(404, (await h.Get("/stats-not-a-flow", reader)).Code);
+    }
+
+    [Fact]
     public async Task EveryRoute_IsRefusedWithoutItsPermission()
     {
         await using var h = await StartAsync();
@@ -101,6 +138,7 @@ public sealed class FlowsApiTests
             (HttpMethod.Get, "/steps", nobody, null, "flows:read"),
             (HttpMethod.Get, $"/{id}", nobody, null, "flows:read"),
             (HttpMethod.Get, "/runs", nobody, null, "flows:read"),
+            (HttpMethod.Get, "/stats", nobody, null, "flows:read"),
             (HttpMethod.Get, $"/runs/{run}", nobody, null, "flows:read"),
             (HttpMethod.Get, $"/runs/{run}/steps", nobody, null, "flows:read"),
             (HttpMethod.Get, $"/{id}/versions", nobody, null, "flows:read"),

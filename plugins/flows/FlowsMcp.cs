@@ -292,6 +292,16 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
             },
             new()
             {
+                Name = "flows_stats",
+                Description = "The health of the flows over a range (1h, 24h or 7d): flows and enabled ones, runs now, runs in the range by status, durations, runs per bucket, the busiest flows and the failing ones",
+                InputSchema = McpSchema.Object(new JsonObject { ["range"] = McpSchema.Property("string", "The range: 1h, 24h (default) or 7d") }),
+                RequiredPermissions = [FlowsPermissions.Read],
+                Annotations = McpToolAnnotations.ReadOnly,
+                // A range that is not text is refused like a wrong one
+                CallAsync = Guarded(async (args, caller, ct) => Result(await flows.StatsAsync(caller, args["range"] is null ? null : [args["range"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : args["range"]!.ToJsonString()], ct))),
+            },
+            new()
+            {
                 Name = "flows_run_explain",
                 Description = "Why a run failed or where it is stuck: its status, what it waits for (waitingFor: a task, an event, a timer, a retry, a child run, the debugger, a full queue or a missing worker), the failing step with its error and rendered input, and for a debug run the trace of every step (evaluations, variables, decision, events)",
                 InputSchema = McpSchema.Object(new JsonObject { ["id"] = McpSchema.Property("string", "The run id") }, "id"),
