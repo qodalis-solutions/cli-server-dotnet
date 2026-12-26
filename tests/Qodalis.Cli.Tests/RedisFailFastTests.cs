@@ -109,7 +109,8 @@ public sealed class RedisFailFastTests
     public async Task GetOrCreate_OnAnUnavailableStore_RunsTheFactoryOnceAndReturns_NeverOneTimeoutPerStep()
     {
         using var fake = new FakeRespRedis();
-        await using var store = new RedisCacheStore(new RedisCacheStoreOptions { Url = fake.Url });
+        // The store's clock stands still, so the one-second window cannot end in the middle of the test on a loaded machine
+        await using var store = new RedisCacheStore(new RedisCacheStoreOptions { Url = fake.Url, Time = new FakeTimeProvider() });
         var cache = new CliCache(new CliCacheInit { Store = store });
         await store.PingAsync();
         fake.Hang = true;

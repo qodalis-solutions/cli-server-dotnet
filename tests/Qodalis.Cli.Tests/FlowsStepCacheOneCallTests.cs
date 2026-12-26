@@ -120,7 +120,7 @@ public sealed class FlowsStepCacheOneCallTests
     public async Task WithTheStoreUnavailable_EachRunCallsOnceWithoutTheLock_AndNoSecondTimeout()
     {
         using var fake = new FakeRespRedis();
-        await using var store = new RedisCacheStore(new RedisCacheStoreOptions { Url = fake.Url });
+        await using var store = new RedisCacheStore(new RedisCacheStoreOptions { Url = fake.Url, Time = new Qodalis.Cli.Tests.Helpers.FakeTimeProvider() }); // the window cannot end mid-test
         var steps = new CliCache(new CliCacheInit { Store = store }).Namespace(FlowStepCache.Namespace);
         await store.PingAsync();
         fake.Hang = true;

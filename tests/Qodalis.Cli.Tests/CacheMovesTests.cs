@@ -76,6 +76,7 @@ public sealed class CacheMovesTests
     {
         var (service, cache, clock) = Flows();
         using var _ = cache;
+        var computedAfter = DateTimeOffset.UtcNow;
         var a = await service.StatsAsync(Reader, ["1h"]);
         // hours later by the service's clock: the kept answer is still the one computed at 10:00
         clock.Advance(TimeSpan.FromHours(2.5));
@@ -86,8 +87,9 @@ public sealed class CacheMovesTests
         var entry = await cache.EntryAsync("flows:stats:1h");
         Assert.NotNull(entry);
         Assert.Equal(["flows:stats"], entry!.Tags);
-        var left = DateTimeOffset.Parse(entry.ExpiresAt, System.Globalization.CultureInfo.InvariantCulture) - DateTimeOffset.UtcNow;
-        Assert.InRange(left, TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(10));
+        // Ten seconds from the moment it was computed, between two readings of the real clock (not "about 9 seconds left now": a loaded machine takes longer than that to get here)
+        var expires = DateTimeOffset.Parse(entry.ExpiresAt, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(expires, computedAfter.AddSeconds(10).AddMilliseconds(-1), DateTimeOffset.UtcNow.AddSeconds(10));
         Assert.Equal(2, (await cache.StatisticsAsync()).Namespaces.First(n => n.Name == "flows").Entries);
         // dropped by its tag
         await cache.DeleteByTagAsync("flows:stats");
