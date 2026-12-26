@@ -266,6 +266,7 @@ public static class FlowsBuilderExtensions
                 sp.GetRequiredService<TimeProvider>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         }
         builder.Services.AddSingleton<ICliAttentionProvider, FlowsAttentionProvider>();
+        builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Events.ICliCopyRuns>(sp => new FlowsCopyRuns(sp.GetRequiredService<FlowWorker>()));
         // The `flows` command (as the calling principal) and the MCP tools (shown when MCP is on, by permission)
         builder.AddProcessor<FlowsCommands>();
         builder.Services.AddMcpToolProvider<FlowsMcpToolProvider>();
@@ -298,4 +299,10 @@ internal sealed class FlowEventWaitersHost(FlowEventWaiters waiters, FlowSubflow
         await waiters.DisposeAsync();
         await subflows.DisposeAsync();
     }
+}
+
+/// <summary>Tells the heartbeat whether this copy runs the flows worker.</summary>
+internal sealed class FlowsCopyRuns(FlowWorker worker) : Qodalis.Cli.Abstractions.Events.ICliCopyRuns
+{
+    public bool? Flows => worker.IsRunning;
 }

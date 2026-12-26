@@ -52,13 +52,17 @@ public sealed class LogEntryEvents(LogRingBuffer buffer, ICliEventBus bus) : IHo
         Publishing.Value = true;
         try
         {
-            await bus.PublishAsync(EventType, new Dictionary<string, object?>
+            var data = new Dictionary<string, object?>
             {
                 ["timestamp"] = DateTime.SpecifyKind(entry.Timestamp, DateTimeKind.Utc),
                 ["level"] = entry.Level,
                 ["message"] = entry.Message,
                 ["source"] = entry.Source,
-            }, Audience);
+            };
+            // A line forwarded from another copy says which; it is not forwarded again
+            if (entry.Copy != null) data["copy"] = entry.Copy;
+            if (entry.InstanceId != null) data["instanceId"] = entry.InstanceId;
+            await bus.PublishAsync(EventType, data, Audience);
         }
         catch
         {

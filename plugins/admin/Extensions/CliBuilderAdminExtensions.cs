@@ -56,7 +56,17 @@ public static class CliBuilderAdminExtensions
         builder.Services.TryAddSingleton<ILogStore>(logBuffer);
         builder.Services.AddLogging(logging => logging.AddProvider(logBuffer));
         // Every entry is also a log:entry event (audience logs:read): the Console's Logs page follows them live
-        builder.Services.AddHostedService(sp => new LogEntryEvents(logBuffer, sp.GetRequiredService<ICliEventBus>().ForSource(AdminEvents.Source)!));
+        builder.Services.AddHostedService(sp =>
+        {
+            // The other copies' warnings and errors land in the same buffer (contract 29.1); the copies' status comes from the same sampler as the status page
+            builder.PluginServices.Set(Qodalis.Cli.Events.CliRemoteLogs.Service, (Action<Qodalis.Cli.Events.CliRemoteLogEntry>)(entry => logBuffer.Add(new LogEntry
+            {
+                Timestamp = entry.Timestamp, Level = entry.Level, Message = entry.Message, Source = entry.Source, Copy = entry.Copy, InstanceId = entry.InstanceId,
+            })));
+            var history = sp.GetRequiredService<StatusHistory>();
+            builder.PluginServices.Set(Qodalis.Cli.Events.CliCopiesStatus.Service, (Func<(double? Cpu, double? Memory)?>)(() => history.Latest is { } s ? (s.CpuPercent, s.MemoryMb) : null));
+            return new LogEntryEvents(logBuffer, sp.GetRequiredService<ICliEventBus>().ForSource(AdminEvents.Source)!);
+        });
 
         // Samples the server status every 15 seconds for the Console's charts (GET /api/v1/qcli/status/history).
         builder.Services.TryAddSingleton<StatusHistory>();

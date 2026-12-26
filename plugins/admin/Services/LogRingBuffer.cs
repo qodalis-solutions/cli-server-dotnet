@@ -114,6 +114,8 @@ public class LogRingBuffer : ILoggerProvider, ILogStore
                 Level = e.Level,
                 Message = e.Message,
                 Source = e.Source,
+                Copy = e.Copy,
+                InstanceId = e.InstanceId,
             }).ToList(),
             Total = ordered.Count,
             HasMore = offset + limit < ordered.Count,
@@ -234,6 +236,10 @@ public class LogEntry
     public string Message { get; set; } = string.Empty;
     /// <summary>The logger category name (source of the log entry).</summary>
     public string Source { get; set; } = string.Empty;
+    /// <summary>The name of the copy that wrote it, for a line forwarded from another copy (contract 29.1); null for this copy's own.</summary>
+    public string? Copy { get; set; }
+    /// <summary>That copy's instance id.</summary>
+    public string? InstanceId { get; set; }
 }
 
 /// <summary>

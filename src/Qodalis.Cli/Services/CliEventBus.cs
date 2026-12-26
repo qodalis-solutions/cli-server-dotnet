@@ -127,6 +127,15 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     /// <summary>This copy's id (the option, <c>QCLI_INSTANCE_ID</c>, or a UUID made at start).</summary>
     public string InstanceId { get; }
 
+    /// <summary>How many copies consume a group, from their heartbeats (contract 29.1); set by the copies service. Without it only this copy counts.</summary>
+    public Func<string, int>? ConsumersOf { get; set; }
+
+    /// <summary>The groups this copy consumes (what its heartbeat says).</summary>
+    public IReadOnlyList<string> ConsumedGroups()
+    {
+        lock (_lock) return [.. _groups.Values.Where(g => g.Consume && !IsInstanceGroup(g.Name)).Select(g => g.Name)];
+    }
+
     /// <summary>The name of the transport (<c>memory</c>, <c>database</c>, <c>rabbitmq</c>).</summary>
     public string TransportName => _transport.Name;
 

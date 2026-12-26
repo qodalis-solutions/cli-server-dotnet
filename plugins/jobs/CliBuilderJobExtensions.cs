@@ -238,6 +238,7 @@ public static class CliBuilderJobExtensions
         // Other plugins schedule their own jobs on it at runtime (the admin plugin's update check)
         builder.Services.AddSingleton<ICliJobRegistry>(sp => sp.GetRequiredService<CliJobScheduler>());
         builder.Services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<CliJobScheduler>());
+        builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Events.ICliCopyRuns>(sp => new JobsCopyRuns(sp.GetRequiredService<CliJobScheduler>()));
 
         // The flow step jobs.trigger, collected by the flows plugin when it is mounted (this plugin does not reference it)
         builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowStepProvider>(sp =>

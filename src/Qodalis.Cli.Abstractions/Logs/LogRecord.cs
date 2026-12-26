@@ -20,6 +20,12 @@ public class LogRecord
 
     /// <summary>The exception, when one was logged.</summary>
     public string? Exception { get; set; }
+
+    /// <summary>The name of the copy that wrote it, for a line forwarded from another copy of the server (contract 29.1); null for this copy's own.</summary>
+    public string? Copy { get; set; }
+
+    /// <summary>That copy's instance id.</summary>
+    public string? InstanceId { get; set; }
 }
 
 /// <summary>A page of <see cref="LogRecord"/>s.</summary>

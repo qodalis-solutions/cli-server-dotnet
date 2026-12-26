@@ -130,6 +130,7 @@ public static class CliEventOutboxExtensions
         services.AddSingleton<CliEventOutboxRelay<TContext>>();
         services.AddSingleton<ICliEventOutboxRelay>(sp => sp.GetRequiredService<CliEventOutboxRelay<TContext>>());
         services.AddHostedService(sp => sp.GetRequiredService<CliEventOutboxRelay<TContext>>());
+        services.AddSingleton<Qodalis.Cli.Abstractions.Events.ICliCopyRuns>(sp => new OutboxCopyRuns<TContext>(sp.GetRequiredService<CliEventOutboxRelay<TContext>>()));
         return services;
     }
 }
@@ -153,6 +154,9 @@ public sealed class CliEventOutboxRelay<TContext>(IServiceProvider services, Cli
     private int _refused;
 
     public int Refused => Volatile.Read(ref _refused);
+
+    /// <summary>Whether this copy runs the relay now (started and not finished): what its heartbeat says (contract 29.1).</summary>
+    public bool IsRunning => ExecuteTask is { IsCompleted: false };
 
     private async Task<(TContext Db, IAsyncDisposable? Scope)> OpenAsync()
     {
@@ -322,4 +326,10 @@ public sealed class CliEventOutboxRelay<TContext>(IServiceProvider services, Cli
         }
         return done.Count;
     }
+}
+
+/// <summary>Tells the heartbeat whether this copy relays the outbox.</summary>
+internal sealed class OutboxCopyRuns<TContext>(CliEventOutboxRelay<TContext> relay) : Qodalis.Cli.Abstractions.Events.ICliCopyRuns where TContext : DbContext
+{
+    public bool? Outbox => relay.IsRunning;
 }

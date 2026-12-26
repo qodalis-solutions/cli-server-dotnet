@@ -56,6 +56,9 @@ public sealed class FlowWorker : BackgroundService
         _time = options.TimeProvider;
     }
 
+    /// <summary>Whether this copy runs the worker now (started as a hosted service and not finished): what its heartbeat says (contract 29.1).</summary>
+    public bool IsRunning => ExecuteTask is { IsCompleted: false };
+
     /// <summary>How many runs are being advanced.</summary>
     public int Running
     {

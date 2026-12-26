@@ -39,7 +39,8 @@ public sealed record CliEventStatsAnswer(
     [property: JsonPropertyName("since")] string Since,
     [property: JsonPropertyName("totals")] CliStatsTotals Totals,
     [property: JsonPropertyName("types")] IReadOnlyList<CliTypeStatsRow> Types,
-    [property: JsonPropertyName("subscribers")] IReadOnlyList<CliSubscriberStatsRow> Subscribers);
+    [property: JsonPropertyName("subscribers")] IReadOnlyList<CliSubscriberStatsRow> Subscribers,
+    [property: JsonPropertyName("copies"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Copies = null);
 
 /// <summary><c>GET /events/stats/history</c>.</summary>
 public sealed record CliEventHistoryAnswer(
@@ -102,22 +103,27 @@ public sealed partial class CliEventsApi
         return map;
     }
 
-    private async Task<(Dictionary<string, CliGroupGauges> Gauges, int Instances)> GaugesAsync(CancellationToken ct)
+    private async Task<(Dictionary<string, CliGroupGauges> Gauges, int Instances, Dictionary<string, (string Key, string Source)> GroupKeys)> GaugesAsync(CancellationToken ct)
     {
         var gauges = new Dictionary<string, CliGroupGauges>(StringComparer.Ordinal);
+        var groupKeys = new Dictionary<string, (string Key, string Source)>(StringComparer.Ordinal);
         var instances = 1;
         try
         {
             var t = await bus.TransportStatsAsync(ct);
             instances = t.Instances ?? 1;
             foreach (var g in t.Groups)
-                gauges[CliEventSubscribers.KeyOf(new CliEventSubscriber { Kind = CliEventSubscriberKinds.Handler, Pattern = g.Pattern, Source = g.Source, Group = g.Group })!] = new CliGroupGauges(g.Pending, g.InFlight, g.Dead);
+            {
+                var key = CliEventSubscribers.KeyOf(new CliEventSubscriber { Kind = CliEventSubscriberKinds.Handler, Pattern = g.Pattern, Source = g.Source, Group = g.Group })!;
+                gauges[key] = new CliGroupGauges(g.Pending, g.InFlight, g.Dead);
+                groupKeys[g.Group] = (key, g.Source);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // The transport does not answer: no backlog numbers
         }
-        return (gauges, instances);
+        return (gauges, instances, groupKeys);
     }
 
     private static CliSubscriberStatsRow? RowOf(CliSubscriberCounter c, IReadOnlyDictionary<string, CliGroupGauges> gauges, CliEventSubscriber? item)
@@ -138,12 +144,12 @@ public sealed partial class CliEventsApi
     }
 
     /// <summary>Every subscriber row: the counters, plus the groups of the transport that have no counter yet.</summary>
-    private async Task<(List<CliSubscriberStatsRow> Rows, int Instances, Dictionary<string, CliGroupGauges> Gauges)> AllSubscriberRowsAsync(CliPrincipal? principal, CancellationToken ct)
+    private async Task<(List<CliSubscriberStatsRow> Rows, int Instances, Dictionary<string, CliGroupGauges> Gauges, Dictionary<string, (string Key, string Source)> GroupKeys)> AllSubscriberRowsAsync(CliPrincipal? principal, CancellationToken ct)
     {
         var stats = bus.Stats!;
         var gaugesTask = GaugesAsync(ct);
         var items = await VisibleSubscribersAsync(principal, ct);
-        var (gauges, instances) = await gaugesTask;
+        var (gauges, instances, groupKeys) = await gaugesTask;
         var rows = new List<CliSubscriberStatsRow>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var c in stats.AllSubscribers())
@@ -161,7 +167,7 @@ public sealed partial class CliEventsApi
                 Group = item?.Group, Title = string.IsNullOrEmpty(item?.Title) ? null : item.Title, Pending = g.Pending, InFlight = g.InFlight, Dead = g.Dead,
             });
         }
-        return (rows, instances, gauges);
+        return (rows, instances, gauges, groupKeys);
     }
 
     private static int Limit(string? raw, string name, int fallback)
@@ -172,14 +178,68 @@ public sealed partial class CliEventsApi
         return n;
     }
 
-    /// <summary><c>GET /events/stats</c> (and the command's overview): the totals, the busiest types and the subscribers that need attention first.</summary>
-    public async Task<object> StatsAsync(string? types, string? subscribersLimit, CliPrincipal? principal, CancellationToken ct = default)
+    /// <summary>What the other copies did, added to this copy's rows and totals (contract 29.1).</summary>
+    private static (double Published, double Delivered, double Failed) AddCopies(IEnumerable<CliHeartbeat> others, List<CliSubscriberStatsRow> rows, List<CliTypeStatsRow> typeRows,
+        IReadOnlyDictionary<string, (string Key, string Source)> groupKeys, IReadOnlyDictionary<string, CliEventSubscriber> items)
+    {
+        var sum = CliCopyProblems.Sum(others);
+        foreach (var g in sum.Groups.Values)
+        {
+            var found = groupKeys.TryGetValue(g.Group, out var at);
+            var index = found ? rows.FindIndex(r => r.Key == at.Key) : rows.FindIndex(r => r.Group == g.Group && r.Kind == CliEventSubscriberKinds.Handler);
+            if (index >= 0)
+                rows[index] = rows[index] with { Delivered = rows[index].Delivered + (long)g.Delivered, Failed = rows[index].Failed + (long)g.Failed, Retried = rows[index].Retried + (long)g.Retried, DeadLettered = rows[index].DeadLettered + (long)g.Dead };
+            else if (found)
+            {
+                items.TryGetValue(at.Key, out var item);
+                rows.Add(new CliSubscriberStatsRow
+                {
+                    Key = at.Key, Kind = CliEventSubscriberKinds.Handler, Source = at.Source, Group = g.Group, Title = string.IsNullOrEmpty(item?.Title) ? null : item.Title,
+                    Delivered = (long)g.Delivered, Failed = (long)g.Failed, Retried = (long)g.Retried, DeadLettered = (long)g.Dead,
+                });
+            }
+        }
+        foreach (var (type, published) in sum.Types)
+        {
+            var index = typeRows.FindIndex(t => t.Type == type);
+            if (index >= 0) typeRows[index] = typeRows[index] with { Published = typeRows[index].Published + (long)published };
+            else typeRows.Add(new CliTypeStatsRow { Type = type, Published = (long)published });
+        }
+        return (sum.Published, sum.Delivered, sum.Failed);
+    }
+
+    /// <summary>
+    /// <c>GET /events/stats</c> (and the command's overview): the totals, the busiest types and the subscribers that need attention first, the numbers of every copy added together;
+    /// <paramref name="copy"/> (an instance id) asks for one copy's.
+    /// </summary>
+    public async Task<object> StatsAsync(string? types, string? subscribersLimit, CliPrincipal? principal, CancellationToken ct = default, string? copy = null)
     {
         if (bus.Stats is not { } stats) return new CliEventStatsDisabled();
         var nTypes = Limit(types, "types", DefaultTop);
         var nSubs = Limit(subscribersLimit, "subscribers", DefaultTop);
-        var (rows, instances, gauges) = await AllSubscriberRowsAsync(principal, ct);
-        var typeRows = stats.AllTypes().Select(stats.TypeRow);
+        var copies = services.GetService(typeof(CliCopiesService)) as CliCopiesService;
+        if (copy != null && copy.Length == 0) throw new CliStatsLookupException(400, "invalid_request", "copy must be the instance id of a copy");
+        var other = copy != null && copy != bus.InstanceId ? copies?.HeartbeatOf(copy) : null;
+        if (copy != null && copy != bus.InstanceId && other == null)
+            throw new CliStatsLookupException(404, "unknown_copy", $"no copy {(copy.Length > 100 ? copy[..100] : copy)} sent a heartbeat in the last 2 minutes");
+        var (rows, instances, gauges, groupKeys) = await AllSubscriberRowsAsync(principal, ct);
+        var typeRows = stats.AllTypes().Select(stats.TypeRow).ToList();
+        var t = stats.Totals();
+        double published = t.Published, delivered = t.Delivered, failed = t.Failed;
+        if (other != null)
+        {
+            // One other copy: its heartbeat is all that is known, the backlog is the transport's and is shared
+            rows = [];
+            typeRows = [];
+            (published, delivered, failed) = AddCopies([other], rows, typeRows, groupKeys, await VisibleSubscribersAsync(principal, ct));
+            for (var i = 0; i < rows.Count; i++)
+                if (gauges.TryGetValue(rows[i].Key, out var g)) rows[i] = rows[i] with { Pending = g.Pending, InFlight = g.InFlight, Dead = g.Dead };
+        }
+        else if (copy == null && copies != null)
+        {
+            var (p, d, f) = AddCopies(copies.Heartbeats().Skip(1), rows, typeRows, groupKeys, await VisibleSubscribersAsync(principal, ct));
+            (published, delivered, failed) = (published + p, delivered + d, failed + f);
+        }
         long pending = 0, inFlight = 0, dead = 0;
         foreach (var g in gauges.Values)
         {
@@ -187,14 +247,15 @@ public sealed partial class CliEventsApi
             inFlight += g.InFlight;
             dead += g.Dead;
         }
-        var t = stats.Totals();
         // The delayed events waiting for their time (contract 28.1): per type, and in all
         IReadOnlyDictionary<string, int> scheduled;
         try { scheduled = await bus.ScheduledCountsAsync(ct); }
         catch (Exception ex) when (ex is not OperationCanceledException) { scheduled = new Dictionary<string, int>(); }
-        return new CliEventStatsAnswer(true, bus.InstanceId, instances, CliEventStats.Iso(stats.SinceMs),
-            new CliStatsTotals(t.Published, t.Delivered, t.Failed, pending, inFlight, dead, stats.SocketsSent, stats.SocketsDropped, sockets.GetClients().Count, new CliStatsRates(t.RatePublished, t.RateDelivered, t.RateFailed), scheduled.Values.Sum()),
-            [.. CliEventStatsMath.OrderTypes(typeRows).Take(nTypes).Select(r => r with { Scheduled = scheduled.GetValueOrDefault(r.Type) })], [.. CliEventStatsMath.OrderSubscribers(rows).Take(nSubs)]);
+        var rates = other != null ? new CliStatsRates(0, 0, 0) : new CliStatsRates(t.RatePublished, t.RateDelivered, t.RateFailed);
+        return new CliEventStatsAnswer(true, other?.InstanceId ?? bus.InstanceId, instances, CliEventStats.Iso(stats.SinceMs),
+            new CliStatsTotals((long)published, (long)delivered, (long)failed, pending, inFlight, dead, other != null ? 0 : stats.SocketsSent, other != null ? 0 : stats.SocketsDropped, other != null ? 0 : sockets.GetClients().Count, rates, scheduled.Values.Sum()),
+            [.. CliEventStatsMath.OrderTypes(typeRows).Take(nTypes).Select(r => r with { Scheduled = scheduled.GetValueOrDefault(r.Type) })], [.. CliEventStatsMath.OrderSubscribers(rows).Take(nSubs)],
+            copies != null ? (copy != null ? 1 : copies.Heartbeats().Count) : null);
     }
 
     private long NowSeconds() => bus.Time.GetUtcNow().ToUnixTimeSeconds();
@@ -239,7 +300,7 @@ public sealed partial class CliEventsApi
     public async Task<object> SubscriberStatsAsync(IReadOnlyList<string> keys, CliPrincipal? principal, CancellationToken ct = default)
     {
         if (bus.Stats == null) return new CliEventStatsDisabled();
-        var (rows, _, _) = await AllSubscriberRowsAsync(principal, ct);
+        var (rows, _, _, _) = await AllSubscriberRowsAsync(principal, ct);
         Dictionary<string, CliEventSubscriber>? items = null;
         foreach (var key in keys)
         {
