@@ -824,11 +824,12 @@ public sealed partial class DockerService : IDisposable
         }, r => P(("exitCode", r.ExitCode))).ConfigureAwait(false);
     }
 
-    /// <summary>The exit code of an exec, read once the engine says it is no longer running (polled for up to 2 s; 1 when it never stops).</summary>
+    private const int ExecExitCodePolls = 40;
+
+    /// <summary>The exit code of an exec, read once the engine says it is no longer running (polled 40 times, 50 ms apart; 1 when it never stops). The budget is a number of polls, not a clock: a slow answer of the engine (or a stalled process) must not use it up and turn an exec that has stopped into exit code 1.</summary>
     private static async Task<int> ExecExitCodeAsync(DockerHostContext h, string execId, CancellationToken ct)
     {
-        var deadline = Environment.TickCount64 + 2000;
-        while (true)
+        for (var poll = 1; ; poll++)
         {
             JsonNode? inspect;
             try
@@ -840,7 +841,7 @@ public sealed partial class DockerService : IDisposable
                 return 1;
             }
             if (!Raw.IsTrue(inspect?["Running"])) return (int)Raw.Num(inspect?["ExitCode"]);
-            if (Environment.TickCount64 >= deadline) return 1;
+            if (poll >= ExecExitCodePolls) return 1;
             await Task.Delay(50, ct).ConfigureAwait(false);
         }
     }
