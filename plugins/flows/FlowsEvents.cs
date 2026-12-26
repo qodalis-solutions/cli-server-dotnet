@@ -43,6 +43,9 @@ public static class FlowsEvents
             .Add("flow:action-created", "A custom action was created", group, audience: read, schema: schema, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket"}"""))
             .Add("flow:action-updated", "A custom action was changed", group, audience: read, schema: schema, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket","revision":2}"""))
             .Add("flow:action-deleted", "A custom action was deleted", group, audience: read, schema: schema, sample: Sample("""{"name":"create_ticket","type":"custom.create_ticket"}"""))
+            // Every copy reads the custom actions again at once (contract 35.7); the 30 second check stays as the safety net. Never shown to a socket, never kept, not a flow trigger
+            .Add("flows:actions-changed", "A custom action was created, changed or deleted: every copy reads the actions again (the 30 second check stays as the safety net)", group, audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
+                schema: CliEventPolicy.Fields("name"), sample: Sample("""{"name":"create_ticket"}"""))
             .Add("flow:source-error", "A flow definition source failed to load", group, audience: admin, schema: schema,
                 sample: Sample("""{"source":"files","detail":"flows/a.flow.yaml","message":"line 3, column 1: bad key"}"""));
     }

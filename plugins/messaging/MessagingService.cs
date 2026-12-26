@@ -83,6 +83,7 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
 
     public void Dispose()
     {
+        _providersChanged?.Dispose();
         if (_http.IsValueCreated) _http.Value.Dispose();
     }
 
@@ -228,6 +229,35 @@ public sealed partial class MessagingService : ICliMessaging, IDisposable
             AddProvider(_providerTypes[Options.DevProvider].Create(Options.DevProvider, [], _deps), 1000);
         await StartStoredAsync(ct);
         await Store.RequeueStuckAsync(Now - StuckAfter, Now, ct);
+        // A provider changed on another copy: read the providers again now (contract 35.7); the one-minute reload stays as the safety net
+        _providersChanged ??= _services.GetService<ICliEventBus>().ForSource(MessagingEvents.Source)?.Subscribe(MessagingEvents.ProvidersChangedEvent, async (_, _) =>
+        {
+            try
+            {
+                await ReloadProvidersIfDueAsync(CancellationToken.None, force: true);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning("messaging: reloading the providers failed: {Message}", ex.Message);
+            }
+        }, new CliEventSubscribeOptions { Title = "Reloads the stored providers", System = true });
+    }
+
+    private IDisposable? _providersChanged;
+
+    /// <summary>Tells every copy to read the providers again at once (contract 35.7); the one-minute reload is the safety net when this fails.</summary>
+    internal void ProvidersChanged(string id)
+    {
+        if (_services.GetService<ICliEventBus>().ForSource(MessagingEvents.Source) is not { } bus) return;
+        try
+        {
+            _ = bus.PublishAsync(MessagingEvents.ProvidersChangedEvent, new Dictionary<string, object?> { ["id"] = id }, new CliEventAudience(Internal: true))
+                .ContinueWith(_ => { }, TaskScheduler.Default);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning("messaging: event failed: {Message}", ex.Message);
+        }
     }
 
     /// <summary>The ids of the providers in use (code and stored).</summary>

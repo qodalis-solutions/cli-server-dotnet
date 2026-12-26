@@ -376,6 +376,7 @@ public sealed partial class MessagingService
         await Store.SaveProviderAsync(record, ct);
         MarkLocalChange(id); // after the write too: a reload that read the store before it must not undo it
         _providerErrors.TryRemove(id, out _);
+        ProvidersChanged(id);
         await AuditAsync(creating ? "messaging.provider.create" : "messaging.provider.update", caller, $"messaging:provider/{id}",
             $"Provider {(creating ? "created" : "updated")}: {id} ({type.Type})", new() { ["id"] = id, ["type"] = type.Type, ["enabled"] = enabled });
         return ProviderView(id);
@@ -396,6 +397,7 @@ public sealed partial class MessagingService
         MarkLocalChange(id);
         _providers.TryRemove(id, out _);
         _providerErrors.TryRemove(id, out _);
+        ProvidersChanged(id);
         await AuditAsync("messaging.provider.delete", caller, $"messaging:provider/{id}", $"Provider deleted: {id}", new() { ["id"] = id });
     }
 
