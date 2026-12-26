@@ -13,7 +13,7 @@ namespace Qodalis.Cli.Plugin.Flows;
 
 /// <summary>
 /// The <c>flows</c> terminal commands (output v2): <c>list</c>, <c>show</c>, <c>validate</c>, <c>publish</c>, <c>enable</c>, <c>disable</c>,
-/// <c>duplicate</c>, <c>delete</c>, <c>run</c>, <c>steps</c>, <c>runs [list|show|cancel|retry|prune]</c> and the YAML ones: <c>check</c>, <c>export</c>, <c>import</c> (and <c>show --yaml</c>), and <c>sources [reload &lt;id&gt;]</c> for the definition sources. They run as the calling principal (a server
+/// <c>duplicate</c>, <c>delete</c>, <c>run</c>, <c>steps</c>, <c>stats</c>, <c>runs [list|show|cancel|retry|prune]</c> and the YAML ones: <c>check</c>, <c>export</c>, <c>import</c> (and <c>show --yaml</c>), and <c>sources [reload &lt;id&gt;]</c> for the definition sources. They run as the calling principal (a server
 /// without sign-in: the system) and call <see cref="FlowsService"/>, so the API's permissions and audit apply; a refused or failed command is one
 /// <c>Error:</c> line and exit code 1.
 /// </summary>
@@ -28,7 +28,7 @@ public sealed class FlowsCommands : FlowsProcessor
         [
             new FlowsList(services), new FlowsShow(services), new FlowsValidate(services), new FlowsPublish(services),
             new FlowsEnable(services, "enable"), new FlowsEnable(services, "disable"), new FlowsDuplicate(services), new FlowsDelete(services),
-            new FlowsRun(services), new FlowsRuns(services), new FlowsSteps(services),
+            new FlowsRun(services), new FlowsRuns(services), new FlowsSteps(services), new FlowsStatsCommand(services),
             new FlowsCheck(services), new FlowsExport(services), new FlowsImport(services), new FlowsSourcesCommand(services), new FlowsActionsCommand(services), new FlowsTasksCommand(services),
         ];
     }
@@ -524,6 +524,59 @@ internal sealed class FlowsSteps : FlowsProcessor
             catalog.Select(s => new object?[] { s.Type, s.Group, s.Title, s.Available, string.Join(", ", s.RequiredPermissions) }).ToList(),
             [Col.Code("Type"), Col.Text("Group"), Col.Text("Title"), Col.Bool("Available"), Col.Text("Permissions")]);
         return Task.FromResult(0);
+    }
+}
+
+internal sealed class FlowsStatsCommand : FlowsProcessor
+{
+    public FlowsStatsCommand(IServiceProvider services) : base(services, "stats", "How the flows are doing: runs now, runs in a range by status, durations, the busiest and the failing flows")
+    {
+        RequiredPermissions = [FlowsPermissions.Read];
+        Parameters = [Param("range", "The range: 1h, 24h (default) or 7d"), JsonParam()];
+    }
+
+    private static string Ms(long? v) => v is not { } ms ? "-" : ms < 1000 ? $"{ms} ms" : $"{(ms / 1000.0).ToString(ms < 10_000 ? "F2" : "F1", System.Globalization.CultureInfo.InvariantCulture)} s";
+
+    protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
+    {
+        var range = Text(command, "range");
+        var stats = await Service.StatsAsync(caller, range == null ? null : [range], ct);
+        if (Flag(command, "json")) return Json(output, stats);
+        output.Heading($"Flows: the last {stats.Range}", icon: "file");
+        output.KeyValue(new List<KeyValuePair<string, object?>> { new("Flows", $"{stats.Flows.Total} ({stats.Flows.Enabled} enabled)") });
+        output.Heading("Now", level: 2);
+        output.KeyValue(new List<KeyValuePair<string, object?>>
+        {
+            new("Running", stats.Now.Running.ToString()), new("Waiting", stats.Now.Waiting.ToString()), new("Queued", stats.Now.Queued.ToString()), new("Waiting since", stats.Now.WaitingSince ?? "-"),
+        });
+        output.Heading("Runs", level: 2);
+        output.KeyValue(new List<KeyValuePair<string, object?>>
+        {
+            new("Total", stats.Runs.Total.ToString()), new("Completed", stats.Runs.Completed.ToString()), new("Failed", stats.Runs.Failed.ToString()), new("Timed out", stats.Runs.TimedOut.ToString()),
+            new("Cancelled", stats.Runs.Cancelled.ToString()), new("Active", stats.Runs.Active.ToString()),
+        });
+        output.Heading("Duration", level: 2);
+        output.KeyValue(new List<KeyValuePair<string, object?>>
+        {
+            new("Average", Ms(stats.DurationMs.Avg)), new("p95", Ms(stats.DurationMs.P95)), new("Longest", Ms(stats.DurationMs.Max)), new("Runs measured", stats.DurationMs.Sample.ToString()),
+        });
+        if (stats.Runs.Total == 0)
+        {
+            output.Info($"No runs in the last {stats.Range}.");
+            return 0;
+        }
+        output.Heading("Top flows", level: 2);
+        output.Table(
+            stats.TopFlows.Select(f => new object?[] { f.FlowName, f.Runs, f.Failed, f.AvgMs == null ? "" : Ms(f.AvgMs), f.LastRunAt }).ToList(),
+            [Col.Text("Flow"), Col.Number("Runs"), Col.Number("Failed"), Col.Text("Average"), Col.DateTime("Last run")]);
+        if (stats.Failing.Count > 0)
+        {
+            output.Heading("Failing flows", level: 2);
+            output.Table(
+                stats.Failing.Select(f => new object?[] { f.FlowName, f.Failed, f.LastFailedAt, f.LastError ?? "" }).ToList(),
+                [Col.Text("Flow"), Col.Number("Failed"), Col.DateTime("Last failed"), Col.Code("Last error")]);
+        }
+        return 0;
     }
 }
 
