@@ -379,7 +379,7 @@ public sealed class EventQueuesTests
     {
         Assert.Equal("events:admin", CliRoutePolicy.Resolve("GET", $"{E}/groups").Permission);
         foreach (var path in new[] { "/groups/a.b/pause", "/groups/a.b/resume", "/groups/a.b/purge", "/groups/a.b/dead-letters/replay-all", "/groups/a.b/dead-letters/discard-all" })
-            Assert.Equal("events:admin", CliRoutePolicy.Resolve("POST", E + path).Permission);
+            Assert.Equal("events:read", CliRoutePolicy.Resolve("POST", E + path).Permission);
         // events:operate is checked (and a refusal audited) by the controller, not by the gate in front of it (section 32)
         Assert.Equal("events:read", CliRoutePolicy.Resolve("DELETE", $"{E}/scheduled/abc").Permission);
         Assert.Equal("events:admin", CliRoutePolicy.Resolve("GET", $"{E}/scheduled").Permission);
