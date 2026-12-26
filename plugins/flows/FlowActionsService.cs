@@ -122,6 +122,18 @@ public sealed class FlowActionsService : IAsyncDisposable
     {
         foreach (var def in _code.Values) _registry.Register(FlowActionStep.Create(def, _options.Steps), "custom");
         await ReloadAsync(ct);
+        // A custom action changed on another copy: read the actions again now, the periodic check stays as the safety net (contract 35.7)
+        _changed ??= _bus.Subscribe(ActionsChangedEvent, async (_, _) =>
+        {
+            try
+            {
+                await RefreshAsync(CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _options.Logger?.LogWarning("flows: refreshing actions: {Message}", ex.Message);
+            }
+        }, new CliEventSubscribeOptions { Title = "Reloads the custom actions", System = true });
         var every = refresh ?? RefreshEvery;
         if (every > TimeSpan.Zero && _loop == null)
         {
@@ -154,6 +166,8 @@ public sealed class FlowActionsService : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _changed?.Dispose();
+        _changed = null;
         var stop = _stop;
         _stop = null;
         if (stop != null) await stop.CancelAsync();
@@ -245,8 +259,25 @@ public sealed class FlowActionsService : IAsyncDisposable
         }
     }
 
-    private Task EmitAsync(string type, Dictionary<string, object?> data, CancellationToken ct) =>
-        _bus.PublishAsync(type, data, CliEventAudience.WithPermission(FlowsPermissions.Read), ct);
+    private async Task EmitAsync(string type, Dictionary<string, object?> data, CancellationToken ct)
+    {
+        await _bus.PublishAsync(type, data, CliEventAudience.WithPermission(FlowsPermissions.Read), ct);
+        if (!type.StartsWith("flow:action-", StringComparison.Ordinal)) return;
+        try
+        {
+            // Every copy reads the actions again at once (contract 35.7); a failed publish leaves it to the 30 second check
+            await _bus.PublishAsync(ActionsChangedEvent, new Dictionary<string, object?> { ["name"] = data.GetValueOrDefault("name") }, new CliEventAudience(Internal: true), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _options.Logger?.LogWarning("flows: announcing the action change failed: {Message}", ex.Message);
+        }
+    }
+
+    /// <summary>The internal event every copy reads the actions again on (contract 35.7).</summary>
+    public const string ActionsChangedEvent = "flows:actions-changed";
+
+    private IDisposable? _changed;
 
     private static FlowActionView CodeView(JsonObject def)
     {
