@@ -429,7 +429,7 @@ public sealed class EventQueuesTests
         Assert.True(both.Status == HttpStatusCode.BadRequest, both.Body.GetRawText());
         Assert.Equal("invalid_event", both.Body.GetProperty("code").GetString());
         var ok = await Call(h.Client, HttpMethod.Post, $"{E}/publish", admin, new { type = "shop:secret", data = new { n = "7" }, delaySeconds = 120 });
-        Assert.Equal(HttpStatusCode.OK, ok.Status);
+        Assert.Equal(HttpStatusCode.Created, ok.Status);
         var id = ok.Body.GetProperty("id").GetString()!;
         Assert.True(ok.Body.TryGetProperty("notBefore", out var due) && due.GetString()!.EndsWith('Z'));
 
