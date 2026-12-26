@@ -167,6 +167,24 @@ public static class FlowsBuilderExtensions
             foreach (var definition in options.CodeActions) actions.AddCode(definition);
             return actions;
         });
+        // The caches this plugin keeps in its own process (contract 35.4): visible and clearable on the Cache tab, never their content
+        builder.Services.AddHostedService(sp =>
+        {
+            var compiledGraphs = sp.GetRequiredService<CompiledCache>();
+            return new Qodalis.Cli.Cache.CliLocalCacheRegistrar(sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>(),
+            [
+                new Qodalis.Cli.Abstractions.Cache.CliLocalCacheRegistration
+                {
+                    Name = "flows.compiled-graphs", Title = "Compiled flow graphs",
+                    Stats = () => new(compiledGraphs.Size, 0, compiledGraphs.Hits, compiledGraphs.Misses), Clear = compiledGraphs.Clear,
+                },
+                new Qodalis.Cli.Abstractions.Cache.CliLocalCacheRegistration
+                {
+                    Name = "flows.expressions", Title = "Parsed expressions and templates",
+                    Stats = () => { var e = Qodalis.Cli.Expressions.FlowExpression.CacheStats(); return new(e.Entries, 0, e.Hits, e.Misses); }, Clear = Qodalis.Cli.Expressions.FlowExpression.ClearCaches,
+                },
+            ]);
+        });
         builder.Services.AddHostedService(sp => new FlowActionsHost(sp.GetRequiredService<FlowActionsService>(), options.ActionRefresh));
         // What the jobs plugin (runtime jobs) and custom actions use of this plugin, through the seam of the abstractions
         builder.Services.AddSingleton<IRunActionHost>(sp => new FlowsRunActionHost(sp.GetRequiredService<FlowsService>(), sp.GetRequiredService<FlowStepRegistry>(), sp.GetRequiredService<FlowSecretResolver>()));

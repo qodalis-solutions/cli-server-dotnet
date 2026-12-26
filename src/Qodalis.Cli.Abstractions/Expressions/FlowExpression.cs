@@ -33,6 +33,9 @@ public sealed class FlowEvalOptions
 /// <summary>A parsed expression (opaque).</summary>
 public abstract class FlowExpressionNode;
 
+/// <summary>What the parse caches hold and how often they answered (see <see cref="FlowExpression.CacheStats"/>).</summary>
+public readonly record struct FlowExpressionCacheStats(long Entries, long Hits, long Misses);
+
 /// <summary>A template split at its placeholders and parsed.</summary>
 public sealed class FlowTemplate
 {
@@ -415,6 +418,23 @@ public static partial class FlowExpression
             }
         }
 
+        public int Count
+        {
+            get
+            {
+                lock (_lock) return _map.Count;
+            }
+        }
+
+        public void Clear()
+        {
+            lock (_lock)
+            {
+                _map.Clear();
+                _list.Clear();
+            }
+        }
+
         public void Set(string key, T value)
         {
             lock (_lock)
@@ -432,11 +452,27 @@ public static partial class FlowExpression
 
     private static readonly Lru<FlowExpressionNode> ExpressionCache = new(CacheSize);
     private static readonly Lru<FlowTemplate> TemplateCache = new(CacheSize);
+    private static long _parseHits, _parseMisses;
+
+    /// <summary>What the parse caches (parsed expressions and templates) hold and how often they answered; for the Cache tab, never the text.</summary>
+    public static FlowExpressionCacheStats CacheStats() => new(ExpressionCache.Count + TemplateCache.Count, Interlocked.Read(ref _parseHits), Interlocked.Read(ref _parseMisses));
+
+    /// <summary>Empties the parse caches (they fill again on use).</summary>
+    public static void ClearCaches()
+    {
+        ExpressionCache.Clear();
+        TemplateCache.Clear();
+    }
 
     /// <summary>Parses an expression (a small LRU keeps the last 1000). Throws <see cref="FlowExpressionException"/>.</summary>
     public static FlowExpressionNode Parse(string source)
     {
-        if (ExpressionCache.Get(source) is { } hit) return hit;
+        if (ExpressionCache.Get(source) is { } hit)
+        {
+            Interlocked.Increment(ref _parseHits);
+            return hit;
+        }
+        Interlocked.Increment(ref _parseMisses);
         if (source.Length > MaxLength) throw new FlowExpressionException("expression_limit", $"the expression is longer than {MaxLength} characters", 1);
         var ast = new Parser(Tokenize(source)).Parse();
         ExpressionCache.Set(source, ast);
@@ -894,7 +930,12 @@ public static partial class FlowExpression
     /// <summary>Splits a string at its <c>{{ expr }}</c> placeholders and parses each; errors carry positions in the whole string.</summary>
     public static FlowTemplate ParseTemplate(string template)
     {
-        if (TemplateCache.Get(template) is { } hit) return hit;
+        if (TemplateCache.Get(template) is { } hit)
+        {
+            Interlocked.Increment(ref _parseHits);
+            return hit;
+        }
+        Interlocked.Increment(ref _parseMisses);
         var parts = new List<(string?, FlowExpressionNode?)>();
         var text = new StringBuilder();
         var i = 0;
