@@ -236,7 +236,7 @@ public class FlowsEngineDurabilityTests
     {
         await using var backend = new FlowsBackend("sqlite");
         var recorder = new SqlRecorder();
-        var e = new FlowsEnv(new FlowsEnvOptions { Store = await backend.OpenReadyAsync(recorder) });
+        var e = new FlowsEnv(new FlowsEnvOptions { Store = await backend.OpenReadyAsync(recorder) }) { AdvanceClock = false }; // no wait in this run: a quiet moment of a slow process must not push the clock into a lease renewal
         e.Executors["run"] = Cmd();
         var flow = await e.AddFlowAsync(MixedDefinition());
         var run = await e.AddRunAsync(flow);
@@ -267,7 +267,7 @@ public class FlowsEngineDurabilityTests
     {
         await using var backend = new FlowsBackend("sqlite");
         var recorder = new SqlRecorder();
-        var e = new FlowsEnv(new FlowsEnvOptions { Store = await backend.OpenReadyAsync(recorder) });
+        var e = new FlowsEnv(new FlowsEnvOptions { Store = await backend.OpenReadyAsync(recorder) }) { AdvanceClock = false }; // no wait in this run: a quiet moment of a slow process must not push the clock into a lease renewal
         var flow = await e.AddFlowAsync(Chain(S("a", "control.set", """{"values":{"a":1}}"""), S("b", "control.set", """{"values":{"b":2}}"""), S("done", "control.end")));
         var run = await e.AddRunAsync(flow);
         recorder.Reset();
