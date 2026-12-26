@@ -259,7 +259,12 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
             if (_cache.TryGetValue(sectionId, out var cached)) return cached;
         }
         var stored = await Store.ReadAsync(Id, sectionId, cancellationToken);
-        lock (_lock) _cache[sectionId] = stored;
+        lock (_lock)
+        {
+            // A save or a reload that finished while this first read was running holds a newer version: it stays
+            if (_cache.TryGetValue(sectionId, out var held) && held.Version >= stored.Version) return held;
+            _cache[sectionId] = stored;
+        }
         return stored;
     }
 
