@@ -85,6 +85,84 @@ public sealed class RabbitEventTransportTests : IAsyncLifetime
         Assert.Equal(seenA.Order(), seenB.Order());
     }
 
+    private sealed class MemoryStates : IRabbitGroupStateStore
+    {
+        private readonly HashSet<string> _paused = [];
+        public bool Durable => true;
+        public Task<IReadOnlyList<string>> ReadAsync(CancellationToken ct = default) { lock (_paused) return Task.FromResult<IReadOnlyList<string>>([.. _paused]); }
+        public Task SetAsync(string group, bool paused, CancellationToken ct = default) { lock (_paused) { if (paused) _paused.Add(group); else _paused.Remove(group); } return Task.CompletedTask; }
+    }
+
+    [SkippableFact]
+    public async Task APausedGroup_CancelsItsConsumer_IsAnnouncedToTheOtherCopy_AndStaysPausedAfterARestart()
+    {
+        var states = new MemoryStates();
+        Remember("t.paused");
+        var seen = 0;
+        CliEventBus Make(string id, out RabbitEventTransport t)
+        {
+            var (bus, transport) = Copy(id, o => { o.GroupStates = states; o.StateRefresh = TimeSpan.FromMilliseconds(300); });
+            bus.Subscribe("t:*", (_, _) => { Interlocked.Increment(ref seen); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.paused", PauseEffect = "Stops it" });
+            t = transport;
+            return bus;
+        }
+        var a = Make("copy-a", out _);
+        var b = Make("copy-b", out _);
+        await a.StartAsync();
+        await b.StartAsync();
+        var paused = await a.SetGroupStateAsync("t.paused", true);
+        Assert.Equal(("paused", true), (paused.State, paused.Durable));
+        await a.PublishAsync("t:x");
+        await a.PublishAsync("t:y");
+        await Task.Delay(800);
+        Assert.Equal(0, seen);
+        Assert.Equal("paused", (await b.ListGroupsAsync()).Single(g => g.Group == "t.paused").State);
+        await a.DisposeAsync();
+        await b.DisposeAsync();
+        var c = Make("copy-c", out _);
+        await c.StartAsync();
+        await Task.Delay(500);
+        Assert.Equal(0, seen);
+        Assert.Equal("paused", (await c.ListGroupsAsync()).Single(g => g.Group == "t.paused").State);
+        await c.SetGroupStateAsync("t.paused", false);
+        Assert.True(await UntilAsync(() => Volatile.Read(ref seen) == 2));
+    }
+
+    [SkippableFact]
+    public async Task ARateLimitedGroup_ReleasesTwoNow_ThenWhatTheBucketAllows_WithoutDeadLetters()
+    {
+        var (a, _) = Copy("copy-a");
+        Remember("t.rate");
+        var handled = 0;
+        a.Subscribe("t:*", (_, _) => { Interlocked.Increment(ref handled); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.rate", RatePerSecond = 0.5, MaxAttempts = 1 });
+        await a.StartAsync();
+        for (var i = 0; i < 6; i++) await a.PublishAsync("t:x", new { i });
+        Assert.True(await UntilAsync(() => Volatile.Read(ref handled) >= 1));
+        await Task.Delay(700);
+        Assert.Equal(1, Volatile.Read(ref handled));
+        Assert.Equal(0, (await a.DeadLettersAsync("t.rate", 1, 10)).Total);
+        Assert.True(await UntilAsync(() => Volatile.Read(ref handled) == 2, 5000));
+    }
+
+    [SkippableFact]
+    public async Task APurge_OfOneCopy_DropsWhatWaitedInTheSharedQueue()
+    {
+        var states = new MemoryStates();
+        var (a, _) = Copy("copy-a", o => o.GroupStates = states);
+        var (b, _) = Copy("copy-b", o => o.GroupStates = states);
+        Remember("t.purge");
+        a.Subscribe("t:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "t.purge" });
+        await a.StartAsync();
+        await a.SetGroupStateAsync("t.purge", true);
+        for (var i = 0; i < 5; i++) await a.PublishAsync("t:x", new { i });
+        await Task.Delay(300);
+        // the other copy purges the shared queue
+        b.Subscribe("t:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "t.purge" });
+        await b.StartAsync();
+        await b.SetGroupStateAsync("t.purge", true);
+        Assert.Equal(5, await b.PurgeGroupAsync("t.purge", "t.purge"));
+    }
+
     [SkippableFact]
     public async Task Broadcasts_AreDeliveredInOrder_OneAtATime()
     {
