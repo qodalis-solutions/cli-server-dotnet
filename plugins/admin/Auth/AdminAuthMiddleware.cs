@@ -55,6 +55,17 @@ public class AdminAuthMiddleware
             return;
         }
 
+        // The liveness and readiness probes of a load balancer: no sign-in, nothing revealed (contract 29.1); /status/copies and /status stay admin routes
+        if (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+        {
+            var probe = path.TrimEnd('/');
+            if (probe.Equals("/api/v1/qcli/status/live", StringComparison.OrdinalIgnoreCase) || probe.Equals("/api/v1/qcli/status/ready", StringComparison.OrdinalIgnoreCase))
+            {
+                await _next(context);
+                return;
+            }
+        }
+
         // Skip auth for non-admin qcli routes (commands, execute, version, etc.)
         // Only protect admin-specific routes
         // Restart: behind the Console's sign-in when it is the server's only one; with the users plugin the server's
