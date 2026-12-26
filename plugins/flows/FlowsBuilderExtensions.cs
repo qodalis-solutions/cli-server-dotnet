@@ -184,6 +184,8 @@ public static class FlowsBuilderExtensions
                     Name = "flows.compiled-graphs", Title = "Compiled flow graphs",
                     Stats = () => new(compiledGraphs.Size, 0, compiledGraphs.Hits, compiledGraphs.Misses), Clear = compiledGraphs.Clear,
                 },
+                // The parse caches are static (one per process, as the expression language is): every host of a process shows the same numbers and clearing one clears them for all.
+                // Not moved into an instance: no host runs two servers in one process in production, and the entry says nothing that a clear would make wrong
                 new Qodalis.Cli.Abstractions.Cache.CliLocalCacheRegistration
                 {
                     Name = "flows.expressions", Title = "Parsed expressions and templates",
