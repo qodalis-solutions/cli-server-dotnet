@@ -10,6 +10,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The ~9,700 tests run in one process, a few hundred at once, each building servers whose reflection (MVC, EF Core) allocates and whose objects live until the
+         test ends. With workstation GC (the default) a single-threaded collection ran about every 9 MB of allocation, 20-120 ms each: 45% of a run was spent paused,
+         and tests with a real-time bound stalled. Server GC marks on every core and collects far less often: 2-4%.
+         (Written as a runtime option: the ServerGarbageCollector property did not reach this project's runtimeconfig.json.) -->
+    <RuntimeHostConfigurationOption Include="System.GC.Server" Value="true" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="coverlet.collector" Version="6.0.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
     <PackageReference Include="xunit" Version="2.5.3" />
