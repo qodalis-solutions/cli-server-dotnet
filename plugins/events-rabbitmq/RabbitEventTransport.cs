@@ -50,6 +50,9 @@ public sealed class RabbitEventTransportOptions
 
     /// <summary>For tests: runs before a paused state is read from the broker (a throw is a read that failed).</summary>
     internal Func<string, Task>? StateReadHook { get; set; }
+
+    /// <summary>For tests: opens the connection instead of the broker (a fake).</summary>
+    internal Func<Task<IConnection>>? ConnectionHook { get; set; }
 }
 
 /// <summary>
@@ -87,6 +90,19 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     public const string GroupChangedEvent = "events:group-changed";
 
     private readonly HashSet<string> _paused = new(StringComparer.Ordinal);
+
+    /// <summary>Per group, raised by <see cref="SetGroupStateAsync"/>: a state read that began before a raise is thrown away (guarded by <c>_lock</c>).</summary>
+    private readonly Dictionary<string, int> _stateVersions = new(StringComparer.Ordinal);
+
+    private int StateVersion(string group)
+    {
+        lock (_lock) return _stateVersions.GetValueOrDefault(group);
+    }
+
+    private void RaiseStateVersion(string group)
+    {
+        lock (_lock) _stateVersions[group] = _stateVersions.GetValueOrDefault(group) + 1;
+    }
     private ITimer? _stateTimer;
 
     /// <summary>The delayed events' store, when a database was configured for it.</summary>
@@ -179,8 +195,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         IConnection? connection = null;
         try
         {
-            var factory = new ConnectionFactory { Uri = new Uri(_o.Url), AutomaticRecoveryEnabled = false, TopologyRecoveryEnabled = false };
-            connection = await factory.CreateConnectionAsync();
+            if (_o.ConnectionHook is { } open) connection = await open();
+            else connection = await new ConnectionFactory { Uri = new Uri(_o.Url), AutomaticRecoveryEnabled = false, TopologyRecoveryEnabled = false }.CreateConnectionAsync();
             var opened = connection;
             connection.ConnectionShutdownAsync += (_, _) =>
             {
@@ -663,7 +679,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         await channel.BasicQosAsync(0, (ushort)Math.Clamp(prefetch, 1, ushort.MaxValue), false);
         runtime.StateKnown = false;
         // The state is read from the broker first: a group whose state cannot be read consumes nothing until a refresh reads it (never for a paused group)
-        if (await ReadStateAsync(runtime) && !IsPaused(group.Name)) await StartConsumerAsync(runtime, channel);
+        // ... and every start goes through the gate with the refreshes and the pauses: one consumer per group (section 34)
+        await ReadAndApplyAsync(runtime);
     }
 
     private bool IsPaused(string group)
@@ -673,6 +690,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
 
     private async Task StartConsumerAsync(Runtime runtime, IChannel channel)
     {
+        // A group has one consumer: starting another does nothing
+        if (runtime.ConsumerTag != null) return;
         var group = runtime.Group;
         var queue = GroupQueue(group.Name);
         var consumer = new AsyncEventingBasicConsumer(channel);
@@ -1124,6 +1143,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     public async Task<bool?> SetGroupStateAsync(string group, bool paused, CancellationToken ct = default)
     {
         var connection = _connection ?? throw new InvalidOperationException("the events broker is not connected");
+        // A read that began before this change (or while it is made) must not undo it: it is thrown away when it finishes
+        RaiseStateVersion(group);
         // A channel of its own: a refused declare closes the channel it was made on
         await using (var channel = await connection.CreateChannelAsync(cancellationToken: ct))
         {
@@ -1133,6 +1154,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         Runtime? runtime;
         lock (_lock)
         {
+            _stateVersions[group] = _stateVersions.GetValueOrDefault(group) + 1;
             if (paused) _paused.Add(group);
             else _paused.Remove(group);
             _groups.TryGetValue(group, out runtime);
@@ -1181,6 +1203,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         var connection = _connection;
         if (connection == null) return false;
         var name = runtime.Group.Name;
+        var version = StateVersion(name);
         bool paused;
         try
         {
@@ -1200,8 +1223,12 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         }
         lock (_lock)
         {
-            if (paused) _paused.Add(name);
-            else _paused.Remove(name);
+            // A pause or resume of this copy came meanwhile: it is the newer answer, this read is thrown away (the state is known through it)
+            if (_stateVersions.GetValueOrDefault(name) == version)
+            {
+                if (paused) _paused.Add(name);
+                else _paused.Remove(name);
+            }
         }
         runtime.StateKnown = true;
         return true;
@@ -1217,8 +1244,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             try
             {
                 if (_stopped) return;
-                await ReadStateAsync(runtime);
-                await ApplyStateAsync(runtime);
+                await ReadAndApplyAsync(runtime);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -1234,6 +1260,32 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     {
         await _stateGate.WaitAsync();
         try
+        {
+            await ApplyStateLockedAsync(runtime);
+        }
+        finally
+        {
+            _stateGate.Release();
+        }
+    }
+
+    /// <summary>Reading the state of a group from the broker and applying it run together, one group operation at a time (a start of the consumer is never made by two at once).</summary>
+    private async Task ReadAndApplyAsync(Runtime runtime)
+    {
+        await _stateGate.WaitAsync();
+        try
+        {
+            await ReadStateAsync(runtime);
+            await ApplyStateLockedAsync(runtime);
+        }
+        finally
+        {
+            _stateGate.Release();
+        }
+    }
+
+    private async Task ApplyStateLockedAsync(Runtime runtime)
+    {
         {
             var channel = runtime.Channel;
             if (channel == null || !runtime.Group.Consume) return;
@@ -1256,10 +1308,6 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
                 foreach (var h in held) await NackAsync(channel, h.Message);
             }
             else if (!paused && runtime.StateKnown && runtime.ConsumerTag == null) await StartConsumerAsync(runtime, channel);
-        }
-        finally
-        {
-            _stateGate.Release();
         }
     }
 
