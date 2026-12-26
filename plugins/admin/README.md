@@ -447,7 +447,9 @@ audit (`config.update`) and `config:changed` event.
   they come back offline with their stored values; settings there that no longer pass the rules are left out with a
   warning.
 - Changing stored values publishes `config:changed` (`{ provider: "console-plugins", section, keys, version,
-  requiresRestart: false, store, user }`, audience `config:read`).
+  requiresRestart: false, store, user, origin }`, audience `config:read`; `origin` is the id of the copy that saved). The other copies of a
+  server read the section again from the store on that event (a system subscription titled "Reloads changed settings"; a failure keeps the old
+  values and fails the health entry `config:reload` until a later reload works).
 
 The page reads its values from `GET /installed/{name}/config` (`admin:access`): the stored values over the defaults
 and the section's version, `{ "values": {}, "version": null }` for a plugin without settings, 404 when not installed:
@@ -615,7 +617,7 @@ of the plugins the host adds in code, and of the server package (`Qodalis.Cli`'s
 container): 60 s after a start (or when the last result is 6 hours old), then every 6 hours, through the jobs plugin's
 system job `updates:check` when it is mounted, else a timer. Every update is a
 [system notification](../../README.md#system-notifications) (`update:*`, permission `updates:read`), resolved once it
-no longer applies; the last result is kept in `<data dir>/updates.json`.
+no longer applies; the last result is kept in `<data dir>/updates.json`, and in the server's cache (`admin:updates`, twice the check interval): with a shared cache one copy checks (a scheduled check is skipped when a copy checked less than 0.9 intervals ago) and the others read its result, which every copy turns into its own notifications; the file is the cold start. With the memory cache each copy checks for itself.
 
 ```csharp
 cli.AddAdmin(o => o.UpdateChecks = new AdminUpdateCheckOptions { Enabled = false });   // no periodic checks; Check now still works
