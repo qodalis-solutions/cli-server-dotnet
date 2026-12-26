@@ -312,7 +312,7 @@ public sealed class RedisRealBehaviourTests : IAsyncLifetime
         {
             Docker("unpause", Container!);
         }
-        Assert.True(await UntilAsync(async () => { try { return await s.GetAsync("shop:k") != null; } catch (RedisException) { return false; } }, 20_000), "the store did not recover after the pause");
+        Assert.True(await UntilAsync(async () => { try { return await s.GetAsync("shop:k") != null; } catch (Exception ex) when (ex is RedisException or RedisStoreUnavailableException) { return false; } }, 20_000), "the store did not recover after the pause");
         Assert.True(await UntilAsync(async () => (await cache.GetAsync<string>("shop:h")).Found && StateOf(health) == "ok", 20_000), "the health entry did not turn ok again");
     }
 

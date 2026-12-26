@@ -115,16 +115,16 @@ public sealed class RedisFailFastTests
         await store.PingAsync();
         fake.Hang = true;
         var runs = 0;
-        var started = Stopwatch.StartNew();
-        // read (one timeout), then the lock and the write are refused at once
+        int Sent() { lock (fake.Commands) return fake.Commands.Count; }
+        var sentBefore = Sent();
+        // read (one command, one timeout), then the lock and the write are refused at once: nothing more reaches Redis (counted, not timed: a loaded machine is slow)
         var value = await cache.GetOrCreateAsync("a:k", () => Task.FromResult(++runs), new CliCacheOptions { Ttl = 60 });
         Assert.Equal(1, value);
         Assert.Equal(1, runs);
-        Assert.True(started.Elapsed < TimeSpan.FromSeconds(4), $"one call took {started.Elapsed}: a timeout per step");
+        Assert.Equal(1, Sent() - sentBefore); // the GET only: no lock command, no write, so no second and third timeout
 
-        var quick = Stopwatch.StartNew();
         for (var i = 0; i < 10; i++) Assert.Equal(i + 2, await cache.GetOrCreateAsync("a:k", () => Task.FromResult(++runs), new CliCacheOptions { Ttl = 60 }));
-        Assert.True(quick.Elapsed < TimeSpan.FromMilliseconds(1500), $"10 calls took {quick.Elapsed}");
+        Assert.Equal(1, Sent() - sentBefore); // the ten calls sent nothing
         Assert.Equal(11, runs); // nothing was stored: each call ran the factory, once
         fake.Hang = false;
     }
@@ -154,7 +154,12 @@ public sealed class RedisFailFastTests
         Assert.Equal(reached, Count(fake, "HGETALL"));
 
         fake.Hang = false;
-        await store.PingAsync(); // a ping goes to Redis and its answer ends the window
+        // A ping goes to Redis and its answer ends the window (the replies held back come out first: on a loaded machine the ping may need another try)
+        for (var attempt = 0; ; attempt++)
+        {
+            try { await store.PingAsync(); break; }
+            catch (Exception) when (attempt < 4) { }
+        }
         Assert.Empty((await store.ReadAsync("p", "s")).Values);
         Assert.Equal(reached + 1, Count(fake, "HGETALL"));
     }

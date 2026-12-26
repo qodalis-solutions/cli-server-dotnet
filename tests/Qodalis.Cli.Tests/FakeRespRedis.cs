@@ -123,6 +123,9 @@ internal sealed class FakeRespRedis : IDisposable
             case "HELLO":
                 // HELLO is refused as an old Redis does, so the client stays on RESP2
                 return name == "HELLO" ? "-ERR unknown command 'HELLO'\r\n" : "+OK\r\n";
+            case "SET":
+                lock (Commands) Commands.Add("SET");
+                return "+OK\r\n";
             case "GET":
                 lock (Commands) Commands.Add("GET");
                 return "$-1\r\n";
