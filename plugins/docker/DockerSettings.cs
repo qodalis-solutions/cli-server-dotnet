@@ -234,7 +234,8 @@ public sealed record DockerHostContext(string Name, IDockerEngine Client);
 /// <c>hosts</c> by name. Invalid entries are dropped and logged once. Connections are kept per host while its
 /// configuration is unchanged.
 /// </summary>
-public sealed partial class DockerHosts(Func<DockerSettings> settings, ILogger? logger = null, Func<string, DockerHostConfig, TimeSpan, IDockerEngine>? factory = null)
+public sealed partial class DockerHosts(Func<DockerSettings> settings, ILogger? logger = null, Func<string, DockerHostConfig, TimeSpan, IDockerEngine>? factory = null,
+    Qodalis.Cli.Abstractions.Health.ICliServiceHealth? health = null)
 {
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,31}$")]
     private static partial Regex NamePattern();
@@ -304,7 +305,49 @@ public sealed partial class DockerHosts(Func<DockerSettings> settings, ILogger? 
             }
             if (_clients.TryGetValue(name, out var old)) Retire(old.Client);
             _clients[name] = (key, client);
+            Watch(name, client);
             return client;
+        }
+    }
+
+    // ---- the health list (contract 37): docker:<host> ----
+
+    private readonly Dictionary<string, Qodalis.Cli.Abstractions.Health.CliPluginHealthHandle> _handles = new(StringComparer.Ordinal);
+
+    /// <summary>Lists every configured host as <c>docker:&lt;host&gt;</c>, <c>unknown</c> until the engine was asked once (called when the plugin starts).</summary>
+    public void ListInHealth()
+    {
+        foreach (var (name, config) in Configs()) Client(name, config);
+    }
+
+    /// <summary>Called under the clients lock with a host's new connection: a changed host registers again, a host that left the settings leaves the list.</summary>
+    private void Watch(string name, IDockerEngine client)
+    {
+        if (health == null) return;
+        if (_handles.TryGetValue(name, out var previous)) previous.Unregister();
+        var handle = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(health, $"docker:{name}", $"Docker: {name}", client.Display);
+        _handles[name] = handle;
+        if (client is DockerEngine engine) engine.Reach = handle;
+        Prune(Configs());
+    }
+
+    /// <summary>A host that left the settings leaves the list (called under the clients lock).</summary>
+    private void Prune(IReadOnlyDictionary<string, DockerHostConfig> wanted)
+    {
+        foreach (var other in _handles.Keys.Where(k => !wanted.ContainsKey(k)).ToList())
+        {
+            _handles[other].Unregister();
+            _handles.Remove(other);
+        }
+    }
+
+    /// <summary>Takes the entries out of the health list (the plugin stops).</summary>
+    public void ClearHealth()
+    {
+        lock (_clientsLock)
+        {
+            foreach (var handle in _handles.Values) handle.Unregister();
+            _handles.Clear();
         }
     }
 
@@ -322,7 +365,9 @@ public sealed partial class DockerHosts(Func<DockerSettings> settings, ILogger? 
     public DockerHostContext Host(string? name)
     {
         var wanted = string.IsNullOrWhiteSpace(name) ? Local : name.Trim();
-        var client = Configs().TryGetValue(wanted, out var config) ? Client(wanted, config) : null;
+        var configs = Configs();
+        if (health != null) lock (_clientsLock) Prune(configs);
+        var client = configs.TryGetValue(wanted, out var config) ? Client(wanted, config) : null;
         if (client == null) throw new DockerEngineException(404, $"unknown Docker host: {wanted}");
         return new DockerHostContext(wanted, client);
     }

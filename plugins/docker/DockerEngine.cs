@@ -292,6 +292,10 @@ public sealed class DockerEngine : IDockerEngine
     private const int MaxRefusalBytes = 64 * 1024;
 
     public string Name { get; }
+
+    /// <summary>The health entry of this host (<c>docker:&lt;host&gt;</c>): ok when the engine answered (any status), failing when it could not be reached (contract 37).</summary>
+    internal Qodalis.Cli.Abstractions.Health.CliPluginHealthHandle? Reach { get; set; }
+
     public string Display => _endpoint.Display;
     public bool IsUnixSocket => _endpoint.SocketPath != null;
 
@@ -320,6 +324,13 @@ public sealed class DockerEngine : IDockerEngine
     }
 
     private DockerEngineException Unreachable(Exception ex, bool timedOut = false)
+    {
+        var error = Describe(ex, timedOut);
+        if (error.IsConnection) Reach?.Failing(error.Message);
+        return error;
+    }
+
+    private DockerEngineException Describe(Exception ex, bool timedOut)
     {
         if (timedOut) return CannotReach("timed out");
         var chain = Chain(ex).ToList();
@@ -521,6 +532,7 @@ public sealed class DockerEngine : IDockerEngine
         {
             using var request = Build(method, path, options);
             using var res = await _http.Value.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+            Reach?.Ok();
             var status = (int)res.StatusCode;
             if (status >= 400 || (status == 304 && !options.Allow304)) throw await RefusalAsync(res, cts.Token).ConfigureAwait(false);
             return new EngineResponse(status, await ReadBodyAsync(res, cts.Token).ConfigureAwait(false));
@@ -556,6 +568,7 @@ public sealed class DockerEngine : IDockerEngine
         {
             request = Build(method, path, options);
             res = await _http.Value.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+            Reach?.Ok();
             if ((int)res.StatusCode >= 400) throw await RefusalAsync(res, cts.Token).ConfigureAwait(false);
             var body = await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             return new OwnedStream(body, ct, request, res);
@@ -600,6 +613,7 @@ public sealed class DockerEngine : IDockerEngine
             var rest = all.AsSpan(end + 4).ToArray();
             var statusLine = header.Split("\r\n")[0].Split(' ', 3);
             var status = statusLine.Length > 1 && int.TryParse(statusLine[1], out var code) ? code : 502;
+            Reach?.Ok();
             if (status == 101) return new HijackedStream(connection, rest);
 
             // A refusal: the body is the engine's JSON message

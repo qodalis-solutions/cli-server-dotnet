@@ -82,7 +82,7 @@ public sealed partial class DockerService : IDisposable
         Logger = logger;
         _now = options.Now ?? (() => DateTimeOffset.UtcNow);
         _newId = options.NewId ?? (() => Guid.NewGuid().ToString());
-        Hosts = new DockerHosts(() => options.Settings(), logger, options.EngineFactory);
+        Hosts = new DockerHosts(() => options.Settings(), logger, options.EngineFactory, services.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>());
         _registryStore = new RegistryStore(options.DataDir);
     }
 
