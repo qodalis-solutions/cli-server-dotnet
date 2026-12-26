@@ -10,7 +10,7 @@ namespace Qodalis.Cli.Tests;
 
 /// <summary>
 /// The shared vectors of contract 35.8 (a copy of <c>2026-12-26-cache-one-mechanism-vectors.json</c>, run by every server): the key <c>cacheInvalidated</c> (what is published
-/// for a delete, a tag invalidation, a clear and 101 keys, and what a receiving copy removes). The other keys belong to the flows work.
+/// for a delete, a tag invalidation, a clear and 101 keys, and what a receiving copy removes). The keys `stepCache` and `cacheInvalidate` are run by <c>FlowsStepCacheTests</c>.
 /// </summary>
 public sealed class CacheOneMechanismVectorTests : IAsyncLifetime
 {
