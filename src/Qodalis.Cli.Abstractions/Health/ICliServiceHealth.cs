@@ -68,6 +68,11 @@ public interface ICliServiceHealth
     /// </summary>
     void Register(string id, string name, string? description = null);
 
+    /// <summary>
+    /// Removes a service from the list: an entry does not outlive what it describes (contract 38). Late reports for the id are ignored until it is registered again.
+    /// </summary>
+    void Unregister(string id) { }
+
     /// <summary>Reports that the service worked.</summary>
     void ReportOk(string id);
 
