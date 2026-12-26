@@ -39,6 +39,15 @@ public sealed class CliConfigRegistry
         }
     }
 
+    /// <summary>True when the settings are kept in a store (the default store is not the plain <see cref="InMemoryConfigStore"/>); false while they stay in memory.</summary>
+    public bool HasDefaultStore
+    {
+        get
+        {
+            lock (_lock) return _defaultStore.GetType() != typeof(InMemoryConfigStore);
+        }
+    }
+
     /// <summary>The stores the host set per provider id (<see cref="SetStore"/>).</summary>
     public IReadOnlyDictionary<string, ICliConfigStore> ProviderStores
     {

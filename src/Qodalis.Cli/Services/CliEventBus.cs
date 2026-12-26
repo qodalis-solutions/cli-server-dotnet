@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Health;
 using Qodalis.Cli.Events;
+using Qodalis.Cli.Health;
 
 namespace Qodalis.Cli.Services;
 
@@ -117,11 +118,39 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         foreach (var (source, types) in _options.Trusted ?? new Dictionary<string, IReadOnlyCollection<string>>()) Trust(source, types);
         // The default transport is usable at once; a transport plugin's is attached when the server starts the bus
         _transport = _options.Transport ?? new MemoryEventTransport(new MemoryEventTransportOptions { Time = _time });
+        // Listed from the start (contract 37): unknown until the transport started
+        _options.Health?.Register(EventsHealthId, "Events");
         if (_options.Transport == null)
         {
             _transportStarted = true;
             _transport.StartAsync(_host).GetAwaiter().GetResult();
+            EventsStarted();
         }
+    }
+
+    /// <summary>The health entry of the event transport.</summary>
+    public const string EventsHealthId = "events";
+
+    // Whether the entry is failing now: the start makes it ok only when nothing failed meanwhile (a transport may report a failure while it starts)
+    private volatile bool _eventsFailing;
+
+    private void EventsOk()
+    {
+        _eventsFailing = false;
+        _options.Health?.ReportOk(EventsHealthId);
+    }
+
+    private void EventsFailed(string message)
+    {
+        _eventsFailing = true;
+        _options.Health?.ReportFailure(EventsHealthId, message);
+    }
+
+    /// <summary>The start is the first check: the entry says what the transport is and is ok, unless a failure was reported while it started (contract 37).</summary>
+    private void EventsStarted()
+    {
+        _options.Health?.Register(EventsHealthId, "Events", CliHealthDescriptions.EventTransport(_transport));
+        if (!_eventsFailing) _options.Health?.ReportOk(EventsHealthId);
     }
 
     /// <summary>This copy's id (the option, <c>QCLI_INSTANCE_ID</c>, or a UUID made at start).</summary>
@@ -218,10 +247,12 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
                     }
                 }
                 if (held.Length > 0) await SendAsync(held, ct);
+                EventsStarted();
             }
-            catch
+            catch (Exception ex)
             {
                 lock (_lock) _starting = null;
+                if (ex is not OperationCanceledException) EventsFailed($"events transport {_transport.Name}: {ex.Message}");
                 throw;
             }
         }
@@ -376,12 +407,12 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         try
         {
             await _transport.PublishAsync(events, ct);
-            _options.Health?.ReportOk("events");
+            EventsOk();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // The event still reached this copy's broadcast subscribers; the rest of the copies miss it
-            _options.Health?.ReportFailure("events", $"events transport {_transport.Name}: {ex.Message}");
+            EventsFailed($"events transport {_transport.Name}: {ex.Message}");
             LogOnce("transport", $"the {_transport.Name} transport refused {events.Count} event(s): {ex.Message}", true);
         }
     }
@@ -491,11 +522,11 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
             try
             {
                 await _transport.PublishAsync([cliEvent], cancellationToken);
-                _options.Health?.ReportOk("events");
+                EventsOk();
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _options.Health?.ReportFailure("events", $"events transport {_transport.Name}: {ex.Message}");
+                EventsFailed($"events transport {_transport.Name}: {ex.Message}");
                 throw;
             }
             Remember(cliEvent);
@@ -879,8 +910,8 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         public Task DeliverBroadcastAsync(CliEvent e, CancellationToken ct = default) => bus.DeliverFromOtherCopyAsync(e, ct);
         public void LogWarning(string message, Exception? error = null) => bus._logger.LogWarning(error, "{Message}", message);
         public void LogError(string message, Exception? error = null) => bus._logger.LogError(error, "{Message}", message);
-        public void HealthOk() => bus._options.Health?.ReportOk("events");
-        public void HealthFailing(string message) => bus._options.Health?.ReportFailure("events", message);
+        public void HealthOk() => bus.EventsOk();
+        public void HealthFailing(string message) => bus.EventsFailed(message);
         public void Observe(string group, CliEventDelivery outcome, CliEvent e, string? error = null) => bus.Observe(group, outcome, e, error);
     }
 

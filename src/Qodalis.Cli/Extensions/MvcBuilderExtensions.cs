@@ -541,17 +541,25 @@ internal sealed class CliNotificationsStartup(CliNotificationService notificatio
 }
 
 /// <summary>Loads and applies the stored settings when the server starts.</summary>
-internal sealed class CliConfigStartup(CliConfigRegistry registry, ILogger<CliConfigStartup> logger, CliConfigReloader? reloader = null) : IHostedService
+internal sealed class CliConfigStartup(CliConfigRegistry registry, ILogger<CliConfigStartup> logger, CliConfigReloader? reloader = null,
+    Qodalis.Cli.Abstractions.Health.ICliServiceHealth? health = null) : IHostedService
 {
+    /// <summary>The health entry of the settings store, listed only while the settings are kept in a store (contract 37).</summary>
+    public const string HealthId = "config";
+
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        var listed = health != null && registry.HasDefaultStore;
+        if (listed) health!.Register(HealthId, "Settings store", CliConfigStoreHelpers.DescribeName(CliConfigStoreHelpers.Describe(registry.DefaultStore)));
         try
         {
             await registry.ReadyAsync();
+            if (listed) health!.ReportOk(HealthId);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Loading the stored config settings failed");
+            if (listed) health!.ReportFailure(HealthId, ex.GetBaseException().Message);
         }
         // The comparison of the held versions with the store (contract 36)
         reloader?.Start();

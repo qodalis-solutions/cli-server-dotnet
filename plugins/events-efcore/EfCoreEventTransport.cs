@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Events;
+using Qodalis.Cli.Health;
 using Qodalis.Cli.Plugin.Databases.EfCore;
 
 namespace Qodalis.Cli.Plugin.Events.EfCore;
@@ -120,6 +121,11 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
     /// <inheritdoc />
     public string Name => "database";
 
+    private volatile string? _dialect;
+
+    /// <summary>The health entry's words (contract 37): <c>database (PostgreSQL)</c>, <c>(MySQL)</c>, <c>(SQL Server)</c>, <c>(SQLite)</c>; plain <c>database</c> before the start or for another provider.</summary>
+    public string? Describe() => _dialect is { } d ? $"database ({d})" : null;
+
     /// <inheritdoc />
     public bool Durable => true;
 
@@ -208,7 +214,7 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         // A database that is away at start is not a failed start (contract 23): the poll registers this copy as soon as it can
         try
         {
-            await using (var db = await OpenAsync(ct)) { }
+            await using (var db = await OpenAsync(ct)) { _dialect = CliHealthDescriptions.DatabaseDialect(db.Database.ProviderName); }
             await RegisterInstanceAsync(ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

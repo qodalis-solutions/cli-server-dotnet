@@ -203,6 +203,16 @@ public interface ICliCacheStore
 
     Task StartAsync(CliCacheStoreHost host, CancellationToken ct = default) => Task.CompletedTask;
     Task StopAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>Optional: how the health entry <c>cache</c> words this store (contract 37). Null: the server words it from <see cref="Name"/> (<c>memory</c>, <c>Redis</c>, <c>hybrid (memory and Redis)</c>, else the name itself).</summary>
+    string? Describe() => null;
+
+    /// <summary>
+    /// A store that connects lazily (Redis) answers whether its backend answers now: it throws when it does not. The server calls it once at start, so <c>cache</c> is
+    /// <c>ok</c> in the health list only after the store really answered, and <c>failing</c> when it did not (contract 38). Without it the store is ready when
+    /// <see cref="StartAsync"/> returned.
+    /// </summary>
+    Task PingAsync(CancellationToken ct = default) => Task.CompletedTask;
 }
 
 /// <summary>Limits and names of the cache.</summary>
