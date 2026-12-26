@@ -30,7 +30,7 @@ internal sealed class UpdatesMcpToolProvider(IServiceProvider services) : IMcpTo
                     var options = ctx.Services.GetService<Qodalis.Cli.Security.CliServerOptions>();
                     if (options?.RequireAuthentication == true && !UpdatesController.CanRead(ctx.Principal))
                         return McpToolResult.Error("forbidden: missing permission updates:read");
-                    var result = McpSchema.GetBoolean(args, "check") == true ? await checker.CheckAsync() : checker.Result();
+                    var result = McpSchema.GetBoolean(args, "check") == true ? await checker.CheckAsync() : await checker.CurrentAsync();
                     var items = result.ConsolePlugins.Concat(result.ServerPlugins).Concat(result.CodePlugins)
                         .Concat(result.Server is { UpdateAvailable: true } server ? [server] : []);
                     var lines = items.Select(i =>

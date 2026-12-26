@@ -32,11 +32,11 @@ public class UpdatesController(IServiceProvider services, ILogger<UpdatesControl
     }
 
     [HttpGet]
-    public IActionResult Get()
+    public async Task<IActionResult> Get()
     {
         if (Refused(out var checker) is { } refused) return refused;
         Response.Headers.CacheControl = "no-store";
-        return Ok(checker!.Result());
+        return Ok(await checker!.CurrentAsync());
     }
 
     [HttpPost("check")]

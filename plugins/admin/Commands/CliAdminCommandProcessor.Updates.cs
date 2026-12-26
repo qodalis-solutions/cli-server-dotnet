@@ -92,17 +92,17 @@ public sealed partial class CliAdminCommandProcessor
         ];
 
         /// <summary>Output v2: the last check's result. <c>--json</c>: the result as <c>GET /updates</c>.</summary>
-        public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
+        public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
         {
             if (UpdatesRefused(_services) is { } denied)
             {
                 output.Error(denied);
-                return Task.FromResult(1);
+                return 1;
             }
-            var result = _checker.Result();
+            var result = await _checker.CurrentAsync();
             if (Flag(command, "json")) output.Text(JsonSerializer.Serialize(result, RouteJson));
             else WriteUpdates(result, output);
-            return Task.FromResult(0);
+            return 0;
         }
     }
 

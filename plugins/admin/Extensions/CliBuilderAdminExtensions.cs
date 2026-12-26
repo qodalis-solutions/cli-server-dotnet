@@ -165,6 +165,8 @@ public static class CliBuilderAdminExtensions
                 Notifications = () => sp.GetService<Qodalis.Cli.Abstractions.Notifications.ICliNotifications>(),
                 Jobs = () => sp.GetService<Qodalis.Cli.Abstractions.Jobs.ICliJobRegistry>(),
                 File = Path.Combine(dataDir, UpdateChecker.FileName),
+                // The last result is kept in the namespace `admin` of the server's cache: one copy checks, the others read (contract 35.5)
+                Cache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("admin"),
                 Time = sp.GetService<TimeProvider>(),
                 Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Admin"),
             }, config.UpdateChecks);

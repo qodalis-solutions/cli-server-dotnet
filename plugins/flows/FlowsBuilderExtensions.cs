@@ -121,6 +121,8 @@ public static class FlowsBuilderExtensions
                 ReservedEventType = type => sp.GetService<ICliEventCatalog>()?.Find(type) is { Publishable: false },
                 EventTrigger = (type, permissions) => CliEventPolicy.CheckTrigger(sp.GetService<ICliEventCatalog>()?.Find(type), p => CliPermissionMatcher.HasPermission(permissions, p)),
                 CloseRunTasks = async runId => await sp.GetRequiredService<FlowTasksService>().RunEndedAsync(runId),
+                // `GET /flows/stats` is kept in the server's cache for 10 seconds (contract 35.5)
+                Cache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("flows"),
             });
             // Who may start a flow: users, groups (of the users plugin) or a permission
             service.ActorMatcher = (caller, actors, ct) => sp.GetRequiredService<FlowTasksService>().MatchesAsync(caller, actors, ct);
