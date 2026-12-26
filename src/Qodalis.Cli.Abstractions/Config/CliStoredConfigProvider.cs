@@ -314,8 +314,8 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
         var fresh = await Store.ReadAsync(Id, sectionId, cancellationToken);
         CliConfigStoredSection? old;
         lock (_lock) old = _cache.GetValueOrDefault(sectionId);
-        // Only a snapshot newer than the one this copy holds is applied (contract 36)
-        if (old != null && fresh.Version <= old.Version) return false;
+        // A snapshot with another version than the one this copy holds is applied, not only a greater one: a store that lost a section counts again from 1 (contract 38)
+        if (old != null && fresh.Version == old.Version) return false;
         static string Effective(CliConfigStoredSection? stored, CliConfigSettingDefinition setting) =>
             (stored != null && stored.Values.TryGetValue(setting.Key, out var v) ? v : setting.Default)?.ToJsonString() ?? "null";
         static JsonNode? Value(CliConfigStoredSection? stored, CliConfigSettingDefinition setting) =>

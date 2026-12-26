@@ -24,7 +24,7 @@ public sealed class ConfigReloadCopiesTests : IAsyncLifetime
     }
 
     /// <summary>One store of the settings that every copy shares; a copy's view of it can be broken.</summary>
-    private sealed class SharedStore(InMemoryConfigStore inner) : ICliConfigStore
+    private sealed class SharedStore(ICliConfigStore inner) : ICliConfigStore
     {
         public bool Broken;
         public string Source => "database";
@@ -36,9 +36,21 @@ public sealed class ConfigReloadCopiesTests : IAsyncLifetime
             Broken ? Task.FromException<IReadOnlyList<long>?>(new InvalidOperationException("the store is down")) : inner.VersionsAsync(sections, cancellationToken);
     }
 
+    /// <summary>The store of the settings with its data swappable for an empty one: a store that lost everything (Redis without persistence, an expired key).</summary>
+    internal sealed class ResettableStore : ICliConfigStore
+    {
+        private InMemoryConfigStore _inner = new();
+        public string Source => "database";
+        public void Reset() => Interlocked.Exchange(ref _inner, new InMemoryConfigStore());
+        public Task<CliConfigStoredSection> ReadAsync(string provider, string section, CancellationToken cancellationToken = default) => _inner.ReadAsync(provider, section, cancellationToken);
+        public Task<CliConfigStoredSection> WriteAsync(string provider, string section, IReadOnlyDictionary<string, JsonNode?> changes, long? expectedVersion = null, CancellationToken cancellationToken = default) =>
+            _inner.WriteAsync(provider, section, changes, expectedVersion, cancellationToken);
+        public Task<IReadOnlyList<long>?> VersionsAsync(IReadOnlyList<(string Provider, string Section)> sections, CancellationToken cancellationToken = default) => _inner.VersionsAsync(sections, cancellationToken);
+    }
+
     private sealed record Copy(CopyServer Server, SharedStore Store, CliStoredConfigProvider Provider, List<int> Applied);
 
-    private async Task<Copy> MakeAsync(CopiesHub hub, InMemoryConfigStore data, string id, Func<int, bool>? refuse = null, bool catchUp = false)
+    private async Task<Copy> MakeAsync(CopiesHub hub, ICliConfigStore data, string id, Func<int, bool>? refuse = null, bool catchUp = false)
     {
         var store = new SharedStore(data);
         var applied = new List<int>();
@@ -156,6 +168,41 @@ public sealed class ConfigReloadCopiesTests : IAsyncLifetime
         await data.WriteAsync("billing", "invoices", new Dictionary<string, JsonNode?> { ["dueDays"] = 77 });
         Assert.True(await CopyServer.UntilAsync(() => Due(b) == 77));
         Assert.Equal([41, 77], b.Applied);
+    }
+
+    [Fact]
+    public async Task AStoreWhoseVersionsWentBack_IsFollowedOnTheEventAndOnThePeriodicComparison_AndASaveOnTheCopyWorks()
+    {
+        var hub = new CopiesHub();
+        var data = new ResettableStore();
+        var a = await MakeAsync(hub, data, "copy-a", catchUp: true);
+        var b = await MakeAsync(hub, data, "copy-b", catchUp: true);
+        long Held() => b.Provider.HeldVersions().Sections.Single().Version;
+        foreach (var days in new[] { 31, 32, 33 })
+        {
+            await Save(a, days);
+            Assert.True(await CopyServer.UntilAsync(() => Due(b) == days));
+        }
+        Assert.Equal(3, Held());
+        data.Reset(); // the store lost its data: the next version is 1
+        // The event path: a save on A announces version 1
+        await Save(a, 50);
+        Assert.True(await CopyServer.UntilAsync(() => Due(b) == 50));
+        Assert.Equal(1, Held());
+        // The periodic path: B is brought back to version 3, the store goes back again and a write nobody announced makes version 1
+        foreach (var days in new[] { 51, 52 })
+        {
+            await Save(a, days);
+            Assert.True(await CopyServer.UntilAsync(() => Due(b) == days));
+        }
+        Assert.Equal(3, Held());
+        data.Reset();
+        await data.WriteAsync("billing", "invoices", new Dictionary<string, JsonNode?> { ["dueDays"] = 60 });
+        Assert.True(await CopyServer.UntilAsync(() => Due(b) == 60));
+        // A save on B with the version its Console shows
+        await b.Server.Service<CliConfigService>().UpdateAsync("billing", "invoices",
+            new CliConfigUpdateRequest { Changes = new Dictionary<string, JsonNode?> { ["dueDays"] = 61 }, Version = Held().ToString() }, CliConfigContext.For(null, "api"));
+        Assert.Equal(61, (int)(await data.ReadAsync("billing", "invoices")).Values["dueDays"]!);
     }
 
     [Fact]

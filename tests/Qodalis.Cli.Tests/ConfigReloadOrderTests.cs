@@ -4,7 +4,7 @@ using Qodalis.Cli.Plugin.Admin.Services;
 
 namespace Qodalis.Cli.Tests;
 
-/// <summary>A reload never puts an older value over a newer one (contract 36): reloads and saves of a section run one at a time, and only a newer snapshot is applied.</summary>
+/// <summary>A reload never puts an older value over a newer one (contract 36): reloads and saves of a section run one at a time, so a snapshot is read when its turn comes. A snapshot with another version than the one held is applied, not only a greater one (contract 38).</summary>
 public sealed class ConfigReloadOrderTests
 {
     /// <summary>A store whose reads can be held back, to put a save in the middle of a reload.</summary>
@@ -121,7 +121,7 @@ public sealed class ConfigReloadOrderTests
     }
 
     [Fact]
-    public async Task ASnapshotThatIsNotNewerThanTheOneHeld_IsNotApplied()
+    public async Task ASnapshotWithTheVersionAlreadyHeld_IsNotAppliedAgain_OneWithAnotherVersionIs()
     {
         var store = new HeldStore();
         var p = Make([]);
@@ -129,10 +129,33 @@ public sealed class ConfigReloadOrderTests
         store.Values["k"] = "new";
         store.Version = 5;
         Assert.True(await p.ReloadSectionAsync("s"));
-        store.Values["k"] = "older";
-        store.Version = 4;
+        store.Values["k"] = "same-version";
         Assert.False(await p.ReloadSectionAsync("s"));
         Assert.Equal("new", Value(p));
+        store.Values["k"] = "older";
+        store.Version = 4;
+        Assert.True(await p.ReloadSectionAsync("s"));
+        Assert.Equal("older", Value(p));
+    }
+
+    [Fact]
+    public async Task AStoreWhoseVersionsWentBack_IsFollowed_AndASaveAfterwardsWorks()
+    {
+        var store = new HeldStore();
+        var p = Make([]);
+        await p.AttachStoreAsync(store);
+        store.Values["k"] = "three";
+        store.Version = 3;
+        Assert.True(await p.ReloadSectionAsync("s"));
+        Assert.Equal(3, p.HeldVersions().Sections.Single().Version);
+        // The store lost its data (Redis without persistence, an expired key, a restored file): the next version is 1
+        store.Values["k"] = "after-reset";
+        store.Version = 1;
+        Assert.True(await p.ReloadSectionAsync("s"));
+        Assert.Equal("after-reset", Value(p));
+        Assert.Equal(1, p.HeldVersions().Sections.Single().Version);
+        await p.UpdateAsync("s", new Dictionary<string, JsonNode?> { ["k"] = "console save" }, "1", CliConfigContext.For(null));
+        Assert.Equal("console save", (string?)store.Values["k"]);
     }
 
     [Fact]
@@ -180,7 +203,7 @@ public sealed class ConfigReloadOrderTests
     }
 
     [Fact]
-    public async Task ConsolePlugins_ASnapshotThatIsNotNewerThanTheOneHeld_IsNotApplied()
+    public async Task ConsolePlugins_ASnapshotWithTheVersionAlreadyHeld_IsNotAppliedAgain_OneWithAnotherVersionIs()
     {
         var store = new HeldStore();
         var p = MakeConsole();
@@ -188,10 +211,30 @@ public sealed class ConfigReloadOrderTests
         store.Values["k"] = "new";
         store.Version = 5;
         Assert.True(await p.ReloadSectionAsync("tickets"));
-        store.Values["k"] = "older";
-        store.Version = 4;
+        store.Values["k"] = "same-version";
         Assert.False(await p.ReloadSectionAsync("tickets"));
         Assert.Equal("new", await ConsoleValue(p));
+        store.Values["k"] = "older";
+        store.Version = 4;
+        Assert.True(await p.ReloadSectionAsync("tickets"));
+        Assert.Equal("older", await ConsoleValue(p));
+    }
+
+    [Fact]
+    public async Task ConsolePlugins_AStoreWhoseVersionsWentBack_IsFollowed_AndASaveAfterwardsWorks()
+    {
+        var store = new HeldStore();
+        var p = MakeConsole();
+        await p.AttachStoreAsync(store);
+        store.Values["k"] = "three";
+        store.Version = 3;
+        Assert.True(await p.ReloadSectionAsync("tickets"));
+        store.Values["k"] = "after-reset";
+        store.Version = 1;
+        Assert.True(await p.ReloadSectionAsync("tickets"));
+        Assert.Equal("after-reset", await ConsoleValue(p));
+        await p.UpdateAsync("tickets", new Dictionary<string, JsonNode?> { ["k"] = "console save" }, "1", CliConfigContext.For(null));
+        Assert.Equal("console save", (string?)store.Values["k"]);
     }
 
     [Fact]

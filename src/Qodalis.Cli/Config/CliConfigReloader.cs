@@ -117,7 +117,7 @@ public sealed class CliConfigReloader : IDisposable
 
     /// <summary>
     /// Compares the versions this copy holds with the store's (one query per store; none for a store without <see cref="ICliConfigStore.VersionsAsync"/>,
-    /// which makes every section be read again) and reloads the sections that are behind: a lost <c>config:changed</c> is repaired.
+    /// which makes every section be read again) and reloads the sections whose version differs (a store that lost a section counts again from 1, contract 38): a lost <c>config:changed</c> is repaired.
     /// </summary>
     public async Task CheckAsync(CancellationToken ct = default)
     {
@@ -141,7 +141,7 @@ public sealed class CliConfigReloader : IDisposable
                 _logger.LogWarning("[config] could not compare the setting versions with the store: {Error}", ex.Message);
                 continue;
             }
-            if (known != null && known.Count == items.Count) behind = items.Where((_, n) => known[n] > items[n].Held).ToList();
+            if (known != null && known.Count == items.Count) behind = items.Where((_, n) => known[n] != items[n].Held).ToList();
             else known = null;
             foreach (var item in behind)
             {
