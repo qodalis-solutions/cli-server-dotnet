@@ -224,23 +224,36 @@ public static class FlowStepCache
     public static string Sha256Hex(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
     /// <summary>
-    /// The entry key inside the namespace: <c>&lt;flowId&gt;:&lt;version&gt;:&lt;nodeId&gt;:&lt;sha256 hex of (the rendered key, a NUL byte, the sha256 hex of <paramref name="request"/>), all as UTF-8&gt;</c>.
-    /// <c>version</c> is the flow version the run executes (0 for a draft), so a rotated secret, another URL or an edited draft never reads another request's result (contract 36).
+    /// The entry key inside the namespace: <c>&lt;flowId&gt;:&lt;version&gt;:&lt;nodeId&gt;:&lt;lower case hex of HMAC-SHA-256&gt;</c> (contract 39). The HMAC's key is the 32 bytes of the step cache's
+    /// key (<paramref name="secret"/>, see <see cref="FlowStepCacheKey"/>); its message is the UTF-8 bytes of the rendered key, a NUL byte, and the sha256 hex of <paramref name="request"/>.
+    /// <c>version</c> is the flow version the run executes (0 for a draft), so a rotated secret, another URL or an edited draft never reads another request's result (contract 36), and nobody
+    /// who can only read the cache's key names can work out what a request was.
     /// </summary>
-    public static string EntryKey(string flowId, int version, string nodeId, string key, string request) =>
-        $"{flowId}:{version.ToString(CultureInfo.InvariantCulture)}:{nodeId}:{Sha256Hex($"{key}\u0000{Sha256Hex(request)}")}";
+    public static string EntryKey(string flowId, int version, string nodeId, string key, string request, byte[] secret) =>
+        $"{flowId}:{version.ToString(CultureInfo.InvariantCulture)}:{nodeId}:{Convert.ToHexString(HMACSHA256.HashData(secret, Encoding.UTF8.GetBytes($"{key}\u0000{Sha256Hex(request)}"))).ToLowerInvariant()}";
 
     /// <summary>The tag of every entry of a flow; publishing, disabling or deleting the flow deletes it.</summary>
     public static string Tag(string flowId) => $"flow:{flowId}";
 
-    /// <summary>Wraps an executor with the <c>cache</c> option. <paramref name="cache"/> is the view of <see cref="Namespace"/>; null (no cache service): the step just runs.</summary>
-    public static Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> Wrap(Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> execute, Func<ICliCache?> cache, FlowStepCacheKind kind) => async (ctx, ct) =>
+    /// <summary>Wraps an executor with the <c>cache</c> option. <paramref name="cache"/> is the view of <see cref="Namespace"/>; null (no cache service): the step just runs. <paramref name="secretKey"/> is the key the entry keys are keyed with; null or a failure: the step runs uncached.</summary>
+    public static Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> Wrap(Func<FlowStepContext, CancellationToken, Task<FlowStepResult>> execute, Func<ICliCache?> cache, FlowStepCacheKind kind, Func<Task<byte[]?>> secretKey) => async (ctx, ct) =>
     {
         if (ctx.Config["cache"] is not JsonObject spec || cache() is not { } store) return await execute(ctx, ct);
         var key = FlowExpression.IsString(spec["key"], out var text) ? text : null;
         var ttl = FlowExpression.IsNumber(spec["ttlSeconds"], out var seconds) && seconds >= 1 && seconds == Math.Floor(seconds) ? (int)Math.Min(seconds, MaxTtlSeconds) : (int?)null;
         if (key == null || ttl == null) return await execute(ctx, ct);
-        var entryKey = EntryKey(ctx.Flow.Id, ctx.Flow.Version, ctx.NodeId, key, Request(kind, ctx.Config));
+        // Without the key (no cache service, or the key cannot be read or made) the step runs uncached and never fails; the warning never carries the key
+        byte[]? secret = null;
+        try
+        {
+            secret = await secretKey();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ctx.Logger?.Log("warn", $"flows: reading the key of the step cache failed: {ex.Message}");
+        }
+        if (secret == null) return await execute(ctx, ct);
+        var entryKey = EntryKey(ctx.Flow.Id, ctx.Flow.Version, ctx.NodeId, key, Request(kind, ctx.Config), secret);
         try
         {
             var hit = await store.GetAsync<JsonNode>(entryKey, ct);

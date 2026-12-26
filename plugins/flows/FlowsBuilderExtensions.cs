@@ -75,6 +75,9 @@ public static class FlowsBuilderExtensions
         Action<string, CliEventSubscriberOutcome>? FlowCounter(IServiceProvider sp) =>
             sp.GetService<ICliEventSubscribers>()?.ForSource(FlowsEvents.Source) is { } registrar ? (id, outcome) => registrar.Count(id, outcome, CliEventSubscriberKinds.Flow) : null;
         Func<AuditEntry, CancellationToken, Task> audit(IServiceProvider sp) => options.Audit ?? ((entry, _) => sp.GetService<IAuditStore>()?.LogAsync(entry) ?? Task.CompletedTask);
+        // The key the step cache's entry keys are keyed with (contract 39): in the private namespace flows.steps-key, read once per process
+        builder.Services.AddSingleton(sp => new FlowStepCacheKey(() => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace(FlowStepCacheKey.Namespace, new Qodalis.Cli.Abstractions.Cache.CliCacheNamespaceOptions { Private = true }))
+            .Listen(sp.GetRequiredService<ICliEventBus>()));
         builder.Services.AddSingleton(sp =>
         {
             var registry = new FlowStepRegistry();
@@ -88,6 +91,7 @@ public static class FlowsBuilderExtensions
                 Notifications = () => sp.GetService<ICliNotifications>(),
                 // Step results live in the namespace flows.steps of the server's cache (contract 35.6)
                 StepCache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace(FlowStepCache.Namespace, new Qodalis.Cli.Abstractions.Cache.CliCacheNamespaceOptions { Private = true }),
+                StepCacheKey = () => sp.GetRequiredService<FlowStepCacheKey>().GetAsync(),
                 CacheService = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>(),
                 CacheNamespaces = () => settings.CacheNamespaces,
             });
