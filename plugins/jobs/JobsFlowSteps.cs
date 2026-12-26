@@ -12,7 +12,8 @@ namespace Qodalis.Cli.Plugin.Jobs;
 /// </summary>
 public sealed class JobsFlowSteps(ICliJobScheduler scheduler, ICliJobStorageProvider storage, TimeProvider? time = null) : IFlowStepProvider
 {
-    private const int Looks = 40;
+    // 10 s of looks at 25 ms: the step ends at once when the run is seen, so the limit only matters when the scheduler is slow to start it (a busy host)
+    private const int Looks = 400;
     private const int DefaultWaitMs = 300_000;
     private static readonly TimeSpan WaitEvery = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan LookEvery = TimeSpan.FromMilliseconds(25);
