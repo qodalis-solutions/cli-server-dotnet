@@ -633,13 +633,15 @@ public sealed class ServerRestartTests : IAsyncLifetime
             using var client = new HttpClient { BaseAddress = new Uri(baseUrl) };
             var hangs = client.GetAsync("/hang");
             await Task.Delay(50);
-            var started = DateTime.UtcNow;
             Assert.Equal(202, (int)(await client.PostAsync(Url, null)).StatusCode);
-            await app.WaitForShutdownAsync().WaitAsync(TimeSpan.FromSeconds(10));
-            Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(5));
+            // The host stopped while the request still hung (it is released only in the finally below), so the host did not wait for it
+            // beyond the 200 ms shutdown timeout. How long that took is not asserted (a busy test process stretches any wall-clock bound);
+            // the deadline only keeps a host that never stops from hanging the test run.
+            await app.WaitForShutdownAsync().WaitAsync(TimeSpan.FromSeconds(60));
+            Assert.False(hung.Task.IsCompleted);
             // started once the host stopped (the port free), not before
             Assert.Equal(["start /app/Demo"], steps);
-            await Assert.ThrowsAnyAsync<Exception>(() => hangs);
+            Assert.IsNotType<TimeoutException>(await Assert.ThrowsAnyAsync<Exception>(() => hangs.WaitAsync(TimeSpan.FromSeconds(60))));
         }
         finally
         {
