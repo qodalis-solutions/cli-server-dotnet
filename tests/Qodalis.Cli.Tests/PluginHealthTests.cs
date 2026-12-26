@@ -55,6 +55,33 @@ public sealed class PluginHealthTests
     }
 
     [Fact]
+    public void AHandleStaysQuietAfterItsOwnUnregister_EvenWhenANewerHandleRegisteredTheSameId()
+    {
+        var health = new CliServiceHealth();
+        var old = CliPluginHealth.Register(health, "docker:remote", "Docker: remote");
+        old.Unregister();
+        var newer = CliPluginHealth.Register(health, "docker:remote", "Docker: remote");
+        newer.Ok();
+        // a request of the old connection answers late
+        old.Failing("connection reset");
+        old.Ok();
+        var entry = Assert.Single(health.GetAll());
+        Assert.Equal(("ok", 1), (entry.State, entry.Checks24h));
+        Assert.Null(entry.LastError);
+    }
+
+    [Fact]
+    public void AnIdThatWasNeverRegistered_IsStillCreatedByItsFirstReport()
+    {
+        var health = new CliServiceHealth();
+        health.ReportFailure("host:thing", "down");
+        Assert.Equal("failing", Assert.Single(health.GetAll()).State);
+        health.Unregister("host:thing");
+        health.ReportOk("host:thing");
+        Assert.Empty(health.GetAll());
+    }
+
+    [Fact]
     public void TheRegistryIsThePluginServiceHealth()
     {
         var services = new ServiceCollection();

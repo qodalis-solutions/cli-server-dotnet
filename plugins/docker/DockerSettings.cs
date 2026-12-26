@@ -256,6 +256,14 @@ public sealed partial class DockerHosts(Func<DockerSettings> settings, ILogger? 
     /// <summary>The configured hosts by name, <c>local</c> first.</summary>
     public IReadOnlyDictionary<string, DockerHostConfig> Configs()
     {
+        var result = ReadConfigs();
+        // A host that left the settings leaves the health list at this read, whoever reads them (contract 38)
+        if (health != null) lock (_clientsLock) Prune(result);
+        return result;
+    }
+
+    private IReadOnlyDictionary<string, DockerHostConfig> ReadConfigs()
+    {
         var s = settings();
         var result = new Dictionary<string, DockerHostConfig>();
         if (!string.IsNullOrWhiteSpace(s.Endpoint))
@@ -328,7 +336,7 @@ public sealed partial class DockerHosts(Func<DockerSettings> settings, ILogger? 
         var handle = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(health, $"docker:{name}", $"Docker: {name}", client.Display);
         _handles[name] = handle;
         if (client is DockerEngine engine) engine.Reach = handle;
-        Prune(Configs());
+        Configs(); // reading the settings prunes the entries of hosts that left
     }
 
     /// <summary>A host that left the settings leaves the list (called under the clients lock).</summary>
@@ -366,7 +374,6 @@ public sealed partial class DockerHosts(Func<DockerSettings> settings, ILogger? 
     {
         var wanted = string.IsNullOrWhiteSpace(name) ? Local : name.Trim();
         var configs = Configs();
-        if (health != null) lock (_clientsLock) Prune(configs);
         var client = configs.TryGetValue(wanted, out var config) ? Client(wanted, config) : null;
         if (client == null) throw new DockerEngineException(404, $"unknown Docker host: {wanted}");
         return new DockerHostContext(wanted, client);

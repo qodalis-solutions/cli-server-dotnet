@@ -73,4 +73,48 @@ public sealed class DockerHealthTests
         Assert.DoesNotContain(health.GetAll(), s => s.Id.StartsWith("docker:", StringComparison.Ordinal));
         await h.DisposeAsync();
     }
+
+    [Fact]
+    public async Task ATimeoutOrACancellationOnAWorkingConnection_DoesNotFailTheEntry_AFailedConnectionDoes()
+    {
+        var health = new Qodalis.Cli.Health.CliServiceHealth();
+        var handle = CliPluginHealth.Register(health, "docker:slow", "Docker: slow");
+        await using var slow = await new FakeEngine(new FakeEngine.Options { Hang = new System.Text.RegularExpressions.Regex("/version") }).ListenAsync();
+        using var client = new DockerEngine("slow", new DockerHostConfig { Endpoint = slow.Endpoint }, TimeSpan.FromSeconds(5)) { Reach = handle };
+        await client.JsonAsync("GET", "/containers/json");
+        Assert.Equal("ok", health.GetAll().Single().State);
+        // The engine took the connection and never answered: the request timed out, the host is there
+        var timedOut = await Assert.ThrowsAsync<DockerEngineException>(() => client.JsonAsync("GET", "/version", new EngineRequestOptions { Timeout = TimeSpan.FromMilliseconds(200) }));
+        Assert.Equal("cannot reach Docker at slow: timed out", timedOut.Message);
+        Assert.Equal("ok", health.GetAll().Single().State);
+        // The caller gave up
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.JsonAsync("GET", "/version", null, cts.Token));
+        Assert.Equal("ok", health.GetAll().Single().State);
+
+        // A first request that times out on a connection that was made does not fail it either: the entry stays unknown
+        var fresh = new Qodalis.Cli.Health.CliServiceHealth();
+        using var other = new DockerEngine("slow2", new DockerHostConfig { Endpoint = slow.Endpoint }, TimeSpan.FromSeconds(5)) { Reach = CliPluginHealth.Register(fresh, "docker:slow2", "Docker: slow2") };
+        await Assert.ThrowsAsync<DockerEngineException>(() => other.JsonAsync("GET", "/version", new EngineRequestOptions { Timeout = TimeSpan.FromMilliseconds(200) }));
+        Assert.Equal("unknown", fresh.GetAll().Single().State);
+
+        // A connection that cannot be made fails it
+        using var gone = new DockerEngine("gone", new DockerHostConfig { Endpoint = "tcp://127.0.0.1:1" }, TimeSpan.FromSeconds(5)) { Reach = CliPluginHealth.Register(fresh, "docker:gone", "Docker: gone") };
+        await Assert.ThrowsAsync<DockerEngineException>(() => gone.JsonAsync("GET", "/version"));
+        Assert.Equal("failing", fresh.GetAll().Single(x => x.Id == "docker:gone").State);
+    }
+
+    [Fact]
+    public async Task AHostRemovedFromTheSettingsLeavesTheList_AtTheNextReadOfTheSettings_WhateverReadsThem()
+    {
+        await using var h = await DockerHarness.StartAsync();
+        h.Settings = h.Settings with { Hosts = new Dictionary<string, DockerHostConfig?> { ["remote"] = new() { Endpoint = "tcp://127.0.0.1:1" } } };
+        await new DockerApi(h).Get("/containers?host=remote");
+        Assert.NotNull(Entry(h, "remote"));
+        h.Settings = h.Settings with { Hosts = new Dictionary<string, DockerHostConfig?>() };
+        // A read of the host list that is not a request to a host (what the stats sampler does)
+        _ = h.Service.Hosts.Configs();
+        Assert.Null(Entry(h, "remote"));
+        Assert.NotNull(Entry(h, "local"));
+    }
 }
