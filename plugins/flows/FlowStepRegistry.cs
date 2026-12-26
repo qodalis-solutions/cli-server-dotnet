@@ -284,8 +284,8 @@ public static class FlowBuiltInSteps
                 registry.Register(ready ? step with { Execute = execute() } : step with { Available = () => false, UnavailableReason = () => reason });
             }
             var stepCache = deps.StepCache ?? (() => null);
-            Attach("action.command", deps.Executor != null, "the server has no command executor (commands.executor)", () => FlowStepCache.Wrap(FlowActionSteps.Command(deps.Executor!), stepCache));
-            Attach("action.http", deps.Http != null, "the HTTP step is not configured", () => FlowStepCache.Wrap(FlowActionSteps.Http(deps.Http!), stepCache));
+            Attach("action.command", deps.Executor != null, "the server has no command executor (commands.executor)", () => FlowStepCache.Wrap(FlowActionSteps.Command(deps.Executor!), stepCache, FlowStepCacheKind.Command));
+            Attach("action.http", deps.Http != null, "the HTTP step is not configured", () => FlowStepCache.Wrap(FlowActionSteps.Http(deps.Http!), stepCache, FlowStepCacheKind.Http));
             // The cache service may come up after the types are registered: the type follows it
             if (registry.Get("cache.invalidate") is { } invalidate)
             {

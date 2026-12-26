@@ -112,14 +112,16 @@ public sealed class FlowsStepCacheRunTests
     }
 
     [Fact]
-    public async Task TheKeyIsATemplate_AndTheEntryKeyHashesTheRenderedText()
+    public async Task TheKeyIsATemplate_AndTheEntryKeyHashesTheRenderedTextAndTheRequest()
     {
         await using var rig = await ActionsRig.StartAsync();
         await rig.PublishAsync("rates", HttpFlow(key: "rate-{{ trigger.input.code }}"));
         var flow = await rig.Service.GetAsync(FlowsService.SystemCaller, "rates");
-        await rig.RunAsync("rates", Input("EUR"));
+        var run = await rig.RunAsync("rates", Input("EUR"));
         var keys = (await ((CliCache)rig.Host.Service<ICliCache>()).KeysAsync("flows.steps", "", 1, 10)).Items;
-        Assert.Equal($"flows.steps:{flow.Id}:act:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("rate-EUR"u8.ToArray())).ToLowerInvariant()}", Assert.Single(keys).Key);
+        static string Sha(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+        var request = "{\"body\":null,\"headers\":{},\"method\":\"GET\",\"url\":\"https://desk.example/rate\"}";
+        Assert.Equal($"flows.steps:{flow.Id}:{run.FlowVersion}:act:{Sha("rate-EUR\0" + Sha(request))}", Assert.Single(keys).Key);
         Assert.Equal([$"flows.steps:flow:{flow.Id}"], Assert.Single(keys).Tags);
     }
 
