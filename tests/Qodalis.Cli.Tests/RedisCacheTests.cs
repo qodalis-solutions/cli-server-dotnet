@@ -17,6 +17,7 @@ namespace Qodalis.Cli.Tests;
 /// The cache in Redis (contract sections 11.1 and 20.4). They run when <c>QCLI_TEST_REDIS</c> names a Redis (<c>localhost:56380</c>), and skip otherwise.
 /// Every test works under a prefix of its own, so one Redis serves them all.
 /// </summary>
+[Collection("Real Redis")]
 public sealed class RedisCacheTests : IAsyncLifetime
 {
     private static string? Url => Environment.GetEnvironmentVariable("QCLI_TEST_REDIS") is { Length: > 0 } v ? v : null;

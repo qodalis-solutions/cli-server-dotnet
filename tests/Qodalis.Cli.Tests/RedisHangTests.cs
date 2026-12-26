@@ -27,6 +27,7 @@ public sealed class RedisHangTests
             var done = await Task.WhenAny(read, Task.Delay(15_000));
             Assert.Same(read, done);
             Assert.True(read.IsFaulted, "a Redis that never answers was read");
+            await Assert.ThrowsAnyAsync<Exception>(() => read); // observed
             Assert.InRange(started.Elapsed.TotalSeconds, 0, 6); // the connection attempt and the command, two seconds each
             await store.DisposeAsync();
         }

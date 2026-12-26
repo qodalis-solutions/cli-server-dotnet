@@ -14,8 +14,9 @@ namespace Qodalis.Cli.Tests;
 
 /// <summary>
 /// What only a real Redis shows (<c>QCLI_TEST_REDIS</c>; skipped without it): the Lua scripts, expiry, SCAN paging, big and odd values, a Redis that restarts or hangs, memory eviction and two copies on one store.
-/// The tests that restart, pause or reconfigure the Redis also need <c>QCLI_TEST_REDIS_CONTAINER</c>, the docker container of a Redis that nobody else uses.
+/// The classes that use the real Redis share one collection (they run one after the other: a restart or a pause must not hit a neighbour). The tests that restart, pause or reconfigure the Redis also need <c>QCLI_TEST_REDIS_CONTAINER</c>, the docker container of a Redis that nobody else uses.
 /// </summary>
+[Collection("Real Redis")]
 public sealed class RedisRealBehaviourTests : IAsyncLifetime
 {
     private static string? Url => Environment.GetEnvironmentVariable("QCLI_TEST_REDIS") is { Length: > 0 } v ? v : null;
