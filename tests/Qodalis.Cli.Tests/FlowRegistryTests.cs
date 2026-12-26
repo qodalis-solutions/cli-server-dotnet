@@ -37,6 +37,7 @@ public sealed class FlowRegistryTests
         ["action.http"] = ("action", ["out"], ["url"], ["http:request"]),
         ["action.publishEvent"] = ("action", ["out"], ["event"], ["events:publish"]),
         ["action.notify"] = ("action", ["out"], ["title", "message"], []),
+        ["cache.invalidate"] = ("action", ["out"], ["namespace"], ["flows:cache"]),
     };
 
     public static IEnumerable<object[]> Types() => Table.Keys.Select(k => new object[] { k });
