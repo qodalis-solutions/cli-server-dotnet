@@ -481,8 +481,7 @@ public class ExternalAuthAdapterTests : IAsyncLifetime
         Assert.Equal(System.Net.WebSockets.WebSocketState.Open, socket.State);
 
         state.Users["alice"] = "gone";
-        // the check runs every 200 ms; the deadline only keeps a shell that never closes from hanging the run
-        Assert.Equal(4401, (await ShellTestClient.ReadUntilCloseAsync(socket, 60000)).Code);
+        Assert.Equal(4401, (await ShellTestClient.ReadUntilCloseAsync(socket, 10000)).Code);
     }
 
     [Fact]
