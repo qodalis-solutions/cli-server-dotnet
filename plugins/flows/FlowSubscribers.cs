@@ -16,20 +16,31 @@ internal sealed class FlowSubscribersHost(IFlowsStore store, ICliEventSubscriber
     {
         if (subscribers == null) return Task.CompletedTask;
         var registrar = subscribers.ForSource(FlowsEvents.Source);
-        _registrations.Add(registrar.Register(FlowTriggers.Group, async ct =>
+        Add(registrar.Register(FlowTriggers.Group, async ct =>
             [.. (await store.ListTriggerFlowsAsync(ct))
                 .Where(row => row.Trigger.Type == "trigger.event" && !string.IsNullOrEmpty(row.Trigger.Event))
                 .Select(row => new CliEventSubscriberDraft(CliEventSubscriberKinds.Flow, row.Trigger.Event!, row.Id, row.Name, $"/flows/{row.Id}", ReadPermission: FlowsPermissions.Read))]));
-        _registrations.Add(registrar.Register(FlowEventWaiters.Group, async ct =>
+        Add(registrar.Register(FlowEventWaiters.Group, async ct =>
             [.. (await store.EventWaitCountsAsync(CliEventSubscribers.MaxWaitEntries, ct))
                 .Select(w => new CliEventSubscriberDraft(CliEventSubscriberKinds.FlowWait, w.Type, w.FlowId, w.FlowName, $"/flows/{w.FlowId}", Count: w.Count, ReadPermission: FlowsPermissions.Read))]));
         return Task.CompletedTask;
     }
 
+    private void Add(IDisposable registration)
+    {
+        lock (_registrations) _registrations.Add(registration);
+    }
+
+    /// <summary>Safe to call twice or while a start is adding: each registration is taken out of the list before it is disposed.</summary>
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        foreach (var r in _registrations) r.Dispose();
-        _registrations.Clear();
+        IDisposable[] taken;
+        lock (_registrations)
+        {
+            taken = [.. _registrations];
+            _registrations.Clear();
+        }
+        foreach (var r in taken) r.Dispose();
         return Task.CompletedTask;
     }
 }
