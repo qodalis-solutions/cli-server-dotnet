@@ -244,9 +244,17 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
     }
 
     /// <summary>Stops listening, drops queued starts, unregisters the schedule jobs and leaves no timer and no task.</summary>
-    public async Task StopAsync(CancellationToken cancellationToken = default)
+    public Task StopAsync(CancellationToken cancellationToken = default)
     {
-        if (_stopped) return;
+        // One stop, awaited by every caller: the host's stop and a dispose can come together, and the dispose must not free the token source under a stop still running
+        lock (_stopLock) return _stopTask ??= StopCoreAsync(cancellationToken);
+    }
+
+    private readonly object _stopLock = new();
+    private Task? _stopTask;
+
+    private async Task StopCoreAsync(CancellationToken cancellationToken)
+    {
         _stopped = true;
         _subscription?.Dispose();
         _subscription = null;
