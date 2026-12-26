@@ -124,6 +124,22 @@ public sealed class FlowsStatsTests : IAsyncLifetime
         }
     }
 
+    [Theory]
+    [InlineData("memory")]
+    [InlineData("sqlite")]
+    public async Task RunsOfAValueThatNamesNoFlow_AreTheRunsOfThatFlowId_ADeletedFlowsRuns_OrAnEmptyPage(string kind)
+    {
+        var store = Make(kind);
+        var runs = (JsonArray)Vectors["runs"]!;
+        await SeedAsync(store, runs);
+        var flows = ((JsonArray)Vectors["flows"]!).Select(f => S(f!["id"])).ToHashSet();
+        var gone = runs.First(r => !flows.Contains(S(r!["flowId"])))!;
+        var service = ServiceOver(store, S(Vectors["now"])!);
+        var page = await service.RunsAsync(Reader, new FlowQuery { Flow = S(gone["flowId"]) });
+        Assert.Equal(runs.Count(r => S(r!["flowId"]) == S(gone["flowId"])), page.Total);
+        Assert.Equal(0, (await service.RunsAsync(Reader, new FlowQuery { Flow = "no-such-flow" })).Total);
+    }
+
     [Fact]
     public async Task TheDurationSample_HoldsTheMostRecentlyCompleted5000FinishedRuns()
     {

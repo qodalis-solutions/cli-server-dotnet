@@ -1017,7 +1017,8 @@ public sealed partial class FlowsService
         query ??= new FlowQuery();
         var paging = Paging(query);
         string? flowId = null;
-        if (!string.IsNullOrEmpty(query.Flow)) flowId = (await LoadAsync(query.Flow, ct)).Id;
+        // A value that names no flow is used as a flow id: the runs of a deleted flow, or an empty page
+        if (!string.IsNullOrEmpty(query.Flow)) flowId = (await _store.GetFlowAsync(query.Flow, ct))?.Id ?? query.Flow;
         IReadOnlyList<string>? status = null;
         if (!string.IsNullOrEmpty(query.Status))
         {
