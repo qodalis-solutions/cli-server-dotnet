@@ -356,4 +356,38 @@ public sealed class RedisRealBehaviourTests : IAsyncLifetime
             foreach (var key in server.Keys(pattern: "junk:*", pageSize: 500)) await db.KeyDeleteAsync(key);
         }
     }
+
+    // ------------------------------------------------------------------ one multiplexed connection: no pool to run out of
+
+    [SkippableTheory]
+    [InlineData(500)]
+    [InlineData(5_000)]
+    public async Task ManyConcurrentCalls_AllComplete_OnTheOneMultiplexedConnection_HealthNeverChanges(int concurrent)
+    {
+        Skip.If(Url == null, "QCLI_TEST_REDIS names a Redis");
+        // StackExchange.Redis multiplexes every call over one connection and queues what is waiting: there is no pool of connections to exhaust, so past any size nothing fails
+        var (cache, health) = await StartedCacheAsync("copy-load", Store());
+        var settings = new RedisConfigStore(new RedisConfigStoreOptions { Url = Url, KeyPrefix = $"qcli:config:test-{Guid.NewGuid():N}:" });
+        _disposables.Add(settings);
+        await settings.WriteAsync("p", "s", new Dictionary<string, System.Text.Json.Nodes.JsonNode?> { ["k"] = 1 });
+        var server = (await RawConnectionAsync()).GetServer((await RawConnectionAsync()).GetEndPoints()[0]);
+        long Clients() => long.Parse(server.Info("clients").SelectMany(g => g).First(p => p.Key == "connected_clients").Value);
+        var before = Clients();
+        var states = new List<string> { StateOf(health) };
+        var watch = Stopwatch.StartNew();
+
+        var tasks = new List<Task>();
+        for (var i = 0; i < concurrent; i++)
+        {
+            var n = i;
+            tasks.Add(cache.GetOrCreateAsync($"load:k{n % 50}", () => Task.FromResult(n % 50), new CliCacheOptions { Ttl = 60 }));
+            tasks.Add(cache.GetAsync<int>($"load:k{n % 50}"));
+            if (n % 10 == 0) tasks.Add(settings.ReadAsync("p", "s"));
+        }
+        await Task.WhenAll(tasks); // none fails
+        states.Add(StateOf(health));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(15), $"{tasks.Count} calls took {watch.Elapsed}");
+        Assert.All(states, st => Assert.Equal(CliServiceStates.Ok, st));
+        Assert.True(Clients() - before < 40, $"{Clients() - before} connections more");
+    }
 }
