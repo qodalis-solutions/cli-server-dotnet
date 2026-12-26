@@ -30,6 +30,11 @@ public sealed class EventsRabbitMqPluginEntry : ICliPluginEntry
         },
         new()
         {
+            Key = "scheduleDatabase", Label = "Database for delayed events", Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 64 },
+            Description = "The name of a database of the databases plugin where delayed events (publish with a delay) wait until they are due. Without one, a delayed publish is refused (409 delay_needs_database)",
+        },
+        new()
+        {
             Key = "prefetch", Label = "Prefetch", Type = CliConfigEntryTypes.Number, Default = 10, RequiresRestart = true, Validation = new CliConfigValidation { Min = 1, Max = 200 },
             Description = "Deliveries of a group one copy handles at the same time when the group sets no limit of its own",
         },
@@ -47,12 +52,14 @@ public sealed class EventsRabbitMqPluginEntry : ICliPluginEntry
         }
         var prefetch = (int)settings.Number("prefetch", 10);
         var exchange = settings.Text("exchange");
+        var scheduleDatabase = settings.Text("scheduleDatabase");
         context.Builder.AddEventsRabbitMq(o =>
         {
             o.Url = url;
             o.Secret = secret;
             if (exchange.Length > 0) o.Exchange = exchange;
             if (prefetch > 0) o.Prefetch = prefetch;
+            if (scheduleDatabase.Length > 0) o.ScheduleDatabase = scheduleDatabase;
             // The paused groups live in the plugins' settings file, so a pause survives a restart (contract 28.2); in memory the answer of a pause says it does not
             if (context.SettingsStore is { } store) o.GroupStates = new ConfigStoreGroupStates(store, context.PluginId);
         });

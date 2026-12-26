@@ -173,6 +173,20 @@ public sealed partial class CliEventBus
         return CliEventPolicy.ResolveCarried(declared?.Audience, e.Audience);
     }
 
+    private CliEventScheduleException NoStore() => new(409, "delay_needs_database", $"the {_transport.Name} transport needs a database to hold delayed events (configure one for it)");
+
+    private static CliEventScheduleException TooLarge() => new(400, "invalid_event", $"the data of a delayed event is at most {CliScheduledEvents.MaxDataBytes / 1024} KB");
+
+    /// <summary>
+    /// What an enqueue in the outbox with a delay asks first (section 32): throws the refusal the relay would meet later, while the caller's transaction can still take it back: no store for delayed
+    /// events on this transport (409 <c>delay_needs_database</c>), or data over 16 KB (400 <c>invalid_event</c>).
+    /// </summary>
+    public void EnsureCanDelay(string dataJson)
+    {
+        if (ScheduledStore == null) throw NoStore();
+        if (System.Text.Encoding.UTF8.GetByteCount(dataJson) > CliScheduledEvents.MaxDataBytes) throw TooLarge();
+    }
+
     /// <summary>
     /// Stores a delayed publish (<c>options.NotBefore</c>, at most 7 days ahead; not after now: published at once). The event waits in the scheduled events store and is published as an
     /// ordinary event when due: nothing sees it before (contract 28.1). Throws <see cref="CliEventScheduleException"/>: 400 <c>invalid_event</c>, 409 <c>delay_needs_database</c>, 429 <c>too_many_scheduled</c>.
@@ -199,11 +213,10 @@ public sealed partial class CliEventBus
             return (e.Id, null);
         }
         if (e.Local) throw new CliEventScheduleException(400, "invalid_event", "a local event never leaves this process and cannot be delayed");
-        var store = ScheduledStore ?? throw new CliEventScheduleException(409, "delay_needs_database", $"the {_transport.Name} transport needs a database to hold delayed events (configure one for it)");
+        var store = ScheduledStore ?? throw NoStore();
         var json = CliEventWire.DataToJson(e.Data);
         // A delayed event is small (contract 30): the 256 KB of an immediate one, times the cap, would be gigabytes
-        if (json.ToJsonString(CliEventPolicy.WireJson).Length > CliScheduledEvents.MaxDataBytes)
-            throw new CliEventScheduleException(400, "invalid_event", $"the data of a delayed event is at most {CliScheduledEvents.MaxDataBytes / 1024} KB");
+        if (System.Text.Encoding.UTF8.GetByteCount(json.ToJsonString(CliEventPolicy.WireJson)) > CliScheduledEvents.MaxDataBytes) throw TooLarge();
         var asRequested = options.RequestedAt != null && CliScheduledEvents.ParseRealIso(options.RequestedAt) is { } at && at <= now ? CliScheduledEvents.Iso(at) : null;
         var row = new CliScheduledEvent
         {

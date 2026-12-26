@@ -109,11 +109,21 @@ public static class CliEventOutboxExtensions
         if (due - now > CliScheduledEvents.MaxDelay) throw new ArgumentException("an event can be delayed by at most 7 days");
         if (delay is { } d && d < TimeSpan.Zero) throw new ArgumentException("the delay is 0 or more");
         rest = due > now ? rest with { NotBefore = due, RequestedAt = CliScheduledEvents.Iso(now) } : rest with { NotBefore = null };
+        var dataJson = JsonSerializer.Serialize(data ?? new { }, Json);
+        // What the relay would refuse for good later is refused now, in the caller's transaction (section 32)
+        if (due > now)
+        {
+            if (System.Text.Encoding.UTF8.GetByteCount(dataJson) > CliScheduledEvents.MaxDataBytes)
+                throw new CliEventScheduleException(400, "invalid_event", $"the data of a delayed event is at most {CliScheduledEvents.MaxDataBytes / 1024} KB");
+            // The bus of the application (when the context was made by its container) knows whether its transport can hold a delayed event
+            if (db.GetInfrastructure().GetService<IDbContextOptions>()?.FindExtension<CoreOptionsExtension>()?.ApplicationServiceProvider?.GetService<CliEventBus>() is { } bus)
+                bus.EnsureCanDelay(dataJson);
+        }
         db.Set<CliEventOutboxEntity>().Add(new CliEventOutboxEntity
         {
             Id = id,
             Type = type,
-            DataJson = JsonSerializer.Serialize(data ?? new { }, Json),
+            DataJson = dataJson,
             AudienceJson = CliEventWire.AudienceToJson(audience ?? CliEventAudience.Everyone).ToJsonString(),
             OptionsJson = JsonSerializer.Serialize(rest, Json),
             CreatedAt = Stamp(),
@@ -152,6 +162,8 @@ public sealed class CliEventOutboxRelay<TContext>(IServiceProvider services, Cli
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile bool _ready;
     private int _refused;
+    private bool _busyLogged;
+    private readonly Dictionary<string, long> _busy = [];
 
     public int Refused => Volatile.Read(ref _refused);
 
@@ -295,9 +307,14 @@ public sealed class CliEventOutboxRelay<TContext>(IServiceProvider services, Cli
 
     private async Task<int> RelayRowsAsync(TContext db, CliEventBus bus, CancellationToken ct)
     {
-        var rows = await db.Set<CliEventOutboxEntity>().OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).Take(Math.Max(1, options.Batch)).ToListAsync(ct);
+        // Rows that met a full store wait a minute before they are tried again, so a head of such rows does not fill every batch
+        var now = Environment.TickCount64;
+        foreach (var id in _busy.Where(b => b.Value <= now).Select(b => b.Key).ToList()) _busy.Remove(id);
+        var waiting = _busy.Keys.ToList();
+        var rows = await db.Set<CliEventOutboxEntity>().Where(r => !waiting.Contains(r.Id)).OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).Take(Math.Max(1, options.Batch)).ToListAsync(ct);
         if (rows.Count == 0) return 0;
         var done = new List<string>();
+        var skipped = false;
         try
         {
             foreach (var row in rows)
@@ -309,6 +326,14 @@ public sealed class CliEventOutboxRelay<TContext>(IServiceProvider services, Cli
                     var stamped = JsonSerializer.Deserialize<CliEventPublishOptions>(row.OptionsJson, new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? new CliEventPublishOptions();
                     await bus.PublishDurableAsync(row.Type, data, audience, stamped with { Id = row.Id }, ct);
                     done.Add(row.Id);
+                }
+                catch (CliEventScheduleException ex) when (ex.Busy)
+                {
+                    // The store of delayed events is full: the row stays for a later cycle and the rows behind it go on (their order against this one is not kept)
+                    if (!_busyLogged) logger?.LogWarning("outbox event {Type} ({Id}) waits: {Message}", row.Type, row.Id, ex.Message);
+                    _busyLogged = true;
+                    skipped = true;
+                    _busy[row.Id] = Environment.TickCount64 + 60_000;
                 }
                 catch (Exception ex) when (ex is CliEventRefusedException or CliEventScheduleException { Refused: true })
                 {
@@ -324,6 +349,7 @@ public sealed class CliEventOutboxRelay<TContext>(IServiceProvider services, Cli
         {
             if (done.Count > 0) await db.Set<CliEventOutboxEntity>().Where(r => done.Contains(r.Id)).ExecuteDeleteAsync(CancellationToken.None);
         }
+        if (!skipped) _busyLogged = false;
         return done.Count;
     }
 }

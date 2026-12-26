@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Extensions;
 
@@ -18,7 +19,16 @@ public static class RabbitEventsExtensions
         if (string.IsNullOrWhiteSpace(options.Url)) options.Url = Environment.GetEnvironmentVariable("QCLI_RABBITMQ_URL") ?? "";
         if (string.IsNullOrEmpty(options.Secret)) options.Secret = Environment.GetEnvironmentVariable("QCLI_EVENTS_SECRET") ?? "";
         options.Exchange = Exchange(options.Exchange, builder.ServerOptions.ResolveDeploymentId());
-        builder.Services.AddSingleton<ICliEventTransport>(_ => new RabbitEventTransport(options));
+        builder.Services.AddSingleton<ICliEventTransport>(sp =>
+        {
+            // Delayed events wait in a database of the databases plugin when one is named (RabbitMQ has no delay of its own)
+            if (options.ScheduledEvents == null && !string.IsNullOrWhiteSpace(options.ScheduleDatabase))
+            {
+                options.ScheduledEvents = Qodalis.Cli.Plugin.Events.EfCore.EfCoreScheduledEvents.ForDatabase(sp, options.ScheduleDatabase.Trim(), out var problem);
+                if (problem != null) sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("events-rabbitmq").LogWarning("events-rabbitmq: {Problem}: delayed events are refused", problem);
+            }
+            return new RabbitEventTransport(options);
+        });
         return builder.AddInstalledPlugin(typeof(RabbitEventTransport).Assembly);
     }
 

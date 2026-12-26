@@ -179,8 +179,11 @@ public sealed class CliEventScheduleException(int status, string code, string me
     public int Status { get; } = status;
     public string Code { get; } = code;
 
-    /// <summary>Retrying never helps (a bad time, a limit): the outbox relay removes such a row instead of keeping it for ever.</summary>
-    public bool Refused => Status == 400;
+    /// <summary>Retrying never helps (a bad time, the data is too large, the transport has no store for delayed events): the outbox relay removes such a row instead of keeping it for ever.</summary>
+    public bool Refused => Status is 400 or 409;
+
+    /// <summary>The store is full (429): the row stays and is tried again later, without holding up the rows behind it.</summary>
+    public bool Busy => Status == 429;
 }
 
 /// <summary>Constants and pure helpers of delayed events (contract 28.1 and 30); shared as vectors.</summary>
