@@ -215,7 +215,7 @@ public class UsersSecurityTests : IAsyncLifetime
                 app.UseCli();
             });
         });
-        using var host = await builder.StartAsync();
+        using var host = await builder.StartAsyncOrDispose();
         var client = host.GetTestClient();
         Assert.Equal(200, (int)(await client.GetAsync("/api/v1/qcli/commands")).StatusCode);
         // The filesystem API is opt-in (AddFileSystem)
@@ -1049,7 +1049,7 @@ public class UsersSecurityTests : IAsyncLifetime
                 app.UseCli();
             });
         });
-        using var host = await builder.StartAsync();
+        using var host = await builder.StartAsyncOrDispose();
         var client = host.GetTestClient();
 
         Assert.Equal(401, (int)(await client.GetAsync("/api/v1/qcli/status/auth/login")).StatusCode);

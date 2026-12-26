@@ -133,7 +133,7 @@ public class ServerPluginsTests : IAsyncLifetime
                 app.UseEndpoints(e => e.MapControllers());
                 app.UseCli();
             });
-        }).StartAsync();
+        }).StartAsyncOrDispose();
         _hosts.Add(host);
         // Its own settings check after start publishes the states: done before a test reads them or starts another server
         await host.Services.GetRequiredService<CliServerPlugins>().StartupCheck.WaitAsync(TimeSpan.FromSeconds(10));

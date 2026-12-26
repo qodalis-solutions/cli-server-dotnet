@@ -135,7 +135,7 @@ public class PluginDependenciesInstallerTests : IAsyncLifetime
                 app.UseEndpoints(e => e.MapControllers());
                 app.UseCli();
             });
-        }).StartAsync();
+        }).StartAsyncOrDispose();
         _hosts.Add(host);
         await host.Services.GetRequiredService<CliServerPlugins>().StartupCheck.WaitAsync(TimeSpan.FromSeconds(10));
         var client = host.GetTestClient();

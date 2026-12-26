@@ -148,7 +148,7 @@ public sealed class MessagingTestHost : IAsyncDisposable
                 app.UseEndpoints(e => e.MapControllers());
                 app.UseCli();
             });
-        }).StartAsync();
+        }).StartAsyncOrDispose();
         return new MessagingTestHost(host, time, primary, secondary, dbPath) { OwnsDb = sharedDb == null };
     }
 

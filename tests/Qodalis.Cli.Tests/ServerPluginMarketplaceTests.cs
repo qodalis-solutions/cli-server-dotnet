@@ -270,7 +270,7 @@ public class ServerPluginMarketplaceTests : IAsyncLifetime
                 app.UseEndpoints(e => e.MapControllers());
                 app.UseCli();
             });
-        }).StartAsync();
+        }).StartAsyncOrDispose();
         _hosts.Add(host);
         host.Services.GetRequiredService<ICliEventBus>().Subscribe("server:*", (e, _) =>
         {

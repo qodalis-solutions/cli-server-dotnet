@@ -68,7 +68,7 @@ public class PortalPluginTests
                 if (portalAfterEndpoints) app.UseQodalisPortal();
             });
         });
-        return await builder.StartAsync();
+        return await builder.StartAsyncOrDispose();
     }
 
     private static async Task<(int Status, string Body, HttpResponseMessage Res)> SendAsync(IHost host, string path,

@@ -169,7 +169,7 @@ public sealed class ShellTestHost : IAsyncDisposable
                     app.UseCli();
                 });
             });
-        return new ShellTestHost(await builder.StartAsync(), logs);
+        return new ShellTestHost(await builder.StartAsyncOrDispose(), logs);
     }
 
     public async Task<JsonElement> CapabilitiesAsync()

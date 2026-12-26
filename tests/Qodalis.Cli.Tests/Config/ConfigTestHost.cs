@@ -54,7 +54,7 @@ internal sealed class ConfigTestHost : IAsyncDisposable
                 app.UseCli();
             });
         });
-        var host = new ConfigTestHost(await builder.StartAsync());
+        var host = new ConfigTestHost(await builder.StartAsyncOrDispose());
         await host.Config.ReadyAsync();
         return host;
     }

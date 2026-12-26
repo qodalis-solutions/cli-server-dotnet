@@ -120,7 +120,7 @@ public sealed class NotificationsApiTests : IAsyncLifetime
                 app.UseCli();
             });
         });
-        var host = new Host(await builder.StartAsync());
+        var host = new Host(await builder.StartAsyncOrDispose());
         _hosts.Add(host);
         // The plugins' notifications are synced by the settings check after start
         await host.Service<CliServerPlugins>().StartupCheck.WaitAsync(TimeSpan.FromSeconds(10));

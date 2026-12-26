@@ -132,7 +132,7 @@ public class CliRoutesDiscoveryTests : IAsyncLifetime
             // names the application after the assembly of its delegate.)
             web.UseSetting(WebHostDefaults.ApplicationKey, "Demo");
         });
-        return await builder.StartAsync();
+        return await builder.StartAsyncOrDispose();
     }
 
     private static Task<HttpResponseMessage> SendAsync(IHost host, string method, string path, string? token = null)

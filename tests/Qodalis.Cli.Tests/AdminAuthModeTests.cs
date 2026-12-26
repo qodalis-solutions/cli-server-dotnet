@@ -63,7 +63,7 @@ public class AdminAuthModeTests
                     app.UseCli();
                 });
             });
-        return await builder.StartAsync();
+        return await builder.StartAsyncOrDispose();
     }
 
     /// <summary>Host session: any request with <c>X-Host-User</c> is signed in as an admin.</summary>

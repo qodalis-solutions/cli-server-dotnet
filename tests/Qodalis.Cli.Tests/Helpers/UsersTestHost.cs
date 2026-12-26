@@ -196,7 +196,7 @@ public sealed class UsersTestHost : IAsyncDisposable
                 });
             });
 
-        var host = await builder.StartAsync();
+        var host = await builder.StartAsyncOrDispose();
         events.Attach(host.Services.GetRequiredService<Qodalis.Cli.Abstractions.Events.ICliEventBus>());
         return new UsersTestHost(host, events, time, kestrel);
     }

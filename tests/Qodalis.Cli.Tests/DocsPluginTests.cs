@@ -42,7 +42,7 @@ public class DocsPluginTests
                 app.UseEndpoints(e => e.MapControllers());
             });
         });
-        return await builder.StartAsync();
+        return await builder.StartAsyncOrDispose();
     }
 
     private static async Task<(HttpResponseMessage Res, string Body)> GetAsync(IHost host, string path, string? bearer = null)

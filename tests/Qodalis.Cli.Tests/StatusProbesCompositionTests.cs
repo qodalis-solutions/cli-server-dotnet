@@ -45,7 +45,7 @@ public sealed class StatusProbesCompositionTests
                 app.UseCli();
             });
         });
-        return await builder.StartAsync();
+        return await builder.StartAsyncOrDispose();
     }
 
     [Theory]

@@ -66,7 +66,7 @@ public class UsersAdminCoexistenceTests : IAsyncLifetime
                 });
             });
 
-        _host = await builder.StartAsync();
+        _host = await builder.StartAsyncOrDispose();
         _client = _host.GetTestClient();
 
     }
