@@ -72,6 +72,10 @@ public sealed class StatusSnapshot
     /// <summary>Process CPU of the latest status sample (percent of one core); <c>null</c> before the second sample.</summary>
     [JsonPropertyName("cpuUsagePercent")]
     public double? CpuUsagePercent { get; init; }
+
+    /// <summary>The cores the process may use: <c>cpuUsagePercent</c> is percent of ONE core and can exceed 100, so divide it by this for the machine's share.</summary>
+    [JsonPropertyName("cpuCores")]
+    public int CpuCores { get; init; }
 }
 
 /// <summary>
@@ -120,6 +124,7 @@ public sealed class ServerStatus(ICliEventSocketManager eventSocketManager, ICli
             EnabledFeatures = EnabledFeatures(hasJobs),
             InstanceId = services.GetService<Qodalis.Cli.Events.CliServerInstance>()?.InstanceId,
             CpuUsagePercent = services.GetService<StatusHistory>()?.Latest?.CpuPercent,
+            CpuCores = Math.Max(1, Environment.ProcessorCount),
         };
     }
 
