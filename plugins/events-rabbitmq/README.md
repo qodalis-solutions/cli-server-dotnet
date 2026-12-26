@@ -12,3 +12,7 @@ Messages are CloudEvents 1.0 documents signed with HMAC-SHA256 (`x-qcli-signatur
 ## Delayed events
 
 RabbitMQ has no delay of its own, so a delayed publish (`NotBefore`, `delaySeconds`, an outbox `delay`) waits in a table of a database of the databases plugin: the setting `scheduleDatabase` (option `ScheduleDatabase`) names it, and the table `QcliScheduledEvents` is created on first use. Without it a delayed publish is refused with 409 `delay_needs_database`; an outbox enqueue with a delay is refused the same way in the caller's transaction.
+
+## Pausing a group
+
+A paused group is a durable marker queue in the broker, `qcli.events.<deployment>.paused.<group>` (it exists: paused; deleted: running). Every copy reads it with a passive declare on a channel of its own, when it starts, when a group is added, on the `events:group-changed` announcement and every 60 seconds; a copy that cannot read the state of a group consumes nothing for it until it can. No settings file or config store is involved, so a restart of any copy and two pauses at the same moment lose nothing.

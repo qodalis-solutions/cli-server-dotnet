@@ -45,40 +45,11 @@ public sealed class RabbitEventTransportOptions
     /// <summary>The name of a database of the databases plugin where delayed events wait (<c>QcliScheduledEvents</c>); used when <see cref="ScheduledEvents"/> is not set. Without either a delayed publish is refused (409 <c>delay_needs_database</c>).</summary>
     public string? ScheduleDatabase { get; set; }
 
-    /// <summary>Where the paused groups are kept so they survive a restart and reach every copy (the plugin settings store); without one the pause lives in this process (contract 28.2).</summary>
-    public IRabbitGroupStateStore? GroupStates { get; set; }
-
-    /// <summary>How often a copy reads the paused groups again, for the copy that missed <c>events:group-changed</c> (default 60 s).</summary>
+    /// <summary>How often a copy reads the paused groups from the broker again, for the copy that missed <c>events:group-changed</c> (default 60 s).</summary>
     public TimeSpan StateRefresh { get; set; } = TimeSpan.FromSeconds(60);
-}
 
-/// <summary>
-/// The paused groups, as a config store keeps them: one entry per group, so two copies pausing different groups at the same moment cannot overwrite each other (contract 30).
-/// <c>Durable</c> is false when that store is in memory (the answer of a pause then says so).
-/// </summary>
-public interface IRabbitGroupStateStore
-{
-    bool Durable { get; }
-
-    /// <summary>The names of the paused groups.</summary>
-    Task<IReadOnlyList<string>> ReadAsync(CancellationToken ct = default);
-
-    /// <summary>Pauses or resumes one group; the others are not touched.</summary>
-    Task SetAsync(string group, bool paused, CancellationToken ct = default);
-}
-
-/// <summary>The paused groups kept in a config store: one entry <c>paused.&lt;group&gt;</c> in the section <c>groups</c> of the plugin.</summary>
-public sealed class ConfigStoreGroupStates(Qodalis.Cli.Abstractions.Config.ICliConfigStore store, string pluginId) : IRabbitGroupStateStore
-{
-    private const string Prefix = "paused.";
-
-    public bool Durable => store.Source != Qodalis.Cli.Abstractions.Config.CliConfigSources.Runtime;
-
-    public async Task<IReadOnlyList<string>> ReadAsync(CancellationToken ct = default) =>
-        [.. (await store.ReadAsync(pluginId, "groups", ct)).Values.Where(p => p.Key.StartsWith(Prefix, StringComparison.Ordinal) && p.Value is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<bool>(out var b) && b).Select(p => p.Key[Prefix.Length..])];
-
-    public async Task SetAsync(string group, bool paused, CancellationToken ct = default) =>
-        await store.WriteAsync(pluginId, "groups", new Dictionary<string, System.Text.Json.Nodes.JsonNode?> { [Prefix + group] = paused ? System.Text.Json.Nodes.JsonValue.Create(true) : null }, null, ct);
+    /// <summary>For tests: runs before a paused state is read from the broker (a throw is a read that failed).</summary>
+    internal Func<string, Task>? StateReadHook { get; set; }
 }
 
 /// <summary>
@@ -102,6 +73,9 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         public readonly List<(BasicDeliverEventArgs Message, CliEvent Event)> Buffer = [];
         public bool BatchRunning, DrainScheduled;
         public string? LastDeliveredAt;
+
+        /// <summary>The paused state of the group was read from the broker: nothing is consumed before it is (section 32).</summary>
+        public volatile bool StateKnown;
 
         /// <summary><c>RatePerSecond</c>: a delivery starts only with a token; what the broker pushed meanwhile waits in <see cref="Rated"/> (at most the prefetch).</summary>
         public CliEventTokenBucket? Bucket;
@@ -166,6 +140,9 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     private string GroupQueue(string group) => $"{Exchange}.{group}";
     private string RetryQueue(string group, int index) => $"{GroupQueue(group)}.retry.{RetrySuffixes[index]}";
     private string DeadQueue(string group) => $"{GroupQueue(group)}.dead";
+
+    /// <summary>The durable marker of a paused group: the queue exists while the group is paused and is deleted on resume (section 32). It is bound to nothing and holds no message.</summary>
+    private string MarkerQueue(string group) => $"{Exchange}.paused.{group}";
     private string InstanceQueue => $"{Exchange}.instance.{_host!.InstanceId}";
 
     private static string Cut(Exception e) => e.Message.Length > MaxErrorChars ? e.Message[..MaxErrorChars] : e.Message;
@@ -178,7 +155,6 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         _host = host;
         _stopped = false;
         _cts = new CancellationTokenSource();
-        await RefreshStatesAsync();
         _stateTimer = _o.Time.CreateTimer(_ => _ = RefreshStatesAsync(), null, _o.StateRefresh, _o.StateRefresh);
         await ConnectOnceAsync();
     }
@@ -685,7 +661,9 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         runtime.Channel = channel;
         var prefetch = PrefetchOf(group, _o.Prefetch);
         await channel.BasicQosAsync(0, (ushort)Math.Clamp(prefetch, 1, ushort.MaxValue), false);
-        if (!IsPaused(group.Name)) await StartConsumerAsync(runtime, channel);
+        runtime.StateKnown = false;
+        // The state is read from the broker first: a group whose state cannot be read consumes nothing until a refresh reads it (never for a paused group)
+        if (await ReadStateAsync(runtime) && !IsPaused(group.Name)) await StartConsumerAsync(runtime, channel);
     }
 
     private bool IsPaused(string group)
@@ -1024,7 +1002,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             groups.Add(new CliEventGroupStats
             {
                 Group = r.Group.Name, Pattern = r.Group.Pattern, Source = r.Group.Source, Pending = pending, InFlight = Volatile.Read(ref r.InFlight), Dead = dead, LastDeliveredAt = r.LastDeliveredAt,
-                MaxAttempts = r.Group.MaxAttempts, State = IsPaused(r.Group.Name) ? "paused" : null, PauseDurable = _o.GroupStates?.Durable ?? false,
+                MaxAttempts = r.Group.MaxAttempts, State = IsPaused(r.Group.Name) ? "paused" : null, PauseDurable = true,
             });
         }
         return new CliEventTransportStats { Name = Name, Durable = true, Groups = groups };
@@ -1139,19 +1117,31 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         return purged;
     }
 
-    /// <summary>Pauses or resumes a group (contract 28.2); the other copies follow the announcement, or their next refresh.</summary>
+    /// <summary>
+    /// Pauses or resumes a group (contract 28.2 and section 32): the marker queue <c>qcli.events.&lt;deployment&gt;.paused.&lt;group&gt;</c> is declared (paused) or deleted (running) in the broker, which every copy on any host reads
+    /// with a passive declare, so a restart of any copy and two pauses at the same moment lose nothing. The other copies follow the announcement, or their next read.
+    /// </summary>
     public async Task<bool?> SetGroupStateAsync(string group, bool paused, CancellationToken ct = default)
     {
-        var store = _o.GroupStates;
+        var connection = _connection ?? throw new InvalidOperationException("the events broker is not connected");
+        // A channel of its own: a refused declare closes the channel it was made on
+        await using (var channel = await connection.CreateChannelAsync(cancellationToken: ct))
+        {
+            if (paused) await channel.QueueDeclareAsync(MarkerQueue(group), durable: true, exclusive: false, autoDelete: false, cancellationToken: ct);
+            else await channel.QueueDeleteAsync(MarkerQueue(group), false, false, cancellationToken: ct);
+        }
+        Runtime? runtime;
         lock (_lock)
         {
             if (paused) _paused.Add(group);
             else _paused.Remove(group);
+            _groups.TryGetValue(group, out runtime);
         }
-        if (store != null) await store.SetAsync(group, paused, ct);
-        Runtime? runtime;
-        lock (_lock) _groups.TryGetValue(group, out runtime);
-        if (runtime != null) await ApplyStateAsync(runtime);
+        if (runtime != null)
+        {
+            runtime.StateKnown = true;
+            await ApplyStateAsync(runtime);
+        }
         // Best effort: a copy that misses it follows within a refresh
         try
         {
@@ -1166,27 +1156,14 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         {
             _host?.LogWarning($"announcing the group change failed: {ex.Message}", ex);
         }
-        return store?.Durable ?? false;
+        return true;
     }
 
-    /// <summary>Applies <c>{ group, state }</c> of an <c>events:group-changed</c> announcement to this copy, then reads the store (a durable one is the truth).</summary>
+    /// <summary>An <c>events:group-changed</c> announcement: the broker is the truth, so the states are read again at once.</summary>
     private async Task ApplyAnnouncementAsync(CliEvent e)
     {
         try
         {
-            var group = e.Data.TryGetValue("group", out var g) ? g as string ?? (g as System.Text.Json.Nodes.JsonNode)?.GetValue<string>() : null;
-            var state = e.Data.TryGetValue("state", out var st) ? st as string ?? (st as System.Text.Json.Nodes.JsonNode)?.GetValue<string>() : null;
-            if (group != null && state is "paused" or "running")
-            {
-                lock (_lock)
-                {
-                    if (state == "paused") _paused.Add(group!);
-                    else _paused.Remove(group!);
-                }
-                Runtime? runtime;
-                lock (_lock) _groups.TryGetValue(group!, out runtime);
-                if (runtime != null) await ApplyStateAsync(runtime);
-            }
             await RefreshStatesAsync();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1195,31 +1172,52 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         }
     }
 
-    /// <summary>Reads the paused groups from a durable store and applies what changed to the groups this copy consumes. A store in memory holds only this process's own changes, which <c>_paused</c> has.</summary>
-    private async Task RefreshStatesAsync()
+    /// <summary>
+    /// Reads the paused state of a group: a passive declare of its marker queue on a channel of its own (a missing queue closes that channel with 404: running). False when it could not be read
+    /// (no connection, a broker error): the state stays unknown and nothing is consumed for a group that never had it read.
+    /// </summary>
+    private async Task<bool> ReadStateAsync(Runtime runtime)
     {
-        var store = _o.GroupStates;
-        if (store is not { Durable: true }) return;
+        var connection = _connection;
+        if (connection == null) return false;
+        var name = runtime.Group.Name;
+        bool paused;
         try
         {
-            var names = (await store.ReadAsync()).ToHashSet(StringComparer.Ordinal);
-            lock (_lock)
-            {
-                _paused.RemoveWhere(n => !names.Contains(n));
-                foreach (var n in names) _paused.Add(n);
-            }
+            if (_o.StateReadHook is { } hook) await hook(name);
+            await using var probe = await connection.CreateChannelAsync();
+            await probe.QueueDeclarePassiveAsync(MarkerQueue(name));
+            paused = true;
+        }
+        catch (RabbitMQ.Client.Exceptions.OperationInterruptedException ex) when (ex.ShutdownReason?.ReplyCode == 404)
+        {
+            paused = false;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _host?.LogWarning($"reading the paused event groups failed: {ex.Message}", ex);
-            return;
+            _host?.LogWarning($"reading the paused state of {name} failed: {ex.Message}", ex);
+            return false;
         }
+        lock (_lock)
+        {
+            if (paused) _paused.Add(name);
+            else _paused.Remove(name);
+        }
+        runtime.StateKnown = true;
+        return true;
+    }
+
+    /// <summary>Reads the paused state of every group from the broker and applies what changed to the groups this copy consumes (start, on a group added, on the announcement and every refresh).</summary>
+    private async Task RefreshStatesAsync()
+    {
         Runtime[] runtimes;
         lock (_lock) runtimes = [.. _groups.Values];
         foreach (var runtime in runtimes)
         {
             try
             {
+                if (_stopped) return;
+                await ReadStateAsync(runtime);
                 await ApplyStateAsync(runtime);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1257,7 +1255,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
                 }
                 foreach (var h in held) await NackAsync(channel, h.Message);
             }
-            else if (!paused && runtime.ConsumerTag == null) await StartConsumerAsync(runtime, channel);
+            else if (!paused && runtime.StateKnown && runtime.ConsumerTag == null) await StartConsumerAsync(runtime, channel);
         }
         finally
         {

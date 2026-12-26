@@ -60,8 +60,6 @@ public sealed class EventsRabbitMqPluginEntry : ICliPluginEntry
             if (exchange.Length > 0) o.Exchange = exchange;
             if (prefetch > 0) o.Prefetch = prefetch;
             if (scheduleDatabase.Length > 0) o.ScheduleDatabase = scheduleDatabase;
-            // The paused groups live in the plugins' settings file, so a pause survives a restart (contract 28.2); in memory the answer of a pause says it does not
-            if (context.SettingsStore is { } store) o.GroupStates = new ConfigStoreGroupStates(store, context.PluginId);
         });
     }
 }
