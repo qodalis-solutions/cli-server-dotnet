@@ -372,6 +372,8 @@ public sealed class CliConfigService : ICliConfigService
         };
         if (storeKind != null) data["store"] = storeKind;
         if (!string.IsNullOrEmpty(context.Caller?.UserName)) data["user"] = context.Caller.UserName;
+        // The copies that did not save it read the section again (contract 35.2); this one does not
+        if (_services?.GetService<Qodalis.Cli.Events.CliServerInstance>()?.InstanceId is { Length: > 0 } origin) data["origin"] = origin;
         try
         {
             await bus.PublishAsync(CliConfigConstants.ChangedEvent, data, CliEventAudience.WithPermission(CliConfigPermissions.Read),

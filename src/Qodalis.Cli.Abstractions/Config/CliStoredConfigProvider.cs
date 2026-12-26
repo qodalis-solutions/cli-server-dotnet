@@ -80,6 +80,21 @@ public sealed class CliStoredConfigProviderOptions
     public ICliConfigStore? Store { get; init; }
 }
 
+/// <summary>
+/// A provider that can read one of its sections again from its store when another copy of the server changed it (contract 35.2). The core subscribes to
+/// <c>config:changed</c> for every provider that has no <see cref="ReloadSource"/>; a plugin that names itself there subscribes for its own provider.
+/// </summary>
+public interface ICliReloadableConfigProvider
+{
+    string Id { get; }
+
+    /// <summary>The plugin that subscribes to <c>config:changed</c> for this provider (default: the core does).</summary>
+    string? ReloadSource => null;
+
+    /// <summary>Reads the section again and applies what changed; whether anything did. Throws when it cannot, leaving the section as it was.</summary>
+    Task<bool> ReloadSectionAsync(string sectionId, CancellationToken cancellationToken = default);
+}
+
 /// <summary>A provider that keeps its settings in a config store, maybe its own (attached when the server starts).</summary>
 public interface ICliConfigStoreAttachable
 {
@@ -109,7 +124,7 @@ public interface ICliConfigStoreAttachable
 /// }));
 /// </code>
 /// </summary>
-public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICliConfigStoreAttachable
+public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICliConfigStoreAttachable, ICliReloadableConfigProvider
 {
     private readonly List<CliConfigSectionDefinition> _sections;
     private readonly Dictionary<string, CliConfigStoredSection> _cache = new();
@@ -259,6 +274,49 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
         }
         if (section?.AllowCustomKeys == true && stored != null && stored.TryGetValue(key, out var custom)) return custom?.DeepClone();
         return null;
+    }
+
+    /// <summary>
+    /// Reads a section again from the store and runs the <c>Apply</c> of every setting whose effective value changed (another copy of the server saved it,
+    /// contract 35.2). Answers whether anything changed. A store that cannot be read, or an <c>Apply</c> that throws, leaves the section as it was (the
+    /// values already applied are applied back) and throws.
+    /// </summary>
+    public async Task<bool> ReloadSectionAsync(string sectionId, CancellationToken cancellationToken = default)
+    {
+        var section = Section(sectionId);
+        if (section == null) return false;
+        await ReadyAsync();
+        var fresh = await Store.ReadAsync(Id, sectionId, cancellationToken);
+        CliConfigStoredSection? old;
+        lock (_lock) old = _cache.GetValueOrDefault(sectionId);
+        static string Effective(CliConfigStoredSection? stored, CliConfigSettingDefinition setting) =>
+            (stored != null && stored.Values.TryGetValue(setting.Key, out var v) ? v : setting.Default)?.ToJsonString() ?? "null";
+        static JsonNode? Value(CliConfigStoredSection? stored, CliConfigSettingDefinition setting) =>
+            (stored != null && stored.Values.TryGetValue(setting.Key, out var v) ? v : setting.Default)?.DeepClone();
+        var changed = section.Settings.Where(s => s.Mutable && Effective(old, s) != Effective(fresh, s)).ToList();
+        static string All(CliConfigStoredSection? stored) => new JsonObject((stored?.Values ?? new Dictionary<string, JsonNode?>())
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => KeyValuePair.Create(kv.Key, kv.Value?.DeepClone()))).ToJsonString();
+        var custom = section.AllowCustomKeys && All(old) != All(fresh);
+        var done = new List<CliConfigSettingDefinition>();
+        try
+        {
+            foreach (var setting in changed)
+            {
+                setting.Apply?.Invoke(Value(fresh, setting));
+                done.Add(setting);
+            }
+        }
+        catch
+        {
+            foreach (var setting in done)
+            {
+                try { setting.Apply?.Invoke(Value(old, setting)); }
+                catch { /* the old value could not be applied back either: nothing more to do */ }
+            }
+            throw;
+        }
+        lock (_lock) _cache[sectionId] = fresh;
+        return changed.Count > 0 || custom;
     }
 
     /// <summary>

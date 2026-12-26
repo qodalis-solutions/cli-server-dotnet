@@ -306,6 +306,9 @@ public static class MvcBuilderExtensions
         services.AddSingleton(sp => new CliConfigService(sp.GetRequiredService<CliConfigRegistry>(), sp,
             sp.GetService<ILogger<CliConfigService>>()));
         services.AddSingleton<ICliConfigService>(sp => sp.GetRequiredService<CliConfigService>());
+        // Settings saved on another copy are read again here (contract 35.2); the admin plugin does the same for the Console plugins' settings
+        services.TryAddSingleton(sp => new CliConfigReloader(sp.GetRequiredService<CliConfigRegistry>(), sp.GetRequiredService<CliServerInstance>().InstanceId,
+            sp.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Config")));
         services.AddHostedService<CliConfigStartup>();
         services.AddMcpToolProvider<ConfigMcpToolProvider>();
     }
@@ -409,6 +412,8 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
             _remoteLogs?.Start();
             _readiness?.EventsStarted(true);
         }
+        if (bus != null && services.GetService<CliConfigReloader>() is { } reloader)
+            _configReload = bus.Subscribe(CliConfigConstants.ChangedEvent, reloader.Handler("core"), new CliEventSubscribeOptions { Title = CliConfigReloader.Title, System = true });
         try
         {
             if (services.GetService<CliEventCustomTypes>() is { } custom)
@@ -467,6 +472,7 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
     {
         _timerCts?.Cancel();
         _reload?.Dispose();
+        _configReload?.Dispose();
         _readiness?.EventsStarted(false);
         _copies?.Stop();
         _remoteLogs?.Stop();
@@ -478,6 +484,7 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
     private CliRemoteLogs? _remoteLogs;
     private CliReadiness? _readiness;
     private IDisposable? _reload;
+    private IDisposable? _configReload;
     private CancellationTokenSource? _timerCts;
 }
 

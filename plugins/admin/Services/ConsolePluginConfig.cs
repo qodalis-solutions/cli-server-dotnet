@@ -236,7 +236,7 @@ public static partial class ConsolePluginConfigs
 /// (for a rollback); a section reset under the new id is never copied again.
 /// </para>
 /// </summary>
-public sealed class ConsolePluginsConfigProvider : ICliConfigProvider, ICliConfigWriter, ICliConfigStoreAttachable
+public sealed class ConsolePluginsConfigProvider : ICliConfigProvider, ICliConfigWriter, ICliConfigStoreAttachable, ICliReloadableConfigProvider
 {
     private sealed record PluginSection(string Id, string Title, ConsolePluginConfig Config, string? Description);
 
@@ -260,6 +260,25 @@ public sealed class ConsolePluginsConfigProvider : ICliConfigProvider, ICliConfi
 
     /// <summary>Changes are saved to its config store.</summary>
     public CliConfigProviderStorage? Storage { get; } = CliConfigStoreHelpers.StoreStorage();
+
+    /// <summary>The admin plugin subscribes to <c>config:changed</c> for this provider (contract 35.2); the core leaves it to it.</summary>
+    public string? ReloadSource => "admin";
+
+    /// <summary>Another copy changed a section: reads it again from the store. Whether the values differ; a store that cannot be read keeps the old ones and throws.</summary>
+    public async Task<bool> ReloadSectionAsync(string sectionId, CancellationToken cancellationToken = default)
+    {
+        if (Section(sectionId) == null) return false;
+        var fresh = await Store.ReadAsync(Id, sectionId, cancellationToken);
+        CliConfigStoredSection? old;
+        lock (_lock)
+        {
+            old = _cache.GetValueOrDefault(sectionId);
+            _cache[sectionId] = fresh;
+        }
+        static string Json(CliConfigStoredSection s) => new JsonObject(s.Values.OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => KeyValuePair.Create(kv.Key, kv.Value?.DeepClone()))).ToJsonString();
+        return old == null || Json(old) != Json(fresh);
+    }
 
     /// <summary>The store the server attached; null before the provider is registered.</summary>
     public ICliConfigStore? ConfigStore

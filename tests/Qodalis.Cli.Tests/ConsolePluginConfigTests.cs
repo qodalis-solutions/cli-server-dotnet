@@ -78,7 +78,7 @@ public sealed class ConsolePluginConfigTests : IAsyncLifetime
 
     private static List<string> ConfigEventData(Host h)
     {
-        lock (h.ConfigEvents) return h.ConfigEvents.Select(e => System.Text.Json.JsonSerializer.Serialize(e.Data)).ToList();
+        lock (h.ConfigEvents) return h.ConfigEvents.Select(e => System.Text.Json.JsonSerializer.Serialize(e.Data.Where(kv => kv.Key != "origin").ToDictionary(kv => kv.Key, kv => kv.Value))).ToList(); // origin: this copy's id (35.2), a new one on every host
     }
 
     private static string Data(string json) => J(json);
@@ -265,6 +265,7 @@ public sealed class ConsolePluginConfigTests : IAsyncLifetime
         var e = Assert.Single(events);
         Assert.Equal("config:changed", e.Type);
         Assert.Equal("config:read", e.Audience?.Permission);
+        Assert.False(string.IsNullOrEmpty(e.Data["origin"]?.ToString()));
         Assert.Equal(Data("""{"provider":"console-plugins","section":"tickets","keys":["refreshSeconds","mode"],"version":"1","requiresRestart":false,"store":"memory","user":"admin"}"""),
             ConfigEventData(h)[0]);
         var audit = h.Audit.Entries.Single(a => a.Event == "console.plugin.install");
