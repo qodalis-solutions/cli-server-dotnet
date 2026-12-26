@@ -32,6 +32,9 @@ public sealed class FlowActionStepDeps
     public Func<FlowHttpDeps?> Http { get; init; } = () => null;
 
     public Func<IFlowActionFlows?> Flows { get; init; } = () => null;
+
+    /// <summary>The host's parse caches (default: the shared ones).</summary>
+    public Func<FlowExpressionCache?> Expressions { get; init; } = () => null;
 }
 
 /// <summary>The step type <c>custom.&lt;name&gt;</c> of a definition: its settings are the inputs, its <c>Execute</c> renders <c>run</c> and calls the shared actions.</summary>
@@ -78,7 +81,7 @@ public static class FlowActionStep
     {
         var input = InputOf(definition, ctx.Config);
         var json = ctx.Context.ToJson();
-        var options = new FlowEvalOptions { Now = ctx.Now, SecretResolver = ctx.Secrets ?? (_ => null) };
+        var options = new FlowEvalOptions { Now = ctx.Now, Cache = deps.Expressions(), SecretResolver = ctx.Secrets ?? (_ => null) };
         JsonObject run;
         try
         {

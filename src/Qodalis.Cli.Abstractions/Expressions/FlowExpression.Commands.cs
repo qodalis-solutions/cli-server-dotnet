@@ -88,7 +88,7 @@ public static partial class FlowExpression
     public static string RenderCommandTemplate(string template, JsonNode? context, FlowEvalOptions? options = null)
     {
         if (!template.Contains("{{", StringComparison.Ordinal) && !template.Contains('\\')) return template;
-        var parsed = ParseTemplate(template);
+        var parsed = ParseTemplate(template, options?.Cache);
         var skeleton = new StringBuilder();
         var values = new List<string>();
         foreach (var (text, node) in parsed.Parts)

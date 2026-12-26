@@ -303,7 +303,7 @@ public static class FlowValidator
             if (type == "databases.query" && FlowExpression.IsString(config["sql"], out var sql) && sql.Contains("{{", StringComparison.Ordinal))
                 output.Add(Problem("sql_template", "sql is not a template: write @name in the statement and give the value in parameters", id, field: "sql"));
             if (type == "control.waitForEvent" && FlowExpression.IsString(config["filter"], out var filter) && filter.Trim().Length > 0 && !filter.Contains("{{", StringComparison.Ordinal)
-                && FlowExpression.Check(filter) is { } filterError)
+                && FlowExpression.Check(filter, registry.Expressions) is { } filterError)
                 output.Add(Problem("invalid_expression", $"filter: {filterError.Message} (position {filterError.Position})", id, field: "filter"));
             if (type == "control.loop" && FlowExpression.IsString(config["as"], out var loopVar) && loopVar.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(loopVar, @"^[a-z][a-zA-Z0-9_]{0,39}\z"))
                 output.Add(Problem("invalid_field", "as must be a variable name: a letter, then letters, digits and _", id, field: "as"));

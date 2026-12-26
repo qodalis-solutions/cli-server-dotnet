@@ -166,6 +166,7 @@ public static class FlowsBuilderExtensions
                     Executor = () => sp.GetService<ICliPluginCommandExecutor>(),
                     Http = () => new FlowHttpDeps { Action = settings.HttpAction ?? new(), AllowedHosts = settings.HttpAllowedHosts ?? (() => []) },
                     Flows = () => sp.GetRequiredService<IFlowActionFlows>(),
+                    Expressions = () => sp.GetRequiredService<FlowStepRegistry>().Expressions,
                 },
                 Audit = audit(sp),
                 Secrets = sp.GetRequiredService<FlowSecretResolver>(),
@@ -181,6 +182,7 @@ public static class FlowsBuilderExtensions
         builder.Services.AddHostedService(sp =>
         {
             var compiledGraphs = sp.GetRequiredService<CompiledCache>();
+            var expressions = sp.GetRequiredService<FlowStepRegistry>().Expressions;
             return new Qodalis.Cli.Cache.CliLocalCacheRegistrar(sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>(),
             [
                 new Qodalis.Cli.Abstractions.Cache.CliLocalCacheRegistration
@@ -188,12 +190,11 @@ public static class FlowsBuilderExtensions
                     Name = "flows.compiled-graphs", Title = "Compiled flow graphs",
                     Stats = () => new(compiledGraphs.Size, 0, compiledGraphs.Hits, compiledGraphs.Misses), Clear = compiledGraphs.Clear,
                 },
-                // The parse caches are static (one per process, as the expression language is): every host of a process shows the same numbers and clearing one clears them for all.
-                // Not moved into an instance: no host runs two servers in one process in production, and the entry says nothing that a clear would make wrong
+                // The parse caches belong to this host's step registry: another host in the process has its own entries and numbers, and a clear here does not touch it
                 new Qodalis.Cli.Abstractions.Cache.CliLocalCacheRegistration
                 {
                     Name = "flows.expressions", Title = "Parsed expressions and templates",
-                    Stats = () => { var e = Qodalis.Cli.Expressions.FlowExpression.CacheStats(); return new(e.Entries, 0, e.Hits, e.Misses); }, Clear = Qodalis.Cli.Expressions.FlowExpression.ClearCaches,
+                    Stats = () => { var e = expressions.Stats(); return new(e.Entries, 0, e.Hits, e.Misses); }, Clear = expressions.Clear,
                 },
             ]);
         });
@@ -257,6 +258,7 @@ public static class FlowsBuilderExtensions
             EventBus = sp.GetRequiredService<ICliEventBus>(),
             TimeProvider = sp.GetRequiredService<TimeProvider>(),
             Jobs = sp.GetService<ICliJobRegistry>(),
+            Expressions = sp.GetRequiredService<FlowStepRegistry>().Expressions,
             Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"),
             Audit = audit(sp),
             Wake = () => sp.GetService<FlowWorker>()?.Wake(),

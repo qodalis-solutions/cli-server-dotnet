@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Abstractions.Cache;
 using Qodalis.Cli.Expressions;
 using Qodalis.Cli.Cache;
+using Qodalis.Cli.Plugin.Flows;
 using Qodalis.Cli.Plugin.Events.EfCore;
 using Qodalis.Cli.Tests.Config;
 using Qodalis.Cli.Tests.Docker;
@@ -39,8 +40,9 @@ public sealed class CacheRegisteredPluginsTests : ComposeTestBase
         var again = (await h.Post($"/{id}/run", "{}"))["runId"]!.GetValue<string>();
         Assert.Equal("completed", (await h.FinishedAsync(again))["status"]!.GetValue<string>());
         Assert.True(Registered(h.Host.Services)["flows.compiled-graphs"].Entries > 0);
-        // the parse caches are the process's (other tests parse at the same time): clearing them is only checked not to fail
-        Assert.True(await api.ClearAsync(null, null, null, null, false, null, "flows.expressions") >= 0);
+        // the parse caches are this host's own: clearing them empties exactly its entries
+        Assert.True(await api.ClearAsync(null, null, null, null, false, null, "flows.expressions") > 0);
+        Assert.Equal(0, Registered(h.Host.Services)["flows.expressions"].Entries);
         var root = (CliCache)cache;
         var host = h.Host;
         await host.StopAsync();
@@ -48,9 +50,37 @@ public sealed class CacheRegisteredPluginsTests : ComposeTestBase
     }
 
     [Fact]
-    public void TheExpressionCaches_CountHitsAndMisses_AndClear()
+    public async Task TheExpressionCaches_BelongToTheirHost_TwoHostsInOneProcess_NeitherSeesTheOthersEntriesHitsOrAClear()
     {
-        // The caches are the process's and other tests parse at the same time: counters only grow, and a cleared entry is a new object
+        await using var a = await FlowsApiHost.StartAsync();
+        await using var b = await FlowsApiHost.StartAsync();
+        Assert.NotSame(a.Service<FlowStepRegistry>().Expressions, b.Service<FlowStepRegistry>().Expressions);
+        var bBefore = Registered(b.Host.Services)["flows.expressions"];
+        var id = await a.MakeAsync("hello", publish: true);
+        await a.FinishedAsync((await a.Post($"/{id}/run", """{"input":{"name":"Ana"}}"""))["runId"]!.GetValue<string>());
+        // A parsed and ran: it shows entries and misses; B shows nothing of it
+        var aRow = Registered(a.Host.Services)["flows.expressions"];
+        Assert.True(aRow.Entries > 0);
+        Assert.True(aRow.Misses > 0);
+        var bAfter = Registered(b.Host.Services)["flows.expressions"];
+        Assert.Equal((bBefore.Entries, bBefore.Hits, bBefore.Misses), (bAfter.Entries, bAfter.Hits, bAfter.Misses));
+        // the same flow on B fills B's own entries (its misses, not a hit on A's parse)
+        var idB = await b.MakeAsync("hello", publish: true);
+        await b.FinishedAsync((await b.Post($"/{idB}/run", """{"input":{"name":"Ana"}}"""))["runId"]!.GetValue<string>());
+        var bRow = Registered(b.Host.Services)["flows.expressions"];
+        Assert.True(bRow.Entries > 0);
+        Assert.True(bRow.Misses > bBefore.Misses);
+        // a clear on A leaves B as it was
+        var bEntries = bRow.Entries;
+        Assert.True(await a.Service<CliCacheApi>().ClearAsync(null, null, null, null, false, null, "flows.expressions") > 0);
+        Assert.Equal(0, Registered(a.Host.Services)["flows.expressions"].Entries);
+        Assert.Equal(bEntries, Registered(b.Host.Services)["flows.expressions"].Entries);
+    }
+
+    [Fact]
+    public void TheSharedExpressionCaches_CountHitsAndMisses_AndClear()
+    {
+        // The shared caches (callers that name none) are the process's and other tests parse at the same time: counters only grow, and a cleared entry is a new object
         var source = "g" + Guid.NewGuid().ToString("N") + ".x + 2";
         var before = FlowExpression.CacheStats();
         var first = FlowExpression.Parse(source);

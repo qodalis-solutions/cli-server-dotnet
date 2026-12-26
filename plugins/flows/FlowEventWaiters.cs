@@ -71,7 +71,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
         if (FlowModel.ParseDuration(c["timeout"]) is not { } ms) throw new FlowStepException("config_error", "timeout must be a duration such as 30s, 5m or 2d");
         if (ms > FlowControlSteps.MaxWaitMs) throw new FlowStepException("config_error", "a wait is at most 30 days");
         var filter = FlowExpression.IsString(c["filter"], out var f) && f.Trim().Length > 0 ? f : null;
-        if (filter != null) _ = FlowExpression.Parse(filter);
+        if (filter != null) _ = FlowExpression.Parse(filter, _service().Expressions);
         var match = c["match"] is JsonObject m && m.Count > 0 ? m : null;
         var until = ctx.Now().AddMilliseconds(ms);
         var info = new JsonObject { ["until"] = FlowTime.Iso(until), ["permissions"] = new JsonArray([.. ctx.Caller.Permissions.Select(p => (JsonNode)JsonValue.Create(p)!)]) };
@@ -159,7 +159,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
                     // What the run may read is checked now, from what it held when it parked
                     if (CliEventPolicy.CheckTrigger(catalog?.Find(e.Type), p => CliPermissionMatcher.HasPermission(permissions, p)) != null) continue;
                     var json = Describe(e);
-                    if (!Matches(info, json, e)) continue;
+                    if (!Matches(info, json, e, _service().Expressions)) continue;
                     try
                     {
                         await _service().SignalAsync(wait.RunId, wait.StepId, int.TryParse(wait.TokenId, out var visit) ? visit : 1, new FlowSignalResult("out", new JsonObject { ["event"] = json.DeepClone() }), _cts.Token);
@@ -196,7 +196,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
         }
     }
 
-    private static bool Matches(JsonObject? info, JsonObject json, CliEvent e)
+    private static bool Matches(JsonObject? info, JsonObject json, CliEvent e, FlowExpressionCache cache)
     {
         if (info?["match"] is JsonObject match && match.Count > 0 && !MatchEntries(match).All(m => SameValue(ValueAt(json, m.Path), m.Value, Exists(json, m.Path)))) return false;
         if (info != null && FlowExpression.IsString(info["filter"], out var filter) && filter.Trim().Length > 0)
@@ -204,7 +204,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
             try
             {
                 var root = new JsonObject { ["event"] = json.DeepClone(), ["data"] = json["data"]?.DeepClone(), ["id"] = e.Id, ["timestamp"] = json["timestamp"]?.DeepClone(), ["source"] = e.Source };
-                if (!FlowExpression.IsTruthy(FlowExpression.Evaluate(FlowExpression.Parse(filter), root))) return false;
+                if (!FlowExpression.IsTruthy(FlowExpression.Evaluate(FlowExpression.Parse(filter, cache), root))) return false;
             }
             catch
             {

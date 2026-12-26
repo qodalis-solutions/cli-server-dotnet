@@ -41,7 +41,7 @@ public sealed class FlowTriggerIndex
     /// <summary>Event triggers left out because their filter does not parse (flow id to the name and the message).</summary>
     public IReadOnlyDictionary<string, (string Name, string Message)> BadFilters => _state.BadFilters;
 
-    public void Rebuild(IReadOnlyList<FlowTriggerRow> rows)
+    public void Rebuild(IReadOnlyList<FlowTriggerRow> rows, FlowExpressionCache? cache = null)
     {
         var exact = new Dictionary<string, List<EventTriggerEntry>>(StringComparer.Ordinal);
         var namespaces = new Dictionary<string, List<EventTriggerEntry>>(StringComparer.Ordinal);
@@ -58,7 +58,7 @@ public sealed class FlowTriggerIndex
             {
                 try
                 {
-                    filter = FlowExpression.Parse(row.Trigger.Filter);
+                    filter = FlowExpression.Parse(row.Trigger.Filter, cache);
                 }
                 catch (Exception ex)
                 {
@@ -107,6 +107,9 @@ public sealed class FlowTriggersOptions
     public required ICliEventBus EventBus { get; init; }
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
     public FlowTriggerIndex? Index { get; init; }
+
+    /// <summary>The host's parse caches the filters are parsed into (default: the shared ones).</summary>
+    public FlowExpressionCache? Expressions { get; init; }
 
     /// <summary>The event catalog: what a type's audience says about the flows that may be started by it (contract 3A.1).</summary>
     public Func<ICliEventCatalog?>? Catalog { get; init; }
@@ -393,7 +396,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 var rows = await _store.ListTriggerFlowsAsync(_cts.Token);
                 if (!_stopped)
                 {
-                    Index.Rebuild(rows);
+                    Index.Rebuild(rows, _options.Expressions);
                     _stamp = stamp;
                     ReconcileJobs();
                     foreach (var (flowId, entry) in Index.BadFilters)
