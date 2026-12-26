@@ -14,7 +14,7 @@ using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Events;
 
-/// <summary>CPU and memory of this process for a heartbeat: the status page's sampler when the admin plugin shares it, else the same calculation here.</summary>
+/// <summary>CPU (percent of one core, as <c>cpuUsagePercent</c> of <c>GET /status</c>) and memory (MB) of this process for a heartbeat: the status page's sampler when the admin plugin shares it, else the same calculation here.</summary>
 public sealed class CliCopiesStatus(TimeProvider time, Func<(double? Cpu, double? Memory)?>? shared)
 {
     /// <summary>The plugin service the admin plugin sets: its latest sample (the one <c>GET /status</c> reports).</summary>
@@ -177,7 +177,7 @@ public class CliCopiesController(CliCopiesService copies, CliReadiness readiness
                 instanceId = c.InstanceId, self = c.Self, role = c.Role, version = c.Version, startedAt = c.StartedAt, host = c.Host, heartbeatAge = c.HeartbeatAge, plugins = c.Plugins,
                 runs = new { jobs = c.Runs.Jobs, flows = c.Runs.Flows, outbox = c.Runs.Outbox, groups = c.Runs.Groups },
                 health = c.Health.Select(h => h.Error == null ? (object)new { id = h.Id, name = h.Name } : new { id = h.Id, name = h.Name, error = h.Error }),
-                status = new { cpu = c.Cpu, memory = c.Memory },
+                status = c.Cores is { } cores ? (object)new { cpu = c.Cpu, cores, memory = c.Memory } : new { cpu = c.Cpu, memory = c.Memory },
             }),
             problems = copies.Problems().Select(p => new { kind = p.Kind, key = p.Key, title = p.Title, detail = p.Detail, since = CliCopyHeartbeats.Iso(DateTimeOffset.FromUnixTimeMilliseconds(p.Since)) }),
         });

@@ -141,6 +141,21 @@ public sealed class EventCopiesApiTests
     }
 
     [Fact]
+    public async Task TheCpuUnit_IsPercentOfOneCore_AndTheCoresAreShown_InTheCopiesListAndTheStatus()
+    {
+        await using var h = await ConfigTestHost.StartAsync(admin: true);
+        await h.SignInAdminAsync();
+        var copies = await Get(h.Client, "/status/copies");
+        Assert.Equal(HttpStatusCode.OK, copies.Status);
+        var self = copies.Body.GetProperty("items")[0].GetProperty("status");
+        Assert.Equal(Environment.ProcessorCount, self.GetProperty("cores").GetInt32());
+        Assert.True(self.TryGetProperty("cpu", out _) && self.TryGetProperty("memory", out _));
+        var status = await Get(h.Client, "/status");
+        Assert.Equal(Environment.ProcessorCount, status.Body.GetProperty("cpuCores").GetInt32());
+        Assert.True(status.Body.TryGetProperty("cpuUsagePercent", out _));
+    }
+
+    [Fact]
     public void TheRoutePolicy_KnowsTheNewRoutes()
     {
         Assert.True(CliRoutePolicy.Resolve("GET", "/api/v1/qcli/status/live").IsPublic);

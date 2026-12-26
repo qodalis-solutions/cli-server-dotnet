@@ -18,6 +18,9 @@ public sealed class CliCopiesSource
     public required Func<IReadOnlyList<CliHeartbeatHealth>> Failing { get; init; }
     public required Func<(double? Cpu, double? Memory)> Status { get; init; }
 
+    /// <summary>The cores this process may use (what to divide <c>status.cpu</c> by for a share of the machine).</summary>
+    public Func<int?> Cores { get; init; } = () => Math.Max(1, Environment.ProcessorCount);
+
     /// <summary>The events service is failing now.</summary>
     public required Func<bool> EventsFailing { get; init; }
 
@@ -27,7 +30,7 @@ public sealed class CliCopiesSource
 
 /// <summary>One copy as <c>GET /status/copies</c> lists it.</summary>
 public sealed record CliCopyInfo(string InstanceId, bool Self, string Role, string Version, string StartedAt, string Host, int HeartbeatAge, IReadOnlyList<string> Plugins, CliHeartbeatRuns Runs,
-    IReadOnlyList<CliHeartbeatHealth> Health, double? Cpu, double? Memory);
+    IReadOnlyList<CliHeartbeatHealth> Health, double? Cpu, double? Memory, int? Cores = null);
 
 /// <summary>Keeps the last heartbeat of every copy, publishes this copy's, and finds what is wrong with the set (contract 29.1).</summary>
 public sealed class CliCopiesService : IDisposable
@@ -124,7 +127,7 @@ public sealed class CliCopiesService : IDisposable
         return new CliHeartbeat(_bus.InstanceId, _source.Role, _source.Version, CliCopyHeartbeats.Iso(DateTimeOffset.FromUnixTimeMilliseconds(_startedAt)), Host,
             [.. _source.Plugins().Take(CliCopyLimits.Plugins)],
             new CliHeartbeatRuns(runs.Jobs, runs.Flows, runs.Outbox, [.. _bus.ConsumedGroups().Take(CliCopyLimits.Groups)]),
-            [.. _source.Failing().Take(CliCopyLimits.Health)], status.Cpu, status.Memory, published, delivered, failed, groups, types);
+            [.. _source.Failing().Take(CliCopyLimits.Health)], status.Cpu, status.Memory, published, delivered, failed, groups, types, _source.Cores());
     }
 
     /// <summary>A heartbeat from the transport: dropped (and counted) when it is not valid. Data from a peer is untrusted.</summary>
@@ -196,7 +199,7 @@ public sealed class CliCopiesService : IDisposable
         var now = Now();
         var own = Build();
         CliCopyInfo Info(CliHeartbeat hb, bool self, long at) => new(hb.InstanceId, self, hb.Role, hb.Version, hb.StartedAt, hb.Host, self ? 0 : (int)Math.Max(0, Math.Round((now - at) / 1000.0, MidpointRounding.AwayFromZero)),
-            hb.Plugins, hb.Runs, hb.Health, hb.Cpu, hb.Memory);
+            hb.Plugins, hb.Runs, hb.Health, hb.Cpu, hb.Memory, hb.Cores);
         List<CliCopyInfo> others;
         lock (_lock)
         {

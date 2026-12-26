@@ -48,7 +48,7 @@ public sealed record CliHeartbeatHealth(string Id, string Name, string? Error);
 public sealed record CliHeartbeat(
     string InstanceId, string Role, string Version, string StartedAt, string Host, IReadOnlyList<string> Plugins, CliHeartbeatRuns Runs,
     IReadOnlyList<CliHeartbeatHealth> Health, double? Cpu, double? Memory, double Published, double Delivered, double Failed,
-    IReadOnlyList<CliHeartbeatGroup> Groups, IReadOnlyList<(string Type, double Published)> Types)
+    IReadOnlyList<CliHeartbeatGroup> Groups, IReadOnlyList<(string Type, double Published)> Types, int? Cores = null)
 {
     private static JsonNode? Flag(bool? v) => v is { } b ? JsonValue.Create(b) : null;
     private static JsonNode? Num(double? v) => v is { } n ? JsonValue.Create(n) : null;
@@ -69,7 +69,8 @@ public sealed record CliHeartbeat(
             if (h.Error != null) o["error"] = h.Error;
             return (JsonNode?)o;
         })]),
-        ["status"] = new JsonObject { ["cpu"] = Num(Cpu), ["memory"] = Num(Memory) },
+        // `cpu` is percent of ONE core (it can exceed 100; divide by `cores` for the machine's share), `memory` the resident MB, like `GET /status`; `cores` is left out by an older copy
+        ["status"] = Cores is { } cores ? new JsonObject { ["cpu"] = Num(Cpu), ["cores"] = cores, ["memory"] = Num(Memory) } : new JsonObject { ["cpu"] = Num(Cpu), ["memory"] = Num(Memory) },
         ["events"] = new JsonObject
         {
             ["published"] = Published, ["delivered"] = Delivered, ["failed"] = Failed,
@@ -138,7 +139,7 @@ public static partial class CliCopyHeartbeats
             [.. List(o["plugins"]).Take(CliCopyLimits.Plugins).Select(p => Clean(p, 200)).Where(p => p.Length > 0)],
             new CliHeartbeatRuns(Flag(runs?["jobs"]), Flag(runs?["flows"]), Flag(runs?["outbox"]),
                 [.. List(runs?["groups"]).Take(CliCopyLimits.Groups).Select(g => Clean(g, 100)).Where(g => g.Length > 0)]),
-            health, OrNull(status?["cpu"]), OrNull(status?["memory"]), Count(events?["published"]), Count(events?["delivered"]), Count(events?["failed"]), groups, types), null);
+            health, OrNull(status?["cpu"]), OrNull(status?["memory"]), Count(events?["published"]), Count(events?["delivered"]), Count(events?["failed"]), groups, types, OrNull(status?["cores"]) is { } cores ? (int)Math.Min(int.MaxValue, Math.Floor(cores)) : null), null);
     }
 
     /// <summary>The size of the data as sent (UTF-8 bytes of its JSON).</summary>
