@@ -150,6 +150,12 @@ internal sealed class IdentityHost(IdentityService service, AuthService auth, Id
         return base.StartAsync(cancellationToken);
     }
 
+    public override Task StopAsync(CancellationToken cancellationToken)
+    {
+        service.ClearHealth();
+        return base.StopAsync(cancellationToken);
+    }
+
     public override void Dispose()
     {
         _subscription?.Dispose();

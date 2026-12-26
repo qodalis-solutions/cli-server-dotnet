@@ -64,11 +64,15 @@ public sealed class IdentityService
     private readonly IdentityRateLimiter _confirmLimiter = new(IntentRateLimit);
     private readonly List<string> _allowedOrigins;
     private readonly string? _publicUrl;
+    // The health list (contract 37): one entry per sign-in provider, identity:<provider id>, unknown until its first profile read
+    private readonly Qodalis.Cli.Abstractions.Health.ICliServiceHealth? _health;
+    private readonly ConcurrentDictionary<string, Qodalis.Cli.Abstractions.Health.CliPluginHealthHandle> _healthHandles = new();
 
     public IdentityService(AuthService auth, UsersService users, IUserStore userStore, UsersModuleOptions usersOptions, IpRateLimiter ip,
         ICliIdentityStore store, IdentityOptions options, IdentitySettingsSource settings, IEnumerable<ICliIdentityProvider> providers,
-        ILogger<IdentityService> logger, TimeProvider? time = null)
+        ILogger<IdentityService> logger, TimeProvider? time = null, Qodalis.Cli.Abstractions.Health.ICliServiceHealth? health = null)
     {
+        _health = health;
         _auth = auth;
         _users = users;
         _userStore = userStore;
@@ -109,6 +113,15 @@ public sealed class IdentityService
         ValidateProvider(provider);
         if (_providers.Any(p => p.Id == provider.Id)) throw new InvalidOperationException($"[identity] provider already registered: {provider.Id}");
         _providers.Add(provider);
+        if (_health != null)
+            _healthHandles[provider.Id] = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(_health, $"identity:{provider.Id}", $"Sign-in: {provider.Title}", $"{provider.Title} sign-in");
+    }
+
+    /// <summary>Takes the providers out of the health list (the plugin stops).</summary>
+    public void ClearHealth()
+    {
+        foreach (var handle in _healthHandles.Values) handle.Unregister();
+        _healthHandles.Clear();
     }
 
     /// <summary>Every registered provider, in registration order.</summary>
@@ -294,13 +307,21 @@ public sealed class IdentityService
             try
             {
                 profile = NormalizeProfile(await provider.ProfileAsync(new IdentityProfileContext(RedirectUri(http, providerId), query, attempt.Verifier), http.RequestAborted));
+                if (_healthHandles.TryGetValue(providerId, out var answered)) answered.Ok();
             }
             catch (IdentityProviderException ex) when (IdentityErrorCodes.All.Contains(ex.Code))
             {
+                // A refusal about the person (a code they cannot use) says the provider answered; provider_error is the provider failing
+                if (_healthHandles.TryGetValue(providerId, out var handle))
+                {
+                    if (ex.Code == IdentityErrorCodes.ProviderError) handle.Failing(ex.Message);
+                    else handle.Ok();
+                }
                 return await Failed(ex.Code);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                if (_healthHandles.TryGetValue(providerId, out var handle)) handle.Failing(ex.Message);
                 _logger.LogError("[identity] {Provider}: the profile could not be read: {Message}", providerId, ex.Message);
                 return await Failed(IdentityErrorCodes.ProviderError);
             }
