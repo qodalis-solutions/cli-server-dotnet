@@ -38,6 +38,7 @@ public sealed class EventStatsTests
     public static IEnumerable<object[]> OrderingCases() => Cases("ordering");
     public static IEnumerable<object[]> BusiestCases() => Cases("busiest");
     public static IEnumerable<object[]> WindowCases() => Cases("windows");
+    public static IEnumerable<object[]> BusiestTierCases() => Cases("busiestTiers");
 
     private static CliStatsPoint Point(JsonNode p) => new((long)p[0]!, (long)p[1]!, (long)p[2]!, (long)p[3]!, (long)p[4]!, (long)p[5]!, (long)p[6]!);
 
@@ -88,7 +89,7 @@ public sealed class EventStatsTests
         var limits = c["limits"]!;
         var actual = new JsonObject
         {
-            ["types"] = JsonSerializer.SerializeToNode(CliEventStatsMath.OrderTypes(types).Take((int)limits["types"]!).ToList(), Web),
+            ["types"] = JsonSerializer.SerializeToNode(CliEventStatsMath.OrderTypes(types, limits["includeInternal"]?.GetValue<bool>() ?? true).Take((int)limits["types"]!).ToList(), Web),
             ["subscribers"] = JsonSerializer.SerializeToNode(CliEventStatsMath.OrderSubscribers(subscribers).Take((int)limits["subscribers"]!).ToList(), Web),
         };
         SameJson(c["expected"], actual, name);
@@ -101,6 +102,17 @@ public sealed class EventStatsTests
         var c = Section("busiest")[index]!;
         var candidates = ((JsonArray)c["candidates"]!).Select(x => ((string)x!["name"]!, (long)x["activity"]!, (long)x["backlog"]!)).ToList();
         var busiest = CliEventStatsMath.Busiest(candidates, x => x.Item1, x => x.Item2, x => x.Item3, (int)c["n"]!);
+        var actual = new JsonArray([.. busiest.Select(b => (JsonNode)new JsonObject { ["name"] = b.Item1, ["activity"] = b.Item2, ["backlog"] = b.Item3 })]);
+        SameJson(c["expected"], actual, name);
+    }
+
+    [Theory]
+    [MemberData(nameof(BusiestTierCases))]
+    public void Vectors_BusiestTiers(int index, string name)
+    {
+        var c = Section("busiestTiers")[index]!;
+        var tiers = ((JsonArray)c["tiers"]!).Select(t => ((JsonArray)t!).Select(x => ((string)x!["name"]!, (long)x["activity"]!, (long)x["backlog"]!)).ToList()).ToList();
+        var busiest = CliEventStatsMath.BusiestTiered(tiers, x => x.Item1, x => x.Item2, x => x.Item3, (int)c["n"]!);
         var actual = new JsonArray([.. busiest.Select(b => (JsonNode)new JsonObject { ["name"] = b.Item1, ["activity"] = b.Item2, ["backlog"] = b.Item3 })]);
         SameJson(c["expected"], actual, name);
     }
@@ -646,5 +658,60 @@ public sealed class EventStatsTests
         var one = Assert.Single(cache);
         Assert.Equal((2, "Forgets cached sign-ins"), (one.GetProperty("count").GetInt32(), one.GetProperty("title").GetString()));
         Assert.False(body.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("key").GetString() == "other~user%3A%2A").TryGetProperty("count", out _));
+    }
+
+    // ------------------------------------------------------------------ internal traffic (contract 27)
+
+    [Fact]
+    public void TheBusiest50History_PrefersDeclaredPublicTypes_ThenDeclaredInternal_ThenUndeclared()
+    {
+        var stats = new CliEventStats(T0) { Declared = _ => true, Internal = type => type.StartsWith("int:", StringComparison.Ordinal) };
+        for (var i = 0; i < 30; i++) for (var n = 0; n < 100; n++) stats.Publish($"int:{i}", T0);
+        for (var i = 0; i < 45; i++) stats.Publish($"pub:{i}", T0);
+        stats.Sample(new CliStatsSampleInput(T0 + 10_000, NoGauges));
+        var t = T0 / 1000;
+        bool Has(string type) => stats.History(CliStatsKind.Type, type, t, t + 100, 10) != null;
+        Assert.All(Enumerable.Range(0, 45), i => Assert.True(Has($"pub:{i}")));
+        Assert.Equal(CliEventStatsMath.BusiestPerInterval - 45, Enumerable.Range(0, 30).Count(i => Has($"int:{i}")));
+    }
+
+    [Fact]
+    public async Task ALocalEvent_IsNotPublishedTraffic_NoCounterNoTotal()
+    {
+        var bus = new CliEventBus();
+        var seen = 0;
+        bus.Subscribe("log:*", (_, _) => { seen++; return Task.CompletedTask; });
+        await bus.PublishAsync("log:entry", new { level = "INFO" }, null, new CliEventPublishOptions(Local: true));
+        await bus.PublishAsync("real:event");
+        Assert.Equal(1, seen);
+        Assert.Null(bus.Stats!.TypeCounter("log:entry"));
+        Assert.Equal((1L, 0L), (bus.Stats.Totals().Published, bus.Stats.Totals().Delivered));
+        Assert.Equal(1, bus.Stats.TypeCounter("real:event")!.Published);
+    }
+
+    [Fact]
+    public async Task TheRows_CarryInternalForADeclaredInternalType_AndInternalZeroLeavesThemOut_ButNotOutOfTheTotals()
+    {
+        await using var h = await ConfigTestHost.StartAsync();
+        var bus = h.Service<CliEventBus>();
+        for (var i = 0; i < 5; i++) await bus.PublishAsync("server:heartbeat", new { n = i });
+        await bus.PublishAsync("order:created", new { });
+        static JsonElement? Row(JsonElement body, string type) => body.GetProperty("types").EnumerateArray().Cast<JsonElement?>().FirstOrDefault(r => r!.Value.GetProperty("type").GetString() == type);
+        var (_, all) = await Get(h.Client, $"{E}/stats?types=100");
+        Assert.True(Row(all, "server:heartbeat")!.Value.GetProperty("internal").GetBoolean());
+        Assert.NotNull(Row(all, "order:created"));
+        Assert.False(Row(all, "order:created")!.Value.TryGetProperty("internal", out _));
+        foreach (var q in new[] { "internal=0", "internal=false" })
+        {
+            var (_, body) = await Get(h.Client, $"{E}/stats?types=100&{q}");
+            Assert.Null(Row(body, "server:heartbeat"));
+            Assert.NotNull(Row(body, "order:created"));
+            Assert.Equal(all.GetProperty("totals").GetProperty("published").GetInt64(), body.GetProperty("totals").GetProperty("published").GetInt64());
+        }
+        foreach (var q in new[] { "internal=1", "internal=true" })
+            Assert.NotNull(Row((await Get(h.Client, $"{E}/stats?types=100&{q}")).Item2, "server:heartbeat"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Get(h.Client, $"{E}/stats?internal=maybe")).Status);
+        var (_, one) = await Get(h.Client, $"{E}/types/server:heartbeat/stats");
+        Assert.True(one.GetProperty("internal").GetBoolean());
     }
 }
