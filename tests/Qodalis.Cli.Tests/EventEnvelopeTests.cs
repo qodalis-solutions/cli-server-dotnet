@@ -119,7 +119,7 @@ public sealed partial class EventEnvelopeTests
     [Fact]
     public async Task ForSource_SubscribingThroughTheWrappedBusWorksAndUnsubscribes()
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         var wrapped = bus.ForSource("p");
         var seen = new List<(string, string)>();
         var subscription = wrapped.Subscribe("a:*", (e, _) =>

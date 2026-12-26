@@ -471,7 +471,7 @@ public abstract class EfCoreEventTransportContract : IAsyncLifetime
         var (probe, _) = Copy("probe");
         var real = _providers[0].GetRequiredService<IDbContextFactory<EventsDbContext>>();
         var transport = new EfCoreEventTransport(new FlakyFactory(real, 3), new EfCoreEventTransportOptions { PollMs = 20, RetryDelay = _ => TimeSpan.FromMilliseconds(80) });
-        var bus = new CliEventBus(null, null, new CliEventBusOptions { InstanceId = "late-db", Transport = transport });
+        await using var bus = new CliEventBus(null, null, new CliEventBusOptions { InstanceId = "late-db", Transport = transport });
         _buses.Add(bus);
         var seen = 0;
         bus.Subscribe("t:*", (_, _) => { Interlocked.Increment(ref seen); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "t.late" });

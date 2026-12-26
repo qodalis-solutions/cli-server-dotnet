@@ -122,7 +122,7 @@ public sealed class EventQueuesVectorTests
     [Fact]
     public async Task GroupDeclarations_ThePlaceTheyAreTakenFrom_AndTheAnswersOfTheActions()
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         var section = (JsonObject)Section("groupDeclarations");
         foreach (var node in (JsonArray)section["cases"]!)
         {

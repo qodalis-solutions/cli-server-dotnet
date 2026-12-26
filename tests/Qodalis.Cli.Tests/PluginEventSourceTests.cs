@@ -26,7 +26,7 @@ public sealed class PluginEventSourceTests
     [Fact]
     public async Task TheJobsScheduler_PublishesAsTheJobsPlugin()
     {
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         using var recorder = new EventRecorder(bus);
         var scheduler = new CliJobScheduler(new InMemoryJobStorageProvider(), bus, NullLogger<CliJobScheduler>.Instance);
         scheduler.Register(new OkJob(), new CliJobOptions { Id = "ok", Interval = TimeSpan.FromHours(1) });
@@ -41,7 +41,7 @@ public sealed class PluginEventSourceTests
     {
         var manager = new Mock<ICliJobManager>();
         manager.Setup(m => m.GetJobAsync("custom", It.IsAny<CancellationToken>())).ReturnsAsync(new CliJobInfo { Id = "custom", Name = "custom" });
-        var bus = new CliEventBus();
+        await using var bus = new CliEventBus();
         using var recorder = new EventRecorder(bus);
         await new CliJobsController(manager.Object, bus).TriggerJob("custom", CancellationToken.None);
         Assert.Equal("Qodalis.Cli.Plugin.Jobs", Assert.Single(recorder.Events).Source);

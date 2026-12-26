@@ -299,7 +299,7 @@ public sealed class EventQueuesTests
     [Fact]
     public async Task ADurableTransportWithoutADatabase_RefusesADelay_AndALocalEventCannotBeDelayed()
     {
-        var bus = new CliEventBus(null, null, new CliEventBusOptions { Transport = new DurableWithoutStore() });
+        await using var bus = new CliEventBus(null, null, new CliEventBusOptions { Transport = new DurableWithoutStore() });
         await bus.StartAsync();
         var refused = await Assert.ThrowsAsync<CliEventScheduleException>(() => bus.PublishCheckedAsync("x:y", null, null, Later(DateTimeOffset.UtcNow.AddMinutes(1))));
         Assert.Equal((409, "delay_needs_database"), (refused.Status, refused.Code));

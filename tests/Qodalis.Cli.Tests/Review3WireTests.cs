@@ -33,7 +33,7 @@ public sealed class Review3MemoryTransportTests
     [Fact]
     public async Task ABacklogOfParallelGroupDeliveries_IsDrainedIteratively_NotOneStackLevelPerEntry()
     {
-        var bus = new Qodalis.Cli.Services.CliEventBus();
+        await using var bus = new Qodalis.Cli.Services.CliEventBus();
         var gate = new TaskCompletionSource();
         var seen = 0;
         bus.Subscribe("t:*", async (e, _) =>
@@ -54,7 +54,7 @@ public sealed class Review3DataLimitTests
     [Fact]
     public async Task AStringHeldAsAJsonElement_CountsByItsLength()
     {
-        var bus = new Qodalis.Cli.Services.CliEventBus();
+        await using var bus = new Qodalis.Cli.Services.CliEventBus();
         var delivered = new List<string>();
         bus.Subscribe("t:*", (e, _) => { lock (delivered) delivered.Add(e.Type); return Task.CompletedTask; });
         await bus.StartAsync();
@@ -143,7 +143,7 @@ public sealed class Review3BusStartTests
     public async Task AGroupAddThatFailsOnTheRunningTransport_IsTriedAgain()
     {
         var transport = new SwitchTransport { FailAdds = 2 };
-        var bus = new Qodalis.Cli.Services.CliEventBus(null, null, new Qodalis.Cli.Services.CliEventBusOptions { Transport = transport });
+        await using var bus = new Qodalis.Cli.Services.CliEventBus(null, null, new Qodalis.Cli.Services.CliEventBusOptions { Transport = transport });
         await bus.StartAsync();
         bus.Subscribe("t:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "t.late" });
         for (var i = 0; i < 200 && transport.Added.Count == 0; i++) await Task.Delay(50);
@@ -156,7 +156,7 @@ public sealed class Review3BusStartTests
         for (var round = 0; round < 20; round++)
         {
             var transport = new SwitchTransport();
-            var bus = new Qodalis.Cli.Services.CliEventBus(null, null, new Qodalis.Cli.Services.CliEventBusOptions { Transport = transport });
+            await using var bus = new Qodalis.Cli.Services.CliEventBus(null, null, new Qodalis.Cli.Services.CliEventBusOptions { Transport = transport });
             var start = Task.Run(() => bus.StartAsync());
             var work = Task.Run(async () =>
             {
@@ -304,7 +304,7 @@ public sealed class Review3BackgroundLoopTests
         var time = new Qodalis.Cli.Tests.Helpers.FakeTimeProvider();
         var store = new FlakyStore();
         var catalog = new Qodalis.Cli.Events.CliEventCatalog();
-        var bus = new Qodalis.Cli.Services.CliEventBus();
+        await using var bus = new Qodalis.Cli.Services.CliEventBus();
         var custom = new Qodalis.Cli.Events.CliEventCustomTypes(catalog, () => store);
         var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
             .AddSingleton(bus).AddSingleton(custom).AddSingleton<TimeProvider>(time).AddSingleton<Qodalis.Cli.Abstractions.Events.ICliEventCatalog>(catalog).BuildServiceProvider();
