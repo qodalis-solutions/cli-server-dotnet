@@ -42,6 +42,9 @@ public sealed class FlowStepDeps
     /// <summary>The view of the cache namespace <c>flows.steps</c> that keeps step results (the <c>cache</c> option of <c>action.http</c> and <c>action.command</c>); null: the option is ignored.</summary>
     public Func<Qodalis.Cli.Abstractions.Cache.ICliCache?>? StepCache { get; init; }
 
+    /// <summary>The key the step cache's entry keys are keyed with (contract 39); null: the <c>cache</c> option is ignored.</summary>
+    public Func<Task<byte[]?>>? StepCacheKey { get; init; }
+
     /// <summary>The server's cache service for the <c>cache.invalidate</c> step; the type is unavailable without it.</summary>
     public Func<Qodalis.Cli.Abstractions.Cache.ICliCache?>? CacheService { get; init; }
 

@@ -121,7 +121,11 @@ public sealed class FlowsStepCacheRunTests
         var keys = (await ((CliCache)rig.Host.Service<ICliCache>()).KeysAsync("flows.steps", "", 1, 10)).Items;
         static string Sha(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
         var request = "{\"body\":null,\"headers\":{},\"method\":\"GET\",\"url\":\"https://desk.example/rate\"}";
-        Assert.Equal($"flows.steps:{flow.Id}:{run.FlowVersion}:act:{Sha("rate-EUR\0" + Sha(request))}", Assert.Single(keys).Key);
+        // The name is a HMAC-SHA-256 keyed with the kept key (contract 39), not the sha256 of the old scheme
+        var secret = Convert.FromBase64String((await rig.Host.Service<ICliCache>().GetAsync<string>("flows.steps-key:key")).Value!);
+        var mac = Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(secret, System.Text.Encoding.UTF8.GetBytes("rate-EUR\0" + Sha(request)))).ToLowerInvariant();
+        Assert.Equal($"flows.steps:{flow.Id}:{run.FlowVersion}:act:{mac}", Assert.Single(keys).Key);
+        Assert.NotEqual($"flows.steps:{flow.Id}:{run.FlowVersion}:act:{Sha("rate-EUR\0" + Sha(request))}", keys[0].Key);
         Assert.Equal([$"flows.steps:flow:{flow.Id}"], Assert.Single(keys).Tags);
     }
 
@@ -176,5 +180,66 @@ public sealed class FlowsStepCacheRunTests
         Assert.NotNull(entry);
         Assert.Contains("cache.invalidate", entry!.Description);
         Assert.Equal("Flows", entry.Group);
+    }
+
+    // ------------------------------------------------------------------ the key of the step cache stays secret (contract 39)
+
+    private static async Task<string> BodyAsync(ActionsRig rig, HttpMethod method, string path, object? body = null)
+    {
+        var request = new HttpRequestMessage(method, path) { Content = body == null ? null : System.Net.Http.Json.JsonContent.Create(body) };
+        var response = await rig.Host.Client.SendAsync(request);
+        return $"{(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}";
+    }
+
+    [Fact]
+    public async Task TheKeyIsListedAsPrivate_NeverShown_AndClearingEverythingIsHarmless()
+    {
+        await using var rig = await ActionsRig.StartAsync();
+        await rig.PublishAsync("rates", HttpFlow());
+        var first = await rig.RunAsync("rates", Input("EUR"));
+        var cache = rig.Host.Service<ICliCache>();
+        var secret = (await cache.GetAsync<string>("flows.steps-key:key")).Value!;
+        Assert.Equal(32, Convert.FromBase64String(secret).Length);
+        var listing = await ((CliCache)cache).KeysAsync("flows.steps-key", "", 1, 10);
+        var item = Assert.Single(listing.Items);
+        Assert.Equal("flows.steps-key:key", item.Key);
+        Assert.True(((CliCache)cache).IsPrivate(item.Key));
+        var everything = string.Join('\n',
+            await BodyAsync(rig, HttpMethod.Get, "/api/v1/qcli/cache/keys?namespace=flows.steps-key"),
+            await BodyAsync(rig, HttpMethod.Get, "/api/v1/qcli/cache/entry?key=" + Uri.EscapeDataString("flows.steps-key:key")),
+            await BodyAsync(rig, HttpMethod.Get, "/api/v1/qcli/cache/stats"),
+            await BodyAsync(rig, HttpMethod.Get, "/api/v1/qcli/cache/keys?namespace=flows.steps"),
+            System.Text.Json.JsonSerializer.Serialize(first),
+            (await rig.Host.Get($"/runs/{first.Id}/steps")).Body?.ToJsonString() ?? "",
+            (await rig.Host.Get("/rates")).Body?.ToJsonString() ?? "");
+        Assert.Contains("flows.steps-key:key", everything);
+        Assert.DoesNotContain(secret, everything);
+        Assert.DoesNotContain(Uri.EscapeDataString(secret), everything);
+        var entry = await BodyAsync(rig, HttpMethod.Get, "/api/v1/qcli/cache/entry?key=" + Uri.EscapeDataString("flows.steps-key:key"));
+        Assert.Contains("\"private\":true", entry);
+        // "Clear everything" removes the key with the results: the process keeps its copy, and the next run calls again and stores again
+        Assert.True(await cache.DeleteByPrefixAsync("") >= 2);
+        Assert.False((await cache.GetAsync<string>("flows.steps-key:key")).Found);
+        Assert.Null((await rig.RunAsync("rates", Input("EUR"))).Output!["out"]!["cached"]);
+        Assert.True((await rig.RunAsync("rates", Input("EUR"))).Output!["out"]!["cached"]!.GetValue<bool>());
+        Assert.Equal(2, rig.Desk.Requests.Count);
+    }
+
+    [Fact]
+    public async Task ALostKeyAnnouncedByTheBus_MakesTheNextRunMakeANewKey_AndTheOldResultIsNeverHit()
+    {
+        await using var rig = await ActionsRig.StartAsync();
+        await rig.PublishAsync("rates", HttpFlow());
+        await rig.RunAsync("rates", Input("EUR"));
+        var cache = rig.Host.Service<ICliCache>();
+        var before = (await cache.GetAsync<string>("flows.steps-key:key")).Value!;
+        await cache.DeleteByPrefixAsync("flows.steps-key:");
+        await rig.Host.Service<Qodalis.Cli.Abstractions.Events.ICliEventBus>().PublishAsync("cache:invalidated", new Dictionary<string, object?> { ["origin"] = "another-copy", ["namespace"] = "flows.steps-key", ["all"] = true });
+        var run = await rig.RunAsync("rates", Input("EUR"));
+        Assert.Null(run.Output!["out"]!["cached"]);
+        var after = (await cache.GetAsync<string>("flows.steps-key:key")).Value;
+        Assert.NotNull(after);
+        Assert.NotEqual(before, after);
+        Assert.Equal(2, rig.Desk.Requests.Count);
     }
 }

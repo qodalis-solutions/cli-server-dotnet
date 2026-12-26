@@ -96,8 +96,8 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
     internal int RefreshesRunning { get { lock (_refreshing) return _refreshing.Count; } }
     private readonly ConcurrentDictionary<string, long> _refreshBackoff = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _namespaceOwners = new(StringComparer.Ordinal);
-    // The key prefixes (`name:`) of the namespaces declared private (contract 36): one set for the cache and its Local; the step results of the flows plugin are private from the start
-    private ConcurrentDictionary<string, byte> _privatePrefixes = new(StringComparer.Ordinal) { ["flows.steps:"] = 0 };
+    // The key prefixes (`name:`) of the namespaces declared private (contract 36): one set for the cache and its Local; the step results of the flows plugin and the key of their entry keys are private from the start
+    private ConcurrentDictionary<string, byte> _privatePrefixes = new(StringComparer.Ordinal) { ["flows.steps:"] = 0, ["flows.steps-key:"] = 0 };
     private readonly ICliEventBus? _bus;
     // This copy's id and whether it announces its deletes: a store that is not shared, on an event transport the copies share (contract 35.3)
     private string _origin = "";

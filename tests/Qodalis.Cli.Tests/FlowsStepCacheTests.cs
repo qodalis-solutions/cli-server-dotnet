@@ -39,7 +39,11 @@ public sealed class FlowsStepCacheTests
         var request = FlowStepCache.Request(kind, (JsonObject)Expand(k["config"])!);
         Assert.Equal((string)k["request"]!, request);
         Assert.Equal((string)k["requestDigest"]!, FlowStepCache.Sha256Hex(request));
-        Assert.Equal((string)k["entryKey"]!, FlowStepCache.EntryKey((string)k["flowId"]!, (int)k["version"]!, (string)k["nodeId"]!, (string)k["key"]!, request));
+        var secret = Convert.FromBase64String((string)k["secret"]!);
+        Assert.Equal(32, secret.Length);
+        var entryKey = FlowStepCache.EntryKey((string)k["flowId"]!, (int)k["version"]!, (string)k["nodeId"]!, (string)k["key"]!, request, secret);
+        Assert.Equal((string)k["entryKey"]!, entryKey);
+        Assert.EndsWith($":{(string)k["hash"]!}", entryKey);
         Assert.Equal((string)k["tag"]!, FlowStepCache.Tag((string)k["flowId"]!));
     }
 
@@ -65,7 +69,7 @@ public sealed class FlowsStepCacheTests
 
     public static IEnumerable<object[]> BehaviourCases() => ((JsonArray)Vectors()["stepCache"]!["behaviour"]!).Select((c, i) => new object[] { i, (string)c!["name"]! });
 
-    private static FlowStepContext Ctx(JsonObject config, string flowId, string nodeId, bool debug, int version = 1) => new()
+    private static FlowStepContext Ctx(JsonObject config, string flowId, string nodeId, bool debug, int version = 1, IFlowStepLogger? logger = null) => new()
     {
         Config = config,
         Context = new FlowContext { Run = new FlowRunRef("r", "c"), Flow = new FlowRef(flowId, "x", version) },
@@ -75,7 +79,10 @@ public sealed class FlowsStepCacheTests
         RunId = "r",
         NodeId = nodeId,
         Debug = debug,
+        Logger = logger,
     };
+
+    private static Task<byte[]?> TestKey() => Task.FromResult<byte[]?>(Enumerable.Range(0, 32).Select(i => (byte)i).ToArray());
 
     private static (CliCache Cache, ICliCache Steps, FakeTimeProvider Time) Rig()
     {
@@ -97,7 +104,7 @@ public sealed class FlowsStepCacheTests
             executed++;
             if (next["error"] is JsonObject error) throw new FlowStepException((string)error["code"]!, "failed");
             return Task.FromResult(FlowStepResult.Next("out", Expand(next["output"])));
-        }, () => steps, kind);
+        }, () => steps, kind, TestKey);
         foreach (var call in ((JsonArray)c["calls"]!).Cast<JsonObject>())
         {
             var op = (string)call["op"]!;
@@ -136,12 +143,77 @@ public sealed class FlowsStepCacheTests
         var runs = 0;
         var execute = new Func<FlowStepContext, CancellationToken, Task<FlowStepResult>>((_, _) => Task.FromResult(FlowStepResult.Next("out", new JsonObject { ["n"] = ++runs })));
         var config = new JsonObject { ["cache"] = new JsonObject { ["key"] = "k", ["ttlSeconds"] = 10 } };
-        var none = FlowStepCache.Wrap(execute, () => null, FlowStepCacheKind.Http);
+        var none = FlowStepCache.Wrap(execute, () => null, FlowStepCacheKind.Http, () => Task.FromResult<byte[]?>(null));
         Assert.Equal(1, (int)((FlowStepNext)await none(Ctx(config, "f", "n", false), CancellationToken.None)).Output!["n"]!);
         var broken = new FailingCache();
-        var wrapped = FlowStepCache.Wrap(execute, () => broken, FlowStepCacheKind.Http);
+        var wrapped = FlowStepCache.Wrap(execute, () => broken, FlowStepCacheKind.Http, TestKey);
         Assert.Equal(2, (int)((FlowStepNext)await wrapped(Ctx(config, "f", "n", false), CancellationToken.None)).Output!["n"]!);
         Assert.Equal(3, (int)((FlowStepNext)await wrapped(Ctx(new JsonObject(), "f", "n", false), CancellationToken.None)).Output!["n"]!);
+    }
+
+    private sealed class Warnings : IFlowStepLogger
+    {
+        public readonly List<string> Lines = [];
+        public void Log(string level, string message)
+        {
+            if (level == "warn") Lines.Add(message);
+        }
+    }
+
+    [Fact]
+    public async Task TheEntryKeyCarriesAHexHmac_NotTheSha256OfTheOldScheme()
+    {
+        var (_, steps, _) = Rig();
+        var config = JsonNode.Parse("""{"url":"https://rates.example/eur","cache":{"key":"EUR","ttlSeconds":600}}""")!.AsObject();
+        var wrapped = FlowStepCache.Wrap((_, _) => Task.FromResult(FlowStepResult.Next("out", new JsonObject { ["status"] = 200, ["n"] = 1 })), () => steps, FlowStepCacheKind.Http, TestKey);
+        await wrapped(Ctx(config, "f1", "get", false), CancellationToken.None);
+        var request = FlowStepCache.Request(FlowStepCacheKind.Http, config);
+        var expected = FlowStepCache.EntryKey("f1", 1, "get", "EUR", request, (await TestKey())!);
+        Assert.True((await steps.GetAsync<JsonNode>(expected)).Found);
+        var old = $"f1:1:get:{FlowStepCache.Sha256Hex($"EUR\0{FlowStepCache.Sha256Hex(request)}")}";
+        Assert.NotEqual(old, expected);
+        Assert.False((await steps.GetAsync<JsonNode>(old)).Found);
+    }
+
+    [Fact]
+    public async Task ALostKeyEntry_MakesANewKey_AndTheOldResultsAreNeverHit_ThenExpireByTheirTtl()
+    {
+        var (cache, steps, time) = Rig();
+        var holder = new FlowStepCacheKey(() => cache.Namespace(FlowStepCacheKey.Namespace, new CliCacheNamespaceOptions { Private = true }));
+        var runs = 0;
+        var config = JsonNode.Parse("""{"url":"https://rates.example/eur","cache":{"key":"EUR","ttlSeconds":600}}""")!.AsObject();
+        var wrapped = FlowStepCache.Wrap((_, _) => Task.FromResult(FlowStepResult.Next("out", new JsonObject { ["n"] = ++runs })), () => steps, FlowStepCacheKind.Http, holder.GetAsync);
+        await wrapped(Ctx(config, "f1", "get", false), CancellationToken.None);
+        Assert.True(((JsonObject)((FlowStepNext)await wrapped(Ctx(config, "f1", "get", false), CancellationToken.None)).Output!)["cached"]!.GetValue<bool>());
+        var oldKey = (await holder.GetAsync())!;
+        // the entry is lost (a clear everywhere, an eviction) and the event that says so reaches the process
+        Assert.True(await cache.Namespace(FlowStepCacheKey.Namespace).DeleteAsync("key"));
+        holder.Invalidated(new Dictionary<string, object?> { ["origin"] = "b", ["namespace"] = FlowStepCacheKey.Namespace, ["keys"] = new List<string> { "flows.steps-key:key" } });
+        var again = (JsonObject)((FlowStepNext)await wrapped(Ctx(config, "f1", "get", false), CancellationToken.None)).Output!;
+        Assert.Null(again["cached"]);
+        Assert.Equal(2, runs);
+        Assert.NotEqual(oldKey, await holder.GetAsync());
+        // the old result is still stored, under the old key's name, and nothing reads it
+        var oldName = FlowStepCache.EntryKey("f1", 1, "get", "EUR", FlowStepCache.Request(FlowStepCacheKind.Http, config), oldKey);
+        Assert.True((await steps.GetAsync<JsonNode>(oldName)).Found);
+        Assert.Equal(2, (int)((JsonObject)((FlowStepNext)await wrapped(Ctx(config, "f1", "get", false), CancellationToken.None)).Output!)["n"]!);
+        time.Advance(TimeSpan.FromSeconds(601));
+        Assert.False((await steps.GetAsync<JsonNode>(oldName)).Found);
+    }
+
+    [Fact]
+    public async Task AKeyThatCannotBeHad_NeverFailsTheStep_NeverReachesTheLog_TheStepRunsUncached()
+    {
+        var warnings = new Warnings();
+        var runs = 0;
+        var wrapped = FlowStepCache.Wrap((_, _) => Task.FromResult(FlowStepResult.Next("out", new JsonObject { ["n"] = ++runs })), () => new FailingCache(), FlowStepCacheKind.Http,
+            () => throw new InvalidOperationException("the cache is down"));
+        var config = JsonNode.Parse("""{"url":"https://rates.example/eur","cache":{"key":"EUR","ttlSeconds":600}}""")!.AsObject();
+        var ctx = Ctx(config, "f1", "get", false, logger: warnings);
+        Assert.Equal(1, (int)((FlowStepNext)await wrapped(ctx, CancellationToken.None)).Output!["n"]!);
+        Assert.Equal(2, (int)((FlowStepNext)await wrapped(ctx, CancellationToken.None)).Output!["n"]!);
+        Assert.Equal(2, warnings.Lines.Count);
+        Assert.All(warnings.Lines, line => Assert.Equal("flows: reading the key of the step cache failed: the cache is down", line));
     }
 
     private sealed class FailingCache : ICliCache
