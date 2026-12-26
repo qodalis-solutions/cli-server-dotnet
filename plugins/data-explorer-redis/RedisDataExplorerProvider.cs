@@ -35,6 +35,45 @@ public class RedisDataExplorerProvider : IDataExplorerProvider
     }
 
     /// <summary>
+    /// Reads the connection setting: a <c>redis://</c> or <c>rediss://</c> URL (user, password, port, database number, as the Node and Python servers take it)
+    /// or a StackExchange.Redis configuration string (<c>host:port,password=...</c>).
+    /// </summary>
+    public static ConfigurationOptions ParseConnection(string value)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        ConfigurationOptions options;
+        if (value.StartsWith("redis://", StringComparison.OrdinalIgnoreCase) || value.StartsWith("rediss://", StringComparison.OrdinalIgnoreCase))
+        {
+            var uri = new Uri(value);
+            options = new ConfigurationOptions { Ssl = uri.Scheme.Equals("rediss", StringComparison.OrdinalIgnoreCase) };
+            options.EndPoints.Add(uri.Host, uri.Port > 0 ? uri.Port : 6379);
+            if (!string.IsNullOrEmpty(uri.UserInfo))
+            {
+                var parts = uri.UserInfo.Split(':', 2);
+                var user = Uri.UnescapeDataString(parts[0]);
+                if (parts.Length == 2)
+                {
+                    if (user.Length > 0) options.User = user;
+                    options.Password = Uri.UnescapeDataString(parts[1]);
+                }
+                else if (user.Length > 0) options.Password = user;
+            }
+            var path = uri.AbsolutePath.Trim('/');
+            if (path.Length > 0)
+            {
+                if (!int.TryParse(path, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var db))
+                    throw new ArgumentException("invalid Redis URL: the path must be the database number");
+                options.DefaultDatabase = db;
+            }
+        }
+        else
+        {
+            options = ConfigurationOptions.Parse(value);
+        }
+        return options;
+    }
+
+    /// <summary>
     /// Executes a Redis command and returns the results in a normalized tabular format.
     /// Only commands in the allowed set are permitted.
     /// </summary>
@@ -56,7 +95,7 @@ public class RedisDataExplorerProvider : IDataExplorerProvider
         ConnectionMultiplexer? multiplexer = null;
         try
         {
-            multiplexer = await ConnectionMultiplexer.ConnectAsync(_connectionString);
+            multiplexer = await ConnectionMultiplexer.ConnectAsync(ParseConnection(_connectionString));
             var db = multiplexer.GetDatabase();
 
             var parts = ParseCommand(context.Query);
@@ -107,7 +146,7 @@ public class RedisDataExplorerProvider : IDataExplorerProvider
         ConnectionMultiplexer? multiplexer = null;
         try
         {
-            multiplexer = await ConnectionMultiplexer.ConnectAsync(_connectionString);
+            multiplexer = await ConnectionMultiplexer.ConnectAsync(ParseConnection(_connectionString));
             var db = multiplexer.GetDatabase();
             var server = multiplexer.GetServers().FirstOrDefault();
             if (server == null)
