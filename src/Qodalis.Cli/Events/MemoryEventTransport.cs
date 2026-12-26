@@ -99,19 +99,6 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
     public Task PublishAsync(IReadOnlyList<CliEvent> events, CancellationToken ct = default)
     {
         if (_stopped) return Task.CompletedTask;
-        // A paused or rate-limited group that is full takes nothing more: the publish fails and the group is reported, instead of dead-lettering events nobody attempted (contract 30)
-        lock (_lock)
-        {
-            foreach (var state in _groups.Values)
-            {
-                if (state.Group == null || !(state.Paused || state.Bucket != null)) continue;
-                var waiting = state.Waiting.Count + state.Queue.Count;
-                if (waiting < _options.MaxPending || !events.Any(e => CliEventPattern.Matches(e.Type, state.Pattern))) continue;
-                var why = state.Paused ? "paused" : "rate limited";
-                _host?.LogWarning($"the event group {state.Name} is {why} and {waiting:N0} events wait for it: publishes are refused until it is resumed or drained");
-                throw new InvalidOperationException($"the event group {state.Name} is full ({why}): {waiting} events wait for it");
-            }
-        }
         HashSet<GroupState>? touched = null;
         foreach (var e in events)
         {
@@ -119,6 +106,8 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
             lock (_lock) matching = [.. _groups.Values.Where(s => CliEventPattern.Matches(e.Type, s.Pattern))];
             foreach (var state in matching)
             {
+                // A paused or rate-limited group that is full takes nothing more (contract 30 and 32): its own delivery fails, reported once a minute, and the other groups get the event
+                if (IsFull(state)) continue;
                 CliEventGroup? group;
                 lock (_lock) group = state.Group;
                 if (group == null)
@@ -140,6 +129,28 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         // A batch group gets what is queued for it now, in one call
         if (touched != null) foreach (var state in touched) DrainBatch(state);
         return Task.CompletedTask;
+    }
+
+    private readonly Dictionary<string, long> _fullWarned = [];
+
+    /// <summary>Whether a paused or rate-limited group holds as many events as it may; warns once a minute per group.</summary>
+    private bool IsFull(GroupState state)
+    {
+        string? message = null;
+        lock (_lock)
+        {
+            if (state.Group == null || !(state.Paused || state.Bucket != null)) return false;
+            var waiting = state.Waiting.Count + state.Queue.Count;
+            if (waiting < _options.MaxPending) return false;
+            var now = _options.Time.GetTimestamp();
+            if (!_fullWarned.TryGetValue(state.Name, out var last) || _options.Time.GetElapsedTime(last, now) >= TimeSpan.FromMinutes(1))
+            {
+                _fullWarned[state.Name] = now;
+                message = $"the event group {state.Name} is {(state.Paused ? "paused" : "rate limited")} and {waiting:N0} events wait for it: its new events are dropped until it is resumed or drained";
+            }
+        }
+        if (message != null) _host?.LogWarning(message);
+        return true;
     }
 
     /// <inheritdoc />

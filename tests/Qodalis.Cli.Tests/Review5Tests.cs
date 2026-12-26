@@ -278,4 +278,51 @@ public class Review5Tests
         Assert.Equal(HttpStatusCode.Forbidden, (await h.Client.SendAsync(As(HttpMethod.Get, $"{E}/scheduled", reader))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await h.Client.SendAsync(As(HttpMethod.Get, $"{E}/scheduled", admin))).StatusCode);
     }
+
+    /// <summary>Contract 30: "when the bound is reached, publishes to THAT group fail". A full paused group makes the whole transport publish fail, so other groups miss the event.</summary>
+    [Fact]
+    public async Task R5_4_AFullPausedGroup_DoesNotStopOtherGroupsFromGettingTheirEvents()
+    {
+        var transport = new MemoryEventTransport(new MemoryEventTransportOptions { MaxPending = 3 });
+        var bus = new CliEventBus(null, null, new CliEventBusOptions { Transport = transport });
+        await using var _ = bus;
+        var other = 0;
+        bus.Subscribe("p:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "test.paused", MaxAttempts = 1 });
+        bus.Subscribe("*", (_, _) => { Interlocked.Increment(ref other); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "test.other", MaxAttempts = 1 });
+        await bus.StartAsync();
+        await bus.SetGroupStateAsync("test.paused", true);
+        for (var i = 0; i < 5; i++) await bus.PublishAsync("p:x");
+        for (var i = 0; i < 300 && Volatile.Read(ref other) < 5; i++) await Task.Delay(10);
+        Assert.Equal(5, Volatile.Read(ref other));
+    }
+
+    private sealed class WarnHost : ICliEventTransportHost
+    {
+        public readonly List<string> Warnings = [];
+        public string InstanceId => "warn";
+        public Task DeliverBroadcastAsync(CliEvent e, CancellationToken ct = default) => Task.CompletedTask;
+        public void LogWarning(string message, Exception? error = null) { lock (Warnings) Warnings.Add(message); }
+        public void LogError(string message, Exception? error = null) { }
+        public void HealthOk() { }
+        public void HealthFailing(string message) { }
+    }
+
+    /// <summary>Section 32: a full group is reported once a minute, not on every publish.</summary>
+    [Fact]
+    public async Task R5_4b_AFullGroup_IsReportedOncePerMinute()
+    {
+        var clock = new FakeTimeProvider();
+        var host = new WarnHost();
+        var transport = new MemoryEventTransport(new MemoryEventTransportOptions { MaxPending = 2, Time = clock });
+        await transport.StartAsync(host);
+        await transport.AddGroupAsync(new CliEventGroup("g.full", "p:*", 5, "test", (_, _) => Task.CompletedTask));
+        await transport.SetGroupStateAsync("g.full", true);
+        CliEvent Event(int i) => new() { Id = $"e{i}", Type = "p:x", Timestamp = DateTime.UtcNow };
+        for (var i = 0; i < 6; i++) await transport.PublishAsync([Event(i)]);
+        lock (host.Warnings) Assert.Single(host.Warnings);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        await transport.PublishAsync([Event(9)]);
+        lock (host.Warnings) Assert.Equal(2, host.Warnings.Count);
+        await transport.StopAsync();
+    }
 }
