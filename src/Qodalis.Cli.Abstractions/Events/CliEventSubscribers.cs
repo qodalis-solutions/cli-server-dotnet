@@ -111,20 +111,59 @@ public static class CliEventSubscribers
     public const int MaxWaitEntries = 200;
 
     /// <summary>
-    /// The short sources the server's own code stamps besides <c>core</c> (the cache, and the flows, jobs and identity plugins, which use their id). The other plugins of
-    /// this repository stamp their assembly name, which starts with <see cref="OfficialPrefix"/>.
+    /// The short sources the server's own code stamps besides <c>core</c>: the cache (a part of the core), and the plugins that stamp their id (flows, jobs, identity, cache-redis) which are also in
+    /// <see cref="OfficialPluginIds"/>.
     /// </summary>
-    public static readonly IReadOnlySet<string> OfficialSources = new HashSet<string>(StringComparer.Ordinal) { "core", "cache", "cache-redis", "flows", "jobs", "identity" };
-
-    /// <summary>The assembly-name prefix of the official packages (the .NET equivalent of Node's <c>@qodalis/</c> scope).</summary>
-    public const string OfficialPrefix = "Qodalis.Cli";
+    public static readonly IReadOnlySet<string> OfficialSources = new HashSet<string>(StringComparer.Ordinal) { "core", "cache" };
 
     /// <summary>
-    /// Whether a <c>system</c> claim of <paramref name="source"/> is honoured: the core, its short ids and the official packages (<c>Qodalis.Cli</c> and <c>Qodalis.Cli.*</c>,
-    /// the assembly names the official plugins stamp). Any other plugin's claim is dropped, its title kept.
+    /// The ids of the official plugins (section 32): the one list that decides whose <c>system: true</c> is honoured, besides the core. It is the shared list of the three servers
+    /// (<c>2026-12-26-review5-vectors.json</c>) with the ids of the plugins of this repository; never a name prefix, a scope or an assembly-name pattern.
+    /// </summary>
+    public static readonly IReadOnlySet<string> OfficialPluginIds = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "admin", "audit", "audit-efcore", "aws", "cache-redis", "config-efcore", "config-redis", "content", "content-efcore",
+        "data-explorer-elasticsearch", "data-explorer-mongo", "data-explorer-mssql", "data-explorer-mysql", "data-explorer-postgres", "data-explorer-redis", "data-explorer-sql",
+        "database-mssql", "database-postgres", "databases", "databases-efcore", "docker", "docs", "events-efcore", "events-rabbitmq",
+        "filesystem", "filesystem-efcore", "filesystem-json", "filesystem-s3", "filesystem-sqlite", "flows", "flows-efcore", "identity", "identity-github", "jobs", "jobs-efcore", "logs-seq",
+        "messaging", "messaging-efcore", "messaging-fcm", "messaging-resend", "messaging-smtp", "messaging-telegram", "portal", "public-api", "public-api-efcore",
+        "reports", "reports-efcore", "reports-pdf", "reports-xlsx", "users", "users-efcore", "weather",
+    };
+
+    /// <summary>
+    /// The assembly names the official plugins stamp as the source of what they declare (an assembly's name is not its plugin's id), by plugin id. Only the plugins of
+    /// <see cref="OfficialPluginIds"/> are here.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> OfficialAssemblies = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["admin"] = "Qodalis.Cli.Plugin.Admin", ["audit"] = "Qodalis.Cli.Plugin.Audit", ["audit-efcore"] = "Qodalis.Cli.Plugin.Audit.EfCore", ["aws"] = "Qodalis.Cli.Plugin.Aws",
+        ["cache-redis"] = "Qodalis.Cli.Plugin.Cache.Redis", ["config-efcore"] = "Qodalis.Cli.Plugin.Config.EfCore", ["config-redis"] = "Qodalis.Cli.Plugin.Config.Redis",
+        ["content"] = "Qodalis.Cli.Plugin.Content", ["content-efcore"] = "Qodalis.Cli.Plugin.Content.EfCore",
+        ["data-explorer-elasticsearch"] = "Qodalis.Cli.Plugin.DataExplorer.Elasticsearch", ["data-explorer-mongo"] = "Qodalis.Cli.Plugin.DataExplorer.Mongo",
+        ["data-explorer-mssql"] = "Qodalis.Cli.Plugin.DataExplorer.Mssql", ["data-explorer-mysql"] = "Qodalis.Cli.Plugin.DataExplorer.Mysql",
+        ["data-explorer-postgres"] = "Qodalis.Cli.Plugin.DataExplorer.Postgres", ["data-explorer-redis"] = "Qodalis.Cli.Plugin.DataExplorer.Redis", ["data-explorer-sql"] = "Qodalis.Cli.Plugin.DataExplorer.Sql",
+        ["database-mssql"] = "Qodalis.Cli.Plugin.Database.SqlServer", ["database-postgres"] = "Qodalis.Cli.Plugin.Database.Postgres",
+        ["databases"] = "Qodalis.Cli.Plugin.Databases", ["databases-efcore"] = "Qodalis.Cli.Plugin.Databases.EfCore", ["docker"] = "Qodalis.Cli.Plugin.Docker", ["docs"] = "Qodalis.Cli.Plugin.Docs",
+        ["events-efcore"] = "Qodalis.Cli.Plugin.Events.EfCore", ["events-rabbitmq"] = "Qodalis.Cli.Plugin.Events.RabbitMq",
+        ["filesystem"] = "Qodalis.Cli.Plugin.FileSystem", ["filesystem-efcore"] = "Qodalis.Cli.Plugin.FileSystem.EfCore", ["filesystem-json"] = "Qodalis.Cli.Plugin.FileSystem.Json",
+        ["filesystem-s3"] = "Qodalis.Cli.Plugin.FileSystem.S3", ["filesystem-sqlite"] = "Qodalis.Cli.Plugin.FileSystem.Sqlite",
+        ["flows"] = "Qodalis.Cli.Plugin.Flows", ["flows-efcore"] = "Qodalis.Cli.Plugin.Flows.EfCore", ["identity"] = "Qodalis.Cli.Plugin.Identity", ["identity-github"] = "Qodalis.Cli.Plugin.Identity.GitHub",
+        ["jobs"] = "Qodalis.Cli.Plugin.Jobs", ["jobs-efcore"] = "Qodalis.Cli.Plugin.Jobs.EfCore", ["logs-seq"] = "Qodalis.Cli.Plugin.Logs.Seq",
+        ["messaging"] = "Qodalis.Cli.Plugin.Messaging", ["messaging-efcore"] = "Qodalis.Cli.Plugin.Messaging.EfCore", ["messaging-fcm"] = "Qodalis.Cli.Plugin.Messaging.Fcm",
+        ["messaging-resend"] = "Qodalis.Cli.Plugin.Messaging.Resend", ["messaging-smtp"] = "Qodalis.Cli.Plugin.Messaging.Smtp", ["messaging-telegram"] = "Qodalis.Cli.Plugin.Messaging.Telegram",
+        ["portal"] = "Qodalis.Cli.Plugin.Portal", ["public-api"] = "Qodalis.Cli.Plugin.PublicApi", ["public-api-efcore"] = "Qodalis.Cli.Plugin.PublicApi.EfCore",
+        ["reports"] = "Qodalis.Cli.Plugin.Reports", ["reports-efcore"] = "Qodalis.Cli.Plugin.Reports.EfCore", ["reports-pdf"] = "Qodalis.Cli.Plugin.Reports.Pdf", ["reports-xlsx"] = "Qodalis.Cli.Plugin.Reports.Xlsx",
+        ["users"] = "Qodalis.Cli.Plugin.Users", ["users-efcore"] = "Qodalis.Cli.Plugin.Users.EfCore", ["weather"] = "Qodalis.Cli.Plugin.Weather",
+    };
+
+    private static readonly IReadOnlySet<string> OfficialAssemblyNames = new HashSet<string>(OfficialAssemblies.Values, StringComparer.Ordinal) { "Qodalis.Cli" };
+
+    /// <summary>
+    /// Whether a <c>system</c> claim of <paramref name="source"/> is honoured: the core (and the assembly of the core), and the official plugins, by their id or the assembly name they
+    /// stamp, from the fixed list <see cref="OfficialPluginIds"/>. Anything else, a name that merely starts like an official one included, is dropped; its title is kept.
     /// </summary>
     public static bool MaySetSystem(string source) =>
-        OfficialSources.Contains(source) || source == OfficialPrefix || source.StartsWith(OfficialPrefix + ".", StringComparison.Ordinal);
+        OfficialSources.Contains(source) || OfficialPluginIds.Contains(source) || OfficialAssemblyNames.Contains(source);
 
     private static string Part(string text)
     {

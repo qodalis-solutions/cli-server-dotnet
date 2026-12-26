@@ -110,7 +110,10 @@ public sealed class EventSubscribersTests
     [InlineData("flows", true)]
     [InlineData("Qodalis.Cli.Plugin.Reports", true)]
     [InlineData("Qodalis.Cli", true)]
-    [InlineData("weather", false)]
+    [InlineData("weather", true)]
+    [InlineData("Qodalis.Cli.Plugin.Evil", false)]
+    [InlineData("Qodalis.Cli.Plugin.Flows.Extra", false)]
+    [InlineData("flows-extra", false)]
     [InlineData("Qodalis.Clip.Evil", false)]
     [InlineData("acme-plugin", false)]
     public void TheSystemFlagIsHonouredOnlyForTheCoreAndTheOfficialPlugins(string source, bool honoured)
