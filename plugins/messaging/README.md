@@ -11,6 +11,7 @@ await messaging.SendAsync(new SendInput { Channel = "email", To = ["ana@example.
 
 - Templates (`{{ }}`, `{{{ }}}`, `#if`/`#else`, `#each`, filters `number:N`, `date:'fmt'`, `upper`, `lower`): defaults in code, admin overrides with language fallback.
 - Idempotency keys (24 h), `sendAt`, per-recipient rate limit, suppression list, signed unsubscribe links, provider webhooks.
+- A provider created, changed or deleted is announced with the internal event `messaging:providers-changed` (a system subscription, "Reloads the stored providers"), so every copy that shares the database reads the providers again at once; the one-minute reload stays as the safety net.
 - Admin API `/api/v1/qcli/messaging`, anonymous `/api/qcli/messaging/webhooks/{provider}` and `/unsubscribe`; Console page, `messaging` terminal commands, MCP tools.
 - Permissions: `messaging:send`, `messaging:read` (masked addresses), `messaging:manage` (bodies, templates, retry), `messaging:admin` (providers, suppressions).
 - In memory by default; `Qodalis.Cli.Plugin.Messaging.EfCore` keeps it in a database.

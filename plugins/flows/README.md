@@ -126,7 +126,7 @@ Prune (`flows:admin`) is `FlowsService.PruneRunsAsync` and the job `flows:prune-
 
 ## Overview: `GET /stats`
 
-`GET /api/v1/qcli/flows/stats?range=1h|24h|7d` (`flows:read`; 24h by default, anything else, or a repeated `range`, is 400 `invalid_field` on `range`; the permission is checked first) answers whether the flows are healthy, computed from the stored runs when asked (the same on every copy and after a restart, no cache, no sampler):
+`GET /api/v1/qcli/flows/stats?range=1h|24h|7d` (`flows:read`; 24h by default, anything else, or a repeated `range`, is 400 `invalid_field` on `range`; the permission is checked first) answers whether the flows are healthy, computed from the stored runs (the same on every copy and after a restart, no sampler). On a server the answer of each range is kept in the server's cache for 10 seconds (`flows:stats:<range>`, tag `flows:stats`, shown on `GET /cache/stats` under `flows`), so every viewer and copy shares one computation and `to` and the buckets are those of the kept one:
 
 | Field | Meaning |
 |---|---|
@@ -237,7 +237,7 @@ A custom action is a definition `{ name, title?, description?, icon?, group?, in
 that becomes the step type `custom.<name>` (port `out`, group `Custom` unless set). `inputs` is the shared parameter list (the settings of the step); `run` is a
 `command`, `http` or `flow` (`wait: false` answers `{ runId, status: "started" }`), rendered over `{ input, secrets, run, flow }`; `output` is an expression or an
 object or list of templates over `{ input, result }`. An `http` action needs `http:request` and a `flow` action `flows:run` in the flow's permissions. Code actions:
-`builder.AddAction(definition)` (read-only, origin `code`). Instances sharing one database follow each other by the change stamp every 15 s (`SetActionRefresh`).
+`builder.AddAction(definition)` (read-only, origin `code`). Instances sharing one database read the actions again at once on the internal event `flows:actions-changed` (a system subscription, "Reloads the custom actions") and follow the change stamp every 30 s as the safety net (`SetActionRefresh`).
 
 | Route | Permission | Answer |
 |---|---|---|
