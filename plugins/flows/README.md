@@ -103,6 +103,7 @@ Errors are `{ error, message, field? }` (403: `{ error: "forbidden", message, pe
 | `POST /{id}/versions/{n}/restore` | `flows:edit` | the flow (the version is the new draft) |
 | `POST /{id}/run` `{ input?, version?: number \| "draft" }` | `flows:run` (`draft` also `flows:edit`) | 202 `{ runId }` |
 | `GET /runs` (`flow`, `status`, `from`, `to`) | `flows:read` | `{ items, total }`, newest first |
+| `GET /stats` (`range`: `1h`, `24h`, `7d`) | `flows:read` | the overview of the flows (below) |
 | `GET /runs/{id}`, `GET /runs/{id}/steps` | `flows:read` | the run with its `definition`; paged step rows |
 | `POST /runs/{id}/cancel`, `POST /runs/{id}/retry` | `flows:run` | `{ runId, cancelRequested }`, `{ runId }` |
 | `GET /steps` | `flows:read` | the step catalog, with an `ETag` (304 to `If-None-Match`) |
@@ -122,6 +123,23 @@ permission the flow lists (403 `permission_escalation`, nothing imported). Audit
 | `POST /sources/{id}/reload` | `flows:admin` | the row after the reload; 404 unknown, 409 `not_reloadable` (`code`), 422 `source_error` with `source` (the previous flows stay) |
 
 Prune (`flows:admin`) is `FlowsService.PruneRunsAsync` and the job `flows:prune-runs`; it has no route.
+
+## Overview: `GET /stats`
+
+`GET /api/v1/qcli/flows/stats?range=1h|24h|7d` (`flows:read`; 24h by default, anything else, or a repeated `range`, is 400 `invalid_field` on `range`; the permission is checked first) answers whether the flows are healthy, computed from the stored runs when asked (the same on every copy and after a restart, no cache, no sampler):
+
+| Field | Meaning |
+|---|---|
+| `range`, `from`, `to`, `bucketSeconds` | `to` is the next bucket boundary after now (UTC), `from` is `to` minus the range; buckets are 60 s for `1h` and 3,600 s for `24h` and `7d` |
+| `flows` | `total` and `enabled` flows |
+| `now` | runs `running`, `waiting` and `queued` at this moment (not limited by the range) and `waitingSince`, the oldest time a waiting run has waited since (`null` when none waits) |
+| `runs` | runs **created** in `[from, to)` by their status now: `completed`, `failed`, `timedOut`, `cancelled`, `active` (queued, running, waiting) and `total` (their sum); debug runs count |
+| `durationMs` | `avg` (whole number, half up), `p95` (nearest rank) and `max` of `completedAt - startedAt` over the finished runs of the range that have both, the 5,000 most recently completed at most; `sample` is how many; all three `null` for an empty sample |
+| `buckets` | one per bucket, dense, oldest first: `at`, `started` (every run created in it), `completed`, `failed` (failed and timed out) |
+| `topFlows` | at most 10, most runs first, then name, then flow id: `runs`, `failed` (failed and timed out), `avgMs` (from the same sample, `null` without), `lastRunAt`; the name is the one stored on the flow's latest run, so a deleted flow keeps its name |
+| `failing` | at most 10 flows with a failed or timed-out run, most failures first, then the most recent failure, then flow id: `failed`, `lastFailedAt` (`completedAt`, else `createdAt`, of the latest failure) and `lastError` (its error code, `null` without) |
+
+The route is declared before `/{id}`, so a flow cannot be fetched by the name `stats` (as with `runs` and `steps`). The store groups the counts (by flow and status, by bucket and status, active runs by status) and reads rows only for the duration sample (`IFlowsStore.RunStatsAsync`, `LastFailureCodesAsync`); times are stored as ISO strings, so a bucket is a prefix of the string (`Substring(0, 16)` per minute, `13` per hour, translated to `SUBSTR`/`SUBSTRING` by the provider) and the same query runs on SQLite, PostgreSQL, MySQL and SQL Server through EF Core. The range uses the `CreatedAt` index; no migration.
 
 ## Tracing and debugging a run
 
@@ -162,6 +180,7 @@ command is one `Error:` line and exit code 1. Every subcommand takes `--json` (t
 | `flows run <name> --debug [--pause first\|each] [--break <step>] [--mock '<step>=<port>[:<json>]'] [--from-run <id>]` | `flows:run`, `flows:edit` | a debug run |
 | `flows run show <id>`, `flows run trace <id> [--step <id>]` | `flows:read` | what the run waits for, in words; the trace per step |
 | `flows run debug <id> step\|continue\|stop [--break ...] [--mock ...]` | `flows:run`, `flows:edit` | answers a paused run |
+| `flows stats [--range 1h\|24h\|7d]` | `flows:read` | the overview of `GET /stats`: flows, runs now, runs by status, durations, the busiest and the failing flows |
 | `flows runs [list] [--flow <name>] [--status <list>] [--waiting-for <kind>] [--waiting-over 1h] [--debug] [--skip n --take n]` | `flows:read` | newest first |
 | `flows runs show <id>` | `flows:read` | the run with its steps |
 | `flows runs cancel <id>`, `flows runs retry <id>` | `flows:run` | |
@@ -173,7 +192,7 @@ Registered with `AddFlows()` and listed when MCP is on, by the caller's permissi
 
 | Tool | Permission | |
 |---|---|---|
-| `flows_list`, `flows_get`, `flows_steps`, `flows_schema`, `flows_check_yaml`, `flows_export`, `flows_validate`, `flows_runs`, `flows_run_get`, `flows_run_explain` (why a run failed or where it is stuck) | `flows:read` | read-only hint |
+| `flows_list`, `flows_get`, `flows_steps`, `flows_schema`, `flows_check_yaml`, `flows_export`, `flows_validate`, `flows_runs`, `flows_stats` (the overview, `range`), `flows_run_get`, `flows_run_explain` (why a run failed or where it is stuck) | `flows:read` | read-only hint |
 | `flows_save_draft` (creates, or saves the draft with `expectedRevision`; `yaml` instead of `definition`) | `flows:edit` | |
 | `flows_import` (`yaml`, `overwrite`) | `flows:edit` | |
 | `flows_publish`, `flows_set_enabled` | `flows:publish` | |
