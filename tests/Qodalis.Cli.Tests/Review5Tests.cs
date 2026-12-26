@@ -1,0 +1,207 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Abstractions.Audit;
+using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Events;
+using Qodalis.Cli.Plugin.Databases.EfCore;
+using Qodalis.Cli.Services;
+using Qodalis.Cli.Tests.Helpers;
+
+namespace Qodalis.Cli.Tests;
+
+public class R5Context(DbContextOptions<R5Context> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.AddCliEventOutbox();
+}
+
+/// <summary>A durable transport with no store for delayed events (RabbitMQ without RabbitEventTransportOptions.ScheduledEvents, the default).</summary>
+public sealed class R5DurableNoStore : ICliEventTransport
+{
+    public readonly List<CliEvent> Published = [];
+    public string Name => "rabbitmq-like";
+    public bool Durable => true;
+    public Task StartAsync(ICliEventTransportHost host, CancellationToken ct = default) => Task.CompletedTask;
+    public Task StopAsync(CancellationToken ct = default) => Task.CompletedTask;
+    public Task PublishAsync(IReadOnlyList<CliEvent> events, CancellationToken ct = default) { lock (Published) Published.AddRange(events); return Task.CompletedTask; }
+    public Task AddGroupAsync(CliEventGroup group, CancellationToken ct = default) => Task.CompletedTask;
+    public Task RemoveGroupAsync(string name, CancellationToken ct = default) => Task.CompletedTask;
+    public Task<CliEventTransportStats> StatsAsync(CancellationToken ct = default) => Task.FromResult(new CliEventTransportStats { Name = Name, Durable = true });
+    public Task<(IReadOnlyList<CliEventDeadLetter> Items, int Total)> DeadLettersAsync(string group, int page, int size, CancellationToken ct = default) => Task.FromResult(((IReadOnlyList<CliEventDeadLetter>)[], 0));
+    public Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => Task.FromResult(0);
+    public Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => Task.FromResult(0);
+}
+
+public sealed class R5Audit : IAuditStore
+{
+    public List<AuditEntry> Entries { get; } = [];
+    public Task LogAsync(AuditEntry entry) { lock (Entries) Entries.Add(entry); return Task.CompletedTask; }
+    public Task<List<AuditEntry>> GetEntriesAsync(AuditQueryOptions? options = null) => Task.FromResult(Entries.ToList());
+    public Task ClearAsync() { Entries.Clear(); return Task.CompletedTask; }
+    public Task<int> CountAsync(AuditQueryOptions? options = null) => Task.FromResult(Entries.Count);
+}
+
+public class Review5Tests
+{
+    private const string E = "/api/v1/qcli/events";
+
+    private static async Task<(ServiceProvider Sp, CliEventBus Bus, string File)> OutboxAsync(ICliEventTransport transport)
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"r5-outbox-{Guid.NewGuid():N}.db");
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddDbContextFactory<R5Context>(o => o.UseSqlite($"Data Source={file};Pooling=False"));
+        var bus = new CliEventBus(null, null, new CliEventBusOptions { Transport = transport });
+        services.AddSingleton(bus);
+        services.AddCliEventOutbox<R5Context>(o => o.Interval = TimeSpan.FromHours(1));
+        var sp = services.BuildServiceProvider();
+        await bus.StartAsync();
+        await using (var db = sp.GetRequiredService<IDbContextFactory<R5Context>>().CreateDbContext()) await db.Database.EnsureCreatedAsync();
+        return (sp, bus, file);
+    }
+
+    private static async Task DisposeOutboxAsync(ServiceProvider sp, CliEventBus bus, string file)
+    {
+        await bus.DisposeAsync();
+        await sp.DisposeAsync();
+        SqliteConnection.ClearAllPools();
+        try { File.Delete(file); } catch { }
+    }
+
+    /// <summary>Section 32 / finding 1: a delayed event that the transport cannot hold is refused when it is enqueued, in the caller's transaction.</summary>
+    [Fact]
+    public async Task R5_2b_ADelay_OnATransportWithoutAStore_IsRefusedAtEnqueue()
+    {
+        var (sp, bus, file) = await OutboxAsync(new R5DurableNoStore());
+        try
+        {
+            await using var db = sp.GetRequiredService<IDbContextFactory<R5Context>>().CreateDbContext();
+            var ex = Assert.Throws<CliEventScheduleException>(() => db.EnqueueCliEvent("plug:later", new { n = 1 }, null, null, TimeSpan.FromMinutes(5)));
+            Assert.Equal(409, ex.Status);
+            Assert.Equal("delay_needs_database", ex.Code);
+            // an immediate one is fine
+            db.EnqueueCliEvent("plug:now", new { n = 1 });
+        }
+        finally { await DisposeOutboxAsync(sp, bus, file); }
+    }
+
+    /// <summary>Finding 8: delayed data over 16 KB is refused at enqueue, not deleted at relay time.</summary>
+    [Fact]
+    public async Task R5_8_DelayedDataOver16Kb_IsRefusedAtEnqueue()
+    {
+        var (sp, bus, file) = await OutboxAsync(new MemoryEventTransport());
+        try
+        {
+            await using var db = sp.GetRequiredService<IDbContextFactory<R5Context>>().CreateDbContext();
+            var ex = Assert.Throws<CliEventScheduleException>(() => db.EnqueueCliEvent("plug:later", new { text = new string('é', 9000) }, null, null, TimeSpan.FromMinutes(5)));
+            Assert.Equal(400, ex.Status);
+            db.EnqueueCliEvent("plug:later", new { text = new string('x', 100) }, null, null, TimeSpan.FromMinutes(5));
+            db.EnqueueCliEvent("plug:big-now", new { text = new string('é', 9000) });
+        }
+        finally { await DisposeOutboxAsync(sp, bus, file); }
+    }
+
+    /// <summary>A row the transport refuses for good (409 on a store that was removed since the enqueue) is removed and the rows behind it go out.</summary>
+    [Fact]
+    public async Task R5_2c_ADelayedRowThatCannotBeHeld_IsRemoved_AndTheRowsBehindItGoOut()
+    {
+        var transport = new R5DurableNoStore();
+        var (sp, bus, file) = await OutboxAsync(transport);
+        try
+        {
+            await using (var db = sp.GetRequiredService<IDbContextFactory<R5Context>>().CreateDbContext())
+            {
+                // written directly: an older version (or another copy with a store) enqueued it
+                db.Set<CliEventOutboxEntity>().Add(new CliEventOutboxEntity
+                {
+                    Id = "late", Type = "plug:later", DataJson = "{}", AudienceJson = CliEventWire.AudienceToJson(CliEventAudience.Everyone).ToJsonString(),
+                    OptionsJson = $"{{\"notBefore\":\"{DateTimeOffset.UtcNow.AddMinutes(5):O}\"}}", CreatedAt = "2000-01-01T00:00:00.000Z",
+                });
+                db.EnqueueCliEvent("plug:now", new { n = 2 });
+                await db.SaveChangesAsync();
+            }
+            var relay = sp.GetRequiredService<ICliEventOutboxRelay>();
+            await relay.RelayOnceAsync();
+            lock (transport.Published) Assert.Contains(transport.Published, e => e.Type == "plug:now");
+            Assert.Equal(1, relay.Refused);
+            await using var check = sp.GetRequiredService<IDbContextFactory<R5Context>>().CreateDbContext();
+            Assert.Empty(await check.Set<CliEventOutboxEntity>().ToListAsync());
+        }
+        finally { await DisposeOutboxAsync(sp, bus, file); }
+    }
+
+    /// <summary>A full store (429) keeps the row and does not block the rows behind it.</summary>
+    [Fact]
+    public async Task R5_2d_AFullScheduledStore_KeepsTheRow_WithoutBlockingTheRowsBehindIt()
+    {
+        var transport = new MemoryEventTransport();
+        var (sp, bus, file) = await OutboxAsync(transport);
+        try
+        {
+            var store = (MemoryScheduledEventStore)bus.ScheduledStore!;
+            for (var i = 0; i < store.Limit; i++)
+                await store.AddAsync(new CliScheduledEvent { Id = $"f{i}", Type = "t:x", Data = new JsonObject(), Audience = new JsonObject(), Source = "core", NotBefore = CliScheduledEvents.Iso(DateTimeOffset.UtcNow.AddDays(1)), RequestedAt = CliScheduledEvents.Iso(DateTimeOffset.UtcNow) },
+                    new CliScheduledLimits(store.Limit, int.MaxValue, null));
+            var got = 0;
+            bus.Subscribe("plug:now", (_, _) => { Interlocked.Increment(ref got); return Task.CompletedTask; });
+            await using (var db = sp.GetRequiredService<IDbContextFactory<R5Context>>().CreateDbContext())
+            {
+                db.EnqueueCliEvent("plug:later", new { n = 1 }, null, null, TimeSpan.FromMinutes(5));
+                db.EnqueueCliEvent("plug:now", new { n = 2 });
+                await db.SaveChangesAsync();
+            }
+            var relay = sp.GetRequiredService<ICliEventOutboxRelay>();
+            await relay.RelayOnceAsync();
+            for (var i = 0; i < 200 && Volatile.Read(ref got) == 0; i++) await Task.Delay(10);
+            Assert.Equal(1, Volatile.Read(ref got));
+            Assert.Equal(0, relay.Refused);
+            await using var check = sp.GetRequiredService<IDbContextFactory<R5Context>>().CreateDbContext();
+            Assert.Equal(["plug:later"], (await check.Set<CliEventOutboxEntity>().ToListAsync()).Select(r => r.Type));
+        }
+        finally { await DisposeOutboxAsync(sp, bus, file); }
+    }
+
+
+    /// <summary>Section 32 / finding 1: the RabbitMQ plugin keeps delayed events in a database of the databases plugin (<c>scheduleDatabase</c>), which makes a delay possible there.</summary>
+    [Fact]
+    public async Task R5_2e_TheScheduleDatabase_HoldsDelayedEvents_InTheDatabasesPluginsConnection()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"r5-sched-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new Qodalis.Cli.Abstractions.Helpers.QcliTableNameOptions();
+            var dbOptions = new Qodalis.Cli.Plugin.Databases.CliMigrationDatabaseOptions().UseConnection(_ => new SqliteConnection($"Data Source={file};Pooling=False"));
+            var services = new ServiceCollection();
+            await using var bootstrap = services.BuildServiceProvider();
+            var runner = new Qodalis.Cli.Plugin.Databases.CliMigrationRunner("main", dbOptions, bootstrap);
+            var withDatabases = new ServiceCollection().AddSingleton(new Qodalis.Cli.Plugin.Databases.CliDatabases([runner], bootstrap)).BuildServiceProvider();
+            var store = Qodalis.Cli.Plugin.Events.EfCore.EfCoreScheduledEvents.ForDatabase(withDatabases, "main", out var problem);
+            Assert.Null(problem);
+            Assert.NotNull(store);
+            Assert.True(store!.Durable);
+            var result = await store.AddAsync(new CliScheduledEvent { Id = "d1", Type = "t:x", Data = new JsonObject(), Audience = new JsonObject(), NotBefore = CliScheduledEvents.Iso(DateTimeOffset.UtcNow.AddHours(1)), RequestedAt = CliScheduledEvents.Iso(DateTimeOffset.UtcNow) },
+                new CliScheduledLimits(store.Limit, 500));
+            Assert.Equal(CliScheduledAddResult.Added, result);
+            Assert.Equal(1, (await store.ListAsync(null, 0, 10)).Total);
+            // only the delayed events' table was made in that database
+            await using var check = new SqliteConnection($"Data Source={file};Pooling=False");
+            await check.OpenAsync();
+            await using var cmd = check.CreateCommand();
+            cmd.CommandText = "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name";
+            var tables = new List<string>();
+            await using (var reader = await cmd.ExecuteReaderAsync()) while (await reader.ReadAsync()) tables.Add(reader.GetString(0));
+            Assert.Equal(["QcliScheduledEvents"], tables.Where(t => !t.StartsWith("sqlite_")).Select(t => t));
+            // a missing database or plugin is a problem, not a crash
+            Assert.Null(Qodalis.Cli.Plugin.Events.EfCore.EfCoreScheduledEvents.ForDatabase(withDatabases, "other", out var missing));
+            Assert.Contains("no database named other", missing);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { File.Delete(file); } catch { }
+        }
+    }
+}

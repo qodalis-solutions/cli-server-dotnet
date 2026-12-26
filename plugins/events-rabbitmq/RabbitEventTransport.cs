@@ -42,6 +42,9 @@ public sealed class RabbitEventTransportOptions
     /// <summary>Where delayed events wait (contract 28.1): a table of a database (for example <c>EfCoreScheduledEventStore</c>). Without one a delayed publish is refused (409 <c>delay_needs_database</c>).</summary>
     public ICliScheduledEventStore? ScheduledEvents { get; set; }
 
+    /// <summary>The name of a database of the databases plugin where delayed events wait (<c>QcliScheduledEvents</c>); used when <see cref="ScheduledEvents"/> is not set. Without either a delayed publish is refused (409 <c>delay_needs_database</c>).</summary>
+    public string? ScheduleDatabase { get; set; }
+
     /// <summary>Where the paused groups are kept so they survive a restart and reach every copy (the plugin settings store); without one the pause lives in this process (contract 28.2).</summary>
     public IRabbitGroupStateStore? GroupStates { get; set; }
 

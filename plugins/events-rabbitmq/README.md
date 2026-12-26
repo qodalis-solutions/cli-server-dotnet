@@ -8,3 +8,7 @@ cli.AddEventsRabbitMq(o => { o.Url = "amqp://user:password@host:5672"; o.Secret 
 ```
 
 Messages are CloudEvents 1.0 documents signed with HMAC-SHA256 (`x-qcli-signature`). A message without a valid signature is never delivered: it goes to the group's dead queue (`bad signature`); a broadcast one is dropped and counted. Every deployment that shares a broker needs its own `deploymentId` (`QCLI_DEPLOYMENT_ID`): the exchange is `qcli.events.<id>` (the id is `default` without the option).
+
+## Delayed events
+
+RabbitMQ has no delay of its own, so a delayed publish (`NotBefore`, `delaySeconds`, an outbox `delay`) waits in a table of a database of the databases plugin: the setting `scheduleDatabase` (option `ScheduleDatabase`) names it, and the table `QcliScheduledEvents` is created on first use. Without it a delayed publish is refused with 409 `delay_needs_database`; an outbox enqueue with a delay is refused the same way in the caller's transaction.

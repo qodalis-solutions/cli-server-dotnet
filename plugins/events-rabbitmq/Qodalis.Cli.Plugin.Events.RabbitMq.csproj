@@ -25,6 +25,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Qodalis.Cli/Qodalis.Cli.csproj" />
+    <ProjectReference Include="../events-efcore/Qodalis.Cli.Plugin.Events.EfCore.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="RabbitMQ.Client" Version="7.1.2" />

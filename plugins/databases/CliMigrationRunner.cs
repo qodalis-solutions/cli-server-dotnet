@@ -169,6 +169,16 @@ public sealed class CliMigrationRunner
     /// <summary>The database's dialect (known once a connection was made).</summary>
     public string Dialect => _dialect ??= CliSqlDialects.Of(NewConnection());
 
+    /// <summary>The connection string of this database (what a store that keeps its own tables in it gives its context).</summary>
+    public string ConnectionString
+    {
+        get
+        {
+            using var connection = NewConnection();
+            return connection.ConnectionString;
+        }
+    }
+
     public IReadOnlyList<string> SourceNames => _sources.Select(s => s.Name).ToList();
 
     public bool ApplyOnStartup => _options.ApplyOnStartup;
