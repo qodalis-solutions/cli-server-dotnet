@@ -3,8 +3,9 @@ using Qodalis.Cli.Abstractions.Events;
 namespace Qodalis.Cli.Events;
 
 /// <summary>Delayed events in memory (contract 28.1): lost with the process, at most 10,000 and 16 MB of data; for the memory transport only.</summary>
-public sealed class MemoryScheduledEventStore : ICliScheduledEventStore
+public sealed class MemoryScheduledEventStore(TimeProvider? time = null) : ICliScheduledEventStore
 {
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly object _lock = new();
     private readonly Dictionary<string, Row> _rows = new(StringComparer.Ordinal);
     private long _bytes;
@@ -65,7 +66,7 @@ public sealed class MemoryScheduledEventStore : ICliScheduledEventStore
     {
         lock (_lock)
         {
-            if (!_rows.TryGetValue(id, out var row) || (row.Token != null && row.LeaseUntil > DateTimeOffset.UtcNow)) return Task.FromResult(false);
+            if (!_rows.TryGetValue(id, out var row) || (row.Token != null && row.LeaseUntil > _time.GetUtcNow())) return Task.FromResult(false);
             Drop(id);
             return Task.FromResult(true);
         }

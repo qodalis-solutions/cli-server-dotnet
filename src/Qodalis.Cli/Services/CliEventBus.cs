@@ -91,7 +91,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     private readonly ConcurrentDictionary<string, (string Key, CliSubscriberMeta Meta)> _groupStat = new(StringComparer.Ordinal);
     private ITimer? _sampler;
     private int _sampling;
-    private readonly MemoryScheduledEventStore _memoryScheduled = new();
+    private readonly MemoryScheduledEventStore _memoryScheduled;
     private ITimer? _sweepTimer;
     private int _sweeping;
 
@@ -109,6 +109,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     {
         _logger = logger ?? NullLogger<CliEventBus>.Instance;
         _time = timeProvider ?? TimeProvider.System;
+        _memoryScheduled = new MemoryScheduledEventStore(_time);
         _options = options ?? new CliEventBusOptions();
         InstanceId = _options.InstanceId ?? Guid.NewGuid().ToString();
         _host = new Host(this);
