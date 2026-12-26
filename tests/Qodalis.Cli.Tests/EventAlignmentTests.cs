@@ -65,4 +65,75 @@ public sealed class EventAlignmentTests
         Assert.Equal(change == "delete", e.Audience.Internal);
         await bus.DisposeAsync();
     }
+
+    [Fact]
+    public async Task AFullPausedGroup_FailsNobody_AndTheOtherGroupsGetTheEventOnce()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-26T10:00:00Z"));
+        var bus = new CliEventBus(null, time, new CliEventBusOptions { Transport = new MemoryEventTransport(new MemoryEventTransportOptions { Time = time, MaxPending = 2 }) });
+        var other = new List<string>();
+        var everyone = new List<string>();
+        bus.Subscribe("o:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "o.slow" });
+        bus.Subscribe("o:*", (e, _) => { lock (other) other.Add(e.Id); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "o.other" });
+        bus.Subscribe("o:*", (e, _) => { lock (everyone) everyone.Add(e.Id); return Task.CompletedTask; });
+        await bus.StartAsync();
+        await bus.SetGroupStateAsync("o.slow", true);
+        for (var i = 0; i < 3; i++) await bus.PublishAsync("o:a", new { i });
+        for (var i = 0; i < 3; i++) await bus.PublishCheckedAsync("o:b", new { i }, null, null);
+        // the relay of the outbox publishes through this call: a refusal would keep the row and send the event to the other groups again
+        for (var i = 0; i < 3; i++) await bus.PublishDurableAsync("o:c", new { i }, null, new CliEventPublishOptions(Source: "manual"));
+        await bus.IdleAsync();
+        Assert.Equal(9, other.Count);
+        Assert.Equal(9, other.Distinct().Count());
+        Assert.Equal(9, everyone.Count);
+        await bus.SetGroupStateAsync("o.slow", false);
+        await bus.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task TheOutboxRelay_DoesNotRetryARowWhoseGroupIsFull_AndDeliversItOnceToTheOtherGroups()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"qcli-align-{Guid.NewGuid():N}.db");
+        var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-26T10:00:00Z"));
+        var catalog = new CliEventCatalog();
+        var declared = new CliEventCatalogBuilder();
+        declared.Add("plug:thing", "A thing changed", "Test", audience: CliEventAudienceSpec.Authenticated);
+        catalog.Add("plug", declared.Entries);
+        var bus = new CliEventBus(null, time, new CliEventBusOptions { Catalog = () => catalog, Transport = new MemoryEventTransport(new MemoryEventTransportOptions { Time = time, MaxPending = 1 }) });
+        var other = new List<string>();
+        bus.Subscribe("plug:*", (_, _) => Task.CompletedTask, new CliEventSubscribeOptions { Group = "plug.slow" });
+        bus.Subscribe("plug:*", (e, _) => { lock (other) other.Add(e.Id); return Task.CompletedTask; }, new CliEventSubscribeOptions { Group = "plug.other" });
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddDbContextFactory<OutboxHostContext>(o => o.UseSqlite($"Data Source={file};Pooling=False"));
+        services.AddSingleton(bus);
+        services.AddCliEventOutbox<OutboxHostContext>(o => o.Interval = TimeSpan.FromHours(1));
+        await using var sp = services.BuildServiceProvider();
+        try
+        {
+            await bus.StartAsync();
+            await bus.SetGroupStateAsync("plug.slow", true);
+            var factory = sp.GetRequiredService<IDbContextFactory<OutboxHostContext>>();
+            await using (var db = factory.CreateDbContext())
+            {
+                await db.Database.EnsureCreatedAsync();
+                for (var i = 0; i < 4; i++) db.EnqueueCliEvent("plug:thing", new { i }, null, new CliEventPublishOptions(Source: "plug"));
+                await db.SaveChangesAsync();
+            }
+            var relay = sp.GetRequiredService<ICliEventOutboxRelay>();
+            Assert.Equal(4, await relay.RelayOnceAsync());
+            Assert.Equal(0, await relay.RelayOnceAsync());
+            await bus.IdleAsync();
+            Assert.Equal(4, other.Count);
+            Assert.Equal(4, other.Distinct().Count());
+            await using var check = factory.CreateDbContext();
+            Assert.Equal(0, await check.Set<CliEventOutboxEntity>().CountAsync());
+        }
+        finally
+        {
+            await bus.DisposeAsync();
+            SqliteConnection.ClearAllPools();
+            try { File.Delete(file); } catch (IOException) { }
+        }
+    }
 }
