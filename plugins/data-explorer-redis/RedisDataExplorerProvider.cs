@@ -46,6 +46,23 @@ public class RedisDataExplorerProvider : IDataExplorerProvider
 
     // ── Connection and session ──────────────────────────────────────
 
+    /// <summary>
+    /// Reads the connection setting: a <c>redis://</c> or <c>rediss://</c> URL (user, password, port, database number, as the Node and Python servers take it)
+    /// or a StackExchange.Redis configuration string (<c>host:port,password=...</c>). Unlike the connection itself, which leaves an unreadable database number out,
+    /// this refuses a URL whose path is not a database number.
+    /// </summary>
+    public static ConfigurationOptions ParseConnection(string value)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        if (value.StartsWith("redis://", StringComparison.OrdinalIgnoreCase) || value.StartsWith("rediss://", StringComparison.OrdinalIgnoreCase))
+        {
+            var path = new Uri(value).AbsolutePath.Trim('/');
+            if (path.Length > 0 && !int.TryParse(path, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+                throw new ArgumentException("invalid Redis URL: the path must be the database number");
+        }
+        return OptionsOf(value, 5000);
+    }
+
     /// <summary>The configuration of a connection: a <c>redis://</c> or <c>rediss://</c> URI is read here, anything else by StackExchange.Redis.</summary>
     internal static ConfigurationOptions OptionsOf(string connectionString, int timeoutMs)
     {
