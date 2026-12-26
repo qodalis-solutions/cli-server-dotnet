@@ -166,7 +166,7 @@ public sealed partial class CliEventBus
     /// <summary>The store the delayed events of this transport wait in: its own (the database transport's), else memory for a transport that is not durable; null otherwise.</summary>
     public ICliScheduledEventStore? ScheduledStore => _transport.ScheduledEvents ?? (_transport.Durable ? null : _memoryScheduled);
 
-    /// <summary>The audience of an event from this copy's catalog as it is now, with only the publisher's narrowing kept (contract 21.1 and 30). Undeclared types keep their audience.</summary>
+    /// <summary>The audience of an event from this copy's catalog as it is now, with only the publisher's narrowing kept (contract 21.1 and 30). With keepUndeclared an undeclared type keeps its audience, otherwise it is published as an undeclared type is.</summary>
     private CliEventAudience AudienceNow(CliEvent e, bool keepUndeclared)
     {
         var declared = _options.Catalog?.Invoke()?.Find(e.Type);
@@ -322,7 +322,8 @@ public sealed partial class CliEventBus
     private async Task<bool> ReleaseAsync(ICliScheduledEventStore store, CliScheduledClaim claim)
     {
         var e = CliScheduledEvents.Release(claim.Event, _time.GetUtcNow().UtcDateTime);
-        e = e.WithAudience(AudienceNow(e, keepUndeclared: true));
+        // As an immediate publish of the type now would be (contract 33): a type no longer declared is internal, not what it was when it was asked for
+        e = e.WithAudience(AudienceNow(e, keepUndeclared: false));
         try
         {
             await _transport.PublishAsync([e]);
