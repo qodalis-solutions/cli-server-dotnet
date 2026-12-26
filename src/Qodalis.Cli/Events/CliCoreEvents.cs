@@ -36,6 +36,8 @@ internal static class CliCoreEvents
         // Every copy says what it runs, its health and its event numbers (contract 29.1); the other copies keep the last one for 2 minutes; never shown to a socket, never kept
         .Add("server:heartbeat", "A copy of the server says what it runs, its health and its event numbers (every 15 seconds, on a shared transport): the other copies keep the last one for 2 minutes", "Server", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
             schema: F(), sample: new JsonObject())
+        // A warning or error line of another copy, forwarded to the logs page (contract 29.1); declared here so no copy treats it as an undeclared type, never shown to a socket, never kept
+        .Add("log:remote", "A warning or error line of another copy of the server, forwarded so the logs page shows it with the copy's name (at most 20 per second per copy)", "Server", audience: CliEventAudienceSpec.Internal, triggers: false, history: false)
         // A pause or resume on the RabbitMQ transport: the other copies read the group states again at once; never shown to a socket, never kept
         .Add("events:group-changed", "An event group was paused or resumed (RabbitMQ): the other copies read the group states again at once", "Events", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
             schema: F("group", "state"),
