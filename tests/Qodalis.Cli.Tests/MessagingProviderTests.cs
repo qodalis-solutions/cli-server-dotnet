@@ -264,6 +264,9 @@ public class MessagingProviderTests
         public string? DataReply { get; set; }
         public string? MailReply { get; set; }
         public TimeSpan DataDelay { get; set; }
+
+        /// <summary>Completed when a message has been received and the server starts its <see cref="DataDelay"/>.</summary>
+        public TaskCompletionSource DataReceived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool RequireAuth { get; set; }
         public string? AuthSeen { get; private set; }
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -314,6 +317,7 @@ public class MessagingProviderTests
                     if (DataDelay > TimeSpan.Zero)
                     {
                         // a slow server: it accepts the message only if the sender is still there when it answers
+                        DataReceived.TrySetResult();
                         await Task.Delay(DataDelay);
                         if (client.Client.Poll(1000, SelectMode.SelectRead) && client.Client.Available == 0) break;
                     }
@@ -399,8 +403,12 @@ public class MessagingProviderTests
     public async Task Smtp_ASendPastItsDeadline_IsAborted_SoTheRetryDoesNotDeliverTwice()
     {
         await using var server = new FakeSmtp { DataDelay = TimeSpan.FromSeconds(4) };
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Smtp(server).SendAsync(Email("ok@example.com"), deadline.Token));
+        using var deadline = new CancellationTokenSource();
+        var first = Smtp(server).SendAsync(Email("ok@example.com"), deadline.Token);
+        // The deadline passes while the server is slow to answer, not while a busy test process is still connecting: it passes once the server has the message
+        await server.DataReceived.Task.WaitAsync(TimeSpan.FromSeconds(60));
+        await deadline.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
         server.DataDelay = TimeSpan.Zero;
         await Smtp(server).SendAsync(Email("ok@example.com")); // the retry
         await Task.Delay(4500); // the slow answer of the first connection comes after the sender left
