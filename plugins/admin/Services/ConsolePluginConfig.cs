@@ -290,6 +290,12 @@ public sealed class ConsolePluginsConfigProvider : ICliConfigProvider, ICliConfi
         return old == null || Json(old) != Json(fresh);
     }
 
+    /// <summary>The store of the sections and the version of each this copy holds, for the periodic comparison with the store (contract 36).</summary>
+    public CliHeldConfigVersions HeldVersions()
+    {
+        lock (_lock) return new CliHeldConfigVersions(Store, _sections.Select(s => (s.Id, _cache.TryGetValue(s.Id, out var c) ? c.Version : 0L)).ToList());
+    }
+
     /// <summary>The store the server attached; null before the provider is registered.</summary>
     public ICliConfigStore? ConfigStore
     {

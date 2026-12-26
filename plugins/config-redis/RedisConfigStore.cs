@@ -21,6 +21,9 @@ public interface IRedisConfigClient
 
     /// <summary><c>EVAL script 1 key args...</c>.</summary>
     Task<RedisResult> EvaluateAsync(string script, string key, RedisValue[] args);
+
+    /// <summary><c>EVAL script N key... args...</c> with several keys; a client without it makes <see cref="RedisConfigStore.VersionsAsync"/> answer null.</summary>
+    Task<RedisResult> EvaluateAsync(string script, string[] keys, RedisValue[] args) => throw new NotSupportedException("this Redis client runs scripts with one key only");
 }
 
 /// <summary>Options of <see cref="RedisConfigStore"/>: a <see cref="Url"/>, a shared <see cref="Connection"/> or a <see cref="Client"/>.</summary>
@@ -91,6 +94,17 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
 
         """;
 
+    /// <summary>The versions of the keys in <c>KEYS</c>, in order (0 for a key without one): one round trip, no values. The same script as the Node server.</summary>
+    public const string VersionsScript = """
+
+        local out = {}
+        for i, key in ipairs(KEYS) do
+            out[i] = tonumber(redis.call('HGET', key, 'version') or '0') or 0
+        end
+        return out
+
+        """;
+
     private readonly int _ttlSeconds;
     private readonly int _maxRetries;
     private readonly TimeProvider _time;
@@ -138,6 +152,23 @@ public sealed class RedisConfigStore : ICliConfigStore, IAsyncDisposable, IDispo
 
     public async Task<CliConfigStoredSection> ReadAsync(string provider, string section, CancellationToken cancellationToken = default) =>
         Parse(await Client.HashGetAllAsync(KeyOf(provider, section)));
+
+    public async Task<IReadOnlyList<long>?> VersionsAsync(IReadOnlyList<(string Provider, string Section)> sections, CancellationToken cancellationToken = default)
+    {
+        if (sections.Count == 0) return [];
+        RedisResult reply;
+        try
+        {
+            reply = await Client.EvaluateAsync(VersionsScript, sections.Select(s => KeyOf(s.Provider, s.Section)).ToArray(), []);
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+        if (reply.Resp2Type != ResultType.Array || (RedisResult[]?)reply is not { } items || items.Length != sections.Count)
+            return sections.Select(_ => 0L).ToList();
+        return items.Select(i => (long?)i ?? 0L).ToList();
+    }
 
     public async Task<CliConfigStoredSection> WriteAsync(string provider, string section, IReadOnlyDictionary<string, JsonNode?> changes,
         long? expectedVersion = null, CancellationToken cancellationToken = default)
@@ -319,6 +350,9 @@ public sealed class RedisConfigClient : IRedisConfigClient, IAsyncDisposable, ID
 
     public async Task<RedisResult> EvaluateAsync(string script, string key, RedisValue[] args) =>
         await (await DatabaseAsync()).ScriptEvaluateAsync(script, [key], args);
+
+    public async Task<RedisResult> EvaluateAsync(string script, string[] keys, RedisValue[] args) =>
+        await (await DatabaseAsync()).ScriptEvaluateAsync(script, keys.Select(k => (RedisKey)k).ToArray(), args);
 
     public async ValueTask DisposeAsync()
     {

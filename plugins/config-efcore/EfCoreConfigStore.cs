@@ -156,6 +156,15 @@ public class EfCoreConfigStore : ICliConfigStore
         return Parse(row);
     }
 
+    /// <summary>The versions of the sections asked for, from one query over the table (no values read).</summary>
+    public async Task<IReadOnlyList<long>?> VersionsAsync(IReadOnlyList<(string Provider, string Section)> sections, CancellationToken cancellationToken = default)
+    {
+        await using var db = await CreateDbContextAsync(cancellationToken);
+        var rows = await db.Sections.AsNoTracking().Select(s => new { s.Provider, s.Section, s.Version }).ToListAsync(cancellationToken);
+        var byKey = rows.ToDictionary(r => (r.Provider, r.Section), r => r.Version);
+        return sections.Select(s => byKey.GetValueOrDefault((s.Provider, s.Section))).ToList();
+    }
+
     public async Task<CliConfigStoredSection> WriteAsync(string provider, string section, IReadOnlyDictionary<string, JsonNode?> changes,
         long? expectedVersion = null, CancellationToken cancellationToken = default)
     {

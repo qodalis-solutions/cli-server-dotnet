@@ -67,6 +67,14 @@ public interface ICliConfigStore
     Task<CliConfigStoredSection> ReadAsync(string provider, string section, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// The versions of the sections asked for, in the same order (0 for a section with nothing stored), in one query without the values: a copy
+    /// compares them with the versions it holds to find the sections that changed without it hearing of it (contract 36). Optional: null (the
+    /// default) says the store cannot, and a copy reads every section again instead.
+    /// </summary>
+    Task<IReadOnlyList<long>?> VersionsAsync(IReadOnlyList<(string Provider, string Section)> sections, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<long>?>(null);
+
+    /// <summary>
     /// Applies <paramref name="changes"/> to a section atomically (null removes a key) and returns the section as
     /// stored. With <paramref name="expectedVersion"/>, throws <see cref="CliConfigConflictException"/> when the stored
     /// version differs.
@@ -157,6 +165,14 @@ public class InMemoryConfigStore : ICliConfigStore
         lock (_lock)
         {
             return Task.FromResult(_data.TryGetValue((provider, section), out var s) ? s.Clone() : CliConfigStoredSection.Empty);
+        }
+    }
+
+    public Task<IReadOnlyList<long>?> VersionsAsync(IReadOnlyList<(string Provider, string Section)> sections, CancellationToken cancellationToken = default)
+    {
+        lock (_lock)
+        {
+            return Task.FromResult<IReadOnlyList<long>?>(sections.Select(s => _data.TryGetValue((s.Provider, s.Section), out var v) ? v.Version : 0L).ToList());
         }
     }
 
@@ -395,6 +411,16 @@ public class JsonFileConfigStore : ICliConfigStore
             return Task.FromResult(data.TryGetValue(provider, out var map) && map.TryGetValue(section, out var s)
                 ? s.Clone()
                 : CliConfigStoredSection.Empty);
+        }
+    }
+
+    public Task<IReadOnlyList<long>?> VersionsAsync(IReadOnlyList<(string Provider, string Section)> sections, CancellationToken cancellationToken = default)
+    {
+        lock (_lock)
+        {
+            var data = Load();
+            return Task.FromResult<IReadOnlyList<long>?>(sections.Select(s =>
+                data.TryGetValue(s.Provider, out var map) && map.TryGetValue(s.Section, out var v) ? v.Version : 0L).ToList());
         }
     }
 

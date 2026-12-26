@@ -308,7 +308,7 @@ public static class MvcBuilderExtensions
         services.AddSingleton<ICliConfigService>(sp => sp.GetRequiredService<CliConfigService>());
         // Settings saved on another copy are read again here (contract 35.2); the admin plugin does the same for the Console plugins' settings
         services.TryAddSingleton(sp => new CliConfigReloader(sp.GetRequiredService<CliConfigRegistry>(), sp.GetRequiredService<CliServerInstance>().InstanceId,
-            sp.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Config")));
+            sp.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Config"), cliBuilder.ConfigOptions.CatchUp));
         services.AddHostedService<CliConfigStartup>();
         services.AddMcpToolProvider<ConfigMcpToolProvider>();
     }
@@ -540,7 +540,7 @@ internal sealed class CliNotificationsStartup(CliNotificationService notificatio
 }
 
 /// <summary>Loads and applies the stored settings when the server starts.</summary>
-internal sealed class CliConfigStartup(CliConfigRegistry registry, ILogger<CliConfigStartup> logger) : IHostedService
+internal sealed class CliConfigStartup(CliConfigRegistry registry, ILogger<CliConfigStartup> logger, CliConfigReloader? reloader = null) : IHostedService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -552,7 +552,13 @@ internal sealed class CliConfigStartup(CliConfigRegistry registry, ILogger<CliCo
         {
             logger.LogError(ex, "Loading the stored config settings failed");
         }
+        // The comparison of the held versions with the store (contract 36)
+        reloader?.Start();
     }
 
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        reloader?.Stop();
+        return Task.CompletedTask;
+    }
 }
