@@ -244,6 +244,9 @@ public sealed class ConsolePluginsConfigProvider : ICliConfigProvider, ICliConfi
     private readonly List<PluginSection> _sections = [];
     private readonly Dictionary<string, CliConfigStoredSection> _cache = new(StringComparer.Ordinal);
     private readonly object _lock = new();
+
+    /// <summary>Reloads and saves of one section run one at a time (contract 36).</summary>
+    private readonly CliSectionQueue _queue = new();
     // Sections whose old values were checked for copying, for the attached store
     private readonly HashSet<string> _legacyChecked = new(StringComparer.Ordinal);
     private ICliConfigStore? _attached;
@@ -265,14 +268,21 @@ public sealed class ConsolePluginsConfigProvider : ICliConfigProvider, ICliConfi
     public string? ReloadSource => "admin";
 
     /// <summary>Another copy changed a section: reads it again from the store. Whether the values differ; a store that cannot be read keeps the old ones and throws.</summary>
-    public async Task<bool> ReloadSectionAsync(string sectionId, CancellationToken cancellationToken = default)
+    public Task<bool> ReloadSectionAsync(string sectionId, CancellationToken cancellationToken = default)
     {
-        if (Section(sectionId) == null) return false;
+        if (Section(sectionId) == null) return Task.FromResult(false);
+        return _queue.RunAsync(sectionId, () => ReloadNowAsync(sectionId, cancellationToken));
+    }
+
+    private async Task<bool> ReloadNowAsync(string sectionId, CancellationToken cancellationToken)
+    {
         var fresh = await Store.ReadAsync(Id, sectionId, cancellationToken);
         CliConfigStoredSection? old;
         lock (_lock)
         {
             old = _cache.GetValueOrDefault(sectionId);
+            // Only a snapshot newer than the one this copy holds is applied (contract 36)
+            if (old != null && fresh.Version <= old.Version) return false;
             _cache[sectionId] = fresh;
         }
         static string Json(CliConfigStoredSection s) => new JsonObject(s.Values.OrderBy(kv => kv.Key, StringComparer.Ordinal)
@@ -417,12 +427,13 @@ public sealed class ConsolePluginsConfigProvider : ICliConfigProvider, ICliConfi
     }
 
     /// <summary>Writes changes to a section's stored values (null removes a key) without the config service's checks; the new version.</summary>
-    public async Task<string> WriteAsync(string sectionId, IReadOnlyDictionary<string, JsonNode?> changes, CancellationToken cancellationToken = default)
-    {
-        var stored = await Store.WriteAsync(Id, sectionId, changes, null, cancellationToken);
-        lock (_lock) _cache[sectionId] = stored;
-        return stored.Version.ToString(CultureInfo.InvariantCulture);
-    }
+    public Task<string> WriteAsync(string sectionId, IReadOnlyDictionary<string, JsonNode?> changes, CancellationToken cancellationToken = default) =>
+        _queue.RunAsync(sectionId, async () =>
+        {
+            var stored = await Store.WriteAsync(Id, sectionId, changes, null, cancellationToken);
+            lock (_lock) _cache[sectionId] = stored;
+            return stored.Version.ToString(CultureInfo.InvariantCulture);
+        });
 
     /// <summary>Deletes every value stored for a section; the keys removed (none: nothing written, version null).</summary>
     public async Task<(IReadOnlyList<string> Keys, string? Version)> ClearAsync(string sectionId, CancellationToken cancellationToken = default)
@@ -483,10 +494,16 @@ public sealed class ConsolePluginsConfigProvider : ICliConfigProvider, ICliConfi
         return Task.FromResult<IReadOnlyDictionary<string, string>>(errors);
     }
 
-    public async Task<CliConfigUpdateResult> UpdateAsync(string sectionId, IReadOnlyDictionary<string, JsonNode?> changes,
+    public Task<CliConfigUpdateResult> UpdateAsync(string sectionId, IReadOnlyDictionary<string, JsonNode?> changes,
         string? expectedVersion, CliConfigContext context, CancellationToken cancellationToken = default)
     {
-        if (Section(sectionId) == null) throw new ArgumentException($"unknown config section: {Id}.{sectionId}");
+        if (Section(sectionId) == null) return Task.FromException<CliConfigUpdateResult>(new ArgumentException($"unknown config section: {Id}.{sectionId}"));
+        return _queue.RunAsync(sectionId, () => UpdateNowAsync(sectionId, changes, expectedVersion, cancellationToken));
+    }
+
+    private async Task<CliConfigUpdateResult> UpdateNowAsync(string sectionId, IReadOnlyDictionary<string, JsonNode?> changes,
+        string? expectedVersion, CancellationToken cancellationToken)
+    {
         long? expected = null;
         if (expectedVersion != null)
         {
