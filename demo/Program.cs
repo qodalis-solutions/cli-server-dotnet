@@ -32,6 +32,7 @@ using Qodalis.Cli.Plugin.Flows;
 using Qodalis.Cli.Plugin.Events.EfCore;
 using Qodalis.Cli.Plugin.Cache.Redis;
 using Qodalis.Cli.Plugin.Events.RabbitMq;
+using Qodalis.Cli.Plugin.Databases;
 using Qodalis.Cli.Plugin.Databases.EfCore;
 using Qodalis.Cli.Plugin.Messaging;
 using Qodalis.Cli.Plugin.Messaging.Fcm;
@@ -193,6 +194,9 @@ builder.Services
         //     s3.SecretAccessKey = Environment.GetEnvironmentVariable("AWS_SECRET_ACCESS_KEY");
         // }));
         // ---------------------------------------------------------------
+
+        // The databases plugin over the demo's SQLite file (as the Node demo's addDatabase('demo', ...)): `databases:demo` is in the health list, `databases` in the terminal and the Console
+        cli.AddDatabases(d => d.AddDatabase("demo", db => db.UseConnection(_ => new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Environment.GetEnvironmentVariable("QCLI_DEMO_DB") ?? "demo.db"}"))));
 
         cli.AddDataExplorerSql("Data Source=demo.db", options =>
         {

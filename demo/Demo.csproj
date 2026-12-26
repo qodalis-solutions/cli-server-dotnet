@@ -43,6 +43,7 @@
         <ProjectReference Include="../plugins/identity-github/Qodalis.Cli.Plugin.Identity.GitHub.csproj" />
         <ProjectReference Include="../plugins/reports-pdf/Qodalis.Cli.Plugin.Reports.Pdf.csproj" />
         <ProjectReference Include="../plugins/messaging/Qodalis.Cli.Plugin.Messaging.csproj" />
+        <ProjectReference Include="../plugins/databases/Qodalis.Cli.Plugin.Databases.csproj" />
         <ProjectReference Include="../plugins/flows/Qodalis.Cli.Plugin.Flows.csproj" />
         <ProjectReference Include="../plugins/events-efcore/Qodalis.Cli.Plugin.Events.EfCore.csproj" />
         <ProjectReference Include="../plugins/events-rabbitmq/Qodalis.Cli.Plugin.Events.RabbitMq.csproj" />
