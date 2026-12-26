@@ -43,8 +43,8 @@ internal static class CliCoreEvents
             schema: F("group", "state"),
             sample: JsonNode.Parse("""{"group":"flows.triggers","state":"paused"}""")!.AsObject())
         // Entries of the cache were deleted or replaced: the other copies drop them (a store that is not shared announces its explicit deletes, the Redis hybrid its memory in front; contract 35.3);
-        // declared by the core, never shown to a socket, never kept, not a flow trigger
-        .Add("cache:invalidated", "Entries of the cache were deleted or replaced: the other copies drop them (a store that is not shared announces its explicit deletes, the Redis hybrid its memory in front)", "Cache", audience: CliEventAudienceSpec.Internal, triggers: false, history: false, publishable: true,
+        // declared by the core, never shown to a socket, never kept, not a flow trigger; reserved (nobody publishes it by hand, a flow cannot): only the cache and the Redis cache plugin do
+        .Add("cache:invalidated", "Entries of the cache were deleted or replaced: the other copies drop them (a store that is not shared announces its explicit deletes, the Redis hybrid its memory in front)", "Cache", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
             schema: F("origin", "namespace", "keys", "tags", "prefixes", "all", "pending"),
             sample: JsonNode.Parse("""{"origin":"instance-1","namespace":"users","keys":["users:principal:s1"]}""")!.AsObject())
         .Add("server:restarting", "The server accepted a restart and is shutting down", "Server", audience: P("admin:access"),
