@@ -315,6 +315,7 @@ public sealed class RedisConfigStoreTests
 }
 
 /// <summary>Against a real Redis (<c>QCLI_TEST_REDIS</c>): the store contract and two servers racing on one section.</summary>
+[Collection("Real Redis")]
 public sealed class RealRedisConfigStoreTests
 {
     private sealed class Contract(RedisConfigStore store) : ConfigStoreContractTests
