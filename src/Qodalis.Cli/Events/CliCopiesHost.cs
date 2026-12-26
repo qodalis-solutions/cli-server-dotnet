@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -151,7 +152,10 @@ public class CliCopiesController(CliCopiesService copies, CliReadiness readiness
     public IActionResult Ready()
     {
         Response.Headers.CacheControl = "no-store";
-        return readiness.IsReady() ? Ok(new { status = "ok" }) : StatusCode(503);
+        if (readiness.IsReady()) return Ok(new { status = "ok" });
+        // No body: a probe only looks at the status
+        Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        return new EmptyResult();
     }
 
     /// <summary>The copies seen in the last 2 minutes and the problems found in the set.</summary>
