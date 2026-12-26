@@ -32,6 +32,12 @@ public sealed class CliEventBusOptions
 
     /// <summary>Keep the event numbers (contract 27.1; default true). <c>false</c> turns the counters and the sampler off.</summary>
     public bool Stats { get; init; } = true;
+
+    /// <summary>How often this copy releases the scheduled events that are due (default 5 s, contract 28.1).</summary>
+    public TimeSpan ScheduledSweep { get; init; } = CliScheduledEvents.SweepInterval;
+
+    /// <summary>How long a claim on scheduled rows lasts (default 60 s, contract 30); tests shorten it.</summary>
+    public TimeSpan ScheduledClaim { get; init; } = CliScheduledEvents.ClaimDuration;
 }
 
 /// <summary>One subscription of the bus as <c>GET /events/subscribers</c> lists it.</summary>
@@ -74,7 +80,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     private readonly Dictionary<string, DateTimeOffset> _loggedAt = new();
     private readonly Dictionary<string, HashSet<string>> _trusted = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CliEventGroup> _groups = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (string? Title, bool System)> _groupMeta = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string? Title, bool System, bool Purge, string? PauseEffect)> _groupMeta = new(StringComparer.Ordinal);
     private readonly List<CliEvent> _held = [];
     private readonly List<CliEvent> _history = [];
     private ICliEventTransport _transport;
@@ -85,6 +91,9 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     private readonly ConcurrentDictionary<string, (string Key, CliSubscriberMeta Meta)> _groupStat = new(StringComparer.Ordinal);
     private ITimer? _sampler;
     private int _sampling;
+    private readonly MemoryScheduledEventStore _memoryScheduled = new();
+    private ITimer? _sweepTimer;
+    private int _sweeping;
 
     /// <summary>The clock of this bus (the numbers' timestamps and the sampler).</summary>
     public TimeProvider Time => _time;
@@ -103,7 +112,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         _options = options ?? new CliEventBusOptions();
         InstanceId = _options.InstanceId ?? Guid.NewGuid().ToString();
         _host = new Host(this);
-        if (_options.Stats) Stats = new CliEventStats(_time.GetUtcNow().ToUnixTimeMilliseconds());
+        if (_options.Stats) Stats = new CliEventStats(_time.GetUtcNow().ToUnixTimeMilliseconds()) { Declared = type => _options.Catalog?.Invoke()?.Find(type) != null };
         foreach (var (source, types) in _options.Trusted ?? new Dictionary<string, IReadOnlyCollection<string>>()) Trust(source, types);
         // The default transport is usable at once; a transport plugin's is attached when the server starts the bus
         _transport = _options.Transport ?? new MemoryEventTransport(new MemoryEventTransportOptions { Time = _time });
@@ -148,7 +157,13 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     {
         _stopped = false;
         StartSampler();
-        return StartTransportAsync(ct);
+        // Due scheduled events are released on a timer of their own, by whichever copy claims them (contract 28.1)
+        _sweepTimer ??= _time.CreateTimer(_ => _ = SweepScheduledAsync(), null, _options.ScheduledSweep, _options.ScheduledSweep);
+        return StartTransportAsync(ct).ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully) _ = SweepScheduledAsync();
+            return t;
+        }, ct, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
     }
 
     private Task StartTransportAsync(CancellationToken ct)
@@ -204,6 +219,8 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     {
         _stopped = true;
         StopSampler();
+        _sweepTimer?.Dispose();
+        _sweepTimer = null;
         if (!_transportStarted) return;
         _transportStarted = false;
         lock (_lock) _starting = null;
@@ -371,8 +388,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     {
         // The copy that delivers decides who may receive, from its own catalog; only the publisher's narrowing travelled (contract 21.1), so a type
         // changed or deleted here takes effect here whatever the publishing copy still believed
-        var declared = _options.Catalog?.Invoke()?.Find(e.Type);
-        e = e.WithAudience(CliEventPolicy.ResolveCarried(declared?.Audience, e.Audience));
+        e = e.WithAudience(AudienceNow(e, keepUndeclared: false));
         Remember(e);
         await RunBroadcastAsync(e, ct);
     }
@@ -386,8 +402,28 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     public async Task PublishAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options,
         CancellationToken cancellationToken = default)
     {
+        if (options?.NotBefore != null)
+        {
+            // Never throws: a delay the server refuses is logged (the checked variant tells the caller)
+            try
+            {
+                await ScheduleEventAsync(type, data, audience, options, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogOnce($"delay:{(type.Length > 60 ? type[..60] : type)}", $"could not delay {(type.Length > 60 ? type[..60] : type)}: {ex.Message}", true);
+            }
+            return;
+        }
         var cliEvent = Prepare(type, data, audience, options, strict: false);
         if (cliEvent == null) return;
+        await PublishPreparedAsync(cliEvent, cancellationToken);
+    }
+
+    /// <summary>The rest of a publish once the event is built: this copy's subscribers, then the transport.</summary>
+    private async Task PublishPreparedAsync(CliEvent cliEvent, CancellationToken cancellationToken)
+    {
+        var type = cliEvent.Type;
         Stats?.Publish(type, _time.GetUtcNow().ToUnixTimeMilliseconds());
         if (!cliEvent.Local) Remember(cliEvent);
         await RunBroadcastAsync(cliEvent, cancellationToken);
@@ -421,6 +457,18 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     /// </summary>
     public async Task PublishDurableAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options, CancellationToken cancellationToken = default)
     {
+        // A delayed publish is done when the row is stored; a row due already is published at once, below
+        if (options?.NotBefore is { } asked)
+        {
+            var now = _time.GetUtcNow();
+            if (asked > now)
+            {
+                if (asked - now > CliScheduledEvents.MaxDelay) throw new CliEventScheduleException(400, "invalid_event", "an event can be delayed by at most 7 days");
+                await ScheduleEventAsync(type, data, audience, options, cancellationToken);
+                return;
+            }
+            options = options with { NotBefore = null };
+        }
         var cliEvent = Prepare(type, data, audience, options, strict: true)!;
         Stats?.Publish(type, _time.GetUtcNow().ToUnixTimeMilliseconds());
         if (!cliEvent.Local)
@@ -504,6 +552,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
             CausationId = causation,
             Hops = hops,
             Local = options?.Local == true || declared?.Local == true,
+            RequestedAt = options?.RequestedAt,
         };
     }
 
@@ -642,19 +691,23 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         if (maxAttempts is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(options), "MaxAttempts is 1 to 10");
         var parallel = options.Parallel ?? CliEventGroups.DefaultParallel;
         if (parallel is < 1 or > CliEventGroups.MaxParallel) throw new ArgumentOutOfRangeException(nameof(options), $"Parallel is 1 to {CliEventGroups.MaxParallel}");
+        if (options.RatePerSecond is { } rate && !(double.IsFinite(rate) && rate >= CliEventGroupDeclarations.MinRate && rate <= CliEventGroupDeclarations.MaxRate))
+            throw new ArgumentOutOfRangeException(nameof(options), $"RatePerSecond is {CliEventGroupDeclarations.MinRate} to {CliEventGroupDeclarations.MaxRate:N0}");
+        var pauseEffect = string.IsNullOrWhiteSpace(options.PauseEffect) ? null : options.PauseEffect.Trim()[..Math.Min(options.PauseEffect.Trim().Length, 300)];
+        var declaration = new CliEventGroupDeclaration(string.IsNullOrWhiteSpace(options.Title) ? null : options.Title, options.System && CliEventSubscribers.MaySetSystem(options.Source ?? CliEventPublishOptions.CoreSource), options.Purge, pauseEffect);
         var group = new CliEventGroup(name, pattern, maxAttempts, options.Source ?? CliEventPublishOptions.CoreSource, async (e, ct) =>
         {
             // The handler runs inside the event's chain, so what it publishes is caused by it (an async method, so the chain stays out of the caller's context)
             _chain.Value = e;
             await handler(e, ct);
-        }, parallel, batch);
+        }, parallel, batch, RatePerSecond: options.RatePerSecond, Declaration: declaration);
         bool started;
         lock (_lock)
         {
             if (_groups.ContainsKey(name)) throw new InvalidOperationException($"the event group {name} is already subscribed in this process");
             _groups[name] = group;
             _groupStat[name] = GroupStatOf(name, group);
-            _groupMeta[name] = (string.IsNullOrWhiteSpace(options.Title) ? null : options.Title, options.System && CliEventSubscribers.MaySetSystem(group.Source));
+            _groupMeta[name] = (declaration.Title, declaration.System, declaration.Purge, declaration.PauseEffect);
             started = _transportStarted;
         }
         if (started) _ = AddGroupWithRetryAsync(group);
@@ -838,6 +891,9 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
 
         public Task PublishAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options, CancellationToken cancellationToken = default) =>
             bus.PublishAsync(type, data, audience, options, cancellationToken);
+
+        public Task PublishCheckedAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options, CancellationToken cancellationToken = default) =>
+            bus.PublishCheckedAsync(type, data, audience, options, cancellationToken);
 
         public IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler) => Subscribe(pattern, handler, null);
 

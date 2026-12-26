@@ -26,6 +26,15 @@ public sealed record CliEventSubscribeOptions
 
     /// <summary>Stamped by the plugin's view of the bus (the id of the plugin that subscribes); a plugin cannot set it.</summary>
     public string? Source { get; init; }
+
+    /// <summary><c>false</c> when dropping the group's pending events loses something that cannot be recomputed: a purge is then refused (409 <c>not_purgeable</c>). Default true (contract 28.2).</summary>
+    public bool Purge { get; init; } = true;
+
+    /// <summary>What pausing the group does to the rest of the server, in a sentence (at most 300 characters); the API returns it for the Console to show.</summary>
+    public string? PauseEffect { get; init; }
+
+    /// <summary>A copy starts at most this many deliveries of the group per second (0.1 to 1,000; default none). Per copy, like <see cref="Parallel"/>. In code only.</summary>
+    public double? RatePerSecond { get; init; }
 }
 
 /// <summary>Constants and helpers of the groups and their retries (contract 4.1).</summary>
@@ -62,7 +71,11 @@ public static partial class CliEventGroups
 }
 
 /// <summary>A group as the transport knows it.</summary>
-public sealed record CliEventGroup(string Name, string Pattern, int MaxAttempts, string Source, Func<CliEvent, CancellationToken, Task> Handler, int Parallel = CliEventGroups.DefaultParallel, CliEventBatch? Batch = null);
+/// <param name="Consume"><c>false</c>: this copy only registers the group (its pattern, limits and declaration) and does not consume it, so every copy can list and operate it (contract 28.2).</param>
+/// <param name="RatePerSecond">Deliveries one copy starts per second (a token bucket of <c>max(1, rate)</c>); null: unlimited.</param>
+/// <param name="Declaration">The group's declaration (contract 28.2); a transport may keep it, the bus is where it is read.</param>
+public sealed record CliEventGroup(string Name, string Pattern, int MaxAttempts, string Source, Func<CliEvent, CancellationToken, Task> Handler, int Parallel = CliEventGroups.DefaultParallel, CliEventBatch? Batch = null,
+    bool Consume = true, double? RatePerSecond = null, CliEventGroupDeclaration? Declaration = null);
 
 /// <summary>A batch group's handler: it receives a list of events (at most <paramref name="MaxBatch"/>), one call at a time per copy, and succeeds or fails as a whole.</summary>
 public sealed record CliEventBatch(int MaxBatch, Func<IReadOnlyList<CliEvent>, CancellationToken, Task> Handler);
@@ -79,6 +92,24 @@ public sealed record CliEventGroupStats
     [JsonPropertyName("lastDeliveredAt")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LastDeliveredAt { get; init; }
+
+    /// <summary><c>paused</c> while the group starts no new deliveries (default <c>running</c>, left out).</summary>
+    [JsonPropertyName("state")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? State { get; init; }
+
+    [JsonPropertyName("maxAttempts")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxAttempts { get; init; }
+
+    /// <summary>The pause survives a restart (the database column; a RabbitMQ pause kept in a shared config store).</summary>
+    [JsonPropertyName("pauseDurable")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PauseDurable { get; init; }
+
+    /// <summary>The group's declaration as a transport stored it with the group (the database transport does; contract 30).</summary>
+    [JsonIgnore]
+    public CliEventGroupDeclaration? Declaration { get; init; }
 }
 
 public sealed record CliEventTransportStats
@@ -165,9 +196,26 @@ public interface ICliEventTransport
     Task<(IReadOnlyList<CliEventDeadLetter> Items, int Total)> DeadLettersAsync(string group, int page, int size, CancellationToken ct = default);
 
     /// <summary>Ids omitted: every dead letter of the group. Answers how many were put back.</summary>
-    Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default);
+    Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => ReplayAsync(group, ids, null, null, ct);
 
-    Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default);
+    Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => DiscardAsync(group, ids, null, null, ct);
+
+    /// <summary><paramref name="limit"/>: at most that many; <paramref name="before"/>: only dead letters that failed before this ISO time (what "replay all" uses, so a handler that fails at once cannot keep it going; contract 30).</summary>
+    Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids, int? limit, string? before, CancellationToken ct = default);
+
+    Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids, int? limit, string? before, CancellationToken ct = default);
+
+    /// <summary>
+    /// Pauses or resumes a group (contract 28.2): a paused group starts no new deliveries, what runs finishes, claimed but unstarted deliveries are released without counting an attempt.
+    /// Answers whether the state survives a restart; null when the transport cannot pause (409 <c>not_supported_by_transport</c>).
+    /// </summary>
+    Task<bool?> SetGroupStateAsync(string group, bool paused, CancellationToken ct = default) => Task.FromResult<bool?>(null);
+
+    /// <summary>Drops the group's pending deliveries, never the ones in flight or the dead letters; answers how many, or null when the transport cannot purge (contract 28.2).</summary>
+    Task<int?> PurgeGroupAsync(string group, CancellationToken ct = default) => Task.FromResult<int?>(null);
+
+    /// <summary>The store of delayed events this transport brings (the database transport's own tables); the bus keeps them in memory otherwise, on a transport that is not durable (contract 28.1).</summary>
+    ICliScheduledEventStore? ScheduledEvents => null;
 
     /// <summary>
     /// The events delivered to a group, newest first, for a transport that records its deliveries (<c>GET /events/history?subscriber=</c>); null when it does not (every

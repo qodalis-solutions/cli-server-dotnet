@@ -26,6 +26,9 @@ public sealed class MemoryEventTransportOptions
 
     /// <summary>Dead letters kept per group; the oldest are dropped.</summary>
     public int MaxDeadLetters { get; init; } = 1000;
+
+    /// <summary>The most deliveries of one paused or rate-limited group that wait in memory (default 100,000): past it publishes to that group fail and it is reported (contract 30).</summary>
+    public int MaxPending { get; init; } = 100_000;
 }
 
 /// <summary>
@@ -75,6 +78,8 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
             {
                 foreach (var entry in state.Pending) cancelled.Add(entry);
                 state.Pending.Clear();
+                state.RateTimer?.Dispose();
+                state.RateTimer = null;
             }
         }
         foreach (var entry in cancelled) entry.Timer?.Dispose();
@@ -94,6 +99,19 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
     public Task PublishAsync(IReadOnlyList<CliEvent> events, CancellationToken ct = default)
     {
         if (_stopped) return Task.CompletedTask;
+        // A paused or rate-limited group that is full takes nothing more: the publish fails and the group is reported, instead of dead-lettering events nobody attempted (contract 30)
+        lock (_lock)
+        {
+            foreach (var state in _groups.Values)
+            {
+                if (state.Group == null || !(state.Paused || state.Bucket != null)) continue;
+                var waiting = state.Waiting.Count + state.Queue.Count;
+                if (waiting < _options.MaxPending || !events.Any(e => CliEventPattern.Matches(e.Type, state.Pattern))) continue;
+                var why = state.Paused ? "paused" : "rate limited";
+                _host?.LogWarning($"the event group {state.Name} is {why} and {waiting:N0} events wait for it: publishes are refused until it is resumed or drained");
+                throw new InvalidOperationException($"the event group {state.Name} is full ({why}): {waiting} events wait for it");
+            }
+        }
         HashSet<GroupState>? touched = null;
         foreach (var e in events)
         {
@@ -128,13 +146,17 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
     public Task AddGroupAsync(CliEventGroup group, CancellationToken ct = default)
     {
         GroupState state;
+        // Registered without consuming (contract 28.2): the group is known and listed, its events wait for a copy that consumes it
+        var consume = group.Consume;
         lock (_lock)
         {
             if (_groups.TryGetValue(group.Name, out var known))
             {
                 if (known.Pattern != group.Pattern)
                     _host?.LogWarning($"event group {group.Name} is subscribed with the pattern {group.Pattern} here and {known.Pattern} before");
+                if (!consume) return Task.CompletedTask;
                 known.Group = group;
+                known.Bucket = NewBucket(group);
                 known.Pattern = group.Pattern;
                 known.Source = group.Source;
                 known.MaxAttempts = group.MaxAttempts;
@@ -144,14 +166,19 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
             {
                 state = _groups[group.Name] = new GroupState
                 {
-                    Name = group.Name, Group = group, Pattern = group.Pattern, Source = group.Source,
+                    Name = group.Name, Group = consume ? group : null, Pattern = group.Pattern, Source = group.Source,
                     MaxAttempts = group.MaxAttempts > 0 ? group.MaxAttempts : CliEventGroups.DefaultAttempts,
+                    Bucket = consume ? NewBucket(group) : null,
                 };
             }
         }
-        Release(state);
+        if (consume) Release(state);
         return Task.CompletedTask;
     }
+
+    private double NowMs() => _options.Time.GetTimestamp() * 1000.0 / _options.Time.TimestampFrequency;
+
+    private CliEventTokenBucket? NewBucket(CliEventGroup group) => group.RatePerSecond is > 0 ? new CliEventTokenBucket(group.RatePerSecond.Value, NowMs()) : null;
 
     /// <inheritdoc />
     public Task RemoveGroupAsync(string name, CancellationToken ct = default)
@@ -175,6 +202,7 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
             var groups = _groups.Values.OrderBy(s => s.Name, StringComparer.Ordinal).Select(s => new CliEventGroupStats
             {
                 Group = s.Name, Pattern = s.Pattern, Source = s.Source, Pending = s.Pending.Count + s.Queue.Count + s.Waiting.Count + s.Held.Count, InFlight = s.InFlight, Dead = s.Dead.Count, LastDeliveredAt = s.LastDeliveredAt,
+                MaxAttempts = s.MaxAttempts, State = s.Paused ? "paused" : null, PauseDurable = false,
             }).ToList();
             return Task.FromResult(new CliEventTransportStats { Name = Name, Durable = Durable, Instances = 1, Groups = groups });
         }
@@ -191,14 +219,17 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
     }
 
     /// <inheritdoc />
-    public Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default)
+    public Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => ReplayAsync(group, ids, null, null, ct);
+
+    /// <inheritdoc />
+    public Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids, int? limit, string? before, CancellationToken ct = default)
     {
         List<CliEventDeadLetter> chosen;
         GroupState? state;
         lock (_lock)
         {
             if (!_groups.TryGetValue(group, out state)) return Task.FromResult(0);
-            chosen = [.. state.Dead.Values.Where(d => ids == null || ids.Contains(d.Id))];
+            chosen = Choose(state, ids, limit, before);
             foreach (var letter in chosen) state.Dead.Remove(letter.Id);
         }
         // Delivered again from the first attempt, outside this call
@@ -207,15 +238,60 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
     }
 
     /// <inheritdoc />
-    public Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default)
+    public Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => DiscardAsync(group, ids, null, null, ct);
+
+    /// <inheritdoc />
+    public Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids, int? limit, string? before, CancellationToken ct = default)
     {
         lock (_lock)
         {
             if (!_groups.TryGetValue(group, out var state)) return Task.FromResult(0);
-            var chosen = state.Dead.Values.Where(d => ids == null || ids.Contains(d.Id)).Select(d => d.Id).ToList();
-            foreach (var id in chosen) state.Dead.Remove(id);
+            var chosen = Choose(state, ids, limit, before);
+            foreach (var letter in chosen) state.Dead.Remove(letter.Id);
             return Task.FromResult(chosen.Count);
         }
+    }
+
+    private static List<CliEventDeadLetter> Choose(GroupState state, IReadOnlyList<string>? ids, int? limit, string? before) =>
+        [.. state.Dead.Values
+            .Where(d => (ids == null || ids.Contains(d.Id)) && (before == null || string.CompareOrdinal(d.FailedAt, before) < 0))
+            .OrderBy(d => d.FailedAt, StringComparer.Ordinal)
+            .Take(limit ?? int.MaxValue)];
+
+    /// <inheritdoc />
+    public Task<bool?> SetGroupStateAsync(string group, bool paused, CancellationToken ct = default)
+    {
+        GroupState? state;
+        lock (_lock)
+        {
+            if (!_groups.TryGetValue(group, out state)) return Task.FromResult<bool?>(false);
+            state.Paused = paused;
+        }
+        if (!paused)
+        {
+            Pump(state);
+            DrainBatch(state);
+        }
+        return Task.FromResult<bool?>(false);
+    }
+
+    /// <inheritdoc />
+    public Task<int?> PurgeGroupAsync(string group, CancellationToken ct = default)
+    {
+        List<Entry> timers;
+        int purged;
+        lock (_lock)
+        {
+            if (!_groups.TryGetValue(group, out var state)) return Task.FromResult<int?>(0);
+            purged = state.Waiting.Count + state.Queue.Count + state.Held.Count + state.Pending.Count;
+            timers = [.. state.Pending];
+            state.Pending.Clear();
+            state.Waiting.Clear();
+            state.Queue.Clear();
+            state.Held.Clear();
+        }
+        foreach (var entry in timers) entry.Timer?.Dispose();
+        return Task.FromResult<int?>(purged);
     }
 
     /// <inheritdoc />
@@ -288,9 +364,10 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
     }
 
     /// <summary>One delivery. A handler that finishes synchronously is done when this returns; an asynchronous one goes on in the background. At most the group's <c>Parallel</c> run at once; the rest wait their turn.</summary>
-    private void Deliver(GroupState state, Entry entry)
+    private void Deliver(GroupState state, Entry entry, bool fromPump = false)
     {
         CliEventGroup? group;
+        var arm = false;
         lock (_lock)
         {
             group = state.Group;
@@ -299,7 +376,24 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
                 state.Waiting.Enqueue(entry);
                 return;
             }
-            if (group != null) state.InFlight++;
+            // A paused group starts nothing new; the delivery waits for the resume (a held one waits for a subscriber, below)
+            if (group != null && state.Paused)
+            {
+                state.Waiting.Enqueue(entry);
+                return;
+            }
+            // A rate-limited group starts a delivery only with a token, and never ahead of the ones that already wait for one
+            if (group != null && state.Bucket != null && ((!fromPump && state.Waiting.Count > 0) || state.Bucket.Take(1, NowMs()) == 0))
+            {
+                state.Waiting.Enqueue(entry);
+                arm = true;
+            }
+            else if (group != null) state.InFlight++;
+        }
+        if (arm)
+        {
+            ArmRate(state);
+            return;
         }
         if (group == null)
         {
@@ -337,14 +431,30 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
     {
         CliEventGroup? group;
         List<Entry> take;
+        var arm = false;
         lock (_lock)
         {
             group = state.Group;
-            if (group?.Batch == null || state.BatchRunning || state.Queue.Count == 0 || _stopped) return;
-            take = state.Queue.GetRange(0, Math.Min(group.Batch.MaxBatch, state.Queue.Count));
+            if (group?.Batch == null || state.BatchRunning || state.Queue.Count == 0 || _stopped || state.Paused) return;
+            // A rate-limited batch group takes only as many events as it has tokens (a token is one event)
+            var allowed = state.Bucket != null ? state.Bucket.Take(Math.Min(group.Batch.MaxBatch, state.Queue.Count), NowMs()) : group.Batch.MaxBatch;
+            if (allowed == 0)
+            {
+                arm = true;
+                take = [];
+            }
+            else
+            {
+            take = state.Queue.GetRange(0, Math.Min(allowed, state.Queue.Count));
             state.Queue.RemoveRange(0, take.Count);
             state.BatchRunning = true;
             state.InFlight += take.Count;
+            }
+        }
+        if (arm)
+        {
+            ArmRate(state);
+            return;
         }
         Begin();
         void FinishBatch()
@@ -428,25 +538,58 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
         while (true)
         {
             Entry? next;
+            var armLater = false;
             lock (_lock)
             {
                 var group = state.Group;
-                if (_stopped || group == null || group.Batch != null || state.Waiting.Count == 0 || state.InFlight >= group.Parallel)
+                if (_stopped || group == null || group.Batch != null || state.Paused || state.Waiting.Count == 0 || state.InFlight >= group.Parallel)
                 {
                     state.Pumping = false;
                     return;
                 }
-                next = state.Waiting.Dequeue();
+                // Without a token the entry stays where it is; the timer comes back for it
+                if (state.Bucket != null && state.Bucket.Available(NowMs()) < 1)
+                {
+                    state.Pumping = false;
+                    armLater = true;
+                    next = null!;
+                }
+                else next = state.Waiting.Dequeue();
+            }
+            if (armLater)
+            {
+                ArmRate(state);
+                return;
             }
             try
             {
-                Deliver(state, next);
+                Deliver(state, next, fromPump: true);
             }
             catch
             {
                 lock (_lock) state.Pumping = false;
                 throw;
             }
+        }
+    }
+
+    /// <summary>Comes back when the bucket has a token again: a plain group's waiting deliveries start, a batch group drains what is queued.</summary>
+    private void ArmRate(GroupState state)
+    {
+        lock (_lock)
+        {
+            if (state.Bucket == null || state.RateTimer != null || _stopped) return;
+            var wait = TimeSpan.FromMilliseconds(Math.Max(1, state.Bucket.MsUntilToken(NowMs())));
+            state.RateTimer = _options.Time.CreateTimer(_ =>
+            {
+                lock (_lock)
+                {
+                    state.RateTimer?.Dispose();
+                    state.RateTimer = null;
+                }
+                Pump(state);
+                DrainBatch(state);
+            }, null, wait, Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -531,6 +674,14 @@ public sealed class MemoryEventTransport(MemoryEventTransportOptions? options = 
 
         /// <summary>Events of a group this copy does not consume: they wait without timers.</summary>
         public List<Entry> Held { get; } = [];
+
+        /// <summary><c>RatePerSecond</c> of the group this copy consumes: a delivery starts only with a token.</summary>
+        public CliEventTokenBucket? Bucket { get; set; }
+
+        public ITimer? RateTimer { get; set; }
+
+        /// <summary>Paused: nothing new starts; what is running finishes, the rest waits (lost with a restart: memory).</summary>
+        public bool Paused { get; set; }
 
         public Dictionary<string, CliEventDeadLetter> Dead { get; } = new(StringComparer.Ordinal);
         public string? LastDeliveredAt { get; set; }
