@@ -899,7 +899,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         if (unanswered != null)
         {
             Interlocked.Exchange(ref _failing, 1);
-            _health.ReportFailure(HealthId, $"the cache store {Store.Name} does not answer: {unanswered}");
+            _health.ReportFailure(HealthId, $"the cache store does not answer: {unanswered}");
         }
         else
         {
