@@ -32,11 +32,13 @@ public sealed class ConfigReloadCopiesTests : IAsyncLifetime
             Broken ? Task.FromException<CliConfigStoredSection>(new InvalidOperationException("the store is down")) : inner.ReadAsync(provider, section, cancellationToken);
         public Task<CliConfigStoredSection> WriteAsync(string provider, string section, IReadOnlyDictionary<string, JsonNode?> changes, long? expectedVersion = null, CancellationToken cancellationToken = default) =>
             inner.WriteAsync(provider, section, changes, expectedVersion, cancellationToken);
+        public Task<IReadOnlyList<long>?> VersionsAsync(IReadOnlyList<(string Provider, string Section)> sections, CancellationToken cancellationToken = default) =>
+            Broken ? Task.FromException<IReadOnlyList<long>?>(new InvalidOperationException("the store is down")) : inner.VersionsAsync(sections, cancellationToken);
     }
 
     private sealed record Copy(CopyServer Server, SharedStore Store, CliStoredConfigProvider Provider, List<int> Applied);
 
-    private async Task<Copy> MakeAsync(CopiesHub hub, InMemoryConfigStore data, string id, Func<int, bool>? refuse = null)
+    private async Task<Copy> MakeAsync(CopiesHub hub, InMemoryConfigStore data, string id, Func<int, bool>? refuse = null, bool catchUp = false)
     {
         var store = new SharedStore(data);
         var applied = new List<int>();
@@ -59,6 +61,12 @@ public sealed class ConfigReloadCopiesTests : IAsyncLifetime
         {
             cli.SetConfigStore(store);
             cli.AddConfigProvider(provider);
+            if (catchUp)
+                cli.ConfigureConfig(o =>
+                {
+                    o.CatchUp.RetryBase = TimeSpan.FromMilliseconds(20);
+                    o.CatchUp.CheckInterval = TimeSpan.FromMilliseconds(40);
+                });
         });
         _open.Add(server);
         await server.Service<CliConfigService>().ReadyAsync();
@@ -122,6 +130,26 @@ public sealed class ConfigReloadCopiesTests : IAsyncLifetime
         await Save(a, 60);
         Assert.True(await CopyServer.UntilAsync(() => Due(b) == 60));
         Assert.True(await CopyServer.UntilAsync(() => health.GetAll().First(s => s.Id == "config:reload").State == CliServiceStates.Ok));
+    }
+
+    [Fact]
+    public async Task AFailedReload_IsTriedAgainWithNoNewEvent_AndALostConfigChanged_IsRepairedByTheComparisonOfVersions()
+    {
+        var hub = new CopiesHub();
+        var data = new InMemoryConfigStore();
+        var a = await MakeAsync(hub, data, "copy-a", catchUp: true);
+        var b = await MakeAsync(hub, data, "copy-b", catchUp: true);
+        var health = b.Server.Service<ICliServiceHealth>();
+        b.Store.Broken = true;
+        await Save(a, 41);
+        Assert.True(await CopyServer.UntilAsync(() => health.GetAll().Any(s => s.Id == "config:reload" && s.State == CliServiceStates.Failing)));
+        b.Store.Broken = false; // no other event: the retry reads it
+        Assert.True(await CopyServer.UntilAsync(() => Due(b) == 41));
+        Assert.True(await CopyServer.UntilAsync(() => health.GetAll().First(s => s.Id == "config:reload").State == CliServiceStates.Ok));
+        // A write that no event announced (a lost announcement): the comparison finds it
+        await data.WriteAsync("billing", "invoices", new Dictionary<string, JsonNode?> { ["dueDays"] = 77 });
+        Assert.True(await CopyServer.UntilAsync(() => Due(b) == 77));
+        Assert.Equal([41, 77], b.Applied);
     }
 
     [Fact]

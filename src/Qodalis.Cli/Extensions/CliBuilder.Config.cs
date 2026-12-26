@@ -21,6 +21,12 @@ public sealed class CliConfigOptions
     /// A store may be given to several providers.
     /// </summary>
     public Dictionary<string, ICliConfigStore> Stores { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// How a copy keeps up with the settings other copies save (contract 36): a failed reload is tried again with a backoff, and the versions it holds are
+    /// compared with the store's every few minutes. The defaults are the contract's; the options are for tests.
+    /// </summary>
+    public CliConfigCatchUpOptions CatchUp { get; } = new();
 }
 
 /// <summary>A store the host set for one provider id (<see cref="CliBuilder.SetConfigStore(ICliConfigStore, string)"/>), built from the server's services.</summary>

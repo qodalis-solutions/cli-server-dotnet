@@ -93,7 +93,13 @@ public interface ICliReloadableConfigProvider
 
     /// <summary>Reads the section again and applies what changed; whether anything did. Throws when it cannot, leaving the section as it was.</summary>
     Task<bool> ReloadSectionAsync(string sectionId, CancellationToken cancellationToken = default);
+
+    /// <summary>The store the sections are kept in and the version of each this copy holds, for the periodic comparison with the store (contract 36); null for none.</summary>
+    CliHeldConfigVersions? HeldVersions() => null;
 }
+
+/// <summary>The store of a provider's sections and the version of each section this copy holds (a section not loaded yet holds 0).</summary>
+public sealed record CliHeldConfigVersions(ICliConfigStore Store, IReadOnlyList<(string Section, long Version)> Sections);
 
 /// <summary>A provider that keeps its settings in a config store, maybe its own (attached when the server starts).</summary>
 public interface ICliConfigStoreAttachable
@@ -277,6 +283,12 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
         }
         if (section?.AllowCustomKeys == true && stored != null && stored.TryGetValue(key, out var custom)) return custom?.DeepClone();
         return null;
+    }
+
+    /// <summary>The store of the sections and the version of each this copy holds (a section not loaded yet holds 0).</summary>
+    public CliHeldConfigVersions HeldVersions()
+    {
+        lock (_lock) return new CliHeldConfigVersions(Store, _sections.Select(s => (s.Id, _cache.TryGetValue(s.Id, out var c) ? c.Version : 0L)).ToList());
     }
 
     /// <summary>

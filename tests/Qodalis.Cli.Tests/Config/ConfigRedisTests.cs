@@ -63,6 +63,17 @@ internal sealed class FakeRedis(string where = "cache:6379/0") : IRedisConfigCli
         }
     }
 
+    public Task<RedisResult> EvaluateAsync(string script, string[] keys, RedisValue[] args)
+    {
+        Assert.Equal(RedisConfigStore.VersionsScript, script);
+        lock (Calls)
+        {
+            Calls.Add($"EVAL versions {string.Join(' ', keys)}");
+            return Task.FromResult(RedisResult.Create(keys.Select(k =>
+                RedisResult.Create((RedisValue)(Hashes.TryGetValue(k, out var hash) && hash.TryGetValue("version", out var v) ? long.Parse(v) : 0L))).ToArray()));
+        }
+    }
+
     public static RedisResult Result(long ok, long version) =>
         RedisResult.Create([RedisResult.Create((RedisValue)ok), RedisResult.Create((RedisValue)version)]);
 }

@@ -30,6 +30,17 @@ public abstract class ConfigStoreContractTests
     }
 
     [Fact]
+    public async Task TheVersionsOfTheSectionsAskedFor_AreAnsweredInOneCall_ZeroForNone()
+    {
+        await Store.WriteAsync("p", "s", C("{\"a\":1}"));
+        await Store.WriteAsync("p", "s", C("{\"a\":2}"));
+        await Store.WriteAsync("q", "t", C("{\"a\":1}"));
+        var versions = await Store.VersionsAsync([("p", "s"), ("p", "none"), ("q", "t")]);
+        Assert.Equal([2L, 0L, 1L], versions);
+        Assert.Empty(await Store.VersionsAsync([]) ?? []);
+    }
+
+    [Fact]
     public async Task Writes_BumpTheVersionByOne_AndKeepTheValues()
     {
         var first = await Store.WriteAsync("p", "s", C("{\"a\":1,\"b\":[\"x\"]}"));
