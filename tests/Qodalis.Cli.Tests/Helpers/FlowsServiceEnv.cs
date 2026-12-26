@@ -341,8 +341,10 @@ public sealed class FlowsServiceEnv : IAsyncDisposable
     /// Lets everything settle: ticks the worker (a run waiting for another one needs it to claim that one) until every run is finished or waiting for something that
     /// is not due, sweeps the tasks and resumes due waits. The clock is pushed to a timer only when nothing happens for a few real milliseconds, and only to timers
     /// at most two seconds away (the polls of the engine): a wait of days is never reached by settling, only by <see cref="Advance"/>.
+    /// <paramref name="timeoutMs"/> only keeps a run that never settles from hanging the test run: the real work takes milliseconds, but a test process
+    /// that is busy with hundreds of other tests (the whole suite runs in one process) can leave it waiting for threads for tens of seconds.
     /// </summary>
-    public async Task SettleAsync(int timeoutMs = 30_000)
+    public async Task SettleAsync(int timeoutMs = 180_000)
     {
         var watch = Stopwatch.StartNew();
         using var stop = new CancellationTokenSource();
