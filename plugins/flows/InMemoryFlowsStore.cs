@@ -681,6 +681,66 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         }
     }
 
+    public Task<FlowStatsRows> RunStatsAsync(FlowStatsQuery query, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            int queued = 0, running = 0, waiting = 0;
+            string? waitingSince = null;
+            var byFlow = new Dictionary<(string, string, string), FlowStatsFlowGroup>();
+            var byBucket = new Dictionary<(string, string), FlowStatsBucketGroup>();
+            var finished = new List<(string Id, string FlowId, string StartedAt, string CompletedAt)>();
+            var length = query.BucketSeconds == 60 ? 16 : 13;
+            var rest = query.BucketSeconds == 60 ? ":00.000Z" : ":00:00.000Z";
+            foreach (var run in _runs.Values)
+            {
+                switch (run.Status)
+                {
+                    case FlowRunStatuses.Queued: queued++; break;
+                    case FlowRunStatuses.Running: running++; break;
+                    case FlowRunStatuses.Waiting:
+                        waiting++;
+                        if (run.WaitSince != null && (waitingSince == null || string.CompareOrdinal(run.WaitSince, waitingSince) < 0)) waitingSince = run.WaitSince;
+                        break;
+                }
+                if (string.CompareOrdinal(run.CreatedAt, query.From) < 0 || string.CompareOrdinal(run.CreatedAt, query.To) >= 0) continue;
+                var done = run.CompletedAt ?? run.CreatedAt;
+                var key = (run.FlowId, run.FlowName, run.Status);
+                byFlow[key] = byFlow.TryGetValue(key, out var g)
+                    ? g with { Runs = g.Runs + 1, LastCreatedAt = Later(g.LastCreatedAt, run.CreatedAt), LastDoneAt = Later(g.LastDoneAt, done) }
+                    : new FlowStatsFlowGroup(run.FlowId, run.FlowName, run.Status, 1, run.CreatedAt, done);
+                var at = run.CreatedAt[..length] + rest;
+                byBucket[(at, run.Status)] = byBucket.TryGetValue((at, run.Status), out var b) ? b with { Runs = b.Runs + 1 } : new FlowStatsBucketGroup(at, run.Status, 1);
+                if (FlowRunStatuses.Finished.Contains(run.Status) && run.StartedAt != null && run.CompletedAt != null) finished.Add((run.Id, run.FlowId, run.StartedAt, run.CompletedAt));
+            }
+            finished.Sort((a, b) => { var c = string.CompareOrdinal(b.CompletedAt, a.CompletedAt); return c != 0 ? c : string.CompareOrdinal(b.Id, a.Id); });
+            return Done(new FlowStatsRows(_flows.Count, _flows.Values.Count(f => f.Enabled), new FlowStatsNow(queued, running, waiting, waitingSince), [.. byFlow.Values], [.. byBucket.Values],
+                [.. finished.Take(query.SampleLimit).Select(f => new FlowStatsSample(f.FlowId, f.StartedAt, f.CompletedAt))]));
+        }
+    }
+
+    private static string Later(string a, string b) => string.CompareOrdinal(b, a) > 0 ? b : a;
+
+    public Task<IReadOnlyDictionary<string, string?>> LastFailureCodesAsync(IReadOnlyCollection<string> flowIds, string from, string to, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var wanted = flowIds.ToHashSet(StringComparer.Ordinal);
+            var latest = new Dictionary<string, FlowRunRecord>(StringComparer.Ordinal);
+            foreach (var run in _runs.Values)
+            {
+                if (!wanted.Contains(run.FlowId) || run.Status is not (FlowRunStatuses.Failed or FlowRunStatuses.TimedOut) || string.CompareOrdinal(run.CreatedAt, from) < 0 || string.CompareOrdinal(run.CreatedAt, to) >= 0) continue;
+                if (latest.TryGetValue(run.FlowId, out var best))
+                {
+                    var c = string.CompareOrdinal(run.CompletedAt ?? run.CreatedAt, best.CompletedAt ?? best.CreatedAt);
+                    if (c < 0 || (c == 0 && string.CompareOrdinal(run.Id, best.Id) < 0)) continue;
+                }
+                latest[run.FlowId] = run;
+            }
+            return Done<IReadOnlyDictionary<string, string?>>(latest.ToDictionary(p => p.Key, p => (string?)(p.Value.Error?["code"] is JsonValue v && v.TryGetValue<string>(out var code) ? code : null), StringComparer.Ordinal));
+        }
+    }
+
     private static bool WaitMatches(FlowRunRecord r, IReadOnlyList<string> kinds, string? workerBefore, HashSet<string> atLimit)
     {
         if (r.WaitKind != null && kinds.Contains(r.WaitKind)) return true;

@@ -1054,6 +1054,15 @@ public sealed partial class FlowsService
         return new FlowPage<FlowRunItem>(items, result.Total);
     }
 
+    /// <summary><c>GET /flows/stats</c> (contract 25.1), computed from the stored runs when asked. <paramref name="range"/> are the values of the <c>range</c> parameter: none, an empty one or <c>24h</c> is the default, a repeated one is refused.</summary>
+    public async Task<FlowStatsAnswer> StatsAsync(CliPrincipal caller, IReadOnlyList<string>? range = null, CancellationToken ct = default)
+    {
+        Require(caller, FlowsPermissions.Read);
+        var raw = range is null or { Count: 0 } ? FlowStatsRanges.Default : range.Count == 1 ? (range[0].Length == 0 ? FlowStatsRanges.Default : range[0]) : null;
+        if (raw == null || !FlowStatsRanges.All.ContainsKey(raw)) throw FlowsException.InvalidField("range", $"range must be one of {string.Join(", ", FlowStatsRanges.All.Keys)}");
+        return await FlowStats.ComputeAsync(_store, raw, UtcNow, ct);
+    }
+
     private async Task<FlowRunRecord> LoadRunAsync(string id, CancellationToken ct) =>
         await _store.GetRunAsync(id, ct) ?? throw FlowsException.NotFound("run");
 

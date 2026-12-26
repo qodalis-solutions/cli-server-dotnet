@@ -725,6 +725,74 @@ public abstract class FlowsStoreContract : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task RunStats_GroupsByFlowNameStatusAndBucket_CountsTheActiveOnesWhateverTheirAge_AndCutsTheSample()
+    {
+        var a = Flow(x => x with { Name = "a", Enabled = true });
+        var b = Flow(x => x with { Name = "b" });
+        await Store.InsertFlowAsync(a);
+        await Store.InsertFlowAsync(b);
+        FlowRunRecord R(string flow, string name, string status, string created, string? started = null, string? completed = null, string? waitSince = null) =>
+            Run(flow, r => r with { FlowName = name, Status = status, CreatedAt = created, StartedAt = started, CompletedAt = completed, WaitSince = waitSince });
+        var runs = new[]
+        {
+            R(a.Id, "a", "completed", "2026-12-26T10:00:10.000Z", "2026-12-26T10:00:11.000Z", "2026-12-26T10:00:12.000Z"),
+            R(a.Id, "a", "completed", "2026-12-26T10:00:50.000Z", "2026-12-26T10:00:51.000Z", "2026-12-26T10:00:54.000Z"),
+            R(a.Id, "a-old", "failed", "2026-12-26T10:01:00.000Z", completed: "2026-12-26T10:01:05.000Z"),
+            R(b.Id, "b", "timed_out", "2026-12-26T10:59:59.999Z", "2026-12-26T10:59:59.999Z", "2026-12-26T11:00:00.500Z"),
+            R(b.Id, "b", "completed", "2026-12-26T09:59:59.999Z", "2026-12-26T10:00:00.000Z", "2026-12-26T10:00:01.000Z"),
+            R(a.Id, "a", "waiting", "2026-11-01T00:00:00.000Z", waitSince: "2026-11-02T00:00:00.000Z"),
+            R(b.Id, "b", "running", "2026-12-26T10:30:00.000Z"),
+            R(b.Id, "b", "queued", "2026-12-26T10:31:00.000Z"),
+        };
+        await Store.InsertRunsAsync(runs);
+        var rows = await Store.RunStatsAsync(new FlowStatsQuery("2026-12-26T10:00:00.000Z", "2026-12-26T11:00:00.000Z", 60, 2));
+        Assert.Equal((2, 1), (rows.FlowsTotal, rows.FlowsEnabled));
+        Assert.Equal(new FlowStatsNow(1, 1, 1, "2026-11-02T00:00:00.000Z"), rows.Now);
+        Assert.Equal(
+            ["a|a|completed|2|2026-12-26T10:00:50.000Z|2026-12-26T10:00:54.000Z", "a|a-old|failed|1|2026-12-26T10:01:00.000Z|2026-12-26T10:01:05.000Z", "b|b|queued|1|2026-12-26T10:31:00.000Z|2026-12-26T10:31:00.000Z",
+             "b|b|running|1|2026-12-26T10:30:00.000Z|2026-12-26T10:30:00.000Z", "b|b|timed_out|1|2026-12-26T10:59:59.999Z|2026-12-26T11:00:00.500Z"],
+            rows.ByFlow.OrderBy(g => g.FlowId == a.Id ? 0 : 1).ThenBy(g => g.FlowName, StringComparer.Ordinal).ThenBy(g => g.Status, StringComparer.Ordinal).Select(g => $"{(g.FlowId == a.Id ? "a" : "b")}|{g.FlowName}|{g.Status}|{g.Runs}|{g.LastCreatedAt}|{g.LastDoneAt}"));
+        Assert.Equal(
+            ["2026-12-26T10:00:00.000Z|completed|2", "2026-12-26T10:01:00.000Z|failed|1", "2026-12-26T10:30:00.000Z|running|1", "2026-12-26T10:31:00.000Z|queued|1", "2026-12-26T10:59:00.000Z|timed_out|1"],
+            rows.ByBucket.OrderBy(g => g.At, StringComparer.Ordinal).Select(g => $"{g.At}|{g.Status}|{g.Runs}"));
+        // The finished runs that have both times, the most recently completed first, cut at the limit (the failed run never started: out)
+        Assert.Equal(["2026-12-26T11:00:00.500Z", "2026-12-26T10:00:54.000Z"], rows.Sample.Select(s => s.CompletedAt));
+        var hours = await Store.RunStatsAsync(new FlowStatsQuery("2026-12-26T10:00:00.000Z", "2026-12-26T11:00:00.000Z", 3600, 10));
+        Assert.Equal(["2026-12-26T10:00:00.000Z|completed|2", "2026-12-26T10:00:00.000Z|failed|1", "2026-12-26T10:00:00.000Z|queued|1", "2026-12-26T10:00:00.000Z|running|1", "2026-12-26T10:00:00.000Z|timed_out|1"],
+            hours.ByBucket.OrderBy(g => g.Status, StringComparer.Ordinal).Select(g => $"{g.At}|{g.Status}|{g.Runs}"));
+        Assert.Equal(3, hours.Sample.Count);
+    }
+
+    [SkippableFact]
+    public async Task LastFailureCodes_IsTheCodeOfTheLatestFailureByWhenItEnded_ThenTheLargerId_NullWithoutOne_AbsentWithoutAFailure()
+    {
+        var a = Flow();
+        var b = Flow();
+        var c = Flow();
+        await Store.InsertFlowAsync(a);
+        await Store.InsertFlowAsync(b);
+        await Store.InsertFlowAsync(c);
+        FlowRunRecord F(string flow, string id, string status, string created, string? completed, string? code) =>
+            Run(flow, r => r with { Id = id, Status = status, CreatedAt = created, CompletedAt = completed, Error = code == null ? null : new JsonObject { ["code"] = code, ["message"] = "m" } });
+        await Store.InsertRunsAsync(
+        [
+            F(a.Id, "ra1", "failed", "2026-12-26T10:00:00.000Z", "2026-12-26T10:05:00.000Z", "early"),
+            F(a.Id, "ra2", "timed_out", "2026-12-26T10:01:00.000Z", "2026-12-26T10:09:00.000Z", "late"),
+            F(a.Id, "ra3", "failed", "2026-12-26T10:02:00.000Z", "2026-12-26T10:07:00.000Z", "middle"),
+            F(a.Id, "ra4", "failed", "2026-12-25T10:02:00.000Z", "2026-12-26T10:30:00.000Z", "out-of-range"),
+            F(b.Id, "rb1", "failed", "2026-12-26T10:00:00.000Z", "2026-12-26T10:05:00.000Z", "x"),
+            F(b.Id, "rb2", "failed", "2026-12-26T10:00:00.000Z", "2026-12-26T10:05:00.000Z", null),
+            F(c.Id, "rc1", "completed", "2026-12-26T10:00:00.000Z", "2026-12-26T10:05:00.000Z", null),
+        ]);
+        var codes = await Store.LastFailureCodesAsync([a.Id, b.Id, c.Id], "2026-12-26T10:00:00.000Z", "2026-12-26T11:00:00.000Z");
+        Assert.Equal("late", codes[a.Id]);
+        Assert.Null(codes[b.Id]);
+        Assert.True(codes.ContainsKey(b.Id));
+        Assert.False(codes.ContainsKey(c.Id));
+        Assert.Empty(await Store.LastFailureCodesAsync([], "2026-12-26T10:00:00.000Z", "2026-12-26T11:00:00.000Z"));
+    }
+
+    [SkippableFact]
     public async Task ListRuns_FiltersByFlowStatusAndDates_Pages_NewestFirst_AndCarriesNoDocuments()
     {
         var a = Flow(x => x with { Name = "a" });
