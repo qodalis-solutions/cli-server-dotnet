@@ -166,6 +166,9 @@ public sealed class CliMigrationRunner
 
     public string Name { get; }
 
+    /// <summary>The health entry of this database (<c>databases:&lt;name&gt;</c>), set by <see cref="CliDatabases"/>: ok after a session opened, failing when opening one failed.</summary>
+    internal Qodalis.Cli.Abstractions.Health.CliPluginHealthHandle? Health { get; set; }
+
     /// <summary>The database's dialect (known once a connection was made).</summary>
     public string Dialect => _dialect ??= CliSqlDialects.Of(NewConnection());
 
@@ -193,7 +196,17 @@ public sealed class CliMigrationRunner
         await using var connection = NewConnection();
         _dialect ??= CliSqlDialects.Of(connection);
         var session = new CliSqlSession(connection, _dialect, _services, ct);
-        await session.EnsureOpenAsync();
+        try
+        {
+            await session.EnsureOpenAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The connection, not a query that goes wrong inside the session: this is what the health entry says (contract 37)
+            Health?.Failing(ex);
+            throw;
+        }
+        Health?.Ok();
         return await work(session);
     }
 

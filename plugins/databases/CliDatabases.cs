@@ -68,6 +68,38 @@ public sealed class CliDatabases
         _runners = runners.ToDictionary(r => r.Name);
         _services = services;
         _logger = services.GetService<ILogger<CliDatabases>>();
+        ListInHealth();
+    }
+
+    private static readonly Dictionary<string, string> DialectLabels = new() { ["postgres"] = "PostgreSQL", ["mysql"] = "MySQL", ["mssql"] = "SQL Server", ["sqlite"] = "SQLite" };
+
+    /// <summary>
+    /// Lists every database as <c>databases:&lt;name&gt;</c> in the health list (contract 37): <c>unknown</c> until a session was opened on it (a migration run, stats, the
+    /// overview, the flow step), <c>ok</c> after one opened, <c>failing</c> when opening one failed. The stores of other plugins that keep their own tables in the database
+    /// (Entity Framework contexts on its connection string) do not go through these sessions and are not seen here.
+    /// </summary>
+    private void ListInHealth()
+    {
+        var health = _services.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>();
+        foreach (var runner in _runners.Values)
+        {
+            string? label = null;
+            try
+            {
+                label = DialectLabels.GetValueOrDefault(runner.Dialect, runner.Dialect);
+            }
+            catch (Exception)
+            {
+                // a missing driver: the entry is listed without it and fails on its first use
+            }
+            runner.Health = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(health, $"databases:{runner.Name}", $"Database: {runner.Name}", label);
+        }
+    }
+
+    /// <summary>Takes the entries out of the health list (the plugin stops).</summary>
+    internal void ClearHealth()
+    {
+        foreach (var runner in _runners.Values) runner.Health?.Unregister();
     }
 
     public IReadOnlyList<CliMigrationRunner> Databases => _runners.Values.ToList();
