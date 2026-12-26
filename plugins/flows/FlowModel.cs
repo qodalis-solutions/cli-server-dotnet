@@ -27,7 +27,7 @@ public sealed record FlowIssue(string Code, string Message, string Severity = "e
 public static class FlowModel
 {
     /// <summary>The words the routes of the API (<c>GET /flows/steps</c>, ...) use: no flow is named like one (one list, for the service and the YAML reader).</summary>
-    public static readonly IReadOnlyList<string> ReservedFlowNames = ["steps", "runs", "schema", "yaml", "import", "sources", "actions", "tasks", "hooks", "validate"];
+    public static readonly IReadOnlyList<string> ReservedFlowNames = ["steps", "runs", "schema", "yaml", "import", "sources", "stats", "actions", "tasks", "hooks", "validate"];
 
     public const string TriggerNodeId = "trigger";
     public const int MaxNodes = 200;
