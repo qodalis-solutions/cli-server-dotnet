@@ -109,7 +109,7 @@ public sealed class MessagingEfCoreTests : IAsyncLifetime
                 app.UseEndpoints(e => e.MapControllers());
                 app.UseCli();
             });
-        }).StartAsync();
+        }).StartAsyncOrDispose();
         if (migrate)
         {
             using var scope = host.Services.CreateScope();

@@ -67,7 +67,7 @@ public sealed class DockerPluginEntryTests : IAsyncLifetime
                 app.UseEndpoints(e => e.MapControllers());
                 app.UseCli();
             });
-        }).StartAsync();
+        }).StartAsyncOrDispose();
         _hosts.Add(host);
         await host.Services.GetRequiredService<CliConfigRegistry>().ReadyAsync();
         return host;

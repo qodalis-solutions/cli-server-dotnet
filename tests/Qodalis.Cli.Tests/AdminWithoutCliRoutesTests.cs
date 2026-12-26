@@ -40,7 +40,7 @@ public class AdminWithoutCliRoutesTests
                     app.UseQodalisAdmin();
                     app.UseEndpoints(e => e.MapControllers());
                 });
-            }).StartAsync();
+            }).StartAsyncOrDispose();
             var client = host.GetTestClient();
 
             Assert.Equal(404, (int)(await client.GetAsync("/qcli/admin")).StatusCode);

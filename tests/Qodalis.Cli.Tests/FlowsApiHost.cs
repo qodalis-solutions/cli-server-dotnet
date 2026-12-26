@@ -84,7 +84,7 @@ internal sealed class FlowsApiHost : IAsyncDisposable
                 app.UseEndpoints(e => e.MapControllers());
                 app.UseCli();
             });
-        }).StartAsync();
+        }).StartAsyncOrDispose();
         return new FlowsApiHost(host);
     }
 

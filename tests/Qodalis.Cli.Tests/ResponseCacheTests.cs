@@ -132,7 +132,7 @@ public sealed class ResponseCacheTests : IAsyncLifetime
                 app.UseRouting();
                 app.UseEndpoints(e => e.MapControllers());
             });
-        }).StartAsync();
+        }).StartAsyncOrDispose();
         _client = _host.GetTestClient();
     }
 

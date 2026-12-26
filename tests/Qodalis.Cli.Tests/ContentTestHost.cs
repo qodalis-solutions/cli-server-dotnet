@@ -123,7 +123,7 @@ public sealed class ContentTestHost : IAsyncDisposable
                 app.UseEndpoints(e => e.MapControllers());
                 app.UseCli();
             });
-        }).StartAsync();
+        }).StartAsyncOrDispose();
         return new ContentTestHost(host, time, feeds, dbPath);
     }
 

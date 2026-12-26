@@ -133,7 +133,7 @@ public class AdminThemeTests
                 app.UseCli();
             });
         });
-        return await builder.StartAsync();
+        return await builder.StartAsyncOrDispose();
     }
 
     [Theory]

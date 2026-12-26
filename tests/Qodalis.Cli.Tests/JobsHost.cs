@@ -127,7 +127,7 @@ internal sealed class JobsHost : IAsyncDisposable
                 app.UseEndpoints(e => e.MapControllers());
                 app.UseCli();
             });
-        }).StartAsync();
+        }).StartAsyncOrDispose();
         self = new JobsHost(host);
         self._requests = requests;
         return self;

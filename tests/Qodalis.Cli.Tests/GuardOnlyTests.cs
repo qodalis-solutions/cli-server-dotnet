@@ -86,7 +86,7 @@ public class GuardOnlyTests : IAsyncLifetime
                 if (useCli) app.UseCli();
             });
         });
-        return await builder.StartAsync();
+        return await builder.StartAsyncOrDispose();
     }
 
     private static Task<HttpResponseMessage> SendAsync(IHost host, HttpMethod method, string path, string? token = null)
@@ -187,13 +187,13 @@ public class GuardOnlyTests : IAsyncLifetime
 
         if (withoutCliRoutesAfterUsers)
         {
-            using var host = await builder.StartAsync();
+            using var host = await builder.StartAsyncOrDispose();
             Assert.False(host.Services.GetRequiredService<CliServerOptions>().CliRoutes);
             await host.StopAsync();
             return;
         }
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => builder.StartAsync());
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => builder.StartAsyncOrDispose());
         Assert.Equal("guard-only needs WithoutCliRoutes()", ex.Message);
     }
 
@@ -212,7 +212,7 @@ public class GuardOnlyTests : IAsyncLifetime
             });
         });
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => builder.StartAsync());
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => builder.StartAsyncOrDispose());
         Assert.Equal("guard-only needs WithoutCliRoutes()", ex.Message);
     }
 

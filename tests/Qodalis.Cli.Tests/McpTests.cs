@@ -235,7 +235,7 @@ internal sealed class McpPlainHost : IAsyncDisposable
                 app.UseCli();
             });
         });
-        return new McpPlainHost(await builder.StartAsync());
+        return new McpPlainHost(await builder.StartAsyncOrDispose());
     }
 
     public async ValueTask DisposeAsync()

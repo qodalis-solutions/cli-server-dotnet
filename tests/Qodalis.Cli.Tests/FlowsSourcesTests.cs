@@ -619,7 +619,7 @@ public sealed class FlowsSourcesTests : IAsyncLifetime
                 app.UseEndpoints(e => e.MapControllers());
                 app.UseCli();
             });
-        }).StartAsync();
+        }).StartAsyncOrDispose();
         _entryHosts.Add(host);
         await host.Services.GetRequiredService<CliConfigRegistry>().ReadyAsync();
         return host;

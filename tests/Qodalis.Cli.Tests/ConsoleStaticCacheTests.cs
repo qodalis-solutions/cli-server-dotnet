@@ -35,7 +35,7 @@ public class ConsoleStaticCacheTests
                     app.UseQodalisAdmin();
                     app.UseEndpoints(e => e.MapControllers());
                 });
-            }).StartAsync();
+            }).StartAsyncOrDispose();
             var client = host.GetTestClient();
 
             Assert.Equal("public, max-age=31536000, immutable", (await client.GetAsync("/qcli/admin/assets/index-abc123.js")).Headers.CacheControl?.ToString());

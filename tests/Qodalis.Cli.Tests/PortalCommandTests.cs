@@ -72,7 +72,7 @@ public sealed class PortalCommandTests
                 app.UseCli();
             });
         });
-        var host = await builder.StartAsync();
+        var host = await builder.StartAsyncOrDispose();
         await host.Services.GetRequiredService<CliConfigService>().ReadyAsync();
         return host;
     }

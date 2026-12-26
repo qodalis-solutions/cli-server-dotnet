@@ -123,7 +123,7 @@ public sealed class ServerRestartTests : IAsyncLifetime
                 app.UseCli();
             });
         });
-        var host = new Host(await builder.StartAsync());
+        var host = new Host(await builder.StartAsyncOrDispose());
         _hosts.Add(host);
         return host;
     }

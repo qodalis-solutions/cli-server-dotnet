@@ -337,7 +337,7 @@ internal sealed class MarketplaceTestServers : IAsyncDisposable
                 app.UseCli();
             });
         });
-        var host = new MarketplaceTestHost(await builder.StartAsync(), dir, net, audit);
+        var host = new MarketplaceTestHost(await builder.StartAsyncOrDispose(), dir, net, audit);
         _hosts.Add(host);
         var bus = host.Service<ICliEventBus>();
         bus.Subscribe("console:*", (e, _) =>

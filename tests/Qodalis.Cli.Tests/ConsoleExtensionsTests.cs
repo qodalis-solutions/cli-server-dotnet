@@ -176,7 +176,7 @@ public class ConsoleExtensionsTests
                     app.UseCli();
                 });
             });
-        return await builder.StartAsync();
+        return await builder.StartAsyncOrDispose();
     }
 
     private static async Task<string> TokenAsync(HttpClient client, string path, object body)

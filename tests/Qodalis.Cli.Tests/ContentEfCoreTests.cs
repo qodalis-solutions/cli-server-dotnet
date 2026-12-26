@@ -131,7 +131,7 @@ public sealed class ContentEfCoreTests : IAsyncLifetime
                 app.UseEndpoints(e => e.MapControllers());
                 app.UseCli();
             });
-        }).StartAsync();
+        }).StartAsyncOrDispose();
         if (migrate)
         {
             using var scope = host.Services.CreateScope();
