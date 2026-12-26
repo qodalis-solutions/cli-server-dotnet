@@ -29,7 +29,7 @@ public sealed class EventCopiesTests : IAsyncLifetime
         tweak?.Invoke(b);
         return new CliCopiesSource
         {
-            Version = b.Version, Host = "host-x", Plugins = () => ["jobs@1.0.0"], Runs = () => b.Runs(), Failing = () => b.Failing(), Status = () => (2, 100),
+            Version = b.Version, Host = "host-x", Plugins = () => ["jobs@1.0.0"], Runs = () => b.Runs(), Failing = () => b.Failing(), Status = () => { b.StatusReads++; return (2, 100); },
             EventsFailing = () => b.EventsFailing(), Report = b.Report,
         };
     }
@@ -41,6 +41,27 @@ public sealed class EventCopiesTests : IAsyncLifetime
         public Func<IReadOnlyList<CliHeartbeatHealth>> Failing = () => [];
         public Func<bool> EventsFailing = () => false;
         public Action<string, string, bool, string?>? Report;
+        public int StatusReads;
+    }
+
+    /// <summary>Section 32: the CPU is sampled once per beat and kept; building an answer (a heartbeat, the copies list) never samples.</summary>
+    [Fact]
+    public async Task TheCpuIsSampledOncePerBeat_NeverWhenAnAnswerIsBuilt()
+    {
+        CliCopiesSourceBuilder? source = null;
+        var (_, a) = await Copy(null, "a", b => source = b);
+        var after = source!.StatusReads;
+        Assert.True(after >= 1);
+        for (var i = 0; i < 10; i++)
+        {
+            a.Build();
+            a.Heartbeats();
+            a.Copies();
+        }
+        Assert.Equal(after, source.StatusReads);
+        Assert.Equal(2, a.Build().Cpu);
+        await Advance(TimeSpan.FromSeconds(16), a);
+        Assert.Equal(after + 1, source.StatusReads);
     }
 
     private async Task<(CliEventBus Bus, CliCopiesService Service)> Copy(CopiesHub? hub, string id, Action<CliCopiesSourceBuilder>? tweak = null, bool start = true)
@@ -181,7 +202,11 @@ public sealed class EventCopiesTests : IAsyncLifetime
         Dictionary<string, object?> Hb(string id, string host = "") => new() { ["instanceId"] = id, ["role"] = "all", ["version"] = "1", ["startedAt"] = _time.GetUtcNow().ToString("o"), ["host"] = host == "" ? id : host };
         for (var i = 0; i < CliCopyLimits.MaxCopies + 20; i++) await Raw(peer, Hb($"c{i}"));
         Assert.Equal(CliCopyLimits.MaxCopies + 1, a.Copies().Count);
-        Assert.Equal(20, a.DroppedHeartbeats);
+        // Full of copies, the stalest is replaced (section 32): a new copy is never refused
+        Assert.Equal(0, a.DroppedHeartbeats);
+        var known = a.Copies().Select(c => c.InstanceId).ToHashSet();
+        Assert.Contains($"c{CliCopyLimits.MaxCopies + 19}", known);
+        Assert.DoesNotContain("c0", known);
         await Raw(peer, Hb("a", "impostor"));
         Assert.Equal(("a", "host-x"), (a.Copies()[0].InstanceId, a.Copies()[0].Host));
         // A copy that is already known may still send a new one
