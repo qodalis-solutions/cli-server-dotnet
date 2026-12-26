@@ -115,7 +115,9 @@ public static class CliBuilderAdminExtensions
         builder.Services.AddHostedService(sp => new ConsoleMarketplaceStartup(sp.GetRequiredService<ConsoleMarketplace>(),
             sp.GetService<Qodalis.Cli.Config.CliConfigRegistry>(),
             sp.GetService<ServerPluginMarketplace>(),
-            sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Admin")));
+            sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Admin"),
+            sp.GetService<ICliEventBus>().ForSource(AdminEvents.Source),
+            sp.GetService<Qodalis.Cli.Config.CliConfigReloader>()));
         builder.Services.AddTransient<IStartupFilter, ConsoleMarketplaceAssets>();
         // The same entry for the old path: an alias path is never less protected
         foreach (var path in ConsoleMarketplacePaths)
@@ -325,6 +327,7 @@ public static class CliBuilderAdminExtensions
     /// <summary>The Plugin store's lists and details are kept in the server's cache (the namespace <c>admin</c>, tag <c>marketplace</c>).</summary>
     private static ConsoleMarketplace WithCache(IServiceProvider sp, ConsoleMarketplace marketplace)
     {
+        marketplace.InstanceId = () => sp.GetService<Qodalis.Cli.Events.CliServerInstance>()?.InstanceId;
         marketplace.Lists.Cache = sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("admin");
         return marketplace;
     }

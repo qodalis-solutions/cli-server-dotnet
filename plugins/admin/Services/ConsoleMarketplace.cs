@@ -1066,6 +1066,9 @@ public sealed partial class ConsoleMarketplace : IDisposable
         await ConfigChangedAsync(record.Id, changes.Keys.ToList(), version, actor);
     }
 
+    /// <summary>This copy's id, sent as <c>origin</c> in <c>config:changed</c> (set by the admin plugin).</summary>
+    public Func<string?>? InstanceId { get; set; }
+
     private async Task ConfigChangedAsync(string section, IReadOnlyList<string> keys, string version, ConsoleMarketplaceActor actor)
     {
         if (_bus() is not { } bus) return;
@@ -1079,6 +1082,8 @@ public sealed partial class ConsoleMarketplace : IDisposable
             ["store"] = Config.StoreKind,
             ["user"] = actor.UserName,
         };
+        // The copies that did not save it read the section again (contract 35.2)
+        if (InstanceId?.Invoke() is { Length: > 0 } origin) data["origin"] = origin;
         try
         {
             await bus.PublishAsync(CliConfigConstants.ChangedEvent, data, CliEventAudience.WithPermission(CliConfigPermissions.Read));

@@ -17,11 +17,19 @@ internal sealed class ConsoleMarketplaceStartup(
     ConsoleMarketplace marketplace,
     CliConfigRegistry? registry,
     ServerPluginMarketplace? serverMarketplace = null,
-    ILogger? logger = null) : IHostedService
+    ILogger? logger = null,
+    Qodalis.Cli.Abstractions.Events.ICliEventBus? bus = null,
+    Qodalis.Cli.Config.CliConfigReloader? reloader = null) : IHostedService
 {
+    private IDisposable? _reload;
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
         marketplace.Load();
+        // The Console plugins' settings saved on another copy are read again here (contract 35.2)
+        if (bus != null && reloader != null && marketplace.Enabled)
+            _reload = bus.Subscribe(Qodalis.Cli.Abstractions.Config.CliConfigConstants.ChangedEvent, reloader.Handler(ConfigReloadSource),
+                new Qodalis.Cli.Abstractions.Events.CliEventSubscribeOptions { Title = Qodalis.Cli.Config.CliConfigReloader.Title, System = true });
         if (logger != null) marketplace.Config.Logger = logger;
         if (marketplace.Enabled && registry != null && !registry.Has(marketplace.Config.Id)
             && !marketplace.Config.Aliases.Any(registry.Has))
@@ -40,7 +48,14 @@ internal sealed class ConsoleMarketplaceStartup(
             (logger ?? NullLogger.Instance).LogWarning("[qcli-admin] WARNING: {Warning}", warning);
     }
 
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        _reload?.Dispose();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>What the provider's <c>ReloadSource</c> says.</summary>
+    private const string ConfigReloadSource = "admin";
 }
 
 /// <summary>

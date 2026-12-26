@@ -20,7 +20,7 @@ internal static class CliCoreEvents
             schema: F("action", "path", "newPath", "actor"),
             sample: JsonNode.Parse("""{"action":"upload","path":"/docs/a.txt"}""")!.AsObject())
         .Add("config:changed", "A setting changed (API, config command or MCP)", "Config", audience: P("config:read"),
-            schema: F("provider", "section", "keys", "version", "requiresRestart", "store", "user"),
+            schema: F("provider", "section", "keys", "version", "requiresRestart", "store", "user", "origin"),
             sample: JsonNode.Parse("""{"provider":"server","section":"general","keys":["name"],"version":3,"requiresRestart":false}""")!.AsObject())
         // Narrowed at each publish to the notification's own user or permission; the personalizer only rewrites the message
         .Add("notification:changed", "A system notification was added, changed, read, dismissed or resolved", "Server", audience: CliEventAudienceSpec.Authenticated,
