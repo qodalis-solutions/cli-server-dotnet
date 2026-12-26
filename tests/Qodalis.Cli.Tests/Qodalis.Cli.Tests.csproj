@@ -114,8 +114,8 @@
     <ProjectReference Include="..\..\plugins\data-explorer-mssql\Qodalis.Cli.Plugin.DataExplorer.Mssql.csproj" />
     <ProjectReference Include="..\..\plugins\data-explorer-mysql\Qodalis.Cli.Plugin.DataExplorer.Mysql.csproj" />
     <ProjectReference Include="..\..\plugins\data-explorer-redis\Qodalis.Cli.Plugin.DataExplorer.Redis.csproj" />
-    <ProjectReference Include="..\..\plugins\database-postgres\Qodalis.Cli.Plugin.Database.Postgres.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" />
-    <ProjectReference Include="..\..\plugins\database-mssql\Qodalis.Cli.Plugin.Database.SqlServer.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" />
+    <ProjectReference Include="..\..\plugins\database-postgres\Qodalis.Cli.Plugin.Database.Postgres.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" OutputItemType="BuiltPlugin" />
+    <ProjectReference Include="..\..\plugins\database-mssql\Qodalis.Cli.Plugin.Database.SqlServer.csproj" ReferenceOutputAssembly="false" ExcludeAssets="all" OutputItemType="BuiltPlugin" />
     <ProjectReference Include="..\..\plugins\aws\Qodalis.Cli.Plugin.Aws.csproj" />
   </ItemGroup>
 
@@ -123,6 +123,16 @@
     <!-- The server plugin fixture: built, not referenced (kept out of the tests' dependencies), copied to server-plugin-fixture/ -->
     <ProjectReference Include="..\fixtures-server-plugin\Qodalis.Cli.Plugin.TestFixture.csproj" ReferenceOutputAssembly="false" OutputItemType="ServerPluginFixture" />
   </ItemGroup>
+  <!-- Where the build really put the built-not-referenced plugins (database drivers), whatever the artifacts path or output layout: MSBuild's own TargetPath of each
+       project reference (OutputItemType), written into this assembly as AssemblyMetadata "BuiltPlugin:<name>" (OfficialPluginDependenciesTests) -->
+  <Target Name="BuiltPluginLocations" BeforeTargets="GetAssemblyAttributes;CreateGeneratedAssemblyInfoInputsCacheFile" DependsOnTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>BuiltPlugin:%(BuiltPlugin.Filename)</_Parameter1>
+        <_Parameter2>%(BuiltPlugin.FullPath)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
   <Target Name="CopyServerPluginFixture" AfterTargets="Build">
     <Copy SourceFiles="@(ServerPluginFixture)" DestinationFolder="$(OutDir)server-plugin-fixture" SkipUnchangedFiles="true" />
   </Target>

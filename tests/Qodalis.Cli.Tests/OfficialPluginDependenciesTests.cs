@@ -65,10 +65,12 @@ public class OfficialPluginDependenciesTests
         }
         catch (FileNotFoundException)
         {
-            // <tests>/bin/<configuration>/<tfm>/ -> <plugin>/bin/<configuration>/<tfm>/
-            var tfm = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
-            var dir = Path.Combine(Path.GetDirectoryName(project)!, "bin", tfm.Parent!.Name, tfm.Name);
-            return new CliPluginLoadContext(name, dir).LoadFromAssemblyPath(Path.Combine(dir, $"{name}.dll"));
+            // The build output MSBuild reported for the project reference (see BuiltPluginLocations in the test project), not a guessed path
+            var built = typeof(OfficialPluginDependenciesTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .FirstOrDefault(m => m.Key == $"BuiltPlugin:{name}")?.Value
+                ?? throw new InvalidOperationException($"{name} is not a built plugin of the test project: add it with OutputItemType=\"BuiltPlugin\"");
+            var dir = Path.GetDirectoryName(built)!;
+            return new CliPluginLoadContext(name, dir).LoadFromAssemblyPath(built);
         }
     }
 
