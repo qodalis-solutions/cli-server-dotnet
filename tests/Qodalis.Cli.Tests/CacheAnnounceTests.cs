@@ -240,4 +240,62 @@ public sealed class CacheAnnounceTests : IAsyncLifetime
         var soloItems = soloDoc.TryGetProperty("items", out var si) ? si : soloDoc;
         Assert.DoesNotContain(soloItems.EnumerateArray(), s => s.GetProperty("pattern").GetString() == "cache:invalidated");
     }
+
+    // ------------------------------------------------------------------ a lost announcement is visible (contract 36)
+
+    private sealed class LogLines : Microsoft.Extensions.Logging.ILogger
+    {
+        public readonly List<string> Warnings = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == Microsoft.Extensions.Logging.LogLevel.Warning) lock (Warnings) Warnings.Add(formatter(state, exception));
+        }
+    }
+
+    /// <summary>A bus whose publish always fails, as when the transport is down.</summary>
+    private static ICliEventBus BrokenBus()
+    {
+        var bus = new Moq.Mock<ICliEventBus>();
+        bus.Setup(b => b.PublishAsync(Moq.It.IsAny<string>(), Moq.It.IsAny<object?>(), Moq.It.IsAny<CliEventAudience?>(), Moq.It.IsAny<CancellationToken>()))
+            .Returns(Task.FromException(new InvalidOperationException("the transport is down")));
+        bus.Setup(b => b.Subscribe(Moq.It.IsAny<string>(), Moq.It.IsAny<Func<CliEvent, CancellationToken, Task>>())).Returns(new Moq.Mock<IDisposable>().Object);
+        bus.Setup(b => b.Subscribe(Moq.It.IsAny<string>(), Moq.It.IsAny<Func<CliEvent, CancellationToken, Task>>(), Moq.It.IsAny<CliEventSubscribeOptions>())).Returns(new Moq.Mock<IDisposable>().Object);
+        return bus.Object;
+    }
+
+    [Fact]
+    public async Task EveryAnnouncementThatCouldNotBePublished_IsCountedInTheStats_AndWarnedAboutOnceAMinute()
+    {
+        var time = new FakeTimeProvider();
+        var log = new LogLines();
+        var bus = BrokenBus();
+        var cache = new CliCache(new CliCacheInit { Store = new MemoryCacheStore(), Time = time, Logger = log, Bus = bus });
+        _disposables.Add(cache);
+        await cache.StartAsync("copy-a", bus, transportShared: () => true);
+        await cache.SetAsync("x:k", 1);
+        Assert.Equal(0, (await cache.StatisticsAsync()).AnnounceFailures);
+        await cache.DeleteAsync("x:k");
+        await cache.DeleteAsync("x:k");
+        await cache.DeleteByTagAsync("x:t");
+        Assert.Equal(3, (await cache.StatisticsAsync()).AnnounceFailures);
+        Assert.Single(log.Warnings);
+        Assert.Contains("the transport is down", log.Warnings[0]);
+        time.Advance(TimeSpan.FromSeconds(61));
+        await cache.DeleteAsync("x:k");
+        Assert.Equal(2, log.Warnings.Count);
+        Assert.Equal(4, (await cache.StatisticsAsync()).AnnounceFailures);
+    }
+
+    [Fact]
+    public async Task ACopyThatAnnouncesNothing_CountsNothing()
+    {
+        var bus = BrokenBus();
+        var cache = new CliCache(new CliCacheInit { Store = new MemoryCacheStore(), Bus = bus });
+        _disposables.Add(cache);
+        await cache.StartAsync("a", bus, transportShared: () => false);
+        await cache.DeleteAsync("x:k");
+        Assert.Equal(0, (await cache.StatisticsAsync()).AnnounceFailures);
+    }
 }

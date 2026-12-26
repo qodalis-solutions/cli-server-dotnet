@@ -169,6 +169,7 @@ public static class MvcBuilderExtensions
             MaxEntryBytes = serverOptions.Cache.ResolveMaxEntryBytes(),
             Time = sp.GetService<TimeProvider>() ?? TimeProvider.System,
             Health = sp.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(),
+            Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Cache"),
             Bus = sp.GetRequiredService<CliEventBus>().SystemView("cache"),
         }));
         builder.Services.TryAddSingleton<Qodalis.Cli.Abstractions.Cache.ICliCache>(sp => sp.GetRequiredService<Qodalis.Cli.Cache.CliCache>());
