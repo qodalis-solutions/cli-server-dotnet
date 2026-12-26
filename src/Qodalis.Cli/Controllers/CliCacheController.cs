@@ -64,7 +64,7 @@ public class CliCacheController(CliCacheApi api) : ControllerBase
         var all = body?["all"] is JsonValue a && a.TryGetValue<bool>(out var b) && b;
         try
         {
-            return Ok(new { deleted = await api.ClearAsync(Text("store"), Text("key"), Text("tag"), Text("namespace"), all, HttpContext.GetCliPrincipal()) });
+            return Ok(new { deleted = await api.ClearAsync(Text("store"), Text("key"), Text("tag"), Text("namespace"), all, HttpContext.GetCliPrincipal(), Text("registered") ?? (body?["registered"] != null ? "" : null)) });
         }
         catch (CliCacheApiException e)
         {

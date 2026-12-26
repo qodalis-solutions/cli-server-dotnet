@@ -35,7 +35,27 @@ public sealed class CliCacheInit
 public sealed record CliCacheNamespaceStats(string Name, int Entries, long Bytes, long Hits, long Misses, long Sets, long Evictions, long Rejected, long FactoryCount, long FactoryMs);
 
 /// <summary>One cache the server holds (contract 24.1): <c>main</c>, this copy's <c>memory</c> level in two-level mode, and <c>local</c>.</summary>
-public sealed record CliCacheStoreRow(string Id, string Kind, bool Shared, bool Lists, int Entries, long Bytes, int? MaxEntries, long? MaxBytes, long Hits, long Misses, long Evictions);
+public sealed record CliCacheStoreRow(string Id, string Kind, bool Shared, bool Lists, int Entries, long Bytes,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? MaxEntries,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] long? MaxBytes,
+    long Hits, long Misses, long Evictions)
+{
+    /// <summary>Registered caches (contract 35.4): what a person reads.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Title { get; init; }
+
+    /// <summary>Registered caches: the plugin that registered it (the name before the dot).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Plugin { get; init; }
+
+    /// <summary>Registered caches: whether an administrator can clear it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CanClear { get; init; }
+
+    /// <summary>Registered caches: its stats function threw (the numbers are 0).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Unavailable { get; init; }
+}
 
 /// <summary>What <c>GET /cache/stats</c> answers: the totals and namespaces of the asked store (<c>main</c> by default) and every store the server holds.</summary>
 public sealed record CliCacheStats(string Backend, bool Shared, bool Lists, int Entries, long Bytes, int? MaxEntries, long? MaxBytes, int DefaultTtl, IReadOnlyList<CliCacheNamespaceStats> Namespaces, IReadOnlyList<CliCacheStoreRow> Stores);
@@ -83,11 +103,14 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
     public CliCache(CliCacheInit init)
     {
         if (init.WithLocal)
+        {
             _local = new CliCache(new CliCacheInit
             {
                 Store = new MemoryCacheStore(new MemoryCacheStoreOptions { MaxEntries = 5000, MaxBytes = 16 * 1024 * 1024, Time = init.Time }),
                 DefaultTtl = init.DefaultTtl, MaxEntryBytes = init.MaxEntryBytes, Time = init.Time, Bus = init.Bus, WithLocal = false,
             });
+            _local._registrations = _registrations;
+        }
         Store = init.Store;
         DefaultTtl = init.DefaultTtl;
         MaxEntryBytes = init.MaxEntryBytes;
@@ -107,6 +130,65 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
 
     /// <summary>Always this process's memory, whatever the store (contract 20.1); the local cache itself answers itself.</summary>
     public ICliCache Local => _local ?? this;
+
+    // ------------------------------------------------------------------ registered local caches (contract 35.4)
+
+    private sealed class RegisteredEntry(CliLocalCacheRegistration registration, string? owner)
+    {
+        public CliLocalCacheRegistration Registration { get; } = registration;
+        public string? Owner { get; } = owner;
+    }
+
+    // One table for the cache and its local one
+    private ConcurrentDictionary<string, RegisteredEntry> _registrations = new(StringComparer.Ordinal);
+
+    private static readonly System.Text.RegularExpressions.Regex RegisteredName = new(@"^[a-z0-9][a-z0-9_-]*\.[a-z0-9][a-z0-9._-]*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    public IDisposable RegisterLocal(CliLocalCacheRegistration registration) => RegisterLocal(registration, null);
+
+    /// <summary>Contract 35.4: a cache a plugin keeps in its own process. <paramref name="owner"/> lets the host drop what a plugin registered when it stops.</summary>
+    internal IDisposable RegisterLocal(CliLocalCacheRegistration registration, string? owner)
+    {
+        var name = registration.Name;
+        if (string.IsNullOrEmpty(name) || !RegisteredName.IsMatch(name)) throw new ArgumentException("the name of a registered cache is <plugin>.<what>", nameof(registration));
+        var entry = new RegisteredEntry(registration, owner);
+        if (!_registrations.TryAdd(name, entry)) throw new InvalidOperationException($"the cache {name} is already registered");
+        return new Unregister(() => _registrations.TryRemove(new KeyValuePair<string, RegisteredEntry>(name, entry)));
+    }
+
+    private sealed class Unregister(Action action) : IDisposable
+    {
+        private int _done;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) == 0) action();
+        }
+    }
+
+    /// <summary>Drops what a plugin registered (it stopped).</summary>
+    public void UnregisterOwner(string owner)
+    {
+        foreach (var (name, entry) in _registrations.ToArray())
+            if (entry.Owner == owner) _registrations.TryRemove(new KeyValuePair<string, RegisteredEntry>(name, entry));
+    }
+
+    /// <summary>The registered cache of this name, or null.</summary>
+    public CliLocalCacheRegistration? FindRegistered(string name) => _registrations.TryGetValue(name, out var found) ? found.Registration : null;
+
+    /// <summary>The numbers of the registered caches, sorted by name; one whose stats function throws is listed with zeros and <c>unavailable</c>. Never keys or values.</summary>
+    public IReadOnlyList<CliCacheStoreRow> RegisteredStats() => [.. _registrations.Values
+        .Select(r =>
+        {
+            CliLocalCacheNumbers? numbers;
+            try { numbers = r.Registration.Stats(); } catch (Exception) { numbers = null; }
+            static long Count(long n) => n < 0 ? 0 : n;
+            var name = r.Registration.Name;
+            return new CliCacheStoreRow(name, "registered", false, false, (int)Math.Min(int.MaxValue, Count(numbers?.Entries ?? 0)), Count(numbers?.Bytes ?? 0), null, null, Count(numbers?.Hits ?? 0), Count(numbers?.Misses ?? 0), 0)
+            {
+                Title = r.Registration.Title, Plugin = name[..name.IndexOf('.')], CanClear = r.Registration.Clear != null, Unavailable = numbers == null ? true : null,
+            };
+        })
+        .OrderBy(r => r.Id, StringComparer.Ordinal)];
 
     private long Now => _time.GetUtcNow().ToUnixTimeMilliseconds();
 
@@ -528,7 +610,8 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         if (HostNamespaces.Contains(name) && owner != "core") throw new InvalidOperationException($"the cache namespace {name} belongs to the server: {owner} cannot use it");
         var current = _namespaceOwners.GetOrAdd(name, owner);
         if (current != owner) throw new InvalidOperationException($"the cache namespace {name} is used by {current} and {owner}: give one of the plugins another id");
-        return Namespace(name);
+        if (CliCacheLimitsAndNames.KeyProblem(name) != null || name.Contains(':')) throw new ArgumentException("a namespace is text without `:` or control characters");
+        return new CliCacheView(this, $"{name}:", owner);
     }
 
     /// <summary>The namespaces the server's own plugins keep (<see cref="NamespaceFor"/> refuses them to any other owner).</summary>
@@ -650,6 +733,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
             stores.Add(one.Row);
             if (id == asked.Id) chosen = one;
         }
+        stores.AddRange(RegisteredStats());
         var counters = asked.Owner?._counters ?? new ConcurrentDictionary<string, Counters>();
         var names = chosen.Stored.Namespaces.Select(n => n.Name).Concat(counters.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
         var rows = names.Select(name => Row(name, chosen.Stored.Namespaces.FirstOrDefault(n => n.Name == name), counters.GetValueOrDefault(name))).ToList();
@@ -764,7 +848,7 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
 }
 
 /// <summary>A namespace of the cache: its keys, prefixes and tags carry <c>name:</c> in front.</summary>
-internal sealed class CliCacheView(CliCache root, string prefix) : ICliCache
+internal sealed class CliCacheView(CliCache root, string prefix, string? owner = null) : ICliCache
 {
     public Task<CliCacheResult<T>> GetAsync<T>(string key, CancellationToken cancellationToken = default) => root.GetAsync<T>(prefix + key, cancellationToken);
 
@@ -782,7 +866,7 @@ internal sealed class CliCacheView(CliCache root, string prefix) : ICliCache
     public ICliCache Namespace(string name)
     {
         if (CliCacheLimitsAndNames.KeyProblem(name) != null || name.Contains(':')) throw new ArgumentException("a namespace is text without `:` or control characters");
-        return new CliCacheView(root, $"{prefix}{name}:");
+        return new CliCacheView(root, $"{prefix}{name}:", owner);
     }
 
     public IDisposable InvalidateOn(string pattern, Func<CliEvent, IEnumerable<string>> tags) => root.InvalidateOn(pattern, tags, prefix, null);
@@ -793,7 +877,9 @@ internal sealed class CliCacheView(CliCache root, string prefix) : ICliCache
 
     public IDisposable InvalidatePrefixOn(string pattern, Func<CliEvent, IEnumerable<string>> prefixes, string? title) => root.InvalidatePrefixOn(pattern, prefixes, prefix, title);
 
-    public ICliCache Local => root.Local is CliCache local && !ReferenceEquals(local, root) ? new CliCacheView(local, prefix) : this;
+    public ICliCache Local => root.Local is CliCache local && !ReferenceEquals(local, root) ? new CliCacheView(local, prefix, owner) : this;
+
+    public IDisposable RegisterLocal(CliLocalCacheRegistration registration) => root.RegisterLocal(registration, owner);
 
     private CliCacheOptions? Options(CliCacheOptions? options)
     {

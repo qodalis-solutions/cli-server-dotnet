@@ -62,12 +62,16 @@ public sealed class CliCacheApi(CliCache cache, IServiceProvider services)
         return new CliCacheEntryAnswer(entry.Key, entry.Bytes, entry.ExpiresAt, entry.Tags, cut ? entry.Value[..ValueLimit] : entry.Value, cut ? true : null);
     }
 
-    /// <summary>Clears a store by exactly one of <paramref name="key"/>, <paramref name="tag"/>, <paramref name="ns"/> or <paramref name="all"/>; audited as <c>cache.clear</c>.</summary>
-    public async Task<int> ClearAsync(string? store, string? key, string? tag, string? ns, bool all, CliPrincipal? principal)
+    /// <summary>
+    /// Clears a store by exactly one of <paramref name="key"/>, <paramref name="tag"/>, <paramref name="ns"/>, <paramref name="all"/> or empties the cache a plugin keeps in its own
+    /// process (<paramref name="registered"/>, this copy only, contract 35.4); audited as <c>cache.clear</c>.
+    /// </summary>
+    public async Task<int> ClearAsync(string? store, string? key, string? tag, string? ns, bool all, CliPrincipal? principal, string? registered = null)
     {
+        var given = (key != null ? 1 : 0) + (tag != null ? 1 : 0) + (ns != null ? 1 : 0) + (all ? 1 : 0) + (registered != null ? 1 : 0);
+        if (given != 1) throw new CliCacheApiException(400, "invalid_request", "give exactly one of key, tag, namespace, all or registered");
+        if (registered != null) return await ClearRegisteredAsync(registered, principal);
         var target = Target(store);
-        var given = (key != null ? 1 : 0) + (tag != null ? 1 : 0) + (ns != null ? 1 : 0) + (all ? 1 : 0);
-        if (given != 1) throw new CliCacheApiException(400, "invalid_request", "give exactly one of key, tag, namespace or all");
         int deleted;
         string what;
         try
@@ -83,6 +87,26 @@ public sealed class CliCacheApi(CliCache cache, IServiceProvider services)
         }
         await AuditAsync(principal, $"{(target.Id == CliCache.MainStore ? "" : target.Id + ": ")}{what} ({deleted})");
         return deleted;
+    }
+
+    private async Task<int> ClearRegisteredAsync(string name, CliPrincipal? principal)
+    {
+        if (name.Length == 0) throw new CliCacheApiException(400, "invalid_request", "registered is text");
+        var found = cache.FindRegistered(name) ?? throw new CliCacheApiException(404, "not_found", $"no registered cache {name}");
+        if (found.Clear == null) throw new CliCacheApiException(400, "invalid_request", $"the cache {name} cannot be cleared");
+        int Entries() => cache.RegisteredStats().FirstOrDefault(r => r.Id == name)?.Entries ?? 0;
+        var before = Entries();
+        try
+        {
+            found.Clear();
+        }
+        catch (Exception e)
+        {
+            throw new CliCacheApiException(500, "clear_failed", $"clearing {name} failed: {e.Message}");
+        }
+        var cleared = Math.Max(0, before - Entries());
+        await AuditAsync(principal, $"registered {name} (this copy only): {cleared} cleared");
+        return cleared;
     }
 
     private async Task AuditAsync(CliPrincipal? principal, string target)
