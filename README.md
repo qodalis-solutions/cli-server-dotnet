@@ -1045,6 +1045,8 @@ Every WebSocket is also served without the version segment (`/ws/qcli/events`, .
 | admin | `plugin-store` | Plugin store | its URL (the server plugins' store, else the Console's) | an update check read it | an update check could not |
 | admin | `nuget-registry` | NuGet registry | the feed (`https://api.nuget.org/v3-flatcontainer`) | an update check read the server package's versions | an update check could not |
 
+While a Redis store fails (`cache`, `config`) the server fails fast for 1 second after a timeout, pings the store every 5 seconds until it answers (so an idle server recovers by itself) and answers settings requests 503 `store_unavailable`; what it does and its limits are in [Redis: what happens when it is down or slow](plugins/cache-redis/README.md#redis-what-happens-when-it-is-down-or-slow).
+
 The jobs, flows, reports, content and users stores and the events-database transport reach their database on their own connections, so the `databases:<name>` entry of the same database reports what the databases plugin's own sessions (its start-up probe among them) see; the Redis cache and settings stores and the RabbitMQ transport are `cache`, `config` and `events`. What is not listed (the PDF renderer's browser, the S3 file system, the AWS commands, the data explorer sources, the public API, `url-fetch`) has no cheap place to see a first use and is used per request with the caller's own credentials.
 
 ## Server events

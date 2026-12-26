@@ -99,3 +99,7 @@ cli.AddPlugin<RedisConfigPluginEntry>(new { url = "redis://cache:6379/0" });
 Its settings (config provider `config-redis` unless noted; code options are their defaults, saved settings override them):
 `url` (required secret), `keyPrefix`, `ttlSeconds`; order ConfigStore (20): Redis becomes the default config store; its own settings stay in `plugin-settings.json`, never in Redis. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
 [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
+
+## When Redis is down or slow
+
+A command that gets no answer fails after `CommandTimeoutMs` (2000 ms), and after a timeout or a refused connection the store answers "unavailable" **at once for 1 second** instead of every call waiting for its own timeout. The settings routes then answer **503** `{ "error": ..., "code": "store_unavailable" }` (`CliConfigStoreUnavailableException`), not 500, the health entry `config` fails, and while it fails the server pings the store every 5 seconds until it answers (`ICliConfigStore.PingAsync`, `CanPing`), so an idle server is `ok` again by itself. Reads the copy answers from its own state keep working; other copies catch up with the 5-minute version comparison or the next `config:changed`. The same section for the cache store, with its limits (eviction, no Redis Cluster, scans), is in [`cache-redis`](../cache-redis/README.md#redis-what-happens-when-it-is-down-or-slow).
