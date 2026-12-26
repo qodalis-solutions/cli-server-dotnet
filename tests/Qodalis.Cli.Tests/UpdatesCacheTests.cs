@@ -142,7 +142,28 @@ public sealed class UpdatesCacheTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TheCheckTakesTheCacheLockFor60Seconds_BeforeItFetches_AndNeverDeletesTheKeptResultFirst()
+    public async Task TheFactoryOfTheCheckMayTakeAsLongAsItsFetches_NotOnlyThe30SecondsOfTheCacheDefault()
+    {
+        var time = new FakeTimeProvider();
+        var store = new SharedMemoryCacheStore(time, locks: true);
+        var a = NewCopy(store, time);
+        var gate = new TaskCompletionSource();
+        a.Feed.Gate = gate.Task;
+        var check = a.Checker.CheckAsync();
+        Assert.True(await CopyServer.UntilAsync(() => a.Feed.Calls.Count == 1));
+        // The factory's timer must exist before the clock moves, or the clock moves past a timer that is created later and nothing wakes it
+        for (var i = 0; i < 1000 && time.ActiveTimers == 0; i++) await Task.Delay(10);
+        Assert.True(time.ActiveTimers > 0, "the factory timer was never created");
+        // A slow NuGet: three minutes later the fetch is still allowed (its own limit is 15 s a request, the check's is the sum)
+        time.Advance(TimeSpan.FromMinutes(3));
+        await Task.Delay(200);
+        Assert.False(check.IsCompleted);
+        gate.SetResult();
+        Assert.Equal("1.0.0-beta.99", (await check).Server!.Latest);
+    }
+
+    [Fact]
+    public async Task TheCheckTakesTheCacheLockForTheTimeOfItsFetchesAnd30Seconds_BeforeItFetches_AndNeverDeletesTheKeptResultFirst()
     {
         var time = new FakeTimeProvider();
         var store = new SharedMemoryCacheStore(time, locks: true);
@@ -152,7 +173,8 @@ public sealed class UpdatesCacheTests : IAsyncLifetime
         await a.Checker.CheckAsync();
         Assert.Equal(2, a.Feed.Calls.Count);
         Assert.NotEmpty(store.LockRequests);
-        Assert.All(store.LockRequests, ms => Assert.Equal(60_000, ms));
+        // The lock outlives the check: the most its fetches can take (two lists of 10 pages and NuGet, 15 s each) and 30 s more (contract 38)
+        Assert.All(store.LockRequests, ms => Assert.Equal((2 * 10 + 1) * 15_000 + 30_000, ms));
         Assert.DoesNotContain("admin:updates", store.Deleted);
         Assert.Empty(store.Deleted);
     }
