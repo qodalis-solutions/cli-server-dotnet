@@ -23,6 +23,9 @@ public static class CliEventBusSourceExtensions
             CancellationToken cancellationToken = default) =>
             inner.PublishAsync(type, data, audience, (options ?? new CliEventPublishOptions()) with { Source = source }, cancellationToken);
 
+        public Task PublishCheckedAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options, CancellationToken cancellationToken = default) =>
+            inner.PublishCheckedAsync(type, data, audience, (options ?? new CliEventPublishOptions()) with { Source = source }, cancellationToken);
+
         public IDisposable Subscribe(string pattern, Func<CliEvent, CancellationToken, Task> handler) => inner.Subscribe(pattern, handler, new CliEventSubscribeOptions { Source = source });
 
         public IDisposable SubscribeBatch(string pattern, Func<IReadOnlyList<CliEvent>, CancellationToken, Task> handler, CliEventSubscribeOptions options) =>

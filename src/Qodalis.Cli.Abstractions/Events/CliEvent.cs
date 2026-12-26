@@ -40,17 +40,20 @@ public sealed class CliEvent
     /// <summary>How many events in a chain caused this one (0 for a first event); lets a consumer stop loops.</summary>
     public int Hops { get; init; }
 
+    /// <summary>Set on a delayed event when it is released: the time the publish was asked for (<see cref="Timestamp"/> is then the release time). Contract 28.1; not part of the socket message.</summary>
+    public string? RequestedAt { get; init; }
+
     /// <summary>A copy of this event with other <paramref name="data"/> (what a socket sends: only the declared fields).</summary>
     /// <summary>A copy with another audience (the copy that delivers resolves it from its own catalog).</summary>
     public CliEvent WithAudience(CliEventAudience audience) => new()
     {
         Type = Type, Timestamp = Timestamp, Data = Data, Audience = audience, Local = Local, Id = Id, Source = Source,
-        CorrelationId = CorrelationId, CausationId = CausationId, Hops = Hops,
+        CorrelationId = CorrelationId, CausationId = CausationId, Hops = Hops, RequestedAt = RequestedAt,
     };
 
     public CliEvent WithData(IReadOnlyDictionary<string, object?> data) => new()
     {
         Type = Type, Timestamp = Timestamp, Data = data, Audience = Audience, Local = Local, Id = Id, Source = Source,
-        CorrelationId = CorrelationId, CausationId = CausationId, Hops = Hops,
+        CorrelationId = CorrelationId, CausationId = CausationId, Hops = Hops, RequestedAt = RequestedAt,
     };
 }

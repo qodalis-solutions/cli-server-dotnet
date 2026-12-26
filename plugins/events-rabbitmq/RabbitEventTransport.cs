@@ -38,6 +38,44 @@ public sealed class RabbitEventTransportOptions
     public TimeSpan MaxBroadcastAge { get; set; } = TimeSpan.FromMinutes(5);
 
     public TimeProvider Time { get; set; } = TimeProvider.System;
+
+    /// <summary>Where delayed events wait (contract 28.1): a table of a database (for example <c>EfCoreScheduledEventStore</c>). Without one a delayed publish is refused (409 <c>delay_needs_database</c>).</summary>
+    public ICliScheduledEventStore? ScheduledEvents { get; set; }
+
+    /// <summary>Where the paused groups are kept so they survive a restart and reach every copy (the plugin settings store); without one the pause lives in this process (contract 28.2).</summary>
+    public IRabbitGroupStateStore? GroupStates { get; set; }
+
+    /// <summary>How often a copy reads the paused groups again, for the copy that missed <c>events:group-changed</c> (default 60 s).</summary>
+    public TimeSpan StateRefresh { get; set; } = TimeSpan.FromSeconds(60);
+}
+
+/// <summary>
+/// The paused groups, as a config store keeps them: one entry per group, so two copies pausing different groups at the same moment cannot overwrite each other (contract 30).
+/// <c>Durable</c> is false when that store is in memory (the answer of a pause then says so).
+/// </summary>
+public interface IRabbitGroupStateStore
+{
+    bool Durable { get; }
+
+    /// <summary>The names of the paused groups.</summary>
+    Task<IReadOnlyList<string>> ReadAsync(CancellationToken ct = default);
+
+    /// <summary>Pauses or resumes one group; the others are not touched.</summary>
+    Task SetAsync(string group, bool paused, CancellationToken ct = default);
+}
+
+/// <summary>The paused groups kept in a config store: one entry <c>paused.&lt;group&gt;</c> in the section <c>groups</c> of the plugin.</summary>
+public sealed class ConfigStoreGroupStates(Qodalis.Cli.Abstractions.Config.ICliConfigStore store, string pluginId) : IRabbitGroupStateStore
+{
+    private const string Prefix = "paused.";
+
+    public bool Durable => store.Source != Qodalis.Cli.Abstractions.Config.CliConfigSources.Runtime;
+
+    public async Task<IReadOnlyList<string>> ReadAsync(CancellationToken ct = default) =>
+        [.. (await store.ReadAsync(pluginId, "groups", ct)).Values.Where(p => p.Key.StartsWith(Prefix, StringComparison.Ordinal) && p.Value is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<bool>(out var b) && b).Select(p => p.Key[Prefix.Length..])];
+
+    public async Task SetAsync(string group, bool paused, CancellationToken ct = default) =>
+        await store.WriteAsync(pluginId, "groups", new Dictionary<string, System.Text.Json.Nodes.JsonNode?> { [Prefix + group] = paused ? System.Text.Json.Nodes.JsonValue.Create(true) : null }, null, ct);
 }
 
 /// <summary>
@@ -61,6 +99,32 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         public readonly List<(BasicDeliverEventArgs Message, CliEvent Event)> Buffer = [];
         public bool BatchRunning, DrainScheduled;
         public string? LastDeliveredAt;
+
+        /// <summary><c>RatePerSecond</c>: a delivery starts only with a token; what the broker pushed meanwhile waits in <see cref="Rated"/> (at most the prefetch).</summary>
+        public CliEventTokenBucket? Bucket;
+        public readonly List<(BasicDeliverEventArgs Message, CliEvent Event)> Rated = [];
+        public ITimer? RateTimer;
+    }
+
+    /// <summary>The internal broadcast announcing a pause or resume (contract 28.2): the other copies read the states again at once.</summary>
+    public const string GroupChangedEvent = "events:group-changed";
+
+    private readonly HashSet<string> _paused = new(StringComparer.Ordinal);
+    private ITimer? _stateTimer;
+
+    /// <summary>The delayed events' store, when a database was configured for it.</summary>
+    public ICliScheduledEventStore? ScheduledEvents => _o.ScheduledEvents;
+
+    private double NowMs() => _o.Time.GetTimestamp() * 1000.0 / _o.Time.TimestampFrequency;
+
+    /// <summary>
+    /// Unacknowledged messages the broker may hold for the consumer: the group's <c>Parallel</c>; under a rate limit no more than the rate needs (<c>ceil(rate)</c>), so messages do not sit
+    /// unacknowledged for long at a low rate, where the broker's consumer timeout could close the channel.
+    /// </summary>
+    public static int PrefetchOf(CliEventGroup group, int fallback)
+    {
+        var baseValue = group.Batch != null ? group.Batch.MaxBatch : group.Parallel > 0 ? group.Parallel : fallback;
+        return group.RatePerSecond is > 0 ? Math.Max(1, Math.Min(baseValue, (int)Math.Ceiling(group.RatePerSecond.Value))) : baseValue;
     }
 
     private readonly RabbitEventTransportOptions _o;
@@ -111,6 +175,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         _host = host;
         _stopped = false;
         _cts = new CancellationTokenSource();
+        await RefreshStatesAsync();
+        _stateTimer = _o.Time.CreateTimer(_ => _ = RefreshStatesAsync(), null, _o.StateRefresh, _o.StateRefresh);
         await ConnectOnceAsync();
     }
 
@@ -198,6 +264,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
                 r.Channel = null;
                 r.ConsumerTag = null;
                 r.Buffer.Clear();
+                r.Rated.Clear();
             }
         }
         if (connection != null)
@@ -281,10 +348,14 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         if (_stopped) return;
         _stopped = true;
         _cts?.Cancel();
+        _stateTimer?.Dispose();
+        _stateTimer = null;
         Runtime[] runtimes;
         lock (_lock) runtimes = [.. _groups.Values];
         foreach (var r in runtimes)
         {
+            r.RateTimer?.Dispose();
+            r.RateTimer = null;
             try
             {
                 if (r.Channel != null && r.ConsumerTag != null) await r.Channel.BasicCancelAsync(r.ConsumerTag, cancellationToken: CancellationToken.None);
@@ -494,6 +565,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             _host.LogWarning($"a broadcast event older than {(int)_o.MaxBroadcastAge.TotalSeconds} seconds was dropped ({n} dropped so far)");
             return;
         }
+        // A pause or resume by another copy (signed and fresh): applied from its own data, whether or not a store exists, then reconciled with the store
+        if (e.Type == GroupChangedEvent) _ = ApplyAnnouncementAsync(e);
         try
         {
             await _host.DeliverBroadcastAsync(e);
@@ -510,7 +583,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     public async Task AddGroupAsync(CliEventGroup group, CancellationToken ct = default)
     {
         Runtime? known;
-        var runtime = new Runtime(group);
+        var runtime = new Runtime(group) { Bucket = group.RatePerSecond is > 0 ? new CliEventTokenBucket(group.RatePerSecond.Value, NowMs()) : null };
         lock (_lock)
         {
             _groups.TryGetValue(group.Name, out known);
@@ -546,7 +619,13 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         var tag = runtime.ConsumerTag;
         runtime.Channel = null;
         runtime.ConsumerTag = null;
-        lock (runtime.Buffer) runtime.Buffer.Clear();
+        lock (runtime.Buffer)
+        {
+            runtime.Buffer.Clear();
+            runtime.Rated.Clear();
+        }
+        runtime.RateTimer?.Dispose();
+        runtime.RateTimer = null;
         try
         {
             if (channel != null && tag != null) await channel.BasicCancelAsync(tag);
@@ -574,6 +653,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             });
         }
         await admin.QueueDeclareAsync(DeadQueue(group.Name), durable: true, exclusive: false, autoDelete: false);
+        // Registered without consuming (contract 28.2): the queues exist and are listed, another copy takes the deliveries
+        if (!group.Consume) return;
         var channel = await _connection!.CreateChannelAsync();
         channel.ChannelShutdownAsync += (_, args) =>
         {
@@ -585,7 +666,11 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             }
             runtime.Channel = null;
             runtime.ConsumerTag = null;
-            lock (runtime.Buffer) runtime.Buffer.Clear();
+            lock (runtime.Buffer)
+            {
+                runtime.Buffer.Clear();
+                runtime.Rated.Clear();
+            }
             RestoreLater($"the group {group.Name}", async () =>
             {
                 bool current;
@@ -595,8 +680,20 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             return Task.CompletedTask;
         };
         runtime.Channel = channel;
-        var prefetch = group.Batch != null ? group.Batch.MaxBatch : group.Parallel > 0 ? group.Parallel : _o.Prefetch;
+        var prefetch = PrefetchOf(group, _o.Prefetch);
         await channel.BasicQosAsync(0, (ushort)Math.Clamp(prefetch, 1, ushort.MaxValue), false);
+        if (!IsPaused(group.Name)) await StartConsumerAsync(runtime, channel);
+    }
+
+    private bool IsPaused(string group)
+    {
+        lock (_lock) return _paused.Contains(group);
+    }
+
+    private async Task StartConsumerAsync(Runtime runtime, IChannel channel)
+    {
+        var group = runtime.Group;
+        var queue = GroupQueue(group.Name);
         var consumer = new AsyncEventingBasicConsumer(channel);
         consumer.ReceivedAsync += (_, ea) =>
         {
@@ -630,6 +727,12 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
 
     private void OnGroupMessageCore(Runtime runtime, IChannel channel, BasicDeliverEventArgs ea)
     {
+        // A message the broker pushed before the cancel of a paused group took effect: back to the queue
+        if (IsPaused(runtime.Group.Name))
+        {
+            Track(NackAsync(channel, ea));
+            return;
+        }
         var body = ea.Body.Span;
         if (!RabbitEventCodec.ValidSignature(_o.Secret, body, RabbitEventCodec.HeaderText(ea.BasicProperties.Headers, RabbitEventCodec.SignatureHeader)))
         {
@@ -654,7 +757,43 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             ScheduleDrain(runtime, channel);
             return;
         }
+        if (runtime.Bucket != null)
+        {
+            lock (runtime.Buffer) runtime.Rated.Add((ea, e));
+            StartRated(runtime, channel);
+            return;
+        }
         Track(DeliverAsync(runtime, channel, ea, e));
+    }
+
+    /// <summary>Starts the waiting deliveries of a rate-limited group while there are tokens; a timer comes back for the rest.</summary>
+    private void StartRated(Runtime runtime, IChannel channel)
+    {
+        var bucket = runtime.Bucket!;
+        while (true)
+        {
+            (BasicDeliverEventArgs Message, CliEvent Event) next;
+            lock (runtime.Buffer)
+            {
+                if (runtime.Rated.Count == 0 || bucket.Take(1, NowMs()) == 0) break;
+                next = runtime.Rated[0];
+                runtime.Rated.RemoveAt(0);
+            }
+            Track(DeliverAsync(runtime, channel, next.Message, next.Event));
+        }
+        lock (runtime.Buffer)
+        {
+            if (runtime.Rated.Count == 0 || runtime.RateTimer != null || _stopped) return;
+            runtime.RateTimer = _o.Time.CreateTimer(_ =>
+            {
+                lock (runtime.Buffer)
+                {
+                    runtime.RateTimer?.Dispose();
+                    runtime.RateTimer = null;
+                }
+                if (ReferenceEquals(runtime.Channel, channel)) StartRated(runtime, channel);
+            }, null, TimeSpan.FromMilliseconds(Math.Max(1, bucket.MsUntilToken(NowMs()))), Timeout.InfiniteTimeSpan);
+        }
     }
 
     private static async Task AckAsync(IChannel channel, BasicDeliverEventArgs ea)
@@ -736,7 +875,23 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         lock (runtime.Buffer)
         {
             if (runtime.BatchRunning || runtime.Buffer.Count == 0) return;
-            taken = runtime.Buffer.Take(batch.MaxBatch).ToList();
+            // A rate-limited batch group takes as many events as it has tokens (a token is one event)
+            var allowed = runtime.Bucket != null ? runtime.Bucket.Take(Math.Min(batch.MaxBatch, runtime.Buffer.Count), NowMs()) : batch.MaxBatch;
+            if (allowed == 0)
+            {
+                if (runtime.RateTimer == null)
+                    runtime.RateTimer = _o.Time.CreateTimer(_ =>
+                    {
+                        lock (runtime.Buffer)
+                        {
+                            runtime.RateTimer?.Dispose();
+                            runtime.RateTimer = null;
+                        }
+                        if (ReferenceEquals(runtime.Channel, channel)) ScheduleDrain(runtime, channel);
+                    }, null, TimeSpan.FromMilliseconds(Math.Max(1, runtime.Bucket!.MsUntilToken(NowMs()))), Timeout.InfiniteTimeSpan);
+                return;
+            }
+            taken = runtime.Buffer.Take(allowed).ToList();
             runtime.Buffer.RemoveRange(0, taken.Count);
             runtime.BatchRunning = true;
         }
@@ -866,6 +1021,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             groups.Add(new CliEventGroupStats
             {
                 Group = r.Group.Name, Pattern = r.Group.Pattern, Source = r.Group.Source, Pending = pending, InFlight = Volatile.Read(ref r.InFlight), Dead = dead, LastDeliveredAt = r.LastDeliveredAt,
+                MaxAttempts = r.Group.MaxAttempts, State = IsPaused(r.Group.Name) ? "paused" : null, PauseDurable = _o.GroupStates?.Durable ?? false,
             });
         }
         return new CliEventTransportStats { Name = Name, Durable = true, Groups = groups };
@@ -927,7 +1083,10 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     }
 
     /// <inheritdoc />
-    public async Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default)
+    public Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => ReplayAsync(group, ids, null, null, ct);
+
+    /// <inheritdoc />
+    public async Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids, int? limit, string? before, CancellationToken ct = default)
     {
         // A group queue that does not exist would swallow the message: look first
         if (_connection == null) throw new InvalidOperationException("the events broker is not connected");
@@ -942,19 +1101,171 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
                 return 0;
             }
         }
-        return await SettleAsync(group, ids, async m =>
+        return await SettleAsync(group, ids, limit, before, async m =>
         {
             await ToQueueAsync(GroupQueue(group), m.Body, m.BasicProperties, new Dictionary<string, object?> { [RabbitEventCodec.AttemptsHeader] = 0 });
         }, ct);
     }
 
     /// <inheritdoc />
-    public Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => SettleAsync(group, ids, _ => Task.CompletedTask, ct);
+    public Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => DiscardAsync(group, ids, null, null, ct);
+
+    /// <inheritdoc />
+    public Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids, int? limit, string? before, CancellationToken ct = default) => SettleAsync(group, ids, limit, before, _ => Task.CompletedTask, ct);
+
+    /// <summary>
+    /// Drops the pending messages of a group: its queue and its four retry queues (the answer is the sum). Messages in flight are not purged, and if their handler then fails they are
+    /// retried (a purge is not a barrier for what was already running).
+    /// </summary>
+    public async Task<int?> PurgeGroupAsync(string group, CancellationToken ct = default)
+    {
+        var (_, admin) = Connected();
+        var purged = 0;
+        foreach (var queue in new[] { GroupQueue(group) }.Concat(Enumerable.Range(0, RetrySuffixes.Length).Select(i => RetryQueue(group, i))))
+        {
+            try
+            {
+                purged += (int)await admin.QueuePurgeAsync(queue, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // the queue does not exist: nothing to purge (a failed purge closes the channel; the watch reopens everything)
+                _host?.LogWarning($"purging {queue} failed: {ex.Message}", ex);
+            }
+        }
+        return purged;
+    }
+
+    /// <summary>Pauses or resumes a group (contract 28.2); the other copies follow the announcement, or their next refresh.</summary>
+    public async Task<bool?> SetGroupStateAsync(string group, bool paused, CancellationToken ct = default)
+    {
+        var store = _o.GroupStates;
+        lock (_lock)
+        {
+            if (paused) _paused.Add(group);
+            else _paused.Remove(group);
+        }
+        if (store != null) await store.SetAsync(group, paused, ct);
+        Runtime? runtime;
+        lock (_lock) _groups.TryGetValue(group, out runtime);
+        if (runtime != null) await ApplyStateAsync(runtime);
+        // Best effort: a copy that misses it follows within a refresh
+        try
+        {
+            await PublishAsync([new CliEvent
+            {
+                Type = GroupChangedEvent, Timestamp = _o.Time.GetUtcNow().UtcDateTime, Source = CliEventPublishOptions.CoreSource,
+                Data = new Dictionary<string, object?> { ["group"] = group, ["state"] = paused ? "paused" : "running" },
+                Audience = new CliEventAudience(Internal: true),
+            }], ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _host?.LogWarning($"announcing the group change failed: {ex.Message}", ex);
+        }
+        return store?.Durable ?? false;
+    }
+
+    /// <summary>Applies <c>{ group, state }</c> of an <c>events:group-changed</c> announcement to this copy, then reads the store (a durable one is the truth).</summary>
+    private async Task ApplyAnnouncementAsync(CliEvent e)
+    {
+        try
+        {
+            var group = e.Data.TryGetValue("group", out var g) ? g as string ?? (g as System.Text.Json.Nodes.JsonNode)?.GetValue<string>() : null;
+            var state = e.Data.TryGetValue("state", out var st) ? st as string ?? (st as System.Text.Json.Nodes.JsonNode)?.GetValue<string>() : null;
+            if (group != null && state is "paused" or "running")
+            {
+                lock (_lock)
+                {
+                    if (state == "paused") _paused.Add(group!);
+                    else _paused.Remove(group!);
+                }
+                Runtime? runtime;
+                lock (_lock) _groups.TryGetValue(group!, out runtime);
+                if (runtime != null) await ApplyStateAsync(runtime);
+            }
+            await RefreshStatesAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _host?.LogWarning($"applying a group change failed: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>Reads the paused groups from a durable store and applies what changed to the groups this copy consumes. A store in memory holds only this process's own changes, which <c>_paused</c> has.</summary>
+    private async Task RefreshStatesAsync()
+    {
+        var store = _o.GroupStates;
+        if (store is not { Durable: true }) return;
+        try
+        {
+            var names = (await store.ReadAsync()).ToHashSet(StringComparer.Ordinal);
+            lock (_lock)
+            {
+                _paused.RemoveWhere(n => !names.Contains(n));
+                foreach (var n in names) _paused.Add(n);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _host?.LogWarning($"reading the paused event groups failed: {ex.Message}", ex);
+            return;
+        }
+        Runtime[] runtimes;
+        lock (_lock) runtimes = [.. _groups.Values];
+        foreach (var runtime in runtimes)
+        {
+            try
+            {
+                await ApplyStateAsync(runtime);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _host?.LogWarning($"applying the state of {runtime.Group.Name} failed: {ex.Message}", ex);
+            }
+        }
+    }
+
+    private readonly SemaphoreSlim _stateGate = new(1, 1);
+
+    /// <summary>Cancels the consumer of a paused group (what it holds unstarted goes back to the queue, no attempt counted) and starts it again on resume.</summary>
+    private async Task ApplyStateAsync(Runtime runtime)
+    {
+        await _stateGate.WaitAsync();
+        try
+        {
+            var channel = runtime.Channel;
+            if (channel == null || !runtime.Group.Consume) return;
+            var paused = IsPaused(runtime.Group.Name);
+            if (paused && runtime.ConsumerTag != null)
+            {
+                var tag = runtime.ConsumerTag;
+                runtime.ConsumerTag = null;
+                try { await channel.BasicCancelAsync(tag); } catch (Exception) { }
+                runtime.RateTimer?.Dispose();
+                runtime.RateTimer = null;
+                // Delivered to this copy but not started: back to the queue, the header with the attempts is untouched
+                List<(BasicDeliverEventArgs Message, CliEvent Event)> held;
+                lock (runtime.Buffer)
+                {
+                    held = [.. runtime.Buffer, .. runtime.Rated];
+                    runtime.Buffer.Clear();
+                    runtime.Rated.Clear();
+                }
+                foreach (var h in held) await NackAsync(channel, h.Message);
+            }
+            else if (!paused && runtime.ConsumerTag == null) await StartConsumerAsync(runtime, channel);
+        }
+        finally
+        {
+            _stateGate.Release();
+        }
+    }
 
     /// <summary>Takes the chosen dead letters (all when <paramref name="ids"/> is omitted), does <paramref name="act"/> for each and acknowledges it; the rest go back.</summary>
-    private async Task<int> SettleAsync(string group, IReadOnlyList<string>? ids, Func<BasicGetResult, Task> act, CancellationToken ct)
+    private async Task<int> SettleAsync(string group, IReadOnlyList<string>? ids, int? limit, string? before, Func<BasicGetResult, Task> act, CancellationToken ct)
     {
-        var held = await HoldDeadAsync(group, 10_000, ct);
+        var held = await HoldDeadAsync(group, limit ?? 10_000, ct);
         if (held == null) return 0;
         var wanted = ids?.ToHashSet(StringComparer.Ordinal);
         var done = 0;
@@ -963,6 +1274,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             foreach (var m in held.Messages)
             {
                 if (wanted != null && !wanted.Contains(IdOf(m))) continue;
+                // Dead since before the call (a letter buried again meanwhile has a newer time and stays)
+                if (before != null && string.CompareOrdinal(RabbitEventCodec.HeaderText(m.BasicProperties.Headers, RabbitEventCodec.FailedAtHeader) ?? "", before) >= 0) continue;
                 try
                 {
                     await act(m);

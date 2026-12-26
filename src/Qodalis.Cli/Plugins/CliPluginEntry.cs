@@ -161,6 +161,9 @@ public sealed class CliPluginContext
         _settings = settings;
     }
 
+    /// <summary>The store of the plugins' own settings file (the plugin settings store): a plugin keeps small state of its own in it, such as the groups an events transport paused. Null for a context made without one.</summary>
+    public ICliConfigStore? SettingsStore => _settingsFile;
+
     /// <summary>The marketplace entry's id (<c>weather</c>).</summary>
     public string PluginId { get; }
 

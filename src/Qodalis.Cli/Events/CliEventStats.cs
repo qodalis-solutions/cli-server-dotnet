@@ -86,6 +86,12 @@ public static class CliEventStatsMath
     public const int MaxCountedTypes = 2000;
     public const int MaxCountedSubscribers = 2000;
 
+    /// <summary>The types that are not declared (anyone with <c>events:publish</c> can invent them) share this many counters; the rest are counted together (contract 30).</summary>
+    public const int MaxUndeclaredTypes = 200;
+
+    /// <summary>The name of the shared counter of the undeclared types past <see cref="MaxUndeclaredTypes"/>.</summary>
+    public const string OtherUndeclaredType = "(other undeclared)";
+
     /// <summary>Per interval, this many of the busiest types and subscriber keys get a point in their own series.</summary>
     public const int BusiestPerInterval = 50;
 
@@ -263,6 +269,9 @@ public sealed class CliEventStats
     private readonly ConcurrentDictionary<string, CliTypeCounter> _types = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CliSubscriberCounter> _subs = new(StringComparer.Ordinal);
     private readonly object _evict = new();
+    private readonly ConcurrentDictionary<string, CliTypeCounter> _undeclared = new(StringComparer.Ordinal);
+    private readonly object _undeclaredLock = new();
+    private CliTypeCounter? _otherUndeclared;
     private readonly object _series = new();
     private long _tick;
     private long _published, _delivered, _failed;
@@ -277,6 +286,9 @@ public sealed class CliEventStats
     public long SinceMs { get; }
 
     public CliEventStats(long sinceMs) => SinceMs = sinceMs;
+
+    /// <summary>Says whether a type is declared (in the catalog); without it every type counts as declared. Declared types are bounded by the catalog, a publisher's invented ones are not.</summary>
+    public Func<string, bool>? Declared { get; set; }
 
     public long SocketsSent => Interlocked.Read(ref _socketsSent);
     public long SocketsDropped => Interlocked.Read(ref _socketsDropped);
@@ -308,6 +320,17 @@ public sealed class CliEventStats
 
     private CliTypeCounter TypeOf(string type)
     {
+        // Undeclared types live in a small set of their own, then one shared bucket, so they never evict a declared type (contract 30)
+        if (Declared is { } declared && !declared(type))
+        {
+            if (_undeclared.TryGetValue(type, out var known)) return known;
+            lock (_undeclaredLock)
+            {
+                if (_undeclared.TryGetValue(type, out known)) return known;
+                if (_undeclared.Count < MaxUndeclared) return _undeclared[type] = new CliTypeCounter(type);
+                return _otherUndeclared ??= new CliTypeCounter(CliEventStatsMath.OtherUndeclaredType);
+            }
+        }
         if (_types.TryGetValue(type, out var c))
         {
             Volatile.Write(ref c.Used, Interlocked.Increment(ref _tick));
@@ -364,11 +387,14 @@ public sealed class CliEventStats
 
     // ---- reading ---------------------------------------------------------------------------------------------------
 
-    public int TypeCount => _types.Count;
+    private static int MaxUndeclared => CliEventStatsMath.MaxUndeclaredTypes;
+
+    public int TypeCount => _types.Count + _undeclared.Count + (_otherUndeclared != null ? 1 : 0);
     public int SubscriberCount => _subs.Count;
-    public CliTypeCounter? TypeCounter(string type) => _types.GetValueOrDefault(type);
+    public CliTypeCounter? TypeCounter(string type) =>
+        type == CliEventStatsMath.OtherUndeclaredType && _otherUndeclared != null ? _otherUndeclared : _types.GetValueOrDefault(type) ?? _undeclared.GetValueOrDefault(type);
     public CliSubscriberCounter? SubscriberCounter(string key) => _subs.GetValueOrDefault(key);
-    public IReadOnlyCollection<CliTypeCounter> AllTypes() => [.. _types.Values];
+    public IReadOnlyCollection<CliTypeCounter> AllTypes() => [.. _types.Values, .. _undeclared.Values, .. (_otherUndeclared != null ? [_otherUndeclared] : Array.Empty<CliTypeCounter>())];
     public IReadOnlyCollection<CliSubscriberCounter> AllSubscribers() => [.. _subs.Values];
 
     /// <summary>The totals; the rates are per second over the last minute.</summary>
@@ -424,16 +450,22 @@ public sealed class CliEventStats
             _total.Compact(t);
 
             var typeCandidates = new List<(string Name, long Activity, long Dp, long Dd)>();
-            foreach (var c in _types.Values)
+            var undeclaredCandidates = new List<(string Name, long Activity, long Dp, long Dd)>();
+            foreach (var c in AllTypes())
             {
                 var p = Interlocked.Read(ref c.Published) - c.SampledPublished;
                 var d = Interlocked.Read(ref c.Delivered) - c.SampledDelivered;
                 c.SampledPublished += p;
                 c.SampledDelivered += d;
                 Volatile.Write(ref c.Ring, Push(c.Ring, p));
-                if (p != 0 || d != 0) typeCandidates.Add((c.Type, p + d, p, d));
+                if (p == 0 && d == 0) continue;
+                // Declared types come first in the busiest list: invented ones only fill what is left (contract 30)
+                var isDeclared = _types.TryGetValue(c.Type, out var own) && ReferenceEquals(own, c);
+                (isDeclared ? typeCandidates : undeclaredCandidates).Add((c.Type, p + d, p, d));
             }
-            foreach (var b in CliEventStatsMath.Busiest(typeCandidates, x => x.Name, x => x.Activity, _ => 0))
+            var picked = CliEventStatsMath.Busiest(typeCandidates, x => x.Name, x => x.Activity, _ => 0);
+            var rest = CliEventStatsMath.Busiest(undeclaredCandidates, x => x.Name, x => x.Activity, _ => 0).Take(Math.Max(0, CliEventStatsMath.BusiestPerInterval - picked.Count));
+            foreach (var b in picked.Concat(rest))
                 Record(_typeSeries, b.Name, new CliStatsPoint(t, b.Dp, b.Dd, 0, 0, 0, 0));
 
             var subCandidates = new List<(string Name, long Activity, long Backlog, long Dd, long Df, CliGroupGauges? G)>();

@@ -29,6 +29,9 @@ public static class CliEventPolicy
     public static string? LimitProblem(string type, JsonObject? data, string? id = null, string? source = null)
     {
         if (type.Length > MaxTypeChars) return $"the event type is longer than {MaxTypeChars} characters";
+        // A type is printed in terminals and tables: no control characters (contract 30)
+        foreach (var c in type)
+            if (c <= '\u001f' || (c >= '\u007f' && c <= '\u009f')) return "the event type contains control characters";
         if (id != null && id.Length > MaxIdChars) return $"the event id is longer than {MaxIdChars} characters";
         if (source != null && source.Length > MaxSourceChars) return $"the event source is longer than {MaxSourceChars} characters";
         try

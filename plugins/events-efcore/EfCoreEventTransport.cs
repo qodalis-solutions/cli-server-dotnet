@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Microsoft.EntityFrameworkCore;
@@ -46,6 +47,9 @@ public sealed class EfCoreEventTransportOptions : Qodalis.Cli.Abstractions.Helpe
 
     /// <summary>Delay before the next delivery after <c>attempt</c> failed ones.</summary>
     public Func<int, TimeSpan> RetryDelay { get; set; } = CliEventGroups.RetryDelay;
+
+    /// <summary>The scheduled events store judges due time by this transport's <see cref="Time"/> instead of the database's own clock (tests with a fake clock; default false).</summary>
+    public bool UseClockForScheduled { get; set; }
 }
 
 /// <summary>
@@ -78,6 +82,33 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
     private DateTimeOffset _groupCacheAt;
     private DateTimeOffset _lastRefresh = DateTimeOffset.MinValue, _lastRetention = DateTimeOffset.MinValue;
     private int _active, _queued;
+    private readonly Dictionary<string, LocalState> _local = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CliEventGroup> _registerOnly = new(StringComparer.Ordinal);
+    private EfCoreScheduledEventStore? _scheduled;
+
+    /// <summary>What this copy knows of a group it consumes: its pause as it last read it, and its rate limit.</summary>
+    private sealed class LocalState
+    {
+        public bool Paused { get; set; }
+
+        /// <summary>False until the <c>State</c> column was read once: a group is never delivered to before that, so a paused group stays paused after a restart (contract 30).</summary>
+        public bool StateKnown { get; set; }
+
+        public CliEventTokenBucket? Bucket { get; set; }
+    }
+
+    /// <summary>The store of delayed events in this database (contract 28.1): the bus keeps them here and releases them when due.</summary>
+    public ICliScheduledEventStore? ScheduledEvents => _scheduled ??= new EfCoreScheduledEventStore(factory, _o.UseClockForScheduled ? _o.Time : null, EnsureAsync, _writeGate);
+
+    private double NowMs() => _o.Time.GetTimestamp() * 1000.0 / _o.Time.TimestampFrequency;
+
+    private static readonly JsonSerializerOptions DeclarationJson = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
+
+    private async Task EnsureAsync(EventsDbContext db, CancellationToken ct)
+    {
+        if (_initialized || !_o.EnsureCreated) return;
+        await EnsureSchemaAsync(db, ct);
+    }
 
     private sealed record PendingPublish(IReadOnlyList<CliEvent> Events, TaskCompletionSource Done);
 
@@ -101,27 +132,40 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
         if (!_initialized && _o.EnsureCreated)
         {
-            await _initLock.WaitAsync(ct);
             try
             {
-                if (!_initialized)
-                {
-                    await QcliEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>(), ct);
-                    await QcliEfStoreSchema.EnsureIndexesAsync(db, ct);
-                    _initialized = true;
-                }
+                await EnsureSchemaAsync(db, ct);
             }
             catch
             {
                 await db.DisposeAsync();
                 throw;
             }
-            finally
-            {
-                _initLock.Release();
-            }
         }
         return db;
+    }
+
+    private async Task EnsureSchemaAsync(EventsDbContext db, CancellationToken ct)
+    {
+        await _initLock.WaitAsync(ct);
+        try
+        {
+            if (_initialized) return;
+            await QcliEfStoreSchema.EnsureAsync(db, new Dictionary<string, string>(), ct);
+            // Columns the tables of an earlier version lack (group state and declaration, the time a delayed event was asked for), then the indexes
+            foreach (var (entity, columns) in new (Type, string[])[]
+                     {
+                         (typeof(EventGroupEntity), [nameof(EventGroupEntity.State), nameof(EventGroupEntity.DeclarationJson)]),
+                         (typeof(EventEntity), [nameof(EventEntity.RequestedAt)]),
+                     })
+                if (db.Model.FindEntityType(entity)?.GetTableName() is { } table) await QcliEfStoreSchema.EnsureColumnsAsync(db, table, columns, ct);
+            await QcliEfStoreSchema.EnsureIndexesAsync(db, ct);
+            _initialized = true;
+        }
+        finally
+        {
+            _initLock.Release();
+        }
     }
 
     private static bool IsSqlite(DbContext db) => db.Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true;
@@ -200,24 +244,28 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
 
     private async Task RegisterInstanceAsync(CancellationToken ct)
     {
-        await UpsertGroupAsync(_instanceGroup, "*", "events", InstanceKind, 1, ct);
+        await UpsertGroupAsync(_instanceGroup, "*", "events", InstanceKind, 1, null, ct);
         _registered = true;
         _host?.HealthOk();
     }
 
-    private async Task UpsertGroupAsync(string name, string pattern, string source, string kind, int maxAttempts, CancellationToken ct)
+    private async Task UpsertGroupAsync(string name, string pattern, string source, string kind, int maxAttempts, CliEventGroupDeclaration? declaration, CancellationToken ct)
     {
+        var declared = declaration == null ? null : JsonSerializer.Serialize(new { title = declaration.Title, system = declaration.System ? (bool?)true : null, purge = declaration.Purge, pauseEffect = declaration.PauseEffect }, DeclarationJson);
         var (db, gate) = await OpenWriteAsync(ct);
         try
         {
             var now = Now();
-            var updated = await db.Set<EventGroupEntity>().Where(g => g.Name == name)
-                .ExecuteUpdateAsync(s => s.SetProperty(g => g.Pattern, pattern).SetProperty(g => g.Source, source).SetProperty(g => g.MaxAttempts, maxAttempts).SetProperty(g => g.SeenAt, now), ct);
+            var updated = declared == null
+                ? await db.Set<EventGroupEntity>().Where(g => g.Name == name)
+                    .ExecuteUpdateAsync(s => s.SetProperty(g => g.Pattern, pattern).SetProperty(g => g.Source, source).SetProperty(g => g.MaxAttempts, maxAttempts).SetProperty(g => g.SeenAt, now), ct)
+                : await db.Set<EventGroupEntity>().Where(g => g.Name == name)
+                    .ExecuteUpdateAsync(s => s.SetProperty(g => g.Pattern, pattern).SetProperty(g => g.Source, source).SetProperty(g => g.MaxAttempts, maxAttempts).SetProperty(g => g.SeenAt, now).SetProperty(g => g.DeclarationJson, declared), ct);
             if (updated == 0)
             {
                 try
                 {
-                    db.Set<EventGroupEntity>().Add(new EventGroupEntity { Name = name, Pattern = pattern, Source = source, Kind = kind, MaxAttempts = maxAttempts, SeenAt = now });
+                    db.Set<EventGroupEntity>().Add(new EventGroupEntity { Name = name, Pattern = pattern, Source = source, Kind = kind, MaxAttempts = maxAttempts, SeenAt = now, DeclarationJson = declared });
                     await db.SaveChangesAsync(ct);
                 }
                 catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
@@ -238,15 +286,37 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
     /// <inheritdoc />
     public async Task AddGroupAsync(CliEventGroup group, CancellationToken ct = default)
     {
+        // Registered without consuming (contract 28.2): the row says the group exists, no poll of this copy takes its deliveries
+        if (!group.Consume)
+        {
+            lock (_lock) _registerOnly[group.Name] = group;
+            try
+            {
+                await UpsertGroupAsync(group.Name, group.Pattern, group.Source, GroupKind, group.MaxAttempts, group.Declaration, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _groupsUnwritten = true;
+                _host?.LogWarning($"events database transport: the group {group.Name} could not be written yet, trying again: {ex.Message}", ex);
+            }
+            return;
+        }
         lock (_lock)
         {
+            _registerOnly.Remove(group.Name);
+            _local.TryGetValue(group.Name, out var known);
+            _local[group.Name] = new LocalState
+            {
+                Paused = known?.Paused ?? false, StateKnown = known?.StateKnown ?? false,
+                Bucket = group.RatePerSecond is > 0 ? (known?.Bucket is { } b && b.RatePerSecond == group.RatePerSecond ? b : new CliEventTokenBucket(group.RatePerSecond.Value, NowMs())) : null,
+            };
             _subscribed[group.Name] = group;
             // A batch group runs one batch at a time per copy, whatever its parallel (contract 22)
             _slots[group.Name] = new SemaphoreSlim(group.Batch != null ? 1 : Math.Max(1, group.Parallel));
         }
         try
         {
-            await UpsertGroupAsync(group.Name, group.Pattern, group.Source, GroupKind, group.MaxAttempts, ct);
+            await UpsertGroupAsync(group.Name, group.Pattern, group.Source, GroupKind, group.MaxAttempts, group.Declaration, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -265,6 +335,8 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         {
             _subscribed.Remove(name);
             _slots.Remove(name);
+            _registerOnly.Remove(name);
+            // _local keeps the pause and the bucket: a group subscribed again continues where it was
         }
         return Task.CompletedTask;
     }
@@ -384,7 +456,7 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
                 db.Set<EventEntity>().Add(new EventEntity
                 {
                     Id = e.Id, Type = e.Type, Source = e.Source, Timestamp = CliEventWire.FormatTime(e.Timestamp), DataJson = CliEventWire.DataToJson(e.Data).ToJsonString(),
-                    AudienceJson = CliEventWire.AudienceToJson(e.Audience).ToJsonString(), CorrelationId = e.CorrelationId, CausationId = e.CausationId, Hops = e.Hops, CreatedAt = now,
+                    AudienceJson = CliEventWire.AudienceToJson(e.Audience).ToJsonString(), CorrelationId = e.CorrelationId, CausationId = e.CausationId, Hops = e.Hops, CreatedAt = now, RequestedAt = e.RequestedAt,
                 });
                 foreach (var target in targets)
                     db.Set<EventDeliveryEntity>().Add(new EventDeliveryEntity { Id = Guid.NewGuid().ToString(), EventId = e.Id, GroupName = target, Status = Pending, AvailableAt = now });
@@ -451,19 +523,32 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         if (_groupsUnwritten)
         {
             CliEventGroup[] unwritten;
-            lock (_lock) unwritten = [.. _subscribed.Values];
-            foreach (var group in unwritten) await UpsertGroupAsync(group.Name, group.Pattern, group.Source, GroupKind, group.MaxAttempts, ct);
+            lock (_lock) unwritten = [.. _subscribed.Values, .. _registerOnly.Values];
+            foreach (var group in unwritten) await UpsertGroupAsync(group.Name, group.Pattern, group.Source, GroupKind, group.MaxAttempts, group.Declaration, ct);
             _groupsUnwritten = false;
             _groupCache = null;
         }
         List<CliEventGroup> groups;
         lock (_lock) groups = [.. _subscribed.Values];
+        // A pause or resume by any copy takes effect within a poll; a group whose state was never read is read before anything is claimed for it (contract 30)
+        await RefreshStatesAsync(groups.Select(g => g.Name).ToList(), ct);
         // Broadcast: this copy's instance group
         await ConsumeInstanceAsync(ct);
-        foreach (var group in groups) await ConsumeGroupAsync(group, ct);
+        foreach (var group in groups)
+        {
+            try
+            {
+                await ConsumeGroupAsync(group, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && ex is not DbUpdateException)
+            {
+                // One group's failure (a claim that could not be given back) does not stop the others
+                _host?.LogWarning($"events database transport: serving the group {group.Name} failed: {ex.Message}", ex);
+            }
+        }
     }
 
-    private sealed record Claimed(string DeliveryId, int Attempts, EventEntity Event);
+    private sealed record Claimed(string DeliveryId, int Attempts, EventEntity Event, string Token);
 
     private async Task<List<Claimed>> ClaimAsync(string groupName, int limit, CancellationToken ct)
     {
@@ -489,7 +574,7 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
             {
                 // The event row is gone (retention ran meanwhile): nothing to deliver
                 if (!events.TryGetValue(d.EventId, out var e)) continue;
-                claimed.Add(new Claimed(d.Id, d.Attempts, e));
+                claimed.Add(new Claimed(d.Id, d.Attempts, e, token));
             }
             return claimed;
         }
@@ -505,7 +590,7 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         Timestamp = DateTime.Parse(e.Timestamp, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal),
         Data = (JsonNode.Parse(e.DataJson) as JsonObject ?? []).ToDictionary(p => p.Key, p => (object?)p.Value?.DeepClone()),
         Audience = CliEventWire.AudienceFromJson(JsonNode.Parse(e.AudienceJson) as JsonObject ?? []),
-        CorrelationId = e.CorrelationId, CausationId = e.CausationId, Hops = e.Hops,
+        CorrelationId = e.CorrelationId, CausationId = e.CausationId, Hops = e.Hops, RequestedAt = e.RequestedAt,
     };
 
     private async Task ConsumeInstanceAsync(CancellationToken ct)
@@ -537,12 +622,35 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         SemaphoreSlim? slots;
         lock (_lock) _slots.TryGetValue(group.Name, out slots);
         if (slots == null) return;
+        LocalState? local;
+        lock (_lock) _local.TryGetValue(group.Name, out local);
+        // A paused group starts nothing new; one whose state was never read waits for the read
+        if (local is { Paused: true } or { StateKnown: false }) return;
         var limit = group.Batch != null ? group.Batch.MaxBatch : Math.Min(MaxClaim, Math.Max(1, slots.CurrentCount));
         if (group.Batch == null && slots.CurrentCount == 0) return;
+        // A claim counts an attempt and leases the delivery: take only what can start now, or a low rate would let leases run out and dead-letter deliveries that never ran (contract 28.2)
+        if (local?.Bucket is { } bucket) limit = Math.Min(limit, bucket.Available(NowMs()));
+        if (limit <= 0) return;
         if (group.Batch != null && !await slots.WaitAsync(0, ct)) return;
         var claimed = await ClaimAsync(group.Name, limit, ct);
+        local?.Bucket?.Take(claimed.Count, NowMs());
         if (claimed.Count == 0)
         {
+            if (group.Batch != null) slots.Release();
+            return;
+        }
+        // Paused between the claim and the start: the claim is given back, and it was not an attempt
+        if (local is { Paused: true })
+        {
+            try
+            {
+                await ReleaseClaimsAsync(claimed, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // If the release fails the lease runs out and the claim counts as an attempt; the other groups of this pass are still served
+                _host?.LogWarning($"giving back the claimed deliveries of {group.Name} failed; they are delivered when their lease runs out: {ex.Message}", ex);
+            }
             if (group.Batch != null) slots.Release();
             return;
         }
@@ -555,6 +663,45 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         {
             await slots.WaitAsync(ct);
             Track(RunOneAsync(group, c, slots, ct));
+        }
+    }
+
+    /// <summary>The group states of the table, for the groups this copy consumes.</summary>
+    private async Task RefreshStatesAsync(List<string> names, CancellationToken ct)
+    {
+        if (names.Count == 0) return;
+        try
+        {
+            await using var db = await OpenAsync(ct);
+            var rows = await db.Set<EventGroupEntity>().Where(g => names.Contains(g.Name)).Select(g => new { g.Name, g.State }).ToListAsync(ct);
+            lock (_lock)
+                foreach (var r in rows)
+                    if (_local.TryGetValue(r.Name, out var l))
+                    {
+                        l.Paused = r.State == "paused";
+                        l.StateKnown = true;
+                    }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _host?.HealthFailing($"events database transport: {ex.Message}");
+        }
+    }
+
+    /// <summary>Gives claimed deliveries back (token and lease cleared, <c>Attempts</c> as before the claim): none of them started.</summary>
+    private async Task ReleaseClaimsAsync(List<Claimed> claimed, CancellationToken ct)
+    {
+        var (db, gate) = await OpenWriteAsync(ct);
+        try
+        {
+            var token = claimed[0].Token;
+            var ids = claimed.Select(c => c.DeliveryId).ToList();
+            await db.Set<EventDeliveryEntity>().Where(d => d.ClaimToken == token && ids.Contains(d.Id))
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.ClaimToken, (string?)null).SetProperty(d => d.LeaseUntil, (string?)null).SetProperty(d => d.Attempts, d => d.Attempts - 1), ct);
+        }
+        finally
+        {
+            await CloseAsync(db, gate);
         }
     }
 
@@ -714,11 +861,11 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         {
             var now = Now();
             string[] own;
-            lock (_lock) own = [_instanceGroup, .. _subscribed.Keys];
+            lock (_lock) own = [_instanceGroup, .. _subscribed.Keys, .. _registerOnly.Keys];
             var updated = await db.Set<EventGroupEntity>().Where(g => own.Contains(g.Name)).ExecuteUpdateAsync(s => s.SetProperty(g => g.SeenAt, now), ct);
             // A group whose row the retention (or another copy) removed while this copy still consumes it: written again below, so the publishers see it
             var present = await db.Set<EventGroupEntity>().Where(g => own.Contains(g.Name)).Select(g => g.Name).ToListAsync(ct);
-            lock (_lock) lost = [.. _subscribed.Values.Where(g => !present.Contains(g.Name))];
+            lock (_lock) lost = [.. _subscribed.Values.Concat(_registerOnly.Values).Where(g => !present.Contains(g.Name))];
             // Another copy that found this one silent for too long removed its instance group: it registers again at once
             var instanceStillThere = await db.Set<EventGroupEntity>().AnyAsync(g => g.Name == _instanceGroup, ct);
             if (!instanceStillThere)
@@ -764,7 +911,7 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
         }
         foreach (var group in lost)
         {
-            await UpsertGroupAsync(group.Name, group.Pattern, group.Source, GroupKind, group.MaxAttempts, ct);
+            await UpsertGroupAsync(group.Name, group.Pattern, group.Source, GroupKind, group.MaxAttempts, group.Declaration, ct);
             _groupCache = null;
         }
     }
@@ -791,8 +938,25 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
                 InFlight = counts.Where(c => c.GroupName == g.Name && c.Status == Pending && c.Leased).Sum(c => c.N),
                 Dead = counts.Where(c => c.GroupName == g.Name && c.Status == Dead).Sum(c => c.N),
                 LastDeliveredAt = g.DeliveredAt,
+                MaxAttempts = g.MaxAttempts > 0 ? g.MaxAttempts : CliEventGroups.DefaultAttempts, State = g.State == "paused" ? "paused" : null, PauseDurable = true,
+                Declaration = DeclarationOf(g.DeclarationJson),
             })],
         };
+    }
+
+    private static CliEventGroupDeclaration? DeclarationOf(string? json)
+    {
+        if (string.IsNullOrEmpty(json)) return null;
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject o) return null;
+            return new CliEventGroupDeclaration(o["title"] is JsonValue t && t.TryGetValue<string>(out var title) ? title : null, o["system"] is JsonValue s && s.TryGetValue<bool>(out var system) && system,
+                !(o["purge"] is JsonValue p && p.TryGetValue<bool>(out var purge) && !purge), o["pauseEffect"] is JsonValue e && e.TryGetValue<string>(out var effect) ? effect : null);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <inheritdoc />
@@ -811,16 +975,38 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
     }
 
     /// <inheritdoc />
-    public async Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default)
+    public Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => ReplayAsync(group, ids, null, null, ct);
+
+    /// <summary>The event ids of a group's dead deliveries (oldest first): the chosen ones when <paramref name="ids"/> is given, at most <paramref name="limit"/>, only those that failed before <paramref name="before"/>.</summary>
+    private async Task<List<string>> DeadIdsAsync(EventsDbContext db, string group, IReadOnlyList<string>? ids, int? limit, string? before, CancellationToken ct)
+    {
+        var query = db.Set<EventDeliveryEntity>().Where(d => d.GroupName == group && d.Status == Dead);
+        if (ids != null)
+        {
+            var wanted = ids.ToList();
+            query = query.Where(d => wanted.Contains(d.EventId));
+        }
+        if (before != null) query = query.Where(d => d.FailedAt != null && string.Compare(d.FailedAt, before) < 0);
+        var ordered = query.OrderBy(d => d.FailedAt).ThenBy(d => d.Id).Select(d => d.EventId);
+        return await (limit is { } n ? ordered.Take(n) : ordered).ToListAsync(ct);
+    }
+
+    /// <inheritdoc />
+    public async Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids, int? limit, string? before, CancellationToken ct = default)
     {
         var (db, gate) = await OpenWriteAsync(ct);
         try
         {
             var now = Now();
-            var wanted = ids?.ToList();
-            var count = await db.Set<EventDeliveryEntity>().Where(d => d.GroupName == group && d.Status == Dead && (wanted == null || wanted.Contains(d.EventId)))
-                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, Pending).SetProperty(d => d.Attempts, 0).SetProperty(d => d.AvailableAt, now).SetProperty(d => d.Error, (string?)null)
-                    .SetProperty(d => d.FailedAt, (string?)null).SetProperty(d => d.ClaimToken, (string?)null).SetProperty(d => d.LeaseUntil, (string?)null), ct);
+            var chosen = await DeadIdsAsync(db, group, ids, limit, before, ct);
+            var count = 0;
+            foreach (var part in chosen.Chunk(400))
+            {
+                var batch = part.ToList();
+                count += await db.Set<EventDeliveryEntity>().Where(d => d.GroupName == group && d.Status == Dead && batch.Contains(d.EventId))
+                    .ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, Pending).SetProperty(d => d.Attempts, 0).SetProperty(d => d.AvailableAt, now).SetProperty(d => d.Error, (string?)null)
+                        .SetProperty(d => d.FailedAt, (string?)null).SetProperty(d => d.ClaimToken, (string?)null).SetProperty(d => d.LeaseUntil, (string?)null), ct);
+            }
             if (count > 0) Wake();
             return count;
         }
@@ -831,17 +1017,80 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
     }
 
     /// <inheritdoc />
-    public async Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default)
+    public Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => DiscardAsync(group, ids, null, null, ct);
+
+    /// <inheritdoc />
+    public async Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids, int? limit, string? before, CancellationToken ct = default)
     {
         var (db, gate) = await OpenWriteAsync(ct);
         try
         {
-            var wanted = ids?.ToList();
-            return await db.Set<EventDeliveryEntity>().Where(d => d.GroupName == group && d.Status == Dead && (wanted == null || wanted.Contains(d.EventId))).ExecuteDeleteAsync(ct);
+            var chosen = await DeadIdsAsync(db, group, ids, limit, before, ct);
+            var count = 0;
+            foreach (var part in chosen.Chunk(400))
+            {
+                var batch = part.ToList();
+                count += await db.Set<EventDeliveryEntity>().Where(d => d.GroupName == group && d.Status == Dead && batch.Contains(d.EventId)).ExecuteDeleteAsync(ct);
+            }
+            return count;
         }
         finally
         {
             await CloseAsync(db, gate);
+        }
+    }
+
+    /// <summary>Pauses or resumes a group (contract 28.2): the column is read by every copy with its poll, this copy applies it at once. Survives a restart.</summary>
+    public async Task<bool?> SetGroupStateAsync(string group, bool paused, CancellationToken ct = default)
+    {
+        var state = paused ? "paused" : "running";
+        var (db, gate) = await OpenWriteAsync(ct);
+        try
+        {
+            await db.Set<EventGroupEntity>().Where(g => g.Name == group && g.Kind == GroupKind).ExecuteUpdateAsync(s => s.SetProperty(g => g.State, state), ct);
+        }
+        finally
+        {
+            await CloseAsync(db, gate);
+        }
+        lock (_lock)
+            if (_local.TryGetValue(group, out var local))
+            {
+                local.Paused = paused;
+                local.StateKnown = true;
+            }
+        if (!paused) Wake();
+        return true;
+    }
+
+    /// <summary>
+    /// Drops the group's pending deliveries that nobody holds (pending and not under a live lease, which includes the ones waiting for a retry), in pages of 1,000 so a large backlog does not
+    /// lock the table. The events stay for the other groups (and for retention); in flight and dead letters are not touched.
+    /// </summary>
+    public async Task<int?> PurgeGroupAsync(string group, CancellationToken ct = default)
+    {
+        var total = 0;
+        while (true)
+        {
+            var (db, gate) = await OpenWriteAsync(ct);
+            try
+            {
+                var now = Now();
+                var ids = await db.Set<EventDeliveryEntity>().Where(d => d.GroupName == group && d.Status == Pending && (d.LeaseUntil == null || string.Compare(d.LeaseUntil, now) < 0))
+                    .OrderBy(d => d.AvailableAt).ThenBy(d => d.Id).Take(1000).Select(d => d.Id).ToListAsync(ct);
+                // The lease condition again: a delivery another copy claimed since the select is in flight now and stays
+                foreach (var part in ids.Chunk(400))
+                {
+                    var batch = part.ToList();
+                    await db.Set<EventDeliveryEntity>().Where(d => d.Status == Pending && (d.LeaseUntil == null || string.Compare(d.LeaseUntil, now) < 0) && batch.Contains(d.Id)).ExecuteDeleteAsync(ct);
+                }
+                total += ids.Count;
+                if (ids.Count < 1000) return total;
+            }
+            finally
+            {
+                await CloseAsync(db, gate);
+            }
         }
     }
 

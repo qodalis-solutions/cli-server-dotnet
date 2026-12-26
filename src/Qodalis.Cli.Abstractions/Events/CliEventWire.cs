@@ -73,6 +73,7 @@ public static class CliEventWire
         if (!string.IsNullOrEmpty(e.CorrelationId)) doc["qclicorrelationid"] = e.CorrelationId;
         if (!string.IsNullOrEmpty(e.CausationId)) doc["qclicausationid"] = e.CausationId;
         doc["qclihops"] = e.Hops;
+        if (!string.IsNullOrEmpty(e.RequestedAt)) doc["qclirequestedat"] = e.RequestedAt;
         return doc;
     }
 
@@ -117,6 +118,8 @@ public static class CliEventWire
             CorrelationId = Text(d["qclicorrelationid"], out var cor) ? cor : null,
             CausationId = Text(d["qclicausationid"], out var cau) ? cau : null,
             Hops = hops,
+            // A delayed event released later: when it was asked for (contract 28.1); not an ISO time is left out
+            RequestedAt = Text(d["qclirequestedat"], out var requested) && CliScheduledEvents.ParseRealIso(requested) is { } at ? CliScheduledEvents.Iso(at) : null,
         };
     }
 

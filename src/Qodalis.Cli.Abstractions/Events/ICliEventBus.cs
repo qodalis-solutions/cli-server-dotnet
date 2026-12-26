@@ -29,6 +29,14 @@ public interface ICliEventBus
         PublishAsync(type, data, audience, cancellationToken);
 
     /// <summary>
+    /// Like <c>PublishAsync</c>, but throws where it stays silent: a delay the server cannot keep (<see cref="CliEventScheduleException"/>: 400 <c>invalid_event</c>,
+    /// 409 <c>delay_needs_database</c>, 429 <c>too_many_scheduled</c>), a limit, the owner of the type. The route, the command and the <c>publish_event</c> step use it
+    /// when they delay. A bus that does not know it publishes as <c>PublishAsync</c>.
+    /// </summary>
+    Task PublishCheckedAsync(string type, object? data, CliEventAudience? audience, CliEventPublishOptions? options, CancellationToken cancellationToken = default) =>
+        PublishAsync(type, data, audience, options, cancellationToken);
+
+    /// <summary>
     /// Subscribes to the events whose type matches <paramref name="pattern"/> (see <see cref="CliEventPattern"/>).
     /// Handlers receive every matching event regardless of its audience. Dispose the result to unsubscribe.
     /// Broadcast: every server copy that subscribes receives every matching event.
