@@ -309,10 +309,16 @@ public sealed class FlowsWebhookTests
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await RawAsync(host, path, big, "application/json", "sha256=00")).Status);
         // the rate limit comes before the flow checks: disable the flow, and the calls past the limit are 429 instead of 404
         Assert.Equal(200, (await host.Post($"/{id}/disable")).Code);
+        // 60 a minute: calls go on until the first 429, the ones before already count. A busy process that takes a minute boundary in the middle of the loop starts a new count, so it may take more than 62
         var statuses = new List<HttpStatusCode>();
-        for (var i = 0; i < 62; i++) statuses.Add((await PostAsync(host, path)).Status);
+        (HttpStatusCode Status, JsonNode? Body) limited = default;
+        for (var i = 0; i < 200 && limited.Body == null; i++)
+        {
+            var answer = await PostAsync(host, path);
+            statuses.Add(answer.Status);
+            if (answer.Status == (HttpStatusCode)429) limited = answer;
+        }
         Assert.Contains(HttpStatusCode.NotFound, statuses);
-        var limited = await PostAsync(host, path);
         Assert.Equal(((HttpStatusCode)429, "rate_limited"), (limited.Status, limited.Body!["error"]!.GetValue<string>()));
         // another token is not limited
         var (other, otherId) = await SetupAsync();
