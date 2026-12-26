@@ -742,7 +742,8 @@ public class ShellUsersModeTests
         var socket = await OpenAsync(h, root);
 
         h.Time.Advance(TimeSpan.FromHours(13)); // beyond idle and absolute lifetime
-        var close = await ReadUntilCloseAsync(socket, 10000);
+        // the check runs every 200 ms; the deadline only keeps a shell that never closes from hanging the run (a busy test process stretches any short one)
+        var close = await ReadUntilCloseAsync(socket, 60000);
         Assert.Equal(4401, close.Code);
         Assert.Equal("session ended", close.Reason);
     }
