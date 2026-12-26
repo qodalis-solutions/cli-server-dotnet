@@ -32,7 +32,7 @@ public class CliServerInfoService : ICliServerInfoService
     }
 
     /// <inheritdoc />
-    public string ServerVersion => "1.0.0";
+    public string ServerVersion => Qodalis.Cli.Config.CliServerConfigProvider.ServerVersion;
 
     /// <inheritdoc />
     public object GetCapabilities()

@@ -88,7 +88,7 @@ public class ControllerTests
         var json = JsonSerializer.Serialize(result.Value);
         Assert.Contains("\"SupportedVersions\":[1]", json);
         Assert.Contains("\"PreferredVersion\":1", json);
-        Assert.Contains("\"ServerVersion\":\"1.0.0\"", json);
+        Assert.Contains($"\"ServerVersion\":\"{Qodalis.Cli.Config.CliServerConfigProvider.ServerVersion}\"", json);
     }
 
     // --- V1 Streaming ---
