@@ -401,9 +401,13 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
         if (bus != null) await bus.StartAsync(cancellationToken);
         if (bus != null)
         {
-            services.GetService<CliCopiesService>()?.Start();
-            services.GetService<CliRemoteLogs>()?.Start();
-            services.GetService<CliReadiness>()?.EventsStarted(true);
+            // Kept for the stop: the container may be gone by then
+            _copies = services.GetService<CliCopiesService>();
+            _remoteLogs = services.GetService<CliRemoteLogs>();
+            _readiness = services.GetService<CliReadiness>();
+            _copies?.Start();
+            _remoteLogs?.Start();
+            _readiness?.EventsStarted(true);
         }
         try
         {
@@ -463,13 +467,16 @@ internal sealed class CliEventBusStartup(IServiceProvider services) : IHostedSer
     {
         _timerCts?.Cancel();
         _reload?.Dispose();
-        services.GetService<CliReadiness>()?.EventsStarted(false);
-        services.GetService<CliCopiesService>()?.Stop();
-        services.GetService<CliRemoteLogs>()?.Stop();
+        _readiness?.EventsStarted(false);
+        _copies?.Stop();
+        _remoteLogs?.Stop();
         if (_bus != null) await _bus.StopAsync(cancellationToken);
     }
 
     private CliEventBus? _bus;
+    private CliCopiesService? _copies;
+    private CliRemoteLogs? _remoteLogs;
+    private CliReadiness? _readiness;
     private IDisposable? _reload;
     private CancellationTokenSource? _timerCts;
 }
