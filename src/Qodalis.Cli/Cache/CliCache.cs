@@ -391,7 +391,11 @@ public sealed class CliCache : ICliCache, IAsyncDisposable, IDisposable
         {
             try
             {
-                await _bus.PublishAsync(CliCacheLimitsAndNames.InvalidatedEvent, data, new CliEventAudience(Internal: true));
+                var audience = new CliEventAudience(Internal: true);
+                // The plain publish swallows a transport that refuses (the events entry turns failing and the event is lost to the other copies, nobody is told): the announcement goes by the path
+                // that reports a refusal to its caller, so that it is counted. Not durable and not retried: a failed one is dropped (the entry expires on the other copies)
+                if (_bus is Qodalis.Cli.Services.CliEventBus real) await real.PublishDurableAsync(CliCacheLimitsAndNames.InvalidatedEvent, data, audience, null);
+                else await _bus.PublishAsync(CliCacheLimitsAndNames.InvalidatedEvent, data, audience);
             }
             catch (Exception ex)
             {

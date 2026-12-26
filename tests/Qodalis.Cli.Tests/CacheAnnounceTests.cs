@@ -309,6 +309,49 @@ public sealed class CacheAnnounceTests : IAsyncLifetime
         Assert.Equal(4, (await cache.StatisticsAsync()).AnnounceFailures);
     }
 
+    /// <summary>The memory transport with a publish that fails: the real bus over a transport that is down.</summary>
+    private sealed class DownTransport : ICliEventTransport
+    {
+        private readonly MemoryEventTransport _inner = new();
+        public string Name => "down";
+        public bool Durable => false;
+        public Task StartAsync(ICliEventTransportHost host, CancellationToken ct = default) => _inner.StartAsync(host, ct);
+        public Task StopAsync(CancellationToken ct = default) => _inner.StopAsync(ct);
+        public Task PublishAsync(IReadOnlyList<CliEvent> events, CancellationToken ct = default) => Task.FromException(new InvalidOperationException("the transport is down"));
+        public Task AddGroupAsync(CliEventGroup group, CancellationToken ct = default) => _inner.AddGroupAsync(group, ct);
+        public Task RemoveGroupAsync(string name, CancellationToken ct = default) => _inner.RemoveGroupAsync(name, ct);
+        public Task<CliEventTransportStats> StatsAsync(CancellationToken ct = default) => _inner.StatsAsync(ct);
+        public Task<(IReadOnlyList<CliEventDeadLetter> Items, int Total)> DeadLettersAsync(string group, int page, int size, CancellationToken ct = default) => _inner.DeadLettersAsync(group, page, size, ct);
+        public Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => _inner.ReplayAsync(group, ids, ct);
+        public Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => _inner.DiscardAsync(group, ids, ct);
+    }
+
+    [Fact]
+    public async Task OverTheRealBus_AnAnnouncementThatTheTransportRefuses_IsCounted_NotKept_AndNotRetried()
+    {
+        var log = new LogLines();
+        var catalog = Catalog();
+        var transport = new DownTransport();
+        var bus = new CliEventBus(null, null, new CliEventBusOptions { InstanceId = "copy-a", Transport = transport, Catalog = () => catalog });
+        _disposables.Add(bus);
+        var cache = new CliCache(new CliCacheInit { Store = new MemoryCacheStore(), Logger = log, Bus = bus });
+        _disposables.Add(cache);
+        await bus.StartAsync();
+        await cache.StartAsync("copy-a", bus, transportShared: () => true);
+        await cache.SetAsync("x:k", 1);
+        Assert.Equal(0, (await cache.StatisticsAsync()).AnnounceFailures);
+        await cache.DeleteAsync("x:k");
+        await cache.DeleteAsync("x:k");
+        await cache.DeleteByTagAsync("x:t");
+        // The bus's plain publish swallows a refusing transport; the cache's announcement must see it
+        Assert.Equal(3, (await cache.StatisticsAsync()).AnnounceFailures);
+        Assert.Single(log.Warnings);
+        Assert.Contains("the transport is down", log.Warnings[0]);
+        // dropped, not kept for another try: nothing is delivered later, whatever the clock does
+        await Task.Delay(100);
+        Assert.Equal(3, (await cache.StatisticsAsync()).AnnounceFailures);
+    }
+
     [Fact]
     public async Task ACopyThatAnnouncesNothing_CountsNothing()
     {
