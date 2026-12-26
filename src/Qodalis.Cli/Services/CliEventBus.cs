@@ -113,7 +113,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         _options = options ?? new CliEventBusOptions();
         InstanceId = _options.InstanceId ?? Guid.NewGuid().ToString();
         _host = new Host(this);
-        if (_options.Stats) Stats = new CliEventStats(_time.GetUtcNow().ToUnixTimeMilliseconds()) { Declared = type => _options.Catalog?.Invoke()?.Find(type) != null };
+        if (_options.Stats) Stats = new CliEventStats(_time.GetUtcNow().ToUnixTimeMilliseconds()) { Declared = type => _options.Catalog?.Invoke()?.Find(type) != null, Internal = type => _options.Catalog?.Invoke()?.Find(type)?.Audience.Kind == CliEventAudienceKind.Internal };
         foreach (var (source, types) in _options.Trusted ?? new Dictionary<string, IReadOnlyCollection<string>>()) Trust(source, types);
         // The default transport is usable at once; a transport plugin's is attached when the server starts the bus
         _transport = _options.Transport ?? new MemoryEventTransport(new MemoryEventTransportOptions { Time = _time });
@@ -434,7 +434,8 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     private async Task PublishPreparedAsync(CliEvent cliEvent, CancellationToken cancellationToken)
     {
         var type = cliEvent.Type;
-        Stats?.Publish(type, _time.GetUtcNow().ToUnixTimeMilliseconds());
+        // A local event never leaves this copy: it is not traffic of the deployment, so it is not counted as published (contract 4.2, 27)
+        if (!cliEvent.Local) Stats?.Publish(type, _time.GetUtcNow().ToUnixTimeMilliseconds());
         if (!cliEvent.Local) Remember(cliEvent);
         await RunBroadcastAsync(cliEvent, cancellationToken);
         // A local event never leaves this copy: no group, no transport
@@ -480,7 +481,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
             options = options with { NotBefore = null };
         }
         var cliEvent = Prepare(type, data, audience, options, strict: true)!;
-        Stats?.Publish(type, _time.GetUtcNow().ToUnixTimeMilliseconds());
+        if (!cliEvent.Local) Stats?.Publish(type, _time.GetUtcNow().ToUnixTimeMilliseconds());
         if (!cliEvent.Local)
         {
             if (_stopped || !_transportStarted) throw new InvalidOperationException("the events transport is not started");
@@ -603,7 +604,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
                 if (stats != null && !subscription.Unlisted)
                 {
                     stats.DeliveredTo(stats.Subscriber(subscription.StatKey, subscription.StatMeta), _time.GetUtcNow().ToUnixTimeMilliseconds());
-                    stats.TypeDelivered(cliEvent.Type);
+                    if (!cliEvent.Local) stats.TypeDelivered(cliEvent.Type);
                 }
             }
             catch (Exception ex)

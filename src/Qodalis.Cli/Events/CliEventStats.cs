@@ -37,6 +37,9 @@ public sealed record CliTypeStatsRow
     [JsonPropertyName("rate")] public double Rate { get; init; }
     [JsonPropertyName("lastPublishedAt"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? LastPublishedAt { get; init; }
 
+    /// <summary>The type's declared audience is <c>internal</c> (heartbeats, forwarded logs, ...): traffic of the server itself. Written only when true.</summary>
+    [JsonPropertyName("internal"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? Internal { get; init; }
+
     /// <summary>Delayed events of this type waiting for their time (contract 28.1); set by the API.</summary>
     [JsonPropertyName("scheduled"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Scheduled { get; init; }
 }
@@ -153,8 +156,8 @@ public static class CliEventStatsMath
     }
 
     /// <summary>Busiest first: the rate over the last minute, then everything published, then the type's name.</summary>
-    public static List<CliTypeStatsRow> OrderTypes(IEnumerable<CliTypeStatsRow> rows) =>
-        [.. rows.OrderByDescending(r => r.Rate).ThenByDescending(r => r.Published).ThenBy(r => r.Type, StringComparer.Ordinal)];
+    public static List<CliTypeStatsRow> OrderTypes(IEnumerable<CliTypeStatsRow> rows, bool includeInternal = true) =>
+        [.. rows.Where(r => includeInternal || r.Internal != true).OrderByDescending(r => r.Rate).ThenByDescending(r => r.Published).ThenBy(r => r.Type, StringComparer.Ordinal)];
 
     /// <summary>The ones with failures, dead letters or a backlog first, then the busiest (rate, then everything delivered), then the key.</summary>
     public static List<CliSubscriberStatsRow> OrderSubscribers(IEnumerable<CliSubscriberStatsRow> rows) =>
@@ -164,6 +167,17 @@ public static class CliEventStatsMath
     public static List<T> Busiest<T>(IEnumerable<T> candidates, Func<T, string> name, Func<T, long> activity, Func<T, long> backlog, int n = BusiestPerInterval) =>
         [.. candidates.Where(c => activity(c) > 0 || backlog(c) > 0)
             .OrderByDescending(activity).ThenByDescending(backlog).ThenBy(name, StringComparer.Ordinal).Take(n)];
+
+    /// <summary>
+    /// The busiest keys of one interval across tiers: the first tier takes what it can (its own busiest order, at most <paramref name="n"/>), the next only what is left.
+    /// Types use declared public, then declared internal, then undeclared (contract 27 and 30).
+    /// </summary>
+    public static List<T> BusiestTiered<T>(IEnumerable<IEnumerable<T>> tiers, Func<T, string> name, Func<T, long> activity, Func<T, long> backlog, int n = BusiestPerInterval)
+    {
+        var output = new List<T>();
+        foreach (var tier in tiers) output.AddRange(Busiest(tier, name, activity, backlog, Math.Max(0, n - output.Count)));
+        return output;
+    }
 }
 
 /// <summary>The points of one series: full resolution for the last hour, 5-minute buckets up to 24 hours. Not thread-safe (the stats object holds its lock).</summary>
@@ -292,6 +306,12 @@ public sealed class CliEventStats
 
     /// <summary>Says whether a type is declared (in the catalog); without it every type counts as declared. Declared types are bounded by the catalog, a publisher's invented ones are not.</summary>
     public Func<string, bool>? Declared { get; set; }
+
+    /// <summary>Says whether a type is declared with the audience <c>internal</c>; without it no type is internal.</summary>
+    public Func<string, bool>? Internal { get; set; }
+
+    /// <summary>Whether a type is declared with the audience <c>internal</c>.</summary>
+    public bool IsInternal(string type) => Internal?.Invoke(type) == true;
 
     public long SocketsSent => Interlocked.Read(ref _socketsSent);
     public long SocketsDropped => Interlocked.Read(ref _socketsDropped);
@@ -453,6 +473,7 @@ public sealed class CliEventStats
             _total.Compact(t);
 
             var typeCandidates = new List<(string Name, long Activity, long Dp, long Dd)>();
+            var internalCandidates = new List<(string Name, long Activity, long Dp, long Dd)>();
             var undeclaredCandidates = new List<(string Name, long Activity, long Dp, long Dd)>();
             foreach (var c in AllTypes())
             {
@@ -462,13 +483,11 @@ public sealed class CliEventStats
                 c.SampledDelivered += d;
                 Volatile.Write(ref c.Ring, Push(c.Ring, p));
                 if (p == 0 && d == 0) continue;
-                // Declared types come first in the busiest list: invented ones only fill what is left (contract 30)
+                // Declared types come first in the busiest list, the server's own (internal) ones after them: invented ones only fill what is left (contract 27, 30)
                 var isDeclared = _types.TryGetValue(c.Type, out var own) && ReferenceEquals(own, c);
-                (isDeclared ? typeCandidates : undeclaredCandidates).Add((c.Type, p + d, p, d));
+                (!isDeclared ? undeclaredCandidates : IsInternal(c.Type) ? internalCandidates : typeCandidates).Add((c.Type, p + d, p, d));
             }
-            var picked = CliEventStatsMath.Busiest(typeCandidates, x => x.Name, x => x.Activity, _ => 0);
-            var rest = CliEventStatsMath.Busiest(undeclaredCandidates, x => x.Name, x => x.Activity, _ => 0).Take(Math.Max(0, CliEventStatsMath.BusiestPerInterval - picked.Count));
-            foreach (var b in picked.Concat(rest))
+            foreach (var b in CliEventStatsMath.BusiestTiered([typeCandidates, internalCandidates, undeclaredCandidates], x => x.Name, x => x.Activity, _ => 0))
                 Record(_typeSeries, b.Name, new CliStatsPoint(t, b.Dp, b.Dd, 0, 0, 0, 0));
 
             var subCandidates = new List<(string Name, long Activity, long Backlog, long Dd, long Df, CliGroupGauges? G)>();

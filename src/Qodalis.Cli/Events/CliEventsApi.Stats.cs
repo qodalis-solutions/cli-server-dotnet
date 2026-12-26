@@ -58,7 +58,8 @@ public sealed record CliEventTypeStatsAnswer(
     [property: JsonPropertyName("lastPublishedAt"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LastPublishedAt,
     [property: JsonPropertyName("scheduled")] int Scheduled,
     [property: JsonPropertyName("step")] int Step,
-    [property: JsonPropertyName("points")] IReadOnlyList<CliStatsPointJson> Points);
+    [property: JsonPropertyName("points")] IReadOnlyList<CliStatsPointJson> Points,
+    [property: JsonPropertyName("internal"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Internal = null);
 
 /// <summary><c>GET /events/subscribers/&lt;key&gt;/stats</c>.</summary>
 public sealed record CliEventSubscriberStatsAnswer(
@@ -170,6 +171,15 @@ public sealed partial class CliEventsApi
         return (rows, instances, gauges, groupKeys);
     }
 
+    /// <summary>A true/false query value: absent is true; <c>0</c>/<c>false</c> is false, <c>1</c>/<c>true</c> is true, anything else is a 400.</summary>
+    private static bool Flag(string? raw, string name) => raw switch
+    {
+        null => true,
+        "0" or "false" => false,
+        "1" or "true" => true,
+        _ => throw new CliStatsLookupException(400, "invalid_request", $"{name} must be 0, 1, true or false", name),
+    };
+
     private static int Limit(string? raw, string name, int fallback)
     {
         if (string.IsNullOrEmpty(raw)) return fallback;
@@ -212,11 +222,13 @@ public sealed partial class CliEventsApi
     /// <c>GET /events/stats</c> (and the command's overview): the totals, the busiest types and the subscribers that need attention first, the numbers of every copy added together;
     /// <paramref name="copy"/> (an instance id) asks for one copy's.
     /// </summary>
-    public async Task<object> StatsAsync(string? types, string? subscribersLimit, CliPrincipal? principal, CancellationToken ct = default, string? copy = null)
+    public async Task<object> StatsAsync(string? types, string? subscribersLimit, CliPrincipal? principal, CancellationToken ct = default, string? copy = null, string? includeInternal = null)
     {
         if (bus.Stats is not { } stats) return new CliEventStatsDisabled();
         var nTypes = Limit(types, "types", DefaultTop);
         var nSubs = Limit(subscribersLimit, "subscribers", DefaultTop);
+        // `?internal=0|false` leaves the declared internal types out of `types` (the totals still count them)
+        var withInternal = Flag(includeInternal, "internal");
         var copies = services.GetService(typeof(CliCopiesService)) as CliCopiesService;
         if (copy != null && copy.Length == 0) throw new CliStatsLookupException(400, "invalid_request", "copy must be the instance id of a copy");
         var other = copy != null && copy != bus.InstanceId ? copies?.HeartbeatOf(copy) : null;
@@ -254,7 +266,7 @@ public sealed partial class CliEventsApi
         var rates = other != null ? new CliStatsRates(0, 0, 0) : new CliStatsRates(t.RatePublished, t.RateDelivered, t.RateFailed);
         return new CliEventStatsAnswer(true, other?.InstanceId ?? bus.InstanceId, instances, CliEventStats.Iso(stats.SinceMs),
             new CliStatsTotals((long)published, (long)delivered, (long)failed, pending, inFlight, dead, other != null ? 0 : stats.SocketsSent, other != null ? 0 : stats.SocketsDropped, other != null ? 0 : sockets.GetClients().Count, rates, scheduled.Values.Sum()),
-            [.. CliEventStatsMath.OrderTypes(typeRows).Take(nTypes).Select(r => r with { Scheduled = scheduled.GetValueOrDefault(r.Type) })], [.. CliEventStatsMath.OrderSubscribers(rows).Take(nSubs)],
+            [.. CliEventStatsMath.OrderTypes(typeRows.Select(r => stats.IsInternal(r.Type) ? r with { Internal = true } : r), withInternal).Take(nTypes).Select(r => r with { Scheduled = scheduled.GetValueOrDefault(r.Type) })], [.. CliEventStatsMath.OrderSubscribers(rows).Take(nSubs)],
             copies != null ? (copy != null ? 1 : copies.Heartbeats().Count) : null);
     }
 
@@ -293,7 +305,7 @@ public sealed partial class CliEventsApi
         var scheduled = 0;
         try { scheduled = (await bus.ScheduledCountsAsync(ct)).GetValueOrDefault(type); }
         catch (Exception ex) when (ex is not OperationCanceledException) { }
-        return new CliEventTypeStatsAnswer(true, row.Type, row.Published, row.Delivered, row.Rate, row.LastPublishedAt, scheduled, 10, LastHour(CliStatsKind.Type, type));
+        return new CliEventTypeStatsAnswer(true, row.Type, row.Published, row.Delivered, row.Rate, row.LastPublishedAt, scheduled, 10, LastHour(CliStatsKind.Type, type), stats.IsInternal(type) ? true : null);
     }
 
     /// <summary><c>GET /events/subscribers/&lt;key&gt;/stats</c>: <paramref name="keys"/> are the spellings of the key to try (the raw path segment first).</summary>

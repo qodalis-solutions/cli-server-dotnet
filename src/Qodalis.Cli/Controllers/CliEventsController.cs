@@ -238,7 +238,8 @@ public class CliEventsController(CliEventsApi api) : ControllerBase
     [HttpGet("stats")]
     public Task<IActionResult> GetStats([FromQuery] string? types = null, [FromQuery] string? subscribers = null, CancellationToken ct = default) =>
         // `?copy=` with nothing after it is a refused value, not an absent one
-        Stats(() => api.StatsAsync(types, subscribers, Caller, ct, Request.Query.TryGetValue("copy", out var copy) ? copy.ToString() : null));
+        Stats(() => api.StatsAsync(types, subscribers, Caller, ct, Request.Query.TryGetValue("copy", out var copy) ? copy.ToString() : null,
+            Request.Query.TryGetValue("internal", out var internalFlag) ? internalFlag.ToString() : null));
 
     /// <summary>The history of the totals, of one <c>type</c> or of one <c>subscriber</c> key: 10-second points within the last hour, else 5-minute buckets.</summary>
     [HttpGet("stats/history")]
