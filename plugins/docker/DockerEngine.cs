@@ -277,16 +277,24 @@ public sealed class DockerEngine : IDockerEngine
         _defaultTimeout = defaultTimeout ?? TimeSpan.FromSeconds(15);
         _http = new Lazy<HttpClient>(() => new HttpClient(new SocketsHttpHandler
         {
+            // A connection attempt is the pool's, not the request's: a request that times out while the attempt is still running is not cancelled into it, so what the attempt has done so
+            // far is written on the request's Attempt as it happens (started, connected, failed), and the request reads it when its own time runs out
+            ConnectTimeout = _defaultTimeout,
             ConnectCallback = async (context, ct) =>
             {
+                Attempt? attempt = null;
+                if (context.InitialRequestMessage?.Options.TryGetValue(AttemptKey, out var found) == true) attempt = found;
+                if (attempt != null) attempt.ConnectStarted = true;
                 try
                 {
-                    return await ConnectAsync(ct).ConfigureAwait(false);
+                    var stream = await ConnectAsync(ct).ConfigureAwait(false);
+                    if (attempt != null) attempt.Connected = true;
+                    return stream;
                 }
                 catch
                 {
                     // The connection of this request could not be made (also when the time ran out while it was made): that is the host not being there
-                    if (context.InitialRequestMessage?.Options.TryGetValue(AttemptKey, out var attempt) == true) attempt.ConnectFailed = true;
+                    if (attempt != null) attempt.ConnectFailed = true;
                     throw;
                 }
             },
@@ -339,6 +347,9 @@ public sealed class DockerEngine : IDockerEngine
     private sealed class Attempt
     {
         public volatile bool ConnectFailed;
+
+        /// <summary>The connection of this request was being made (a request on a connection that was already there never starts one).</summary>
+        public volatile bool ConnectStarted, Connected;
     }
 
     private static readonly HttpRequestOptionsKey<Attempt> AttemptKey = new("qcli.docker.attempt");
@@ -351,7 +362,8 @@ public sealed class DockerEngine : IDockerEngine
     {
         var error = Describe(ex, timedOut);
         var slow = timedOut || error.Message.EndsWith("timed out", StringComparison.Ordinal);
-        if (error.IsConnection && (attempt.ConnectFailed || !slow)) Reach?.Failing(error.Message);
+        // A request whose time ran out while its connection was still being made (never made) is the host not being there as well
+        if (error.IsConnection && (attempt.ConnectFailed || (attempt.ConnectStarted && !attempt.Connected) || !slow)) Reach?.Failing(error.Message);
         return error;
     }
 
@@ -449,7 +461,8 @@ public sealed class DockerEngine : IDockerEngine
         }
         var network = new NetworkStream(tcp, true);
         if (!_endpoint.Tls) return network;
-        var ssl = new SslStream(network, false, (_, cert, chain, errors) => ValidateServerCertificate(ca, cert, chain, errors));
+        // The certificate check is given once, in the options of the handshake (SslStream refuses it in both places)
+        var ssl = new SslStream(network, false);
         try
         {
             await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
