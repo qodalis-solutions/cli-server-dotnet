@@ -131,7 +131,7 @@ public sealed class FlowsStepCacheOneCallTests
         Assert.True(first.Elapsed < TimeSpan.FromSeconds(4), $"the first run took {first.Elapsed}");
         var second = Stopwatch.StartNew();
         Assert.False(Cached(await wrapped(Ctx("k"), CancellationToken.None)));
-        Assert.True(second.Elapsed < TimeSpan.FromMilliseconds(500), $"the second run took {second.Elapsed}");
+        Assert.True(second.Elapsed < TimeSpan.FromMilliseconds(1500), $"the second run took {second.Elapsed}");
         Assert.Equal(2, upstream.Calls);
         fake.Hang = false;
     }

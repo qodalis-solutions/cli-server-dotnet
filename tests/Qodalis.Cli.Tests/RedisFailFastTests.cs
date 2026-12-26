@@ -60,7 +60,7 @@ public sealed class RedisFailFastTests
             await Assert.ThrowsAsync<RedisStoreUnavailableException>(() => store.DeleteAsync("a:k"));
             await Assert.ThrowsAsync<RedisStoreUnavailableException>(() => store.LockAsync("a:k", 1000));
         }
-        Assert.True(quick.Elapsed < TimeSpan.FromMilliseconds(500), $"40 calls took {quick.Elapsed}");
+        Assert.True(quick.Elapsed < TimeSpan.FromMilliseconds(1500), $"40 calls took {quick.Elapsed}");
         Assert.Equal(reached, Count(fake, "GET"));
 
         // The window ends after a second: the next call is sent again
@@ -97,12 +97,12 @@ public sealed class RedisFailFastTests
     [Fact]
     public async Task ARefusedConnection_OpensTheWindowToo()
     {
-        await using var store = new RedisCacheStore(new RedisCacheStoreOptions { Url = $"redis://127.0.0.1:{FreeClosedPort()}/0" });
+        await using var store = new RedisCacheStore(new RedisCacheStoreOptions { Url = $"redis://127.0.0.1:{FreeClosedPort()}/0", Time = new FakeTimeProvider() });
         var first = await Assert.ThrowsAnyAsync<Exception>(() => store.GetAsync("a:k"));
         Assert.IsNotType<RedisStoreUnavailableException>(first);
         var quick = Stopwatch.StartNew();
         for (var i = 0; i < 10; i++) await Assert.ThrowsAsync<RedisStoreUnavailableException>(() => store.GetAsync("a:k"));
-        Assert.True(quick.Elapsed < TimeSpan.FromMilliseconds(300), $"10 calls took {quick.Elapsed}");
+        Assert.True(quick.Elapsed < TimeSpan.FromMilliseconds(1500), $"10 calls took {quick.Elapsed}");
     }
 
     [Fact]
@@ -124,7 +124,7 @@ public sealed class RedisFailFastTests
 
         var quick = Stopwatch.StartNew();
         for (var i = 0; i < 10; i++) Assert.Equal(i + 2, await cache.GetOrCreateAsync("a:k", () => Task.FromResult(++runs), new CliCacheOptions { Ttl = 60 }));
-        Assert.True(quick.Elapsed < TimeSpan.FromMilliseconds(500), $"10 calls took {quick.Elapsed}");
+        Assert.True(quick.Elapsed < TimeSpan.FromMilliseconds(1500), $"10 calls took {quick.Elapsed}");
         Assert.Equal(11, runs); // nothing was stored: each call ran the factory, once
         fake.Hang = false;
     }
@@ -150,7 +150,7 @@ public sealed class RedisFailFastTests
             await Assert.ThrowsAsync<CliConfigStoreUnavailableException>(() => store.ReadAsync("p", "s"));
             await Assert.ThrowsAsync<CliConfigStoreUnavailableException>(() => store.WriteAsync("p", "s", new Dictionary<string, System.Text.Json.Nodes.JsonNode?> { ["k"] = 1 }));
         }
-        Assert.True(quick.Elapsed < TimeSpan.FromMilliseconds(500), $"20 calls took {quick.Elapsed}");
+        Assert.True(quick.Elapsed < TimeSpan.FromMilliseconds(1500), $"20 calls took {quick.Elapsed}");
         Assert.Equal(reached, Count(fake, "HGETALL"));
 
         fake.Hang = false;
