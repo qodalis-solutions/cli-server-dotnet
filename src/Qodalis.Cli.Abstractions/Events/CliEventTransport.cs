@@ -196,14 +196,17 @@ public interface ICliEventTransport
     Task<(IReadOnlyList<CliEventDeadLetter> Items, int Total)> DeadLettersAsync(string group, int page, int size, CancellationToken ct = default);
 
     /// <summary>Ids omitted: every dead letter of the group. Answers how many were put back.</summary>
-    Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => ReplayAsync(group, ids, null, null, ct);
+    Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default);
 
-    Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default) => DiscardAsync(group, ids, null, null, ct);
+    Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids = null, CancellationToken ct = default);
 
-    /// <summary><paramref name="limit"/>: at most that many; <paramref name="before"/>: only dead letters that failed before this ISO time (what "replay all" uses, so a handler that fails at once cannot keep it going; contract 30).</summary>
-    Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids, int? limit, string? before, CancellationToken ct = default);
+    /// <summary>
+    /// <see cref="ReplayAsync(string, IReadOnlyList{string}?, CancellationToken)"/> limited: <paramref name="limit"/> is at most that many; <paramref name="before"/> only dead letters that failed before this ISO time (what "replay all"
+    /// uses, so a handler that fails at once cannot keep it going; contract 30). A transport that does not know them handles every dead letter.
+    /// </summary>
+    Task<int> ReplayAsync(string group, IReadOnlyList<string>? ids, int? limit, string? before, CancellationToken ct = default) => ReplayAsync(group, ids, ct);
 
-    Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids, int? limit, string? before, CancellationToken ct = default);
+    Task<int> DiscardAsync(string group, IReadOnlyList<string>? ids, int? limit, string? before, CancellationToken ct = default) => DiscardAsync(group, ids, ct);
 
     /// <summary>
     /// Pauses or resumes a group (contract 28.2): a paused group starts no new deliveries, what runs finishes, claimed but unstarted deliveries are released without counting an attempt.

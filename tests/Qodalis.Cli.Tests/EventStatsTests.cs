@@ -220,7 +220,8 @@ public sealed class EventStatsTests
         var time = new FakeTimeProvider();
         var bus = new CliEventBus(null, time);
         await bus.StartAsync();
-        Assert.Equal(1, time.ActiveTimers);
+        // The sampler, and the sweep that releases scheduled events
+        Assert.Equal(2, time.ActiveTimers);
         await bus.PublishAsync("a:one");
         time.Advance(TimeSpan.FromSeconds(35));
         var now = time.GetUtcNow().ToUnixTimeSeconds();
@@ -287,7 +288,8 @@ public sealed class EventStatsTests
         var time = new FakeTimeProvider();
         var off = new CliEventBus(null, time, new CliEventBusOptions { Stats = false });
         await off.StartAsync();
-        Assert.Equal(0, time.ActiveTimers);
+        // Only the sweep of scheduled events: no sampler
+        Assert.Equal(1, time.ActiveTimers);
     }
 
     [Fact]

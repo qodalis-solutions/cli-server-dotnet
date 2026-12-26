@@ -52,7 +52,14 @@ public sealed partial class CliEventsApi(CliEventBus bus, CliEventCatalog catalo
         [.. custom.List().Select(e => InAudience(e, principal) ? e : e with { Schema = null, Sample = null })];
 
     /// <summary>Publishes by hand (source <c>manual</c>): a publishable or undeclared type, its data checked against a declared schema.</summary>
-    public async Task<string> PublishAsync(string type, JsonObject? data, CliPrincipal? principal, CancellationToken ct = default)
+    public async Task<string> PublishAsync(string type, JsonObject? data, CliPrincipal? principal, CancellationToken ct = default) =>
+        (await PublishAsync(type, data, null, null, principal, ct)).Id;
+
+    /// <summary>
+    /// Publishes by hand, at once or later (contract 28.1): <paramref name="notBefore"/> (an ISO 8601 time with a zone) or <paramref name="delaySeconds"/>, never both. A delayed event waits in the scheduled
+    /// events store. A refused delay throws <see cref="CliEventScheduleException"/> (400 <c>invalid_event</c>, 409 <c>delay_needs_database</c>, 429 <c>too_many_scheduled</c>).
+    /// </summary>
+    public async Task<(string Id, DateTimeOffset? NotBefore)> PublishAsync(string type, JsonObject? data, JsonNode? notBefore, JsonNode? delaySeconds, CliPrincipal? principal, CancellationToken ct = default)
     {
         if (!System.Text.RegularExpressions.Regex.IsMatch(type ?? "", @"^[^\s:*]+:[^\s*]+$")) throw new CliEventsApiException(400, "invalid_type", $"invalid event type: {type} (namespace:name)");
         var declared = catalog.Find(type!);
@@ -64,11 +71,20 @@ public sealed partial class CliEventsApi(CliEventBus bus, CliEventCatalog catalo
             if (issues.Count > 0) throw new CliEventsApiException(400, "invalid_data", "the data does not match the schema of the type", issues);
         }
         if (CliEventPolicy.LimitProblem(type!, data, null, CliEventPublishOptions.ManualSource) is { } problem) throw new CliEventsApiException(400, "invalid_event", problem);
+        var delay = CliScheduledEvents.ResolveDelay(notBefore, delaySeconds, bus.Time.GetUtcNow());
+        if (!delay.Ok) throw new CliEventScheduleException(400, "invalid_event", delay.Message!);
         var id = Guid.NewGuid().ToString();
         // No audience: the declaration decides who receives it; what a person hands over carries the server's time
+        if (delay.NotBefore is { } due)
+        {
+            var requestedBy = string.IsNullOrEmpty(principal?.UserName) ? null : principal.UserName;
+            await bus.PublishCheckedAsync(type!, data, null, new CliEventPublishOptions(Id: id, Source: CliEventPublishOptions.ManualSource, ServerTime: true, NotBefore: due, RequestedBy: requestedBy), ct);
+            await AuditAsync("events.publish", principal, $"{type} {id} notBefore={CliScheduledEvents.Iso(due)}");
+            return (id, due);
+        }
         await bus.PublishAsync(type!, data, null, new CliEventPublishOptions(Id: id, Source: CliEventPublishOptions.ManualSource, ServerTime: true), ct);
-        await AuditAsync("events.publish", principal, type!);
-        return id;
+        await AuditAsync("events.publish", principal, $"{type} {id}");
+        return (id, null);
     }
 
     /// <summary>The history, newest first, each event shown by its audience and with its schema's fields only (<c>events:admin</c> sees everything).</summary>

@@ -223,8 +223,9 @@ public static class FlowBuiltInSteps
                 ("expectStatus", J(("type", "array"), ("title", "Expected status"), ("description", "Codes or classes such as 200, \"2xx\"; default 2xx"), ("items", J(("type", "string")))))), "url"),
             Obj(Props(("status", J(("type", "integer"))), ("headers", J(("type", "object"))), ("body", new JsonObject()), ("truncated", J(("type", "boolean"))))), permissions: ["http:request"], secrets: true);
         Step("action.publishEvent", "Publish an event", "action", "📣", "Publishes an event on the server's bus (source `flows`)", ["out"],
-            Obj(Props(("event", Str("Event", J(("format", "event-type")))), ("data", J(("type", "object"), ("title", "Data")))), "event"),
-            Obj(Props(("id", J(("type", "string"))))), permissions: ["events:publish"]);
+            Obj(Props(("event", Str("Event", J(("format", "event-type")))), ("data", J(("type", "object"), ("title", "Data"))),
+                ("delaySeconds", J(("type", "number"), ("title", "Delay (seconds)"), ("description", "Deliver the event after this many seconds, at most 7 days; it waits in the scheduled events store")))), "event"),
+            Obj(Props(("id", J(("type", "string"))), ("notBefore", J(("type", "string"))))), permissions: ["events:publish"]);
         Step("action.notify", "Notify", "action", "🔔", "Creates a system notification with the key `flows:<flowId>:<nodeId>`", ["out"],
             Obj(Props(
                 ("severity", Str("Severity", J(("enum", Arr("info", "warning", "error")), ("default", "info")))),

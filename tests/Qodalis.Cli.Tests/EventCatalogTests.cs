@@ -108,7 +108,7 @@ public sealed class EventCatalogTests
     {
         await using var host = await ConfigTestHost.StartAsync();
         var names = host.Service<ICliPermissionCatalog>().All.Where(p => p.Group == "Events").Select(p => p.Name);
-        Assert.Equal(["events:read", "events:publish", "events:admin"], names);
+        Assert.Equal(["events:read", "events:publish", "events:admin", "events:operate"], names);
     }
 
     // ----- the events command

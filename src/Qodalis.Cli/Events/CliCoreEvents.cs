@@ -33,6 +33,10 @@ internal static class CliCoreEvents
         .Add("events:types-changed", "The custom event types changed; every copy reads them again", "Events", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
             schema: F(),
             sample: new JsonObject())
+        // A pause or resume on the RabbitMQ transport: the other copies read the group states again at once; never shown to a socket, never kept
+        .Add("events:group-changed", "An event group was paused or resumed (RabbitMQ): the other copies read the group states again at once", "Events", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
+            schema: F("group", "state"),
+            sample: JsonNode.Parse("""{"group":"flows.triggers","state":"paused"}""")!.AsObject())
         // The two-level cache store of the cache-redis plugin tells every other copy to drop what it kept in memory; never shown to a socket, never kept
         .Add("cache:invalidated", "Entries of the cache changed; the other copies drop them from memory", "Cache", audience: CliEventAudienceSpec.Internal, triggers: false, history: false, publishable: true,
             schema: F("origin", "keys", "tags", "prefixes", "pending"),

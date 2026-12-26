@@ -42,6 +42,8 @@ public static class CliCommandPermissions
         CliRoutePolicy.DashboardInstall,
 #pragma warning restore CS0618
         Qodalis.Cli.Abstractions.Config.CliConfigPermissions.Write,
+        // Pausing stops every flow and job, purging and discarding lose events (contract 30)
+        CliRoutePolicy.EventsOperate,
     ];
 
     /// <summary>

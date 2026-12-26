@@ -23,7 +23,8 @@ public sealed record CliStatsTotals(
     [property: JsonPropertyName("socketsSent")] long SocketsSent,
     [property: JsonPropertyName("socketsDropped")] long SocketsDropped,
     [property: JsonPropertyName("connections")] int Connections,
-    [property: JsonPropertyName("rates")] CliStatsRates Rates);
+    [property: JsonPropertyName("rates")] CliStatsRates Rates,
+    [property: JsonPropertyName("scheduled")] int Scheduled = 0);
 
 public sealed record CliStatsRates(
     [property: JsonPropertyName("published")] double Published,
@@ -54,6 +55,7 @@ public sealed record CliEventTypeStatsAnswer(
     [property: JsonPropertyName("delivered")] long Delivered,
     [property: JsonPropertyName("rate")] double Rate,
     [property: JsonPropertyName("lastPublishedAt"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LastPublishedAt,
+    [property: JsonPropertyName("scheduled")] int Scheduled,
     [property: JsonPropertyName("step")] int Step,
     [property: JsonPropertyName("points")] IReadOnlyList<CliStatsPointJson> Points);
 
@@ -186,18 +188,26 @@ public sealed partial class CliEventsApi
             dead += g.Dead;
         }
         var t = stats.Totals();
+        // The delayed events waiting for their time (contract 28.1): per type, and in all
+        IReadOnlyDictionary<string, int> scheduled;
+        try { scheduled = await bus.ScheduledCountsAsync(ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { scheduled = new Dictionary<string, int>(); }
         return new CliEventStatsAnswer(true, bus.InstanceId, instances, CliEventStats.Iso(stats.SinceMs),
-            new CliStatsTotals(t.Published, t.Delivered, t.Failed, pending, inFlight, dead, stats.SocketsSent, stats.SocketsDropped, sockets.GetClients().Count, new CliStatsRates(t.RatePublished, t.RateDelivered, t.RateFailed)),
-            [.. CliEventStatsMath.OrderTypes(typeRows).Take(nTypes)], [.. CliEventStatsMath.OrderSubscribers(rows).Take(nSubs)]);
+            new CliStatsTotals(t.Published, t.Delivered, t.Failed, pending, inFlight, dead, stats.SocketsSent, stats.SocketsDropped, sockets.GetClients().Count, new CliStatsRates(t.RatePublished, t.RateDelivered, t.RateFailed), scheduled.Values.Sum()),
+            [.. CliEventStatsMath.OrderTypes(typeRows).Take(nTypes).Select(r => r with { Scheduled = scheduled.GetValueOrDefault(r.Type) })], [.. CliEventStatsMath.OrderSubscribers(rows).Take(nSubs)]);
     }
 
     private long NowSeconds() => bus.Time.GetUtcNow().ToUnixTimeSeconds();
 
     /// <summary><c>GET /events/stats/history</c>: the totals, or one type or one subscriber key.</summary>
-    public object StatsHistory(string? from, string? to, string? step, string? type, string? subscriber)
+    public async Task<object> StatsHistoryAsync(string? from, string? to, string? step, string? type, string? subscriber, CliPrincipal? principal, CancellationToken ct = default)
     {
         if (bus.Stats is not { } stats) return new CliEventStatsDisabled();
         if (!string.IsNullOrEmpty(type) && !string.IsNullOrEmpty(subscriber)) throw new CliStatsLookupException(400, "invalid_request", "ask for a type or a subscriber, not both");
+        // A flow's or job's numbers are for a caller who may read it: for anyone else its key answers as one that does not exist (contract 30)
+        if (!string.IsNullOrEmpty(subscriber) && (subscriber.StartsWith("flow~", StringComparison.Ordinal) || subscriber.StartsWith("job~", StringComparison.Ordinal) || subscriber.StartsWith("flow-wait~", StringComparison.Ordinal))
+            && !(await VisibleSubscribersAsync(principal, ct)).ContainsKey(subscriber))
+            throw new CliStatsLookupException(404, "unknown_subscriber", $"no subscriber {subscriber}");
         var kind = !string.IsNullOrEmpty(type) ? CliStatsKind.Type : !string.IsNullOrEmpty(subscriber) ? CliStatsKind.Subscriber : CliStatsKind.Total;
         var window = CliEventStatsMath.HistoryWindow(from, to, step, NowSeconds());
         var points = stats.History(kind, type ?? subscriber, window.From, window.To, window.Step);
@@ -213,13 +223,16 @@ public sealed partial class CliEventsApi
     }
 
     /// <summary><c>GET /events/types/&lt;type&gt;/stats</c>: also a declared type nobody published (zeros).</summary>
-    public object TypeStats(string type)
+    public async Task<object> TypeStatsAsync(string type, CancellationToken ct = default)
     {
         if (bus.Stats is not { } stats) return new CliEventStatsDisabled();
         var counter = stats.TypeCounter(type);
         if (counter == null && catalog.Find(type) == null) throw new CliStatsLookupException(404, "unknown_type", $"no event type {type} was published or declared");
         var row = counter != null ? stats.TypeRow(counter) : new CliTypeStatsRow { Type = type };
-        return new CliEventTypeStatsAnswer(true, row.Type, row.Published, row.Delivered, row.Rate, row.LastPublishedAt, 10, LastHour(CliStatsKind.Type, type));
+        var scheduled = 0;
+        try { scheduled = (await bus.ScheduledCountsAsync(ct)).GetValueOrDefault(type); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { }
+        return new CliEventTypeStatsAnswer(true, row.Type, row.Published, row.Delivered, row.Rate, row.LastPublishedAt, scheduled, 10, LastHour(CliStatsKind.Type, type));
     }
 
     /// <summary><c>GET /events/subscribers/&lt;key&gt;/stats</c>: <paramref name="keys"/> are the spellings of the key to try (the raw path segment first).</summary>

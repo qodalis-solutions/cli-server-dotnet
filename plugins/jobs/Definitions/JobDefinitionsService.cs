@@ -288,7 +288,7 @@ public sealed class JobDefinitionsService : IDisposable
         StopListening();
         _subscribedTo = bus;
         // One handler of the group acts on each event, whichever copy took it (contract 8); a failure delivers the event again
-        _subscription = bus.ForSource("jobs").Subscribe("*", OnEventAsync, new CliEventSubscribeOptions { Group = EventGroup });
+        _subscription = bus.ForSource("jobs").Subscribe("*", OnEventAsync, CliEventGroupDeclarations.Apply(EventGroup, new CliEventSubscribeOptions { Group = EventGroup }));
     }
 
     /// <summary>What the group <c>jobs.events</c> does, for <c>GET /events/subscribers</c>: one entry per enabled job with an event trigger (read on every request).</summary>
