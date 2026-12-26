@@ -89,12 +89,14 @@ internal sealed class DockerStartup(DockerService docker, Qodalis.Cli.Services.I
     public Task StartAsync(CancellationToken cancellationToken)
     {
         sockets?.SetPersonalizer(DockerService.OperationEvent, docker.PersonalizeOperationEvent);
+        docker.Hosts.ListInHealth();
         if (docker.Options.Sampler) docker.StartSampler();
         return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
+        docker.Hosts.ClearHealth();
         docker.Dispose();
         return Task.CompletedTask;
     }
