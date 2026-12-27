@@ -1,0 +1,175 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Qodalis.Cli.Abstractions;
+using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Cli.Abstractions.Helpers;
+
+namespace Qodalis.Cli.Services;
+
+/// <summary>A mistake in the command line (exit code 2).</summary>
+internal sealed class DataUsageException(string message) : Exception(message);
+
+/// <summary>Reads the flags and positionals of a <c>data</c> command line.</summary>
+internal static partial class DataCommandArgs
+{
+    /// <summary>The first flag named <paramref name="names"/> that the line has, as the client sent it (<c>null</c>: none).</summary>
+    public static object? Flag(CliProcessCommand command, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (command.Args != null && command.Args.TryGetValue(name, out var value) && value != null && !(value is JsonElement { ValueKind: JsonValueKind.Null }))
+                return value;
+        }
+        return null;
+    }
+
+    private static bool IsTrue(object? value) => value switch
+    {
+        bool b => b,
+        JsonElement { ValueKind: JsonValueKind.True } => true,
+        string s => s == "true",
+        JsonElement { ValueKind: JsonValueKind.String } e => e.GetString() == "true",
+        _ => false,
+    };
+
+    private static bool IsFalse(object? value) => value switch
+    {
+        bool b => !b,
+        JsonElement { ValueKind: JsonValueKind.False } => true,
+        _ => false,
+    };
+
+    private static string? TextOf(object? value) => value switch
+    {
+        string s => s,
+        JsonElement { ValueKind: JsonValueKind.String } e => e.GetString(),
+        JsonElement { ValueKind: JsonValueKind.Number } e => e.GetRawText(),
+        JsonElement e => e.GetRawText(),
+        null => null,
+        _ => Convert.ToString(value, CultureInfo.InvariantCulture),
+    };
+
+    /// <summary>A text flag: absent is <c>null</c>; a flag without a value is a mistake.</summary>
+    public static string? Text(CliProcessCommand command, params string[] names)
+    {
+        var value = Flag(command, names);
+        if (value == null || IsFalse(value)) return null;
+        if (value is true || value is JsonElement { ValueKind: JsonValueKind.True }) throw new DataUsageException($"--{names[0]} needs a value.");
+        return TextOf(value);
+    }
+
+    /// <summary>A whole-number flag, as the JSON number the facade reads.</summary>
+    public static JsonNode? Whole(CliProcessCommand command, params string[] names)
+    {
+        var text = Text(command, names);
+        if (text == null) return null;
+        text = text.Trim();
+        if (!DigitsOnly().IsMatch(text)) throw new DataUsageException($"--{names[0]} must be a whole number.");
+        // A double: the readers of the facade take a number as a double (a JSON number does)
+        return JsonValue.Create(double.Parse(text, CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>A yes-or-no flag (<c>--name</c>, <c>--name true</c>, <c>--name false</c>).</summary>
+    public static bool Bool(CliProcessCommand command, params string[] names) => IsTrue(Flag(command, names));
+
+    [GeneratedRegex(@"^\d+$")]
+    private static partial Regex DigitsOnly();
+
+    /// <summary>The <c>--param</c> values of a command line, however the client sent them (each <c>--param</c> once, in order).</summary>
+    private static List<string> ParamFlags(CliProcessCommand command)
+    {
+        var found = new List<string>();
+        var words = CliValueHelpers.SplitShellWords(command.RawCommand ?? string.Empty);
+        for (var i = 0; i < words.Count; i++)
+        {
+            var w = words[i];
+            if (w == "--param" && i + 1 < words.Count) found.Add(words[++i]);
+            else if (w.StartsWith("--param=", StringComparison.Ordinal)) found.Add(w["--param=".Length..]);
+        }
+        if (found.Count > 0) return found;
+        var given = Flag(command, "param");
+        switch (given)
+        {
+            case JsonElement { ValueKind: JsonValueKind.Array } array:
+                return [.. array.EnumerateArray().Select(e => TextOf(e) ?? string.Empty)];
+            case IEnumerable<object> list:
+                return [.. list.Select(e => TextOf(e) ?? string.Empty)];
+            case string s:
+                return [s];
+            case JsonElement { ValueKind: JsonValueKind.String } e:
+                return [e.GetString()!];
+            case true or JsonElement { ValueKind: JsonValueKind.True }:
+                throw new DataUsageException("--param needs name=value or name:type=value.");
+        }
+        return found;
+    }
+
+    /// <summary>One <c>--param name[:type]=value</c> as the value the request carries (a numeric type keeps its text: it is bound exactly).</summary>
+    private static JsonNode? ParameterValue(string name, string? type, string raw)
+    {
+        switch (type)
+        {
+            case "null":
+                return null;
+            case "boolean":
+                var trimmed = raw.Trim().ToLowerInvariant();
+                if (trimmed is not ("true" or "false")) throw new DataUsageException($"--param {name}:boolean needs true or false.");
+                return JsonValue.Create(trimmed == "true");
+            case "json":
+                try
+                {
+                    return JsonNode.Parse(raw);
+                }
+                catch (JsonException)
+                {
+                    throw new DataUsageException($"--param {name}:json needs a JSON value.");
+                }
+            default:
+                return JsonValue.Create(raw);
+        }
+    }
+
+    /// <summary><c>--param name=value</c> and <c>--param name:type=value</c>: the values and their declared types (<c>null</c> when none).</summary>
+    public static (JsonObject? Parameters, JsonObject? ParameterTypes) ParseParameters(CliProcessCommand command)
+    {
+        var parameters = new JsonObject();
+        var types = new JsonObject();
+        var names = string.Join(", ", DataExplorerParameterTypes.Names);
+        foreach (var item in ParamFlags(command))
+        {
+            var eq = item.IndexOf('=');
+            if (eq <= 0) throw new DataUsageException($"--param {item}: write name=value or name:type=value (types: {names}).");
+            var left = item[..eq];
+            var colon = left.LastIndexOf(':');
+            var name = colon < 0 ? left : left[..colon];
+            var type = colon < 0 ? null : left[(colon + 1)..];
+            if (name.Length == 0) throw new DataUsageException($"--param {item}: the name is empty.");
+            if (type != null && !DataExplorerParameterTypes.IsParameterType(type))
+                throw new DataUsageException($"--param {item}: the type \"{type}\" is none of {names} (invalid_parameter).");
+            if (parameters.ContainsKey(name)) throw new DataUsageException($"--param {name} is given twice.");
+            parameters[name] = ParameterValue(name, type, item[(eq + 1)..]);
+            if (type != null) types[name] = type;
+        }
+        return (parameters.Count > 0 ? parameters : null, types.Count > 0 ? types : null);
+    }
+
+    /// <summary>The arguments <c>data query</c> and <c>data saved run</c> share for a run.</summary>
+    public static void AddRunArguments(CliProcessCommand command, JsonObject args)
+    {
+        var (parameters, types) = ParseParameters(command);
+        if (parameters != null) args["parameters"] = parameters;
+        if (types != null) args["parameterTypes"] = types;
+        var statement = Text(command, "statement");
+        if (statement != null)
+        {
+            if (statement == "all") args["statement"] = "all";
+            else if (DigitsOnly().IsMatch(statement)) args["statement"] = Whole(command, "statement");
+            else throw new DataUsageException("--statement must be all or the number of a statement, from 0.");
+        }
+        if (Whole(command, "max-rows", "maxRows") is { } maxRows) args["maxRows"] = maxRows;
+        if (Text(command, "request-id", "requestId") is { } requestId) args["requestId"] = requestId;
+        if (Text(command, "confirm") is { } confirm) args["confirmationToken"] = confirm;
+    }
+}

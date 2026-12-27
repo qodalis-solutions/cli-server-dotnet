@@ -87,7 +87,9 @@ public sealed partial class CliMcpServer
             new FileSystemMcpToolProvider(services.GetRequiredService<IFileStorageProvider>(),
                 enabled: services.GetService<FileSystemOptions>() != null),
             new DataExplorerMcpToolProvider(services.GetRequiredService<IDataExplorerRegistry>(),
-                services.GetRequiredService<IDataExplorerExecutorService>()),
+                services.GetRequiredService<IDataExplorerExecutorService>(),
+                services.GetService<IDataExplorerWorkbench>(),
+                services.GetService<DataExplorerSavedQueryHost>()),
         };
         list.AddRange(providers);
         list.Add(new CommandsMcpToolProvider(registry, executor, logger));

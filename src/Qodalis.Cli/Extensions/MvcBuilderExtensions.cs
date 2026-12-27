@@ -85,6 +85,11 @@ public static class MvcBuilderExtensions
             {
                 registry.Register(processor);
             }
+            // The data command whenever the data explorer is added (unless the host registered a `data` command of its own)
+            if (cliBuilder.ServerOptions.CliRoutes && cliBuilder.HasDataExplorer && registry.FindProcessor("data") == null)
+            {
+                registry.Register(new DataCommandProcessor(() => sp.GetService<DataExplorerFacade>()));
+            }
             // The config command (unless the host registered its own)
             if (cliBuilder.ServerOptions.CliRoutes && cliBuilder.ConfigOptions.Command && registry.FindProcessor("config") == null)
             {
@@ -189,7 +194,17 @@ public static class MvcBuilderExtensions
         });
         builder.Services.AddSingleton<IDataExplorerRegistry>(sp => sp.GetRequiredService<DataExplorerRegistry>());
 
-        builder.Services.AddSingleton<IDataExplorerExecutorService, DataExplorerExecutorService>();
+        builder.Services.AddSingleton<DataExplorerExecutorService>();
+        builder.Services.AddSingleton<IDataExplorerExecutorService>(sp => sp.GetRequiredService<DataExplorerExecutorService>());
+        // The structured operations (objects, describe, browse, count, explain, export) and the running requests
+        builder.Services.AddSingleton<IDataExplorerWorkbench>(sp => sp.GetRequiredService<DataExplorerExecutorService>());
+        // The saved query store (a registered IDataExplorerSavedQueryStore, or the data explorer plugin's choice)
+        builder.Services.AddSingleton<DataExplorerSavedQueryHost>();
+        builder.Services.AddHostedService<DataExplorerSavedQueryValidator>();
+        // The operations behind the data_* MCP tools and the `data` command (reads the sources, executor and saved queries on every call)
+        builder.Services.AddSingleton(sp => new DataExplorerFacade(sp.GetRequiredService<IDataExplorerRegistry>(),
+            sp.GetRequiredService<IDataExplorerExecutorService>(), sp.GetRequiredService<IDataExplorerWorkbench>(),
+            sp.GetRequiredService<DataExplorerSavedQueryHost>(), sp));
         // For plugins: exists from the start (also with no source) and reads the sources when called
         builder.Services.AddSingleton<ICliDataExplorerService, DataExplorerService>();
 
