@@ -36,11 +36,15 @@ public sealed class TasksController(TasksService tasks) : ControllerBase
     private IReadOnlyDictionary<string, string?> Query()
     {
         var query = new Dictionary<string, string?>(StringComparer.Ordinal);
-        foreach (var (key, value) in Request.Query) query[key] = value.FirstOrDefault();
+        foreach (var (key, value) in Request.Query) query[key] = Single(key, value);
         return query;
     }
 
-    private string? Q(string name) => Request.Query.TryGetValue(name, out var v) ? v.FirstOrDefault() : null;
+    private string? Q(string name) => Request.Query.TryGetValue(name, out var v) ? Single(name, v) : null;
+
+    /// <summary>A parameter given twice (<c>?status=a&amp;status=b</c>) is not text: 400, as in the other servers (the first value is not picked silently).</summary>
+    private static string? Single(string name, Microsoft.Extensions.Primitives.StringValues values) =>
+        values.Count > 1 ? throw TasksException.InvalidField(name, $"{name} must be text") : values.FirstOrDefault();
 
     private ContentResult Json(JsonNode value, int status = 200) => new() { Content = value.ToJsonString(), ContentType = "application/json", StatusCode = status };
 

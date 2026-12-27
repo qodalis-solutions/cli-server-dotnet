@@ -24,7 +24,7 @@ public sealed partial class TasksService
         if (Present(body, "title")) output.Title = Text(body["title"], "title", TasksLimits.Title, 1);
         if (Present(body, "description")) output.Description = Text(body["description"], "description", TasksLimits.Description, 0, false);
         if (Present(body, "priority")) output.Priority = OneOf(body["priority"], "priority", TasksKinds.Priorities);
-        if (Present(body, "dueAt")) (output.HasDue, output.DueAt) = (true, DueDay(body["dueAt"], "dueAt"));
+        if (Present(body, "dueAt")) (output.HasDue, output.DueAt) = (true, ResolveDueAt(body["dueAt"], "dueAt"));
         if (Present(body, "startAt")) (output.HasStart, output.StartAt) = (true, DateOf(body["startAt"], "startAt"));
         var start = output.HasStart ? output.StartAt : task?.StartAt;
         var due = output.HasDue ? output.DueAt : task?.DueAt;
@@ -333,7 +333,8 @@ public sealed partial class TasksService
         if (!allowed.Any(key => Present(set, key))) throw TasksException.InvalidField("set", "set must name at least one change");
         // The shape of the change is checked once, whatever the tasks
         if (Present(set, "priority")) OneOf(set["priority"], "set.priority", TasksKinds.Priorities);
-        if (Present(set, "dueAt")) DueDay(set["dueAt"], "set.dueAt");
+        // Resolved once for the whole request, so every task gets the same day even across midnight
+        var dueAt = Present(set, "dueAt") ? ResolveDueAt(set["dueAt"], "set.dueAt") : null;
         if (Present(set, "statusId") && AsString(set["statusId"]) == null) throw TasksException.InvalidField("set.statusId", "statusId must be a status id");
         foreach (var f in new[] { "addAssignees", "removeAssignees", "addLabels", "removeLabels" })
             if (Present(set, f) && StringList(set[f]) == null) throw TasksException.InvalidField($"set.{f}", $"{f} must be a list");
@@ -350,7 +351,7 @@ public sealed partial class TasksService
                 foreach (var (k, v) in await RelativeListsAsync(set, ctx)) patch[k] = v;
                 if (Present(set, "statusId")) patch["statusId"] = set["statusId"]?.DeepClone();
                 if (Present(set, "priority")) patch["priority"] = set["priority"]?.DeepClone();
-                if (Present(set, "dueAt")) patch["dueAt"] = set["dueAt"]?.DeepClone();
+                if (Present(set, "dueAt")) patch["dueAt"] = dueAt == null ? null : JsonValue.Create(dueAt);
                 var fields = await UpdateInputAsync(patch, ctx.AsProject(), ctx.Task);
                 var done = await ApplyUpdateAsync(access, ctx, fields, ctx.Task.Version, notes);
                 results.Add(new JsonObject { ["ref"] = reference, ["ok"] = true, ["task"] = await TaskViewAsync(done) });

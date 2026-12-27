@@ -218,12 +218,19 @@ public sealed partial class TasksService
         return v;
     }
 
-    /// <summary>A due date: a calendar day, from <c>YYYY-MM-DD</c> or an ISO date-time (only its date part counts), stored as <c>YYYY-MM-DDT00:00:00.000Z</c>; JSON null clears it.</summary>
-    private static string? DueDay(JsonNode? value, string field)
+    /// <summary>
+    /// A due date (spec sections 17 and 18), the one place that reads it: <c>YYYY-MM-DD</c>, an ISO date-time (only its date part counts) or a word (<c>today</c>,
+    /// <c>tomorrow</c>, <c>yesterday</c>, a weekday, <c>+3d</c>, <c>-2d</c>, <c>+2w</c>) counted from today in the tasks time zone at the service's clock; JSON null clears it.
+    /// Answers the stored day <c>YYYY-MM-DDT00:00:00.000Z</c>. <c>none</c>, <c>clear</c> and <c>-</c> are not dates here (they are a command-line convenience).
+    /// </summary>
+    public string? ResolveDueAt(JsonNode? value, string field = "dueAt")
     {
         if (value == null) return null;
-        var day = TasksRules.ParseDueDay(AsString(value));
-        return day ?? throw TasksException.InvalidField(field, $"{field} must be a date (2026-12-30) or an ISO 8601 date-time, or null");
+        var message = $"{field} must be a date (2026-12-30), a word (today, tomorrow, fri, +3d) or null";
+        var text = AsString(value) ?? throw TasksException.InvalidField(field, message);
+        var parsed = TasksWhen.ParseDueText(text, Now, TimeZone);
+        if (!parsed.Ok) throw TasksException.InvalidField(field, parsed.Message ?? message);
+        return TasksRules.ParseDueDay(parsed.Value) ?? throw TasksException.InvalidField(field, message);
     }
 
     private static string? DateOf(JsonNode? value, string field)
@@ -951,7 +958,14 @@ public sealed partial class TasksService
         var existing = await _store.ListLabelsAsync(ctx.Project.Id);
         if (existing.Count >= TasksLimits.LabelsPerProject) throw TasksException.InvalidField("labels", $"a project has at most {TasksLimits.LabelsPerProject} labels");
         var label = new LabelRecord(Guid.NewGuid().ToString(), ctx.Project.Id, LabelNameOf(body["name"], existing), Color(body["color"], "color"));
-        await _store.InsertLabelAsync(label, Stamp());
+        try
+        {
+            await _store.InsertLabelAsync(label, Stamp());
+        }
+        catch (NameTakenException)
+        {
+            throw TasksException.NameTaken("name", label.Name);
+        }
         await EmitAsync("task:project-changed", access, ctx, new EventData(Fields: ["labels"]));
         return LabelView(label);
     }
@@ -966,7 +980,14 @@ public sealed partial class TasksService
         var next = label;
         if (Present(body, "name")) next = next with { Name = LabelNameOf(body["name"], existing, id) };
         if (Present(body, "color")) next = next with { Color = Color(body["color"], "color") };
-        await _store.UpdateLabelAsync(next, Stamp());
+        try
+        {
+            await _store.UpdateLabelAsync(next, Stamp());
+        }
+        catch (NameTakenException)
+        {
+            throw TasksException.NameTaken("name", next.Name);
+        }
         await EmitAsync("task:project-changed", access, ctx, new EventData(Fields: ["labels"]));
         return LabelView(next);
     }

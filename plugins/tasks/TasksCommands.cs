@@ -130,14 +130,18 @@ internal abstract class TodoProcessor : CliCommandProcessor, ICliOutputCommandPr
             output.Error($"Error: {ex.Message}{(string.IsNullOrEmpty(ex.Field) ? "" : $" ({ex.Field})")}");
             return 1;
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // Anything else (a database error, a project deleted meanwhile) is an error line and an exit code, as in the other servers
             output.Error($"Error: {ex.Message}");
             return 1;
         }
     }
 
     protected abstract Task<int> RunAsync(ParsedLine line, ICliOutput output, TasksCaller caller);
+
+    /// <summary>The command line's words for no date: the API takes null for it.</summary>
+    protected static bool IsClearWord(string text) => text.Trim().ToLowerInvariant() is "none" or "clear" or "-";
 
     protected static string Ref(ParsedLine line, string usage) => line.Positionals.Count > 0 ? line.Positionals[0] : throw TasksException.InvalidRequest($"name the task: {usage}");
 
@@ -216,7 +220,7 @@ internal sealed class TodoAdd : TodoProcessor
         Parameters =
         [
             Param("project", "The project key (default: your only project)", ["p"]), Param("assignee", "Assign to @user (repeat or separate with commas)", ["a"]),
-            Param("label", "A label of the project (repeat or separate with commas)", ["l"]), Param("due", "ISO date or time, today, tomorrow, a weekday (fri) or +3d", ["d"]),
+            Param("label", "A label of the project (repeat or separate with commas)", ["l"]), Param("due", "ISO date or time, today, tomorrow, a weekday (fri), +3d, -2d or +2w", ["d"]),
             Param("start", "Start date (as --due)"), Param("priority", "none, low, medium, high or urgent"), Param("status", "A status of the project (default: the first todo status)"),
             Param("description", "The description (markdown)"), Param("parent", "The parent task (a subtask is one level deep)"), JsonParam,
         ];
@@ -234,7 +238,7 @@ internal sealed class TodoAdd : TodoProcessor
         {
             Project = V("project"), Title = title, Description = V("description"), Status = V("status"), Priority = V("priority"),
             Assignees = TasksLine.SplitList(line.Lists.GetValueOrDefault("assignee")), Labels = TasksLine.SplitList(line.Lists.GetValueOrDefault("label")),
-            Due = V("due"), Start = V("start"), Parent = V("parent"),
+            Due = V("due") is { } due && !IsClearWord(due) ? due : null, Start = V("start"), Parent = V("parent"),
         });
         if (line.Bools.Contains("json")) return Json(output, task);
         output.Success($"Created {Str(task["ref"])}: {Str(task["title"])}{(task["dueAt"] != null ? $" (due {Str(task["dueAt"])[..10]})" : "")}");
@@ -266,7 +270,7 @@ internal sealed class TodoEdit : TodoProcessor
         string? V(string k) => line.Values.TryGetValue(k, out var s) ? s : null;
         var task = await Actions.EditAsync(caller, reference, new EditInput
         {
-            Title = title.Length > 0 ? title : null, Description = V("description"), Due = V("due"), Priority = V("priority"), Status = V("status"),
+            Title = title.Length > 0 ? title : null, Description = V("description"), Due = V("due") is { } due && !IsClearWord(due) ? due : null, ClearDue = V("due") is { } clear && IsClearWord(clear), Priority = V("priority"), Status = V("status"),
             AddLabels = labels.Add, RemoveLabels = labels.Remove, AddAssignees = assignees.Add, RemoveAssignees = assignees.Remove,
         });
         if (line.Bools.Contains("json")) return Json(output, task);

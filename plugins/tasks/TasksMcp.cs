@@ -49,7 +49,7 @@ public sealed class TasksMcpToolProvider(IServiceProvider services) : IMcpToolPr
 
     private static JsonObject PriorityProp() => Prop("string", "none, low, medium, high or urgent", p => p["enum"] = new JsonArray([.. TasksKinds.Priorities.Select(x => (JsonNode?)x)]));
 
-    private static JsonObject DateText(string what) => Prop("string", $"{what}: an ISO date or time (2026-12-30, 2026-12-30T08:15Z), today, tomorrow, a weekday (fri) or +3d", p => p["maxLength"] = 40);
+    private static JsonObject DateText(string what) => Prop("string", $"{what}: an ISO date or time (2026-12-30, 2026-12-30T08:15Z), today, tomorrow, a weekday (fri), +3d, -2d or +2w", p => p["maxLength"] = 40);
 
     private static string? Str(JsonObject args, string key) => args[key] is JsonValue v && v.TryGetValue<string>(out var s) && s != "" ? s : null;
 
@@ -191,7 +191,7 @@ public sealed class TasksMcpToolProvider(IServiceProvider services) : IMcpToolPr
                     ["description"] = Prop("string", null, p => p["maxLength"] = TasksLimits.Description),
                     ["status"] = Prop("string", "A status of the project (name or id)"),
                     ["priority"] = PriorityProp(),
-                    ["dueAt"] = DateText("The due date, or none to clear it"),
+                    ["dueAt"] = With(DateText("The due date, or null to clear it"), new JsonObject { ["type"] = new JsonArray("string", "null") }),
                     ["assignees"] = Prop("array", "Replace the assignees (user names)", p => p["maxItems"] = TasksLimits.AssigneesPerTask),
                     ["addAssignees"] = Prop("array", null, p => p["maxItems"] = TasksLimits.AssigneesPerTask),
                     ["removeAssignees"] = Prop("array", null, p => p["maxItems"] = TasksLimits.AssigneesPerTask),
@@ -209,13 +209,13 @@ public sealed class TasksMcpToolProvider(IServiceProvider services) : IMcpToolPr
                         var body = new JsonObject { ["expectedVersion"] = args["expectedVersion"]!.DeepClone() };
                         foreach (var key in new[] { "title", "description", "priority", "assignees", "addAssignees", "removeAssignees", "addLabels", "removeLabels" })
                             if (args[key] != null) body[key] = args[key]!.DeepClone();
-                        if (Str(args, "dueAt") != null) body["dueAt"] = a.Due(Str(args, "dueAt")!, "dueAt");
+                        if (args.ContainsKey("dueAt")) body["dueAt"] = args["dueAt"]?.DeepClone();
                         if (Str(args, "status") != null) body["statusId"] = (await a.StatusOfAsync(caller, await a.ProjectOfAsync(caller, r), Str(args, "status")!)).Id;
                         return Ok(await s.UpdateTaskAsync(caller, r, body));
                     }
                     return Ok(await a.EditAsync(caller, Raw(args, "ref") ?? "", new EditInput
                     {
-                        Title = Str(args, "title"), Description = Raw(args, "description"), Status = Str(args, "status"), Priority = Str(args, "priority"), Due = Str(args, "dueAt"),
+                        Title = Str(args, "title"), Description = Raw(args, "description"), Status = Str(args, "status"), Priority = Str(args, "priority"), Due = Raw(args, "dueAt"), ClearDue = args.ContainsKey("dueAt") && args["dueAt"] == null,
                         Assignees = List(args, "assignees"), AddAssignees = List(args, "addAssignees"), RemoveAssignees = List(args, "removeAssignees"),
                         AddLabels = List(args, "addLabels"), RemoveLabels = List(args, "removeLabels"),
                     }));

@@ -52,9 +52,26 @@ public static class TasksWhen
     /// <summary>An IANA time zone name the platform knows.</summary>
     public static bool IsTimeZone(string? name) => Find(name) != null;
 
+    /// <summary>The zone name a job is registered with: an IANA name the platform resolves, or none (the server's own zone, which may have no name on a machine whose clock is a copy of a zone file).</summary>
+    public static string? JobZone(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        try
+        {
+            TimeZoneInfo.FindSystemTimeZoneById(name.Trim());
+            return name.Trim();
+        }
+        catch (Exception e) when (e is TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
     private static TimeZoneInfo? Find(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
+        // The server's own zone is the object the platform gave (its id may be "Local", which FindSystemTimeZoneById does not know)
+        if (name.Trim() == TimeZoneInfo.Local.Id) return TimeZoneInfo.Local;
         try
         {
             return TimeZoneInfo.FindSystemTimeZoneById(name.Trim());

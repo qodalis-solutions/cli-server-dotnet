@@ -25,6 +25,9 @@ public sealed class CreateInput
 public sealed class EditInput
 {
     public string? Title, Description, Due, Priority, Status;
+
+    /// <summary>Clear the due date (JSON null); <see cref="Due"/> is the text as typed, resolved by the service.</summary>
+    public bool ClearDue;
     public List<string>? AddAssignees, RemoveAssignees, AddLabels, RemoveLabels, Assignees;
 }
 
@@ -105,11 +108,11 @@ public sealed class TasksActions(TasksService service, Func<DateTimeOffset>? clo
 
     private DateTimeOffset Now => clock?.Invoke() ?? DateTimeOffset.UtcNow;
 
-    /// <summary>A due text as the API's <c>dueAt</c>: a date, a time or <c>null</c> (cleared).</summary>
-    public string? Due(string text, string field = "due")
+    /// <summary>A start text as the API's <c>startAt</c>: a date or time, or <c>null</c> (cleared). Words are counted here; the due date's are resolved by the service.</summary>
+    public string? Start(string text)
     {
         var parsed = TasksWhen.ParseDueText(text, Now, Service.TimeZone, allowClear: true);
-        return parsed.Ok ? parsed.Value : throw TasksException.InvalidField(field, parsed.Message ?? "not a date");
+        return parsed.Ok ? parsed.Value : throw TasksException.InvalidField("start", parsed.Message ?? "not a date");
     }
 
     private static readonly Dictionary<string, string> PriorityAliases = new()
@@ -183,8 +186,8 @@ public sealed class TasksActions(TasksService service, Func<DateTimeOffset>? clo
         if (input.Assignees.Count > 0) body["assignees"] = new JsonArray([.. input.Assignees.Select(a => (JsonNode?)PersonName(a))]);
         if (input.Labels.Count > 0) body["labels"] = new JsonArray([.. (await LabelIdsAsync(caller, project, input.Labels)).Select(a => (JsonNode?)a)]);
         if (!string.IsNullOrEmpty(input.Status)) body["statusId"] = (await StatusOfAsync(caller, project, input.Status)).Id;
-        if (!string.IsNullOrEmpty(input.Due)) body["dueAt"] = Due(input.Due);
-        if (!string.IsNullOrEmpty(input.Start)) body["startAt"] = Due(input.Start, "start");
+        if (!string.IsNullOrEmpty(input.Due)) body["dueAt"] = input.Due;
+        if (!string.IsNullOrEmpty(input.Start)) body["startAt"] = Start(input.Start);
         if (!string.IsNullOrEmpty(input.Parent)) body["parentId"] = NormalizeRef(input.Parent);
         return await Service.CreateTaskAsync(caller, body);
     }
@@ -198,7 +201,8 @@ public sealed class TasksActions(TasksService service, Func<DateTimeOffset>? clo
         if (input.Title != null) body["title"] = input.Title;
         if (input.Description != null) body["description"] = input.Description;
         if (!string.IsNullOrEmpty(input.Priority)) body["priority"] = Priority(input.Priority);
-        if (input.Due != null) body["dueAt"] = Due(input.Due);
+        if (input.ClearDue) body["dueAt"] = null;
+        else if (input.Due != null) body["dueAt"] = input.Due;
         if (input.Assignees != null) body["assignees"] = Strings(input.Assignees.Select(PersonName));
         if (input.AddAssignees is { Count: > 0 }) body["addAssignees"] = Strings(input.AddAssignees.Select(PersonName));
         if (input.RemoveAssignees is { Count: > 0 }) body["removeAssignees"] = Strings(input.RemoveAssignees.Select(PersonName));

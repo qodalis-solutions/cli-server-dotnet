@@ -68,6 +68,14 @@ public sealed partial class TasksService
     public async Task<JsonObject> MyWorkCountAsync(TasksCaller caller)
     {
         var access = await AccessAsync(caller);
+        // The day is not cached: it must not be yesterday's after midnight
+        JsonObject WithDay(JsonObject counts)
+        {
+            var own = (JsonObject)counts.DeepClone();
+            own["timeZone"] = TimeZone;
+            own["today"] = TasksWhen.BoundsOf(Now, TimeZone).Today;
+            return own;
+        }
         async Task<JsonObject> Run()
         {
             var q = MyWorkQueryOf(access, 0);
@@ -79,8 +87,8 @@ public sealed partial class TasksService
             var waiting = own["assigned"] + own["mentioned"] + provided.Totals.Values.Sum();
             return new JsonObject { ["total"] = waiting, ["totals"] = totals, ["unavailable"] = ArrayOf(provided.Unavailable.Select(s => (JsonNode?)JsonValue.Create(s))) };
         }
-        if (Cache == null) return await Run();
-        return await Cache.GetOrCreateAsync($"mywork-count:{access.Identity}", Run, new CliCacheOptions { Ttl = ListCacheSeconds, Tags = ["lists", .. access.UserId != null ? [$"mywork:{access.UserId}"] : Array.Empty<string>()] });
+        if (Cache == null) return WithDay(await Run());
+        return WithDay(await Cache.GetOrCreateAsync($"mywork-count:{access.Identity}", Run, new CliCacheOptions { Ttl = ListCacheSeconds, Tags = ["lists", .. access.UserId != null ? [$"mywork:{access.UserId}"] : Array.Empty<string>()] }));
     }
 
     /// <summary>

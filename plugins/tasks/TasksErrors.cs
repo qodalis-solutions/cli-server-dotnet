@@ -61,3 +61,9 @@ public sealed class StatusGoneException(string statusId) : Exception($"the statu
 {
     public string StatusId { get; } = statusId;
 }
+
+/// <summary>The store refused a label whose name is in use in its project (two writes of one name at the same moment).</summary>
+public sealed class NameTakenException(string name) : Exception($"the name {name} is taken")
+{
+    public string Name { get; } = name;
+}

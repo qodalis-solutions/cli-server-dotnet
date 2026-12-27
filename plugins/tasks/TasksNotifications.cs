@@ -104,8 +104,8 @@ public static class TasksNotifications
         var (title, message) = kind switch
         {
             "assigned" => ($"{who} assigned {c.Ref} to you", c.TaskTitle),
-            "mentioned" => ($"{who} mentioned you in {c.Ref}", c.Excerpt != null ? Clip(c.Excerpt, 300) : c.TaskTitle),
-            "comment" => ($"{who} commented on {c.Ref}", c.Excerpt != null ? Clip(c.Excerpt, 300) : c.TaskTitle),
+            "mentioned" => ($"{who} mentioned you in {c.Ref}", !string.IsNullOrEmpty(c.Excerpt) ? Clip(c.Excerpt, 300) : c.TaskTitle),
+            "comment" => ($"{who} commented on {c.Ref}", !string.IsNullOrEmpty(c.Excerpt) ? Clip(c.Excerpt, 300) : c.TaskTitle),
             "status" => ($"{who} moved {c.Ref} to {c.StatusName ?? "another status"}", c.TaskTitle),
             "due" => ($"{c.Ref} is due tomorrow", c.TaskTitle),
             _ => ($"{c.Ref} is overdue", day.Length > 0 ? $"{c.TaskTitle} (was due {day})" : c.TaskTitle),

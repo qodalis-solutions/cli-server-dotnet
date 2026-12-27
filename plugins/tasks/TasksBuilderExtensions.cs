@@ -65,9 +65,11 @@ namespace Qodalis.Cli.Plugin.Tasks
         }
 
         /// <summary>The tasks time zone (IANA): the calendar day for overdue, the due filters, My work and the reminders, whose job is registered with it (default: the server's).</summary>
+        /// <exception cref="ArgumentException">A name the platform does not know as a time zone (a mistake in code is not turned into UTC silently).</exception>
         public CliTasksBuilder SetTimeZone(string? timeZone)
         {
-            Zone = timeZone;
+            if (!string.IsNullOrWhiteSpace(timeZone) && !TasksWhen.IsTimeZone(timeZone)) throw new ArgumentException($"{timeZone} is not a time zone the platform knows", nameof(timeZone));
+            Zone = string.IsNullOrWhiteSpace(timeZone) ? null : timeZone.Trim();
             return this;
         }
 
@@ -211,7 +213,7 @@ namespace Qodalis.Cli.Plugin.Tasks
                         ctx.Properties["notified"] = r.Notified;
                         ctx.Properties["skipped"] = r.Skipped;
                     }),
-                    new CliJobOptions { Id = TasksJobs.RemindersId, Name = "Tasks: due and overdue reminders", Description = "Tells the assignees of the tasks due tomorrow and of those that became overdue", Group = "tasks", Tags = ["tasks"], Schedule = TasksJobs.RemindersSchedule, TimeZone = service.TimeZone });
+                    new CliJobOptions { Id = TasksJobs.RemindersId, Name = "Tasks: due and overdue reminders", Description = "Tells the assignees of the tasks due tomorrow and of those that became overdue", Group = "tasks", Tags = ["tasks"], Schedule = TasksJobs.RemindersSchedule, TimeZone = TasksWhen.JobZone(service.TimeZone) });
             }
             else
             {
@@ -264,7 +266,15 @@ namespace Qodalis.Cli.Plugin.Tasks
         {
             _stop?.Cancel();
             if (_loop != null) await _loop;
-            await service.WhenNotifiedAsync();
+            try
+            {
+                // Bounded by the host's patience: a notification stuck on a slow directory must not hang the shutdown
+                await service.WhenNotifiedAsync().WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                logger?.LogWarning("tasks: the host stopped before every notification was sent; the rest is dropped");
+            }
             // Copies: the jobs registry may call back while it unregisters (and the host stops services at the same time as the jobs plugin)
             var registered = _jobs.ToArray();
             _jobs.Clear();
@@ -298,7 +308,7 @@ namespace Qodalis.Cli.Extensions
     {
         /// <summary>
         /// Adds the tasks plugin: projects with a board and a list, tasks with a status, people, comments and a history, and one inbox per person (My work). The
-        /// API (<c>/api/v1/qcli/tasks</c>, gated by <c>tasks:use</c>; the service checks the project roles), the <c>task:*</c> events, the <c>todo</c> commands, the
+        /// API (<c>/api/v1/qcli/tasks</c>: any signed-in caller reaches it, and the service answers 403 without <c>tasks:use</c> or <c>tasks:admin</c> and checks the project roles), the <c>task:*</c> events, the <c>todo</c> commands, the
         /// <c>tasks_*</c> MCP tools, the daily cleanup and reminders jobs (the jobs plugin) and the Console's Tasks page when the package carries its build. Kept in memory
         /// (with a notice in "Needs attention") unless <c>AddTasksEfCore</c> sets a database store, in either order. Once per builder.
         /// </summary>
@@ -314,8 +324,7 @@ namespace Qodalis.Cli.Extensions
             builder.AddPermissionsOnce("tasks", p => p.Group("Tasks")
                 .Add(TasksNames.Use, "See the projects you are a member of and work on their tasks (what you may do depends on your role in each project)")
                 .Add(TasksNames.Admin, "Every project and task, whatever the membership; delete projects"));
-            // Any signed-in caller with tasks:use reaches the API; the service checks the project roles
-            builder.AddRoutePermission(TasksNames.Prefix, TasksNames.Use, TasksNames.Use);
+            // No route permission: an account with only tasks:admin must reach the API too (admin counts as use), and the service answers 403 with its own body; a signed-in caller is all the gate needs
             builder.Services.AddSingleton(sp => options.SettingsFn ?? (() => TasksSettings.Default));
             if (options.Store != null)
             {
