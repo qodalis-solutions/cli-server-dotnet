@@ -222,6 +222,58 @@ public sealed class NotificationServiceTests : IDisposable
     }
 
     [Fact]
+    public void TheFileIsWrittenAfterADelay_OneWriteForSeveralChanges_AndAtOnceByFlush()
+    {
+        var file = Path.Combine(TempDir(), "notifications.json");
+        var clock = new FakeTimeProvider();
+        var s = new CliNotificationService(new CliNotificationsOptions { File = file }, time: clock);
+        s.Notify(Input("a"));
+        s.Notify(Input("b"));
+        Assert.False(File.Exists(file), "the write is off the call that changed something");
+        clock.Advance(TimeSpan.FromMilliseconds(249));
+        Assert.False(File.Exists(file));
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(2, JsonNode.Parse(File.ReadAllText(file))!["items"]!.AsArray().Count);
+        s.Notify(Input("c"));
+        Assert.Equal(2, JsonNode.Parse(File.ReadAllText(file))!["items"]!.AsArray().Count);
+        s.Flush();
+        Assert.Equal(3, JsonNode.Parse(File.ReadAllText(file))!["items"]!.AsArray().Count);
+        // Nothing waiting: a flush writes nothing (and the timer that was waiting does nothing either)
+        File.Delete(file);
+        s.Flush();
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.False(File.Exists(file));
+    }
+
+    [Fact]
+    public void AtMostMaxItemsPerUserForEachRecipient_AndMaxItemsForEveryone_TheOldestDroppedFirst()
+    {
+        var clock = new Qodalis.Cli.Tests.Helpers.FakeTimeProvider();
+        var s = new CliNotificationService(new CliNotificationsOptions { MaxItems = 2, MaxItemsPerUser = 2 }, time: clock);
+        void Add(string key, params string[] users)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(5));
+            s.Notify(new CliNotificationInput { Key = key, Kind = "test", Severity = "info", Title = key, Message = key, AudienceUsers = users.Length == 0 ? null : users });
+        }
+        Add("a1", "ann");
+        Add("a2", "ann");
+        Add("a3", "ann");
+        Add("b1", "bob");
+        Add("e1");
+        Add("e2");
+        Add("e3");
+        // a shared notification stays while one recipient keeps it
+        Add("ab", "ann", "bob");
+        var keys = s.List(Alice, limit: 100).Items.Select(n => n.Key).ToList();
+        Assert.Equal(["e3", "e2"], keys.Where(k => k.StartsWith('e')));
+        var ann = s.List(new CliNotificationViewer("ann", _ => true), limit: 100).Items.Select(n => n.Key).ToList();
+        Assert.Equal(["ab", "a3"], ann.Where(k => !k.StartsWith('e')));
+        var bob = s.List(new CliNotificationViewer("bob", _ => true), limit: 100).Items.Select(n => n.Key).ToList();
+        Assert.Equal(["ab", "b1"], bob.Where(k => !k.StartsWith('e')));
+        Assert.Throws<ArgumentException>(() => new CliNotificationService(new CliNotificationsOptions { MaxItemsPerUser = 0 }));
+    }
+
+    [Fact]
     public void PersistsAcrossARestart_ReadAndDismissedStateIncluded()
     {
         var file = Path.Combine(TempDir(), "data", "notifications.json");
@@ -230,6 +282,7 @@ public sealed class NotificationServiceTests : IDisposable
         var b = s1.Notify(Input("b"));
         s1.MarkRead(Alice, a.Id);
         s1.Dismiss(Bob, b.Id);
+        s1.Flush();
         var saved = JsonNode.Parse(File.ReadAllText(file))!;
         Assert.Equal(1, saved["version"]!.GetValue<int>());
         Assert.Equal(2, saved["items"]!.AsArray().Count);
@@ -241,6 +294,7 @@ public sealed class NotificationServiceTests : IDisposable
         Assert.Equal((a.Id, true, "/plugins", 1), (again.Id, again.Read, again.Link, again.Data!["n"]!.GetValue<int>()));
         Assert.Empty(s2.List(Bob).Items);
         Assert.True(s2.Resolve("a"));
+        s2.Flush();
         Assert.Null(new CliNotificationService(new CliNotificationsOptions { File = file }).Get("a"));
     }
 
@@ -251,12 +305,14 @@ public sealed class NotificationServiceTests : IDisposable
         var old = new CliNotificationService(new CliNotificationsOptions { File = file });
         old.Notify(Input("kept"));
         old.Notify(Input("both", title: "From the file"));
+        old.Flush();
 
         var s = new CliNotificationService();
         s.Notify(Input("both", title: "Published before"));
         s.Configure(new CliNotificationsOptions { File = file });
         Assert.Equal("Published before", s.Get("both")!.Title);
         Assert.NotNull(s.Get("kept"));
+        s.Flush();
         Assert.Equal("Published before", new CliNotificationService(new CliNotificationsOptions { File = file }).Get("both")!.Title);
 
         // memory only

@@ -558,6 +558,7 @@ public sealed class NotificationsApiTests : IAsyncLifetime
         Assert.NotNull(h.Notifications.Get("from-builder"));
         Assert.Same(h.Notifications, h.Service<ICliNotifications>());
         // published before the file was known: saved in it all the same
+        h.Notifications.Flush();
         Assert.Contains("from-builder", File.ReadAllText(h.Notifications.FilePath!));
     }
 }

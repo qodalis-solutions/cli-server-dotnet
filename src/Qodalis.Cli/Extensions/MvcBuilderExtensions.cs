@@ -362,6 +362,7 @@ public static class MvcBuilderExtensions
             Persist = options.Persist,
             File = options.File ?? Path.Combine(cliBuilder.ServerPlugins.DataDir, CliNotificationsOptions.FileName),
             MaxItems = options.MaxItems,
+            MaxItemsPerUser = options.MaxItemsPerUser,
             MaxAgeDays = options.MaxAgeDays,
         });
     }
@@ -559,6 +560,8 @@ internal sealed class CliNotificationsStartup(CliNotificationService notificatio
     {
         // Taken once: a second stop (a host disposed while it stops) finds nothing to dispose
         Interlocked.Exchange(ref _subscription, null)?.Dispose();
+        // The file is written 250 ms after a change: the shutdown writes what is still waiting
+        notifications.Flush();
         return Task.CompletedTask;
     }
 }

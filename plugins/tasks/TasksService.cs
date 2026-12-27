@@ -420,7 +420,7 @@ public sealed partial class TasksService
         return new TaskRow(task, subtasks, parent);
     }
 
-    private async Task<JsonObject> TaskViewAsync(TaskRecord task) => (JsonObject)(await TaskViewsAsync([await RowOfAsync(task)], true))[0]!;
+    private async Task<JsonObject> TaskViewAsync(TaskRecord task) => (JsonObject)(await TaskViewsAsync([await RowOfAsync(task)], true))[0]!.DeepClone();
 
     // ------------------------------------------------------------------ events and the cache
 
