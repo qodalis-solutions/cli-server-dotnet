@@ -450,6 +450,12 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
         return (await l.Db.Set<TasksMemberEntity>().Where(m => m.Kind == kind && m.SubjectId == subjectId).ToListAsync()).Select(m => new MemberRecord(m.ProjectId, m.Kind, m.SubjectId, m.Role)).ToList();
     }
 
+    public async Task<IReadOnlyList<string>> MemberSubjectsAsync(string kind)
+    {
+        await using var l = await OpenAsync();
+        return await l.Db.Set<TasksMemberEntity>().Where(m => m.Kind == kind).Select(m => m.SubjectId).Distinct().OrderBy(s => s).ToListAsync();
+    }
+
     public async Task<IReadOnlyList<string>> RemoveMembersOfAsync(string kind, string subjectId)
     {
         return await RetryAsync<IReadOnlyList<string>>(async () =>

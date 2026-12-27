@@ -158,6 +158,11 @@ public sealed class InMemoryTasksStore : ITasksStore
         return Task.CompletedTask;
     }
 
+    public Task<IReadOnlyList<string>> MemberSubjectsAsync(string kind)
+    {
+        lock (_gate) return Done<IReadOnlyList<string>>([.. _members.Where(m => m.Kind == kind).Select(m => m.SubjectId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]);
+    }
+
     public Task<IReadOnlyList<string>> RemoveMembersOfAsync(string kind, string subjectId)
     {
         lock (_gate)

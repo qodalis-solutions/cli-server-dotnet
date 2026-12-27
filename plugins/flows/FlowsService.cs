@@ -418,6 +418,9 @@ public sealed partial class FlowsService
         return ended;
     }
 
+    /// <summary>Completes when the store is opened and migrated; throws when it cannot be opened.</summary>
+    public Task ReadyAsync(CancellationToken ct = default) => _store.ReadyAsync(ct);
+
     /// <summary>How many waiting runs <see cref="FailEventWaitsAsync"/> reads from the store at a time.</summary>
     public int WaitEndingPageSize { get; set; } = 100;
 

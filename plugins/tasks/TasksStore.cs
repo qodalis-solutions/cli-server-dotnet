@@ -253,6 +253,9 @@ public interface ITasksStore
     /// <summary>Removes a subject (a deleted flow) from the members of every project; answers the ids of the projects that had it.</summary>
     Task<IReadOnlyList<string>> RemoveMembersOfAsync(string kind, string subjectId);
 
+    /// <summary>The distinct subject ids of the members of this kind, in every project (the flows the plugin prunes the memberships of).</summary>
+    Task<IReadOnlyList<string>> MemberSubjectsAsync(string kind);
+
     /// <summary>Every membership of a subject (the projects a flow is a member of, and its role there).</summary>
     Task<IReadOnlyList<MemberRecord>> MembershipsOfAsync(string kind, string subjectId);
 

@@ -591,4 +591,14 @@ public abstract class TasksStoreContract : IAsyncLifetime
         // `run1` is the run of the first task only: `run12` is another run
         Assert.Equal(1, await Store.CountFlowTasksAsync(sourceRefPrefix: "run1"));
     }
+
+    [SkippableFact]
+    public async Task TheSubjectsOfAKind_AreDistinctAcrossProjects_AndListOnlyThatKind()
+    {
+        await MakeProjectAsync("AA", false, new MemberRecord("p-AA", "user", "ann", "admin"), new MemberRecord("p-AA", "flow", "f2", "member"), new MemberRecord("p-AA", "flow", "f1", "viewer"));
+        await MakeProjectAsync("BB", false, new MemberRecord("p-BB", "user", "ann", "admin"), new MemberRecord("p-BB", "flow", "f1", "member"));
+        Assert.Equal(["f1", "f2"], await Store.MemberSubjectsAsync("flow"));
+        Assert.Equal(["ann"], await Store.MemberSubjectsAsync("user"));
+        Assert.Empty(await Store.MemberSubjectsAsync("group"));
+    }
 }

@@ -11,6 +11,8 @@ internal sealed class FlowsNamesAdapter(FlowsService service) : IFlowsNames
 {
     public Task<IReadOnlyDictionary<string, string>> NamesAsync(IReadOnlyCollection<string> ids, CancellationToken cancellationToken = default) => service.FlowNamesAsync(ids, cancellationToken);
 
+    public Task WhenReadyAsync(CancellationToken cancellationToken = default) => service.ReadyAsync(cancellationToken);
+
     public Task<int> FailEventWaitsAsync(string flowId, string stepType, FlowStepErrorInfo error, Func<FlowWaitInfo, bool>? filter = null, CancellationToken cancellationToken = default) =>
         service.FailEventWaitsAsync(flowId, stepType, error, filter, cancellationToken);
 }

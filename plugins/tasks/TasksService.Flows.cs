@@ -151,6 +151,17 @@ public sealed partial class TasksService
         }
     }
 
+    // ------------------------------------------------------------------ stale memberships
+
+    /// <summary>What a prune of the memberships of flows that no longer exist did: the flows it took out of projects, the memberships removed, and why it did nothing when it did not.</summary>
+    public sealed record FlowPruneResult(int Flows, int Memberships, string? Skipped = null);
+
+    /// <summary>How long the prune waits for the flows plugin to be ready before it gives up until the next time.</summary>
+    public static readonly TimeSpan FlowsReadyTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>How many flow ids one lookup of the names asks about.</summary>
+    public const int PruneLookupPage = 200;
+
     // ------------------------------------------------------------------ My work providers
 
     private readonly List<IDisposable> _providerWatches = [];
@@ -180,4 +191,66 @@ public sealed partial class TasksService
             watches.Add(cache.InvalidateOn(type, _ => ["mywork"], "Drops the cached My work counts of the tasks plugin"));
         lock (_providerWatches) _providerWatches.AddRange(watches);
     }
+
+    private Task? _startupPrune;
+
+    /// <summary>Starts the prune that follows the start-up of the plugin (it waits for the flows plugin to be ready); never throws.</summary>
+    public void StartPruneInBackground() => _startupPrune = Task.Run(async () =>
+    {
+        try
+        {
+            await PruneStaleFlowMembersAsync();
+        }
+        catch (Exception err)
+        {
+            _options.Logger?.LogWarning("tasks: pruning the memberships of flows that no longer exist: {Message}", err.Message);
+        }
+    });
+
+    /// <summary>Completes when the prune that follows the start-up is done (immediately when none was started).</summary>
+    public Task WhenStartupPruneAsync() => _startupPrune ?? Task.CompletedTask;
+
+    /// <summary>
+    /// Takes out of the projects the members of kind <c>flow</c> whose flow no longer exists (it was deleted while the server was down, the plugin was not registered yet, or another
+    /// copy did it). It asks the flows plugin which of the ids exist only after the plugin says it is ready (its store opened and migrated; at most 30 seconds), in pages of
+    /// <see cref="PruneLookupPage"/> ids, and removes only when every answer succeeded: a plugin that is absent, not ready, that throws or whose store failed to open removes nothing
+    /// (it is logged; the next cleanup tries again). Never from an empty answer to a failed or partial call.
+    /// </summary>
+    public async Task<FlowPruneResult> PruneStaleFlowMembersAsync(CancellationToken ct = default)
+    {
+        var port = _options.Flows?.Invoke();
+        if (port == null) return new FlowPruneResult(0, 0, "the flows plugin is not there");
+        var ids = await _store.MemberSubjectsAsync("flow");
+        if (ids.Count == 0) return new FlowPruneResult(0, 0);
+        try
+        {
+            await port.WhenReadyAsync(ct).WaitAsync(FlowsReadyTimeout, _options.Time ?? TimeProvider.System, ct);
+        }
+        catch (Exception err) when (err is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            var why = err is TimeoutException ? "the flows plugin was not ready within 30 seconds" : $"the flows plugin is not ready: {err.Message}";
+            _options.Logger?.LogWarning("tasks: not pruning the memberships of flows that no longer exist, {Why}; the next cleanup tries again", why);
+            return new FlowPruneResult(0, 0, why);
+        }
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            for (var at = 0; at < ids.Count; at += PruneLookupPage)
+                foreach (var id in (await port.NamesAsync([.. ids.Skip(at).Take(PruneLookupPage)], ct)).Keys) found.Add(id);
+        }
+        catch (Exception err) when (err is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _options.Logger?.LogWarning("tasks: not pruning the memberships of flows that no longer exist, the lookup of the flows failed: {Message}; the next cleanup tries again", err.Message);
+            return new FlowPruneResult(0, 0, $"the lookup of the flows failed: {err.Message}");
+        }
+        var missing = ids.Where(id => !found.Contains(id)).ToList();
+        if (missing.Count == 0) return new FlowPruneResult(0, 0);
+        var removed = await RemoveFlowsFromProjectsAsync(missing);
+        foreach (var project in await _store.GetProjectsAsync([.. removed.Keys]))
+            _options.Logger?.LogInformation("tasks: removed {Count} memberships of flows that no longer exist from the project {Project}", removed[project.Id], project.Key);
+        return new FlowPruneResult(missing.Count, removed.Values.Sum());
+    }
+
+    /// <summary>The removal of the deleted tasks and the prune of the memberships of flows that are gone: what the daily job <c>tasks.cleanup</c> does.</summary>
+    public async Task<(int Removed, FlowPruneResult Pruned)> DailyCleanupAsync(CancellationToken ct = default) => (await CleanupAsync(), await PruneStaleFlowMembersAsync(ct));
 }

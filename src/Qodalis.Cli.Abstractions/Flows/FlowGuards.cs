@@ -59,4 +59,11 @@ public interface IFlowsNames
     /// <paramref name="error"/>. <paramref name="filter"/> judges a wait by what it says of itself; without it all of the flow's waits end. Answers how many ended.
     /// </summary>
     Task<int> FailEventWaitsAsync(string flowId, string stepType, FlowStepErrorInfo error, Func<FlowWaitInfo, bool>? filter = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Completes when the flows plugin can answer <see cref="NamesAsync"/> truthfully: its store is opened and migrated. Throws when the store cannot be opened, and may never
+    /// complete while it is not ready: a caller that must not act on a missing answer (the tasks plugin pruning memberships of flows that no longer exist) waits for it, with a limit,
+    /// before it asks which ids exist.
+    /// </summary>
+    Task WhenReadyAsync(CancellationToken cancellationToken = default);
 }

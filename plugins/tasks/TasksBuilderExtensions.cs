@@ -26,6 +26,7 @@ namespace Qodalis.Cli.Plugin.Tasks
         internal Func<ITasksDirectory?>? DirectoryFn { get; private set; }
         internal Func<AuditEntry, CancellationToken, Task>? AuditFn { get; private set; }
         internal Func<DateTimeOffset>? ClockFn { get; private set; }
+        internal TimeProvider? TimeFn { get; private set; }
         internal bool BackgroundWork { get; private set; } = true;
         internal bool ConsolePage { get; private set; } = true;
         internal int MyWorkTimeout { get; private set; } = 2000;
@@ -78,6 +79,13 @@ namespace Qodalis.Cli.Plugin.Tasks
         public CliTasksBuilder SetClock(Func<DateTimeOffset> clock)
         {
             ClockFn = clock;
+            return this;
+        }
+
+        /// <summary>The timers the service waits with (tests give a fake provider).</summary>
+        public CliTasksBuilder SetTimeProvider(TimeProvider time)
+        {
+            TimeFn = time;
             return this;
         }
 
@@ -202,11 +210,18 @@ namespace Qodalis.Cli.Plugin.Tasks
                 logger?.LogWarning("tasks: the storage is not ready: {Message}", err.Message);
                 return;
             }
+            // Flows that were deleted while nobody listened leave the projects once the flows plugin is ready (nothing happens without it)
+            service.StartPruneInBackground();
             if (!background) return;
             if (jobs != null)
             {
-                Register(new TasksJob(async ctx => ctx.Properties["removed"] = await service.CleanupAsync()),
-                    new CliJobOptions { Id = TasksJobs.CleanupId, Name = "Tasks: remove deleted tasks", Description = "Removes for good the tasks deleted more than the retention ago", Group = "tasks", Tags = ["tasks"], Schedule = TasksJobs.CleanupSchedule });
+                Register(new TasksJob(async ctx =>
+                    {
+                        var (removed, pruned) = await service.DailyCleanupAsync();
+                        ctx.Properties["removed"] = removed;
+                        ctx.Properties["prunedFlowMemberships"] = pruned.Memberships;
+                    }),
+                    new CliJobOptions { Id = TasksJobs.CleanupId, Name = "Tasks: remove deleted tasks", Description = "Removes for good the tasks deleted more than the retention ago, and the memberships of flows that no longer exist", Group = "tasks", Tags = ["tasks"], Schedule = TasksJobs.CleanupSchedule });
                 Register(new TasksJob(async ctx =>
                     {
                         var r = await service.SendDueRemindersAsync();
@@ -252,7 +267,7 @@ namespace Qodalis.Cli.Plugin.Tasks
                     await Task.Delay(TimeSpan.FromDays(1), ct);
                     try
                     {
-                        await service.CleanupAsync();
+                        await service.DailyCleanupAsync(ct);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
@@ -353,6 +368,7 @@ namespace Qodalis.Cli.Extensions
                     Directory = directory,
                     Settings = settings,
                     Clock = options.ClockFn,
+                    Time = options.TimeFn,
                     Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Tasks"),
                     Audit = entry => audit(entry, CancellationToken.None),
                     MyWorkTimeoutMs = options.MyWorkTimeout,

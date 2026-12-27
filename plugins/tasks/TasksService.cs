@@ -42,6 +42,10 @@ public sealed class TasksServiceOptions
     public Func<ITasksDirectory?>? Directory { get; init; }
     public Func<TasksSettings>? Settings { get; init; }
     public Func<DateTimeOffset>? Clock { get; init; }
+
+    /// <summary>The timers of the service (how long the prune of stale flow memberships waits for the flows plugin); tests give a fake one.</summary>
+    public TimeProvider? Time { get; init; }
+
     public ILogger? Logger { get; init; }
     public Func<AuditEntry, Task>? Audit { get; init; }
 
@@ -132,15 +136,41 @@ public sealed partial class TasksService
     public async Task OnFlowDeletedAsync(string flowId)
     {
         if (flowId.Length == 0) return;
+        await RemoveFlowsFromProjectsAsync([flowId]);
+    }
+
+    /// <summary>
+    /// The one path of taking flows out of the projects, for a flow that is deleted now and for the prune of flows that were deleted while nobody listened: the membership rows, the
+    /// parked <c>tasks.wait</c> waits of the flows, the cached answers, the event of each project that changed. Answers the memberships removed by project id; idempotent, so a copy that
+    /// arrives second finds nothing to remove.
+    /// </summary>
+    private async Task<Dictionary<string, int>> RemoveFlowsFromProjectsAsync(IReadOnlyList<string> flowIds)
+    {
         _restricted.Clear();
-        var projectIds = await _store.RemoveMembersOfAsync("flow", flowId);
-        if (projectIds.Count == 0) return;
+        var removed = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var flowId in flowIds)
+            foreach (var projectId in await _store.RemoveMembersOfAsync("flow", flowId)) removed[projectId] = removed.GetValueOrDefault(projectId) + 1;
+        // The waits of a flow that is gone end too (its runs are cancelled by the flows plugin on a live deletion; after a missed one they are still parked)
+        if (_options.Flows?.Invoke() is { } port)
+            foreach (var flowId in flowIds)
+            {
+                try
+                {
+                    await port.FailEventWaitsAsync(flowId, "tasks.wait", new FlowStepErrorInfo("forbidden", "the flow no longer exists"));
+                }
+                catch (Exception err)
+                {
+                    _options.Logger?.LogWarning("tasks: ending the waits of flow {Flow}: {Message}", flowId, err.Message);
+                }
+            }
+        if (removed.Count == 0) return removed;
         var access = await AccessAsync(TasksCaller.System);
-        foreach (var project in await _store.GetProjectsAsync(projectIds))
+        foreach (var project in await _store.GetProjectsAsync([.. removed.Keys]))
         {
             var members = await _store.GetMembersAsync(project.Id);
             await EmitAsync("task:project-changed", access, new ProjectContext(project, members, "admin", false), new EventData(Fields: ["members"]));
         }
+        return removed;
     }
 
     private DateTimeOffset Now => _options.Clock?.Invoke() ?? DateTimeOffset.UtcNow;
