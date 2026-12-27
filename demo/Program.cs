@@ -501,6 +501,7 @@ builder.Services
 // The people of the example flows' tasks: groups finance and it, users ann and bob (password demo)
 builder.Services.AddHostedService<DemoUsersSeed>();
 builder.Services.AddHostedService<DemoTasksSeed>();
+builder.Services.AddHostedService<DemoFlowTasksSeed>();
 builder.Services.AddHostedService<DemoEventsHost>();
 
 builder.Services.AddEndpointsApiExplorer();
