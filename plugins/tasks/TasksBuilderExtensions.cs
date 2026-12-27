@@ -265,9 +265,23 @@ namespace Qodalis.Cli.Plugin.Tasks
             _stop?.Cancel();
             if (_loop != null) await _loop;
             await service.WhenNotifiedAsync();
-            foreach (var id in _jobs) jobs?.Unregister(id);
-            foreach (var s in _subscriptions) s.Dispose();
+            // Copies: the jobs registry may call back while it unregisters (and the host stops services at the same time as the jobs plugin)
+            var registered = _jobs.ToArray();
+            _jobs.Clear();
+            foreach (var id in registered)
+            {
+                try
+                {
+                    jobs?.Unregister(id);
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+                {
+                    logger?.LogDebug("tasks: the job {Id} was already gone: {Message}", id, ex.Message);
+                }
+            }
+            var subscriptions = _subscriptions.ToArray();
             _subscriptions.Clear();
+            foreach (var s in subscriptions) s.Dispose();
         }
     }
 
