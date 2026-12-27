@@ -93,6 +93,7 @@ internal sealed class DataLeaf : CliCommandProcessor, ICliOutputCommandProcessor
     private readonly DataLeafSpec _spec;
     private readonly Func<DataExplorerFacade?> _facade;
     private readonly string _path;
+    private readonly Dictionary<string, string> _declared;
 
     public DataLeaf(DataLeafSpec spec, Func<DataExplorerFacade?> facade, string path)
     {
@@ -104,6 +105,7 @@ internal sealed class DataLeaf : CliCommandProcessor, ICliOutputCommandProcessor
         Aliases = spec.Aliases;
         Documentation = $"Usage: data {path} {spec.Usage}\n\n{spec.Documentation ?? spec.Description}";
         Parameters = [.. spec.Parameters ?? [], DataCommandProcessor.JsonParam];
+        _declared = DeclaredNames(Parameters);
         Examples = spec.Examples;
         AcceptsRawInput = true;
         Module = "data";
@@ -116,6 +118,7 @@ internal sealed class DataLeaf : CliCommandProcessor, ICliOutputCommandProcessor
     {
         var facade = _facade();
         var json = Bool(command, "json");
+        Dictionary<string, object>? typedArgs = null;
         int Usage(string message)
         {
             if (json) output.Text(DataCommandText.Json(new JsonObject { ["error"] = message, ["errorCode"] = "usage" }));
@@ -133,12 +136,13 @@ internal sealed class DataLeaf : CliCommandProcessor, ICliOutputCommandProcessor
         }
         try
         {
-            if (Flag(command, "yes", "y") != null)
+            if (GaveYes(command))
                 throw new DataUsageException("--yes does not exist on the server: a statement that changes data runs only with --confirm <token> of the answer that listed it.");
             // An option the sub-command does not declare is a mistake (`--max-row`), never ignored: the request would run with other limits than were asked
-            var known = new HashSet<string>(Parameters!.SelectMany(p => new[] { p.Name }.Concat(p.Aliases ?? [])), StringComparer.OrdinalIgnoreCase);
-            var unknown = command.Args?.Keys.Where(k => !known.Contains(k)).Select(k => $"--{k}").Distinct().ToList() ?? [];
+            var (unknown, args) = CheckOptions(command, _declared);
             if (unknown.Count > 0) throw new DataUsageException($"unknown option {string.Join(", ", unknown)}");
+            typedArgs = command.Args;
+            command.Args = args;
             var env = new DataEnv
             {
                 Facade = facade,
@@ -162,6 +166,10 @@ internal sealed class DataLeaf : CliCommandProcessor, ICliOutputCommandProcessor
             else output.Error(message);
             return DataCommandExit.Failed;
         }
+        finally
+        {
+            if (typedArgs != null) command.Args = typedArgs;
+        }
     }
 }
 
@@ -180,6 +188,7 @@ internal sealed class DataSavedProcessor : CliCommandProcessor, ICliOutputComman
 
     public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
+        if (DataCommandProcessor.RefuseUnknownInGroup(command, output, "data saved <sub-command>") is { } refused) return Task.FromResult(refused);
         output.Info("Saved queries: data saved list | show <id> | create <name> <text...> | update <id> | delete <id> | run <id>");
         return Task.FromResult(DataCommandExit.Ok);
     }
@@ -235,6 +244,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
     private static readonly CliCommandParameterDescriptor ConfirmParam = Param("confirm", "The token of the answer that listed what a statement would change (single use, 5 minutes); runs exactly that request");
     private static readonly CliCommandParameterDescriptor StatementParam = Param("statement", "For a script: the number of the statement to run (from 0), or all (default)");
     private static readonly CliCommandParameterDescriptor MaxRowsParam = Param("max-rows", "At most this many rows (can only lower the source cap)", CommandParameterType.Number);
+    private static readonly CliCommandParameterDescriptor QueryParam = Param("query", "The query text, instead of writing it after the source");
     private static readonly CliCommandParameterDescriptor PageParam = Param("page", "Page number, from 1", CommandParameterType.Number);
     private static readonly CliCommandParameterDescriptor SizeParam = Param("size", "Rows or items per page", CommandParameterType.Number);
     private static readonly CliCommandParameterDescriptor CursorParam = Param("cursor", "Continue after this cursor (sources that page by cursor): the next cursor of the previous answer");
@@ -281,8 +291,24 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
     public override bool? ExposeToMcp { get; set; } = false;
 
     /// <summary><c>data</c> alone lists the sub-commands.</summary>
+    /// <summary>The group commands (<c>data</c>, <c>data saved</c>) only list their sub-commands, so <c>--json</c> is the one option they know.</summary>
+    internal static int? RefuseUnknownInGroup(CliProcessCommand command, ICliOutput output, string usage)
+    {
+        var (unknown, _) = CheckOptions(command, DeclaredNames([JsonParam]));
+        if (unknown.Count == 0) return null;
+        var message = $"unknown option {string.Join(", ", unknown)}";
+        if (Bool(command, "json")) output.Text(DataCommandText.Json(new JsonObject { ["error"] = message, ["errorCode"] = "usage" }));
+        else
+        {
+            output.Error(DataCommandText.Safe(message));
+            output.Info($"Usage: {usage}");
+        }
+        return DataCommandExit.Usage;
+    }
+
     public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)
     {
+        if (RefuseUnknownInGroup(command, output, "data <sub-command>") is { } refused) return Task.FromResult(refused);
         output.Info("Usage: data <sub-command>. Sub-commands: " + string.Join(", ", Processors!.Select(p => p.Command)) + ". Run `help data` for the details.");
         return Task.FromResult(DataCommandExit.Ok);
     }
@@ -508,7 +534,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
             Documentation =
                 "Run a query or a script. The source's read-only rule, allowed objects, masked columns, row cap and rate limit apply. A statement that changes data is NOT run on the first call: the answer lists what it would change and a token, and the exit code is 2. "
                 + "Run the same command again with --confirm <token> (the identical source, text and parameters) to run it; the token is single use and valid for 5 minutes. There is no --yes. Write the text in quotes when it holds characters the terminal reads (quotes, ;, --).",
-            Parameters = [ParamParam, MaxRowsParam, StatementParam, RequestIdParam, ConfirmParam],
+            Parameters = [QueryParam, ParamParam, MaxRowsParam, StatementParam, RequestIdParam, ConfirmParam],
             Examples =
             [
                 new("data query main \"select id, name from users where id = @id\" --param id:integer=42", "A query with a typed parameter"),
@@ -533,7 +559,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
             });
         })
         {
-            Parameters = [ParamParam, RequestIdParam],
+            Parameters = [QueryParam, ParamParam, RequestIdParam],
             Examples = [new("data explain main \"select * from users where email = @e\" --param e=a@x.io", "The plan of one query")],
         });
 
@@ -577,7 +603,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
                 Param("object", "Export all rows of this object instead of a query"),
                 Param("format", "csv (default), json or ndjson", defaultValue: "csv", allowed: ["csv", "json", "ndjson"]),
                 Param("max-rows", "Most rows to return, 1 to 10000 (default 1000)", CommandParameterType.Number),
-                ParamParam, RequestIdParam,
+                QueryParam, ParamParam, RequestIdParam,
             ],
             Examples =
             [
@@ -764,7 +790,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
         })
         {
             Documentation = "Saves a query. --param values become the default parameters of the saved query (text, or name:json=... / name:boolean=...). Give --source, or --language for a query any source of that language may run.",
-            Parameters = savedFlags,
+            Parameters = [.. savedFlags, QueryParam],
             Examples = [new("data saved create \"Active users\" \"select * from users where active = 1\" --source main", "A private saved query")],
         }, "saved ");
 

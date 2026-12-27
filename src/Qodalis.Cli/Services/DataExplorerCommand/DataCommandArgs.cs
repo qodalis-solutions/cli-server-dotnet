@@ -51,6 +51,66 @@ internal static partial class DataCommandArgs
         _ => Convert.ToString(value, CultureInfo.InvariantCulture),
     };
 
+    /// <summary>An option name as it is compared: without case and dashes (<c>--maxRows</c> is <c>--max-rows</c>).</summary>
+    private static string Normalized(string name) => name.Replace("-", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
+
+    /// <summary>The options among the words, each by its name with the dashes as typed (<c>z</c> is <c>-z</c>, <c>Max-Row</c> is <c>--Max-Row</c>), in the order given.</summary>
+    private static Dictionary<string, string> TypedOptions(IEnumerable<string> words)
+    {
+        var typed = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var word in words)
+        {
+            var option = TypedOption().Match(word);
+            if (option.Success && !typed.ContainsKey(option.Groups[2].Value)) typed[option.Groups[2].Value] = option.Groups[1].Value + option.Groups[2].Value;
+        }
+        return typed;
+    }
+
+    [GeneratedRegex(@"^(--?)([A-Za-z][\w-]*)(=|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex TypedOption();
+
+    /// <summary>The spellings an option goes by (the declared name and its aliases), each by its comparable name.</summary>
+    public static Dictionary<string, string> DeclaredNames(IEnumerable<ICliCommandParameterDescriptor>? parameters)
+    {
+        var declared = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var p in parameters ?? [])
+            foreach (var name in new[] { p.Name }.Concat(p.Aliases ?? []))
+                declared[Normalized(name)] = name;
+        return declared;
+    }
+
+    /// <summary>
+    /// The options of a command line against the declared ones (<paramref name="declared"/>: comparable name to declared name). Returns the unknown ones,
+    /// as typed (<c>-z</c>, <c>--zz</c>), once each in the order given, and the given ones under their declared names (<c>maxRows</c> as <c>max-rows</c>),
+    /// so every reader finds what was typed. The raw line is read as well as the parsed args: a client that kept <c>--name=value</c> as text still has its
+    /// mistake found. Words after a <c>--</c> are not options, whatever the client made of them; <c>value</c> is the positional text some callers keep
+    /// under that name, unless <c>--value</c> was typed.
+    /// </summary>
+    public static (List<string> Unknown, Dictionary<string, object> Args) CheckOptions(CliProcessCommand command, IReadOnlyDictionary<string, string> declared)
+    {
+        var words = CliValueHelpers.SplitShellWords(command.RawCommand ?? string.Empty);
+        var end = words.IndexOf("--");
+        var onLine = TypedOptions(end < 0 ? words : words.Take(end));
+        var afterTerminator = TypedOptions(end < 0 ? [] : words.Skip(end + 1));
+        var unknown = onLine.Where(o => !declared.ContainsKey(Normalized(o.Key))).Select(o => o.Value).ToList();
+        var args = new Dictionary<string, object>();
+        foreach (var (key, value) in command.Args ?? [])
+        {
+            if (declared.TryGetValue(Normalized(key), out var name))
+            {
+                if (!args.ContainsKey(name) || key == name) args[name] = value;
+            }
+            else if (onLine.ContainsKey(key) || afterTerminator.ContainsKey(key)) continue;
+            else if (key == "value") args[key] = value;
+            else unknown.Add(key.Length == 1 ? $"-{key}" : $"--{key}");
+        }
+        return ([.. unknown.Distinct()], args);
+    }
+
+    /// <summary>Whether <c>--yes</c> or <c>-y</c> was given (a name compared without case).</summary>
+    public static bool GaveYes(CliProcessCommand command) =>
+        (command.Args ?? []).Any(a => Normalized(a.Key) is "yes" or "y" && a.Value != null && !(a.Value is JsonElement { ValueKind: JsonValueKind.Null }));
+
     /// <summary>A text flag: absent is <c>null</c>; a flag without a value is a mistake.</summary>
     public static string? Text(CliProcessCommand command, params string[] names)
     {

@@ -200,6 +200,10 @@ builder.Services
         // The databases plugin over the demo's SQLite file (as the Node demo's addDatabase('demo', ...)): `databases:demo` is in the health list, `databases` in the terminal and the Console
         cli.AddDatabases(d => d.AddDatabase("demo", db => db.UseConnection(_ => new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Environment.GetEnvironmentVariable("QCLI_DEMO_DB") ?? "demo.db"}"))));
 
+        // The data explorer's own plugin entry (as the Node and Python demos mount it): besides the rules every source follows it keeps the saved queries,
+        // so `data saved ...`, the Console's saved queries and the 18 `data_*` MCP tools work as on the other servers
+        cli.AddPlugin<Qodalis.Cli.Plugins.DataExplorerPluginEntry>();
+
         cli.AddDataExplorerSql("Data Source=demo.db", options =>
         {
             options.Name = "demo-sqlite";

@@ -859,4 +859,157 @@ public sealed class DataCommandTests(DataCommandFixture f) : IClassFixture<DataC
         Assert.True(rest.ExitCode == 0, rest.Text);
         Assert.DoesNotContain("unknown option", rest.Text);
     }
+
+    // ── The options of the data command, the same on the three servers ──
+
+    private static readonly Dictionary<string, string> DeclaredOptions = new()
+    {
+        ["sources"] = "json",
+        ["schema"] = "json",
+        ["objects"] = "cursor,json,kind,namespace,page,search(q),size",
+        ["describe"] = "json",
+        ["count"] = "json",
+        ["browse"] = "cursor,desc,fields,json,page,request-id,size,sort",
+        ["query"] = "confirm,json,max-rows,param,query,request-id,statement",
+        ["explain"] = "json,param,query,request-id",
+        ["cancel"] = "json",
+        ["export"] = "format,json,max-rows,object,param,query,request-id",
+        ["relations"] = "json,limit,namespace,search(q)",
+        ["access"] = "json,page,refresh,search(q),size",
+        ["saved list"] = "json,page,scope,search(q),size,source",
+        ["saved show"] = "json",
+        ["saved create"] = "description,json,language,param,query,shared,source",
+        ["saved update"] = "clear-source,description,expected-version(version),json,language,name,param,query,shared,source",
+        ["saved delete"] = "json",
+        ["saved run"] = "confirm,json,max-rows,name,param,request-id,source,statement",
+    };
+
+    [Fact]
+    public void TheDeclaredOptionsOfThe18SubCommands_AreTheSameListOnEveryServer()
+    {
+        var declared = new Dictionary<string, string>();
+        foreach (var path in DeclaredOptions.Keys)
+        {
+            var leaf = f.Registry.FindProcessor("data", path.Split(' '))!;
+            declared[path] = string.Join(',', leaf.Parameters!.Select(p => p.Aliases?.Any() == true ? $"{p.Name}({string.Join('|', p.Aliases.OrderBy(a => a, StringComparer.Ordinal))})" : p.Name).OrderBy(n => n, StringComparer.Ordinal));
+        }
+        Assert.Equal(DeclaredOptions, declared);
+    }
+
+    [Theory]
+    [InlineData("data", "Usage: data <sub-command>")]
+    [InlineData("data saved", "Usage: data saved <sub-command>")]
+    public async Task TheGroupCommands_RefuseAnUnknownOption_AndKnowOnlyJson(string group, string usage)
+    {
+        var r = await Run($"{group} --bogus");
+        Assert.Equal(2, r.ExitCode);
+        Assert.Contains("unknown option --bogus", r.Plain);
+        Assert.Contains(usage, r.Plain);
+        Assert.Equal(0, (await Run($"{group} --json")).ExitCode);
+        Assert.Equal(0, (await Run(group)).ExitCode);
+        foreach (var other in new[] { "--yes", "--query x", "--max-rows 2", "-z" })
+            Assert.Equal(2, (await Run($"{group} {other}")).ExitCode);
+        var json = await Run($"{group} --bogus --json");
+        Assert.Equal(2, json.ExitCode);
+        Assert.Equal("unknown option --bogus", json.JsonText!["error"]!.GetValue<string>());
+        Assert.Equal("usage", json.JsonText!["errorCode"]!.GetValue<string>());
+        Assert.Contains("unknown option --aa, --bb", (await Run($"{group} --aa --bb")).Plain);
+    }
+
+    [Fact]
+    public async Task Query_IsReadDeclaredAndNotRefused()
+    {
+        Assert.Equal(1, (await Run("data query lite --query \"select 1 as n\"")).Tables[0]["rows"]![0]![0]!.GetValue<int>());
+        Assert.Equal(0, (await Run("data explain lite --query \"select 1 as n\"")).ExitCode);
+        var exported = await Run("data export lite --query \"select id from notes order by id\" --format csv");
+        Assert.Equal(0, exported.ExitCode);
+        Assert.Contains("id", exported.Plain);
+        var created = await Run("data saved create q-opt --query \"select 2 as n\" --source lite");
+        Assert.Equal(0, created.ExitCode);
+        Assert.DoesNotContain("unknown option", created.Plain);
+        var twice = await Run("data query lite \"select 1\" --query \"select 2\"");
+        Assert.Equal(2, twice.ExitCode);
+        Assert.Contains("Give the text as arguments or with --query, not both.", twice.Plain);
+        var bare = await Run("data query lite --query");
+        Assert.Equal(2, bare.ExitCode);
+        Assert.Contains("--query needs a value.", bare.Plain);
+        foreach (var line in new[] { "data sources --query x", "data schema lite --query x", "data count lite notes --query x" })
+        {
+            var r = await Run(line);
+            Assert.Equal(2, r.ExitCode);
+            Assert.Contains("unknown option --query", r.Plain);
+        }
+    }
+
+    [Fact]
+    public async Task AnUnknownOption_IsPrintedTheWayItWasTyped()
+    {
+        Assert.Contains("unknown option -z", (await Run("data sources -z")).Plain);
+        Assert.Contains("unknown option --zz", (await Run("data sources --zz")).Plain);
+        Assert.Contains("unknown option --zz, -z", (await Run("data sources --zz -z --zz")).Plain);
+        Assert.Equal("unknown option -z", (await Run("data sources -z --json")).JsonText!["error"]!.GetValue<string>());
+        Assert.Contains("unknown option --Bad-Name", (await Run("data sources --Bad-Name")).Plain);
+        Assert.Contains("unknown option -q", (await Run("data sources -q note")).Plain);
+    }
+
+    [Fact]
+    public async Task NamesAreComparedWithoutCaseAndDashes_AndReadTheSameWay()
+    {
+        foreach (var spelling in new[] { "--max-rows", "--maxRows", "--MAX-ROWS", "--maxrows", "--Max-Rows" })
+        {
+            var r = await Run($"data query lite \"select id from notes order by id\" {spelling} 1");
+            Assert.True(r.ExitCode == 0, $"{spelling}: {r.Plain}");
+            Assert.Single(r.Tables[0]["rows"]!.AsArray());
+        }
+        Assert.Contains("unknown option --max_rows", (await Run("data query lite \"select id from notes\" --max_rows 1")).Plain);
+        Assert.Equal(0, (await Run("data query lite \"select 1\" --requestId r1")).ExitCode);
+        var desc = await Run("data browse lite notes --sort id --Desc");
+        Assert.Equal(0, desc.ExitCode);
+        Assert.True(Col(desc.Tables[0], 0)[0]!.GetValue<long>() > 1, "descending: the highest id first");
+        Assert.Empty((await Run("data objects lite --SEARCH nothing-like-it")).Tables[0]["rows"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task ParamAndValue_AreOptionsOnlyWhereTheyAreDeclared()
+    {
+        foreach (var line in new[] { "data sources", "data schema lite", "data objects lite", "data describe lite notes", "data count lite notes", "data browse lite notes", "data cancel x", "data relations lite", "data access lite", "data saved list", "data saved show x", "data saved delete x" })
+        {
+            var r = await Run($"{line} --param a=1");
+            Assert.True(r.ExitCode == 2 && r.Plain.Contains("unknown option --param"), line);
+        }
+        Assert.Equal(0, (await Run("data query lite \"select :a as a\" --param a=1")).ExitCode);
+        Assert.Contains("unknown option --value", (await Run("data sources --value x")).Plain);
+        Assert.Contains("unknown option --value", (await Run("data query lite \"select 1\" --value x")).Plain);
+        Assert.Equal(0, (await Run("data query lite \"select 1\"")).ExitCode);
+    }
+
+    [Fact]
+    public async Task Yes_IsAnsweredBeforeAnUnknownOption_AndAMistypedConfirmRunsAndListsNothing()
+    {
+        foreach (var line in new[] { "data query lite \"select 1\" --yes --bogus", "data query lite \"select 1\" --bogus --yes", "data query lite \"select 1\" -y --bogus", "data query lite \"select 1\" --Yes --bogus" })
+        {
+            var r = await Run(line);
+            Assert.True(r.ExitCode == 2 && r.Plain.Contains("--yes does not exist on the server") && !r.Plain.Contains("unknown option"), line);
+        }
+        foreach (var line in new[] { "data query lite \"delete from notes where id = 1\" --confirmm abc", "data query lite \"delete from notes where id = 1\" --Confirm=abc --bogus", "data query lite \"delete from notes where id = 1\" --confirmm abc --json" })
+        {
+            var r = await Run(line);
+            Assert.True(r.ExitCode == 2 && (r.Plain + r.Text).Contains("unknown option"), line);
+            foreach (var word in new[] { "Token", "confirmation", "Statement" }) Assert.DoesNotContain(word, r.Plain + r.Text);
+            Assert.Empty(r.Tables);
+        }
+        Assert.Single((await Run("data query lite \"select id from notes where id = 1\"")).Tables[0]["rows"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task WordsAfterADoubleDashAreNotOptions_EvenForAClientThatParsedThem_AndNameEqualsValueIsFoundOnTheRawLine()
+    {
+        var r = await Run("data schema lite --before -- --after");
+        Assert.Contains("unknown option --before", r.Plain);
+        Assert.DoesNotContain("--after", r.Plain);
+        Assert.DoesNotContain("unknown option", (await Run("data schema lite -- --not-an-option")).Plain);
+        var several = await Run("data schema lite --foo --bar=1 --foo");
+        Assert.Equal(2, several.ExitCode);
+        Assert.Contains("unknown option --foo, --bar", several.Plain);
+    }
 }
