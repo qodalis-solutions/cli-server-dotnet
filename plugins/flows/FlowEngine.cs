@@ -1042,7 +1042,7 @@ public sealed class FlowEngine
             var port = delivered != null ? FlowModel.Text(delivered, "port") ?? "out" : "timeout";
             var signalled = delivered != null ? delivered["output"]?.DeepClone() : new JsonObject { ["timedOut"] = true };
             // The step left by its timeout: its wait row is of no use, and stays only until the run ends otherwise
-            if (delivered == null && (node.Type == "control.waitForEvent" || _options.Registry.Get(node.Type)?.ParksOnEvents == true)) await DeleteEventWaitsAsync(w.Run.Id, node.Id);
+            if (delivered == null && (node.Type == "control.waitForEvent" || _options.Registry.Get(node.Type)?.ParksOnEvents == true)) await DeleteEventWaitsAsync(w.Run.Id, node.Id, tok.Visit);
             if (w.Run.Debug)
             {
                 TraceEvent(w, row, "resumed", delivered != null ? $"signal: {port}" : "timer");
@@ -1143,11 +1143,11 @@ public sealed class FlowEngine
         if (ok && cleanUp) _options.OnRunEnd?.Invoke(w.Run, flags);
     }
 
-    private async Task DeleteEventWaitsAsync(string runId, string? stepId = null)
+    private async Task DeleteEventWaitsAsync(string runId, string? stepId = null, int? visit = null)
     {
         try
         {
-            await _store.DeleteEventWaitsOfRunAsync(runId, stepId);
+            await _store.DeleteEventWaitsOfRunAsync(runId, stepId, default, visit?.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
