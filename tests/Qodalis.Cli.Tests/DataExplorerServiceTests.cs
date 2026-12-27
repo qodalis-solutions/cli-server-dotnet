@@ -19,6 +19,7 @@ internal sealed class HangingDataExplorerProvider(bool listens = false) : IDataE
         listens ? Task.Delay(Timeout.Infinite, cancellationToken).ContinueWith<DataExplorerResult>(_ => throw new InvalidOperationException()) : new TaskCompletionSource<DataExplorerResult>().Task;
 }
 
+[Collection(DataExplorerTimingCollection.Name)]
 public sealed class DataExplorerServiceTests : IDisposable
 {
     private readonly string _file = Path.Combine(Path.GetTempPath(), $"qcli-de-service-{Guid.NewGuid():N}.db");
@@ -107,7 +108,11 @@ public sealed class DataExplorerServiceTests : IDisposable
         Assert.False(write.Success);
         Assert.Equal("read_only", write.ErrorCode);
 
-        var viaApi = await executor.ExecuteAsync(new DataExplorerExecuteRequest { Source = "shop", Query = "INSERT INTO sales (region, amount) VALUES ('x', 1)" });
+        // Through the API the write is previewed first and runs with the token of the preview
+        var insert = "INSERT INTO sales (region, amount) VALUES ('x', 1)";
+        var preview = await executor.ExecuteAsync(new DataExplorerExecuteRequest { Source = "shop", Query = insert });
+        Assert.Equal("confirmation_required", preview.ErrorCode);
+        var viaApi = await executor.ExecuteAsync(new DataExplorerExecuteRequest { Source = "shop", Query = insert, ConfirmationToken = preview.Confirmation!.Token });
         Assert.True(viaApi.Success, viaApi.Error);
         var count = await service.ExecuteAsync(new CliDataExplorerRequest { Source = "shop", Query = "SELECT COUNT(*) AS n FROM sales" });
         Assert.Equal(6L, ((object[])count.Rows![0])[0]);
