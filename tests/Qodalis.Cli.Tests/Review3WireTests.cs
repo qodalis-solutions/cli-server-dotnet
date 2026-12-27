@@ -264,10 +264,9 @@ public sealed class Review3UnreachableStoreTests
     [Fact]
     public async Task GetOrCreate_WhenTheLockCannotBeTaken_RunsTheFactoryAtOnce_NotAfterTheLockTime()
     {
-        var cache = new Qodalis.Cli.Cache.CliCache(new Qodalis.Cli.Cache.CliCacheInit { Store = new DownLockStore(new Qodalis.Cli.Cache.MemoryCacheStore()) });
-        var started = DateTime.UtcNow;
-        Assert.Equal(7, await cache.GetOrCreateAsync("k:a", () => Task.FromResult(7)));
-        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(5), $"took {(DateTime.UtcNow - started).TotalSeconds} s");
+        // the lock time is two minutes and the wait for the answer a minute: an answer means the factory ran at once, however slow the machine is (a wait of the lock time would not answer in time)
+        var cache = new Qodalis.Cli.Cache.CliCache(new Qodalis.Cli.Cache.CliCacheInit { Store = new DownLockStore(new Qodalis.Cli.Cache.MemoryCacheStore()), Lock = TimeSpan.FromMinutes(2) });
+        Assert.Equal(7, await cache.GetOrCreateAsync("k:a", () => Task.FromResult(7)).WaitAsync(TimeSpan.FromSeconds(60)));
     }
 
     [Fact]

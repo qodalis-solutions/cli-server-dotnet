@@ -143,6 +143,8 @@ public sealed class RedisFailFastTests
         Assert.IsNotType<RedisConfigUnavailableException>(first.InnerException); // Redis was asked and did not answer
         Assert.InRange(timedOut.Elapsed.TotalSeconds, 1, 5);
 
+        // the fake notes the command when it reads it: on a loaded machine that can come after the client's timeout
+        for (var wait = 0; wait < 400 && Count(fake, "HGETALL") == 0; wait++) await Task.Delay(25);
         var reached = Count(fake, "HGETALL");
         var quick = Stopwatch.StartNew();
         for (var i = 0; i < 10; i++)

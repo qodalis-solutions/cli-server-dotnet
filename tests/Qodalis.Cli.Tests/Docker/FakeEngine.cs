@@ -79,6 +79,9 @@ public sealed class FakeEngine : IAsyncDisposable
         /// <summary>The answer to <c>POST /exec/&lt;id&gt;/start</c> comes after this many ms.</summary>
         public int ExecStartDelayMs { get; init; }
 
+        /// <summary>The answer to <c>POST /exec/&lt;id&gt;/start</c> waits for this task (a test lets it go when it wants, not after a time a busy machine can outlast).</summary>
+        public Task? ExecStartGate { get; init; }
+
         /// <summary>A pull whose connection drops after its first lines (no end of stream).</summary>
         public bool PullDrops { get; init; }
 
@@ -1370,6 +1373,7 @@ public sealed class FakeEngine : IAsyncDisposable
         try
         {
         if (_options.ExecStartDelayMs > 0) await Task.Delay(_options.ExecStartDelayMs).ConfigureAwait(false);
+        if (_options.ExecStartGate != null) await _options.ExecStartGate.ConfigureAwait(false);
         await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")).ConfigureAwait(false);
         var fixture = ExecFixture(exec);
         if (!exec.Tty)

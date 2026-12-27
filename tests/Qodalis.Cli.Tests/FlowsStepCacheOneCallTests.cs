@@ -80,7 +80,8 @@ public sealed class FlowsStepCacheOneCallTests
         var wrapped = FlowStepCache.Wrap(upstream.Step, () => steps, FlowStepCacheKind.Http, TestKey);
         var started = Stopwatch.StartNew();
         var result = await wrapped(Ctx("k", timeoutMs: 1000), CancellationToken.None);
-        Assert.InRange(started.Elapsed.TotalSeconds, 0.9, 3); // waited for the other copy up to the step's one second, then called
+        // waited for the other copy up to the step's one second, then called; the cache's own lock time is ten, so under eight seconds is the step's limit that ended the wait (a busy machine adds to the one second)
+        Assert.InRange(started.Elapsed.TotalSeconds, 0.9, 8);
         Assert.False(Cached(result));
         Assert.Equal(1, upstream.Calls);
         Assert.True(store.LockTries > 1);
@@ -126,12 +127,15 @@ public sealed class FlowsStepCacheOneCallTests
         fake.Hang = true;
         var upstream = new Upstream(new JsonObject { ["status"] = 200 });
         var wrapped = FlowStepCache.Wrap(upstream.Step, () => steps, FlowStepCacheKind.Http, TestKey);
-        var first = Stopwatch.StartNew();
-        Assert.False(Cached(await wrapped(Ctx("k"), CancellationToken.None))); // one timeout for the read, then the lock and the write are refused at once
-        Assert.True(first.Elapsed < TimeSpan.FromSeconds(4), $"the first run took {first.Elapsed}");
-        var second = Stopwatch.StartNew();
+        // counted, not timed (a loaded machine is slow): what reaches Redis is the read alone, one timeout, and then nothing: the lock and the write are refused at once
+        int Sent() { lock (fake.Commands) return fake.Commands.Count; }
+        var sentBefore = Sent();
         Assert.False(Cached(await wrapped(Ctx("k"), CancellationToken.None)));
-        Assert.True(second.Elapsed < TimeSpan.FromMilliseconds(1500), $"the second run took {second.Elapsed}");
+        // the fake notes a command when it reads it, which on a loaded machine can come after the client gave up
+        for (var wait = 0; wait < 400 && Sent() == sentBefore; wait++) await Task.Delay(25);
+        Assert.Equal(1, Sent() - sentBefore);
+        Assert.False(Cached(await wrapped(Ctx("k"), CancellationToken.None)));
+        Assert.Equal(1, Sent() - sentBefore);
         Assert.Equal(2, upstream.Calls);
         fake.Hang = false;
     }

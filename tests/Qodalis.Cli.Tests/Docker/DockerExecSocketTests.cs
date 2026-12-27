@@ -174,11 +174,14 @@ public sealed class DockerExecSocketTests
     [Fact]
     public async Task AClientThatLeavesWhileTheSessionStarts_DoesNotLeaveTheExecAttached()
     {
-        await using var h = await DockerHarness.StartAsync(new DockerHarnessOptions { Engine = new FakeEngine.Options { ExecStartDelayMs = 300 } });
+        // the engine answers the start only once the client has left (a time would be outlasted by a busy machine)
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var h = await DockerHarness.StartAsync(new DockerHarnessOptions { Engine = new FakeEngine.Options { ExecStartGate = gate.Task } });
         await using var s = await Open(h, "container=web");
         await DockerHarness.UntilAsync(() => h.Engine.Requests.Any(r => r.Path.EndsWith("/start")));
         await s.CloseAsync();
         await s.ClosedAsync();
+        gate.SetResult();
         await DockerHarness.UntilAsync(() => h.Engine.ExecSocketsClosed == 1, 5000);
         Assert.DoesNotContain(s.Messages, m => WsSession.Type(m) == "ready");
     }

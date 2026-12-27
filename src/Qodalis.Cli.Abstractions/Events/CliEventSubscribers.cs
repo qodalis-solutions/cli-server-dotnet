@@ -123,7 +123,7 @@ public static class CliEventSubscribers
     public static readonly IReadOnlySet<string> OfficialPluginIds = new HashSet<string>(StringComparer.Ordinal)
     {
         "admin", "audit", "audit-efcore", "aws", "cache-redis", "config-efcore", "config-redis", "content", "content-efcore",
-        "data-explorer-elasticsearch", "data-explorer-mongo", "data-explorer-mssql", "data-explorer-mysql", "data-explorer-postgres", "data-explorer-redis", "data-explorer-sql",
+        "data-explorer-efcore", "data-explorer-elasticsearch", "data-explorer-mongo", "data-explorer-mssql", "data-explorer-mysql", "data-explorer-postgres", "data-explorer-redis", "data-explorer-sql",
         "database-mssql", "database-postgres", "databases", "databases-efcore", "docker", "docs", "events-efcore", "events-rabbitmq",
         "filesystem", "filesystem-efcore", "filesystem-json", "filesystem-s3", "filesystem-sqlite", "flows", "flows-efcore", "identity", "identity-github", "jobs", "jobs-efcore", "logs-seq",
         "messaging", "messaging-efcore", "messaging-fcm", "messaging-resend", "messaging-smtp", "messaging-telegram", "portal", "public-api", "public-api-efcore",
@@ -139,7 +139,7 @@ public static class CliEventSubscribers
         ["admin"] = "Qodalis.Cli.Plugin.Admin", ["audit"] = "Qodalis.Cli.Plugin.Audit", ["audit-efcore"] = "Qodalis.Cli.Plugin.Audit.EfCore", ["aws"] = "Qodalis.Cli.Plugin.Aws",
         ["cache-redis"] = "Qodalis.Cli.Plugin.Cache.Redis", ["config-efcore"] = "Qodalis.Cli.Plugin.Config.EfCore", ["config-redis"] = "Qodalis.Cli.Plugin.Config.Redis",
         ["content"] = "Qodalis.Cli.Plugin.Content", ["content-efcore"] = "Qodalis.Cli.Plugin.Content.EfCore",
-        ["data-explorer-elasticsearch"] = "Qodalis.Cli.Plugin.DataExplorer.Elasticsearch", ["data-explorer-mongo"] = "Qodalis.Cli.Plugin.DataExplorer.Mongo",
+        ["data-explorer-efcore"] = "Qodalis.Cli.Plugin.DataExplorer.EfCore", ["data-explorer-elasticsearch"] = "Qodalis.Cli.Plugin.DataExplorer.Elasticsearch", ["data-explorer-mongo"] = "Qodalis.Cli.Plugin.DataExplorer.Mongo",
         ["data-explorer-mssql"] = "Qodalis.Cli.Plugin.DataExplorer.Mssql", ["data-explorer-mysql"] = "Qodalis.Cli.Plugin.DataExplorer.Mysql",
         ["data-explorer-postgres"] = "Qodalis.Cli.Plugin.DataExplorer.Postgres", ["data-explorer-redis"] = "Qodalis.Cli.Plugin.DataExplorer.Redis", ["data-explorer-sql"] = "Qodalis.Cli.Plugin.DataExplorer.Sql",
         ["database-mssql"] = "Qodalis.Cli.Plugin.Database.SqlServer", ["database-postgres"] = "Qodalis.Cli.Plugin.Database.Postgres",

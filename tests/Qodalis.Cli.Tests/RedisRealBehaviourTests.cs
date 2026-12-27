@@ -142,7 +142,8 @@ public sealed class RedisRealBehaviourTests : IAsyncLifetime
                 finally { gate.Release(); }
             }));
         }
-        await s.SetAsync("other:1", Entry());
+        // lives for ten minutes: writing 50,000 keys on a loaded runner takes longer than the default minute, and an expired entry is not counted below
+        await s.SetAsync("other:1", Entry("\"v\"", 600));
         var seen = new List<string>();
         var pages = (total + 999) / 1000;
         for (var page = 1; page <= pages; page++)

@@ -184,6 +184,7 @@ public sealed class DockerHarness : IAsyncDisposable
             ContainerOverrides = e?.ContainerOverrides,
             ExecRunningPolls = e?.ExecRunningPolls ?? 0,
             ExecStartDelayMs = e?.ExecStartDelayMs ?? 0,
+            ExecStartGate = e?.ExecStartGate,
             PullDrops = e?.PullDrops ?? false,
             PullSilent = e?.PullSilent ?? false,
             LongLogLine = e?.LongLogLine ?? 0,

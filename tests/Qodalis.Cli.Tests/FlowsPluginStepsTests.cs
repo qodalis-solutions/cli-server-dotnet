@@ -312,7 +312,8 @@ public class FlowsPluginStepsIntegrationTests
                 if (jobs)
                 {
                     cli.AddJob(new DummyJob(), o => { o.Id = "nightly"; o.Name = "Nightly job"; });
-                    cli.AddJob(new DummyJob(TimeSpan.FromMilliseconds(400)), o => { o.Id = "slow"; o.Name = "Slow job"; o.OverlapPolicy = JobOverlapPolicy.Queue; o.MaxConcurrentRuns = 1; });
+                    // a run that is still running when a test looks at it, however long the machine took to get there (the host's stop cancels it)
+                    cli.AddJob(new DummyJob(TimeSpan.FromMinutes(5)), o => { o.Id = "slow"; o.Name = "Slow job"; o.OverlapPolicy = JobOverlapPolicy.Queue; o.MaxConcurrentRuns = 1; });
                     // never ends in a test's time (the host's stop cancels it): a limit on the wait ends before it, however slow the machine is
                     cli.AddJob(new DummyJob(TimeSpan.FromMinutes(5)), o => { o.Id = "hang"; o.Name = "Hanging job"; o.MaxConcurrentRuns = 1; });
                     cli.AddJob(new DummyJob(fail: true), o => { o.Id = "broken"; o.Name = "Broken"; o.MaxRetries = 0; });
@@ -559,7 +560,8 @@ public class FlowsPluginStepsIntegrationTests
         // a cancelled flow run stops the wait without a step error
         using var cts = new CancellationTokenSource(80);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => step.Execute!(Ctx(J("""{"job":"slow","wait":true}"""), ["jobs:manage"], timeoutMs: 20_000), cts.Token));
-        await WaitUntilAsync(() => s.Host.Service<ICliJobScheduler>().Jobs["slow"].ActiveRuns == 0);
+        // the cancelled wait leaves the run alone: it is still running (the host's stop ends it)
+        Assert.Equal(1, s.Host.Service<ICliJobScheduler>().Jobs["slow"].ActiveRuns);
     }
 
     /// <summary>A job that runs until the test lets it end: what the queue tests hold a run open with (a timed job would have to outlast a busy machine).</summary>

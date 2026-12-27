@@ -522,7 +522,8 @@ public sealed class DefinitionSourcesTests : IDisposable
         await sync.ReloadAsync("f");
         File.Delete(Path.Combine(dir, "a.flow.yaml"));
         await sync.ReloadAsync("f");
-        var shape = applied.Select(d => (string.Join(",", d.Added.Select(x => x.Key)), string.Join(",", d.Changed.Select(x => x.Key)), string.Join(",", d.Removed.Select(x => x.Key)))).ToList();
+        // a watcher signal after a change loads once more and applies an empty diff: only the applications that changed something are the shape
+        var shape = applied.Where(d => d.Added.Count + d.Changed.Count + d.Removed.Count > 0).Select(d => (string.Join(",", d.Added.Select(x => x.Key)), string.Join(",", d.Changed.Select(x => x.Key)), string.Join(",", d.Removed.Select(x => x.Key)))).ToList();
         Assert.Equal([("a.flow.yaml", "", ""), ("b.flow.yaml", "a.flow.yaml", ""), ("", "", "a.flow.yaml")], shape);
     }
 

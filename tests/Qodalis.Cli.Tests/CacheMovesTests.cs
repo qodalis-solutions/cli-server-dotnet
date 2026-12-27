@@ -62,7 +62,9 @@ public sealed class CacheMovesTests
     private static (FlowsService Service, CliCache Cache, FakeTimeProvider Clock) Flows()
     {
         var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-26T10:00:00.000Z", System.Globalization.CultureInfo.InvariantCulture));
-        var cache = new CliCache(new CliCacheInit { Store = new MemoryCacheStore() });
+        // the cache keeps its own clock, which no one moves: its ten seconds cannot run out however long a busy machine takes between two calls (the service's clock is the one that jumps hours)
+        var cacheClock = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-26T10:00:00.000Z", System.Globalization.CultureInfo.InvariantCulture));
+        var cache = new CliCache(new CliCacheInit { Store = new MemoryCacheStore(new MemoryCacheStoreOptions { Time = cacheClock }), Time = cacheClock });
         var service = new FlowsService(new FlowsServiceOptions
         {
             Store = new InMemoryFlowsStore(), Registry = new FlowStepRegistry(), EventBus = new RecordingBus(), HasPermission = _ => true, TimeProvider = clock,
@@ -76,7 +78,6 @@ public sealed class CacheMovesTests
     {
         var (service, cache, clock) = Flows();
         using var _ = cache;
-        var computedAfter = DateTimeOffset.UtcNow;
         var a = await service.StatsAsync(Reader, ["1h"]);
         // hours later by the service's clock: the kept answer is still the one computed at 10:00
         clock.Advance(TimeSpan.FromHours(2.5));
@@ -87,9 +88,9 @@ public sealed class CacheMovesTests
         var entry = await cache.EntryAsync("flows:stats:1h");
         Assert.NotNull(entry);
         Assert.Equal(["flows:stats"], entry!.Tags);
-        // Ten seconds from the moment it was computed, between two readings of the real clock (not "about 9 seconds left now": a loaded machine takes longer than that to get here)
+        // Ten seconds from the moment it was computed, by the cache's clock
         var expires = DateTimeOffset.Parse(entry.ExpiresAt, System.Globalization.CultureInfo.InvariantCulture);
-        Assert.InRange(expires, computedAfter.AddSeconds(10).AddMilliseconds(-1), DateTimeOffset.UtcNow.AddSeconds(10));
+        Assert.Equal(DateTimeOffset.Parse("2026-12-26T10:00:10.000Z", System.Globalization.CultureInfo.InvariantCulture), expires);
         Assert.Equal(2, (await cache.StatisticsAsync()).Namespaces.First(n => n.Name == "flows").Entries);
         // dropped by its tag
         await cache.DeleteByTagAsync("flows:stats");
