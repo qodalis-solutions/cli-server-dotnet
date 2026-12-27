@@ -127,7 +127,7 @@ public static class CliEventSubscribers
         "database-mssql", "database-postgres", "databases", "databases-efcore", "docker", "docs", "events-efcore", "events-rabbitmq",
         "filesystem", "filesystem-efcore", "filesystem-json", "filesystem-s3", "filesystem-sqlite", "flows", "flows-efcore", "identity", "identity-github", "jobs", "jobs-efcore", "logs-seq",
         "messaging", "messaging-efcore", "messaging-fcm", "messaging-resend", "messaging-smtp", "messaging-telegram", "portal", "public-api", "public-api-efcore",
-        "reports", "reports-efcore", "reports-pdf", "reports-xlsx", "users", "users-efcore", "weather",
+        "reports", "reports-efcore", "reports-pdf", "reports-xlsx", "tasks", "tasks-efcore", "users", "users-efcore", "weather",
     };
 
     /// <summary>
@@ -153,6 +153,7 @@ public static class CliEventSubscribers
         ["messaging-resend"] = "Qodalis.Cli.Plugin.Messaging.Resend", ["messaging-smtp"] = "Qodalis.Cli.Plugin.Messaging.Smtp", ["messaging-telegram"] = "Qodalis.Cli.Plugin.Messaging.Telegram",
         ["portal"] = "Qodalis.Cli.Plugin.Portal", ["public-api"] = "Qodalis.Cli.Plugin.PublicApi", ["public-api-efcore"] = "Qodalis.Cli.Plugin.PublicApi.EfCore",
         ["reports"] = "Qodalis.Cli.Plugin.Reports", ["reports-efcore"] = "Qodalis.Cli.Plugin.Reports.EfCore", ["reports-pdf"] = "Qodalis.Cli.Plugin.Reports.Pdf", ["reports-xlsx"] = "Qodalis.Cli.Plugin.Reports.Xlsx",
+        ["tasks"] = "Qodalis.Cli.Plugin.Tasks", ["tasks-efcore"] = "Qodalis.Cli.Plugin.Tasks.EfCore",
         ["users"] = "Qodalis.Cli.Plugin.Users", ["users-efcore"] = "Qodalis.Cli.Plugin.Users.EfCore", ["weather"] = "Qodalis.Cli.Plugin.Weather",
     };
 

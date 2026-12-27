@@ -140,7 +140,7 @@ public sealed class InMemoryTasksStore : ITasksStore
 
     public Task<IReadOnlyList<MemberRecord>> GetMembersAsync(string projectId)
     {
-        lock (_gate) return Done<IReadOnlyList<MemberRecord>>([.. MembersOf(projectId)]);
+        lock (_gate) return Done<IReadOnlyList<MemberRecord>>([.. MembersOf(projectId).OrderBy(m => m.Kind, StringComparer.Ordinal).ThenBy(m => m.SubjectId, StringComparer.Ordinal)]);
     }
 
     public Task<IReadOnlyList<MemberRecord>> GetMembersOfAsync(IReadOnlyCollection<string> projectIds)

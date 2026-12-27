@@ -118,6 +118,7 @@ public class OfficialPluginDependenciesTests
             "reports: requires ; optional jobs=*,messaging=*,audit=*; capabilities ; provides reports",
             "reports-pdf: requires reports=*; optional ; capabilities ; provides ",
             "reports-xlsx: requires reports=*; optional ; capabilities ; provides ",
+            "tasks: requires users=*; optional jobs=*; capabilities ; provides tasks",
             "users-efcore: requires users=before:*; optional ; capabilities ; provides ",
         ], declared);
     }
