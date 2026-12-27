@@ -67,6 +67,21 @@ public sealed class McpToolResult
 
     public static McpToolResult Error(string text) => new() { Text = text, IsError = true };
 
+    /// <summary>A tool error whose structured content is <c>{ error, errorCode? }</c> (plus <paramref name="extra"/>).</summary>
+    /// <param name="text">The message.</param>
+    /// <param name="errorCode">A stable code, when the failure has one.</param>
+    /// <param name="extra">More fields of the structured content.</param>
+    public static McpToolResult Error(string text, string? errorCode, JsonObject? extra = null)
+    {
+        var structured = new JsonObject { ["error"] = text };
+        if (errorCode != null) structured["errorCode"] = errorCode;
+        if (extra != null)
+        {
+            foreach (var (key, value) in extra) structured[key] = value?.DeepClone();
+        }
+        return new McpToolResult { Text = text, IsError = true, Structured = structured };
+    }
+
     internal JsonObject ToJson()
     {
         var result = new JsonObject
@@ -194,6 +209,20 @@ public static class McpSchema
 
     private static string? CheckType(string key, JsonObject propSchema, JsonNode value)
     {
+        // A list of types ("type": ["integer", "string"]) accepts a value of any of them
+        if (propSchema["type"] is JsonArray types)
+        {
+            var names = types.Select(t => (t as JsonValue)?.GetValue<string>()).Where(t => t != null && t != "null").ToList();
+            if (names.Count == 0) return null;
+            string? first = null;
+            foreach (var name in names)
+            {
+                var reason = CheckType(key, new JsonObject { ["type"] = name }, value);
+                if (reason == null) return null;
+                first ??= reason;
+            }
+            return $"argument '{key}' must be {string.Join(" or ", names)}";
+        }
         var type = (propSchema["type"] as JsonValue)?.GetValue<string>();
         var kind = value.GetValueKind();
         switch (type)

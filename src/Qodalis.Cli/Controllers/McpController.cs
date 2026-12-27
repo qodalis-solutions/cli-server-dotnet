@@ -47,9 +47,16 @@ public class McpController : ControllerBase
             return StatusCode(401, new { error = "unauthorized" });
         }
 
+        // At most 1 MB, as on the other servers: a larger body is refused before it is buffered whole
         string body;
-        using (var reader = new StreamReader(Request.Body, Encoding.UTF8))
-            body = await reader.ReadToEndAsync(cancellationToken);
+        try
+        {
+            body = Encoding.UTF8.GetString(await DataExplorerRequestReader.ReadBoundedAsync(Request, cancellationToken));
+        }
+        catch (DataExplorerBodyTooLarge)
+        {
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = "request body too large" });
+        }
 
         var response = await _server.HandleAsync(body, new McpToolContext(principal, HttpContext.RequestServices, HttpContext),
             cancellationToken);
