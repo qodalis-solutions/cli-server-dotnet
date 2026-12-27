@@ -36,6 +36,9 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Qodalis.Cli.Tests" />
+    <!-- The SQL Server explorer provider reads the policy's tokens to tell a lone SELECT from a batch -->
+    <InternalsVisibleTo Include="Qodalis.Cli.Plugin.DataExplorer.Mssql" />
+    <InternalsVisibleTo Include="Qodalis.Cli.Plugin.DataExplorer.Postgres" />
   </ItemGroup>
 
   <ItemGroup>

@@ -49,7 +49,8 @@ public sealed class DataExplorerService(IDataExplorerRegistry registry, IDataExp
         }
         catch (OperationCanceledException)
         {
-            return new DataExplorerResult { Success = false, Source = request.Source, Error = "Query cancelled" };
+            // The shape of every failed result: rows an empty array, columns null (as the executor answers a refusal)
+            return new DataExplorerResult { Success = false, Source = request.Source, Rows = [], Error = "Query cancelled", ErrorCode = DataExplorerErrorCodes.Cancelled };
         }
     }
 

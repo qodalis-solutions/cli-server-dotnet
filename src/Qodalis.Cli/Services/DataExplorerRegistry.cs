@@ -72,6 +72,11 @@ public class DataExplorerRegistry : IDataExplorerRegistry
     /// <param name="options">The provider options containing the source name.</param>
     internal void Register(IDataExplorerProvider provider, DataExplorerProviderOptions options)
     {
+        // A mode that is none of the three is a configuration error (it would silently run as something else)
+        if (!Enum.IsDefined(options.Masking))
+        {
+            throw new ArgumentException($"Data explorer source '{options.Name}': masking must be one of off, results, strict (got {(int)options.Masking})", nameof(options));
+        }
         _providers[options.Name] = new RegisteredProvider
         {
             Provider = provider,
@@ -94,7 +99,10 @@ public class DataExplorerRegistry : IDataExplorerRegistry
     public List<DataExplorerSourceInfo> GetSources() => GetSources(null);
 
     /// <inheritdoc />
-    public List<DataExplorerSourceInfo> GetSources(DataExplorerCaller? caller)
+    public List<DataExplorerSourceInfo> GetSources(DataExplorerCaller? caller) => GetSources(caller, DataExplorerCapabilityExtras.None);
+
+    /// <inheritdoc />
+    public List<DataExplorerSourceInfo> GetSources(DataExplorerCaller? caller, DataExplorerCapabilityExtras extras)
     {
         return _providers.Values.Where(e => DataExplorerPolicy.CanUseSource(e.Options, caller)).Select(e => new DataExplorerSourceInfo
         {
@@ -106,7 +114,15 @@ public class DataExplorerRegistry : IDataExplorerRegistry
             Templates = e.Options.Templates,
             Parameters = e.Options.Parameters,
             ReadOnly = e.Options.ReadOnly,
-            CanExport = DataExplorerPolicy.CanExport(e.Options, caller)
+            CanExport = DataExplorerPolicy.CanExport(e.Options, caller),
+            Kind = DataExplorerCapabilityRules.KindOf(e.Options),
+            Terms = DataExplorerCapabilityRules.TermsOf(e.Options),
+            Capabilities = DataExplorerCapabilityRules.CapabilitiesOf(e.Provider, e.Options, caller, extras),
+            MaxRows = DataExplorerSets.RowLimitOf(e.Options),
+            Masking = e.Options.MaskColumns.Count > 0 || e.Options.DropColumns.Count > 0 ? DataExplorerPolicy.MaskingModeOf(e.Options) : null,
         }).ToList();
     }
+
+    /// <inheritdoc />
+    public IReadOnlyList<string> Names() => _providers.Values.Select(e => e.Options.Name).ToList();
 }

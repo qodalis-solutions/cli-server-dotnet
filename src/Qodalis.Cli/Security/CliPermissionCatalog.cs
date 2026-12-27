@@ -128,6 +128,7 @@ internal sealed class CliPermissionCatalog : ICliPermissionCatalog
         .Add(CliRoutePolicy.FilesWrite, "Upload, create and delete files")
         .Group("Data")
         .Add(CliRoutePolicy.DataQuery, "Query the data explorer's sources")
+        .Add(CliRoutePolicy.DataManage, "Share, change and delete shared saved queries of the data explorer")
         .Group("Jobs")
         .Add(CliRoutePolicy.JobsRead, "See jobs and their runs")
         .Add(CliRoutePolicy.JobsManage, "Start, stop, pause and change jobs")

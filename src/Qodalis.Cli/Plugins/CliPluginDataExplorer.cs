@@ -85,7 +85,8 @@ public static class CliPluginDataExplorerExtensions
 /// The data explorer's entry (<c>cli.AddPlugin&lt;DataExplorerPluginEntry&gt;(new { forceReadOnly = true })</c>). The data
 /// explorer itself is part of the server; this entry sets the rules every source added after it follows (it loads at
 /// <see cref="CliPluginOrder.Core"/>, before the sources at <see cref="CliPluginOrder.Source"/>): read-only for all, a row
-/// cap, a rate limit for sources without their own. Read when the data explorer is first used (a restart applies a change).
+/// cap, a rate limit for sources without their own. It also keeps the saved queries (a JSON file in its data directory, memory,
+/// or the database of <c>Qodalis.Cli.Plugin.DataExplorer.EfCore</c>). Read when the data explorer is first used (a restart applies a change).
 /// </summary>
 [CliPlugin(typeof(DataExplorerPluginEntry), Id = "data-explorer", Order = CliPluginOrder.Core)]
 public sealed class DataExplorerPluginEntry : ICliPluginEntry
@@ -109,11 +110,32 @@ public sealed class DataExplorerPluginEntry : ICliPluginEntry
             Key = "rateLimitWindowSeconds", Label = "Window (seconds)", Type = CliConfigEntryTypes.Number, Default = 60, RequiresRestart = true,
             Validation = new CliConfigValidation { Min = 1, Max = 86400 },
         },
+        new()
+        {
+            Key = "confirmationSecret", Label = "Confirmation secret", Type = CliConfigEntryTypes.Secret, Default = string.Empty, Sensitive = true, RequiresRestart = true,
+            Description = "Signs the tokens that confirm a write. Several server instances behind a load balancer must all have the same value; empty: a key made when the process starts (a restart means confirming again)",
+        },
+        new()
+        {
+            Key = "savedQueries", Label = "Saved queries",
+            Description = "Where saved queries are kept: auto (a database when the EF Core package of the data explorer is added, else a file in the plugin data directory), memory, json, database (needs the EF Core package: the server refuses to start without it), or off (no saved queries)",
+            Type = CliConfigEntryTypes.Enum, Default = "auto", RequiresRestart = true,
+            Validation = new CliConfigValidation { Options = ["auto", "memory", "json", "database", "off"] },
+        },
     ];
 
     public void Register(CliPluginContext context)
     {
         var settings = context.Settings(new CliPluginSettingsOptions { Title = "Data explorer", Description = "Rules every data explorer source follows", Settings = [.. Settings] });
+        // The saved queries: a JSON file in the plugin's data directory, or memory (a store registered by the EF Core package wins)
+        context.Services.AddSingleton(new DataExplorerSavedQueryChoice
+        {
+            Mode = () => settings.Text("savedQueries") is { Length: > 0 } mode ? mode : "auto",
+            DataDirectory = context.DataDir,
+            Logger = context.Logger,
+        });
+        // Signs the write confirmation tokens (read on every use: the settings may load after the executor exists)
+        context.Services.AddSingleton(new DataExplorerConfirmationSecret { Secret = () => settings.Text("confirmationSecret") });
         context.Services.AddSingleton(new DataExplorerSourcePolicy
         {
             After = context.Builder.DataExplorerSourceCount,

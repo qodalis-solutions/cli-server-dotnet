@@ -67,6 +67,8 @@ public static class CliRoutePolicy
     public const string FilesRead = "files:read";
     public const string FilesWrite = "files:write";
     public const string DataQuery = "data:query";
+    /// <summary>Share, change and delete shared saved queries of the data explorer.</summary>
+    public const string DataManage = "data:manage";
     public const string JobsRead = "jobs:read";
     public const string JobsManage = "jobs:manage";
     public const string LogsRead = "logs:read";
