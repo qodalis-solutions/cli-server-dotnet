@@ -33,19 +33,69 @@ public static class TasksWhen
     /// <summary>How many days back a task stays "overdue" for the reminders.</summary>
     public const int OverdueDays = 7;
 
-    /// <summary>The server's own time zone (what <c>TZ</c> or the machine says), found once.</summary>
-    public static string ServerTimeZone { get; } = FindServerZone();
+    /// <summary>A time zone with the name it is answered by; the object is kept, since the name may be <c>Local</c>, which the platform does not resolve.</summary>
+    public sealed record ServerZone(string Name, TimeZoneInfo Zone);
 
-    private static string FindServerZone()
+    private static readonly Lazy<ServerZone> Server = new(() => DetectServerZone(Environment.GetEnvironmentVariable, ReadLocaltimeLink));
+
+    /// <summary>The server's own time zone name (what <c>TZ</c> or the machine says), found once.</summary>
+    public static string ServerTimeZone => Server.Value.Name;
+
+    /// <summary>The target of the <c>/etc/localtime</c> link as the file system gives it (null: not a link, or no such file).</summary>
+    private static string? ReadLocaltimeLink()
     {
         try
         {
-            var id = TimeZoneInfo.Local.Id;
-            return string.IsNullOrWhiteSpace(id) ? "UTC" : id;
+            return new FileInfo("/etc/localtime").LinkTarget;
         }
         catch (Exception)
         {
-            return "UTC";
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The server's zone: <c>TZ</c> when it names a zone the system knows, else the part after <c>zoneinfo/</c> of the <c>/etc/localtime</c> link when the system knows it,
+    /// else <see cref="TimeZoneInfo.Local"/> (on Windows under its IANA id when there is one). The environment and the link reader are arguments for the tests.
+    /// </summary>
+    internal static ServerZone DetectServerZone(Func<string, string?> env, Func<string?> readLink)
+    {
+        var tz = env("TZ")?.Trim().TrimStart(':');
+        if (!string.IsNullOrEmpty(tz) && FindSystem(tz) is { } fromEnv) return new ServerZone(tz, fromEnv);
+
+        var link = readLink();
+        if (link != null)
+        {
+            var at = link.IndexOf("zoneinfo/", StringComparison.Ordinal);
+            if (at >= 0)
+            {
+                var name = link[(at + "zoneinfo/".Length)..];
+                if (name.Length > 0 && FindSystem(name) is { } fromLink) return new ServerZone(name, fromLink);
+            }
+        }
+
+        try
+        {
+            var local = TimeZoneInfo.Local;
+            var id = local.Id;
+            if (OperatingSystem.IsWindows() && TimeZoneInfo.TryConvertWindowsIdToIanaId(id, out var iana) && !string.IsNullOrEmpty(iana)) id = iana;
+            return new ServerZone(string.IsNullOrWhiteSpace(id) ? "UTC" : id, local);
+        }
+        catch (Exception)
+        {
+            return new ServerZone("UTC", TimeZoneInfo.Utc);
+        }
+    }
+
+    private static TimeZoneInfo? FindSystem(string name)
+    {
+        try
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById(name);
+        }
+        catch (Exception e) when (e is TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException)
+        {
+            return null;
         }
     }
 
@@ -71,6 +121,7 @@ public static class TasksWhen
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
         // The server's own zone is the object the platform gave (its id may be "Local", which FindSystemTimeZoneById does not know)
+        if (name.Trim() == Server.Value.Name) return Server.Value.Zone;
         if (name.Trim() == TimeZoneInfo.Local.Id) return TimeZoneInfo.Local;
         try
         {
