@@ -578,4 +578,17 @@ public abstract class TasksStoreContract : IAsyncLifetime
         // the numbers of the project went on from the one task that was made
         Assert.Equal(2, (await Store.CreateTaskAsync(NewTask(p.Id, "after", minute: 3), At(3))).Number);
     }
+
+    [SkippableFact]
+    public async Task TheCountOfAStepsKey_IsExact_VisitOneIsNotVisitTen_AndARunIdIsNotThePrefixOfAnotherRunId()
+    {
+        var p = await MakeProjectAsync("AA");
+        NewTask Step(string id, string reference) => Dedupe(NewTask(p.Id, id, minute: 2, more: t => t with { Source = "flows", SourceRef = reference, ReporterId = "flow:f1" }), true);
+        await Store.CreateTaskOnceAsync(Step("a", "run1:make:10"), At(2));
+        await Store.CreateTaskOnceAsync(Step("b", "run12:make:1"), At(3));
+        Assert.Equal(0, await Store.CountFlowTasksAsync(sourceRefPrefix: "run1:make:1"));
+        Assert.Equal(1, await Store.CountFlowTasksAsync(sourceRefPrefix: "run1:make:10"));
+        // `run1` is the run of the first task only: `run12` is another run
+        Assert.Equal(1, await Store.CountFlowTasksAsync(sourceRefPrefix: "run1"));
+    }
 }

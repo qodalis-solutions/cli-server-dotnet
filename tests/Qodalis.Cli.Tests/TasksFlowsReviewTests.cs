@@ -303,4 +303,184 @@ public class TasksFlowsReviewTests
         Assert.NotNull(caller);
         Assert.False(((CliPrincipal)caller!).Can("flows:tasks"));
     }
+
+    // ------------------------------------------------------------------------------------------------------------------ the flow identity
+
+    [Fact]
+    public void TheFlowIdentity_CanOnlyBeMadeByTheFlowsEngine()
+    {
+        // no public way to set it on a principal, none to build it: a request, a token or a host's authentication adapter cannot produce one
+        Assert.False(typeof(CliPrincipal).GetProperty("Flow")!.SetMethod!.IsPublic);
+        Assert.Empty(typeof(CliPrincipalFlow).GetConstructors());
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ trigger.task
+
+    [Fact]
+    public async Task Trigger_FiresForTheKindsAndFiltersItNames_ForAnyRoleOfMembership_NeverForTasksAdminAlone_AndAChainOfFlowsStopsAtDepth5()
+    {
+        await using var h = await FlowTasksHost.StartAsync(accounts: Accounts);
+        await h.ProjectAsync("TR");
+        string Trigger(string json) => json;
+        var moved = await h.MakeFlowAsync("to-review", [FlowTasksHost.Node("trigger", "trigger.task", Cfg(Trigger("""{"on":["moved"],"project":"TR","toStatus":"in-review"}"""))), FlowTasksHost.Node("end", "control.end")]);
+        var done = await h.MakeFlowAsync("to-done", [FlowTasksHost.Node("trigger", "trigger.task", Cfg("""{"on":["moved"],"project":"TR","toCategory":"done"}""")), FlowTasksHost.Node("end", "control.end")]);
+        var commented = await h.MakeFlowAsync("on-comment", [FlowTasksHost.Node("trigger", "trigger.task", Cfg("""{"on":["commented"],"project":"TR"}""")), FlowTasksHost.Node("end", "control.end")]);
+        var adminOnly = await h.MakeFlowAsync("admin-only", [FlowTasksHost.Node("trigger", "trigger.task", Cfg("""{"on":["created"],"project":"TR"}""")), FlowTasksHost.Node("end", "control.end")], permissions: ["tasks:admin"]);
+        foreach (var id in new[] { moved, done, commented }) await h.AddFlowMemberAsync("TR", id, "viewer");
+        // tasks:admin granted to a flow reads everything, but it is no membership: the trigger needs a member
+        await h.CreateTaskAsync("TR", "one");
+        await h.StatusIdAsync("TR", "Review");
+        await Task.Delay(300);
+        Assert.Equal(0, await h.RunCountAsync(adminOnly));
+        // a move to a status by name (loosely) and to a category
+        await h.OkAsync(h.TasksApi(HttpMethod.Post, "/projects/TR/statuses", "root", new { name = "In Review", category = "active" }));
+        await h.MoveAsync("TR-1", "In Review");
+        await h.RunOfAsync(moved, "completed");
+        Assert.Equal(0, await h.RunCountAsync(done));
+        await h.MoveAsync("TR-1", "Done");
+        var doneRun = await h.RunOfAsync(done, "completed");
+        Assert.Equal(1, await h.RunCountAsync(moved));
+        // a comment that is added starts the commented flow with the comment in the input; an edited one does not
+        var comment = await h.OkAsync(h.TasksApi(HttpMethod.Post, "/tasks/TR-1/comments", "root", new { body = "first" }));
+        var cRun = await h.RunOfAsync(commented, "completed");
+        var detail = await h.OkAsync(h.FlowsApi(HttpMethod.Get, $"/runs/{cRun["id"]!.GetValue<string>()}"));
+        Assert.Equal("first", detail["input"]!["comment"]!["body"]!.GetValue<string>());
+        Assert.Equal("commented", detail["input"]!["event"]!.GetValue<string>());
+        await h.OkAsync(h.TasksApi(HttpMethod.Put, $"/tasks/TR-1/comments/{comment["id"]!.GetValue<string>()}", "root", new { body = "edited" }));
+        await Task.Delay(300);
+        Assert.Equal(1, await h.RunCountAsync(commented));
+        Assert.Equal("done", (await h.OkAsync(h.FlowsApi(HttpMethod.Get, $"/runs/{doneRun["id"]!.GetValue<string>()}")))["input"]!["task"]!["status"]!["category"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Trigger_ATemplateInASettingIsAnError_AndANonMemberGetsTheWarning()
+    {
+        await using var h = await FlowTasksHost.StartAsync(accounts: Accounts);
+        await h.ProjectAsync("TR");
+        var id = await h.MakeFlowAsync("templated", [FlowTasksHost.Node("trigger", "trigger.task", Cfg("""{"on":["created"],"project":"{{ vars.p }}"}""")), FlowTasksHost.Node("end", "control.end")], enable: false);
+        var checkedFlow = await h.OkAsync(h.FlowsApi(HttpMethod.Post, $"/{id}/validate", "root", "{}"));
+        Assert.False(checkedFlow["valid"]!.GetValue<bool>());
+        Assert.Contains("project", checkedFlow["issues"]!.ToJsonString());
+        var lonely = await h.MakeFlowAsync("lonely", [FlowTasksHost.Node("trigger", "trigger.task", Cfg("""{"on":["created"],"project":"TR"}""")), FlowTasksHost.Node("end", "control.end")], enable: false);
+        Assert.Contains("not_a_member", (await h.OkAsync(h.FlowsApi(HttpMethod.Post, $"/{lonely}/validate", "root", "{}"))).ToJsonString());
+    }
+
+    [Fact]
+    public async Task TwoFlowsThatAnswerEachOthersTasks_AreStoppedAtDepth5()
+    {
+        await using var h = await FlowTasksHost.StartAsync(accounts: Accounts);
+        await h.ProjectAsync("PA");
+        await h.ProjectAsync("PB");
+        var ping = await h.MakeFlowAsync("ping", [FlowTasksHost.Node("trigger", "trigger.task", Cfg("""{"on":["created"],"project":"PA"}""")), FlowTasksHost.Node("make", "tasks.create", Cfg("""{"project":"PB","title":"pong"}"""))]);
+        var pong = await h.MakeFlowAsync("pong", [FlowTasksHost.Node("trigger", "trigger.task", Cfg("""{"on":["created"],"project":"PB"}""")), FlowTasksHost.Node("make", "tasks.create", Cfg("""{"project":"PA","title":"ping"}"""))]);
+        foreach (var id in new[] { ping, pong }) { await h.AddFlowMemberAsync("PA", id); await h.AddFlowMemberAsync("PB", id); }
+        await h.CreateTaskAsync("PA", "start");
+        await Task.Delay(2500);
+        var total = await h.RunCountAsync(ping) + await h.RunCountAsync(pong);
+        // the person's task is depth 0; each link is one deeper; the sixth is dropped
+        Assert.InRange(total, 4, 6);
+        Assert.Equal(total, (await h.OkAsync(h.TasksApi(HttpMethod.Get, "/tasks?project=PA&size=50")))["total"]!.GetValue<int>() + (await h.OkAsync(h.TasksApi(HttpMethod.Get, "/tasks?project=PB&size=50")))["total"]!.GetValue<int>() - 1);
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ the caller of kind flow
+
+    [Fact]
+    public async Task FlowCaller_ViewerReadsButCannotWrite_TasksAdminNeedsNoMembership_ADeletedFlowReadsAsDeleted_AndTheMembersNameTheFlow()
+    {
+        await using var h = await FlowTasksHost.StartAsync(accounts: Accounts);
+        await h.ProjectAsync("FC");
+        await h.ProjectAsync("PRIV", true);
+        await h.CreateTaskAsync("FC", "seen");
+        var id = await h.MakeFlowAsync("actor", [FlowTasksHost.Node("trigger", "trigger.manual"), FlowTasksHost.Node("end", "control.end")]);
+        TasksCaller Caller(string flowId, string name, params string[] permissions) => new() { UserName = $"flow:{name}", Permissions = permissions, Can = p => permissions.Contains(p) || permissions.Contains("tasks:admin"), Flow = new TasksCallerFlow(flowId, name, "run-1", 0, "corr-1", null) };
+        var flow = Caller(id, "actor", "tasks:use");
+        // a public project is not open to a flow that is not a member
+        await Assert.ThrowsAsync<TasksException>(() => h.Tasks.GetTaskAsync(flow, "FC-1"));
+        await h.AddFlowMemberAsync("FC", id, "viewer");
+        Assert.Equal("seen", (await h.Tasks.GetTaskAsync(flow, "FC-1"))["title"]!.GetValue<string>());
+        var denied = await Assert.ThrowsAsync<TasksException>(() => h.Tasks.CreateTaskAsync(flow, Cfg("""{"project":"FC","title":"no"}""")));
+        Assert.Equal(403, denied.Status);
+        // without tasks:use nothing at all
+        var without = await Assert.ThrowsAsync<TasksException>(() => h.Tasks.GetTaskAsync(Caller(id, "actor"), "FC-1"));
+        Assert.Equal(403, without.Status);
+        // tasks:admin granted to the flow reads a private project it is no member of
+        await h.CreateTaskAsync("PRIV", "hidden");
+        Assert.Equal("hidden", (await h.Tasks.GetTaskAsync(Caller(id, "actor", "tasks:use", "tasks:admin"), "PRIV-1"))["title"]!.GetValue<string>());
+        // the members list names the flow; once deleted the flow reads "Flow: (deleted)" in the history
+        var members = await h.OkAsync(h.TasksApi(HttpMethod.Get, "/projects/FC/members"));
+        Assert.Contains(members["items"]!.AsArray(), m => m!["kind"]!.GetValue<string>() == "flow" && m["name"]!.GetValue<string>() == "actor");
+        await h.AddFlowMemberAsync("FC", id, "member");
+        await h.Tasks.AddCommentAsync(Caller(id, "actor", "tasks:use"), "FC-1", Cfg("""{"body":"by the flow"}"""));
+        var corr = h.Events.Last(e => e.Type == "task:commented");
+        Assert.Equal("corr-1", corr.CorrelationId);
+        await h.OkAsync(h.FlowsApi(HttpMethod.Delete, $"/{id}"));
+        await Task.Delay(300);
+        var comments = await h.OkAsync(h.TasksApi(HttpMethod.Get, "/tasks/FC-1/comments"));
+        Assert.Equal("Flow: (deleted)", comments["items"]![0]!["author"]!["name"]!.GetValue<string>());
+        // the members of the project were changed by the deletion, and the event says so
+        Assert.Contains(h.Events, e => e.Type == "task:project-changed" && System.Text.Json.JsonSerializer.Serialize(e.Data).Contains("members"));
+    }
+
+    [Fact]
+    public async Task FlowCaller_AddingAFlowToAProject_NeedsAFlowThatExists_AndFlowsRead_AndAPersonOrGroupAdminStays()
+    {
+        await using var h = await FlowTasksHost.StartAsync(accounts: d => { Accounts(d); d.Add("pat", [], ["tasks:use"]); });
+        await h.ProjectAsync("MB", false, Member("pat", "admin"));
+        var id = await h.MakeFlowAsync("someflow", [FlowTasksHost.Node("trigger", "trigger.manual"), FlowTasksHost.Node("end", "control.end")]);
+        object[] with(string flowId, string role = "member") => [Member("pat", "admin"), new { kind = "flow", subjectId = flowId, role }];
+        // pat is a project admin but may not read flows: adding one is refused; a flow that does not exist too
+        Assert.Equal(HttpStatusCode.BadRequest, (await h.TasksApi(HttpMethod.Put, "/projects/MB/members", "pat", new { members = with(id) })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await h.TasksApi(HttpMethod.Put, "/projects/MB/members", "root", new { members = with("no-such-flow") })).Status);
+        // a project keeps one admin that is a person or a group
+        var flowAdmin = await h.TasksApi(HttpMethod.Put, "/projects/MB/members", "root", new { members = new object[] { new { kind = "flow", subjectId = id, role = "admin" } } });
+        Assert.Equal(HttpStatusCode.BadRequest, flowAdmin.Status);
+        Assert.Equal(HttpStatusCode.OK, (await h.TasksApi(HttpMethod.Put, "/projects/MB/members", "root", new { members = with(id) })).Status);
+        // a flow already in the list stays when someone else saves the list
+        Assert.Equal(HttpStatusCode.OK, (await h.TasksApi(HttpMethod.Put, "/projects/MB/members", "pat", new { members = with(id) })).Status);
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ limits
+
+    [Fact]
+    public async Task Limits_PerHourCountsOverRuns_TheDefaultsAre100And1000_ZeroMeansNoLimit()
+    {
+        var defaults = new TasksSettings();
+        Assert.Equal((100, 1000), (defaults.FlowTasksPerRun, defaults.FlowTasksPerHour));
+        await using var h = await FlowTasksHost.StartAsync(accounts: Accounts, settings: () => new TasksSettings { FlowTasksPerRun = 0, FlowTasksPerHour = 3 });
+        await h.ProjectAsync("LM");
+        var id = await h.MakeFlowAsync("two", [FlowTasksHost.Node("trigger", "trigger.manual"), FlowTasksHost.Node("a", "tasks.create", Cfg("""{"project":"LM","title":"a"}""")), FlowTasksHost.Node("b", "tasks.create", Cfg("""{"project":"LM","title":"b"}"""))]);
+        await h.AddFlowMemberAsync("LM", id);
+        Assert.Equal("completed", (await h.RunAsync(id))["status"]!.GetValue<string>());
+        var second = await h.RunAsync(id);
+        Assert.Equal("failed", second["status"]!.GetValue<string>());
+        Assert.Equal("limit_reached", second["error"]!["code"]!.GetValue<string>());
+        Assert.Equal(3, (await h.OkAsync(h.TasksApi(HttpMethod.Get, "/tasks?project=LM&size=50")))["total"]!.GetValue<int>());
+        await using var free = await FlowTasksHost.StartAsync(accounts: Accounts, settings: () => new TasksSettings { FlowTasksPerRun = 0, FlowTasksPerHour = 0 });
+        await free.ProjectAsync("LM");
+        var many = await free.MakeFlowAsync("many", [FlowTasksHost.Node("trigger", "trigger.manual"), .. Enumerable.Range(0, 5).Select(i => FlowTasksHost.Node($"m{i}", "tasks.create", Cfg("""{"project":"LM","title":"x"}""")))]);
+        await free.AddFlowMemberAsync("LM", many);
+        Assert.Equal("completed", (await free.RunAsync(many))["status"]!.GetValue<string>());
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ approvals
+
+    [Fact]
+    public async Task Approvals_ATaskClaimedBySomeoneElse_LeavesTheOthersListAndCount_AndTasksAloneRefusesTheKind()
+    {
+        await using var h = await FlowTasksHost.StartAsync(accounts: d => { Accounts(d); d.Add("ann", [], ["tasks:use", "flows:read", "flows:tasks"]); d.Add("bob", [], ["tasks:use", "flows:read", "flows:tasks"]); });
+        var id = await h.MakeFlowAsync("both", [FlowTasksHost.Node("trigger", "trigger.manual"), FlowTasksHost.Node("ask", "human.task", Cfg("""{"title":"Approve?","actors":{"users":["ann","bob"]}}""")), FlowTasksHost.Node("end", "control.end")], permissions: [], extra: [("ask", "end", "approve")]);
+        await h.OkAsync(h.FlowsApi(HttpMethod.Post, $"/{id}/run", "root", new { }));
+        async Task<int> Count(string who) => (await h.OkAsync(h.TasksApi(HttpMethod.Get, "/my-work/count", who)))["totals"]!["approval"]!.GetValue<int>();
+        for (var i = 0; i < 200 && await Count("ann") + await Count("bob") < 2; i++) await Task.Delay(25);
+        Assert.Equal((1, 1), (await Count("ann"), await Count("bob")));
+        var item = (await h.OkAsync(h.TasksApi(HttpMethod.Get, "/my-work?kind=approval", "ann")))["items"]![0]!;
+        await h.OkAsync(h.FlowsApi(HttpMethod.Post, $"/tasks/{item["id"]!.GetValue<string>()}/claim", "ann", "{}"));
+        // the claim is felt at once: bob's list and count drop it, ann's keeps it as claimed
+        Assert.Equal((1, 0), (await Count("ann"), await Count("bob")));
+        Assert.Empty((await h.OkAsync(h.TasksApi(HttpMethod.Get, "/my-work?kind=approval", "bob")))["items"]!.AsArray());
+        Assert.Equal("claimed", (await h.OkAsync(h.TasksApi(HttpMethod.Get, "/my-work?kind=approval", "ann")))["items"]![0]!["state"]!.GetValue<string>());
+        // the tasks plugin alone does not know the kind
+        await using var alone = await TasksApiHost.StartAsync();
+        Assert.Equal(400, (await alone.Get("/my-work?kind=approval")).Code);
+    }
 }

@@ -32,6 +32,7 @@ public class FlowsPluginExtensionTests
                 },
                 ResolveWait = (e, parked, _) =>
                 {
+                    if (Get(e, "throw") != null) throw new InvalidOperationException("the read of the world failed");
                     var key = parked.Data?["key"]?.GetValue<string>();
                     if (Get(e, "key") != key) return Task.FromResult<FlowSignalResult?>(null);
                     return Task.FromResult<FlowSignalResult?>(new FlowSignalResult(e.Type == "ext:pong" ? "other" : "out", new JsonObject { ["by"] = e.Type }));
@@ -227,6 +228,30 @@ public class FlowsPluginExtensionTests
         Assert.Equal(count, ended);
         for (var i = 0; i < 400 && await InStatus("failed") < count; i++) await Task.Delay(50);
         Assert.Equal((count, 0), (await InStatus("failed"), await InStatus("waiting")));
+    }
+
+    [Fact]
+    public async Task WaitRows_LeavingByOneEventDropsTheOthersOfTheVisit_AndAResolveWaitThatThrowsKeepsItsRow()
+    {
+        await using var h = await Start();
+        var bus = h.Service<ICliEventBus>();
+        var store = h.Service<IFlowsStore>();
+        async Task<IReadOnlyDictionary<string, int>> Rows() => (await store.EventWaitCountsAsync(100)).GroupBy(w => w.Type).ToDictionary(g => g.Key, g => g.Sum(w => w.Count));
+        var id = await h.MakeAsync("rows", Chain("trigger.manual", "{}", "ext.hold", "{\"key\":\"r\"}"), publish: true);
+        var runId = (await h.Post($"/{id}/run", "{}")).Body!["runId"]!.GetValue<string>();
+        for (var i = 0; i < 200 && (await Rows()).Count < 2; i++) await Task.Delay(20);
+        Assert.Equal((1, 1), (Rows().Result.GetValueOrDefault("ext:ping"), Rows().Result.GetValueOrDefault("ext:pong")));
+        // a ResolveWait that throws fails the delivery: the run keeps waiting and the rows stay (the event comes again)
+        await bus.PublishAsync("ext:ping", new Dictionary<string, object?> { ["key"] = "r", ["throw"] = "yes" });
+        await Task.Delay(400);
+        Assert.Equal("waiting", (await h.Get($"/runs/{runId}")).Body!["status"]!.GetValue<string>());
+        Assert.Equal(1, (await Rows()).GetValueOrDefault("ext:ping"));
+        // leaving by the ping drops the pong row of the same visit too
+        await bus.PublishAsync("ext:ping", new Dictionary<string, object?> { ["key"] = "r" });
+        var finished = await h.FinishedAsync(runId);
+        Assert.Equal("completed", finished["status"]!.GetValue<string>());
+        for (var i = 0; i < 100 && (await Rows()).Count > 0; i++) await Task.Delay(20);
+        Assert.Empty(await Rows());
     }
 
     [Fact]

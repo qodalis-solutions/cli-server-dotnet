@@ -114,7 +114,7 @@ internal sealed class FlowTasksHost : IAsyncDisposable
     /// <summary>Makes a project member of a flow (the members already there stay).</summary>
     public async Task AddFlowMemberAsync(string projectKey, string flowId, string role = "member")
     {
-        var current = (await OkAsync(TasksApi(HttpMethod.Get, $"/projects/{projectKey}/members")))["items"]!.AsArray().Select(m => (object)new { kind = m!["kind"]!.GetValue<string>(), subjectId = m["subjectId"]!.GetValue<string>(), role = m["role"]!.GetValue<string>() }).ToList();
+        var current = (await OkAsync(TasksApi(HttpMethod.Get, $"/projects/{projectKey}/members")))["items"]!.AsArray().Where(m => !(m!["kind"]!.GetValue<string>() == "flow" && m["subjectId"]!.GetValue<string>() == flowId)).Select(m => (object)new { kind = m!["kind"]!.GetValue<string>(), subjectId = m["subjectId"]!.GetValue<string>(), role = m["role"]!.GetValue<string>() }).ToList();
         current.Add(new { kind = "flow", subjectId = flowId, role });
         await OkAsync(TasksApi(HttpMethod.Put, $"/projects/{projectKey}/members", "root", new { members = current }));
     }
