@@ -2,7 +2,7 @@
 
 Tasks for the Qodalis CLI server: projects with a board, a workflow of statuses, labels, members and roles, and tasks with
 a readable reference (`RB-42`), assignees, priority, dates, subtasks, comments with mentions, an activity log and
-watchers. Plugins add their own kinds to a person's **My work** list (for example flows, for approvals). HTTP API at
+watchers. Plugins can add their own kinds to a person's **My work** list (see Other plugins). HTTP API at
 `/api/v1/qcli/tasks`; the Console page (module `tasks`, group Operations, permission `tasks:use`) is built from `@qodalis/console-module-tasks` and served by the server at `/qcli/modules/tasks`: the package embeds the page's build when the npm package is installed at build time (`build/Qcli.ConsoleModules.targets`, like the flows page), `cli.ConfigureConsoleModule("tasks", files)` points the server at another build and `t.SetConsolePage(false)` leaves the page out.
 
 ## Install
@@ -28,7 +28,7 @@ calendar days of its **time zone** (setting `timeZone`, `t.SetTimeZone("Europe/C
 | `tasks:use` | Use the plugin: see public projects (as a viewer), create projects (setting `allowProjectCreation`), be added to projects |
 | `tasks:admin` | Admin in every project, delete a project, see every project; implies `tasks:use` |
 
-Inside a project a person is `viewer` (read), `member` (create and change tasks, comment, move, watch) or `admin` (project,
+Inside a project a person is `viewer` (read, and watch a task), `member` (create and change tasks, comment, move) or `admin` (project,
 members, statuses, labels, delete tasks, delete others' comments). A role comes from the person or from a group of theirs;
 the best one counts. A public project is `viewer` for every `tasks:use` holder.
 
@@ -116,7 +116,7 @@ but it is still an instant: an ISO date-time is kept with its time of day (a sta
 A status in a filter or a command is a name or an id, matched by one rule everywhere (`TasksRules.LooseName`): case is ignored and spaces, dashes and
 underscores are the same separator, a run of them counting as one. `GET /tasks?status=`, `tasks_list`, `todo ls --status` and `todo move` all
 agree: `in-progress`, `IN_PROGRESS` and `in  progress` are "In progress"; `inprogress` is not. It works for one project and across projects (the same
-name in several projects finds all of them); an id matches exactly. The EF store does it in the one statement, on the stored name
+name in several projects finds all of them); an id matches exactly. `POST /tasks/bulk` takes `set.statusId` as an id only: a name is answered per task as `invalid_field`. The EF store does it in the one statement, on the stored name
 (`LOWER`, `-` and `_` replaced by a space, then five `REPLACE(x, '  ', ' ')` passes, enough for runs up to 32; the input is normalised in code), on SQLite,
 PostgreSQL and SQL Server.
 
@@ -200,8 +200,7 @@ raw command line (a repeated flag, signed values and a title starting with a das
 `args` and `positionals` is understood too. The commands write on the version they read (and read again when someone wrote in between);
 the routes keep `expectedVersion`.
 
-The web terminal's own `todo` plugin keeps the bare name `todo` (a local command wins over a server's); this server's commands are
-`<server-name>:todo ...` and `server exec ... todo ...` until the plugin's server mode (web-cli#246) calls them.
+The web terminal's own `todo` plugin keeps the bare name `todo` (a local command wins over a server's). Its server mode (`todo use server`, web-cli#246) works on the tasks plugin of a connected server. This server's commands also run as `<server-name>:todo ...` and `server exec ... todo ...`, which run the server's own command tree.
 
 ## MCP tools
 
@@ -220,8 +219,7 @@ conflict when someone changed the task meanwhile, and `tasks_move` takes `before
 
 ## Not in this version
 
-Flows steps and trigger for tasks, per-person notification preferences (the server has none yet), translated notification texts, and the
-Console module come in later versions. Attachments, time tracking, sprints and custom fields are not planned here.
+The Flows integration (My work provider for approvals, steps `tasks.*`, trigger `trigger.task`) is not built yet. Per-person notification preferences (the server has none yet) and translated notification texts come in later versions. Attachments, time tracking, sprints and custom fields are not planned here.
 
 ## .NET notes
 
