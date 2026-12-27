@@ -32,6 +32,9 @@ public class FlowEntity
     public string? ContentHash { get; set; }
     public bool Missing { get; set; }
     public bool EnabledBySource { get; set; }
+
+    /// <summary>The last trigger error (JSON of <c>{ Message, At, Code }</c>), null when none; written only by the store's record and clear methods.</summary>
+    public string? LastTriggerErrorJson { get; set; }
     public string? LastRunId { get; set; }
     public string? LastRunStatus { get; set; }
     public string? LastRunAt { get; set; }

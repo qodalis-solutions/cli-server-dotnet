@@ -300,13 +300,27 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         Limits = new FlowLimitColumns(f.MaxConcurrentRuns, f.Overlap, f.MaxQueued),
         Origin = f.Origin, OriginSource = f.OriginSource, OriginDetail = f.OriginDetail, ContentHash = f.ContentHash, Missing = f.Missing, EnabledBySource = f.EnabledBySource,
         LastRun = f.LastRunId == null ? null : new FlowLastRun(f.LastRunId, f.LastRunStatus ?? "", f.LastRunAt ?? ""),
+        LastTriggerError = TriggerErrorOf(f.LastTriggerErrorJson),
         CreatedAt = f.CreatedAt, CreatedBy = f.CreatedBy, UpdatedAt = f.UpdatedAt, UpdatedBy = f.UpdatedBy,
     };
+
+    private static FlowTriggerError? TriggerErrorOf(string? json)
+    {
+        if (string.IsNullOrEmpty(json)) return null;
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<FlowTriggerError>(json);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
 
     private sealed record FlowColumns(
         string Id, string Name, string Title, string Description, bool Enabled, int? PublishedVersion, bool DraftChanged, string TriggerType, string? TriggerEvent, string? TriggerCron,
         string? TriggerTimeZone, string? TriggerFilter, int MaxConcurrentRuns, string Overlap, int MaxQueued, string? RunnersJson, string Origin, string? OriginSource, string? OriginDetail, string? ContentHash,
-        bool Missing, bool EnabledBySource, string? LastRunId, string? LastRunStatus, string? LastRunAt, string CreatedAt, string? CreatedBy, string UpdatedAt, string? UpdatedBy);
+        bool Missing, bool EnabledBySource, string? LastTriggerErrorJson, string? LastRunId, string? LastRunStatus, string? LastRunAt, string CreatedAt, string? CreatedBy, string UpdatedAt, string? UpdatedBy);
 
     private static FlowListRow ToListRow(FlowColumns f) => new()
     {
@@ -315,22 +329,23 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         Runners = RunnersOf(f.RunnersJson),
         Origin = f.Origin == FlowOrigins.Code ? FlowOrigins.Code : FlowOrigins.Ui, OriginSource = f.OriginSource, OriginDetail = f.OriginDetail, ContentHash = f.ContentHash, Missing = f.Missing,
         EnabledBySource = f.EnabledBySource, LastRun = string.IsNullOrEmpty(f.LastRunId) ? null : new FlowLastRun(f.LastRunId, f.LastRunStatus ?? "", f.LastRunAt ?? ""),
+        LastTriggerError = TriggerErrorOf(f.LastTriggerErrorJson),
         CreatedAt = f.CreatedAt, CreatedBy = f.CreatedBy, UpdatedAt = f.UpdatedAt, UpdatedBy = f.UpdatedBy,
     };
 
     private static readonly Expression<Func<FlowEntity, FlowColumns>> ColumnsOf = f => new FlowColumns(
         f.Id, f.Name, f.Title, f.Description, f.Enabled, f.PublishedVersion, f.DraftChanged, f.TriggerType, f.TriggerEvent, f.TriggerCron, f.TriggerTimeZone, f.TriggerFilter, f.MaxConcurrentRuns, f.Overlap,
-        f.MaxQueued, f.RunnersJson, f.Origin, f.OriginSource, f.OriginDetail, f.ContentHash, f.Missing, f.EnabledBySource, f.LastRunId, f.LastRunStatus, f.LastRunAt, f.CreatedAt, f.CreatedBy, f.UpdatedAt, f.UpdatedBy);
+        f.MaxQueued, f.RunnersJson, f.Origin, f.OriginSource, f.OriginDetail, f.ContentHash, f.Missing, f.EnabledBySource, f.LastTriggerErrorJson, f.LastRunId, f.LastRunStatus, f.LastRunAt, f.CreatedAt, f.CreatedBy, f.UpdatedAt, f.UpdatedBy);
 
     private static FlowRecord ToRecord(FlowEntity e)
     {
         var row = ToListRow(new FlowColumns(e.Id, e.Name, e.Title, e.Description, e.Enabled, e.PublishedVersion, e.DraftChanged, e.TriggerType, e.TriggerEvent, e.TriggerCron, e.TriggerTimeZone, e.TriggerFilter,
-            e.MaxConcurrentRuns, e.Overlap, e.MaxQueued, e.RunnersJson, e.Origin, e.OriginSource, e.OriginDetail, e.ContentHash, e.Missing, e.EnabledBySource, e.LastRunId, e.LastRunStatus, e.LastRunAt, e.CreatedAt, e.CreatedBy, e.UpdatedAt, e.UpdatedBy));
+            e.MaxConcurrentRuns, e.Overlap, e.MaxQueued, e.RunnersJson, e.Origin, e.OriginSource, e.OriginDetail, e.ContentHash, e.Missing, e.EnabledBySource, e.LastTriggerErrorJson, e.LastRunId, e.LastRunStatus, e.LastRunAt, e.CreatedAt, e.CreatedBy, e.UpdatedAt, e.UpdatedBy));
         return new FlowRecord
         {
             Id = row.Id, Name = row.Name, Title = row.Title, Description = row.Description, Enabled = row.Enabled, PublishedVersion = row.PublishedVersion, HasDraftChanges = row.HasDraftChanges,
             Trigger = row.Trigger, Limits = row.Limits, Runners = row.Runners, Origin = row.Origin, OriginSource = row.OriginSource, OriginDetail = row.OriginDetail, ContentHash = row.ContentHash, Missing = row.Missing,
-            EnabledBySource = row.EnabledBySource, LastRun = row.LastRun, CreatedAt = row.CreatedAt, CreatedBy = row.CreatedBy, UpdatedAt = row.UpdatedAt, UpdatedBy = row.UpdatedBy,
+            EnabledBySource = row.EnabledBySource, LastRun = row.LastRun, LastTriggerError = row.LastTriggerError, CreatedAt = row.CreatedAt, CreatedBy = row.CreatedBy, UpdatedAt = row.UpdatedAt, UpdatedBy = row.UpdatedBy,
             Draft = Read<JsonObject>(e.DraftJson) ?? new JsonObject { ["schema"] = 1, ["nodes"] = new JsonArray(), ["edges"] = new JsonArray() },
             DraftRevision = e.DraftRevision,
         };
@@ -343,6 +358,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         MaxConcurrentRuns = f.Limits.MaxConcurrentRuns, Overlap = f.Limits.Overlap, MaxQueued = f.Limits.MaxQueued, RunnersJson = RunnersText(f.Runners), Origin = f.Origin, OriginSource = f.OriginSource, OriginDetail = f.OriginDetail,
         ContentHash = f.ContentHash, Missing = f.Missing, EnabledBySource = f.EnabledBySource, CreatedAt = f.CreatedAt, CreatedBy = f.CreatedBy, UpdatedAt = f.UpdatedAt, UpdatedBy = f.UpdatedBy,
         LastRunId = f.LastRun?.Id, LastRunStatus = f.LastRun?.Status, LastRunAt = f.LastRun?.StartedAt,
+        LastTriggerErrorJson = f.LastTriggerError == null ? null : System.Text.Json.JsonSerializer.Serialize(f.LastTriggerError),
     };
 
     // ---------------------------------------------------------------- flows
@@ -371,9 +387,9 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     {
         await using var l = await OpenAsync(ct);
         var rows = await l.Db.Set<FlowEntity>().Where(f => f.Enabled && f.PublishedVersion != null)
-            .Select(f => new { f.Id, f.Name, f.PublishedVersion, f.TriggerType, f.TriggerEvent, f.TriggerFilter, f.TriggerCron, f.TriggerTimeZone, f.MaxConcurrentRuns, f.Overlap, f.MaxQueued })
+            .Select(f => new { f.Id, f.Name, f.PublishedVersion, f.TriggerType, f.TriggerEvent, f.TriggerFilter, f.TriggerCron, f.TriggerTimeZone, f.MaxConcurrentRuns, f.Overlap, f.MaxQueued, HasError = f.LastTriggerErrorJson != null })
             .ToListAsync(ct);
-        return [.. rows.Select(r => new FlowTriggerRow(r.Id, r.Name, r.PublishedVersion ?? 0, TriggerOf(r.TriggerType, r.TriggerEvent, r.TriggerFilter, r.TriggerCron, r.TriggerTimeZone), LimitsOf(r.MaxConcurrentRuns, r.Overlap, r.MaxQueued)))];
+        return [.. rows.Select(r => new FlowTriggerRow(r.Id, r.Name, r.PublishedVersion ?? 0, TriggerOf(r.TriggerType, r.TriggerEvent, r.TriggerFilter, r.TriggerCron, r.TriggerTimeZone), LimitsOf(r.MaxConcurrentRuns, r.Overlap, r.MaxQueued), r.HasError))];
     }
 
     public async Task<FlowRecord?> GetFlowAsync(string idOrName, CancellationToken ct = default)
@@ -398,6 +414,34 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             if (await l.Db.Set<FlowEntity>().AnyAsync(f => f.Name == flow.Name, ct)) throw new FlowNameTakenException(flow.Name);
             throw;
         }
+    }
+
+    public async Task<bool> RecordTriggerErrorAsync(string flowId, FlowTriggerError error, TimeSpan minInterval, CancellationToken ct = default)
+    {
+        await using var l = await OpenWriteAsync(ct);
+        await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
+        // The row is locked for the read and the write, so two copies judge the stored time one after the other
+        if (!IsSqlite(l.Db.Database.ProviderName)) await LockFlowsAsync(l.Db, [flowId], ct);
+        var stored = await l.Db.Set<FlowEntity>().Where(f => f.Id == flowId).Select(f => new { f.LastTriggerErrorJson }).FirstOrDefaultAsync(ct);
+        if (stored == null) return false;
+        if (TriggerErrorOf(stored.LastTriggerErrorJson) is { } current
+            && DateTimeOffset.TryParse(error.At, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
+            && DateTimeOffset.TryParse(current.At, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var was)
+            && at - was < minInterval) return false;
+        var json = System.Text.Json.JsonSerializer.Serialize(error);
+        await l.Db.Set<FlowEntity>().Where(f => f.Id == flowId).ExecuteUpdateAsync(s => s.SetProperty(f => f.LastTriggerErrorJson, json), ct);
+        await tx.CommitAsync(ct);
+        return true;
+    }
+
+    public async Task<int> ClearTriggerErrorAsync(IReadOnlyCollection<string> flowIds, CancellationToken ct = default)
+    {
+        if (flowIds.Count == 0) return 0;
+        var ids = flowIds.ToList();
+        await using var l = await OpenWriteAsync(ct);
+        var have = await l.Db.Set<FlowEntity>().CountAsync(f => ids.Contains(f.Id) && f.LastTriggerErrorJson != null, ct);
+        if (have > 0) await l.Db.Set<FlowEntity>().Where(f => ids.Contains(f.Id) && f.LastTriggerErrorJson != null).ExecuteUpdateAsync(s => s.SetProperty(f => f.LastTriggerErrorJson, (string?)null), ct);
+        return have;
     }
 
     public async Task<bool> UpdateFlowAsync(FlowRecord flow, int expectedRevision, CancellationToken ct = default)

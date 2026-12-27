@@ -56,6 +56,8 @@ public sealed class CountingFlowsStore(IFlowsStore inner) : IFlowsStore
 
     public Task<bool> UpdateFlowAsync(FlowRecord flow, int expectedRevision, CancellationToken ct = default) { Record(nameof(UpdateFlowAsync)); return Inner.UpdateFlowAsync(flow, expectedRevision, ct); }
 
+    public Task<bool> RecordTriggerErrorAsync(string flowId, FlowTriggerError error, TimeSpan minInterval, CancellationToken ct = default) { Record(nameof(RecordTriggerErrorAsync)); return Inner.RecordTriggerErrorAsync(flowId, error, minInterval, ct); }
+    public Task<int> ClearTriggerErrorAsync(IReadOnlyCollection<string> flowIds, CancellationToken ct = default) { Record(nameof(ClearTriggerErrorAsync)); return Inner.ClearTriggerErrorAsync(flowIds, ct); }
     public Task<bool> SetFlowStateAsync(string id, FlowStatePatch patch, FlowStamp stamp, CancellationToken ct = default) { Record(nameof(SetFlowStateAsync)); return Inner.SetFlowStateAsync(id, patch, stamp, ct); }
 
     public Task DeleteFlowAsync(string id, CancellationToken ct = default) { Record(nameof(DeleteFlowAsync)); return Inner.DeleteFlowAsync(id, ct); }

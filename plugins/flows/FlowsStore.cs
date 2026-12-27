@@ -73,6 +73,11 @@ public record FlowListRow
     public bool EnabledBySource { get; init; }
 
     public FlowLastRun? LastRun { get; init; }
+
+    /// <summary>What a plugin trigger last failed or refused for this flow (kept with the flow, not an edit of it); null: none. Written by <see cref="IFlowsStore.RecordTriggerErrorAsync"/> and <see cref="IFlowsStore.ClearTriggerErrorAsync"/> only: saving a flow never touches it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FlowTriggerError? LastTriggerError { get; init; }
+
     public string CreatedAt { get; init; } = "";
     public string? CreatedBy { get; init; }
     public string UpdatedAt { get; init; } = "";
@@ -93,7 +98,7 @@ public sealed record FlowRecord : FlowListRow
     public FlowListRow ToListRow() => new()
     {
         Id = Id, Name = Name, Title = Title, Description = Description, Enabled = Enabled, PublishedVersion = PublishedVersion, HasDraftChanges = HasDraftChanges, Trigger = Trigger, Limits = Limits, Runners = Runners,
-        Origin = Origin, OriginSource = OriginSource, OriginDetail = OriginDetail, ContentHash = ContentHash, Missing = Missing, EnabledBySource = EnabledBySource, LastRun = LastRun,
+        Origin = Origin, OriginSource = OriginSource, OriginDetail = OriginDetail, ContentHash = ContentHash, Missing = Missing, EnabledBySource = EnabledBySource, LastRun = LastRun, LastTriggerError = LastTriggerError,
         CreatedAt = CreatedAt, CreatedBy = CreatedBy, UpdatedAt = UpdatedAt, UpdatedBy = UpdatedBy,
     };
 }
@@ -102,7 +107,7 @@ public sealed record FlowRecord : FlowListRow
 public sealed record FlowEventWaitCount(string FlowId, string FlowName, string Type, int Count);
 
 /// <summary>What the trigger index needs of a published, enabled flow.</summary>
-public sealed record FlowTriggerRow(string Id, string Name, int PublishedVersion, FlowTrigger Trigger, FlowLimitColumns Limits);
+public sealed record FlowTriggerRow(string Id, string Name, int PublishedVersion, FlowTrigger Trigger, FlowLimitColumns Limits, bool HasTriggerError = false);
 
 public record FlowVersionListRow
 {
@@ -442,6 +447,15 @@ public interface IFlowsStore
     Task<bool> UpdateFlowAsync(FlowRecord flow, int expectedRevision, CancellationToken ct = default);
 
     /// <summary>Changes state columns without touching the draft or its revision; the stamp moves <c>UpdatedAt</c>. False when there is no such flow.</summary>
+    /// <summary>
+    /// Stores the flow's last trigger error unless one is stored that is younger than <paramref name="minInterval"/> (judged by the stored <c>At</c> against <c>error.At</c>, so several copies write no
+    /// more often than one); answers whether it wrote. Not an edit: <c>UpdatedAt</c>, <c>UpdatedBy</c>, the draft revision and the published version stay.
+    /// </summary>
+    Task<bool> RecordTriggerErrorAsync(string flowId, FlowTriggerError error, TimeSpan minInterval, CancellationToken ct = default);
+
+    /// <summary>Clears the stored trigger error of these flows; answers how many had one (one count and, only when some had one, one update).</summary>
+    Task<int> ClearTriggerErrorAsync(IReadOnlyCollection<string> flowIds, CancellationToken ct = default);
+
     Task<bool> SetFlowStateAsync(string id, FlowStatePatch patch, FlowStamp stamp, CancellationToken ct = default);
 
     /// <summary>Deletes the flow, its versions, runs and step rows.</summary>

@@ -4,6 +4,7 @@ using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Flows;
 using Qodalis.Cli.Events;
 using Qodalis.Cli.Plugin.Flows;
+using Qodalis.Cli.Tests.Helpers;
 using Xunit;
 
 namespace Qodalis.Cli.Tests;
@@ -456,9 +457,12 @@ public class FlowsPluginExtensionTests
         Assert.Equal(200, saved.Code);
         Assert.Equal(200, (await h.Post($"/{id}/publish")).Code);
         Assert.Null((await h.Get($"/{id}")).Body!["lastTriggerError"]);
-        // an error written by hand is cleared by the next start of the flow's trigger
+        // the flow now accepts: its first start (which also forgets what this process knew of the error)
         for (var i = 0; i < 200 && !triggers.Index.Match("ext:go").Any(t => t.Id == id && t.Plugin?.Config["refuse"] == null); i++) await Task.Delay(20);
-        triggers.RecordError(id, "old", "error");
+        await GoAsync(h);
+        for (var i = 0; i < 200 && (await h.Get("/runs?size=100")).Body!["items"]!.AsArray().Count(r => r!["flowId"]!.GetValue<string>() == id) < 1; i++) await Task.Delay(20);
+        // an error written by hand is cleared by the next start of the flow's trigger
+        await triggers.RecordErrorAsync(id, "old", "error");
         Assert.NotNull((await h.Get($"/{id}")).Body!["lastTriggerError"]);
         await GoAsync(h);
         for (var i = 0; i < 200 && (await h.Get($"/{id}")).Body!["lastTriggerError"] != null; i++) await Task.Delay(20);
@@ -477,5 +481,78 @@ public class FlowsPluginExtensionTests
         for (var i = 0; i < 200 && triggers.Dropped == 0; i++) await Task.Delay(20);
         Assert.True(triggers.Dropped > 0);
         Assert.Null((await h.Get($"/{id}")).Body!["lastTriggerError"]);
+    }
+
+    // ---------------------------------------------------------------------------------------------------- the error is kept with the flow
+
+    private static Task<FlowsApiHost> StartOn(IFlowsStore store) =>
+        FlowsApiHost.StartAsync(flows: f => f.UseStore(store), cli: c => c.Services.AddSingleton<IFlowStepProvider, ExtSteps>());
+
+    [Fact]
+    public async Task LastTriggerError_SurvivesARestartOnTheSameStore_AndASecondCopyWritesNothingWithinTheMinute()
+    {
+        var store = new InMemoryFlowsStore();
+        var counting = new CountingFlowsStore(store);
+        string id;
+        JsonNode first;
+        await using (var a = await StartOn(counting))
+        {
+            id = await RefusingFlowAsync(a, "kept", "forbidden");
+            await GoAsync(a);
+            first = await ErrorOfAsync(a, id);
+            Assert.Equal("forbidden", first["code"]!.GetValue<string>());
+        }
+        await using var b = await StartOn(counting);
+        Assert.True(JsonNode.DeepEquals(first, (await b.Get($"/{id}")).Body!["lastTriggerError"]));
+        var listed = (await b.Get("?size=100")).Body!["items"]!.AsArray().First(f => f!["name"]!.GetValue<string>() == "kept")!;
+        Assert.True(JsonNode.DeepEquals(first, listed["lastTriggerError"]));
+        var triggers = b.Service<FlowTriggers>();
+        for (var i = 0; i < 200 && !triggers.Index.Match("ext:go").Any(t => t.Id == id); i++) await Task.Delay(20);
+        var written = counting.Count(nameof(IFlowsStore.RecordTriggerErrorAsync));
+        await GoAsync(b);
+        await Task.Delay(500);
+        await triggers.FlushAsync();
+        // the second copy asks the store once, which answers "too young": the stored error is the first one still
+        Assert.True(JsonNode.DeepEquals(first, (await b.Get($"/{id}")).Body!["lastTriggerError"]));
+        Assert.True(counting.Count(nameof(IFlowsStore.RecordTriggerErrorAsync)) - written <= 1);
+        Assert.True(JsonNode.DeepEquals(first, (await store.GetFlowAsync(id))!.LastTriggerError is { } e ? JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(e, FlowsJsonAttribute.Options)) : null));
+    }
+
+    [Fact]
+    public async Task LastTriggerError_PublishClearsItForBothCopies_AndARunTheTriggerStartsClearsAnErrorAnotherCopyStored()
+    {
+        var store = new InMemoryFlowsStore();
+        await using var a = await StartOn(store);
+        await using var b = await StartOn(store);
+        var id = await RefusingFlowAsync(a, "cleared", "forbidden");
+        var triggerB = b.Service<FlowTriggers>();
+        for (var i = 0; i < 200 && !triggerB.Index.Match("ext:go").Any(t => t.Id == id); i++) await Task.Delay(20);
+        await GoAsync(a);
+        await ErrorOfAsync(b, id);
+        var view = (await a.Get($"/{id}")).Body!;
+        var definition = view["definition"]!.DeepClone().AsObject();
+        definition["nodes"]!.AsArray().First(n => n!["id"]!.GetValue<string>() == "trigger")!["config"] = JsonNode.Parse("{\"only\":\"x\"}");
+        Assert.Equal(200, (await a.Put($"/{id}", new JsonObject { ["definition"] = definition, ["expectedRevision"] = view["draftRevision"]!.GetValue<int>() }.ToJsonString())).Code);
+        Assert.Equal(200, (await a.Post($"/{id}/publish")).Code);
+        Assert.Null((await a.Get($"/{id}")).Body!["lastTriggerError"]);
+        Assert.Null((await b.Get($"/{id}")).Body!["lastTriggerError"]);
+        // an error stored by one copy is cleared by the other copy's started run
+        await store.RecordTriggerErrorAsync(id, new FlowTriggerError("stale", "2026-12-28T10:00:00.000Z", "error"), TimeSpan.FromMinutes(1));
+        await triggerB.SyncAsync();
+        await GoAsync(b);
+        for (var i = 0; i < 200 && (await a.Get($"/{id}")).Body!["lastTriggerError"] != null; i++) await Task.Delay(20);
+        Assert.Null((await a.Get($"/{id}")).Body!["lastTriggerError"]);
+    }
+
+    [Fact]
+    public async Task LastTriggerError_AFlowWithoutOne_CostsNoStatementWhenItsTriggerStartsARun()
+    {
+        var counting = new CountingFlowsStore(new InMemoryFlowsStore());
+        await using var h = await StartOn(counting);
+        var id = await RefusingFlowAsync(h, "healthy", null);
+        await GoAsync(h);
+        for (var i = 0; i < 200 && (await h.Get("/runs?size=100")).Body!["items"]!.AsArray().Count(r => r!["flowId"]!.GetValue<string>() == id) < 1; i++) await Task.Delay(20);
+        // the one clear there is came from publishing; the started run asked the store for none
+        Assert.Equal(1, counting.Count(nameof(IFlowsStore.ClearTriggerErrorAsync)));
     }
 }

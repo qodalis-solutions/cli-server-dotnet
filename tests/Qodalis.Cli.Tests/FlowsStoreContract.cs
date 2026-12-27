@@ -1260,4 +1260,41 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.True(await Store.SaveRunAsync(run, "tok", new FlowStepWrites([plain], [])));
         Assert.Null((await Store.ListStepsAsync(run.Id, Paging())).Items.Single(s => s.Seq == 2).Trace);
     }
+
+    // ------------------------------------------------------------------ the last trigger error is kept with the flow
+
+    [SkippableFact]
+    public async Task TheLastTriggerError_IsWrittenOnceAMinuteJudgedByTheStoredAt_ClearedAndAWriteIsNoEdit()
+    {
+        var f = Flow(x => x with { Enabled = true, PublishedVersion = 1, HasDraftChanges = false });
+        await Store.InsertFlowAsync(f);
+        var before = (await Store.GetFlowAsync(f.Id))!;
+        Assert.Null(before.LastTriggerError);
+        var minute = TimeSpan.FromSeconds(60);
+        Assert.True(await Store.RecordTriggerErrorAsync(f.Id, new FlowTriggerError("one", "2026-12-28T10:00:00.000Z", "forbidden"), minute));
+        // within the minute: nothing is written, whatever the message
+        Assert.False(await Store.RecordTriggerErrorAsync(f.Id, new FlowTriggerError("two", "2026-12-28T10:00:30.000Z", "not_member"), minute));
+        Assert.Equal(new FlowTriggerError("one", "2026-12-28T10:00:00.000Z", "forbidden"), (await Store.GetFlowAsync(f.Id))!.LastTriggerError);
+        // a minute later: written again (no code this time)
+        Assert.True(await Store.RecordTriggerErrorAsync(f.Id, new FlowTriggerError("two", "2026-12-28T10:01:00.000Z"), minute));
+        var after = (await Store.GetFlowAsync(f.Id))!;
+        Assert.Equal(new FlowTriggerError("two", "2026-12-28T10:01:00.000Z"), after.LastTriggerError);
+        // no edit: the stamp, the revision, the published version and the draft are as they were
+        Assert.Equal((before.UpdatedAt, before.UpdatedBy, before.DraftRevision, before.PublishedVersion, before.HasDraftChanges), (after.UpdatedAt, after.UpdatedBy, after.DraftRevision, after.PublishedVersion, after.HasDraftChanges));
+        Assert.True(JsonNode.DeepEquals(before.Draft, after.Draft));
+        // lists carry it, the trigger index rows say it
+        Assert.Equal("two", (await Store.ListFlowsAsync(new FlowListQuery { Paging = Paging() })).Items.Single(x => x.Id == f.Id).LastTriggerError!.Message);
+        Assert.True((await Store.ListTriggerFlowsAsync()).Single(x => x.Id == f.Id).HasTriggerError);
+        // saving the draft keeps it
+        Assert.True(await Store.UpdateFlowAsync(after with { Title = "Renamed" }, after.DraftRevision));
+        Assert.Equal("two", (await Store.GetFlowAsync(f.Id))!.LastTriggerError!.Message);
+        // clear: how many had one
+        Assert.Equal(1, await Store.ClearTriggerErrorAsync([f.Id, "nobody"]));
+        Assert.Equal(0, await Store.ClearTriggerErrorAsync([f.Id]));
+        Assert.Null((await Store.GetFlowAsync(f.Id))!.LastTriggerError);
+        Assert.False((await Store.ListTriggerFlowsAsync()).Single(x => x.Id == f.Id).HasTriggerError);
+        // an unknown flow: nothing
+        Assert.False(await Store.RecordTriggerErrorAsync("nobody", new FlowTriggerError("x", "2026-12-28T10:00:00.000Z"), minute));
+        Assert.Equal(0, await Store.ClearTriggerErrorAsync([]));
+    }
 }

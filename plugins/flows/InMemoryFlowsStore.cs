@@ -260,7 +260,7 @@ public sealed class InMemoryFlowsStore : IFlowsStore
     public Task<IReadOnlyList<FlowTriggerRow>> ListTriggerFlowsAsync(CancellationToken ct = default)
     {
         lock (_lock)
-            return Done<IReadOnlyList<FlowTriggerRow>>([.. _flows.Values.Where(f => f.Enabled && f.PublishedVersion != null).Select(f => new FlowTriggerRow(f.Id, f.Name, f.PublishedVersion!.Value, f.Trigger, f.Limits))]);
+            return Done<IReadOnlyList<FlowTriggerRow>>([.. _flows.Values.Where(f => f.Enabled && f.PublishedVersion != null).Select(f => new FlowTriggerRow(f.Id, f.Name, f.PublishedVersion!.Value, f.Trigger, f.Limits, f.LastTriggerError != null))]);
     }
 
     public Task<FlowRecord?> GetFlowAsync(string idOrName, CancellationToken ct = default)
@@ -291,8 +291,37 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         {
             if (!_flows.TryGetValue(flow.Id, out var current) || current.DraftRevision != expectedRevision) return Done(false);
             if (NameTaken(flow.Name, flow.Id)) throw new FlowNameTakenException(flow.Name);
-            _flows[flow.Id] = flow.Copy() with { DraftRevision = expectedRevision + 1, CreatedAt = current.CreatedAt, CreatedBy = current.CreatedBy, LastRun = current.LastRun };
+            _flows[flow.Id] = flow.Copy() with { DraftRevision = expectedRevision + 1, CreatedAt = current.CreatedAt, CreatedBy = current.CreatedBy, LastRun = current.LastRun, LastTriggerError = current.LastTriggerError };
             return Done(true);
+        }
+    }
+
+    public Task<bool> RecordTriggerErrorAsync(string flowId, FlowTriggerError error, TimeSpan minInterval, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_flows.TryGetValue(flowId, out var flow)) return Done(false);
+            if (flow.LastTriggerError is { } current
+                && DateTimeOffset.TryParse(error.At, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
+                && DateTimeOffset.TryParse(current.At, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var was)
+                && at - was < minInterval) return Done(false);
+            _flows[flowId] = flow with { LastTriggerError = error };
+            return Done(true);
+        }
+    }
+
+    public Task<int> ClearTriggerErrorAsync(IReadOnlyCollection<string> flowIds, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            var cleared = 0;
+            foreach (var id in flowIds)
+            {
+                if (!_flows.TryGetValue(id, out var flow) || flow.LastTriggerError == null) continue;
+                _flows[id] = flow with { LastTriggerError = null };
+                cleared++;
+            }
+            return Done(cleared);
         }
     }
 

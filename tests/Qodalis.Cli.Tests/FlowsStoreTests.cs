@@ -190,6 +190,23 @@ public sealed partial class EfCoreFlowsStoreTests : FlowsStoreContract
     protected override Task<IFlowsStore> MakeAsync() => Task.FromResult(Open());
 
     [Fact]
+    public async Task TheLastTriggerError_ClearingFlowsWithoutOneCostsOneRead_RecordingWithinTheMinuteWritesNothing()
+    {
+        var recorder = new SqlRecorder();
+        var store = Open(recorder);
+        var f = Flow();
+        await store.InsertFlowAsync(f);
+        recorder.Reset();
+        Assert.Equal(0, await store.ClearTriggerErrorAsync([f.Id]));
+        Assert.Single(recorder.Statements);
+        Assert.StartsWith("SELECT", recorder.Statements[0], StringComparison.OrdinalIgnoreCase);
+        Assert.True(await store.RecordTriggerErrorAsync(f.Id, new FlowTriggerError("one", "2026-12-28T10:00:00.000Z"), TimeSpan.FromMinutes(1)));
+        recorder.Reset();
+        Assert.False(await store.RecordTriggerErrorAsync(f.Id, new FlowTriggerError("two", "2026-12-28T10:00:20.000Z"), TimeSpan.FromMinutes(1)));
+        Assert.DoesNotContain(recorder.Statements, sql => sql.StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task ReadingTasksAtATime_CostsTwoStatementsForTheListAndOneForTheBadge_AndWritesNothing()
     {
         var recorder = new SqlRecorder();
@@ -260,7 +277,7 @@ public sealed partial class EfCoreFlowsStoreTests : FlowsStoreContract
         Assert.Equal(["QcliFlowActions", "QcliFlowEventWaits", "QcliFlowHooks", "QcliFlowRunSteps", "QcliFlowRuns", "QcliFlowTaskActors", "QcliFlowTasks", "QcliFlowVersions", "QcliFlows"], Query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"));
         Assert.Equal(
             ["Id", "Name", "Title", "Description", "Enabled", "DraftJson", "DraftRevision", "PublishedVersion", "DraftChanged", "TriggerType", "TriggerEvent", "TriggerCron", "TriggerTimeZone", "TriggerFilter",
-             "MaxConcurrentRuns", "Overlap", "MaxQueued", "RunnersJson", "Origin", "OriginSource", "OriginDetail", "ContentHash", "Missing", "EnabledBySource", "LastRunId", "LastRunStatus", "LastRunAt", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy"],
+             "MaxConcurrentRuns", "Overlap", "MaxQueued", "RunnersJson", "Origin", "OriginSource", "OriginDetail", "ContentHash", "Missing", "EnabledBySource", "LastTriggerErrorJson", "LastRunId", "LastRunStatus", "LastRunAt", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy"],
             Query("SELECT name FROM pragma_table_info('QcliFlows') ORDER BY cid"));
         Assert.Equal(["FlowId", "Version", "DefinitionJson", "Note", "PublishedAt", "PublishedBy"], Query("SELECT name FROM pragma_table_info('QcliFlowVersions') ORDER BY cid"));
         Assert.Equal(

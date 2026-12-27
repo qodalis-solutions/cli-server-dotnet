@@ -439,6 +439,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 if (!_stopped)
                 {
                     Index.Rebuild(rows, _options.Expressions, plugins);
+                    foreach (var row in rows) if (row.HasTriggerError) _withError[row.Id] = true;
                     _stamp = stamp;
                     ReconcileJobs();
                     foreach (var (flowId, entry) in Index.BadFilters)
@@ -518,7 +519,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 // A type whose audience names a permission starts only a flow that holds it
                 if (need != null && !await HoldsAsync(trigger.Row, need, e.Type, ct))
                 {
-                    if (trigger.Plugin != null) RecordError(trigger.Id, FlowGuardRules.EventPermissionRefusal(need).Message, "forbidden");
+                    if (trigger.Plugin != null) _ = RecordErrorAsync(trigger.Id, FlowGuardRules.EventPermissionRefusal(need).Message, "forbidden");
                     continue;
                 }
                 var start = Consider(trigger, e, ref json);
@@ -834,11 +835,8 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 try
                 {
                     if (accepted.Count > 0) await _store.InsertRunsAsync([.. accepted.Select(s => s.Run)], ct);
-                    foreach (var start in accepted)
-                    {
-                        _options.Count?.Invoke(start.FlowId, CliEventSubscriberOutcome.Started);
-                        ClearError(start.FlowId);
-                    }
+                    foreach (var start in accepted) _options.Count?.Invoke(start.FlowId, CliEventSubscriberOutcome.Started);
+                    await ClearErrorsAsync(accepted.Select(s => s.FlowId).Distinct());
                     foreach (var start in accepted) start.Done.TrySetResult();
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -906,7 +904,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 if (decided.Refused is { } refused)
                 {
                     // A refusal the flow's owner must fix: shown on the flow (an admission refusal is no error)
-                    RecordError(entry.Id, refused.Message, refused.Code);
+                    _ = RecordErrorAsync(entry.Id, refused.Message, refused.Code);
                     start.Done.TrySetResult();
                     continue;
                 }
@@ -931,28 +929,58 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
         return kept;
     }
 
-    private readonly ConcurrentDictionary<string, (string Message, string At, string? Code)> _lastErrors = new(StringComparer.Ordinal);
-
     /// <summary>A trigger error of a flow is written at most this often.</summary>
     private static readonly TimeSpan ErrorWriteEvery = TimeSpan.FromSeconds(60);
 
-    /// <summary>The last time the plugin trigger of the flow failed or refused an event its owner must fix, in this process (<c>FlowView.LastTriggerError</c>).</summary>
-    public (string Message, string At, string? Code)? LastError(string flowId) => _lastErrors.TryGetValue(flowId, out var error) ? error : null;
+    /// <summary>Flows whose stored trigger error this process knows of (from the index and from its own writes): only they are cleared when a run starts, so a flow without an error costs no statement.</summary>
+    private readonly ConcurrentDictionary<string, bool> _withError = new(StringComparer.Ordinal);
 
-    /// <summary>Records a trigger error: at most once per flow per minute, so a busy stream does not write on every event.</summary>
-    public void RecordError(string flowId, string message, string? code = null)
+    /// <summary>When this process last tried to store an error for a flow: a busy stream does not even ask the store more than once a minute.</summary>
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _errorTried = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Stores a trigger error with the flow, never more than once a minute per flow: this process checks its own clock, the store checks the stored <c>At</c>, so several copies write no more often
+    /// than one. A failure of the store is logged.
+    /// </summary>
+    public async Task RecordErrorAsync(string flowId, string message, string? code = null)
     {
         var now = _time.GetUtcNow();
-        if (_lastErrors.TryGetValue(flowId, out var stored) && DateTimeOffset.TryParse(stored.At, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at) && now - at < ErrorWriteEvery) return;
-        _lastErrors[flowId] = (message, FlowTime.Iso(now), code);
+        if (_errorTried.TryGetValue(flowId, out var tried) && now - tried < ErrorWriteEvery) return;
+        _errorTried[flowId] = now;
+        _withError[flowId] = true;
+        try
+        {
+            await _store.RecordTriggerErrorAsync(flowId, new FlowTriggerError(message, FlowTime.Iso(now), code), ErrorWriteEvery);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Warn("storing the last trigger error", ex);
+        }
     }
 
-    /// <summary>Forgets the last trigger error of a flow (a run was started by its trigger, a new version was published).</summary>
-    public void ClearError(string flowId) => _lastErrors.TryRemove(flowId, out _);
+    /// <summary>Clears the stored trigger error of the flows this process knows have one (a run was started by their trigger).</summary>
+    private async Task ClearErrorsAsync(IEnumerable<string> flowIds)
+    {
+        var known = flowIds.Where(_withError.ContainsKey).ToList();
+        if (known.Count == 0) return;
+        foreach (var id in known)
+        {
+            _withError.TryRemove(id, out _);
+            _errorTried.TryRemove(id, out _);
+        }
+        try
+        {
+            await _store.ClearTriggerErrorAsync(known);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Warn("clearing the last trigger error", ex);
+        }
+    }
 
     private void TriggerFailed(EventTriggerEntry entry, CliEvent e, Exception ex)
     {
-        RecordError(entry.Id, ex.Message, "error");
+        _ = RecordErrorAsync(entry.Id, ex.Message, "error");
         _options.Count?.Invoke(entry.Id, CliEventSubscriberOutcome.Failed);
         if (_skippedLogged.TryAdd($"accept:{entry.Id}:{ex.Message}", Minute)) _options.Logger?.LogWarning("flows: the trigger of {Name} on {Type} failed: {Message}", entry.Name, e.Type, ex.Message);
     }
