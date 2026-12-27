@@ -23,13 +23,24 @@ public sealed class FlowPluginSteps(FlowStepRegistry registry, Func<IEnumerable<
     private readonly HashSet<string> _retired = new(StringComparer.Ordinal);
     private readonly object _lock = new();
 
-    /// <summary>The problem of a step type name given by the plugin <paramref name="pluginId"/> (<c>&lt;pluginId&gt;.&lt;name&gt;</c>), or null.</summary>
-    public static string? StepNameProblem(string type, string? pluginId = null)
+    /// <summary>The built-in trigger types: a plugin's trigger type may not take their names.</summary>
+    private static readonly HashSet<string> BuiltInTriggers = new(["trigger.manual", "trigger.event", "trigger.schedule", "trigger.webhook"], StringComparer.Ordinal);
+
+    /// <summary>
+    /// The problem of a step type name given by the plugin <paramref name="pluginId"/> (<c>&lt;pluginId&gt;.&lt;name&gt;</c>), or null. With <paramref name="step"/>, a trigger type of a plugin
+    /// (group <c>trigger</c> with an <see cref="FlowStepType.EventTrigger"/>) may be named <c>trigger.&lt;name&gt;</c>, the one use of the reserved prefix <c>trigger</c> by a plugin.
+    /// </summary>
+    public static string? StepNameProblem(string type, string? pluginId = null, FlowStepType? step = null)
     {
         var dot = type.IndexOf('.');
         if (dot <= 0) return $"the step type {type} must be <prefix>.<name>";
         var prefix = type[..dot];
         var name = type[(dot + 1)..];
+        if (prefix == "trigger" && step is { Group: "trigger", EventTrigger: not null })
+        {
+            if (BuiltInTriggers.Contains(type)) return $"the step type {type} is a built-in trigger";
+            return StepName.IsMatch(name) ? null : $"the step type {type} has an invalid name (a letter, then letters, digits and _, at most 40)";
+        }
         if (ReservedPrefixes.Contains(prefix)) return $"the step type {type} uses the reserved prefix {prefix}.";
         if (!PluginId.IsMatch(prefix)) return $"the step type {type} has an invalid prefix";
         if (!StepName.IsMatch(name)) return $"the step type {type} has an invalid name (a letter, then letters, digits and _, at most 40)";
@@ -50,7 +61,7 @@ public sealed class FlowPluginSteps(FlowStepRegistry registry, Func<IEnumerable<
                 var now = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var step in steps)
                 {
-                    if (StepNameProblem(step.Type, plugin) is { } problem)
+                    if (StepNameProblem(step.Type, plugin, step) is { } problem)
                     {
                         if (strict) throw new InvalidOperationException($"flows: the plugin {plugin} shares a wrong step type: {problem}");
                         logger?.LogWarning("flows: the plugin {Plugin} shares a wrong step type ({Problem}); it is left out", plugin, problem);
@@ -90,7 +101,7 @@ public sealed class FlowPluginSteps(FlowStepRegistry registry, Func<IEnumerable<
 }
 
 /// <summary>Collects the plugin steps when the host starts (a wrong name stops it, naming the plugin) and again on <c>server:plugins-changed</c>.</summary>
-internal sealed class FlowPluginStepsStarter(FlowPluginSteps steps, ICliEventBus bus, ILogger? logger = null) : IHostedService
+internal sealed class FlowPluginStepsStarter(FlowPluginSteps steps, ICliEventBus bus, ILogger? logger = null, Action? collected = null) : IHostedService
 {
     private IDisposable? _subscription;
 
@@ -102,6 +113,8 @@ internal sealed class FlowPluginStepsStarter(FlowPluginSteps steps, ICliEventBus
             try
             {
                 steps.Collect();
+                // A trigger type may have appeared or gone: the flows that use it are indexed again now, not at the next reconcile
+                collected?.Invoke();
             }
             catch (Exception ex)
             {

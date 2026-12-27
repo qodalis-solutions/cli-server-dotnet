@@ -81,7 +81,7 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         lock (_lock)
         {
             var open = _tasks.Values.Where(t => t.Status == FlowTaskStatuses.Open && !(now != null && t.DueAt != null && string.CompareOrdinal(t.DueAt, now) <= 0) && Matches(t, mine)).ToList();
-            return Done(new FlowTaskCounts(open.Count, open.Count(t => t.ClaimedBy?.Id == mine.UserId)));
+            return Done(new FlowTaskCounts(open.Count, open.Count(t => t.ClaimedBy?.Id == mine.UserId), open.Count(t => t.ClaimedBy != null && t.ClaimedBy.Id != mine.UserId)));
         }
     }
 
@@ -381,11 +381,23 @@ public sealed class InMemoryFlowsStore : IFlowsStore
         lock (_lock) return Task.FromResult(ids.Count(id => _eventWaits.Remove(id)));
     }
 
-    public Task<int> DeleteEventWaitsOfRunAsync(string runId, string? stepId = null, CancellationToken ct = default)
+    public Task InsertEventWaitsAsync(IReadOnlyList<FlowEventWaitRow> waits, CancellationToken ct = default)
+    {
+        if (waits.Count == 0) return Task.CompletedTask;
+        var first = waits[0];
+        lock (_lock)
+        {
+            foreach (var old in _eventWaits.Values.Where(w => w.RunId == first.RunId && w.StepId == first.StepId && w.TokenId == first.TokenId).Select(w => w.Id).ToList()) _eventWaits.Remove(old);
+            foreach (var wait in waits) _eventWaits[wait.Id] = wait;
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<int> DeleteEventWaitsOfRunAsync(string runId, string? stepId = null, CancellationToken ct = default, string? tokenId = null)
     {
         lock (_lock)
         {
-            var ids = _eventWaits.Values.Where(w => w.RunId == runId && (stepId == null || w.StepId == stepId)).Select(w => w.Id).ToList();
+            var ids = _eventWaits.Values.Where(w => w.RunId == runId && (stepId == null || w.StepId == stepId) && (tokenId == null || w.TokenId == tokenId)).Select(w => w.Id).ToList();
             foreach (var id in ids) _eventWaits.Remove(id);
             return Task.FromResult(ids.Count);
         }

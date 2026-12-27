@@ -93,7 +93,7 @@ public static class FlowActionStep
             throw new FlowStepException("config_error", $"the action {name}: {error.Message}");
         }
         // Inside the action only what the flow (or job) and the action's own list both hold is held
-        var effective = new CliPrincipal(ctx.Caller.UserId, ctx.Caller.UserName, FlowActionModel.EffectivePermissions(ctx.Caller.Permissions, FlowActionModel.PermissionsOf(definition)), ctx.Caller.SessionId, ctx.Caller.TokenId);
+        var effective = new CliPrincipal(ctx.Caller.UserId, ctx.Caller.UserName, FlowActionModel.EffectivePermissions(ctx.Caller.Permissions, FlowActionModel.PermissionsOf(definition)), ctx.Caller.SessionId, ctx.Caller.TokenId) { Flow = ctx.Caller.Flow };
         var result = await RunAsync(definition, run, ctx.With(effective), deps, ct);
         JsonNode? output = result;
         var spec = definition["output"];

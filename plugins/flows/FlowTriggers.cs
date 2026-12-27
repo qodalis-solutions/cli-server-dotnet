@@ -8,14 +8,21 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Abstractions.Flows;
 using Qodalis.Cli.Abstractions.Health;
 using Qodalis.Cli.Abstractions.Jobs;
 using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Plugin.Flows;
 
+/// <summary>A trigger type a plugin added (<see cref="FlowStepType.EventTrigger"/>) and the config of the flow's trigger node: the type's <c>Accept</c> decides what starts a run.</summary>
+public sealed record PluginTrigger(FlowStepType Step, JsonObject Config);
+
+/// <summary>A flow with a plugin trigger type and the event patterns it listens to (the subscribers list shows them like event triggers).</summary>
+public sealed record PluginTriggerRow(string Id, string Name, string Type, IReadOnlyList<string> Patterns);
+
 /// <summary>An event trigger of the index: the row with its filter parsed once.</summary>
-public sealed record EventTriggerEntry(FlowTriggerRow Row, FlowExpressionNode? Filter)
+public sealed record EventTriggerEntry(FlowTriggerRow Row, FlowExpressionNode? Filter, PluginTrigger? Plugin = null)
 {
     public string Id => Row.Id;
     public string Name => Row.Name;
@@ -32,17 +39,22 @@ public sealed class FlowTriggerIndex
         Dictionary<string, EventTriggerEntry[]> Namespaces,
         Dictionary<string, FlowTriggerRow> ById,
         IReadOnlyList<FlowTriggerRow> Schedules,
-        IReadOnlyDictionary<string, (string Name, string Message)> BadFilters);
+        IReadOnlyDictionary<string, (string Name, string Message)> BadFilters,
+        IReadOnlyList<PluginTriggerRow> PluginRows);
 
     private static readonly EventTriggerEntry[] None = [];
 
-    private volatile Snapshot _state = new([], [], [], [], new Dictionary<string, (string, string)>());
+    private volatile Snapshot _state = new([], [], [], [], new Dictionary<string, (string, string)>(), []);
+
+    /// <summary>The flows with a plugin trigger type and the event patterns each listens to.</summary>
+    public IReadOnlyList<PluginTriggerRow> PluginTriggers() => _state.PluginRows;
 
     /// <summary>Event triggers left out because their filter does not parse (flow id to the name and the message).</summary>
     public IReadOnlyDictionary<string, (string Name, string Message)> BadFilters => _state.BadFilters;
 
-    public void Rebuild(IReadOnlyList<FlowTriggerRow> rows, FlowExpressionCache? cache = null)
+    public void Rebuild(IReadOnlyList<FlowTriggerRow> rows, FlowExpressionCache? cache = null, IReadOnlyDictionary<string, PluginTrigger>? plugins = null)
     {
+        var pluginRows = new List<PluginTriggerRow>();
         var exact = new Dictionary<string, List<EventTriggerEntry>>(StringComparer.Ordinal);
         var namespaces = new Dictionary<string, List<EventTriggerEntry>>(StringComparer.Ordinal);
         var byId = new Dictionary<string, FlowTriggerRow>(StringComparer.Ordinal);
@@ -52,6 +64,29 @@ public sealed class FlowTriggerIndex
         {
             byId[row.Id] = row;
             if (row.Trigger.Type == "trigger.schedule") schedules.Add(row);
+            if (plugins != null && plugins.TryGetValue(row.Id, out var plugin))
+            {
+                IReadOnlyList<string> patterns = [];
+                try
+                {
+                    patterns = plugin.Step.EventTrigger?.Events(plugin.Config) ?? [];
+                }
+                catch (Exception ex)
+                {
+                    bad[row.Id] = (row.Name, ex.Message);
+                }
+                var distinct = patterns.Distinct(StringComparer.Ordinal).ToList();
+                if (distinct.Count > 0) pluginRows.Add(new PluginTriggerRow(row.Id, row.Name, row.Trigger.Type, distinct));
+                foreach (var listened in distinct)
+                {
+                    var wildcard = listened.EndsWith(":*", StringComparison.Ordinal);
+                    var target = wildcard ? namespaces : exact;
+                    var name = wildcard ? listened[..^1] : listened;
+                    if (!target.TryGetValue(name, out var entries)) target[name] = entries = [];
+                    entries.Add(new EventTriggerEntry(row, null, plugin));
+                }
+                continue;
+            }
             if (row.Trigger.Type != "trigger.event" || string.IsNullOrEmpty(row.Trigger.Event)) continue;
             FlowExpressionNode? filter = null;
             if (!string.IsNullOrEmpty(row.Trigger.Filter))
@@ -76,7 +111,7 @@ public sealed class FlowTriggerIndex
         _state = new Snapshot(
             exact.ToDictionary(p => p.Key, p => p.Value.ToArray(), StringComparer.Ordinal),
             namespaces.ToDictionary(p => p.Key, p => p.Value.ToArray(), StringComparer.Ordinal),
-            byId, schedules, bad);
+            byId, schedules, bad, pluginRows);
     }
 
     /// <summary>The triggers an event type matches: one lookup by the exact type, one by its namespace.</summary>
@@ -110,6 +145,9 @@ public sealed class FlowTriggersOptions
 
     /// <summary>The host's parse caches the filters are parsed into (default: the shared ones).</summary>
     public FlowExpressionCache? Expressions { get; init; }
+
+    /// <summary>The step type of a name (the registry): a trigger type a plugin added has an <see cref="FlowStepType.EventTrigger"/>.</summary>
+    public Func<string, FlowStepType?>? StepType { get; init; }
 
     /// <summary>The event catalog: what a type's audience says about the flows that may be started by it (contract 3A.1).</summary>
     public Func<ICliEventCatalog?>? Catalog { get; init; }
@@ -156,8 +194,11 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
 
     public static string ScheduleJobId(string flowId) => $"flows:{flowId}";
 
-    private sealed record PendingStart(string FlowId, FlowRunRecord Run)
+    private sealed record PendingStart(string FlowId, FlowRunRecord Run, EventTriggerEntry? AcceptBy = null, CliEvent? Event = null)
     {
+        /// <summary>The run as it will be stored: a plugin trigger's <c>Accept</c> gives it its input.</summary>
+        public FlowRunRecord Run { get; set; } = Run;
+
         /// <summary>Completes when the run is stored (or fails with the store's error): the group delivery returns after it.</summary>
         public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -394,9 +435,10 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 // The stamp first: a change made while the rows are read is seen by the next check
                 var stamp = await _store.ChangeStampAsync(_cts.Token);
                 var rows = await _store.ListTriggerFlowsAsync(_cts.Token);
+                var plugins = await PluginTriggersAsync(rows);
                 if (!_stopped)
                 {
-                    Index.Rebuild(rows, _options.Expressions);
+                    Index.Rebuild(rows, _options.Expressions, plugins);
                     _stamp = stamp;
                     ReconcileJobs();
                     foreach (var (flowId, entry) in Index.BadFilters)
@@ -419,6 +461,32 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 }
             }
         }
+    }
+
+    /// <summary>The trigger configs of the flows whose trigger type a plugin added, read from the published version once per version.</summary>
+    private readonly Dictionary<string, JsonObject> _pluginConfigs = new(StringComparer.Ordinal);
+
+    private async Task<IReadOnlyDictionary<string, PluginTrigger>> PluginTriggersAsync(IReadOnlyList<FlowTriggerRow> rows)
+    {
+        var found = new Dictionary<string, PluginTrigger>(StringComparer.Ordinal);
+        if (_options.StepType == null) return found;
+        var wanted = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            var step = _options.StepType(row.Trigger.Type);
+            if (step?.EventTrigger == null || !(step.Available?.Invoke() ?? true)) continue;
+            var key = $"{row.Id}:{row.PublishedVersion}";
+            wanted.Add(key);
+            if (!_pluginConfigs.TryGetValue(key, out var config))
+            {
+                var version = await _store.GetVersionAsync(row.Id, row.PublishedVersion, _cts.Token);
+                var node = (version?.Definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => FlowModel.Text(n, "id") == FlowModel.TriggerNodeId);
+                _pluginConfigs[key] = config = node?["config"] as JsonObject ?? new JsonObject();
+            }
+            found[row.Id] = new PluginTrigger(step, config);
+        }
+        foreach (var key in _pluginConfigs.Keys.ToList()) if (!wanted.Contains(key)) _pluginConfigs.Remove(key);
+        return found;
     }
 
     // ------------------------------------------------------------------ events
@@ -462,16 +530,22 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
     private readonly ConcurrentDictionary<string, long> _skippedLogged = new();
 
     /// <summary>Whether the published version of the flow holds <paramref name="permission"/>; a failed read is not remembered (the batch is delivered again).</summary>
-    private async Task<bool> HoldsAsync(FlowTriggerRow row, string permission, string type, CancellationToken ct)
+    private async Task<IReadOnlyList<string>> PermissionsOfAsync(string flowId, int publishedVersion, CancellationToken ct)
     {
-        var key = (row.Id, row.PublishedVersion);
+        var key = (flowId, publishedVersion);
         if (!_permissions.TryGetValue(key, out var held))
         {
-            var version = await _store.GetVersionAsync(row.Id, row.PublishedVersion, ct);
+            var version = await _store.GetVersionAsync(flowId, publishedVersion, ct);
             held = version?.Definition["permissions"] is JsonArray list ? [.. list.Select(p => FlowExpression.IsString(p, out var text) ? text : "").Where(t => t.Length > 0)] : [];
             if (_permissions.Count > 1000) _permissions.Clear();
             _permissions[key] = held;
         }
+        return held;
+    }
+
+    private async Task<bool> HoldsAsync(FlowTriggerRow row, string permission, string type, CancellationToken ct)
+    {
+        var held = await PermissionsOfAsync(row.Id, row.PublishedVersion, ct);
         if (CliPermissionMatcher.HasPermission(held, permission)) return true;
         Interlocked.Increment(ref _dropped);
         if (_skippedLogged.TryAdd($"{row.Id}:{type}", Minute)) _options.Logger?.LogWarning("flows: {Name} is not started by {Type}: the event carries data only {Permission} may read, add it to the flow's permissions", row.Name, type, permission);
@@ -504,6 +578,18 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
     {
         // A flow never starts from its own run events
         if (e.Type.StartsWith("flow:run-", StringComparison.Ordinal) && DataText(e.Data, "flowId") == trigger.Id) return null;
+        // A plugin trigger's own cheap test first: an event of another project never uses a slot of the flow, is never counted and never refused
+        if (trigger.Plugin?.Step.EventTrigger?.Matches is { } prefilter)
+        {
+            try
+            {
+                if (!prefilter(e, trigger.Plugin.Config, new FlowIdentity(trigger.Id, trigger.Name))) return null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
         if (trigger.Filter != null)
         {
             try
@@ -517,9 +603,10 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
             }
         }
         var hops = e.Hops;
-        if (hops >= MaxTriggerHops)
+        var maxHops = trigger.Plugin?.Step.EventTrigger?.MaxHops ?? MaxTriggerHops;
+        if (hops >= maxHops)
         {
-            Refuse(trigger.Row, e);
+            Refuse(trigger.Row, e, maxHops);
             return null;
         }
         json ??= EventJson(e);
@@ -529,7 +616,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
             var payload = new JsonObject { ["kind"] = "event" };
             foreach (var (key, value) in json) payload[key] = value?.DeepClone();
             var run = NewRun(trigger.Row, FlowTime.Iso(_time.GetUtcNow()), $"event:{trigger.Id}:{e.Id}", payload, json["data"]?.DeepClone(), e.CorrelationId ?? Guid.NewGuid().ToString(), hops);
-            var start = new PendingStart(trigger.Id, run);
+            var start = new PendingStart(trigger.Id, run, trigger.Plugin != null ? trigger : null, trigger.Plugin != null ? e : null);
             if (!_queue.Writer.TryWrite(start))
             {
                 Drop(trigger.Id, trigger.Name);
@@ -624,7 +711,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
         }
     }
 
-    private void Refuse(FlowTriggerRow trigger, CliEvent e)
+    private void Refuse(FlowTriggerRow trigger, CliEvent e, int maxHops = MaxTriggerHops)
     {
         Interlocked.Increment(ref _dropped);
         var minute = Minute;
@@ -637,7 +724,7 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
         var entry = new AuditEntry
         {
             Timestamp = _time.GetUtcNow().ToUnixTimeMilliseconds(), Event = "flows.trigger.refused", Username = "flows", Actor = "flows", Target = $"flow:{trigger.Name}",
-            Details = $"Refused {e.Type}: it is {e.Hops} events deep (at most {MaxTriggerHops - 1})",
+            Details = $"Refused {e.Type}: it is {e.Hops} events deep (at most {maxHops - 1})",
             Properties = new() { ["flowId"] = trigger.Id, ["event"] = e.Type, ["eventId"] = e.Id, ["hops"] = e.Hops },
         };
         Track(Task.Run(async () =>
@@ -733,18 +820,20 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 while (batch.Count < _options.BatchSize && _queue.Reader.TryRead(out var start)) batch.Add(start);
                 if (batch.Count == 0) return;
                 var flowIds = batch.Select(s => s.FlowId).Distinct().ToList();
+                // The starts of a plugin's trigger type go through its `Accept`, which decides and gives the run's input; the others pass
+                var accepted = await AcceptedAsync(batch, ct);
                 try
                 {
-                    await _store.InsertRunsAsync([.. batch.Select(s => s.Run)], ct);
-                    foreach (var start in batch) _options.Count?.Invoke(start.FlowId, CliEventSubscriberOutcome.Started);
-                    foreach (var start in batch) start.Done.TrySetResult();
+                    if (accepted.Count > 0) await _store.InsertRunsAsync([.. accepted.Select(s => s.Run)], ct);
+                    foreach (var start in accepted) _options.Count?.Invoke(start.FlowId, CliEventSubscriberOutcome.Started);
+                    foreach (var start in accepted) start.Done.TrySetResult();
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     // Not dropped: the group delivers the events again and the dedup key makes the repeat harmless
-                    Warn($"inserting {batch.Count} runs", ex);
-                    foreach (var start in batch) _options.Count?.Invoke(start.FlowId, CliEventSubscriberOutcome.Failed);
-                    foreach (var start in batch) start.Done.TrySetException(ex);
+                    Warn($"inserting {accepted.Count} runs", ex);
+                    foreach (var start in accepted) _options.Count?.Invoke(start.FlowId, CliEventSubscriberOutcome.Failed);
+                    foreach (var start in accepted) start.Done.TrySetException(ex);
                 }
                 await RefreshCountsAsync(flowIds);
                 lock (_gate)
@@ -763,6 +852,76 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
         {
             _drain.Release();
         }
+    }
+
+    /// <summary>
+    /// Asks the trigger type of each start that has one (<see cref="FlowEventTriggerSpec.Accept"/>): it decides, and gives the run's input. A start it refuses is finished here (nothing
+    /// is stored for it). A failure of <c>Accept</c> starts nothing for that flow and never takes the other flows' starts of the batch with it (spec 19.1); a failure of the store
+    /// (reading the flow's permissions) fails that start's delivery, so the events come again.
+    /// </summary>
+    private async Task<List<PendingStart>> AcceptedAsync(List<PendingStart> batch, CancellationToken ct)
+    {
+        if (!batch.Any(s => s.AcceptBy != null)) return batch;
+        var kept = new List<PendingStart>();
+        foreach (var start in batch)
+        {
+            if (start.AcceptBy is not { Plugin: { } plugin } entry || start.Event is not { } e)
+            {
+                kept.Add(start);
+                continue;
+            }
+            IReadOnlyList<string> permissions;
+            try
+            {
+                permissions = await PermissionsOfAsync(entry.Id, start.Run.FlowVersion, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Warn($"reading the permissions of {start.Run.FlowName}", ex);
+                _options.Count?.Invoke(start.FlowId, CliEventSubscriberOutcome.Failed);
+                start.Done.TrySetException(ex);
+                continue;
+            }
+            try
+            {
+                var decided = await plugin.Step.EventTrigger!.Accept(e, plugin.Config, new FlowTriggerFlow(entry.Id, entry.Name, permissions), ct);
+                _lastErrors.TryRemove(entry.Id, out _);
+                if (decided == null)
+                {
+                    start.Done.TrySetResult();
+                    continue;
+                }
+                var payload = new JsonObject { ["kind"] = "event" };
+                foreach (var (key, value) in EventJson(e)) payload[key] = value?.DeepClone();
+                payload["input"] = decided.Input?.DeepClone();
+                start.Run = start.Run with { Input = decided.Input?.DeepClone(), Trigger = payload };
+                kept.Add(start);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // A trigger that cannot judge an event starts nothing for its flow; it never takes the other flows' starts of the batch with it
+                TriggerFailed(entry, e, ex);
+                start.Done.TrySetResult();
+            }
+        }
+        // The slots of the starts that were not kept are released with the rest of the batch below
+        return kept;
+    }
+
+    private readonly ConcurrentDictionary<string, (string Message, string At)> _lastErrors = new(StringComparer.Ordinal);
+
+    /// <summary>The last time the plugin trigger of the flow failed to judge an event, in this process (<c>FlowView.LastTriggerError</c>).</summary>
+    public (string Message, string At)? LastError(string flowId) => _lastErrors.TryGetValue(flowId, out var error) ? error : null;
+
+    private void TriggerFailed(EventTriggerEntry entry, CliEvent e, Exception ex)
+    {
+        _lastErrors[entry.Id] = (ex.Message, FlowTime.Iso(_time.GetUtcNow()));
+        _options.Count?.Invoke(entry.Id, CliEventSubscriberOutcome.Failed);
+        if (_skippedLogged.TryAdd($"accept:{entry.Id}:{ex.Message}", Minute)) _options.Logger?.LogWarning("flows: the trigger of {Name} on {Type} failed: {Message}", entry.Name, e.Type, ex.Message);
     }
 
     /// <summary>Completes when the queue is empty and the writer is idle (tests and shutdown).</summary>

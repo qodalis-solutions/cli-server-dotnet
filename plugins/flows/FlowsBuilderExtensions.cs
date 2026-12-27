@@ -106,7 +106,12 @@ public static class FlowsBuilderExtensions
         builder.Services.AddSingleton(sp => new FlowSubflowService(() => sp.GetRequiredService<FlowsService>(), sp.GetRequiredService<IFlowsStore>(), sp.GetRequiredService<TimeProvider>(),
             sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         builder.Services.AddSingleton(sp => new FlowEventWaiters(() => sp.GetRequiredService<FlowsService>(), sp.GetRequiredService<IFlowsStore>(), sp.GetRequiredService<ICliEventBus>(),
-            sp.GetRequiredService<TimeProvider>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"), () => sp.GetService<ICliEventCatalog>(), FlowCounter(sp)));
+            sp.GetRequiredService<TimeProvider>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"), () => sp.GetService<ICliEventCatalog>(), FlowCounter(sp),
+            () => sp.GetRequiredService<FlowStepRegistry>()));
+        // The guards other plugins register (IFlowGuards): who may read what runs hold, who may put a version live
+        builder.Services.AddSingleton(sp => new FlowGuardSet(() => sp.GetServices<IFlowGuards>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
+        // What the tasks plugin asks of flows: names of flows and the end of waits (the contract types live in the abstractions)
+        builder.Services.AddSingleton<IFlowsNames>(sp => new FlowsNamesAdapter(sp.GetRequiredService<FlowsService>()));
         builder.Services.AddSingleton(sp => new FlowWebhooks(sp.GetRequiredService<IFlowsStore>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<FlowSecretResolver>(),
             () => sp.GetService<FlowWorker>()?.Wake(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         builder.Services.AddSingleton<FlowStepsCatalogCache>();
@@ -130,6 +135,8 @@ public static class FlowsBuilderExtensions
                 ReservedEventType = type => sp.GetService<ICliEventCatalog>()?.Find(type) is { Publishable: false },
                 EventTrigger = (type, permissions) => CliEventPolicy.CheckTrigger(sp.GetService<ICliEventCatalog>()?.Find(type), p => CliPermissionMatcher.HasPermission(permissions, p)),
                 CloseRunTasks = async runId => await sp.GetRequiredService<FlowTasksService>().RunEndedAsync(runId),
+                Guards = sp.GetRequiredService<FlowGuardSet>(),
+                LastTriggerError = flowId => sp.GetRequiredService<FlowTriggers>().LastError(flowId),
                 // `GET /flows/stats` is kept in the server's cache for 10 seconds (contract 35.5)
                 Cache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("flows"),
                 StepCache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace(FlowStepCache.Namespace, new Qodalis.Cli.Abstractions.Cache.CliCacheNamespaceOptions { Private = true }),
@@ -221,6 +228,8 @@ public static class FlowsBuilderExtensions
                 Settings = sp.GetRequiredService<FlowsServiceSettings>(),
                 Secrets = sp.GetRequiredService<FlowSecretResolver>(),
                 Wake = after => worker?.Wake(after),
+                EventWaits = (runId, nodeId, visit, stepType, flow, permissions, now) => sp.GetRequiredService<FlowEventWaiters>().EventsFor(runId, nodeId, visit, stepType, flow, permissions, now),
+                Restricts = flow => sp.GetRequiredService<FlowGuardSet>().RestrictsAsync(flow),
                 // A run that ends cancels its open tasks and the runs its subflow steps wait for, and tells the run that waits for it
                 BeforeRunEnd = async (run, flags) =>
                 {
@@ -250,8 +259,8 @@ public static class FlowsBuilderExtensions
         // Before the worker and the triggers: the plugins' step types are in the registry when runs start. Plugins share them as IFlowStepProviders in the
         // container, so they reach flows however the plugin was added (as an entry or directly) and in either order
         builder.Services.AddHostedService(sp => new FlowPluginStepsStarter(sp.GetRequiredService<FlowPluginSteps>(), sp.GetRequiredService<ICliEventBus>(),
-            sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
-        builder.Services.AddHostedService(sp => new FlowSubscribersHost(sp.GetRequiredService<IFlowsStore>(), sp.GetService<ICliEventSubscribers>()));
+            sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows"), () => _ = sp.GetRequiredService<FlowTriggers>().SyncAsync()));
+        builder.Services.AddHostedService(sp => new FlowSubscribersHost(sp.GetRequiredService<IFlowsStore>(), sp.GetService<ICliEventSubscribers>(), () => sp.GetRequiredService<FlowTriggers>().Index.PluginTriggers()));
         builder.Services.AddSingleton(sp => new FlowTriggers(new FlowTriggersOptions
         {
             Store = sp.GetRequiredService<IFlowsStore>(),
@@ -264,6 +273,7 @@ public static class FlowsBuilderExtensions
             Wake = () => sp.GetService<FlowWorker>()?.Wake(),
             Catalog = () => sp.GetService<ICliEventCatalog>(),
             Count = FlowCounter(sp),
+            StepType = type => sp.GetRequiredService<FlowStepRegistry>().Get(type),
         }));
         // The definition sources load when the host starts, after the plugins' step types are in the registry and before the worker and the triggers look at the flows
         builder.Services.AddSingleton(sp =>
@@ -287,6 +297,7 @@ public static class FlowsBuilderExtensions
             if (options.SettingsSources != null) sources.UseSettingsSources(options.SettingsSources);
             return sources;
         });
+        builder.Services.AddHostedService(sp => new FlowMyWorkRegistrar(sp, sp.GetRequiredService<FlowTasksService>(), sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));
         builder.Services.AddHostedService(sp => new FlowEventWaitersHost(sp.GetRequiredService<FlowEventWaiters>(), sp.GetRequiredService<FlowSubflowService>()));
         builder.Services.AddHostedService(sp => new FlowSourcesHost(sp.GetRequiredService<FlowSources>(), sp.GetRequiredService<ICliEventBus>(),
             sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Flows")));

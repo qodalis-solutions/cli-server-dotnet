@@ -345,6 +345,14 @@ public sealed class FlowTasksService : IAsyncDisposable
         return await _store.CountTasksAsync(await MineOfAsync(caller, ct), Now(), ct);
     }
 
+    /// <summary>The open tasks the caller may act on: those nobody else claimed (what My work counts).</summary>
+    public async Task<int> CountActableAsync(CliPrincipal caller, CancellationToken ct = default)
+    {
+        Require(caller, Permission);
+        var counted = await _store.CountTasksAsync(await MineOfAsync(caller, ct), Now(), ct);
+        return counted.Open - counted.ClaimedByOthers;
+    }
+
     private async Task<FlowTaskRecord> LoadAsync(string id, CancellationToken ct) =>
         await _store.GetTaskAsync(id, ct) ?? throw FlowsException.NotFound("task");
 

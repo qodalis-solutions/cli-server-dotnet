@@ -8,7 +8,7 @@ namespace Qodalis.Cli.Plugin.Flows;
 /// with an event trigger, one <c>flow-wait</c> per flow and awaited type that has waiting runs. Read on every request; a caller without <c>flows:read</c> sees the
 /// entries without the flow's id, title and link.
 /// </summary>
-internal sealed class FlowSubscribersHost(IFlowsStore store, ICliEventSubscribers? subscribers) : IHostedService
+internal sealed class FlowSubscribersHost(IFlowsStore store, ICliEventSubscribers? subscribers, Func<IReadOnlyList<PluginTriggerRow>>? pluginTriggers = null) : IHostedService
 {
     private readonly List<IDisposable> _registrations = [];
 
@@ -19,7 +19,10 @@ internal sealed class FlowSubscribersHost(IFlowsStore store, ICliEventSubscriber
         Add(registrar.Register(FlowTriggers.Group, async ct =>
             [.. (await store.ListTriggerFlowsAsync(ct))
                 .Where(row => row.Trigger.Type == "trigger.event" && !string.IsNullOrEmpty(row.Trigger.Event))
-                .Select(row => new CliEventSubscriberDraft(CliEventSubscriberKinds.Flow, row.Trigger.Event!, row.Id, row.Name, $"/flows/{Uri.EscapeDataString(row.Id)}", ReadPermission: FlowsPermissions.Read))]));
+                .Select(row => new CliEventSubscriberDraft(CliEventSubscriberKinds.Flow, row.Trigger.Event!, row.Id, row.Name, $"/flows/{Uri.EscapeDataString(row.Id)}", ReadPermission: FlowsPermissions.Read)),
+                // The flows with a trigger type another plugin adds (trigger.task) listen to the events that trigger names
+                .. (pluginTriggers?.Invoke() ?? []).SelectMany(flow => flow.Patterns.Select(pattern =>
+                    new CliEventSubscriberDraft(CliEventSubscriberKinds.Flow, pattern, flow.Id, flow.Name, $"/flows/{Uri.EscapeDataString(flow.Id)}", ReadPermission: FlowsPermissions.Read)))]));
         Add(registrar.Register(FlowEventWaiters.Group, async ct =>
             [.. (await store.EventWaitCountsAsync(CliEventSubscribers.MaxWaitEntries, ct))
                 .Select(w => new CliEventSubscriberDraft(CliEventSubscriberKinds.FlowWait, w.Type, w.FlowId, w.FlowName, $"/flows/{Uri.EscapeDataString(w.FlowId)}", Count: w.Count, ReadPermission: FlowsPermissions.Read))]));

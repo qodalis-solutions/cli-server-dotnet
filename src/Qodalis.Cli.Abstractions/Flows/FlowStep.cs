@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Abstractions.Flows;
@@ -120,11 +121,14 @@ public sealed class FlowStepContext
     /// <summary>True in a debug run: a step that keeps results in the cache reads them there but never stores.</summary>
     public bool Debug { get; init; }
 
+    /// <summary>Event waits of this visit; set when the host has them (the flows plugin) for a step type with <see cref="FlowStepType.ParksOnEvents"/>.</summary>
+    public IFlowStepEvents? Events { get; init; }
+
     /// <summary>The same context for another caller (a custom action runs as the flow cut down to its own permission list).</summary>
     public FlowStepContext With(CliPrincipal caller) => new()
     {
         Config = Config, SourceConfig = SourceConfig, Context = Context, IdempotencyKey = IdempotencyKey, TimeoutMs = TimeoutMs, Caller = caller, Logger = Logger, Now = Now,
-        Flow = Flow, RunId = RunId, NodeId = NodeId, Visit = Visit, FromBody = FromBody, Secrets = Secrets, Debug = Debug,
+        Flow = Flow, RunId = RunId, NodeId = NodeId, Visit = Visit, FromBody = FromBody, Secrets = Secrets, Debug = Debug, Events = Events,
     };
 }
 
@@ -228,8 +232,92 @@ public sealed record FlowStepType
     /// <summary>A custom action's own permission list: inside the action only what the flow or job and this list both hold is held. Null for other types.</summary>
     public IReadOnlyList<string>? ActionPermissions { get; init; }
 
+    /// <summary>
+    /// The step parks the run on events (<see cref="FlowStepContext.Events"/>): the run's end drops its waits, and the run page reads "waiting for an event". A cycle
+    /// through such a step is not a busy loop.
+    /// </summary>
+    public bool ParksOnEvents { get; init; }
+
+    /// <summary>
+    /// Extra checks of a node's config when a flow is validated (after the schema): the problems of the values as written (a field whose text has a <c>{{ }}</c> template
+    /// is for the step to skip). Each is reported as <c>invalid_field</c> on the node.
+    /// </summary>
+    public Func<JsonObject, IReadOnlyList<FlowConfigProblem>>? CheckConfig { get; init; }
+
+    /// <summary>
+    /// For a step that parks on events with <see cref="IFlowStepEvents.WaitAsync"/>: judges an event that reached one of its waits (after the wait's <c>match</c> and <c>filter</c>).
+    /// Returns the result that resumes the run (its port and output), or null to keep waiting. It is looked up by the step type when the event arrives, so a wait survives a
+    /// restart of the server.
+    /// </summary>
+    public Func<CliEvent, FlowParkedWait, CancellationToken, Task<FlowSignalResult?>>? ResolveWait { get; init; }
+
+    /// <summary>
+    /// For a trigger type (group <c>trigger</c>) a plugin adds: starts runs from events. The type name may be <c>trigger.&lt;name&gt;</c> (the one place a plugin uses that
+    /// prefix). The flows plugin keeps its index of the published flows by the event types <see cref="FlowEventTriggerSpec.Events"/> gives.
+    /// </summary>
+    public FlowEventTriggerSpec? EventTrigger { get; init; }
+
     /// <summary>Runs the step; null for a trigger.</summary>
     public Func<FlowStepContext, CancellationToken, Task<FlowStepResult>>? Execute { get; init; }
+}
+
+/// <summary>A problem <see cref="FlowStepType.CheckConfig"/> finds in a node's config.</summary>
+public sealed record FlowConfigProblem(string Field, string Message);
+
+/// <summary>A flow by id and name.</summary>
+public sealed record FlowIdentity(string Id, string Name);
+
+/// <summary>What a parked step stored for an event wait, handed back to <see cref="FlowStepType.ResolveWait"/>.</summary>
+/// <param name="RunId">The run.</param>
+/// <param name="NodeId">The node of the step.</param>
+/// <param name="Visit">The visit of the node.</param>
+/// <param name="Flow">The run's flow.</param>
+/// <param name="Permissions">The permissions the run's flow holds.</param>
+/// <param name="Data">What the step gave <see cref="IFlowStepEvents.WaitAsync"/> as data.</param>
+public sealed record FlowParkedWait(string RunId, string NodeId, int Visit, FlowIdentity Flow, IReadOnlyList<string> Permissions, JsonNode? Data);
+
+/// <summary>One event a parked step waits for: one exact event type (not a pattern), with the <c>match</c> and <c>filter</c> of <c>control.waitForEvent</c>.</summary>
+public sealed record FlowEventWaitSpec(string Event, JsonObject? Match = null, string? Filter = null);
+
+/// <summary>Event waits for the visit of the step that is running (a step that returns <see cref="FlowStepResult.WaitForSignal"/> afterwards).</summary>
+public interface IFlowStepEvents
+{
+    /// <summary>
+    /// Registers the waits of this visit, replacing those it registered before. They are rows of the store, so they survive a restart and any copy of the server delivers.
+    /// After <paramref name="until"/> (ISO 8601 UTC) an event no longer resumes the run (the step's own deadline does, by the port <c>timeout</c>).
+    /// </summary>
+    Task WaitAsync(IReadOnlyList<FlowEventWaitSpec> specs, string until, JsonNode? data = null, CancellationToken cancellationToken = default);
+
+    /// <summary>Drops the waits of this visit (the step found its condition true after registering them).</summary>
+    Task ClearAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>The flow a plugin trigger judges an event for, with the permissions its published version holds.</summary>
+public sealed record FlowTriggerFlow(string Id, string Name, IReadOnlyList<string> Permissions);
+
+/// <summary>The answer of <see cref="FlowEventTriggerSpec.Accept"/>: the event starts a run whose input is <see cref="Input"/>.</summary>
+public sealed record FlowTriggerStart(JsonNode? Input);
+
+/// <summary>What a plugin's trigger type says about the events that start its flows.</summary>
+public sealed class FlowEventTriggerSpec
+{
+    /// <summary>The event types (exact, or <c>ns:*</c>) a flow with this trigger config listens to; an empty list: none.</summary>
+    public required Func<JsonObject, IReadOnlyList<string>> Events { get; init; }
+
+    /// <summary>The most events deep (<see cref="CliEvent.Hops"/>) that may still start a run; an event as deep or deeper is dropped and logged. Default: the flows plugin's limit.</summary>
+    public int? MaxHops { get; init; }
+
+    /// <summary>
+    /// Decides whether one event (of a type <see cref="Events"/> gave) starts a run of the flow, and with which input; null: it does not. May read what it needs (a store); a
+    /// failure starts nothing for that flow and is logged, and never fails the batch of the other flows.
+    /// </summary>
+    public required Func<CliEvent, JsonObject, FlowTriggerFlow, CancellationToken, Task<FlowTriggerStart?>> Accept { get; init; }
+
+    /// <summary>
+    /// A synchronous, pure test of the event against the flow's config, called before the flow is counted or admitted (overlap, queue limits, depth): an event of another
+    /// project never uses up the flow's slots. False: the event is none of this flow's business. Null: every event of <see cref="Events"/> goes on to admission.
+    /// </summary>
+    public Func<CliEvent, JsonObject, FlowIdentity, bool>? Matches { get; init; }
 }
 
 /// <summary>

@@ -26,14 +26,16 @@ public sealed class FlowEventWaiters : IAsyncDisposable
     private readonly ILogger? _logger;
     private readonly Func<ICliEventCatalog?>? _catalog;
     private readonly Action<string, CliEventSubscriberOutcome>? _count;
+    private readonly Func<FlowStepRegistry?>? _registry;
     private readonly CancellationTokenSource _cts = new();
     private IDisposable? _subscription;
     private int _running;
     private bool _disposed;
 
     public FlowEventWaiters(Func<FlowsService> service, IFlowsStore store, ICliEventBus bus, TimeProvider? time = null, ILogger? logger = null, Func<ICliEventCatalog?>? catalog = null,
-        Action<string, CliEventSubscriberOutcome>? count = null)
+        Action<string, CliEventSubscriberOutcome>? count = null, Func<FlowStepRegistry?>? registry = null)
     {
+        _registry = registry;
         _service = service;
         _store = store;
         _bus = bus;
@@ -55,6 +57,40 @@ public sealed class FlowEventWaiters : IAsyncDisposable
         {
             // counting never fails a delivery
         }
+    }
+
+    /// <summary>
+    /// The event waits of one visit of a plugin's step (<see cref="FlowStepContext.Events"/>): <c>WaitAsync</c> writes one row per event type in one write (replacing the visit's
+    /// earlier rows), <c>ClearAsync</c> drops them. The rows are judged by <see cref="FlowStepType.ResolveWait"/> of the step type when an event arrives.
+    /// </summary>
+    public IFlowStepEvents EventsFor(string runId, string nodeId, int visit, string stepType, FlowIdentity flow, IReadOnlyList<string> permissions, Func<DateTimeOffset> now) =>
+        new StepEvents(this, runId, nodeId, Math.Max(visit, 1).ToString(System.Globalization.CultureInfo.InvariantCulture), stepType, flow, permissions, now);
+
+    private sealed class StepEvents(FlowEventWaiters owner, string runId, string nodeId, string tokenId, string stepType, FlowIdentity flow, IReadOnlyList<string> permissions, Func<DateTimeOffset> now) : IFlowStepEvents
+    {
+        public async Task WaitAsync(IReadOnlyList<FlowEventWaitSpec> specs, string until, JsonNode? data = null, CancellationToken cancellationToken = default)
+        {
+            if (!DateTimeOffset.TryParse(until, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var deadline))
+                throw new FlowStepException("config_error", "until must be an ISO time");
+            var createdAt = FlowTime.Iso(now());
+            var rows = new List<FlowEventWaitRow>();
+            foreach (var spec in specs)
+            {
+                if (string.IsNullOrEmpty(spec.Event) || spec.Event.Contains('*')) throw new FlowStepException("config_error", $"an event wait names one event type, not a pattern ({spec.Event})");
+                var info = new JsonObject { ["until"] = FlowTime.Iso(deadline), ["permissions"] = new JsonArray([.. permissions.Select(p => (JsonNode)JsonValue.Create(p)!)]) };
+                if (spec.Match is { Count: > 0 }) info["match"] = spec.Match.DeepClone();
+                if (!string.IsNullOrEmpty(spec.Filter)) info["filter"] = spec.Filter;
+                // The step type that judges the event (ResolveWait), the flow, and what the step stored
+                var step = new JsonObject { ["type"] = stepType, ["flow"] = new JsonObject { ["id"] = flow.Id, ["name"] = flow.Name } };
+                if (data != null) step["data"] = data.DeepClone();
+                info["step"] = step;
+                rows.Add(new FlowEventWaitRow(Guid.NewGuid().ToString(), runId, nodeId, tokenId, spec.Event, info.ToJsonString(), createdAt));
+            }
+            if (rows.Count > 0) await owner._store.InsertEventWaitsAsync(rows, cancellationToken);
+            else await owner._store.DeleteEventWaitsOfRunAsync(runId, nodeId, cancellationToken, tokenId);
+        }
+
+        public async Task ClearAsync(CancellationToken cancellationToken = default) => await owner._store.DeleteEventWaitsOfRunAsync(runId, nodeId, cancellationToken, tokenId);
     }
 
     /// <summary>Deliveries of the group in flight right now (tests wait for it).</summary>
@@ -142,6 +178,8 @@ public sealed class FlowEventWaiters : IAsyncDisposable
             var now = _time.GetUtcNow();
             var catalog = _catalog?.Invoke();
             var done = new List<string>();
+            // The visits of plugin steps that left: all their rows go, also those of event types this batch did not carry
+            var left = new Dictionary<string, FlowEventWaitRow>(StringComparer.Ordinal);
             Exception? failure = null;
             foreach (var wait in waits.GroupBy(w => w.Id).Select(g => g.First()))
             {
@@ -160,10 +198,52 @@ public sealed class FlowEventWaiters : IAsyncDisposable
                     if (CliEventPolicy.CheckTrigger(catalog?.Find(e.Type), p => CliPermissionMatcher.HasPermission(permissions, p)) != null) continue;
                     var json = Describe(e);
                     if (!Matches(info, json, e, _service().Expressions)) continue;
+                    var result = new FlowSignalResult("out", new JsonObject { ["event"] = json.DeepClone() });
+                    var stepInfo = info?["step"] as JsonObject;
+                    if (stepInfo != null)
+                    {
+                        // A wait of a plugin's step: the step type judges the event (it may keep waiting)
+                        var stepType = FlowExpression.IsString(stepInfo["type"], out var st) ? st : "";
+                        var judge = _registry?.Invoke()?.Get(stepType)?.ResolveWait;
+                        if (judge == null)
+                        {
+                            _logger?.LogWarning("flows: run {Run} waits for {Type} in a step ({Step}) that cannot judge it", wait.RunId, e.Type, stepType);
+                            continue;
+                        }
+                        var flowInfo = stepInfo["flow"] as JsonObject;
+                        FlowSignalResult? judged;
+                        try
+                        {
+                            judged = await judge(e, new FlowParkedWait(wait.RunId, wait.StepId, int.TryParse(wait.TokenId, out var parkedVisit) ? parkedVisit : 1,
+                                new FlowIdentity(FlowExpression.IsString(flowInfo?["id"], out var fid) ? fid : "", FlowExpression.IsString(flowInfo?["name"], out var fname) ? fname : ""), permissions, stepInfo["data"]?.DeepClone()), _cts.Token);
+                        }
+                        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+                        {
+                            if (done.Count > 0) await _store.DeleteEventWaitsAsync(done, CancellationToken.None);
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            // The row stays and the delivery fails, so the event comes again
+                            _logger?.LogWarning("flows: judging {Type} for run {Run}: {Message}", e.Type, wait.RunId, ex.Message);
+                            failure ??= ex;
+                            await CountRunAsync(wait.RunId, CliEventSubscriberOutcome.Failed);
+                            continue;
+                        }
+                        if (judged == null) continue;
+                        result = judged;
+                    }
                     try
                     {
-                        await _service().SignalAsync(wait.RunId, wait.StepId, int.TryParse(wait.TokenId, out var visit) ? visit : 1, new FlowSignalResult("out", new JsonObject { ["event"] = json.DeepClone() }), _cts.Token);
+                        await _service().SignalAsync(wait.RunId, wait.StepId, int.TryParse(wait.TokenId, out var visit) ? visit : 1, result, _cts.Token);
                         done.Add(wait.Id);
+                        // The other waits of the same visit are not needed any more
+                        if (stepInfo != null)
+                        {
+                            foreach (var other in waits)
+                                if (other.RunId == wait.RunId && other.StepId == wait.StepId && other.TokenId == wait.TokenId) done.Add(other.Id);
+                            left[$"{wait.RunId}:{wait.StepId}:{wait.TokenId}"] = wait;
+                        }
                         await CountRunAsync(wait.RunId, CliEventSubscriberOutcome.Resumed);
                     }
                     catch (OperationCanceledException) when (_cts.IsCancellationRequested)
@@ -188,6 +268,7 @@ public sealed class FlowEventWaiters : IAsyncDisposable
                 }
             }
             if (done.Count > 0) await _store.DeleteEventWaitsAsync(done, _cts.Token);
+            foreach (var visit in left.Values) await _store.DeleteEventWaitsOfRunAsync(visit.RunId, visit.StepId, _cts.Token, visit.TokenId);
             if (failure != null) throw failure;
         }
         finally

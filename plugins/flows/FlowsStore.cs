@@ -162,6 +162,10 @@ public record FlowRunListRow
 
     /// <summary>The facts of the wait as fields per kind (at most 2 KB; contract 23.1).</summary>
     public JsonObject? WaitData { get; init; }
+
+    /// <summary>True when a guard of another plugin hides what the run holds from the caller (its input, outputs, variables and error texts).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? DataHidden { get; init; }
 }
 
 /// <summary>What a queued or waiting run waits for (contract 23.1).</summary>
@@ -239,6 +243,10 @@ public sealed record FlowRunStepRecord
     /// <summary>Only a debug run has one (contract 23.2): <c>{ evaluations, vars, decision, mocked, events, truncated }</c>.</summary>
     public JsonObject? Trace { get; init; }
 
+    /// <summary>True when a guard of another plugin hides what the step holds from the caller.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? DataHidden { get; init; }
+
     public FlowRunStepRecord Copy() => this with { Input = Input?.DeepClone(), Output = Output?.DeepClone(), Error = (JsonObject?)Error?.DeepClone(), Trace = (JsonObject?)Trace?.DeepClone() };
 }
 
@@ -277,7 +285,12 @@ public sealed record FlowStatsNow(int Queued, int Running, int Waiting, string? 
 /// <summary>What the store groups for the stats answer; <see cref="FlowStats"/> assembles the answer from it.</summary>
 public sealed record FlowStatsRows(int FlowsTotal, int FlowsEnabled, FlowStatsNow Now, IReadOnlyList<FlowStatsFlowGroup> ByFlow, IReadOnlyList<FlowStatsBucketGroup> ByBucket, IReadOnlyList<FlowStatsSample> Sample);
 
-public sealed record FlowPage<T>(IReadOnlyList<T> Items, int Total);
+public sealed record FlowPage<T>(IReadOnlyList<T> Items, int Total)
+{
+    /// <summary>True on a page of step rows a guard hid the data of.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? DataHidden { get; init; }
+}
 
 public sealed record FlowListQuery
 {
@@ -379,7 +392,7 @@ public sealed record FlowActionRecord
 }
 
 /// <summary>How many open tasks a person has and how many of them they claimed.</summary>
-public sealed record FlowTaskCounts(int Open, int ClaimedByMe);
+public sealed record FlowTaskCounts(int Open, int ClaimedByMe, [property: System.Text.Json.Serialization.JsonIgnore] int ClaimedByOthers = 0);
 
 /// <summary>A flow name is taken (the <c>Name</c> unique index).</summary>
 public sealed class FlowNameTakenException(string flowName) : Exception($"the flow name {flowName} is taken")
@@ -619,8 +632,17 @@ public interface IFlowsStore
     /// <summary>Deletes waits by id; how many.</summary>
     Task<int> DeleteEventWaitsAsync(IReadOnlyCollection<string> ids, CancellationToken ct = default);
 
-    /// <summary>Deletes every wait of a run (whichever process ends the run does it), or only those of one step (a wait that timed out); how many.</summary>
-    Task<int> DeleteEventWaitsOfRunAsync(string runId, string? stepId = null, CancellationToken ct = default);
+    /// <summary>
+    /// Deletes every wait of a run (whichever process ends the run does it), or only those of one step (a wait that timed out), or of one visit of a step (<paramref name="tokenId"/>,
+    /// which narrows <paramref name="stepId"/>); how many.
+    /// </summary>
+    Task<int> DeleteEventWaitsOfRunAsync(string runId, string? stepId = null, CancellationToken ct = default, string? tokenId = null);
+
+    /// <summary>
+    /// Records the waits of one visit of a step of a plugin (all rows share the run, step and token): the rows of that visit written before are replaced by these. An empty list
+    /// writes nothing.
+    /// </summary>
+    Task InsertEventWaitsAsync(IReadOnlyList<FlowEventWaitRow> waits, CancellationToken ct = default);
 
     /// <summary>How many waits the store holds, for one run or all (tests, "needs attention").</summary>
     Task<int> CountEventWaitsAsync(string? runId = null, CancellationToken ct = default);

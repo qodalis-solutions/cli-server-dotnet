@@ -44,6 +44,12 @@ public sealed class FlowEngineOptions
 
     /// <summary>A run ended and was saved: told for the same runs, never awaited. Catches what a step still running (abandoned by a cancel) made after the first pass.</summary>
     public Action<FlowRunRecord, FlowRunEndFlags>? OnRunEnd { get; init; }
+
+    /// <summary>The event waits of a step that parks on events (<see cref="FlowStepContext.Events"/>): the flows plugin's <see cref="FlowEventWaiters.EventsFor"/>.</summary>
+    public Func<string, string, int, string, FlowIdentity, IReadOnlyList<string>, Func<DateTimeOffset>, IFlowStepEvents>? EventWaits { get; init; }
+
+    /// <summary>True when a guard of another plugin may hide the data of this flow's runs: the events of its runs then carry no error texts (anyone with <c>flows:read</c> gets them).</summary>
+    public Func<FlowIdentity, Task<bool>>? Restricts { get; init; }
 }
 
 /// <summary>What a finished run's graph holds that needs cleaning up when the run ends.</summary>
@@ -748,7 +754,8 @@ public sealed class FlowEngine
             Context = context ?? (node.Inline ? ContextOf(w) : SnapshotOf(w)),
             IdempotencyKey = $"{w.Run.Id}:{node.Id}:{w.State.VisitsOf(node.Id)}",
             TimeoutMs = (int)Math.Min(node.Policy.TimeoutMs, int.MaxValue),
-            Caller = new CliPrincipal(name, name, [.. w.Graph.Permissions]),
+            // `Flow` says that a command or a tool this step runs acts as the flow (plugins that know flows, tasks among them, check its memberships and count one more level of depth)
+            Caller = new CliPrincipal(name, name, [.. w.Graph.Permissions]) { Flow = new CliPrincipalFlow(w.Run.FlowId, w.Run.FlowName, w.Run.Id, w.Run.Hops, w.Run.CorrelationId) },
             Logger = logger == null ? null : new MaskedStepLogger(logger, masker),
             Now = Now,
             Flow = new FlowRef(w.Run.FlowId, w.Run.FlowName, w.Run.FlowVersion),
@@ -758,6 +765,9 @@ public sealed class FlowEngine
             FromBody = node.Body != null ? FromBody(w, node) : null,
             Secrets = masker.Reader(_options.Secrets),
             Debug = w.Run.Debug,
+            Events = _options.EventWaits != null && _options.Registry.Get(node.Type)?.ParksOnEvents == true
+                ? _options.EventWaits(w.Run.Id, node.Id, w.State.VisitsOf(node.Id), node.Type, new FlowIdentity(w.Run.FlowId, w.Run.FlowName), [.. w.Graph.Permissions], Now)
+                : null,
         };
     }
 
@@ -1032,7 +1042,7 @@ public sealed class FlowEngine
             var port = delivered != null ? FlowModel.Text(delivered, "port") ?? "out" : "timeout";
             var signalled = delivered != null ? delivered["output"]?.DeepClone() : new JsonObject { ["timedOut"] = true };
             // The step left by its timeout: its wait row is of no use, and stays only until the run ends otherwise
-            if (delivered == null && node.Type == "control.waitForEvent") await DeleteEventWaitsAsync(w.Run.Id, node.Id);
+            if (delivered == null && (node.Type == "control.waitForEvent" || _options.Registry.Get(node.Type)?.ParksOnEvents == true)) await DeleteEventWaitsAsync(w.Run.Id, node.Id);
             if (w.Run.Debug)
             {
                 TraceEvent(w, row, "resumed", delivered != null ? $"signal: {port}" : "timer");
@@ -1077,7 +1087,7 @@ public sealed class FlowEngine
         var kind = tok == null ? FlowWaitKinds.Timer
             : tok.Pause ? FlowWaitKinds.Debugger
             : !tok.Wait ? FlowWaitKinds.Retry
-            : waitNode?.Type switch { "human.task" => FlowWaitKinds.Task, "control.waitForEvent" => FlowWaitKinds.Event, "control.subflow" => FlowWaitKinds.Subflow, _ => FlowWaitKinds.Timer };
+            : waitNode?.Type switch { "human.task" => FlowWaitKinds.Task, "control.waitForEvent" => FlowWaitKinds.Event, "control.subflow" => FlowWaitKinds.Subflow, { } t when _options.Registry.Get(t)?.ParksOnEvents == true => FlowWaitKinds.Event, _ => FlowWaitKinds.Timer };
         var stepName = tok == null ? "" : (w.Graph.Definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => FlowModel.Text(n, "id") == tok.NodeId) is { } definitionNode && FlowModel.Text(definitionNode, "title") is { Length: > 0 } title ? title : tok?.NodeId ?? "";
         var row = tok != null && w.Rows.TryGetValue(w.State.StepCount, out var parked) ? parked : null;
         var (waitRef, waitDetail) = FlowWaiting.Describe(kind, row?.Output, row?.Error, tok != null ? tok.Attempt - 1 : 0, waitNode?.Policy.Retries, wakeAt, stepName);
@@ -1109,7 +1119,7 @@ public sealed class FlowEngine
         {
             Status = status, Output = maskedOutput, Error = masked, CompletedAt = completedAt, WakeAt = null, ClaimToken = null, LeaseUntil = null, WaitKind = null, WaitNodeId = null, WaitSince = null, WaitRef = null, WaitDetail = null, WaitData = null,
         };
-        var flags = new FlowRunEndFlags(w.Graph.Nodes.Values.Any(n => n.Type == FlowTaskStep.StepType), w.Graph.Nodes.Values.Any(n => n.Type == "control.subflow"), w.Graph.Nodes.Values.Any(n => n.Type == "control.waitForEvent"));
+        var flags = new FlowRunEndFlags(w.Graph.Nodes.Values.Any(n => n.Type == FlowTaskStep.StepType), w.Graph.Nodes.Values.Any(n => n.Type == "control.subflow"), w.Graph.Nodes.Values.Any(n => n.Type == "control.waitForEvent" || _options.Registry.Get(n.Type)?.ParksOnEvents == true));
         // The waits of a run that ends are deleted by run id, by whichever process ends it (before the final save, so a crash in between repeats it)
         if (flags.EventWait && !w.Lost) await DeleteEventWaitsAsync(w.Run.Id);
         var child = w.Run.Trigger is JsonObject trigger && FlowModel.Text(trigger, "kind") == "flow";
@@ -1210,6 +1220,20 @@ public sealed class FlowEngine
         return true;
     }
 
+    /// <summary>True when a guard of another plugin may hide the data of this flow's runs; a guard that fails restricts.</summary>
+    private async Task<bool> RestrictedAsync(Work w)
+    {
+        if (_options.Restricts == null) return false;
+        try
+        {
+            return await _options.Restricts(new FlowIdentity(w.Run.FlowId, w.Run.FlowName));
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
     private async Task EmitAsync(Work w, string type, string? status = null)
     {
         try
@@ -1218,7 +1242,13 @@ public sealed class FlowEngine
             {
                 ["flowId"] = w.Run.FlowId, ["name"] = w.Run.FlowName, ["runId"] = w.Run.Id, ["status"] = status ?? w.Run.Status,
             };
-            if (w.Run.Error != null) data["error"] = w.Run.Error.DeepClone();
+            if (w.Run.Error != null)
+            {
+                var error = (JsonObject)w.Run.Error.DeepClone();
+                // A guard of another plugin may hide what a run holds from some who read the events: the error text stays out of them
+                if (await RestrictedAsync(w)) error["message"] = "[hidden]";
+                data["error"] = error;
+            }
             await _bus.PublishAsync(type, data, CliEventAudience.WithPermission(FlowsPermissions.Read), new CliEventPublishOptions(CorrelationId: w.Run.CorrelationId, Hops: w.Run.Hops));
         }
         catch (Exception error) when (error is not OperationCanceledException)

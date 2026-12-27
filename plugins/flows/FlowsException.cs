@@ -23,6 +23,8 @@ public sealed class FlowsException(int status, string code, string message, stri
     }
 
     public static FlowsException Forbidden(string permission) => new(403, "forbidden", $"requires {permission}", null, new JsonObject { ["permission"] = permission });
+    /// <summary>A guard of another plugin refused (403 <c>forbidden</c>): the message says why.</summary>
+    public static FlowsException Refused(string message) => new(403, "forbidden", message);
     public static FlowsException NotFound(string what) => new(404, "not_found", $"{what} not found");
     public static FlowsException InvalidRequest(string message) => new(400, "invalid_request", message);
     public static FlowsException NotPaused() => new(409, "not_paused", "the run is not paused");

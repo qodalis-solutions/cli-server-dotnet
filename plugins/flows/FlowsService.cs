@@ -152,6 +152,12 @@ public sealed class FlowsServiceOptions
     /// <summary>The server's cache, the namespace <c>flows</c>: <c>GET /flows/stats</c> is kept in it (contract 35.5). Null: nothing is kept.</summary>
     public Func<Qodalis.Cli.Abstractions.Cache.ICliCache?>? Cache { get; init; }
 
+    /// <summary>What other plugins guard about flows: who reads run data, who puts a version live (spec 19.1).</summary>
+    public FlowGuardSet? Guards { get; init; }
+
+    /// <summary>The last error the trigger of a flow raised in this process (<c>FlowView.LastTriggerError</c>).</summary>
+    public Func<string, (string Message, string At)?>? LastTriggerError { get; init; }
+
     /// <summary>The view of the cache namespace <c>flows.steps</c>: where the results kept by the <c>cache</c> option of steps live; their entries of a flow go when it is published, disabled or deleted (contract 35.6).</summary>
     public Func<Qodalis.Cli.Abstractions.Cache.ICliCache?>? StepCache { get; init; }
 }
@@ -271,7 +277,14 @@ public sealed record FlowView : FlowListItem
     /// <summary>The JSON Schema of what the manual trigger of the draft asks for (from its <c>params</c>, or its own <c>inputSchema</c>); absent when it asks for nothing: the run dialog builds its form from it.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public JsonObject? InputSchema { get; init; }
+
+    /// <summary>The last time the flow's trigger failed to judge an event (a plugin trigger that threw), in this process; the event batch went on without it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FlowTriggerError? LastTriggerError { get; init; }
 }
+
+/// <summary>A failure of a plugin trigger: what it said and when.</summary>
+public sealed record FlowTriggerError(string Message, string At);
 
 /// <summary>A run without its claim, with the definition it executes (its version's, or its copy of the draft).</summary>
 public sealed record FlowRunView : FlowRunListRow
@@ -358,6 +371,70 @@ public sealed partial class FlowsService
         _bus = options.EventBus.ForSource("flows");
         _time = options.TimeProvider ?? TimeProvider.System;
     }
+
+    /// <summary>The names of the flows with these ids (what other plugins show: who did what, the members of a project); a flow that does not exist is left out.</summary>
+    public async Task<IReadOnlyDictionary<string, string>> FlowNamesAsync(IReadOnlyCollection<string> ids, CancellationToken ct = default)
+    {
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var id in ids.Distinct(StringComparer.Ordinal))
+            if (await _store.GetFlowAsync(id, ct) is { } flow && flow.Id == id) names[id] = flow.Name;
+        return names;
+    }
+
+    /// <summary>
+    /// Ends the parked event waits of steps of <paramref name="stepType"/> in the runs of a flow (a plugin took away what the wait stands on): each such run's step fails with
+    /// <paramref name="error"/>, so the flow's own error handling applies, and its wait rows are dropped. <paramref name="filter"/> judges a wait by <c>waitingFor.data</c>.
+    /// </summary>
+    public async Task<int> FailEventWaitsAsync(string flowId, string stepType, FlowStepErrorInfo error, Func<FlowWaitInfo, bool>? filter = null, CancellationToken ct = default)
+    {
+        var ended = 0;
+        for (var page = 1; ; page++)
+        {
+            var waiting = await _store.ListRunsAsync(new FlowRunQuery
+            {
+                FlowId = flowId, Status = [FlowRunStatuses.Waiting], WaitingFor = [FlowWaitKinds.Event], WorkerBefore = FlowTime.Iso(UtcNow), Paging = new FlowPageRequest(page, 100),
+            }, ct);
+            foreach (var row in waiting.Items)
+            {
+                if (filter != null && !filter(new FlowWaitInfo(FlowModel.Text(row.WaitData ?? new JsonObject(), "type"), row.WaitData?["match"] as JsonObject))) continue;
+                var run = await _store.GetRunAsync(row.Id, ct);
+                if (run == null || run.State["tokens"] is not JsonArray { Count: > 0 } tokens || tokens[0] is not JsonObject token) continue;
+                var nodeId = FlowModel.Text(token, "nodeId") ?? "";
+                var visit = token["visit"] is JsonValue v && v.TryGetValue<int>(out var n) ? n : 1;
+                var definition = run.DraftDefinition ?? (await _store.GetVersionAsync(run.FlowId, run.FlowVersion, ct))?.Definition;
+                var node = (definition?["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(x => FlowModel.Text(x, "id") == nodeId);
+                if (FlowModel.Text(node ?? new JsonObject(), "type") != stepType) continue;
+                if (await SignalAsync(run.Id, nodeId, visit, new FlowSignalResult("out", Error: error), ct))
+                {
+                    await _store.DeleteEventWaitsOfRunAsync(run.Id, nodeId, ct, visit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    ended++;
+                }
+            }
+            if (page * 100 >= waiting.Total) return ended;
+        }
+    }
+
+    /// <summary>The guards of other plugins may refuse to let the caller put this definition of the flow live (403 <c>forbidden</c>).</summary>
+    private async Task CheckGuardsAsync(CliPrincipal caller, FlowListRow flow, JsonObject definition, CancellationToken ct)
+    {
+        if (_options.Guards == null) return;
+        var permissions = (definition["permissions"] as JsonArray)?.Select(TextOf).OfType<string>().ToList() ?? [];
+        if (await _options.Guards.PublishRefusalAsync(caller, new FlowIdentity(flow.Id, flow.Name), permissions, ct) is { } refusal) throw FlowsException.Refused(refusal.Message);
+    }
+
+    /// <summary>Whether a guard hides the data of this flow's runs from the caller (cached for one answer by <paramref name="memo"/>).</summary>
+    private async Task<bool> DataHiddenAsync(CliPrincipal caller, string flowId, string flowName, Dictionary<string, bool>? memo, CancellationToken ct)
+    {
+        if (_options.Guards == null) return false;
+        if (memo != null && memo.TryGetValue(flowId, out var known)) return known;
+        var hidden = await _options.Guards.HiddenAsync(caller, new FlowIdentity(flowId, flowName), ct);
+        if (memo != null) memo[flowId] = hidden;
+        return hidden;
+    }
+
+    /// <summary>The warnings the guards of other plugins give a definition (a flow that is not a member of the project its trigger names, ...).</summary>
+    private async Task<List<FlowIssue>> GuardIssuesAsync(FlowListRow? flow, JsonObject definition, CancellationToken ct) =>
+        _options.Guards == null ? [] : await _options.Guards.IssuesAsync(flow == null ? null : new FlowIdentity(flow.Id, flow.Name), definition, ct);
 
     public void RegisterStep(FlowStepType step, string pluginId) => _registry.Register(step, pluginId);
 
@@ -628,7 +705,10 @@ public sealed partial class FlowsService
     {
         Require(caller, FlowsPermissions.Read);
         var flow = await LoadAsync(idOrName, ct);
-        return View(flow) with { CanRun = await CanRunAsync(caller, flow.Runners, ct) };
+        var view = View(flow);
+        var warnings = await GuardIssuesAsync(flow, flow.Draft, ct);
+        var last = _options.LastTriggerError?.Invoke(flow.Id);
+        return view with { Issues = [.. view.Issues, .. warnings], LastTriggerError = last is { } e ? new FlowTriggerError(e.Message, e.At) : null, CanRun = await CanRunAsync(caller, flow.Runners, ct) };
     }
 
     /// <param name="audit">False when the caller writes its own audit entry (an import).</param>
@@ -751,7 +831,7 @@ public sealed partial class FlowsService
         var flow = await LoadAsync(idOrName, ct);
         var checkedDefinition = definition == null ? flow.Draft : DefinitionOf(definition);
         var issues = IssuesOf(checkedDefinition);
-        return new FlowValidation(FlowValidator.IsValid(issues), issues);
+        return new FlowValidation(FlowValidator.IsValid(issues), [.. issues, .. await GuardIssuesAsync(flow, checkedDefinition, ct)]);
     }
 
     // ------------------------------------------------------------------ versions and publishing
@@ -769,6 +849,7 @@ public sealed partial class FlowsService
         var lacking = (flow.Draft["permissions"] as JsonArray)?.Select(TextOf).OfType<string>().Where(p => !caller.Can(p)).ToList() ?? [];
         if (lacking.Count > 0) throw FlowsException.PermissionEscalation(lacking);
         await CheckSubflowRunnersAsync(caller, flow.Draft, ct);
+        await CheckGuardsAsync(caller, flow, flow.Draft, ct);
         var newest = (await _store.ListVersionsAsync(flow.Id, new FlowPageRequest(1, 1), ct)).Items.FirstOrDefault();
         var version = Math.Max(newest?.Version ?? 0, flow.PublishedVersion ?? 0) + 1;
         var now = Now();
@@ -790,6 +871,7 @@ public sealed partial class FlowsService
         var flow = await LoadAsync(idOrName, ct);
         if (IsCode(flow) && flow.EnabledBySource) throw FlowsException.CodeFlow();
         if (enabled && flow.PublishedVersion == null) throw FlowsException.NotPublished();
+        if (enabled) await CheckGuardsAsync(caller, flow, (await _store.GetVersionAsync(flow.Id, flow.PublishedVersion!.Value, ct))?.Definition ?? flow.Draft, ct);
         var now = Now();
         await _store.SetFlowStateAsync(flow.Id, new FlowStatePatch { Enabled = enabled }, new FlowStamp(now, new FlowSet<string?>(Actor(caller))), ct);
         await AuditAsync(enabled ? "flows.enable" : "flows.disable", caller, $"flow:{flow.Name}", $"{(enabled ? "Enabled" : "Disabled")} flow {flow.Name}", new() { ["flowId"] = flow.Id }, ct);
@@ -863,6 +945,7 @@ public sealed partial class FlowsService
             var lacking = (flow.Draft["permissions"] as JsonArray)?.Select(TextOf).OfType<string>().Where(p => !caller.Can(p)).ToList() ?? [];
             if (lacking.Count > 0) throw FlowsException.PermissionEscalation(lacking);
             await CheckSubflowRunnersAsync(caller, flow.Draft, ct);
+            await CheckGuardsAsync(caller, flow, flow.Draft, ct);
         }
         else if (request.Version != null)
         {
@@ -892,6 +975,7 @@ public sealed partial class FlowsService
             if (request.FromRun.Length == 0) throw FlowsException.InvalidRequest("fromRun must be a run id");
             Require(caller, FlowsPermissions.Read);
             var from = await _store.GetRunAsync(request.FromRun, ct) ?? throw FlowsException.NotFound("run");
+            if (await DataHiddenAsync(caller, from.FlowId, from.FlowName, null, ct)) throw FlowsException.Refused("the data of that run is hidden from you");
             startInput = from.Input;
             fromData = (from.Trigger as JsonObject)?["data"];
         }
@@ -1080,8 +1164,12 @@ public sealed partial class FlowsService
         var limits = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var id in queuedFlows) limits[id] = (await _store.GetFlowAsync(id, ct))?.Limits.MaxConcurrentRuns ?? int.MaxValue;
         var items = new List<FlowRunItem>();
+        var memo = new Dictionary<string, bool>(StringComparer.Ordinal);
         foreach (var r in result.Items)
-            items.Add(new FlowRunItem(r) { WaitingFor = await FlowWaiting.ForAsync(r, UtcNow, active.GetValueOrDefault(r.FlowId), limits.GetValueOrDefault(r.FlowId, int.MaxValue), ct: ct) });
+        {
+            var item = new FlowRunItem(r) { WaitingFor = await FlowWaiting.ForAsync(r, UtcNow, active.GetValueOrDefault(r.FlowId), limits.GetValueOrDefault(r.FlowId, int.MaxValue), ct: ct) };
+            items.Add(await DataHiddenAsync(caller, r.FlowId, r.FlowName, memo, ct) ? FlowGuardSet.HideRow(item) : item);
+        }
         return new FlowPage<FlowRunItem>(items, result.Total);
     }
 
@@ -1091,11 +1179,21 @@ public sealed partial class FlowsService
         Require(caller, FlowsPermissions.Read);
         var raw = range is null or { Count: 0 } ? FlowStatsRanges.Default : range.Count == 1 ? (range[0].Length == 0 ? FlowStatsRanges.Default : range[0]) : null;
         if (raw == null || !FlowStatsRanges.All.ContainsKey(raw)) throw FlowsException.InvalidField("range", $"range must be one of {string.Join(", ", FlowStatsRanges.All.Keys)}");
-        if (_options.Cache?.Invoke() is not { } cache) return await FlowStats.ComputeAsync(_store, raw, UtcNow, ct);
+        if (_options.Cache?.Invoke() is not { } cache) return await HideStatsAsync(caller, await FlowStats.ComputeAsync(_store, raw, UtcNow, ct), ct);
         // The answer does not depend on the caller (only flows:read, checked above): one computation per range for 10 seconds, whichever copy and viewer asks; its `to` and
         // buckets are those of the computation that is kept. Nothing invalidates it: the time is the bound (contract 35.5).
-        return await cache.GetOrCreateAsync($"stats:{raw}", () => FlowStats.ComputeAsync(_store, raw, UtcNow, CancellationToken.None),
-            new Qodalis.Cli.Abstractions.Cache.CliCacheOptions { Ttl = StatsCacheSeconds, Tags = ["stats"] }, ct);
+        return await HideStatsAsync(caller, await cache.GetOrCreateAsync($"stats:{raw}", () => FlowStats.ComputeAsync(_store, raw, UtcNow, CancellationToken.None),
+            new Qodalis.Cli.Abstractions.Cache.CliCacheOptions { Ttl = StatsCacheSeconds, Tags = ["stats"] }, ct), ct);
+    }
+
+    /// <summary>The text of the last error of a flow may hold what its run read: left out for a caller a guard keeps from that data.</summary>
+    private async Task<FlowStatsAnswer> HideStatsAsync(CliPrincipal caller, FlowStatsAnswer stats, CancellationToken ct)
+    {
+        if (_options.Guards == null) return stats;
+        var memo = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var failing = new List<FlowStatsFailing>();
+        foreach (var f in stats.Failing) failing.Add(await DataHiddenAsync(caller, f.FlowId, f.FlowName, memo, ct) ? f with { LastError = null } : f);
+        return stats with { Failing = failing };
     }
 
     /// <summary>Seconds <c>GET /flows/stats</c> is kept in the cache (contract 35.5).</summary>
@@ -1115,12 +1213,13 @@ public sealed partial class FlowsService
             active = (await _store.ActiveRunCountsAsync([run.FlowId], ct)).GetValueOrDefault(run.FlowId);
             limit = (await _store.GetFlowAsync(run.FlowId, ct))?.Limits.MaxConcurrentRuns;
         }
-        return new FlowRunView(run.ToListRow())
+        var view = new FlowRunView(run.ToListRow())
         {
             WaitingFor = await FlowWaiting.ForAsync(run, UtcNow, active, limit, _store, true, ct),
             Trigger = run.Trigger?.DeepClone(), Input = run.Input?.DeepClone(), State = (JsonObject)run.State.DeepClone(), Output = run.Output?.DeepClone(), DedupKey = run.DedupKey,
             Definition = (JsonObject?)definition?.DeepClone(),
         };
+        return await DataHiddenAsync(caller, run.FlowId, run.FlowName, null, ct) ? FlowGuardSet.HideRun(view) : view;
     }
 
     /// <summary>Why a run failed or where it is stuck (23.4): its status, what it waits for, the failing step with its error and input, and the trace of every step of a debug run.</summary>
@@ -1139,16 +1238,23 @@ public sealed partial class FlowsService
         var explained = new JsonObject { ["runId"] = run.Id, ["flow"] = run.FlowName, ["version"] = run.FlowVersion, ["status"] = run.Status, ["debug"] = run.Debug };
         if (run.WaitingFor != null) explained["waitingFor"] = JsonSerializer.SerializeToNode(run.WaitingFor, FlowsJsonAttribute.Options);
         if (run.Error != null) explained["error"] = run.Error.DeepClone();
+        if (run.DataHidden == true) explained["dataHidden"] = true;
         if (failing != null)
-            explained["failingStep"] = new JsonObject
-            {
-                ["nodeId"] = failing.NodeId, ["type"] = failing.Type, ["status"] = failing.Status, ["attempt"] = failing.Attempt,
-                ["error"] = failing.Error?.DeepClone(), ["input"] = failing.Input?.DeepClone(), ["output"] = failing.Output?.DeepClone(),
-            };
+            explained["failingStep"] = run.DataHidden == true
+                ? new JsonObject
+                {
+                    ["nodeId"] = failing.NodeId, ["type"] = failing.Type, ["status"] = failing.Status, ["attempt"] = failing.Attempt,
+                    ["error"] = failing.Error == null ? null : new JsonObject { ["code"] = FlowModel.Text(failing.Error, "code"), ["message"] = FlowGuardSet.Hidden },
+                }
+                : new JsonObject
+                {
+                    ["nodeId"] = failing.NodeId, ["type"] = failing.Type, ["status"] = failing.Status, ["attempt"] = failing.Attempt,
+                    ["error"] = failing.Error?.DeepClone(), ["input"] = failing.Input?.DeepClone(), ["output"] = failing.Output?.DeepClone(),
+                };
         explained["steps"] = new JsonArray([.. rows.Select(r =>
         {
             var item = new JsonObject { ["nodeId"] = r.NodeId, ["visit"] = r.Visit, ["status"] = r.Status, ["port"] = r.Port };
-            if (r.Trace != null) item["trace"] = r.Trace.DeepClone();
+            if (r.Trace != null && run.DataHidden != true) item["trace"] = r.Trace.DeepClone();
             return (JsonNode?)item;
         })]);
         return explained;
@@ -1157,8 +1263,10 @@ public sealed partial class FlowsService
     public async Task<FlowPage<FlowRunStepRecord>> StepsAsync(CliPrincipal caller, string id, FlowQuery? query = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
-        await LoadRunAsync(id, ct);
-        return await _store.ListStepsAsync(id, Paging(query ?? new FlowQuery()), ct);
+        var run = await LoadRunAsync(id, ct);
+        var page = await _store.ListStepsAsync(id, Paging(query ?? new FlowQuery()), ct);
+        if (!await DataHiddenAsync(caller, run.FlowId, run.FlowName, null, ct)) return page;
+        return new FlowPage<FlowRunStepRecord>([.. page.Items.Select(FlowGuardSet.HideStep)], page.Total) { DataHidden = true };
     }
 
     public async Task CancelAsync(CliPrincipal caller, string id, CancellationToken ct = default)

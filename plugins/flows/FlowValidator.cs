@@ -291,6 +291,8 @@ public static class FlowValidator
             var step = registry.Get(type)!;
             var config = node["config"] as JsonObject ?? new JsonObject();
             foreach (var found in FlowConfigCheck.Check(step.ConfigSchema, config)) output.Add(found with { NodeId = id });
+            // A step type's own checks of the values as written (after the schema)
+            if (step.CheckConfig != null) foreach (var found in step.CheckConfig(config)) output.Add(Problem("invalid_field", found.Message, id, field: found.Field));
             foreach (var found in FlowSecretRules.Issues(step.ConfigSchema, config, step.Secrets, type == "trigger.webhook" ? "secret" : null)) output.Add(found with { NodeId = id });
             if (type == "trigger.webhook" && FlowSecretRules.WebhookSecretIssue(config["secret"]) is { } literal) output.Add(literal with { NodeId = id });
             if (type == "action.publishEvent" && FlowExpression.IsString(config["event"], out var eventType) && !eventType.Contains("{{", StringComparison.Ordinal) && context.ReservedEventType(eventType))
@@ -405,7 +407,7 @@ public static class FlowValidator
         }
 
         // Cycles that pass through no wait
-        var waits = unique.Where(n => Str(n, "type") is "control.wait" or "control.waitForEvent" or "human.task" or "control.loop").Select(n => Str(n, "id") ?? "").ToHashSet(StringComparer.Ordinal);
+        var waits = unique.Where(n => Str(n, "type") is "control.wait" or "control.waitForEvent" or "human.task" or "control.loop" || (Str(n, "type") is { } t && registry.Get(t)?.ParksOnEvents == true)).Select(n => Str(n, "id") ?? "").ToHashSet(StringComparer.Ordinal);
         foreach (var id in CyclesWithoutWait(unique.Select(n => Str(n, "id") ?? "").ToList(), waits, validEdges.Select(e => (Str(e, "from")!, Str(e, "to")!)).ToList()))
             output.Add(Problem("cycle_without_wait", $"{id} is part of a cycle with no wait", id));
         // Two checks can find the same problem (the settings schema and a step's own rule): it is reported once

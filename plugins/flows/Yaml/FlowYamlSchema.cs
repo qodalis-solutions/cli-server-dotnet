@@ -32,10 +32,10 @@ public static class FlowYamlSchema
         return (properties, required);
     }
 
-    private static JsonObject WiringSchema(string type)
+    private static JsonObject WiringSchema(string type, IReadOnlyList<string>? ports = null)
     {
         var output = new JsonObject();
-        foreach (var key in FlowYamlNames.WiringKeys(type))
+        foreach (var key in FlowYamlNames.WiringKeys(type, ports))
         {
             switch (key)
             {
@@ -47,6 +47,8 @@ public static class FlowYamlSchema
                 case "each": output["each"] = Target("The first step of the loop body, which leads back to this step: a step id or end"); break;
                 case "done": output["done"] = Target("The step after the last item: a step id or end (the following step in the list when left out)"); break;
                 case "on_timeout": output["on_timeout"] = Target("The step when the timeout passes: a step id or end"); break;
+                case var other when other.StartsWith("on_", StringComparison.Ordinal) && other != "on_error" && other != "on_timeout":
+                    output[other] = Target($"The step when the step leaves by its port {other[3..]}: a step id or end"); break;
                 case "on_error": output["on_error"] = new JsonObject { ["type"] = "string", ["description"] = "A step id to go to on error, or continue, or fail" }; break;
             }
         }
@@ -102,7 +104,7 @@ public static class FlowYamlSchema
             properties["with"] = with;
             if (settings.Required.Count > 0) required.Add("with");
         }
-        var wiring = WiringSchema(type);
+        var wiring = WiringSchema(type, entry.Ports);
         foreach (var (key, value) in wiring.ToList())
         {
             wiring.Remove(key);

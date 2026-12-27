@@ -338,7 +338,7 @@ public static class FlowYamlReader
                     Target(e.Value, known, "next", true, out next);
                     continue;
                 }
-                var property = builtIn || !registry.Has(type) ? PropertyOf(properties, e.Key, !registry.Has(type)) : null;
+                var property = PropertyOf(properties, e.Key, !registry.Has(type));
                 if (property == null)
                 {
                     Error(At(e.KeyNode), "unknown_key", $"{e.Key} is not a setting of {written}");
@@ -391,7 +391,7 @@ public static class FlowYamlReader
             var type = FlowYamlNames.FullTypeName(written);
             var builtIn = FlowYamlNames.IsBuiltInType(type);
             var properties = Properties(type);
-            var wiring = FlowYamlNames.WiringKeys(type);
+            var wiring = FlowYamlNames.WiringKeys(type, registry.Has(type) ? registry.Ports(type) : null);
             // A task is wired by its outcomes (the names of its `outcomes` list, else approve and reject) and by `timeout`
             var isTask = type == "human.task";
             var taskKeys = new HashSet<string>(StringComparer.Ordinal);
@@ -489,7 +489,7 @@ public static class FlowYamlReader
                     config["outcomes"] = outcomeList;
                     continue;
                 }
-                if (FlowYamlNames.PortKeys.TryGetValue(type, out var portKeys))
+                if (FlowYamlNames.PortKeysOf(type, registry.Has(type) ? registry.Ports(type) : null) is { } portKeys)
                 {
                     if (key == portKeys.PrimaryKey && portKeys.PrimaryKey != "next")
                     {
@@ -592,7 +592,7 @@ public static class FlowYamlReader
             foreach (var (keyName, keyNode) in wiredByKey)
                 if (wiredByOutcome.Contains(keyName)) Error(At(keyNode), "invalid_field", $"{keyName} is wired by its outcome already (outcomes[].next): remove the key {keyName}");
             if (Errors.Count > start) return null;
-            var primary = FlowYamlNames.PortKeys.TryGetValue(type, out var pk) ? (Key: pk.PrimaryKey, Port: pk.PrimaryPort) : (Key: "next", Port: "out");
+            var primary = FlowYamlNames.PortKeysOf(type, registry.Has(type) ? registry.Ports(type) : null) is { } pk ? (Key: pk.PrimaryKey, Port: pk.PrimaryPort) : (Key: "next", Port: "out");
             if (wiring.Contains(primary.Key))
             {
                 var to = hasNext ? explicitNext : following;

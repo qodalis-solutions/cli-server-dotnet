@@ -493,10 +493,22 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         return await l.Db.Set<FlowEventWaitEntity>().Where(w => wanted.Contains(w.Id)).ExecuteDeleteAsync(ct);
     }
 
-    public async Task<int> DeleteEventWaitsOfRunAsync(string runId, string? stepId = null, CancellationToken ct = default)
+    public async Task InsertEventWaitsAsync(IReadOnlyList<FlowEventWaitRow> waits, CancellationToken ct = default)
+    {
+        if (waits.Count == 0) return;
+        var first = waits[0];
+        await using var l = await OpenWriteAsync(ct);
+        await using var tx = await l.Db.Database.BeginTransactionAsync(ct);
+        await l.Db.Set<FlowEventWaitEntity>().Where(w => w.RunId == first.RunId && w.StepId == first.StepId && w.TokenId == first.TokenId).ExecuteDeleteAsync(ct);
+        foreach (var wait in waits) l.Db.Set<FlowEventWaitEntity>().Add(new FlowEventWaitEntity { Id = wait.Id, RunId = wait.RunId, StepId = wait.StepId, TokenId = wait.TokenId, Type = wait.Type, MatchJson = wait.MatchJson, CreatedAt = wait.CreatedAt });
+        await l.Db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task<int> DeleteEventWaitsOfRunAsync(string runId, string? stepId = null, CancellationToken ct = default, string? tokenId = null)
     {
         await using var l = await OpenWriteAsync(ct);
-        return await l.Db.Set<FlowEventWaitEntity>().Where(w => w.RunId == runId && (stepId == null || w.StepId == stepId)).ExecuteDeleteAsync(ct);
+        return await l.Db.Set<FlowEventWaitEntity>().Where(w => w.RunId == runId && (stepId == null || w.StepId == stepId) && (tokenId == null || w.TokenId == tokenId)).ExecuteDeleteAsync(ct);
     }
 
     public async Task<IReadOnlyList<FlowEventWaitCount>> EventWaitCountsAsync(int limit, CancellationToken ct = default)
@@ -698,8 +710,8 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         await using var l = await OpenAsync(ct);
         var user = mine.UserId;
         var row = await TasksWhere(l.Db, [FlowTaskStatuses.Open], null, null, mine, now).GroupBy(_ => 1)
-            .Select(g => new { Open = g.Count(), Mine = g.Count(t => t.ClaimedBy == user) }).FirstOrDefaultAsync(ct);
-        return row == null ? new FlowTaskCounts(0, 0) : new FlowTaskCounts(row.Open, row.Mine);
+            .Select(g => new { Open = g.Count(), Mine = g.Count(t => t.ClaimedBy == user), Others = g.Count(t => t.ClaimedBy != null && t.ClaimedBy != user) }).FirstOrDefaultAsync(ct);
+        return row == null ? new FlowTaskCounts(0, 0) : new FlowTaskCounts(row.Open, row.Mine, row.Others);
     }
 
     public async Task<IReadOnlyList<string>> OpenTaskPermissionsAsync(CancellationToken ct = default)

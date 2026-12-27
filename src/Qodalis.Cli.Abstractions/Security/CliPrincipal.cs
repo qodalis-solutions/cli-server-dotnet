@@ -40,8 +40,17 @@ public sealed class CliPrincipal
     /// </summary>
     public bool ServerAccessGranted { get; init; }
 
+    /// <summary>
+    /// Set when a step of a flow run acts (a command or a tool it runs): the plugins that know flows (tasks) treat the call as the flow's, with its memberships, its
+    /// name and one more level of depth.
+    /// </summary>
+    public CliPrincipalFlow? Flow { get; init; }
+
     public bool Can(string permission) => CliPermissionMatcher.HasPermission(Permissions, permission);
 }
+
+/// <summary>The flow behind a call made by a step of a run: its id and name, the run, how deep the run is (<c>Hops</c>) and the run's correlation id.</summary>
+public sealed record CliPrincipalFlow(string Id, string Name, string? RunId = null, int? Hops = null, string? CorrelationId = null);
 
 /// <summary>
 /// Permission matching. Permissions are <c>resource:action</c>; a trailing <c>*</c> segment matches

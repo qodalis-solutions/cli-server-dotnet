@@ -70,8 +70,20 @@ public static class FlowYamlNames
             ["control.waitForEvent"] = ("next", "out", [("on_timeout", "timeout")]),
         };
 
-    /// <summary>The wiring keys of a step type (<c>next</c> unless the type has its own ports).</summary>
-    public static IReadOnlyList<string> WiringKeys(string full) => full switch
+    /// <summary>
+    /// The port keys of a step type: the built-in ones in <see cref="PortKeys"/>; for a type a plugin added that has ports besides <c>out</c> (and <c>error</c>), the primary port is
+    /// <c>next</c> and every other port is the key <c>on_&lt;port&gt;</c> (<c>tasks.wait</c>: <c>on_timeout</c>, <c>on_deleted</c>). <paramref name="ports"/> are the ports of the type.
+    /// </summary>
+    public static (string PrimaryKey, string PrimaryPort, IReadOnlyList<(string Key, string Port)> Others)? PortKeysOf(string full, IReadOnlyList<string>? ports = null)
+    {
+        if (PortKeys.TryGetValue(full, out var known)) return known;
+        if (IsBuiltInType(full) || ports == null || !ports.Contains("out")) return null;
+        var others = ports.Where(p => p is not ("out" or "error")).Select(p => ($"on_{CamelToSnake(p)}", p)).ToList();
+        return others.Count > 0 ? ("next", "out", others) : null;
+    }
+
+    /// <summary>The wiring keys of a step type (<c>next</c> unless the type has its own ports); <paramref name="ports"/> are the ports of a type a plugin added.</summary>
+    public static IReadOnlyList<string> WiringKeys(string full, IReadOnlyList<string>? ports = null) => full switch
     {
         "control.end" or "control.fail" => [],
         // A task is wired by its outcomes (the names of its `outcomes`, else approve and reject) and by `timeout`, read from its settings
@@ -80,6 +92,7 @@ public static class FlowYamlNames
         "control.switch" => ["cases", "default", "on_error"],
         "control.loop" => ["done", "each", "on_error"],
         "control.waitForEvent" => ["next", "on_timeout", "on_error"],
+        _ when PortKeysOf(full, ports) is { } keys => [keys.PrimaryKey, .. keys.Others.Select(o => o.Key), "on_error"],
         _ => ["next", "on_error"],
     };
 }

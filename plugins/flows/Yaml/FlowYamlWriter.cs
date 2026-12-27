@@ -95,7 +95,7 @@ public static class FlowYamlWriter
             m.Set("cases", map);
             m.Set("default", Target(edges, id, "default") ?? "end");
         }
-        else if (FlowYamlNames.PortKeys.TryGetValue(type, out var keys))
+        else if (FlowYamlNames.PortKeysOf(type, registry?.Has(type) == true ? registry.Ports(type) : null) is { } keys)
         {
             foreach (var o in keys.Others) m.Set(o.Key, Target(edges, id, o.Port) ?? "end");
             var next = Target(edges, id, keys.PrimaryPort);
