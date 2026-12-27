@@ -14,6 +14,26 @@ public enum DataExplorerLanguage { Sql, Json, Shell, Graphql, Redis, Elasticsear
 public enum DataExplorerDialect { Postgres, Mssql, Mysql, Sqlite }
 
 /// <summary>
+/// What a source does with <see cref="DataExplorerProviderOptions.MaskColumns"/> and <see cref="DataExplorerProviderOptions.DropColumns"/>
+/// (wire values <c>off</c>, <c>results</c>, <c>strict</c>).
+/// </summary>
+[JsonConverter(typeof(CamelCaseEnumConverter))]
+public enum DataExplorerMaskingMode
+{
+    /// <summary>The rules are ignored everywhere (results, schema, describe, browse, export).</summary>
+    Off,
+
+    /// <summary>
+    /// A convenience, not protection: no query text is refused for a mask or a drop, and a result column is masked or dropped by its NAME only (an alias or
+    /// an expression returns the real value; a browse may sort by a masked field).
+    /// </summary>
+    Results,
+
+    /// <summary>The default for a source with rules: the query text is checked too, so a masked or dropped column leaves the server only under its own name.</summary>
+    Strict,
+}
+
+/// <summary>
 /// The output format for data explorer query results.
 /// </summary>
 [JsonConverter(typeof(CamelCaseEnumConverter))]
@@ -84,8 +104,20 @@ public class DataExplorerProviderOptions
     /// <summary>Gets or sets the query timeout in milliseconds. Default is 30000.</summary>
     public int Timeout { get; set; } = 30000;
 
-    /// <summary>Gets or sets the maximum number of rows returned. Default is 1000.</summary>
-    public int MaxRows { get; set; } = 1000;
+    private int? _maxRows;
+
+    /// <summary>
+    /// Gets or sets the maximum number of rows returned. Reads 1000 until it is set; a source that never sets it has no cap of its own,
+    /// so a trusted in-process call (the reports plugin) is not cut at 1000 (see <see cref="HasMaxRows"/>), while the API and MCP are.
+    /// </summary>
+    public int MaxRows
+    {
+        get => _maxRows ?? 1000;
+        set => _maxRows = value;
+    }
+
+    /// <summary>Gets whether <see cref="MaxRows"/> was set to a limit (by the source's options or by a run that lowered it).</summary>
+    public bool HasMaxRows => _maxRows is > 0;
 
     /// <summary>
     /// Permissions the caller must hold (all of them, besides <c>data:query</c>) to see and use the source.
@@ -112,6 +144,14 @@ public class DataExplorerProviderOptions
     /// <summary>Glob patterns of columns/fields removed from results and from the schema.</summary>
     public List<string> DropColumns { get; set; } = [];
 
+    /// <summary>
+    /// What the source does with <see cref="MaskColumns"/> and <see cref="DropColumns"/>: <see cref="DataExplorerMaskingMode.Strict"/> (the default),
+    /// <see cref="DataExplorerMaskingMode.Results"/> (result columns masked or dropped by name; query text never refused for a rule: a convenience, not protection)
+    /// or <see cref="DataExplorerMaskingMode.Off"/> (the rules are ignored). <see cref="AllowedObjects"/> and read-only apply in all three. A value that is none of the three
+    /// is a configuration error when the source is registered.
+    /// </summary>
+    public DataExplorerMaskingMode Masking { get; set; } = DataExplorerMaskingMode.Strict;
+
     /// <summary>Writes every execute to the audit log (event <c>data_query</c>) when the server has one. Default <c>true</c>.</summary>
     public bool Audit { get; set; } = true;
 
@@ -131,6 +171,26 @@ public class DataExplorerProviderOptions
     /// <see cref="DataExplorerResult.ExecutedQuery"/> then shows the query that ran. Default <c>true</c>.
     /// </summary>
     public bool FixNameCase { get; set; } = true;
+
+    /// <summary>
+    /// What kind of database this is. <c>null</c> derives it from the language (sql: relational, json and shell:
+    /// document, redis: keyvalue, elasticsearch: search, otherwise other).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DataExplorerKind? Kind { get; set; }
+
+    /// <summary>The words the source uses for its things. <c>null</c> derives them from the kind.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DataExplorerTerms? Terms { get; set; }
+
+    /// <summary>Gets or sets the most rows an export reads. Default is 100000.</summary>
+    public int ExportMaxRows { get; set; } = 100000;
+
+    /// <summary>Set <c>false</c> to switch the relations (diagram) capability off: the route then answers <c>not_supported</c>. Default <c>true</c>.</summary>
+    public bool Relations { get; set; } = true;
+
+    /// <summary>Set <c>false</c> to switch the access (the connection's permissions) capability off: the route then answers <c>not_supported</c>. Default <c>true</c>.</summary>
+    public bool Access { get; set; } = true;
 
     /// <summary>A shallow copy (the lists are shared): used to tighten the options of a single run.</summary>
     public DataExplorerProviderOptions Clone() => (DataExplorerProviderOptions)MemberwiseClone();
@@ -175,6 +235,33 @@ public static class DataExplorerErrorCodes
 
     /// <summary>The query uses a <c>@name</c> parameter that was not given (a failed result, like <c>read_only</c>).</summary>
     public const string MissingParameter = "missing_parameter";
+
+    /// <summary>The run was cancelled by the caller.</summary>
+    public const string Cancelled = "cancelled";
+
+    /// <summary>The run took longer than the source's timeout.</summary>
+    public const string Timeout = "timeout";
+
+    /// <summary>The statements change data and the caller has not confirmed them (see <see cref="DataExplorerResult.Confirmation"/>).</summary>
+    public const string ConfirmationRequired = "confirmation_required";
+
+    /// <summary>The operation takes one statement and the text holds several.</summary>
+    public const string SingleStatement = "single_statement";
+
+    /// <summary>The source or the operation does not support what was asked.</summary>
+    public const string NotSupported = "not_supported";
+
+    /// <summary>The object is not one the source lists.</summary>
+    public const string UnknownObject = "unknown_object";
+
+    /// <summary>A <c>requestId</c> of the same owner is still running (HTTP 409).</summary>
+    public const string DuplicateRequest = "duplicate_request";
+
+    /// <summary>The query text is longer than 100,000 characters (HTTP 413 on explain and export).</summary>
+    public const string QueryTooLong = "query_too_long";
+
+    /// <summary>A parameter's value does not fit the type the request named for it (<c>parameterTypes</c>), or the database cannot hold it.</summary>
+    public const string InvalidParameter = "invalid_parameter";
 }
 
 /// <summary>
@@ -205,6 +292,9 @@ public class DataExplorerCaller
     /// <summary>Gets or sets the session of the caller, when known (audit log).</summary>
     public string? SessionId { get; set; }
 
+    /// <summary>Gets or sets the id of the API token the request came with, when it came with one (it identifies the caller of a write confirmation).</summary>
+    public string? TokenId { get; set; }
+
     /// <summary>Gets or sets the permission check; <c>null</c> when permissions are not enforced.</summary>
     public Func<string, bool>? HasPermission { get; set; }
 }
@@ -222,6 +312,18 @@ public class DataExplorerExecutionContext
 
     /// <summary>Gets or sets the provider options associated with this execution.</summary>
     public required DataExplorerProviderOptions Options { get; set; }
+
+    private int? _maxRows;
+
+    /// <summary>
+    /// Gets or sets how many rows the provider reads at most: it reads <c>MaxRows + 1</c>, so the server can tell the
+    /// result was cut. Defaults to <see cref="DataExplorerProviderOptions.MaxRows"/> of <see cref="Options"/>.
+    /// </summary>
+    public int MaxRows
+    {
+        get => _maxRows ?? Options.MaxRows;
+        set => _maxRows = value;
+    }
 }
 
 /// <summary>
@@ -270,6 +372,29 @@ public class DataExplorerResult
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ErrorCode { get; set; }
+
+    /// <summary>
+    /// The result sets, when the query ran several statements or one statement answered several sets (a provider's
+    /// <c>ExecuteAsync</c> may return them itself); the top-level fields then describe the first.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<DataExplorerResultSet>? Results { get; set; }
+
+    /// <summary>Notices from the database (PostgreSQL <c>RAISE</c>, SQL Server <c>PRINT</c>).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Messages { get; set; }
+
+    /// <summary>Type of each column, parallel to <see cref="Columns"/>; <c>null</c> where unknown. Integers beyond 2^53 and decimals travel as strings and are named here.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string?>? ColumnTypes { get; set; }
+
+    /// <summary>Rows a write changed.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? AffectedRows { get; set; }
+
+    /// <summary>Set with the error code <c>confirmation_required</c>: the statements that change data, and the token that runs them (<see cref="DataExplorerExecuteRequest.ConfirmationToken"/>).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DataExplorerConfirmation? Confirmation { get; set; }
 }
 
 /// <summary>
@@ -285,6 +410,40 @@ public class DataExplorerExecuteRequest
 
     /// <summary>Gets or sets optional query parameters.</summary>
     public Dictionary<string, object>? Parameters { get; set; }
+
+    /// <summary>Names this run so a cancel request can stop it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RequestId { get; set; }
+
+    /// <summary>
+    /// Which statement of a script to run: the text <c>"all"</c> (default) or the 0-based index. Holds a
+    /// <see cref="System.Text.Json.JsonElement"/> after model binding.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public object? Statement { get; set; }
+
+    /// <summary>Deprecated and ignored: a statement that changes data runs only with <see cref="ConfirmationToken"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ConfirmWrites { get; set; }
+
+    /// <summary>Deprecated and ignored: a statement that changes data runs only with <see cref="ConfirmationToken"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Confirmed { get; set; }
+
+    /// <summary>
+    /// The <c>confirmation.token</c> of the <c>confirmation_required</c> answer for exactly this source, text, parameters and caller:
+    /// single use, valid for 5 minutes. Without a valid one a statement that changes data is not run.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ConfirmationToken { get; set; }
+
+    /// <summary>
+    /// The type of a parameter, by name (<c>text</c>, <c>integer</c>, <c>decimal</c>, <c>number</c>, <c>boolean</c>, <c>date</c>,
+    /// <c>datetime</c>, <c>null</c>, <c>json</c>). A string value of an <c>integer</c>, <c>decimal</c> or <c>number</c> parameter is
+    /// bound as an exact numeric, so a number a double cannot hold keeps every digit.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? ParameterTypes { get; set; }
 }
 
 /// <summary>
@@ -319,6 +478,26 @@ public class DataExplorerSourceInfo
 
     /// <summary>Gets or sets whether the caller may export results (<c>json</c>/<c>csv</c>).</summary>
     public bool CanExport { get; set; }
+
+    /// <summary>Gets or sets what kind of database this is.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DataExplorerKind? Kind { get; set; }
+
+    /// <summary>Gets or sets the words the source uses for its things.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DataExplorerTerms? Terms { get; set; }
+
+    /// <summary>Gets or sets what the source can do for this caller.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DataExplorerCapabilities? Capabilities { get; set; }
+
+    /// <summary>Gets or sets the most rows a query returns on this source.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxRows { get; set; }
+
+    /// <summary>Gets or sets the masking mode in effect (<c>off</c>, <c>results</c>, <c>strict</c>); only present for a source that has mask or drop rules.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DataExplorerMaskingMode? Masking { get; set; }
 }
 
 /// <summary>
@@ -352,6 +531,10 @@ public class DataExplorerSchemaTable
 
     /// <summary>Gets or sets the columns belonging to this table.</summary>
     public List<DataExplorerSchemaColumn> Columns { get; set; } = [];
+
+    /// <summary>Gets or sets the schema or database the table belongs to, when the source has that level.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Namespace { get; set; }
 }
 
 /// <summary>
