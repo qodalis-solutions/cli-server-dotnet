@@ -29,6 +29,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Qodalis.Cli\Qodalis.Cli.csproj" />
+    <ProjectReference Include="..\users\Qodalis.Cli.Plugin.Users.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The package's icon on the Console's plugins page (CliInstalledPlugin.Icon) -->

@@ -38,6 +38,12 @@ public interface ICliCommandProcessor
     bool? AcceptsRawInput => null;
 
     /// <summary>
+    /// When <c>false</c>, the command (and its sub-commands) is not offered as MCP tools by the server's commands provider: a plugin that has dedicated tools for
+    /// the same work (the tasks plugin's <c>tasks_*</c>) keeps the two families from differing in what they can do. Only a root command is looked at; default: offered.
+    /// </summary>
+    bool? ExposeToMcp => null;
+
+    /// <summary>
     /// Gets the version of this command processor.
     /// </summary>
     string Version { get; }

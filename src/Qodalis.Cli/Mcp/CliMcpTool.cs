@@ -161,6 +161,8 @@ public sealed class CommandsMcpToolProvider : IMcpToolProvider
             if (root is Qodalis.Cli.Config.CliConfigCommandProcessor) continue;
             // So is the data command: the data_* tools are its sub-commands, with structured answers
             if (root is DataCommandProcessor) continue;
+            // A command that says ExposeToMcp = false (the tasks plugin's `todo`) is served by its own tools
+            if (root.ExposeToMcp == false) continue;
             Walk(root, [], [], tools, names);
         }
         return tools;
