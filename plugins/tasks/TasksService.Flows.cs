@@ -1,0 +1,181 @@
+using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Cli.Security;
+
+namespace Qodalis.Cli.Plugin.Tasks;
+
+public sealed partial class TasksService
+{
+    // ------------------------------------------------------------------ flows: limits, guards and waits (spec 19.1)
+
+    /// <summary>A flow creates at most <c>FlowTasksPerRun</c> tasks in a run and <c>FlowTasksPerHour</c> in an hour (0: no limit); the step then fails with <c>limit_reached</c>.</summary>
+    private async Task CheckFlowLimitsAsync(TasksCallerFlow flow)
+    {
+        var perRun = Settings.FlowTasksPerRun;
+        var perHour = Settings.FlowTasksPerHour;
+        if (perRun <= 0 && perHour <= 0) return;
+        var inRun = perRun > 0 && flow.RunId != null ? await _store.CountFlowTasksAsync(sourceRefPrefix: flow.RunId) : 0;
+        var since = Now.AddHours(-1).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        var inHour = perHour > 0 ? await _store.CountFlowTasksAsync(reporterId: TasksKinds.FlowActorId(flow.Id), since: since) : 0;
+        if (FlowRules.FlowLimitDecision(perRun, perHour, inRun, inHour) is not { } over) return;
+        // A step that runs again and finds the task it made is no new task: it is answered by the store
+        if (flow.Key != null && await _store.CountFlowTasksAsync(sourceRefPrefix: flow.Key) > 0) return;
+        throw TasksException.LimitReached(over.Limit == "run" ? $"a flow creates at most {over.Max} tasks in one run" : $"a flow creates at most {over.Max} tasks in an hour");
+    }
+
+    /// <summary>The projects a flow is a member of, with their members (read once for the guards).</summary>
+    private async Task<List<(ProjectRecord Project, IReadOnlyList<MemberRecord> Members, string FlowRole)>> FlowProjectsAsync(string flowId)
+    {
+        var mine = await _store.MembershipsOfAsync("flow", flowId);
+        if (mine.Count == 0) return [];
+        var ids = Unique(mine.Select(m => m.ProjectId));
+        var projects = await _store.GetProjectsAsync(ids);
+        var members = await _store.GetMembersOfAsync(ids);
+        return [.. projects.Select(p => (p, (IReadOnlyList<MemberRecord>)[.. members.Where(m => m.ProjectId == p.Id)], mine.First(m => m.ProjectId == p.Id).Role))];
+    }
+
+    /// <summary>The caller as the tasks service sees them, or null when they hold no <c>tasks:use</c> (nothing is open to them).</summary>
+    private async Task<Access?> GuardSubjectAsync(CliPrincipal caller)
+    {
+        try
+        {
+            return await AccessAsync(TasksCaller.Of(caller));
+        }
+        catch (TasksException err) when (err.Status == 403)
+        {
+            return null;
+        }
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (bool Value, long At)> _restricted = new(StringComparer.Ordinal);
+
+    /// <summary>The guards the flows plugin asks (registered in DI as <see cref="IFlowGuards"/>): who reads what the runs of a flow hold, who puts a version of it live.</summary>
+    public IFlowGuards FlowGuards => _guards ??= new TasksFlowGuards(this);
+
+    private IFlowGuards? _guards;
+
+    private sealed class TasksFlowGuards(TasksService service) : IFlowGuards
+    {
+        public async Task<bool> CanSeeRunDataAsync(CliPrincipal caller, FlowIdentity flow, CancellationToken cancellationToken = default)
+        {
+            var admin = caller.Can(TasksNames.Admin);
+            var projects = await service.FlowProjectsAsync(flow.Id);
+            if (!projects.Any(p => p.Project.Private)) return true;
+            if (admin) return true;
+            var access = await service.GuardSubjectAsync(caller);
+            return FlowRules.RunDataDecision(false, projects.Select(p => (p.Project.Private, access != null && TasksRules.RoleIn(p.Project.Private, p.Members, access.Subject) != null)));
+        }
+
+        public async Task<bool> RestrictsRunDataAsync(FlowIdentity flow, CancellationToken cancellationToken = default)
+        {
+            if (service._restricted.TryGetValue(flow.Id, out var known) && Environment.TickCount64 - known.At < 5000) return known.Value;
+            var value = (await service.FlowProjectsAsync(flow.Id)).Any(p => p.Project.Private);
+            service._restricted[flow.Id] = (value, Environment.TickCount64);
+            return value;
+        }
+
+        public async Task<FlowGuardRefusal?> CanPublishAsync(CliPrincipal caller, FlowIdentity flow, IReadOnlyList<string> permissions, CancellationToken cancellationToken = default)
+        {
+            var admin = caller.Can(TasksNames.Admin);
+            var projects = await service.FlowProjectsAsync(flow.Id);
+            var grantsAdmin = CliPermissionMatcher.HasPermission(permissions, TasksNames.Admin);
+            if (projects.Count == 0 && !grantsAdmin) return null;
+            var access = await service.GuardSubjectAsync(caller);
+            var decision = FlowRules.PublishDecisionOf(admin, grantsAdmin,
+                projects.Select(p => new PublishProject(p.Project.Key, p.FlowRole, access != null ? TasksRules.RoleIn(p.Project.Private, p.Members, access.Subject) : null)));
+            return decision.Allowed ? null : new FlowGuardRefusal(FlowRules.PublishRefusalText(decision));
+        }
+
+        public async Task<IReadOnlyList<FlowGuardIssue>> ValidateAsync(FlowIdentity? flow, FlowGuardDefinition definition, CancellationToken cancellationToken = default)
+        {
+            var output = new List<FlowGuardIssue>();
+            var uses = definition.Nodes.Where(n => n.Type == "trigger.task" || n.Type.StartsWith("tasks.", StringComparison.Ordinal)).ToList();
+            if (uses.Count == 0) return output;
+            if (!CliPermissionMatcher.HasPermission(definition.Permissions, TasksNames.Use))
+                output.Add(new FlowGuardIssue("tasks_use_missing", "the flow does not grant tasks:use: its task steps and trigger will fail", uses[0].Id, "permissions"));
+            if (!string.IsNullOrEmpty(flow?.Id))
+            {
+                var keys = (await service.FlowProjectsAsync(flow.Id)).Select(p => p.Project.Key).ToHashSet(StringComparer.Ordinal);
+                foreach (var node in definition.Nodes)
+                {
+                    var written = node.Type is "trigger.task" or "tasks.create" ? FlowStepText(node.Config["project"]) : node.Type.StartsWith("tasks.", StringComparison.Ordinal) ? (FlowStepText(node.Config["ref"]) ?? "").Split('-')[0] : null;
+                    if (written == null || written.Trim().Length == 0 || written.Contains("{{", StringComparison.Ordinal)) continue;
+                    var key = written.Trim().ToUpperInvariant();
+                    if (!keys.Contains(key))
+                        output.Add(new FlowGuardIssue("not_a_member", $"the flow is not a member of the project {key}: ask a project admin to add it in the project's members", node.Id, node.Type is "trigger.task" or "tasks.create" ? "project" : "ref"));
+                }
+            }
+            return output;
+        }
+
+        private static string? FlowStepText(System.Text.Json.Nodes.JsonNode? node) => node is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+    }
+
+    /// <summary>Whether the task exists (not deleted), whoever may read it: a wait tells a task that is gone from one it can no longer read.</summary>
+    public async Task<bool> TaskExistsAsync(string id) => await _store.GetTaskByIdAsync(id) != null;
+
+    /// <summary>The waits of a flow on tasks of a project end with <c>forbidden</c> (the flow lost its place there).</summary>
+    private async Task EndFlowWaitsAsync(string flowId, string projectKey)
+    {
+        var port = _options.Flows?.Invoke();
+        if (port == null) return;
+        var prefix = $"{projectKey}-";
+        try
+        {
+            await port.FailEventWaitsAsync(flowId, "tasks.wait", new FlowStepErrorInfo("forbidden", $"the flow is no longer a member of the project {projectKey}"),
+                wait => (wait.Match?["ref"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var text) ? text : "").StartsWith(prefix, StringComparison.Ordinal));
+        }
+        catch (Exception err)
+        {
+            _options.Logger?.LogWarning("tasks: ending the waits of flow {Flow}: {Message}", flowId, err.Message);
+        }
+    }
+
+    /// <summary>
+    /// The role a flow has in a project as a member of it (null when it is not in the members list, whatever <c>tasks:admin</c> would give it, and when the project is hidden from it): the rule of
+    /// <c>trigger.task</c>, which fires only for projects the flow is a member of.
+    /// </summary>
+    public async Task<string?> FlowMemberRoleAsync(TasksCaller caller, string projectKey)
+    {
+        var access = await AccessAsync(caller);
+        try
+        {
+            var ctx = await ProjectAsync(access, projectKey, "viewer");
+            return ctx.Member ? ctx.Role : null;
+        }
+        catch (TasksException err) when (err.Status == 404)
+        {
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------ My work providers
+
+    private readonly List<IDisposable> _providerWatches = [];
+
+    private void DropProviderWatches()
+    {
+        IDisposable[] taken;
+        lock (_providerWatches)
+        {
+            taken = [.. _providerWatches];
+            _providerWatches.Clear();
+        }
+        foreach (var off in taken) off.Dispose();
+    }
+
+    /// <summary>
+    /// The cached My work counts go when an event a provider named in <see cref="Qodalis.Cli.Abstractions.Tasks.IMyWorkProvider.InvalidateOn"/> is published (the flows plugin: the events that open or
+    /// close an approval), on every copy. Called when a provider is registered or removed and when the cache is set.
+    /// </summary>
+    public void WatchProviders()
+    {
+        DropProviderWatches();
+        var cache = Cache;
+        if (cache == null) return;
+        var watches = new List<IDisposable>();
+        foreach (var type in MyWork.InvalidateOn().Distinct(StringComparer.Ordinal))
+            watches.Add(cache.InvalidateOn(type, _ => ["mywork"], "Drops the cached My work counts of the tasks plugin"));
+        lock (_providerWatches) _providerWatches.AddRange(watches);
+    }
+}

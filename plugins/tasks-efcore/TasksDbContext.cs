@@ -81,6 +81,8 @@ public static class TasksModelBuilderExtensions
         {
             e.ToTable(Name(Members), schema);
             e.HasKey(m => new { m.ProjectId, m.Kind, m.SubjectId });
+            // The projects a flow is a member of are read by subject
+            e.HasIndex(m => new { m.Kind, m.SubjectId });
             e.Property(m => m.ProjectId).HasMaxLength(64);
             e.Property(m => m.Kind).HasMaxLength(64);
             e.Property(m => m.SubjectId).HasMaxLength(200);
@@ -118,6 +120,8 @@ public static class TasksModelBuilderExtensions
             e.HasIndex(t => t.DeletedAt);
             e.HasIndex(t => t.ReporterId);
             e.HasIndex(t => t.DueAt);
+            // A step of a flow that runs again finds the task it made
+            e.HasIndex(t => new { t.Source, t.SourceRef });
             e.Property(t => t.Id).HasMaxLength(64);
             e.Property(t => t.ProjectId).HasMaxLength(64);
             e.Property(t => t.Title).HasMaxLength(1200);
@@ -157,6 +161,7 @@ public static class TasksModelBuilderExtensions
             e.ToTable(Name(Comments), schema);
             e.HasKey(c => c.Id);
             e.HasIndex(c => new { c.TaskId, c.CreatedAt });
+            e.HasIndex(c => new { c.TaskId, c.SourceRef });
             e.Property(c => c.Id).HasMaxLength(64);
             e.Property(c => c.TaskId).HasMaxLength(64);
             e.Property(c => c.AuthorId).HasMaxLength(64);
@@ -164,6 +169,7 @@ public static class TasksModelBuilderExtensions
             e.Property(c => c.DeletedAt).HasMaxLength(30);
             e.Property(c => c.CreatedAt).HasMaxLength(30);
             e.Property(c => c.UpdatedAt).HasMaxLength(30);
+            e.Property(c => c.SourceRef).HasMaxLength(200);
         });
         modelBuilder.Entity<TasksActivityEntity>(e =>
         {

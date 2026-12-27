@@ -23,12 +23,18 @@ public readonly record struct TasksPageRequest(int Page, int Size)
     }
 }
 
-/// <summary>Whose projects a query may read: every one (<c>tasks:admin</c>, the system), or those a user can see (not private, or a member by id or group).</summary>
-public sealed record AccessScope(bool All, string? UserId = null, IReadOnlyList<string>? Groups = null)
+/// <summary>
+/// Whose projects a query may read: every one (<c>tasks:admin</c>, the system), or those a user can see (not private, or a member by id or group). <see cref="MembersOnly"/>: public projects
+/// are not seen either, only the ones that list the subject (a flow, which sees a project only as a member).
+/// </summary>
+public sealed record AccessScope(bool All, string? UserId = null, IReadOnlyList<string>? Groups = null, bool MembersOnly = false)
 {
     public static AccessScope Everyone { get; } = new(true);
 
     public static AccessScope Of(string userId, IReadOnlyList<string> groups) => new(false, userId, groups);
+
+    /// <summary>The scope of a flow without <c>tasks:admin</c>: it sees nothing of its own in lists (a project lists a flow as a member of kind <c>flow</c>, which no list matches).</summary>
+    public static AccessScope OfFlow(string flowId) => new(false, TasksKinds.FlowActorId(flowId), [], true);
 }
 
 /// <summary>A page of rows and the total.</summary>
@@ -148,6 +154,15 @@ public sealed class TaskChange
 
 public sealed record TaskPlace(string StatusId, string? Before = null, string? After = null);
 
+/// <summary>A created task; <see cref="Existed"/> is set when a task with the same source and <c>sourceRef</c> was already there in the project and nothing was written.</summary>
+public sealed record CreatedTask(TaskRecord Task, bool Existed = false);
+
+/// <summary>The store's create as the callers that do not care whether the task existed use it.</summary>
+public static class TasksStoreExtensions
+{
+    public static async Task<TaskRecord> CreateTaskAsync(this ITasksStore store, NewTask task, string now) => (await store.CreateTaskOnceAsync(task, now)).Task;
+}
+
 /// <summary>A task to insert: the number and the version are the store's.</summary>
 public sealed class NewTask
 {
@@ -229,6 +244,12 @@ public interface ITasksStore
     Task<IReadOnlyList<MemberRecord>> GetMembersOfAsync(IReadOnlyCollection<string> projectIds);
     Task ReplaceMembersAsync(string projectId, IReadOnlyList<MemberRecord> members, string now);
 
+    /// <summary>Removes a subject (a deleted flow) from the members of every project; answers the ids of the projects that had it.</summary>
+    Task<IReadOnlyList<string>> RemoveMembersOfAsync(string kind, string subjectId);
+
+    /// <summary>Every membership of a subject (the projects a flow is a member of, and its role there).</summary>
+    Task<IReadOnlyList<MemberRecord>> MembershipsOfAsync(string kind, string subjectId);
+
     // ---- workflow
 
     Task<IReadOnlyList<StatusRecord>> ListStatusesAsync(string projectId);
@@ -261,7 +282,13 @@ public interface ITasksStore
     /// Inserts a task with the next number of its project, taken in the same transaction (a failed insert takes none), with its activity, watchers and mentions.
     /// Throws <see cref="StatusGoneException"/> when its status does not exist in the project at that moment.
     /// </summary>
-    Task<TaskRecord> CreateTaskAsync(NewTask task, string now);
+    Task<CreatedTask> CreateTaskOnceAsync(NewTask task, string now);
+
+    /// <summary>
+    /// How many tasks flows made: of one run (<paramref name="sourceRefPrefix"/> is the run id: its tasks have it as their <c>sourceRef</c>, or as the text before the first <c>:</c>), or by one
+    /// flow actor (<paramref name="reporterId"/>) since a time. Deleted tasks count: a limit is about what a flow did, not what is left.
+    /// </summary>
+    Task<int> CountFlowTasksAsync(string? sourceRefPrefix = null, string? reporterId = null, string? since = null);
 
     Task<TaskRecord?> GetTaskByIdAsync(string id);
     Task<TaskRecord?> GetTaskByNumberAsync(string projectId, int number);
@@ -294,7 +321,8 @@ public interface ITasksStore
 
     // ---- comments, activity, watchers, mentions
 
-    Task InsertCommentAsync(CommentRecord comment, ActivityRecord activity, IReadOnlyList<MentionRecord> mentions, IReadOnlyList<string> watchers);
+    /// <summary>Inserts the comment; when it has a <c>SourceRef</c> and the task already has a live comment with it, writes nothing and answers that comment.</summary>
+    Task<CommentRecord?> InsertCommentAsync(CommentRecord comment, ActivityRecord activity, IReadOnlyList<MentionRecord> mentions, IReadOnlyList<string> watchers);
     Task<CommentRecord?> GetCommentAsync(string id);
     Task<CommentRecord?> UpdateCommentAsync(string id, CommentPatch patch, ActivityRecord activity, IReadOnlyList<MentionRecord> mentions, string now);
     Task<Page<CommentRecord>> ListCommentsAsync(string taskId, TasksPageRequest paging);

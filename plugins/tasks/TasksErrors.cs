@@ -41,6 +41,9 @@ public sealed class TasksException(int status, string code, string message, stri
 
     public static TasksException NameTaken(string field, string name) => new(409, "name_taken", $"the name {name} is taken", field);
 
+    /// <summary>A flow made as many tasks as it may in one run or in an hour.</summary>
+    public static TasksException LimitReached(string message) => new(429, "limit_reached", message);
+
     public static TasksException Archived() => new(409, "project_archived", "the project is archived: unarchive it to change it");
 
     public static TasksException LastOfCategory(string code, string message) => new(409, "last_of_category", message, null, new JsonObject { ["rule"] = code });

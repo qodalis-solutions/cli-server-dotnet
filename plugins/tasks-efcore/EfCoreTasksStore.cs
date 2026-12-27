@@ -79,6 +79,9 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
                 if (!_initialized)
                 {
                     await QcliEfStoreSchema.EnsureAsync(lease.Db, new Dictionary<string, string>());
+                    // The column a later version added (Comments.SourceRef) before the indexes that use it
+                    if (lease.Db.Model.FindEntityType(typeof(TasksCommentEntity))?.GetTableName() is { } commentsTable)
+                        await QcliEfStoreSchema.EnsureColumnsAsync(lease.Db, commentsTable, [nameof(TasksCommentEntity.SourceRef)]);
                     await QcliEfStoreSchema.EnsureIndexesAsync(lease.Db);
                     _initialized = true;
                 }
@@ -215,7 +218,7 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
         DeletedAt = e.DeletedAt, CreatedAt = e.CreatedAt, UpdatedAt = e.UpdatedAt, Assignees = [.. assignees.Order(StringComparer.Ordinal)], Labels = [.. labels.Order(StringComparer.Ordinal)],
     };
 
-    private static CommentRecord ToComment(TasksCommentEntity e) => new(e.Id, e.TaskId, e.AuthorId, e.Body, e.EditedAt, e.DeletedAt, e.CreatedAt, e.UpdatedAt);
+    private static CommentRecord ToComment(TasksCommentEntity e) => new(e.Id, e.TaskId, e.AuthorId, e.Body, e.EditedAt, e.DeletedAt, e.CreatedAt, e.UpdatedAt, e.SourceRef);
 
     private static string? Json(JsonNode? node) => node?.ToJsonString();
 
@@ -275,7 +278,9 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
         var userId = scope.UserId ?? "";
         var groups = (scope.Groups ?? []).Select(g => g.ToLowerInvariant()).ToList();
         var members = db.Set<TasksMemberEntity>();
-        return projects.Where(p => !p.Private || members.Any(m => m.ProjectId == p.Id && ((m.Kind == "user" && m.SubjectId == userId) || (m.Kind == "group" && groups.Contains(m.SubjectId.ToLower())))))
+        // MembersOnly: public projects are not seen either, only the ones that list the subject (a flow)
+        var open = !scope.MembersOnly;
+        return projects.Where(p => (open && !p.Private) || members.Any(m => m.ProjectId == p.Id && ((m.Kind == "user" && m.SubjectId == userId) || (m.Kind == "group" && groups.Contains(m.SubjectId.ToLower())))))
             .Select(p => p.Id);
     }
 
@@ -436,6 +441,25 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
             await l.Db.SaveChangesAsync();
             await tx.CommitAsync();
             return 0;
+        });
+    }
+
+    public async Task<IReadOnlyList<MemberRecord>> MembershipsOfAsync(string kind, string subjectId)
+    {
+        await using var l = await OpenAsync();
+        return (await l.Db.Set<TasksMemberEntity>().Where(m => m.Kind == kind && m.SubjectId == subjectId).ToListAsync()).Select(m => new MemberRecord(m.ProjectId, m.Kind, m.SubjectId, m.Role)).ToList();
+    }
+
+    public async Task<IReadOnlyList<string>> RemoveMembersOfAsync(string kind, string subjectId)
+    {
+        return await RetryAsync<IReadOnlyList<string>>(async () =>
+        {
+            await using var l = await OpenWriteAsync();
+            await using var tx = await l.Db.Database.BeginTransactionAsync();
+            var ids = await l.Db.Set<TasksMemberEntity>().Where(m => m.Kind == kind && m.SubjectId == subjectId).Select(m => m.ProjectId).Distinct().ToListAsync();
+            if (ids.Count > 0) await l.Db.Set<TasksMemberEntity>().Where(m => m.Kind == kind && m.SubjectId == subjectId).ExecuteDeleteAsync();
+            await tx.CommitAsync();
+            return ids;
         });
     }
 
@@ -765,7 +789,21 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
         await InsertIgnoringDuplicatesAsync(db, wanted.Where(u => !have.Contains(u)).Select(u => new TasksWatcherEntity { TaskId = taskId, UserId = u }));
     }
 
-    public async Task<TaskRecord> CreateTaskAsync(NewTask input, string now)
+    public async Task<int> CountFlowTasksAsync(string? sourceRefPrefix = null, string? reporterId = null, string? since = null)
+    {
+        await using var l = await OpenAsync();
+        var q = l.Db.Set<TasksTaskEntity>().Where(t => t.Source == "flows");
+        if (sourceRefPrefix != null)
+        {
+            // The tasks of a run: the run's own id (commands and tools) or `<runId>:<nodeId>:<visit>` (a step); deleted tasks count
+            var nested = sourceRefPrefix + ":";
+            return await q.CountAsync(t => t.SourceRef == sourceRefPrefix || (t.SourceRef != null && t.SourceRef.StartsWith(nested)));
+        }
+        var from = since ?? "";
+        return await q.CountAsync(t => t.ReporterId == reporterId && string.Compare(t.CreatedAt, from) >= 0);
+    }
+
+    public async Task<CreatedTask> CreateTaskOnceAsync(NewTask input, string now)
     {
         return await RetryAsync(async () =>
         {
@@ -773,6 +811,12 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
             await using var tx = await l.Db.Database.BeginTransactionAsync();
             var db = l.Db;
             var t = input.Task;
+            // A step of a flow that runs again finds the task it made (its key is <runId>:<nodeId>:<visit>): nothing is written
+            if (t.Source == "flows" && !string.IsNullOrEmpty(t.SourceRef))
+            {
+                var there = await db.Set<TasksTaskEntity>().Where(x => x.Source == "flows" && x.SourceRef == t.SourceRef && x.ProjectId == t.ProjectId && x.DeletedAt == null).Select(x => x.Id).FirstOrDefaultAsync();
+                if (there != null) return new CreatedTask((await TaskOfAsync(db, there))!, true);
+            }
             // The status row first (so a delete of it waits for this insert, or this insert sees it gone), then the project row for the next number
             await LockStatusesAsync(db, t.StatusId);
             if (!await db.Set<TasksStatusEntity>().AnyAsync(s => s.Id == t.StatusId && s.ProjectId == t.ProjectId)) throw new StatusGoneException(t.StatusId);
@@ -797,7 +841,7 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
             if (input.Rank == null && rank.Length > TasksRanks.MaxLength) await RenumberAsync(db, t.StatusId, now);
             var created = await TaskOfAsync(db, t.Id);
             await tx.CommitAsync();
-            return created!;
+            return new CreatedTask(created!);
         });
     }
 
@@ -1044,21 +1088,26 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
 
     // ---------------------------------------------------------------- comments, activity, watchers, mentions
 
-    public async Task InsertCommentAsync(CommentRecord comment, ActivityRecord activity, IReadOnlyList<MentionRecord> mentions, IReadOnlyList<string> watchers)
+    public async Task<CommentRecord?> InsertCommentAsync(CommentRecord comment, ActivityRecord activity, IReadOnlyList<MentionRecord> mentions, IReadOnlyList<string> watchers)
     {
-        await RetryAsync(async () =>
+        return await RetryAsync<CommentRecord?>(async () =>
         {
             await using var l = await OpenWriteAsync();
             await using var tx = await l.Db.Database.BeginTransactionAsync();
             var db = l.Db;
-            db.Add(new TasksCommentEntity { Id = comment.Id, TaskId = comment.TaskId, AuthorId = comment.AuthorId, Body = comment.Body, EditedAt = comment.EditedAt, DeletedAt = comment.DeletedAt, CreatedAt = comment.CreatedAt, UpdatedAt = comment.UpdatedAt });
+            if (!string.IsNullOrEmpty(comment.SourceRef))
+            {
+                var there = await db.Set<TasksCommentEntity>().FirstOrDefaultAsync(c => c.TaskId == comment.TaskId && c.SourceRef == comment.SourceRef && c.DeletedAt == null);
+                if (there != null) return ToComment(there);
+            }
+            db.Add(new TasksCommentEntity { Id = comment.Id, TaskId = comment.TaskId, AuthorId = comment.AuthorId, Body = comment.Body, EditedAt = comment.EditedAt, DeletedAt = comment.DeletedAt, CreatedAt = comment.CreatedAt, UpdatedAt = comment.UpdatedAt, SourceRef = comment.SourceRef });
             db.Add(Row(activity));
             foreach (var m in mentions) db.Add(Row(m));
             await db.SaveChangesAsync();
             db.ChangeTracker.Clear();
             await AddWatchersCoreAsync(db, comment.TaskId, watchers);
             await tx.CommitAsync();
-            return 0;
+            return null;
         });
     }
 

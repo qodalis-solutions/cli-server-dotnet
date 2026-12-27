@@ -1,3 +1,4 @@
+using Qodalis.Cli.Abstractions.Tasks;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Qodalis.Cli.Plugin.Tasks;

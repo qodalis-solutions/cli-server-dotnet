@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Qodalis.Cli.Abstractions.Tasks;
 using Qodalis.Cli.Cache;
 using Qodalis.Cli.Mcp;
 using Qodalis.Cli.Plugin.Tasks;
@@ -143,10 +144,10 @@ public sealed class TasksBehaviorTests
         public string Source => source;
         public IReadOnlyList<string> Kinds => [kind];
 
-        public Task<IReadOnlyList<MyWorkItem>> ListAsync(TasksCaller user, IReadOnlyList<string> kinds, int limit) =>
+        public Task<IReadOnlyList<MyWorkItem>> ListAsync(MyWorkUser user, IReadOnlyList<string> kinds, int limit) =>
             fail ? throw new InvalidOperationException("down") : Task.FromResult<IReadOnlyList<MyWorkItem>>([]);
 
-        public Task<IReadOnlyDictionary<string, int>> CountAsync(TasksCaller user) =>
+        public Task<IReadOnlyDictionary<string, int>> CountAsync(MyWorkUser user) =>
             fail ? throw new InvalidOperationException("down") : Task.FromResult<IReadOnlyDictionary<string, int>>(new Dictionary<string, int> { [kind] = count?.Invoke() ?? 0 });
     }
 

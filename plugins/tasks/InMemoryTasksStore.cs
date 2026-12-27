@@ -31,9 +31,9 @@ public sealed class InMemoryTasksStore : ITasksStore
 
     private bool Visible(ProjectRecord project, AccessScope scope)
     {
-        if (scope.All || !project.Private) return true;
+        if (scope.All || (!project.Private && !scope.MembersOnly)) return true;
         var groups = new HashSet<string>((scope.Groups ?? []).Select(g => g.ToLowerInvariant()), StringComparer.Ordinal);
-        return MembersOf(project.Id).Any(m => m.Kind == "user" ? m.SubjectId == scope.UserId : groups.Contains(m.SubjectId.ToLowerInvariant()));
+        return MembersOf(project.Id).Any(m => m.Kind == "user" ? m.SubjectId == scope.UserId : m.Kind == "group" && groups.Contains(m.SubjectId.ToLowerInvariant()));
     }
 
     private string? CategoryOf(string statusId) => _statuses.TryGetValue(statusId, out var s) ? s.Category : null;
@@ -158,6 +158,21 @@ public sealed class InMemoryTasksStore : ITasksStore
         return Task.CompletedTask;
     }
 
+    public Task<IReadOnlyList<string>> RemoveMembersOfAsync(string kind, string subjectId)
+    {
+        lock (_gate)
+        {
+            var gone = _members.Where(m => m.Kind == kind && m.SubjectId == subjectId).ToList();
+            _members = [.. _members.Where(m => !(m.Kind == kind && m.SubjectId == subjectId))];
+            return Done<IReadOnlyList<string>>([.. gone.Select(m => m.ProjectId).Distinct(StringComparer.Ordinal)]);
+        }
+    }
+
+    public Task<IReadOnlyList<MemberRecord>> MembershipsOfAsync(string kind, string subjectId)
+    {
+        lock (_gate) return Done<IReadOnlyList<MemberRecord>>([.. _members.Where(m => m.Kind == kind && m.SubjectId == subjectId)]);
+    }
+
     // ------------------------------------------------------------------ workflow
 
     public Task<IReadOnlyList<StatusRecord>> ListStatusesAsync(string projectId)
@@ -273,12 +288,24 @@ public sealed class InMemoryTasksStore : ITasksStore
 
     // ------------------------------------------------------------------ tasks
 
-    public Task<TaskRecord> CreateTaskAsync(NewTask input, string now)
+    public Task<int> CountFlowTasksAsync(string? sourceRefPrefix = null, string? reporterId = null, string? since = null)
+    {
+        lock (_gate)
+            return Done(_tasks.Values.Count(t => t.Source == "flows" && (sourceRefPrefix != null
+                ? !string.IsNullOrEmpty(t.SourceRef) && (t.SourceRef == sourceRefPrefix || t.SourceRef.StartsWith(sourceRefPrefix + ":", StringComparison.Ordinal))
+                : t.ReporterId == reporterId && string.CompareOrdinal(t.CreatedAt, since ?? "") >= 0)));
+    }
+
+    public Task<CreatedTask> CreateTaskOnceAsync(NewTask input, string now)
     {
         lock (_gate)
         {
             var t = input.Task;
             if (!_projects.TryGetValue(t.ProjectId, out var project)) throw new InvalidOperationException("unknown project");
+            // A step of a flow that runs again finds the task it made (its key is <runId>:<nodeId>:<visit>): nothing is written
+            if (t.Source == "flows" && !string.IsNullOrEmpty(t.SourceRef)
+                && _tasks.Values.FirstOrDefault(x => x.ProjectId == t.ProjectId && x.Source == "flows" && x.SourceRef == t.SourceRef && x.DeletedAt == null) is { } there)
+                return Done(new CreatedTask(there, true));
             if (_tasks.ContainsKey(t.Id)) throw new InvalidOperationException($"duplicate task id {t.Id}");
             if (!_statuses.TryGetValue(t.StatusId, out var status) || status.ProjectId != t.ProjectId) throw new StatusGoneException(t.StatusId);
             // Everything that can fail is checked above: the number is taken only for an insert that happens
@@ -295,7 +322,7 @@ public sealed class InMemoryTasksStore : ITasksStore
             _activity.AddRange(input.Activity);
             foreach (var userId in input.Watchers) AddWatcher(task.Id, userId);
             _mentions.AddRange(input.Mentions);
-            return Done(_tasks[task.Id]);
+            return Done(new CreatedTask(_tasks[task.Id]));
         }
     }
 
@@ -491,16 +518,18 @@ public sealed class InMemoryTasksStore : ITasksStore
 
     // ------------------------------------------------------------------ comments, activity, watchers, mentions
 
-    public Task InsertCommentAsync(CommentRecord comment, ActivityRecord activity, IReadOnlyList<MentionRecord> mentions, IReadOnlyList<string> watchers)
+    public Task<CommentRecord?> InsertCommentAsync(CommentRecord comment, ActivityRecord activity, IReadOnlyList<MentionRecord> mentions, IReadOnlyList<string> watchers)
     {
         lock (_gate)
         {
+            if (!string.IsNullOrEmpty(comment.SourceRef) && _comments.Values.FirstOrDefault(c => c.TaskId == comment.TaskId && c.SourceRef == comment.SourceRef && c.DeletedAt == null) is { } there)
+                return Done<CommentRecord?>(there);
             _comments[comment.Id] = comment;
             _activity.Add(activity);
             _mentions.AddRange(mentions);
             foreach (var userId in watchers) AddWatcher(comment.TaskId, userId);
         }
-        return Task.CompletedTask;
+        return Done<CommentRecord?>(null);
     }
 
     public Task<CommentRecord?> GetCommentAsync(string id)

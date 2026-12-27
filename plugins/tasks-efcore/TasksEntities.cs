@@ -95,6 +95,9 @@ public class TasksCommentEntity
     public string? DeletedAt { get; set; }
     public string CreatedAt { get; set; } = "";
     public string UpdatedAt { get; set; } = "";
+
+    /// <summary>A comment a step of a flow wrote: the step's key (<c>&lt;runId&gt;:&lt;nodeId&gt;:&lt;visit&gt;</c>), so a retried step writes it once.</summary>
+    public string? SourceRef { get; set; }
 }
 
 /// <summary>A row of <c>QcliTasksActivity</c> (the columns <c>From</c> and <c>To</c> hold JSON text).</summary>

@@ -6,6 +6,8 @@ using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.Cache;
 using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Cli.Abstractions.Tasks;
 using Qodalis.Cli.Abstractions.Health;
 using Qodalis.Cli.Abstractions.Jobs;
 using Qodalis.Cli.Abstractions.Notifications;
@@ -177,6 +179,7 @@ namespace Qodalis.Cli.Plugin.Tasks
             if (own != null)
             {
                 service.Cache ??= cache;
+                service.WatchProviders();
                 // The cached user directory goes when the users plugin publishes that an account or a group changed
                 foreach (var pattern in new[] { "user:*", "group:*" })
                     _subscriptions.Add(own.Local.InvalidateOn(pattern, _ => [TasksService.DirectoryTag], "Drops the cached user directory of the tasks plugin"));
@@ -292,6 +295,7 @@ namespace Qodalis.Cli.Plugin.Tasks
             var subscriptions = _subscriptions.ToArray();
             _subscriptions.Clear();
             foreach (var s in subscriptions) s.Dispose();
+            service.Dispose();
         }
     }
 
@@ -354,6 +358,8 @@ namespace Qodalis.Cli.Extensions
                     MyWorkTimeoutMs = options.MyWorkTimeout,
                     Notifications = notifications,
                     TimeZone = options.Zone,
+                    // The flows plugin's names of flows, when it is in the container (either order: the container is built after every plugin was added)
+                    Flows = () => sp.GetService<IFlowsNames>(),
                 });
                 service.SetEventBus(sp.GetService<ICliEventBus>());
                 // The cached lists and boards hold titles of private projects: the Cache page shows their keys and sizes, never their values
@@ -361,6 +367,10 @@ namespace Qodalis.Cli.Extensions
                 return service;
             });
             builder.Services.AddSingleton(sp => new TasksActions(sp.GetRequiredService<TasksService>(), options.ClockFn));
+            // What the flows plugin finds here without referencing it: the My work registry, the guards of run data and publishing, the steps and the trigger
+            builder.Services.AddSingleton<ITasksMyWork>(sp => sp.GetRequiredService<TasksService>().MyWork);
+            builder.Services.AddSingleton<IFlowGuards>(sp => sp.GetRequiredService<TasksService>().FlowGuards);
+            builder.Services.AddSingleton<IFlowStepProvider>(sp => new TasksFlowStepProvider(sp.GetRequiredService<TasksService>(), sp.GetRequiredService<TasksActions>()));
             builder.Services.AddSingleton<ICliAttentionProvider, TasksAttentionProvider>();
             builder.Services.AddHostedService(sp => new TasksHost(sp.GetRequiredService<TasksService>(), sp.GetRequiredService<ITasksStore>(), sp.GetRequiredService<ICliEventBus>(),
                 sp.GetService<ICliCache>()?.Namespace("tasks", new CliCacheNamespaceOptions { Private = true }), sp.GetService<ICliJobRegistry>(), options.BackgroundWork,

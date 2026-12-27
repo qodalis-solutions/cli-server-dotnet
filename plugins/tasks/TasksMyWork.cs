@@ -1,8 +1,15 @@
 using System.Text.RegularExpressions;
+using Qodalis.Cli.Abstractions.Tasks;
 
 namespace Qodalis.Cli.Plugin.Tasks;
 
-/// <summary>Who is calling: the signed-in user with their permissions, or the system (a server without sign-in, a plugin), who may do everything.</summary>
+/// <summary>
+/// The flow behind a step that acts (spec section 19): <see cref="RunId"/> and <see cref="Key"/> (<c>&lt;runId&gt;:&lt;nodeId&gt;:&lt;visit&gt;</c>, the step's idempotency key) become the
+/// <c>sourceRef</c> of what the step makes, <see cref="Hops"/> (how deep the run is) and <see cref="CorrelationId"/> travel with the events its writes publish.
+/// </summary>
+public sealed record TasksCallerFlow(string Id, string Name, string? RunId = null, int? Hops = null, string? CorrelationId = null, string? Key = null);
+
+/// <summary>Who is calling: the signed-in user with their permissions, a flow's step, or the system (a server without sign-in, a plugin), who may do everything.</summary>
 public sealed class TasksCaller
 {
     public string? UserId { get; init; }
@@ -12,38 +19,31 @@ public sealed class TasksCaller
     /// <summary>The system caller holds everything; a user holds what their permissions grant.</summary>
     public Func<string, bool> Can { get; init; } = _ => true;
 
+    /// <summary>
+    /// Set when the caller is a step of a flow: <see cref="Can"/> and <see cref="Permissions"/> are the flow's granted permissions, and the flow sees a project only as a member of kind
+    /// <c>flow</c>.
+    /// </summary>
+    public TasksCallerFlow? Flow { get; init; }
+
     public static TasksCaller System { get; } = new() { UserName = "system" };
 
-    /// <summary>The caller of a principal (a request's, a terminal command's, an MCP call's): the user, or without one the system.</summary>
-    public static TasksCaller Of(Qodalis.Cli.Security.CliPrincipal? principal) => principal == null
-        ? System
-        : new TasksCaller
-        {
-            UserId = principal.UserId, UserName = principal.UserName, Permissions = principal.Permissions,
-            Can = permission => Qodalis.Cli.Security.CliPermissionMatcher.HasPermission(principal.Permissions, permission),
-        };
-}
+    /// <summary>The caller of a principal (a request's, a terminal command's, an MCP call's): the user, a flow (a command or a tool that a step runs), or without one the system.</summary>
+    public static TasksCaller Of(Qodalis.Cli.Security.CliPrincipal? principal)
+    {
+        if (principal == null) return System;
+        var can = (string permission) => Qodalis.Cli.Security.CliPermissionMatcher.HasPermission(principal.Permissions, permission);
+        // A command or a tool that a step of a flow runs: the flow is the caller (its memberships, "Flow: <name>", one level deeper), not an account
+        if (principal.Flow is { } f)
+            return new TasksCaller { UserName = $"flow:{f.Name}", Permissions = principal.Permissions, Can = can, Flow = new TasksCallerFlow(f.Id, f.Name, f.RunId, f.Hops, f.CorrelationId) };
+        return new TasksCaller { UserId = principal.UserId, UserName = principal.UserName, Permissions = principal.Permissions, Can = can };
+    }
 
-/// <summary>One entry of My work (section 8).</summary>
-public sealed record MyWorkItem(string Kind, string Id, string Title, string Subtitle, string Url, string? DueAt, string? Priority, string State, string Source, string CreatedAt);
-
-/// <summary>
-/// What another plugin registers with the tasks plugin's My work registry (the flows plugin: kind <c>approval</c>). <see cref="ListAsync"/> answers at most <c>limit</c>
-/// items of the asked kinds, most urgent first; <see cref="CountAsync"/> the number of items per kind.
-/// </summary>
-public interface IMyWorkProvider
-{
-    string Source { get; }
-
-    IReadOnlyList<string> Kinds { get; }
-
-    Task<IReadOnlyList<MyWorkItem>> ListAsync(TasksCaller user, IReadOnlyList<string> kinds, int limit);
-
-    Task<IReadOnlyDictionary<string, int>> CountAsync(TasksCaller user);
+    /// <summary>The caller as a My work provider sees them.</summary>
+    internal MyWorkUser ForMyWork() => new() { UserId = UserId, UserName = UserName, Permissions = Permissions, Can = Can };
 }
 
 /// <summary>The providers of My work. A provider that fails or is slower than the limit is left out of the answer and named in <c>unavailable</c>.</summary>
-public sealed class MyWorkRegistry(int timeoutMs, Action<string>? warn = null)
+public sealed class MyWorkRegistry(int timeoutMs, Action<string>? warn = null, Action? changed = null) : ITasksMyWork
 {
     private static readonly Regex KindPattern = new(@"\A[a-z][a-z0-9_-]{0,31}\z", RegexOptions.CultureInvariant);
     private readonly object _gate = new();
@@ -65,8 +65,16 @@ public sealed class MyWorkRegistry(int timeoutMs, Action<string>? warn = null)
             }
             _providers.Add(provider);
         }
-        return new Removal(() => { lock (_gate) _providers.Remove(provider); });
+        changed?.Invoke();
+        return new Removal(() =>
+        {
+            lock (_gate) _providers.Remove(provider);
+            changed?.Invoke();
+        });
     }
+
+    /// <summary>The event types the providers named in <see cref="IMyWorkProvider.InvalidateOn"/>.</summary>
+    public IReadOnlyList<string> InvalidateOn() => [.. Snapshot().SelectMany(p => p.InvalidateOn)];
 
     private sealed class Removal(Action remove) : IDisposable
     {
@@ -99,7 +107,7 @@ public sealed class MyWorkRegistry(int timeoutMs, Action<string>? warn = null)
         {
             try
             {
-                var counts = await Within(Task.Run(() => p.CountAsync(user)), p.Source);
+                var counts = await Within(Task.Run(() => p.CountAsync(user.ForMyWork())), p.Source);
                 lock (gate) foreach (var k in p.Kinds) totals[k] = Math.Max(0, counts.TryGetValue(k, out var n) ? n : 0);
             }
             catch (Exception err)
@@ -125,7 +133,8 @@ public sealed class MyWorkRegistry(int timeoutMs, Action<string>? warn = null)
             try
             {
                 var kinds = kind == null ? p.Kinds : [kind];
-                var work = Task.Run(async () => (await p.ListAsync(user, kinds, limit), await p.CountAsync(user)));
+                var mine = user.ForMyWork();
+                var work = Task.Run(async () => (await p.ListAsync(mine, kinds, limit), await p.CountAsync(mine)));
                 var (list, counts) = await Within(work, p.Source);
                 lock (gate)
                 {

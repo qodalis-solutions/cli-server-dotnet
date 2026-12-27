@@ -43,7 +43,14 @@ public static class TasksKinds
     public static readonly string[] Roles = ["viewer", "member", "admin"];
     public static readonly string[] Categories = ["todo", "active", "done"];
     public static readonly string[] Priorities = ["none", "low", "medium", "high", "urgent"];
-    public static readonly string[] MemberKinds = ["user", "group"];
+    public static readonly string[] MemberKinds = ["user", "group", "flow"];
+
+    /// <summary>The id a flow has as a reporter, a comment author and an actor of the history: <c>flow:&lt;flowId&gt;</c> (the name is read from the flows plugin).</summary>
+    public const string FlowActorPrefix = "flow:";
+
+    public static string FlowActorId(string flowId) => $"{FlowActorPrefix}{flowId}";
+
+    public static bool IsFlowActorId(string id) => id.StartsWith(FlowActorPrefix, StringComparison.Ordinal);
 
     public static int PriorityWeight(string? priority) => priority switch { "low" => 1, "medium" => 2, "high" => 3, "urgent" => 4, _ => 0 };
 
@@ -64,7 +71,12 @@ public readonly record struct TaskRef(string? Key, int Number, string? Id)
 public readonly record struct ProjectRefParsed(string? Key, string? Id);
 
 /// <summary>What the rules need to know about a caller.</summary>
-public sealed record AccessSubject(string? UserId, IReadOnlyList<string> Groups, bool Use, bool Admin);
+/// <param name="UserId">The account, or null.</param>
+/// <param name="Groups">The account's groups.</param>
+/// <param name="Use">Holds <c>tasks:use</c>.</param>
+/// <param name="Admin">Holds <c>tasks:admin</c> (every project).</param>
+/// <param name="FlowId">The caller is a flow (a step of a run): it sees a project only as a member of kind <c>flow</c> with this id (or with <c>tasks:admin</c> granted).</param>
+public sealed record AccessSubject(string? UserId, IReadOnlyList<string> Groups, bool Use, bool Admin, string? FlowId = null);
 
 /// <summary>The pure rules of the tasks plugin: keys and refs, who sees what, workflow rules, the place a moved task takes, mentions and dates.</summary>
 public static class TasksRules
@@ -116,11 +128,13 @@ public static class TasksRules
     {
         if (subject.Admin) return "admin";
         if (!subject.Use) return null;
+        // A flow has no account and no groups: a project is open to it only through its membership (a public project is not)
+        if (subject.FlowId != null) return members.FirstOrDefault(m => m.Kind == "flow" && m.SubjectId == subject.FlowId)?.Role;
         var groups = new HashSet<string>(subject.Groups.Select(g => g.ToLowerInvariant()), StringComparer.Ordinal);
         string? best = null;
         foreach (var m in members)
         {
-            var mine = m.Kind == "user" ? subject.UserId != null && m.SubjectId == subject.UserId : groups.Contains(m.SubjectId.ToLowerInvariant());
+            var mine = m.Kind == "user" ? subject.UserId != null && m.SubjectId == subject.UserId : m.Kind == "group" && groups.Contains(m.SubjectId.ToLowerInvariant());
             if (mine && (best == null || TasksKinds.CompareRoles(m.Role, best) > 0)) best = m.Role;
         }
         if (best != null) return best;
@@ -132,8 +146,9 @@ public static class TasksRules
     /// <summary>Whether the account, or one of its groups, is in the project's members list (<c>tasks:admin</c> and a public project give a role without it).</summary>
     public static bool IsMemberOf(IEnumerable<MemberRecord> members, AccessSubject subject)
     {
+        if (subject.FlowId != null) return members.Any(m => m.Kind == "flow" && m.SubjectId == subject.FlowId);
         var groups = new HashSet<string>(subject.Groups.Select(g => g.ToLowerInvariant()), StringComparer.Ordinal);
-        return members.Any(m => m.Kind == "user" ? subject.UserId != null && m.SubjectId == subject.UserId : groups.Contains(m.SubjectId.ToLowerInvariant()));
+        return members.Any(m => m.Kind == "user" ? subject.UserId != null && m.SubjectId == subject.UserId : m.Kind == "group" && groups.Contains(m.SubjectId.ToLowerInvariant()));
     }
 
     private static readonly Regex Separators = new(@"[\s_-]+", RegexOptions.CultureInvariant);
@@ -416,7 +431,8 @@ public sealed record TaskRecord
     public IReadOnlyList<string> Labels { get; init; } = [];
 }
 
-public sealed record CommentRecord(string Id, string TaskId, string AuthorId, string Body, string? EditedAt, string? DeletedAt, string CreatedAt, string UpdatedAt);
+/// <param name="SourceRef">A comment a step of a flow wrote: the step's key (<c>&lt;runId&gt;:&lt;nodeId&gt;:&lt;visit&gt;</c>), so a retried step writes it once.</param>
+public sealed record CommentRecord(string Id, string TaskId, string AuthorId, string Body, string? EditedAt, string? DeletedAt, string CreatedAt, string UpdatedAt, string? SourceRef = null);
 
 public sealed record ActivityRecord(string Id, string TaskId, string ActorId, string At, string Kind, string? Field, System.Text.Json.Nodes.JsonNode? From, System.Text.Json.Nodes.JsonNode? To);
 

@@ -58,5 +58,20 @@ public static class EfCoreTasksExtensions
     /// </summary>
     public static CliDatabasesBuilder AddTasksSchema(this CliDatabasesBuilder builder, string database, Action<CliMigrationDatabaseOptions>? configure = null) =>
         builder.AddEfCoreStore<TasksDbContext>(database, TasksModelBuilderExtensions.MigrationSource, "tasks, members, statuses, labels, comments, activity, watchers and mentions tables", configure,
-            QcliEfStoreSchema.TableUpgrade<TasksDbContext>("2", "Reminder runs table"));
+            QcliEfStoreSchema.TableUpgrade<TasksDbContext>("2", "Reminder runs table"),
+            // 3: flows and tasks together (spec 19.1): a task a step of a flow made is found again by (Source, SourceRef) so a retried step makes it once; the comment of a step
+            // carries the same key; the memberships of a flow are read by subject
+            new CliMigration
+            {
+                Id = "3",
+                Name = "flow steps: source references and memberships by subject",
+                Transaction = false,
+                Up = CliMigrationStep.FromCode(async session =>
+                {
+                    await using var lease = await CliEfCoreContexts.CreateAsync<TasksDbContext>(session);
+                    if (lease.Context.Model.FindEntityType(typeof(TasksCommentEntity))?.GetTableName() is { } comments)
+                        await QcliEfStoreSchema.EnsureColumnsAsync(lease.Context, comments, [nameof(TasksCommentEntity.SourceRef)], session.CancellationToken);
+                    await QcliEfStoreSchema.EnsureIndexesAsync(lease.Context, session.CancellationToken);
+                }),
+            });
 }

@@ -69,7 +69,7 @@ public sealed partial class TasksService
         var access = await AccessAsync(caller);
         var body = BodyOf(input);
         var ctx = await ProjectAsync(access, AsString(body["project"]), "member");
-        if ((Present(body, "source") || Present(body, "sourceRef")) && !access.Subject.Admin) throw TasksException.Forbidden(TasksNames.Admin);
+        if (access.Flow == null && (Present(body, "source") || Present(body, "sourceRef")) && !access.Subject.Admin) throw TasksException.Forbidden(TasksNames.Admin);
         if (!Present(body, "title")) throw TasksException.InvalidField("title", "title is required");
         var fields = await UpdateInputAsync(body, ctx, null);
         var statuses = await _store.ListStatusesAsync(ctx.Project.Id);
@@ -78,20 +78,25 @@ public sealed partial class TasksService
         var id = Guid.NewGuid().ToString();
         var assignees = fields.Assignees ?? [];
         var mentions = (await MentionsInAsync(fields.Description ?? "", "description", ctx)).Select(u => Mention(id, null, u, access, now)).ToList();
-        var source = body["source"] == null ? null : Text(body["source"], "source", 64, 1);
-        var sourceRef = body["sourceRef"] == null ? null : Text(body["sourceRef"], "sourceRef", 200, 1);
-        var task = await GuardStatus(() => _store.CreateTaskAsync(new NewTask
+        // A step of a flow says where the task came from: the flows plugin and the run (never what its config says)
+        var source = access.Flow != null ? "flows" : body["source"] == null ? null : Text(body["source"], "source", 64, 1);
+        if (access.Flow != null) await CheckFlowLimitsAsync(access.Flow);
+        var sourceRef = access.Flow != null ? access.Flow.Key ?? access.Flow.RunId : body["sourceRef"] == null ? null : Text(body["sourceRef"], "sourceRef", 200, 1);
+        var created = await GuardStatus(() => _store.CreateTaskOnceAsync(new NewTask
         {
             Task = new TaskRecord
             {
                 Id = id, ProjectId = ctx.Project.Id, Title = fields.Title!, Description = fields.Description ?? "", StatusId = status.Id, Priority = fields.Priority ?? "none",
-                ReporterId = access.UserId, ParentId = fields.ParentId, DueAt = fields.DueAt, StartAt = fields.StartAt, CompletedAt = TasksRules.CompletedAtAfter(null, status.Category, null, now),
+                ReporterId = access.UserId ?? (access.Flow != null ? access.ActorId : null), ParentId = fields.ParentId, DueAt = fields.DueAt, StartAt = fields.StartAt, CompletedAt = TasksRules.CompletedAtAfter(null, status.Category, null, now),
                 Source = source, SourceRef = sourceRef, CreatedAt = now, UpdatedAt = now, Assignees = assignees, Labels = fields.Labels ?? [],
             },
             Activity = [ActivityOf(id, access, now, "created", null)],
             Watchers = Unique((access.UserId != null ? [access.UserId] : Enumerable.Empty<string>()).Concat(assignees)),
             Mentions = mentions,
         }, now));
+        var task = created.Task;
+        // The step ran before and made this task: it is answered again, nothing is published a second time
+        if (created.Existed) return await TaskViewAsync(task);
         await EmitAsync("task:created", access, ctx, new EventData(new TaskRef2(task.Id, task.Number, task.Version)));
         Tell(access, ctx, task, () => Task.FromResult(new SituationLists(Assigned: assignees, Mentioned: [.. mentions.Select(m => m.UserId)])), new NotifyExtra(Excerpt: fields.Description), $"v{task.Version}");
         return await TaskViewAsync(task);
@@ -547,9 +552,11 @@ public sealed partial class TasksService
         var now = Stamp();
         var id = Guid.NewGuid().ToString();
         var mentions = (await MentionsInAsync(text, "body", ctx.AsProject())).Select(u => Mention(ctx.Task.Id, id, u, access, now)).ToList();
-        var comment = new CommentRecord(id, ctx.Task.Id, access.ActorId, text, null, null, now, now);
-        await _store.InsertCommentAsync(comment, ActivityOf(ctx.Task.Id, access, now, "commented", null), mentions, []);
-        await EmitAsync("task:commented", access, ctx.AsProject(), new EventData(new TaskRef2(ctx.Task.Id, ctx.Task.Number, ctx.Task.Version)));
+        var comment = new CommentRecord(id, ctx.Task.Id, access.ActorId, text, null, null, now, now, access.Flow?.Key);
+        // A retried step of a flow finds the comment it wrote (same key): the task is not told twice
+        var earlier = await _store.InsertCommentAsync(comment, ActivityOf(ctx.Task.Id, access, now, "commented", null), mentions, []);
+        if (earlier != null) return CommentView(earlier, await NamesAsync([earlier.AuthorId]));
+        await EmitAsync("task:commented", access, ctx.AsProject(), new EventData(new TaskRef2(ctx.Task.Id, ctx.Task.Number, ctx.Task.Version), Comment: new CommentRef(id, "added")));
         Tell(access, ctx.AsProject(), ctx.Task, async () => new SituationLists(Mentioned: [.. mentions.Select(m => m.UserId)],
             CommentAudience: Unique((await _store.ListWatchersAsync(ctx.Task.Id)).Concat(ctx.Task.Assignees))), new NotifyExtra(Excerpt: text), comment.Id);
         return CommentView(comment, await NamesAsync([comment.AuthorId]));
@@ -575,7 +582,7 @@ public sealed partial class TasksService
         var now = Stamp();
         var mentions = (await MentionsInAsync(text, "body", ctx.AsProject(), comment.Body)).Select(u => Mention(ctx.Task.Id, comment.Id, u, access, now)).ToList();
         var updated = await _store.UpdateCommentAsync(comment.Id, new CommentPatch { Body = text, SetEditedAt = true, EditedAt = now }, ActivityOf(ctx.Task.Id, access, now, "comment_edited", null), mentions, now) ?? throw TasksException.NotFound();
-        await EmitAsync("task:commented", access, ctx.AsProject(), new EventData(new TaskRef2(ctx.Task.Id, ctx.Task.Number, ctx.Task.Version)));
+        await EmitAsync("task:commented", access, ctx.AsProject(), new EventData(new TaskRef2(ctx.Task.Id, ctx.Task.Number, ctx.Task.Version), Comment: new CommentRef(comment.Id, "edited")));
         Tell(access, ctx.AsProject(), ctx.Task, () => Task.FromResult(new SituationLists(Mentioned: [.. mentions.Select(m => m.UserId)])), new NotifyExtra(Excerpt: text), comment.Id);
         return CommentView(updated, await NamesAsync([updated.AuthorId]));
     }
@@ -589,7 +596,16 @@ public sealed partial class TasksService
         if (comment.AuthorId != access.ActorId && !TasksKinds.RoleAtLeast(ctx.Role, "admin")) throw TasksException.Forbidden("the project role admin to delete the comments of others");
         var now = Stamp();
         await _store.UpdateCommentAsync(comment.Id, new CommentPatch { SetDeletedAt = true, DeletedAt = now }, ActivityOf(ctx.Task.Id, access, now, "comment_deleted", null), [], now);
-        await EmitAsync("task:commented", access, ctx.AsProject(), new EventData(new TaskRef2(ctx.Task.Id, ctx.Task.Number, ctx.Task.Version)));
+        await EmitAsync("task:commented", access, ctx.AsProject(), new EventData(new TaskRef2(ctx.Task.Id, ctx.Task.Number, ctx.Task.Version), Comment: new CommentRef(comment.Id, "deleted")));
+    }
+
+    /// <summary>One comment of a task (what a flow's trigger hands to its run).</summary>
+    public async Task<JsonObject> GetCommentAsync(TasksCaller caller, string reference, string commentId)
+    {
+        var access = await AccessAsync(caller);
+        var ctx = await TaskAsync(access, reference, "viewer");
+        var comment = await CommentOfAsync(ctx, commentId);
+        return CommentView(comment, await NamesAsync([comment.AuthorId]));
     }
 
     public async Task<JsonObject> ListActivityAsync(TasksCaller caller, string reference, IReadOnlyDictionary<string, string?>? query = null)

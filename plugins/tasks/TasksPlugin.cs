@@ -63,6 +63,16 @@ public sealed class TasksPluginEntry : ICliPluginEntry
                 },
                 new()
                 {
+                    Key = "flowTasksPerRun", Label = "Tasks a flow creates per run", Type = CliConfigEntryTypes.Number, Default = FlowRules.DefaultFlowTasksPerRun, Validation = new CliConfigValidation { Min = 0, Max = 100000 },
+                    Description = "The most tasks the steps of one run of a flow create; the next one fails with limit_reached. 0: no limit",
+                },
+                new()
+                {
+                    Key = "flowTasksPerHour", Label = "Tasks a flow creates per hour", Type = CliConfigEntryTypes.Number, Default = FlowRules.DefaultFlowTasksPerHour, Validation = new CliConfigValidation { Min = 0, Max = 1000000 },
+                    Description = "The most tasks the steps of one flow create in an hour, over all its runs; the next one fails with limit_reached. 0: no limit",
+                },
+                new()
+                {
                     Key = "defaultStatuses", Label = "Default statuses", Type = CliConfigEntryTypes.Json,
                     Description = "The statuses of a new project, in order: a list of { name, category (todo, active, done), color? }; it keeps at least one todo and one done status and at most 20",
                     Default = new JsonArray([.. TasksRules.DefaultStatuses.Select(s => (JsonNode?)new JsonObject { ["name"] = s.Name, ["category"] = s.Category, ["color"] = s.Color })]),
@@ -86,6 +96,12 @@ public sealed class TasksPluginEntry : ICliPluginEntry
         context.Builder.AddTasks(t => t.SetTimeZone(timeZone.Length > 0 ? timeZone : null).SetSettings(() => ReadSettings(settings)));
     }
 
+    private static int WholeCount(CliStoredConfigProvider settings, string key, int fallback)
+    {
+        var value = settings.Number(key, fallback);
+        return value >= 0 && value <= int.MaxValue ? (int)Math.Floor(value) : fallback;
+    }
+
     /// <summary>The live settings.</summary>
     public static TasksSettings ReadSettings(CliStoredConfigProvider settings)
     {
@@ -104,6 +120,8 @@ public sealed class TasksPluginEntry : ICliPluginEntry
             AllowProjectCreation = settings.Text("allowProjectCreation") == "admins" ? "admins" : "everyone",
             DeletedTaskDays = days > 0 ? (int)days : 30,
             DefaultStatuses = statuses.Count > 0 ? [.. statuses.Take(TasksLimits.StatusesPerProject)] : TasksRules.DefaultStatuses,
+            FlowTasksPerRun = WholeCount(settings, "flowTasksPerRun", FlowRules.DefaultFlowTasksPerRun),
+            FlowTasksPerHour = WholeCount(settings, "flowTasksPerHour", FlowRules.DefaultFlowTasksPerHour),
             Notify = NotifyKinds.All.ToDictionary(k => k, k => settings.Flag(NotifySettingKeys[k], true)),
         };
     }

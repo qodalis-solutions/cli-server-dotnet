@@ -7,6 +7,8 @@ using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.Cache;
 using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Cli.Abstractions.Tasks;
 using Qodalis.Cli.Abstractions.Notifications;
 
 namespace Qodalis.Cli.Plugin.Tasks;
@@ -20,6 +22,12 @@ public sealed record TasksSettings
     public int DeletedTaskDays { get; init; } = 30;
 
     public IReadOnlyList<DefaultStatus> DefaultStatuses { get; init; } = TasksRules.DefaultStatuses;
+
+    /// <summary>The most tasks a flow creates in one run (default 100; 0: no limit).</summary>
+    public int FlowTasksPerRun { get; init; } = FlowRules.DefaultFlowTasksPerRun;
+
+    /// <summary>The most tasks a flow creates in an hour (default 1000; 0: no limit).</summary>
+    public int FlowTasksPerHour { get; init; } = FlowRules.DefaultFlowTasksPerHour;
 
     /// <summary>Per kind of notification: sent or not (default: all sent).</summary>
     public IReadOnlyDictionary<string, bool> Notify { get; init; } = NotifyKinds.Defaults();
@@ -45,6 +53,9 @@ public sealed class TasksServiceOptions
 
     /// <summary>The tasks time zone (IANA): the calendar day for overdue, the due filters, My work and the daily reminders (default: the server's).</summary>
     public string? TimeZone { get; init; }
+
+    /// <summary>The flows plugin's names of flows, read live; without it a member of kind flow cannot be added and a flow's name reads as deleted.</summary>
+    public Func<IFlowsNames?>? Flows { get; init; }
 }
 
 /// <summary>
@@ -84,10 +95,52 @@ public sealed partial class TasksService
             var directory = Directory();
             return directory == null ? [] : await DirectoryUsersAsync(directory);
         }, () => Settings.Notify, options.Logger);
-        MyWork = new MyWorkRegistry(options.MyWorkTimeoutMs, m => options.Logger?.LogWarning("{Message}", m));
+        MyWork = new MyWorkRegistry(options.MyWorkTimeoutMs, m => options.Logger?.LogWarning("{Message}", m), () => WatchProviders());
     }
 
-    public void SetEventBus(ICliEventBus? bus) => _bus = bus;
+    private IDisposable? _flowDeleted;
+
+    public void SetEventBus(ICliEventBus? bus)
+    {
+        _bus = bus;
+        _flowDeleted?.Dispose();
+        _flowDeleted = null;
+        // A flow that is deleted leaves the projects it was a member of (every copy does it, which is harmless: the removal is the same)
+        if (bus != null)
+            _flowDeleted = bus.Subscribe("flow:deleted", async (e, _) =>
+            {
+                try
+                {
+                    await OnFlowDeletedAsync(e.Data.TryGetValue("flowId", out var id) ? id?.ToString() ?? "" : "");
+                }
+                catch (Exception err)
+                {
+                    _options.Logger?.LogWarning("tasks: removing a deleted flow from the projects: {Message}", err.Message);
+                }
+            }, new CliEventSubscribeOptions { Title = "Removes a deleted flow from the members of the projects", System = true });
+    }
+
+    /// <summary>Stops listening (the server's shutdown).</summary>
+    public void Dispose()
+    {
+        _flowDeleted?.Dispose();
+        _flowDeleted = null;
+        DropProviderWatches();
+    }
+
+    /// <summary>A flow was deleted: it is no longer a member of any project; the projects it was in are told (their members changed).</summary>
+    public async Task OnFlowDeletedAsync(string flowId)
+    {
+        if (flowId.Length == 0) return;
+        var projectIds = await _store.RemoveMembersOfAsync("flow", flowId);
+        if (projectIds.Count == 0) return;
+        var access = await AccessAsync(TasksCaller.System);
+        foreach (var project in await _store.GetProjectsAsync(projectIds))
+        {
+            var members = await _store.GetMembersAsync(project.Id);
+            await EmitAsync("task:project-changed", access, new ProjectContext(project, members, "admin", false), new EventData(Fields: ["members"]));
+        }
+    }
 
     private DateTimeOffset Now => _options.Clock?.Invoke() ?? DateTimeOffset.UtcNow;
 
@@ -102,7 +155,7 @@ public sealed partial class TasksService
 
     // ------------------------------------------------------------------ access
 
-    private sealed record Access(TasksCaller Caller, string? UserId, string ActorId, string ActorName, AccessSubject Subject, AccessScope Scope, string Identity);
+    private sealed record Access(TasksCaller Caller, string? UserId, string ActorId, string ActorName, AccessSubject Subject, AccessScope Scope, string Identity, TasksCallerFlow? Flow = null);
 
     private sealed record ProjectContext(ProjectRecord Project, IReadOnlyList<MemberRecord> Members, string Role, bool Member);
 
@@ -117,6 +170,13 @@ public sealed partial class TasksService
         var admin = caller.Can(TasksNames.Admin);
         var use = admin || caller.Can(TasksNames.Use);
         if (!use) throw TasksException.Forbidden(TasksNames.Use);
+        if (caller.Flow is { } flow)
+        {
+            // A flow has no account and no groups: it acts with what it was granted, in the projects that list it as a member
+            var flowSubject = new AccessSubject(null, [], use, admin, flow.Id);
+            var flowScope = admin ? AccessScope.Everyone : AccessScope.OfFlow(flow.Id);
+            return new Access(caller, null, TasksKinds.FlowActorId(flow.Id), $"Flow: {flow.Name}", flowSubject, flowScope, $"f:{flow.Id}", flow);
+        }
         var userId = caller.UserId;
         IReadOnlyList<string> groups = [];
         var directory = Directory();
@@ -311,7 +371,27 @@ public sealed partial class TasksService
     private async Task<Dictionary<string, string>> NamesAsync(IEnumerable<string> ids)
     {
         var users = await UsersByIdAsync();
-        return Unique(ids).ToDictionary(id => id, id => users.TryGetValue(id, out var u) ? u.Name : id);
+        var unique = Unique(ids);
+        var flows = await FlowNamesAsync(unique.Where(TasksKinds.IsFlowActorId).Select(id => id[TasksKinds.FlowActorPrefix.Length..]).ToList());
+        return unique.ToDictionary(id => id, id => TasksKinds.IsFlowActorId(id)
+            ? $"Flow: {(flows.TryGetValue(id[TasksKinds.FlowActorPrefix.Length..], out var flowName) ? flowName : "(deleted)")}"
+            : users.TryGetValue(id, out var u) ? u.Name : id);
+    }
+
+    /// <summary>The names of flows by id from the flows plugin (none known without it, or when it fails: a flow then reads as deleted).</summary>
+    private async Task<IReadOnlyDictionary<string, string>> FlowNamesAsync(IReadOnlyCollection<string> ids)
+    {
+        var port = _options.Flows?.Invoke();
+        if (port == null || ids.Count == 0) return new Dictionary<string, string>();
+        try
+        {
+            return await port.NamesAsync(ids);
+        }
+        catch (Exception err)
+        {
+            _options.Logger?.LogWarning("tasks: the names of flows: {Message}", err.Message);
+            return new Dictionary<string, string>();
+        }
     }
 
     /// <summary>People named as assignees: ids or names of accounts that can see the project; anyone else is <c>invalid_field</c>, whether they exist or not.</summary>
@@ -468,7 +548,10 @@ public sealed partial class TasksService
     }
 
     /// <summary>What an event carries besides the project: the task, the names of its changed fields, and for a move where it went.</summary>
-    private sealed record EventData(TaskRef2? Task = null, IReadOnlyList<string>? Fields = null, (StatusRecord? From, StatusRecord To)? Move = null);
+    private sealed record EventData(TaskRef2? Task = null, IReadOnlyList<string>? Fields = null, (StatusRecord? From, StatusRecord To)? Move = null, CommentRef? Comment = null);
+
+    /// <summary>Which comment an event is about and what happened to it (<c>added</c>, <c>edited</c>, <c>deleted</c>).</summary>
+    private sealed record CommentRef(string Id, string Action);
 
     private sealed record TaskRef2(string Id, int Number, int Version);
 
@@ -482,6 +565,8 @@ public sealed partial class TasksService
         try
         {
             var audience = await AudienceOfAsync(ctx);
+            // A step of a flow publishes one event deeper than its run and keeps the run's correlation id; flows started by it tell the chain by `hops`
+            var chain = access.Flow is { } flow ? new CliEventPublishOptions(CorrelationId: flow.CorrelationId, Hops: (flow.Hops ?? 0) + 1) : null;
             foreach (var data in items)
             {
                 var fields = new Dictionary<string, object?> { ["projectId"] = ctx.Project.Id, ["projectKey"] = ctx.Project.Key };
@@ -492,10 +577,23 @@ public sealed partial class TasksService
                     fields["version"] = data.Task.Version;
                 }
                 else fields["version"] = ctx.Project.Version;
-                fields["actor"] = new Dictionary<string, object?> { ["id"] = access.ActorId, ["name"] = access.ActorName };
+                var actor = new Dictionary<string, object?> { ["id"] = access.ActorId, ["name"] = access.ActorName };
+                if (access.Flow is { } by)
+                {
+                    actor["flowId"] = by.Id;
+                    if (by.RunId != null) actor["runId"] = by.RunId;
+                }
+                fields["actor"] = actor;
                 if (data.Fields != null) fields["fields"] = data.Fields;
+                // For task:commented: which comment (an id, never its text) and what happened to it
+                if (data.Comment is { } comment)
+                {
+                    fields["commentId"] = comment.Id;
+                    fields["commentAction"] = comment.Action;
+                }
                 if (data.Move is { } move) foreach (var (k, v) in TasksRules.StatusMoveData(move.From, move.To)) fields[k] = v;
-                await _bus.PublishAsync(type, fields, audience);
+                if (chain != null) await _bus.PublishAsync(type, fields, audience, chain);
+                else await _bus.PublishAsync(type, fields, audience);
             }
         }
         catch (Exception err)
@@ -671,9 +769,9 @@ public sealed partial class TasksService
         List<MemberRecord> members = access.UserId != null ? [new MemberRecord(project.Id, "user", access.UserId, "admin")] : [];
         if (Present(body, "members"))
         {
-            var extra = await MemberListAsync(body["members"], project.Id, "members");
+            var extra = await MemberListAsync(body["members"], project.Id, "members", access);
             members = [.. extra, .. members.Where(m => !extra.Any(e => e.Kind == m.Kind && e.SubjectId == m.SubjectId))];
-            if (!members.Any(m => m.Role == "admin") && access.UserId != null) throw TasksException.InvalidField("members", "a project needs at least one admin");
+            if (!members.Any(m => m.Role == "admin" && m.Kind != "flow") && access.UserId != null) throw TasksException.InvalidField("members", "a project needs at least one admin");
         }
         try
         {
@@ -783,13 +881,16 @@ public sealed partial class TasksService
 
     // ------------------------------------------------------------------ members
 
-    private async Task<List<MemberRecord>> MemberListAsync(JsonNode? input, string projectId, string field)
+    private async Task<List<MemberRecord>> MemberListAsync(JsonNode? input, string projectId, string field, Access access, IReadOnlyList<MemberRecord>? current = null)
     {
+        current ??= [];
         var list = (input is JsonObject o && o["members"] is JsonArray inner ? inner : input as JsonArray) ?? throw TasksException.InvalidField(field, $"{field} must be a list");
         if (list.Count > TasksLimits.MembersPerProject) throw TasksException.InvalidField(field, $"a project has at most {TasksLimits.MembersPerProject} members");
         var directory = Directory();
         var users = directory != null ? await DirectoryUsersAsync(directory) : [];
         var groups = directory != null ? await directory.GroupNamesAsync() : [];
+        var flowIds = list.OfType<JsonObject>().Where(o => AsString(o["kind"]) == "flow" && AsString(o["subjectId"]) != null).Select(o => AsString(o["subjectId"])!.Trim()).ToList();
+        var flows = flowIds.Count > 0 ? await FlowNamesAsync(flowIds) : new Dictionary<string, string>();
         var output = new List<MemberRecord>();
         for (var i = 0; i < list.Count; i++)
         {
@@ -809,6 +910,13 @@ public sealed partial class TasksService
             {
                 subjectId = groups.FirstOrDefault(g => string.Equals(g, subjectId, StringComparison.OrdinalIgnoreCase)) ?? throw TasksException.InvalidField($"{at}.subjectId", $"{subjectId} is not a group");
             }
+            else if (kind == "flow")
+            {
+                // Only a flow that exists, and only a person who may read flows adds one (a flow already in the list stays when the list is saved again)
+                if (_options.Flows?.Invoke() == null) throw TasksException.InvalidField($"{at}.subjectId", "flows are not available: the flows plugin is not mounted");
+                if (!flows.ContainsKey(subjectId)) throw TasksException.InvalidField($"{at}.subjectId", $"{subjectId} is not a flow");
+                if (!current.Any(m => m.Kind == "flow" && m.SubjectId == subjectId) && !access.Caller.Can("flows:read")) throw TasksException.InvalidField($"{at}.subjectId", $"{subjectId} is a flow you cannot read: adding one needs flows:read");
+            }
             if (output.Any(m => m.Kind == kind && string.Equals(m.SubjectId, subjectId, StringComparison.OrdinalIgnoreCase))) throw TasksException.InvalidField($"{at}.subjectId", $"{subjectId} is listed twice");
             output.Add(new MemberRecord(projectId, kind, subjectId, role));
         }
@@ -825,9 +933,11 @@ public sealed partial class TasksService
     private async Task<JsonObject> MemberViewsAsync(IReadOnlyList<MemberRecord> members)
     {
         var names = await NamesAsync(members.Where(m => m.Kind == "user").Select(m => m.SubjectId));
+        var flows = await FlowNamesAsync(members.Where(m => m.Kind == "flow").Select(m => m.SubjectId).ToList());
+        string NameOf(MemberRecord m) => m.Kind == "user" ? names.GetValueOrDefault(m.SubjectId, m.SubjectId) : m.Kind == "flow" ? flows.GetValueOrDefault(m.SubjectId, m.SubjectId) : m.SubjectId;
         var items = members.Select(m => (JsonNode?)new JsonObject
         {
-            ["kind"] = m.Kind, ["subjectId"] = m.SubjectId, ["name"] = m.Kind == "user" ? names.GetValueOrDefault(m.SubjectId, m.SubjectId) : m.SubjectId, ["role"] = m.Role,
+            ["kind"] = m.Kind, ["subjectId"] = m.SubjectId, ["name"] = NameOf(m), ["role"] = m.Role,
         }).ToList();
         return new JsonObject { ["items"] = ArrayOf(items), ["total"] = items.Count };
     }
@@ -836,11 +946,15 @@ public sealed partial class TasksService
     {
         var access = await AccessAsync(caller);
         var ctx = await ProjectAsync(access, reference, "admin");
-        var members = await MemberListAsync(input, ctx.Project.Id, "members");
-        if (!members.Any(m => m.Role == "admin")) throw TasksException.InvalidField("members", "a project needs at least one admin");
+        var members = await MemberListAsync(input, ctx.Project.Id, "members", access, ctx.Members);
+        if (!members.Any(m => m.Role == "admin" && m.Kind != "flow")) throw TasksException.InvalidField("members", "a project needs at least one admin (a person or a group)");
         await _store.ReplaceMembersAsync(ctx.Project.Id, members, Stamp());
+        _restricted.Clear();
         AuditOf(access, "project.members", ctx.Project.Key);
         await EmitAsync("task:project-changed", access, ctx with { Members = members }, new EventData(Fields: ["members"]));
+        // A flow taken out of the members no longer reads the project: its runs that wait for a task there stop with `forbidden`
+        foreach (var gone in ctx.Members.Where(m => m.Kind == "flow" && !members.Any(n => n.Kind == "flow" && n.SubjectId == m.SubjectId)))
+            await EndFlowWaitsAsync(gone.SubjectId, ctx.Project.Key);
         return await MemberViewsAsync(members);
     }
 
