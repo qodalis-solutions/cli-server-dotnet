@@ -80,7 +80,7 @@ internal sealed class TasksApiHost : IAsyncDisposable
     public static DateTimeOffset Now { get; set; }
 
     public static async Task<TasksApiHost> StartAsync(Action<TestTasksDirectory>? accounts = null, Action<CliTasksBuilder>? tasks = null, Action<CliBuilder>? cli = null, DateTimeOffset? now = null,
-        Action<TasksSettings>? _ = null)
+        Action<TasksSettings>? _ = null, Action<IServiceCollection>? services = null)
     {
         var directory = new TestTasksDirectory();
         directory.Add("root", [], ["tasks:admin"]);
@@ -100,6 +100,8 @@ internal sealed class TasksApiHost : IAsyncDisposable
                 });
                 c.Services.AddSingleton(clock);
             }));
+            // After the server's own registrations: what a test replaces here wins
+            web.ConfigureServices(s => services?.Invoke(s));
             web.Configure(app =>
             {
                 app.UseWebSockets();
