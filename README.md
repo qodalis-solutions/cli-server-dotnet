@@ -449,7 +449,7 @@ The endpoint is MCP Streamable HTTP, stateless, with JSON responses (`initialize
 | server | `server_info` | none |
 | commands | one per leaf command, value-taking or parameterized processor (`weather_current`, `math_add`, ...) | `commands:execute` + `RequiredPermissions` |
 | file system | `fs_list`, `fs_stat`, `fs_read`, `fs_write`, `fs_mkdir`, `fs_delete` | `files:read` / `files:write` |
-| data explorer | `data_sources`, `data_schema`, `data_query` | `data:query` + the source's `RequiredPermissions` |
+| data explorer | 18 tools: `data_sources`, `data_schema`, `data_query`, `data_objects`, `data_describe`, `data_browse`, `data_count`, `data_explain`, `data_relations`, `data_access`, `data_cancel`, `data_export`, `data_saved_*` (a write needs the `confirmationToken` of its preview; see [MCP tools of the data explorer](#mcp-tools-of-the-data-explorer)) | `data:query` + the source's `RequiredPermissions` |
 | jobs plugin | `jobs_list`, `jobs_get`, `jobs_history`, `jobs_trigger`, `jobs_pause`, `jobs_resume`, `jobs_stop`, `jobs_cancel`, `jobs_delete_runs` | `jobs:read` / `jobs:manage` |
 
 With the users plugin, requests authenticate with a session or an API token (`Authorization: Bearer qcli_pat_...`) and `tools/list` only lists what the caller may call. Plugins add tools by implementing `IMcpToolProvider` and calling `services.AddMcpToolProvider<T>()`.
@@ -901,7 +901,7 @@ in the plugin store but never installed.
 | audit | `AuditPluginEntry` | 50 | maxEntries |
 | filesystem | `FileSystemPluginEntry` (in the server) | 50 | roots*, readOnly |
 | filesystem-json, -sqlite, -s3, -efcore | `JsonFilePluginEntry`, `SqlitePluginEntry`, `S3PluginEntry`, `FileSystemEfCorePluginEntry` | 50 | file / database / bucket* and keys / dialect and connectionString*, readOnly (all read-only by default) |
-| data explorer | `DataExplorerPluginEntry` (in the server) | 30 | forceReadOnly, maxRows, rateLimitQueries, rateLimitWindowSeconds (for the sources added after it) |
+| data explorer | `DataExplorerPluginEntry` (in the server) | 30 | forceReadOnly, maxRows, rateLimitQueries, rateLimitWindowSeconds (for the sources added after it), confirmationSecret, savedQueries |
 | data-explorer-postgres, -mysql, -mssql, -redis, -mongo, -elasticsearch, -sql | `PostgresPluginEntry`, ... | 70 | name, description, connectionString* (node* for Elasticsearch, database* for MongoDB, filename for SQLite), readOnly, timeoutMs, maxRows |
 | users | `UsersPluginEntry` | 10 | protectServer, allowNonExpiringTokens, defaultAdminPassword (provider `users-plugin`; its middleware first in the pipeline) |
 | database-postgres, database-mssql | `PostgresDatabasePluginEntry`, `SqlServerDatabasePluginEntry` | 1 | connectionString* (used by the databases plugin and the EF Core stores of that dialect without a connection of their own) |
@@ -1003,8 +1003,9 @@ Details: [plugins/users/README.md](plugins/users/README.md#external-auth-adapter
 | GET | `/api/qcli/fs/ls`, `cat`, `stat`, `download` | File system, with `AddFileSystem()` |
 | POST | `/api/qcli/fs/upload`, `mkdir` | File system |
 | DELETE | `/api/qcli/fs/rm` | File system |
-| GET | `/api/qcli/data-explorer/sources`, `schema` | Data explorer, with a provider registered |
-| POST | `/api/qcli/data-explorer/execute` | Run a query |
+| GET | `/api/qcli/data-explorer/sources`, `schema`, `objects`, `objects/describe`, `relations`, `access` | Data explorer, with a provider registered |
+| POST | `/api/qcli/data-explorer/execute`, `explain`, `cancel`, `export`, `objects/browse`, `objects/count` | Run, plan, cancel and export a query; page through and count an object |
+| GET/POST/PUT/DELETE | `/api/qcli/data-explorer/saved-queries[/{id}]` | Saved queries |
 | POST | `/api/qcli/mcp` | MCP endpoint, with `AddMcp()` |
 | GET, PATCH | `/api/v1/qcli/config[/{provider}[/{section}]]` | Config providers, with the admin plugin (see [Config providers](#config-providers)) |
 | GET, POST, DELETE | `/api/v1/qcli/notifications[/read-all\|/{id}/read\|/{id}]` | System notifications (see [System notifications](#system-notifications)) |
@@ -1147,13 +1148,16 @@ filesystem (`scp`, `@qodalis/cli-scp`), live logs (`server logs`, `@qodalis/cli-
 
 Sources are **read-only by default**: set `ReadOnly = false` on a source that must write. The server checks each query before the provider runs it:
 
-- SQL: one statement starting with `SELECT`, `WITH`, `EXPLAIN`, `SHOW`, `DESCRIBE`, `VALUES` or `TABLE`, without write keywords (`COMMIT` and `ROLLBACK` too) and without a carriage return that is not followed by a line feed. Comments and strings are ignored as MySQL, PostgreSQL, SQL Server and SQLite each read them: a query must pass under every reading.
+- SQL: statements starting with `SELECT`, `WITH`, `EXPLAIN`, `SHOW`, `DESCRIBE`, `VALUES` or `TABLE`, without write keywords (`COMMIT`, `ROLLBACK`, `DENY`, `EXECUTE AS`, `REVERT` and `SETUSER` count as writes), without a hidden second statement (MySQL `/*! ... */`) and without a carriage return that is not followed by a line feed. Comments and strings are ignored as MySQL, PostgreSQL, SQL Server and SQLite each read them: a query must pass under every reading; a word counts only in statement position and only for its own dialect, so a column named `backup` is fine.
+- Functions that reach outside the query are refused on every read-only source: `pg_sleep`, `SLEEP`, `WAITFOR`, the PostgreSQL `dblink` family, `OPENQUERY`, `OPENROWSET`, `set_config` and the like. On a source with allowed objects or masks, so are functions that run query text (`query_to_xml`, `sp_executesql` and the like).
 - MongoDB (`Shell` or `Json` language): `show collections` or `db.<collection>.find|findOne|countDocuments|estimatedDocumentCount|distinct|aggregate(...)` without `$out`/`$merge` (JSON `\u` escapes decoded).
 - Redis: read commands only (`GET`, `HGETALL`, `LRANGE`, `KEYS`, `SCAN`, ...).
 - Elasticsearch: `GET`/`HEAD`, or `POST` to `_search`, `_count`, `_msearch`, `_mget`, `_field_caps`, `_validate/query` after index names only (not `/logs/_doc/_search`).
 - Other languages are refused on read-only sources, unless the provider only reads (`IDataExplorerProvider.ReadOnlyQueries`).
 
-The SQL providers also run the query in a read-only transaction (SQLite `query_only`, PostgreSQL `SET TRANSACTION READ ONLY`, MySQL `START TRANSACTION READ ONLY`, SQL Server a transaction that is always rolled back). PostgreSQL sends a read-only query as a single batch command, so it runs one statement at most.
+A read-only source refuses every `SET` and `DECLARE`, also one that only sets its own `@name` variables (they are not a read: only a statement that starts with `SELECT`, `WITH`, `EXPLAIN`, `SHOW`, `DESCRIBE`, `VALUES` or `TABLE` passes).
+
+The SQL providers also run the query in a read-only transaction (SQLite `query_only`, PostgreSQL `SET TRANSACTION READ ONLY`, MySQL `SET SESSION TRANSACTION READ ONLY` then `START TRANSACTION READ ONLY` (a DDL statement ends a transaction by an implicit commit, so the session is read-only first), SQL Server a transaction that is always rolled back). The statements of a script run one after the other in one transaction; PostgreSQL sends each statement as one command, so a second statement the checks did not see is refused by the driver.
 
 SQL Server runs the statements of a batch without a `;` between them, so the one-statement rule cannot hold there: the write keywords (`COMMIT` and `ROLLBACK` included, so the batch cannot leave the rolled-back transaction) are what keeps a second statement out. Statements outside that list still run inside the transaction, and the rollback does not undo all of them (`NEXT VALUE FOR` sequences, `WAITFOR`, and with enough privileges `DBCC`, `KILL` or `SHUTDOWN`): give the source an account that can only read.
 
@@ -1164,15 +1168,52 @@ SQL Server runs the statements of a batch without a `;` between them, so the one
 | `AllowedObjects` | all | Globs (`*`, case-insensitive) of tables (`schema.table` or `table`), collections, Redis keys or Elasticsearch indices; the schema lists only those, and a query naming another object is refused (`object_not_allowed`) |
 | `MaskColumns` | none | Globs of columns/fields whose values become `***` (`null` stays `null`), nested document fields too; SQL queries may select them only by their own name (`masked_column`, below) |
 | `DropColumns` | none | Globs of columns/fields removed from results and from the schema |
+| `Masking` | `Strict` | What the source does with `MaskColumns` and `DropColumns`: `DataExplorerMaskingMode.Strict`, `Results` or `Off` (see "Masking modes" below; an undefined value is an `ArgumentException` when the source is registered) |
 | `Audit` | `true` | Every execute (refusals too) is written to the audit log as `data_query` when the server has one (the users or audit plugin): `Details` is the source, `Properties` hold `source`, `query` (first 2000 characters), `success`, `rowCount`, `durationMs` and `error` |
 | `RateLimit` | none | `new DataExplorerRateLimit { MaxQueries = 30, WindowSeconds = 60 }`: executes per caller (user id, or client address when anonymous) and source; more answer 429 |
-| `ExportPermissions` | none | Needed to export results (`json`/`csv` in the web CLI); `/sources` reports `canExport`. Advisory |
+| `ExportPermissions` | none | Needed to export (`canExport` in `/sources`). `POST export` enforces them: 403 without |
+| `ExportMaxRows` | `100000` | Most rows an export delivers (sent up front in `X-Qcli-Export-Max-Rows`) |
+| `Timeout`, `MaxRows` | `30000` ms, `1000` | The query timeout, and the most rows a result holds (`truncated: true` when cut); a run of a plugin through `ICliDataExplorerService` can lower, never raise them. A trusted run (the reports plugin) has no row cap unless the source or the run sets `MaxRows`; MongoDB keeps 1000 for every caller |
+| `Kind`, `Terms` | from `Language` | What the source holds (`Relational`, `Document`, `KeyValue`, `Search`, `Other`) and what it calls its objects and fields (`table`/`column`, `collection`/`field`, `key`, `index`); a source with the dialect `Postgres` or `Mssql` also names the namespace `schema`. An explicit `Terms` wins whole |
+| `Relations`, `Access` | `true` | Set `false` to switch the relations diagram or the access report off on a source whose provider can offer them |
+| `FixNameCase` | `true` | A read-only SQL query that names a table or column without quotes that exists only with other capitals runs again with the name quoted (`executedQuery` in the result) |
 
-`GET /sources` adds `readOnly`, `canExport` and, for SQL sources whose plugin says it, `dialect` (`postgres`, `mssql`, `mysql`, `sqlite`; `DataExplorerProviderOptions.Dialect`) to each source. `AllowedObjects` and the read-only check are a convenience filter: give the source a database account that can only read what its users may see, since that account is the real boundary.
+`GET /sources` adds `readOnly`, `canExport`, `masking` (`off`, `results`, `strict`: only for a source that has `MaskColumns` or `DropColumns`) and, for SQL sources whose plugin says it, `dialect` (`postgres`, `mssql`, `mysql`, `sqlite`; `DataExplorerProviderOptions.Dialect`) to each source. `AllowedObjects` and the read-only check are a convenience filter: give the source a database account that can only read what its users may see, since that account is the real boundary.
 
 `AllowedObjects` reads the tables after `FROM` (every item of the list), `JOIN`, `INTO`, `UPDATE`, `TABLE`, `USING` and `DESCRIBE`, the collections of `$lookup`, `$graphLookup`, `$unionWith`, `$out` and `$merge`, and refuses Elasticsearch bodies that name an index (`_msearch`, `_mget`, terms lookups). The schema lists the tables of the default schema by name, so write patterns without a schema (`invoices`) unless the queries qualify the names; a pattern with a schema (`public.invoices`) matches only queries that name it so.
 
-`MaskColumns` and `DropColumns` match the column and field names of the result, and fields of JSON text in a cell. On a SQL source with either option, a query may name a masked or dropped column only as a plain item of the select list (`SELECT email, name FROM users`), and the result must show it under its own name; anything else (`email AS e`, `upper(email)`, `WHERE email = ...`, `ORDER BY email`, a `UNION`, a whole row such as `row_to_json(u)`, a `U&"..."` name) is refused with `errorCode: "masked_column"`, and a result without the column is withheld. `SELECT *` is masked as usual. This is still a filter on the query text (database errors can quote values, and writable sources cannot name those columns outside the select list either): keep data that must stay hidden out of the account's reach (a view, column grants).
+`MaskColumns` and `DropColumns` match the column and field names of the result, and fields of JSON text in a cell. On a SQL source with either option, a query may name a masked or dropped column only as a plain item of the select list (`SELECT email, name FROM users`), and the result must show it under its own name; anything else, as "What strict mode accepts" lists (`email AS e`, `upper(email)`, `WHERE email = ...`, `ORDER BY email`, a `UNION`, a whole row such as `row_to_json(u)`, a `U&"..."` name, a column alias list such as `FROM t AS x(a, b)`, a `*` inside a CTE, a derived table, `LATERAL`, `CROSS APPLY` or a set operation, `FOR XML`, `FOR JSON`, `SELECT ... INTO`) is refused with `errorCode: "masked_column"`, and a result without the column is withheld. On Elasticsearch a wildcard in a field name, a `q` that names a masked field, a path of more than 32 parts and a `+field` sort are refused. `SELECT *` is masked as usual. A browse never sorts by a masked column or by the parent of a masked document field (`masked_column`: the order of the rows would give away what the mask hides; `Masking = Results` and `Off` sort by it, see "Masking modes"), and `describe` leaves the `sql` and `definition` properties out when columns are dropped or masked. This is still a filter on the query text (database errors can quote values, and writable sources cannot name those columns outside the select list either): keep data that must stay hidden out of the account's reach (a view, column grants).
+
+What counts as an alias on a masked column is every form the databases accept, not only `AS`: `email x`, `email AS x`, `email 'x'` (SQL Server, MySQL and SQLite read a string after a name as its alias), `email "x"`, `email [x]` (SQL Server, SQLite), `` email `x` `` (MySQL, SQLite), and the T-SQL `x = email`, `'x' = email`, `[x] = email`. A select item is a plain mention only when nothing but `,` or `FROM` follows the name; a string, a number or anything else after it makes it an expression and the query is refused. Also refused on such a source: `x IN users` (SQLite reads a table there, so a masked table is a value), and on PostgreSQL a row used by functional notation (`u.quote_literal`, `u.to_jsonb`, `u.concat`: `quote_literal(u)` is the whole row as text; the names of the PostgreSQL core functions that take a row are refused after `<alias>.`, a column of the same name is refused too without the schema, write it quoted).
+
+#### Restrictions: a filter over query text, not a security boundary
+
+`AllowedObjects`, `MaskColumns`, `DropColumns` and `ReadOnly` are a best-effort filter over query text. They are **not a security boundary**: a database has more ways to name a table, a column or a value than any checker reads, and what the checks cannot read they cannot stop. Keep data that must stay hidden out of the database account's reach: column grants, views that leave the columns out, a read-only login. Everything below describes what the filter does, not what it guarantees. The same is true of `Masking = Results` (only a result column whose name is a rule is masked or dropped, so an alias or an expression returns the real value) and of `Masking = Off` (no rule applies at all).
+
+#### What strict mode accepts
+
+On a SQL source with `AllowedObjects`, or with `MaskColumns` or `DropColumns` in `Strict` masking (the default), the checks accept only the texts their recogniser can parse. That is a best-effort filter over text, not a guarantee: engines differ in how they read names and tokens (collations, words that are both keywords and column names, operators), so a text the recogniser reads one way an engine may read another, and the filter is not a security boundary. One small grammar reads the whole text under every reading of the source's dialect (a source with no `dialect` must pass the grammar of all four, so give every source its dialect: the plugins do); whatever it cannot follow is refused with `cannot follow <construct> at position N (expected ...)` and runs nowhere. Accepted:
+
+- **One statement** (a trailing `;` is fine): `SELECT`, `WITH [RECURSIVE] ... SELECT`, `VALUES`, `UNION [ALL]`, `INTERSECT`, `EXCEPT` and parenthesised queries (a text that starts with `EXPLAIN` or `ANALYZE` is refused: the explain operation, which never runs the statement, is the way to a plan); on a writable source also `INSERT`, `UPDATE` and `DELETE` (their target must be allowed, their subqueries and `RETURNING`/`OUTPUT` items follow the rules below). A second statement, a data-modifying CTE, `SELECT ... INTO`, `FOR UPDATE`, `FOR JSON`/`FOR XML`, `SHOW`, `DESCRIBE`, `TABLE x`, `COPY` and any DDL or `MERGE` that holds a query are refused (statements that hold none, such as `CREATE TABLE t (...)`, keep their separate checks).
+- **FROM**: tables `[catalog.][schema.]name` (at most three parts, plain or quoted, each read as the engine resolves it), CTE names and subqueries with an alias, each with an optional alias; `[INNER|LEFT|RIGHT|FULL [OUTER]|CROSS] JOIN` with `ON`, `USING (columns)` and `NATURAL JOIN` (not on a source that masks columns); SQL Server `CROSS|OUTER APPLY (subquery) alias`, `WITH (hint, ...)` and one hint in parentheses from a fixed list (`NOLOCK`, `READUNCOMMITTED`, `ROWLOCK`, ...), join hints after a join type (`INNER HASH JOIN`, `LEFT OUTER LOOP JOIN`, `MERGE`) and a closing `OPTION (RECOMPILE, MAXDOP n, FAST n, MAXRECURSION n, FORCE ORDER, KEEP PLAN, HASH|MERGE|CONCAT UNION, HASH|ORDER GROUP, HASH|LOOP|MERGE JOIN, ...)` from a fixed list; MySQL `FROM DUAL`, index hints and `PARTITION (...)`; `FOR SHARE [OF t] [NOWAIT|SKIP LOCKED]` (PostgreSQL, MySQL) and MySQL `LOCK IN SHARE MODE` (a read-only source still decides whether a locking read may run); PostgreSQL and MySQL `LATERAL (subquery) alias`; PostgreSQL and SQL Server `TABLESAMPLE`; SQLite `INDEXED BY`. Refused: function calls (`generate_series(...)`, `OPENROWSET(...)`), `VALUES`, `ONLY`, `PIVOT`, `FOR SYSTEM_TIME`, an alias column list (`AS x(a, b)`), linked-server names of four parts, `##global` temporary tables.
+- **Expressions** (select items, `WHERE`, `ON`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`/`OFFSET`/`TOP`, window clauses): operators, literals, parameters, function calls (also `DISTINCT`, `ORDER BY`, `FILTER`, `WITHIN GROUP`, `OVER (...)`), `CASE`, casts in each dialect's syntax, `BETWEEN`, `IN`, `EXISTS`, `ANY`/`ALL`, `LIKE`, `IS [NOT] DISTINCT FROM`, `COLLATE`, `AT TIME ZONE`, subscripts, array and JSON operators, subqueries anywhere. Typed literals (`date '2020-01-01'`, `uuid '...'`, `interval '1 day'`) and prefixed strings (`N'x'`, `X'41'`, `B'01'`, `E'x'`, `_utf8'x'`) are read only in the dialects that have the form (verified live: PostgreSQL has the typed ones, MySQL only `DATE`, `TIME` and `TIMESTAMP`; SQL Server and SQLite none); elsewhere `date 'x'` is the column `date` with the alias `'x'`. A word an engine can read as a column although SQL takes it for a constant (`user`, `unknown`, `true`, `localtime`, `current_role`, `value`, ..., per dialect) is a column mention where the engine reads it as one. On PostgreSQL `@` is the prefix operator "absolute value", so `@id` reads the column `id`; `@name` is a parameter only when `name` is in the request's `parameters` (the binder rewrites exactly those to `$n`). T-SQL `$IDENTITY`, `$ROWGUID` and `$action` are refused. Refused: a cast to `regclass` and the other `reg*` types (quoted or not), `IN <table>` (SQLite), typed literals the checks do not know, ODBC escapes.
+- **Names** match `AllowedObjects` the way the engine resolves them (verified on live servers): a pattern with a dot matches a name of as many parts, `*` never crosses a dot, a pattern without one matches the last part (a table of that name in any schema or database). PostgreSQL folds an unquoted name to lower case and compares a quoted one exactly (`"Users"` is not `users`); MySQL compares exactly (table names are case-sensitive on Linux); SQL Server and SQLite ignore ASCII case, and SQL Server ignores spaces at the end of a name. A wildcard pattern (`*`, `c*`, `sys.*`) never allows a system catalog or information schema (`sys.*`, `information_schema.*`, `pg_catalog.*`, `pg_*`, `mysql.*`, `performance_schema.*`, `sqlite_*`, SQL Server's `sysobjects` family): they need an exact entry (`sys.columns`).
+- **Non-ASCII names are refused.** On a restricted source an identifier (quoted or not, in any position: column, table, alias, function) that holds a character outside printable ASCII is refused in every dialect, with a message that names it (`Names with non-ASCII characters cannot be checked on a restricted source; this source restricts what may be read`): SQL Server's collations read small capitals, `ß`, `æ`, `œ`, `þ` and thousands of ignorable code points as plain letters, and other engines fold in their own ways, so a rule by spelling cannot tell what the engine resolves. A rule may itself spell a name with such characters (`MaskColumns = ["prénom"]`): exactly that name, code point for code point with no folding, is then accepted and treated per the rule. **Cost:** a source whose schema uses non-ASCII table or column names must list each such name exactly in its rules, or use `Masking = Results` (which never refuses text), or no restriction. Identifiers longer than the engine keeps (PostgreSQL 63 bytes, which it cuts silently; MySQL 64 characters; SQL Server 128) are refused too.
+- **Aliases are names too.** A select-item alias, table alias, derived-table alias or CTE name equal to a masked or dropped column's name is refused on a source that masks.
+- **Limits**: nesting (parentheses, subqueries, calls, `CASE`) deeper than 64 steps is refused instead of read (each nested call counts two); the text may be at most 100,000 characters, and reading it takes time linear in its length.
+- Function lists stay deny-lists (see "What these checks cannot stop"), and views and functions are the documented limit: a function or view named in an accepted query reads what it reads.
+
+#### Masking modes
+
+`Masking` on the source options chooses what a source does with `MaskColumns` and `DropColumns` (an undefined value is a configuration error: `Register` throws an `ArgumentException`; `GET /sources` and the MCP `data_sources` tool report the effective mode of a source that has rules, as `off`, `results` or `strict`):
+
+| Mode | Query text | Result columns |
+|---|---|---|
+| `Strict` (default when the source has rules) | refuses what the checks cannot follow (everything above) | masked or dropped by name |
+| `Results` | never refused because of a mask or drop | masked or dropped by name, in every operation (execute, browse, export, describe, relations, MCP) |
+| `Off` | never refused | rules ignored (kept in the configuration, not applied) |
+
+`Results` is a convenience, not protection: an alias or an expression returns the real value (`SELECT email AS e` shows it), and a browse sort or a filter on a masked column is allowed and its order leaks (the values still come back masked). Browse `sort` and `fields` on a masked column are refused in `Strict` only. `AllowedObjects` and read-only are separate and unaffected by the mode.
 
 ```csharp
 cli.AddDataExplorerPostgres(connectionString, o =>
@@ -1189,6 +1230,309 @@ cli.AddDataExplorerPostgres(connectionString, o =>
 ```
 
 A SQL query can use named parameters: `Query = "SELECT * FROM orders WHERE region IN (@regions) AND placed >= @from"`, `Parameters = { regions: ["north", "south"], from: "2026-12-01" }`. `@name` outside strings, quoted names and comments is bound as a value (never pasted into the text); an array expands to a list (an empty one to `NULL`); a name without a value fails with `ErrorCode = "missing_parameter"`. The PostgreSQL, SQL Server, MySQL and SQLite sources bind them through `DataExplorerParameterBinder.Bind(query, parameters, style)` (`SqlParameterStyle.Dollar` for `$1`, `Question` for `?`, `Named` for `@name`; `@@x` is left alone), which a custom SQL provider can use too; a query sent without parameters runs as written.
+
+#### Parameters a statement declares itself
+
+`@name` is a parameter only when the statement does not declare or assign it. A name that is declared (`DECLARE @x int`), assigned (`SET @x = 1`, `SET @x += 1`,
+T-SQL `SELECT @x = col FROM t`, MySQL `SELECT @x := 1`) or filled (`SELECT 1 INTO @x`) is the statement's own variable: it stays in the SQL as written, needs no value
+(never `missing_parameter`) and compares without regard to case. A value supplied for such a name is not used and the answer's `messages` say so:
+`The value given for @x is not used: the statement declares or assigns @x itself.` (one per name, in the order the statement first writes them). `@@name` is never a parameter,
+PostgreSQL (`$1`) has no such names, parentheses nest (a `SET` or `SELECT` inside a subquery starts no list of the outer statement) and a script is read as a whole, so a name one of its statements
+declares is not a parameter in the others. `DataExplorerParameterBinder.DeclaredNames(query, style)` and `IgnoredParameterMessages(...)` expose the rule to a custom SQL provider.
+The shared vectors are `2026-12-27-sql-declared-names-vectors.json` of the web-cli specs.
+
+#### Query length
+
+A query text may have at most 100,000 characters (`DataExplorerPolicy.MaxQueryLength`). `execute`, `explain`, `export` (by query) and the write confirmation's count queries check it first, before the text is split or read in any other way, and refuse a longer text with `errorCode: "query_too_long"`: HTTP 200 with `success: false` on `execute` (like its other refusals), 413 `{ error, errorCode }` on `explain` and `export`. A `query` that is not a string is 400. A saved query keeps its own limit of 100,000 characters.
+
+#### The workbench routes
+
+Under `/api/qcli/data-explorer`, besides `sources`, `schema` and `execute`: `GET objects` (a page of the source's objects), `GET objects/describe`, `POST objects/browse`, `POST objects/count`, `POST explain`, `POST cancel` (a `requestId` of the caller's own run, 204), `POST export` and the saved query routes below. A provider implements as many of the optional members as its database allows (`Capabilities`, `ListObjectsAsync`, `ResolveObjectAsync`, `DescribeObjectAsync`, `BrowseObjectAsync`, `CountObjectAsync`, `ExplainAsync`, `ExecuteBatchAsync`, `ExportRowsAsync`, `ListRelationsAsync`, `DescribeAccessAsync`); an operation the provider lacks answers `not_supported`, and an object a client names reaches the provider only when the source's own list holds it and `AllowedObjects` allows it. `GET sources` reports `kind`, `terms` (a relational source with the dialect `postgres` or `mssql` names its namespace term `schema`; an explicit `Terms` wins whole), `capabilities` and the row limit of each source.
+
+`POST export` streams a CSV, JSON or NDJSON file of at most `ExportMaxRows` rows. It only reads: a query that is not a read answers `not_supported` ("Only a query that reads can be exported") and several statements `single_statement`, both as an HTTP 200 JSON body `{ success: false, error, errorCode }` and never a file; a client checks the content type before it saves. A refusal with a status of its own (`query_too_long` is 413) answers it as JSON too. CSV takes its columns from the first 500 rows; use JSON or NDJSON for documents with varying fields.
+
+A provider may answer several result sets for one statement (`DataExplorerResult.Results`); each set goes through the same row cap, masking and column policy, and the top level mirrors the first.
+
+A text of several SQL statements runs as one request when the provider can run a batch: every statement is checked on its own before any runs, and a failure stops the rest. The statements that did not run are still in the answer: each is a result set with `error: "Not run: an earlier statement failed"`, the failing one carries the database's message, and the request is `success: false` (a script that is rolled back says so). A write needs a token: see "Confirming a write". `parameterTypes` sends numbers a double cannot hold: see "Exact numbers". Every request body (also of the MCP endpoint) is limited to 1 MB (413 `{ error: "request body too large" }`), a body with a repeated JSON key is 400, a `statement` of `1.0` or `1e0` is read as 1 (`1.5`, `-1` and `1e400` are 400), and an unexpected failure is 500 `{ error }` with a scrubbed message and no stack trace.
+
+#### Status codes
+
+ A missing or wrongly typed field is 400 `{ error }` (`page` at least 1, a `cursor` of at most 512
+characters, `requestId` at most 128). A refusal that is about the caller or the target has its own status: 403
+`forbidden` (also an export without `exportPermissions`), 404 `unknown_source` and `unknown_object` (an object the
+list does not hold, or that `allowedObjects` hides), 409 `duplicate_request` (the same caller's `requestId` is still
+running), 413 `query_too_long` (on `/explain` and `/export`), 429 `rate_limited`; these answer `{ error, errorCode }` (on `/execute` only 403 and 429 answer `{ error }`,
+as before, an unknown source still answers 200 with `success: false`, and so does `query_too_long`). Every other refusal (`not_supported`,
+`read_only`, `object_not_allowed`, `masked_column`, `single_statement`, `cancelled`, `timeout`, `invalid_parameter`, `confirmation_required`, a provider's error) is
+400 `{ error, errorCode }` on the GET routes and 200 with `success: false` on the POST routes, like `/execute`.
+Messages are the provider's or the policy's text, never a stack trace or a connection string: one scrubber masks `scheme://user:pass@host`, `password=`, `pwd=`, `secret=`, `token=`, `api key=` and `authorization:` values and `Bearer`, `Basic` and `ApiKey` tokens (`***`) in every error message, audit note, relations note and 500 answer, whichever provider produced it. A browse sorted by a masked column is `masked_column`; a sort by a field that describe does not list is `not_supported`; the fields a browse reads come from the server, never from the client. The rate limit counts one
+query per operation (a script is one, the estimates of a confirmation are free) and does not count listing objects.
+
+#### Confirming a write
+
+A request from the API or MCP that holds a statement that changes data is not run on its first call. The server answers
+`success: false`, `errorCode: "confirmation_required"` and `confirmation`: `statements` (each with `statement`, `kind`,
+`object?` and `estimatedRows?`, counted without running the write) and a `token`. After the person has seen them, the
+client sends the same request again with `confirmationToken`. Nothing else makes a write run: `confirmed: true` and
+`confirmWrites` are ignored, so a request that sends only `confirmed: true` gets a fresh `confirmation_required`.
+
+- **What a token is.** Opaque (`v1.<expiry>.<nonce>.<signature>`), signed with HMAC-SHA256, valid for 5 minutes and single
+  use. It belongs to one request: the same caller (the API token, else the user, else the client address), the same source,
+  the same statements (a script has one token for its whole text), the same `parameters` and the same `parameterTypes`. A token
+  for other text or parameters, for another source or caller, a used one and an expired one are each refused with a new
+  `confirmation_required` and a new token.
+- **What needs none.** Reads, and statements that only assign or declare the statement's own `@name` variables (see "Read-only
+  sources"). A plugin that calls `ICliDataExplorerService` in process is trusted and is not asked. `/explain` and `/export` never run a write.
+- **Several copies of the server.** The signing key is made when the process starts, so a token works only on the copy that
+  issued it. A deployment of several copies behind a proxy sets the plugin setting `confirmationSecret` (a secret; set it
+  on the Config page, or `config set data-explorer.settings.confirmationSecret <value>`, then a restart) to the same value on each copy: a token is then valid on any copy and single use on the copy that receives
+  it. The set of used tokens is in memory, so a restart means confirming again.
+- **Breaking change.** Before this release a write on a writable source ran on the first call, on the REST API and over MCP.
+  A script, a CI job or an AI client that writes has to read the token of the first answer and send it back.
+
+First call (nothing runs):
+
+```bash
+curl -s -X POST "$SERVER/api/qcli/data-explorer/execute" \
+  -H "Authorization: Bearer $QCLI_TOKEN" -H "Content-Type: application/json" \
+  -d '{"source":"crm","query":"DELETE FROM orders WHERE status = @status","parameters":{"status":"void"}}'
+```
+
+```json
+{
+  "success": false,
+  "source": "crm",
+  "error": "This request changes data and needs confirmation",
+  "errorCode": "confirmation_required",
+  "confirmation": {
+    "statements": [
+      { "statement": "DELETE FROM orders WHERE status = @status", "kind": "delete", "object": "orders", "estimatedRows": 12 }
+    ],
+    "token": "v1.m5k2x9ab.3f9c1d7a5e2b4c60a1d8e7f2.9b1e...(64 hex characters)"
+  }
+}
+```
+
+Second call, after the person agreed: the same source, text and parameters, plus the token of that answer.
+
+```bash
+curl -s -X POST "$SERVER/api/qcli/data-explorer/execute" \
+  -H "Authorization: Bearer $QCLI_TOKEN" -H "Content-Type: application/json" \
+  -d '{"source":"crm","query":"DELETE FROM orders WHERE status = @status","parameters":{"status":"void"},"confirmationToken":"v1.m5k2x9ab.3f9c1d7a5e2b4c60a1d8e7f2.9b1e..."}'
+# { "success": true, "source": "crm", "columns": [], "rows": [], "affectedRows": 12, ... }
+```
+
+Over MCP the tools `data_query` and `data_saved_run` do the same. The first `tools/call` is answered, not as an error, with a
+text that starts `NOT EXECUTED` and the same `confirmation` in the structured content; the second call repeats the
+`arguments` and adds `confirmationToken` (`confirmed` stays in the tool schema as deprecated and is ignored):
+
+```json
+{ "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+  "params": { "name": "data_query", "arguments": {
+    "source": "crm", "query": "DELETE FROM orders WHERE status = @status", "parameters": { "status": "void" },
+    "confirmationToken": "v1.m5k2x9ab.3f9c1d7a5e2b4c60a1d8e7f2.9b1e..." } } }
+```
+
+The web CLI does both calls with `--yes` (without it a script stops with exit status 2 and prints the statements); the
+Console shows the statements and sends the token when the person presses "Run anyway".
+
+#### Exact numbers: `parameterTypes`
+
+A JSON number is a double. A client sends an integer beyond 2^53, or a decimal with more than 15 significant digits, as a string
+together with `parameterTypes` (on `/execute`, `/explain` and `/export`):
+
+```json
+{ "source": "ledger", "query": "SELECT * FROM entries WHERE id = @id AND amount = @amount",
+  "parameters": { "id": "9007199254740993", "amount": "12345678901234567890.12" },
+  "parameterTypes": { "id": "integer", "amount": "decimal" } }
+```
+
+- The type names are `text`, `integer`, `decimal`, `number`, `boolean`, `date`, `datetime`, `null` and `json`; another name is a 400 `{ error }`.
+  Only `integer`, `decimal` and `number` change how a value is bound, and only for a string (a JSON number is bound as it is; an
+  array is converted item by item).
+- The literal is `[+-]?digits` for `integer` and `[+-]?(digits[.digits*]|.digits)` for `decimal` and `number`, with no exponent;
+  blanks around it are ignored.
+- The string is bound as an exact numeric of the database: PostgreSQL `$n::int8` or `$n::numeric`, MySQL `CAST(? AS SIGNED)` or `CAST(? AS DECIMAL(65,s))` (`s` is the digits after the point, at most 30), SQL Server `CAST(@p AS bigint)` or `CAST(@p AS decimal(38,s))`, SQLite a 64-bit integer or the text (SQLite has no exact decimal).
+- A value that is not a literal of its type, or that the database cannot hold (MySQL more than 65 digits, SQL Server more than 38,
+  SQLite beyond 64 bits), is refused with `errorCode: "invalid_parameter"` and the message `Invalid parameter @name: ...`.
+- `parameterTypes` is part of what a confirmation token covers. The MCP tools have no `parameterTypes` input (a string parameter is bound as text). MongoDB reads `NumberLong("...")` and `NumberDecimal("...")` in the
+  query text instead; Redis and Elasticsearch have no parameters.
+
+#### Capabilities
+
+`GET sources` tells what a source supports, so a client shows only what works: `objects`, `describe`, `browse` (`false`, `"page"` or `"cursor"`), `browseSort`, `count`, `explain`, `cancel`, `multipleResults`, `parameters`, `export` (the caller may export), `savedQueries`, `manageSavedQueries`, `relations` and `access`. A provider sets its own in `Capabilities`; the executor fills the rest from the members it implements.
+
+What each provider of this server declares (`export` is about the caller, not the provider: it is true when the caller may export):
+
+| Provider | objects, describe | browse | count | explain | cancel | several statements | parameters | relations | access |
+|---|---|---|---|---|---|---|---|---|---|
+| SQLite | yes | page, sort | exact | tree (`EXPLAIN QUERY PLAN`) | `database` | yes | yes | yes | yes |
+| PostgreSQL | yes | page, sort | exact, or an estimate | tree (`EXPLAIN (FORMAT JSON)`) | `database` | yes | yes | yes | yes |
+| MySQL | yes | page, sort | exact, or an estimate | tree (`EXPLAIN FORMAT=JSON`) | `database` | yes | yes | yes | yes |
+| SQL Server | yes | page, sort | exact, or an estimate | tree (showplan XML) | `database` | yes | yes | yes | yes |
+| MongoDB | yes (fields are sampled) | page, sort | estimated (exact for a view) | `find` and `aggregate` | `database` | no | no | no | yes |
+| Redis | yes (keys; describe adds type, TTL, size) | cursor, no sort | exact | no | `request` | no | no | no | yes (no per-key rows) |
+| Elasticsearch | yes (indices; describe reads the mapping) | page, sort | exact (`_count`) | `_search` requests | `request` | no (one search can answer two sets) | no | no | yes |
+
+The Node and Python servers declare the same, except that on Node the SQLite source is `cancel: request` (Node's SQLite driver cannot interrupt a running statement, so the server stops waiting); here it is `database` (`sqlite3_interrupt`). A third-party provider declares only what it has, or sets `Capabilities` (`DataExplorerCapabilityHints`).
+
+#### Relations and access
+
+Two read-only operations describe a source for people and tools: the diagram of its tables and who the connection is. Both are listed in
+`GET /sources` as `capabilities.relations` and `capabilities.access`, both need `data:query` (and the source's `RequiredPermissions`), count against
+the source's rate limit, are audited (`data_relations`, `data_access`) and are switched off per source with `Relations = false` or `Access = false`
+(the routes then answer 400 `not_supported`). A provider offers them through the optional members `ListRelationsAsync` and `DescribeAccessAsync` of
+`IDataExplorerProvider` (default interface methods that answer `null`); the server detects a real implementation.
+
+- `GET /relations?source=&namespace=&q=&limit=` answers `{ source, truncated, total, objects, relations }`: the objects named as `/objects` names them (sorted by
+  name), each with its fields (`name`, `type`, `nullable`, `key`: `primary`, `unique`, `foreign`; at most 60 fields, key fields first, `moreFields`
+  counts the rest), and the foreign keys among them (`from` and `to` with their fields in key order, `onDelete`, `onUpdate`). `limit` is 1 to 500 (default 200);
+  `truncated` says the limit cut the list and `total` counts the objects that matched the filters before the limit. `AllowedObjects` leaves objects
+  out, `MaskColumns` and `DropColumns` leave fields out, and a relation with an end that is not listed or over a hidden field is left out.
+- `GET /access?source=&q=&page=&size=&refresh=` answers the account (`name`, `host`, `database`, `superuser`), its `roles`, the `server`, `readOnlySource`,
+  a `summary` (`read` and `write`: `all`, `some`, `none` or `unknown`; `ddl` and `admin`: `yes`, `no` or `unknown`), the per-object `objects { items, total }`
+  (only objects the account has a privilege on and `AllowedObjects` allows), the `grants` and `notes`. A catalog question that fails does not fail the
+  answer: its words become `unknown` and a note says why. The answer is kept 60 seconds per source (`refresh=true` reads again). `roles` and `grants`
+  need `data:manage`: without it they are left out and `grantsHidden: true` says they exist.
+
+How each engine decides the summary is in its plugin's README. The MCP tools `data_relations` and `data_access` answer the same.
+
+#### Cancel
+
+`POST /cancel` stops a running request by the `requestId` the client sent with it (`/execute`, `/explain`, browse and
+export take one). A client that disconnects before the answer ended stops its request too: `/execute`, `/explain`,
+browse, count and `/export` pass an abort signal to the provider. A stopped run answers `errorCode: 'cancelled'`, a run
+past its timeout `timeout`. The capability `cancel` tells what stopping does: `database` means the provider cancels
+the query on the database (PostgreSQL through Npgsql's cancel request, MySQL `KILL QUERY`, SQL Server `SqlCommand.Cancel`, MongoDB `killOp`, SQLite `sqlite3_interrupt`), `request` means the server
+stops waiting and abandons the work (Redis and Elasticsearch). The
+requests that are running are kept in the memory of one server process. With several copies of the server behind a
+proxy, `/cancel` can reach another copy and answer 404, so clients abort their own request first: the copy that runs
+the query sees the disconnect and stops it. Behind a proxy that hides a disconnect, cancel may only stop the waiting.
+A 404 from `/cancel` is not an error for a client.
+
+#### Export
+
+`POST /export` streams the rows as a download. The server checks the request first (permissions, objects, read-only
+rules, one statement) and sends the status line and headers only when the first rows, or a successful empty result,
+are ready, so a refusal is still a JSON error with its status (the answer then has `Content-Type: application/json`
+and no `Content-Disposition`). A failure after the first rows ends the stream and drops the connection, so the client
+sees a broken download and not a silently short file. Headers: `Content-Type` (`text/csv; charset=utf-8`,
+`application/json` or `application/x-ndjson`), `Content-Disposition: attachment; filename="<source>-<yyyyMMdd-HHmmss>.<ext>"`
+(UTC; the source name keeps only letters, digits, `-` and `_`), `X-Qcli-Export-Max-Rows` (the source's `ExportMaxRows`)
+and `Cache-Control: no-store`. The export stops at `ExportMaxRows` rows, so a client that received exactly that many
+knows there may be more. The column policy applies, and the audit log gets a `data_export` entry.
+
+Only a query that reads can be exported, on every source, whatever its `readOnly`: a statement that writes (an
+`INSERT ... RETURNING`, an `UPDATE`, a MongoDB `insertOne`) answers `errorCode: 'not_supported'` with "Only a query that
+reads can be exported", and a text of several statements answers `single_statement`; both are a JSON body, not a file.
+
+- CSV: RFC 4180 with a UTF-8 byte order mark, a header row and `\r\n` line ends. A null is an empty field, objects and
+  arrays are JSON text, bytes are their base64 text. Spreadsheet injection guard: a text cell that starts with `=`,
+  `+`, `-`, `@`, a tab or a carriage return is written with a single quote in front (`'=1+1`), so a spreadsheet shows it
+  as text and does not run it as a formula. A text that is a plain number (64-bit integers and decimals travel as
+  strings) is left as it is. A result with no rows is only the byte order mark. CSV cannot change its columns midway:
+  the header is fixed by the first chunk, and a value for a column that is not in it is dropped (the export still
+  succeeds). CSV takes its columns from the first 500 rows; use JSON or NDJSON for documents with varying fields.
+- JSON: one array with one object per line. Rows that are arrays become objects keyed by column name; a repeated name
+  gets the suffix `_2`, `_3`. The keys of each row are its own, with no fixed column list, so a field that first
+  appears in a later chunk is exported. An empty result is `[]`.
+- NDJSON: one such object per line, keyed the same way.
+
+#### Bounded reads
+
+The row cap bounds what the server reads from the database, not only what it returns, so a result is never read into memory in full
+(`truncated: true` says the cut). A source without `MaxRows` returns at most 1000 rows to the API and MCP. A trusted call from a
+plugin (the reports plugin through the data explorer service) is not capped unless the source or the call sets `MaxRows`, except on
+MongoDB, which keeps its default of 1000 rows for every caller. What each engine does:
+
+| Engine | How a read is bounded |
+|---|---|
+| PostgreSQL | a server-side cursor (`DECLARE CURSOR`, `FETCH FORWARD` of at most `MaxRows + 1`); `PlainAsync` and `ReadSetAsync` stop materialising at the limit and Npgsql discards the rest |
+| MySQL | the reader stops after `MaxRows + 1` rows and the statement is killed (`KILL QUERY`) |
+| SQL Server | the reader stops after `MaxRows + 1` rows and `SqlCommand.Cancel` runs |
+| SQLite | the reader stops at `MaxRows + 1` |
+| MongoDB | `find` and `aggregate` read `limit + 1` documents through the cursor; `distinct` takes `MaxRows + 1` of what the server returned (the server's own 16 MB document limit bounds it); `maxTimeMS` on every call, writes included |
+| Redis | commands rewritten or clamped (below); a string is read as `GETRANGE 0 1048575` (1 MiB) and flagged `truncated` with a message; `HGET` and `HMGET` refuse a field over 1 MiB; `XREAD BLOCK` is refused and `XREAD` reads at most 20 streams |
+| Elasticsearch | an explicit `size` is lowered to `MaxRows + 1`; the client buffers at most 64 MiB of an answer; an export drops `scroll` and `aggs` |
+
+An export is bounded by `exportMaxRows` (`ExportMaxRows`). Redis commands that could answer without limit are rewritten to cursor forms or clamped: `HGETALL`, `HKEYS` and `HVALS` run as `HSCAN`
+loops (`COUNT 1000`) until the cap, `SMEMBERS` as `SSCAN`, `KEYS <pattern>` as `SCAN MATCH` (at most 2000 steps), `LRANGE`, `ZRANGE`
+and `ZREVRANGE` get a stop of at most the start plus the cap (negative indexes are resolved with `LLEN` and `ZCARD`), `ZRANGEBYSCORE`,
+`ZREVRANGEBYSCORE` and `ZRANGEBYLEX` get `LIMIT 0 <cap + 1>`, `XRANGE`, `XREVRANGE` and `XREAD` get `COUNT`, the `COUNT` of a scan is at
+most 10,000, `SRANDMEMBER` is clamped and a `LPOP` or `RPOP` with a count above the cap is refused. A batch of statements that fails
+or is cut reports every statement that did not run (see "Execute"). Every POST body is limited to 1 MB (413), and a query text to
+100,000 characters.
+
+#### Saved queries
+
+Saved queries are private to their owner until someone with `data:manage` shares them (then everyone who may use the source sees them, an any-source query is seen by everyone who may use a source of its language). `GET`, `POST` `saved-queries` and `GET`, `PUT`, `DELETE` `saved-queries/{id}`; an update carries the `version` it read and answers 409 `{ error, errorCode: "version_conflict", current }` when the stored one moved on. The setting `savedQueries` of the data explorer entry chooses where they are kept: `auto` (the database when the package `Qodalis.Cli.Plugin.DataExplorer.EfCore` is added with `cli.AddDataExplorerEfCore(...)`, else a JSON file `saved-queries.json` in the plugin's data directory), `memory`, `json`, `database` (the server refuses to start unless the EF Core package is added) or `off` (no saved queries: the routes answer 404 and the sources say `savedQueries: false`).
+
+#### MCP tools of the data explorer
+
+With `cli.AddMcp()` the data explorer is also a set of 18 MCP tools, defined by the shared file `mcp-data-tools.json` of the web-cli specs (the Node, .NET and Python servers list
+the same names, descriptions and input schemas; a test compares them). They run through the same executor as the routes, so permissions, `RequiredPermissions`, read-only rules, allowed
+objects, masked columns, rate limits, timeouts and the audit apply unchanged, and each tool needs `data:query`. An answer is the REST answer as structured JSON (a big integer stays a string);
+a failure is a tool error whose structured content is `{ error, errorCode? }` (a refused saved query also has `status`). A statement that changes data never runs without the `confirmationToken` of its own preview (`confirmed` is deprecated and ignored): the first
+call answers (not as an error) with `NOT EXECUTED` and what it would change.
+
+| Tool | Does | Hints |
+|---|---|---|
+| `data_sources` | Lists the sources the caller may use with kind, terms and capabilities | read-only |
+| `data_schema` | Tables and columns of a source | read-only |
+| `data_query` | Runs a query or script (`parameters`, `statement`, `requestId`, `confirmationToken`) | destructive |
+| `data_objects`, `data_describe`, `data_browse`, `data_count`, `data_explain` | Objects, one object's fields and indexes, a page of rows, a row count, a query plan | read-only |
+| `data_relations`, `data_access` | The diagram and the connection's permissions (above) | read-only |
+| `data_cancel` | Stops a running request by its `requestId` (only the caller's own) | not read-only, not destructive |
+| `data_export` | Rows as text (`csv`, `json`, `ndjson`; `maxRows` up to 10000, default 1000; the source's export limit and permissions apply) | read-only |
+| `data_saved_list`, `data_saved_get` | Saved queries the caller may see | read-only |
+| `data_saved_create` | Saves a query (private; shared needs `data:manage`) | none |
+| `data_saved_update`, `data_saved_delete` | Changes (with the `version`) or removes a saved query | destructive |
+| `data_saved_run` | Runs a saved query by `id` or `name` (the caller's own wins over a shared one); a write needs the `confirmationToken` of its preview | destructive |
+
+The saved query tools are listed only when the server keeps saved queries. Earlier versions listed `data_sources`, `data_schema`, `data_query`, `data_objects`, `data_describe`, `data_browse`,
+`data_count` and `data_explain` with shorter descriptions: the names and inputs are the same, no old input was dropped, so there are no deprecated aliases to keep.
+
+#### Server command
+
+The data explorer registers the server command `data` whenever a source is added (`AddDataExplorerProvider`, `AddDataExplorerSql`, ...; nothing else to set up, unless the host registered a command named `data` itself). It is the data explorer for anything that runs **server commands**: the web terminal through `/api/v1/qcli/execute`, scripts, and an AI plugin that executes server commands. The web CLI plugin [`@qodalis/cli-data-explorer`](https://www.npmjs.com/package/@qodalis/cli-data-explorer) runs in the browser and is the terminal UI of this command: its primary form is `data <command> <source> <rest...>` (`data [--server <name>]` opens a console on a source; `data-explorer` is its deprecated alias), and it runs this server command through the engine when the server has it and falls back to the HTTP API when not; `data` itself runs on the server, as the calling user. It needs `data:query`, and every sub-command goes through the same functions as the `data_*` MCP tools (`DataExplorerFacade`, also in DI), so the source's permissions, `AllowedObjects`, masks, read-only rule, row cap, rate limit and audit are the REST routes' (`grants` and `roles` of `data access` only for a caller with `data:manage`; a shared saved query only with `data:manage`). The MCP endpoint lists the 18 `data_*` tools instead of a second set of tools for the command.
+
+```text
+data sources
+data schema <source>
+data objects <source> [--search <text>] [--namespace <name>] [--kind <type>] [--page <n>] [--size <n>] [--cursor <c>]
+data describe <source> <object>
+data count <source> <object>
+data browse <source> <object> [--fields a,b] [--sort <field> [--desc]] [--page <n>] [--size <n>] [--cursor <c>] [--request-id <id>]
+data query <source> <text...> [--param name[:type]=value ...] [--max-rows <n>] [--statement <n|all>] [--request-id <id>] [--confirm <token>]
+data explain <source> <text...> [--param ...] [--request-id <id>]
+data cancel <requestId>
+data export <source> (<text...> | --object <name>) [--format csv|json|ndjson] [--max-rows <n>] [--param ...] [--request-id <id>]
+data relations <source> [--namespace <name>] [--search <text>] [--limit <n>]
+data access <source> [--search <text>] [--page <n>] [--size <n>] [--refresh]
+data saved list [--scope mine|shared|all] [--source <name>] [--search <text>] [--page <n>] [--size <n>]
+data saved show <id>          (alias: get)
+data saved create <name> <text...> [--source <name>] [--language <l>] [--description <t>] [--shared] [--param name=value ...]
+data saved update <id> [--name <n>] [--query <text>] [--source <name> | --clear-source] [--language <l>] [--description <t>] [--shared] [--param ...] [--expected-version <n>]
+data saved delete <id>
+data saved run (<id> | --name <name>) [--source <name>] [--param ...] [--max-rows <n>] [--statement <n|all>] [--request-id <id>] [--confirm <token>]
+```
+
+Every sub-command takes `--json`. `help data` and `help data <sub-command>` show the options and examples.
+
+```bash
+data query crm "select id, email from users where id = @id" --param id:integer=9007199254740993
+data query crm "select count(*) as n from orders" --json
+data export crm "select id, total from orders" --format csv --max-rows 500
+data browse crm users --sort created --desc --size 20 --fields id,email
+```
+
+- **Output** is output v2: a result set is a table whose headers carry the column types (`id (int4)`), several result sets follow one after another, a `Truncated` note says when the row cap cut the rows, `describe`, `count` and `access` are key-value blocks and tables, `explain` a tree or code, `export` the content as a code block (at most `--max-rows` rows, default 1000, up to 10,000; large exports belong to `POST /api/qcli/data-explorer/export`, which streams a file). Text from the database is written with control sequences spelled out (`\x1b`), never sent to the terminal. Errors name the code (`read_only: ...`) and never carry a connection string.
+- **`--json`** prints exactly the JSON the matching REST route answers, nothing else (a 64-bit integer or a decimal stays the string the API sends); for `export` it is `{ source, format, rows, truncated, maxRows, content }`, for `cancel` and `saved delete` the MCP tools' answer (the routes answer 204).
+- **Exit codes:** 0 done; 1 failed or refused (`forbidden`, `read_only`, `masked_column`, `invalid_parameter`, an unknown source, ...); 2 a statement that changes data needs confirmation, or the command line is wrong (a missing argument, an unknown option value, a malformed `--param`). `DataCommandExit` has the three values.
+- **Parameters:** `--param name=value` is text; `--param name:type=value` names one of `text`, `integer`, `decimal`, `number`, `boolean`, `date`, `datetime`, `null`, `json` (`boolean` takes `true` or `false`, `json` a JSON value, `null` no value). An `integer`, `decimal` or `number` stays text on the wire and is bound exactly (beyond 2^53, or more than 15 digits); a value that is not of its type is `invalid_parameter`. Give each name once.
+- **Writes:** identical to REST. A request that changes data is **not run**: the exit code is 2, the output lists the statements, the token and the command line to run (`... --confirm <token>`), and `--json` prints the `confirmation_required` answer with `confirmation.token`. Run the identical source, text and parameters with `--confirm <token>` (single use, 5 minutes, bound to the caller); another text, another caller or a used token is refused. There is **no `--yes`** on the server: a client (a terminal UI, an agent) makes the two calls itself after the person agreed; `--yes` is a usage error.
+- **Cancel:** `--request-id <id>` names a run so `data cancel <id>` (same caller) stops it; the cancellation token of the request itself (the client went away) stops the running data request as well.
+- **Help text is English:** server commands have no translation mechanism.
 
 #### The data explorer service for plugins
 
@@ -1212,6 +1556,82 @@ var result = await explorer.ExecuteAsync(new CliDataExplorerRequest
 ```
 
 `ExecuteAsync` goes through the same executor as the API (permissions, rate limit, allowed objects, masked columns, row cap, audit) and is always read-only, whatever the source's own `ReadOnly`: a write answers `ErrorCode = "read_only"`. It never throws for a refused, failed or cancelled query (`Query cancelled`): see `Success`, `Error` and `ErrorCode`. A timeout or a cancel stops waiting for the driver.
+
+#### Writable sources
+
+A source that must change data sets `ReadOnly = false`. Everything else still applies: allowed objects, masks, the rate limit, the timeout, the row cap and the audit. A request that holds a statement that changes data is answered with `confirmation_required` and the statements (with the rows each would touch, counted without running it) until the client repeats it with the `confirmationToken` of that answer (see "Confirming a write"). The Console, the web CLI and the MCP tools all do this.
+
+What counts as a write: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, DDL and the other statements that change data or settings. A statement that only assigns or declares the statement's own `@name` variables (`SET @x := 2`, `SET @a = 1, @b = 2`, `DECLARE @x int`) is as severe as its values, so it needs no token when they only read (`SET @x = sleep(1)` stays a write, and so does `SET @x := 2; DELETE FROM t`, which has one token for the whole text). Every other `SET` is a write: `SET GLOBAL`, `SET SESSION`, `SET ROLE`, `SET IDENTITY_INSERT`, `SET NOCOUNT`, `@@x`, `SET @x += 1`, `SET @x = 1, GLOBAL y = 2`, a PostgreSQL setting, also in a script (`SELECT 1; SET GLOBAL x = 1`). A `SELECT` that calls a function the checks list as reaching outside the query or holding the connection (`pg_sleep`, `SLEEP`, `WAITFOR`, `set_config`, `nextval`, advisory locks, `dblink`, `pg_terminate_backend` and the like), or that ends in `FOR UPDATE`, is asked about as a possible write (kind `other-write`, no object, no row estimate). A function that is not on the list, a user-defined one included, counts as a read. A write answers `affectedRows` and no rows, a script runs in one transaction that is rolled back when a statement fails, `export` and `explain` never run a write, and `INSERT ... SELECT` into an allowed table can still move data around (see "What these checks cannot stop"). Prefer a database account that may write only the tables the source is for.
+
+```csharp
+cli.AddDataExplorerPostgres(connectionString, o =>
+{
+    o.Name = "crm";
+    o.Description = "CRM database";
+    o.ReadOnly = false;                       // the source may write; the account is the real boundary
+    o.RequiredPermissions = ["data:crm"];     // only people with this permission see the source
+    o.AllowedObjects = ["public.*"];
+    o.MaxRows = 500;
+    o.Timeout = 15000;
+});
+```
+
+#### What these checks cannot stop
+
+The checks read query text and every list they use is a denylist: it misses what extensions and later versions of a database add. What they cannot see, they cannot stop:
+
+- Functions and procedures run code the checks cannot read. A user-defined function (also one in the `WHERE` of a write, which the confirmation count runs first) can read, write or call anything its owner can. Grant `EXECUTE` sparingly.
+- Views, synonyms, inheritance children, foreign tables, Elasticsearch aliases and field aliases read what they point at. Allow a view only if everything under it may be shown.
+- A bare SQL pattern (`orders`) matches that table in any schema, database or linked server (`otherdb.orders`, `srv.db.dbo.orders`). Use qualified patterns (`public.orders`) to pin one.
+- Filters on a masked field are allowed (SQL refuses them, Mongo and Elasticsearch do not): `find({email: /^a/})` and a `term` query tell, row by row, whether a value matches. Grant the field away if that matters.
+- Catalogs and listings show names: `SHOW TABLES`, `SHOW TRIGGERS` (with their bodies), `information_schema` where it is allowed, `GET /_cat/indices` on a source without `AllowedObjects`.
+- Superuser and administrator functions are not all listed (`pg_file_settings`, `pg_hba_file_rules`, `pg_replication_origin_create`, `OPTION (QUERYTRACEON)`, `EXECUTE AS` with IMPERSONATE). Never connect with an administrator account.
+- A mask in SQL works by the name of a result column: a table pattern such as `users.*` names no column of a result and masks nothing (use `AllowedObjects` to hide a table), and a mask on a writable source can be defeated by copying a column into another table with `INSERT ... SELECT`.
+- Writes on a writable source with `AllowedObjects` can reach other tables through `ON DELETE CASCADE`, triggers and `INSERT ... SELECT` into an allowed table followed by a read. Use `ReadOnly = true` (the default) for masked data.
+- "Read-only" is only as strong as the database makes it. On SQL Server it is a transaction that is rolled back, which does not undo `SHUTDOWN`, `KILL`, `DBCC`, `RECONFIGURE`, `BACKUP`, `RESTORE`, sequence steps or a `COMMIT` hidden in a text the checks missed; the other engines have the same kind of gap (DDL that commits, functions outside the transaction). The checks are best effort over text. Give the source a login that is only `db_datareader` (and `DENY` on what must stay hidden) on SQL Server, `SELECT` only elsewhere, when the data matters. Details of what the SQL checks read, and how, are in "How the SQL checks read a text" below.
+- Redis evaluates `KEYS` and `SCAN MATCH` patterns itself: a pattern of many `*` is slow on Redis before 7.0.9, and `KEYS` on a large database blocks Redis. Prefer `SCAN`.
+- A mask works by spelling: a database can read a different spelling, keyword or operator as the masked column (a collation that equates letters, a word that is both a keyword and a column name, PostgreSQL's `@` operator). The checks refuse every name with a non-ASCII character and read the words they know, but a column grant is the only certain mask.
+- Masking is a convenience, not protection, where it cannot follow the text. `Masking = DataExplorerMaskingMode.Results` never refuses query text: only a result column whose name is a rule is masked or dropped, so an alias or an expression returns the real value and a sort or filter on a masked column tells its order (`Masking = DataExplorerMaskingMode.Off` applies no rule). In `Strict`, PostgreSQL reads `u.quote_literal` as `quote_literal(u)`, a whole row as text: the checks refuse the names of the core functions that take a row, and cannot know a user-defined or extension function that does. Every function list (outside the transaction, query text, whole rows) is a deny-list that cannot be complete: the read-only transaction and the database account are the real protection.
+
+Give the source a database account that cannot read or change what must be protected.
+
+#### How the SQL checks read a text
+
+The rules below were checked against live servers (SQL Server 2019 and Azure SQL Edge, MySQL 8.4) and are the same in the Node, Python and .NET servers (the shared vectors pin them).
+
+- **Keywords match on ASCII letters only.** `Aſ` (long s, U+017F), `ı`, `ﬁ` and the Kelvin sign are ordinary letters of a name on every database, never `AS`, `I`, `FI` or `K`.
+- **SQL Server (`Dialect = Mssql`) and a source whose dialect is not known read T-SQL's reserved words with no name rule.** SQL Server never takes a reserved word as an unquoted name and runs a statement after a read with no `;` (`SELECT 1 x COMMIT`, `SELECT 1 KILL 53`, `SELECT 1 SHUTDOWN`, `SELECT 1 DELETE ..t` all run). So a reserved statement word (`INSERT UPDATE DELETE MERGE DROP CREATE ALTER TRUNCATE GRANT REVOKE DENY SET INTO COMMIT ROLLBACK EXEC EXECUTE USE KILL DBCC SHUTDOWN BACKUP RESTORE WAITFOR DECLARE BEGIN IF WHILE RETURN OPEN CLOSE PRINT ...`) at the top level after the first word makes the text a write, as an alias, an operand, after `AS` or after a dot alike. The exceptions are the grammar's: `OFFSET ... FETCH {NEXT|FIRST} ... ROWS ONLY`, `CASE ... END`, and `MERGE` as a join hint (`INNER|LEFT|RIGHT|FULL [OUTER] MERGE JOIN`, `OPTION (... MERGE JOIN|UNION ...)`). A column that is called like one is written `[open]`. Only `SELECT` and `WITH` (and `(` leading to one of them) start a read on SQL Server: `SHOW`, `DESCRIBE`, `EXPLAIN` start a procedure call there, `TABLE` and `VALUES` are syntax errors. A leading `SET NOCOUNT ON;` or `DECLARE ...;` is refused on a read-only source (one statement at a time). The words SQL Server does not reserve (`LIMIT`, `OFFSET`, `WINDOW`, `USING`, `ILIKE`, `LOCK`, `SHOW`, ...) are names there, so `FROM allowed limit, secret` reads two tables.
+- **Characters that databases read differently are refused.** Outside strings, quoted names and comments, a Unicode space (U+00A0, U+3000, U+2028, ...), a zero-width character, a control character other than tab, line feed, carriage return and space, a fullwidth form, a symbol or a combining mark is refused on a read-only source and on a source with `AllowedObjects`, `MaskColumns` or `DropColumns` (the error names the character and its position), and is a write (`other-write`) on a writable one. SQL Server reads most of them as white space, MySQL as part of a name; MySQL's `--` starts a comment only before an ASCII space or control character, so `-- x UNION SELECT ...` after a no-break space runs the `UNION`.
+- **Literals follow the server.** On SQL Server `1e` and `1e+` are complete numbers (`SELECT 1eSELECT 2` runs two statements) and every currency symbol starts a money literal; on MySQL a name may start with digits (`9logs`, `1e`).
+- **Names are compared by spelling, and a name the checks cannot compare is refused.** In query text every identifier with a character outside printable ASCII is refused on a restricted source (a rule that spells such a name accepts exactly that name). The names of a result's columns, which the result mask reads, are compared with a fold (Unicode compatibility form, no combining marks, no case, `ı` as `i`, no trailing spaces), so `Masking = Results` still masks `ｅｍａｉｌ` and `émail` when a database returns them. The database may still read a spelling the checks do not (see "What these checks cannot stop").
+- **Objects.** A SQL Server temporary table is an object named `#name`, and the pattern list decides on it; `##name` (readable by every session) and a name that starts with dots (`..t`, which SQL Server reads) or a table variable (`@t`) are refused on a source with `AllowedObjects`.
+- **"Read-only" is not the same thing on every database.** PostgreSQL and MySQL start a `READ ONLY` transaction, which the database itself enforces. SQL Server has no such transaction: a read-only SQL Server source runs in a transaction that is always rolled back, and a rollback does not undo everything: `SHUTDOWN`, `KILL`, `DBCC`, `RECONFIGURE`, `BACKUP` and `RESTORE` are not transactional, sequence steps (`NEXT VALUE FOR`) and identity values stay, effects outside the database stay, and a `COMMIT` hidden in a text the checks missed ends the transaction, so every statement after it is committed. SQLite's read-only flag (`query_only`) is enforced by the database; Mongo, Elasticsearch and Redis have no transaction at all, and their read-only mode is the policy's list of read operations. For SQL Server the policy reads the text with the rules of T-SQL (above) and refuses what it cannot be sure of, but it is best effort over text: **when the data matters, give the source a login that is only in `db_datareader` (plus `DENY` on what must stay hidden), and an account on the other engines that has `SELECT` only.** The database's own permissions are the boundary; `ReadOnly`, `AllowedObjects`, `MaskColumns` and `DropColumns` are a second layer.
+
+#### Upgrade notes
+
+From a server before the workbench release (1.0.0-beta.N):
+
+- **A write needs the `confirmationToken` of its first answer** (REST and MCP; breaking). `confirmed: true` and `confirmWrites` are ignored; set `confirmationSecret` when several instances serve one deployment. A statement that only sets its own `@name` variables is not a write.
+- **Restricted sources refuse more** (`AllowedObjects`, `MaskColumns`, `DropColumns`; a text that is not refused now still reads nothing it should not): an alias of any kind on a masked column (`email 'x'`, `email 5`, `x = email`), PostgreSQL functional notation of a row (`u.quote_literal`, `u.concat`: a real column named like one of the core row functions is refused as `<alias>.count`, select it unqualified or quote the table), a CTE named like a table it reads, a table or alias named like a clause word, `x IN table` (SQLite), table-taking functions (`CONTAINSTABLE` and the like), ODBC escapes (`{ OJ ... }`) and an unclosed parenthesis in a table list (`This source restricts what may be read, and the checks cannot follow ...`), `FROM option` unquoted, and a recursive CTE with no `RECURSIVE` over an allowed table on PostgreSQL, MySQL or a source with no dialect. New option `Masking` (`Strict` by default, `Results`, `Off`; see "Masking modes"), reported by `GET /sources` as `masking` for a source that has rules.
+- **Restricted sources are read by a recogniser** (breaking): on a source with `AllowedObjects`, or with masks or drops in `Strict` masking, a text the recogniser cannot read is refused (see "What strict mode accepts"): `EXPLAIN` text, `SHOW`, `DESCRIBE`, `TABLE x`, functions in `FROM`, JSON operators and readers on a masked source, `NATURAL JOIN`, alias lists, `FOR UPDATE`, names with non-ASCII characters, a masked column outside a plain item of the outermost select list. It is a best-effort filter over text, not a security boundary. Use `Masking = Results` for a schema with non-ASCII names, or list such names exactly in the rules.
+- **Reserved words as bare names on SQL Server sources** (breaking): on `Dialect = Mssql` (and with no dialect) a reserved T-SQL word used as an unquoted alias, column or table name is a write (`SELECT 1 open`, `SELECT id, execute FROM t`), and only `SELECT` and `WITH` start a read, so `SHOW`, `DESCRIBE` and `EXPLAIN` are not reads there. Write `[open]` or `AS [open]`, set `Dialect`, and use the explain operation for plans; the same texts keep their answers under `Postgres`, `Mysql` and `Sqlite`.
+- **The server command `data` exits with 2** when a statement that changes data needs confirmation and for a usage error (server commands answered 0 or 1 before): read 2 as "not run, repeat with `--confirm <token>`". `data saved update` takes `--expected-version` (`--version` stays an alias); every failure carries the REST `errorCode`.
+- **A browse sorted by a masked column is refused** (`masked_column`), and a statement of a script that did not run is reported as not run, with an error on its result set.
+- **Error messages never carry a secret:** `user:pass@` in URLs, `Password=` values and bearer tokens are replaced by `***` in every answer, audit note, relations note and 500 answer.
+- **Reads are bounded** (see "Bounded reads" and the Redis README): the cap limits what the server reads. A request body over 1 MB is refused (413); the text of a query is logged at Debug only.
+- **`parameterTypes`** sends numbers beyond 2^53 or with more than 15 digits as exact strings; a bad literal is `invalid_parameter`.
+- **Plugin authors: binary compatibility is kept.** `DataExplorerParameterBinder.Bind(string, IReadOnlyDictionary<string, object?>?, SqlParameterStyle)` and the `DataExplorerMcpToolProvider(registry, executor)` constructor are kept as they were. Superseded and marked `[Obsolete]` (they still work): the `DataExplorerController(registry, executor, logger)` constructor (use the one that takes the workbench and the saved query host; the new one is the `[ActivatorUtilitiesConstructor]`) and `DataExplorerController.Execute(DataExplorerExecuteRequest, CancellationToken)` (`[NonAction]`; the route is served by `Execute(CancellationToken)`). New members of `IDataExplorerProvider` are default interface members, so no provider breaks.
+- **Export only reads.** `/export` and `data_export` refuse a query that is not a read, as a JSON body.
+- **MongoDB arguments are read by the shared relaxed reader.** The driver's other shell forms (`NumberInt(...)`, `BinData(...)`, `Timestamp(...)`, `UUID(...)`, `new Date(...)`, `/regex/` literals), identifiers, function calls and expressions are a parse error: write `ISODate("...")`, `ObjectId("...")`, `NumberLong(...)`, `NumberDecimal("...")` and `{ "$regex": "..." }`.
+- **Redis allows one list of 81 commands** (48 reads and 33 writes, the same on the three servers; the list is in the Redis README): `SELECT` is refused (a source is one database), with the server-wide and script commands, 30 commands are new, and a command line is read as redis-cli reads it.
+- **Write results** answer `columns: []`, `rows: []` and `affectedRows`; a `/execute` body that is malformed answers 400 `{ error }`; Redis scores come as `member` and `score`; Elasticsearch `_search` rows start with `_id`, `_index`, `_score`.
+- **The row cap applies to every API and MCP result** (1000 when a source sets no `MaxRows`); trusted plugin calls (the reports plugin) are not capped when the source sets none (MongoDB keeps 1000 for every caller), and a `MaxRows` of the source or of the run still cuts them.
+- **A query text may have at most 100,000 characters**, and the masked-column checks are stricter (alias lists and `*` inside subqueries are refused on a masked source).
+- **New permission `data:manage`** (shared saved queries, roles and grants of `/access`): the administrators group has it through `*`; add it to a group that lists permissions by name.
+- **Needs PostgreSQL 12 or newer** for the catalog queries.
+- **Run the data explorer's account with the least rights it needs:** the checks are a filter over query text (see "What these checks cannot stop").
+
+- **The saved queries database store is a new package,** `Qodalis.Cli.Plugin.DataExplorer.EfCore`; `savedQueries = database` makes the server refuse to start without it.
 
 ## Console extensions
 
