@@ -23,6 +23,36 @@ public sealed class DataExplorerTimingCollection
     public const string Name = "DataExplorerTiming";
 }
 
+/// <summary>
+/// Whether the tests that assert on wall-clock growth run. They run by default, so a developer sees a slowdown at once. On a shared CI
+/// runner (two virtual CPUs, other jobs beside it) a ratio of two timings is not reliable, so they are skipped when the environment
+/// variable <c>CI</c> is set, unless <c>DX_TIMING=1</c>. The hang guards stay: the inputs still run to completion, with a generous bound.
+/// </summary>
+internal static class TimingGate
+{
+    private static bool IsSet(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } v && v is not ("0" or "false" or "False");
+
+    /// <summary>Why the timing tests are skipped, or null when they run.</summary>
+    internal static readonly string? SkipReason = IsSet("CI") && !IsSet("DX_TIMING")
+        ? "wall-clock growth is not asserted on a shared CI runner (set DX_TIMING=1 to run it); the completion tests still run"
+        : null;
+
+    /// <summary>The hang guard: a check that takes this long is stuck, however slow the machine is (generous on CI).</summary>
+    internal static double HangGuardMs => SkipReason is null ? 10_000 : 60_000;
+}
+
+/// <summary>A <c>[Fact]</c> that asserts on wall-clock time: skipped on CI (see <see cref="TimingGate"/>).</summary>
+internal sealed class TimingFactAttribute : FactAttribute
+{
+    public TimingFactAttribute() { Skip = TimingGate.SkipReason; }
+}
+
+/// <summary>A <c>[Theory]</c> that asserts on wall-clock time: skipped on CI (see <see cref="TimingGate"/>).</summary>
+internal sealed class TimingTheoryAttribute : TheoryAttribute
+{
+    public TimingTheoryAttribute() { Skip = TimingGate.SkipReason; }
+}
+
 internal static class PolicyHelpers
 {
     internal const int N = 100_000;
@@ -39,11 +69,22 @@ internal static class PolicyHelpers
     }
 
     /// <summary>
-    /// The minimum of several runs, in milliseconds (a run that a busy machine interrupts does not decide): at least
+    /// Calls that settle the JIT (tiered compilation, on-stack replacement) and the allocator before anything is measured: at least 2,
+    /// then up to 20 or until 150 ms have passed, so a call that takes a second is not repeated 20 times.
+    /// </summary>
+    internal static void WarmUp(Action call)
+    {
+        var watch = Stopwatch.StartNew();
+        for (var i = 0; i < 20 && (i < 2 || watch.ElapsedMilliseconds < 150); i++) call();
+    }
+
+    /// <summary>
+    /// The minimum of several runs after a warm-up, in milliseconds (a run that a busy machine interrupts does not decide): at least
     /// <paramref name="minRuns"/> runs, then it stops as soon as two successive minima agree within 10%, at most 25 runs.
     /// </summary>
     internal static double Minimum(Action call, int minRuns)
     {
+        WarmUp(call);
         var best = double.MaxValue;
         for (var run = 1; run <= 25; run++)
         {
@@ -55,10 +96,13 @@ internal static class PolicyHelpers
     }
 
     /// <summary>
-    /// Linearity: the time at the whole size against the time at a quarter of it, each the minimum of several runs (at least 5 for the
-    /// small size, 3 for the large). A linear check takes about four times as long, a quadratic one sixteen; the bound is 9. Times
-    /// under the floor are not compared. A failed comparison is measured once more before it counts, so a burst of load that stretched
-    /// one run does not decide. Returns the last measurement.
+    /// Linearity: the time at the whole size against the time at a quarter of it, each the minimum of several runs after a warm-up (at
+    /// least 5 for the small size, 3 for the large). A linear check takes about four times as long, a quadratic one sixteen; the bound is
+    /// 9. A time under 50 ms is too short to tell from the machine (a run of a few milliseconds is mostly the JIT, the allocator and the
+    /// timer, and a text this long allocates large arrays whose collections add a step to the cost between 25k and 100k characters), so
+    /// the small size counts as 50 ms at least: a check that takes under 450 ms at the whole size passes, as it does under the floor. A
+    /// failed comparison is measured once more before it counts, so a burst of load that stretched one run does not decide. Returns the
+    /// last measurement.
     /// </summary>
     internal static (bool Linear, double Quarter, double Whole) CheckLinear(Func<int, Action> at, int whole)
     {
@@ -69,7 +113,7 @@ internal static class PolicyHelpers
         {
             var quarter = Minimum(at(whole / 4), 5);
             var all = Minimum(at(whole), 3);
-            last = (all <= floorMs || all <= ratio * Math.Max(quarter, 10), quarter, all);
+            last = (all <= floorMs || all <= ratio * Math.Max(quarter, floorMs), quarter, all);
             if (last.Item1) break;
         }
         return last;
@@ -742,7 +786,7 @@ public class DataExplorerPolicyTimingTests(ITestOutputHelper output)
     /// with the text is asserted by <see cref="PolicyCostGrowsLinearly"/> (time at n against time at 2n, with a floor), which a
     /// busy machine cannot upset the way an absolute bound of a second was.
     /// </summary>
-    private const double LimitMs = 10_000;
+    private static double LimitMs => TimingGate.HangGuardMs;
 
     private static DataExplorerProviderOptions Opts(DataExplorerLanguage language = L.Sql, Action<DataExplorerProviderOptions>? configure = null) => PolicyHelpers.Opts(language, configure);
 
@@ -788,20 +832,21 @@ public class DataExplorerPolicyTimingTests(ITestOutputHelper output)
 
     private static long sink;
 
-    [Fact]
+    [TimingFact]
     public void TheLinearityCheckTellsALinearFunctionFromAQuadraticOne()
     {
-        // The same cost per step in both; 20000 is large enough for the whole size to clear the floor
+        // The same cost per step in both; the quadratic one takes about a second at the whole size (16,000), well over the 450 ms below which the check
+        // lets a function pass, and its quarter 16 times less
         Func<int, Action> linear = n => () => { long x = 0; for (long i = 0; i < n * 5000L; i++) x += i ^ (x >> 3); sink = x; };
-        Func<int, Action> quadratic = n => () => { long x = 0; for (long i = 0; i < (long)n * n / 2; i++) x += i ^ (x >> 3); sink = x; };
-        var lin = PolicyHelpers.CheckLinear(linear, 20_000);
-        var quad = PolicyHelpers.CheckLinear(quadratic, 20_000);
+        Func<int, Action> quadratic = n => () => { long x = 0; for (long i = 0; i < (long)n * n * 4; i++) x += i ^ (x >> 3); sink = x; };
+        var lin = PolicyHelpers.CheckLinear(linear, 16_000);
+        var quad = PolicyHelpers.CheckLinear(quadratic, 16_000);
         output.WriteLine($"linear: {lin.Quarter:F0} -> {lin.Whole:F0} ms; quadratic: {quad.Quarter:F0} -> {quad.Whole:F0} ms");
         Assert.True(lin.Linear, $"a linear function was called quadratic: {lin.Quarter:F0} -> {lin.Whole:F0} ms");
         Assert.False(quad.Linear, $"a quadratic function passed: {quad.Quarter:F0} -> {quad.Whole:F0} ms");
     }
 
-    [Theory]
+    [TimingTheory]
     [InlineData("WHERE ")]
     [InlineData("(a = 1) AND ")]
     [InlineData("open = 1 AND ")]
@@ -828,10 +873,10 @@ public class DataExplorerPolicyTimingTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The case that stayed above its second on a loaded machine: <c>WriteEstimateQuery</c> at 25k, 50k and 100k characters, for every
+    /// The case that stayed above its second on a loaded machine: <c>WriteEstimateQuery</c> at 25k and 100k characters, for every
     /// dialect and the texts of the timing tables. The timings go to the test output; the assertion is the same linearity.
     /// </summary>
-    [Theory]
+    [TimingTheory]
     [InlineData("AS t(a, b) ", "")]
     [InlineData("AS t(a, b) ", "SELECT 1 ")]
     [InlineData("(a = 1) AND ", "")]
@@ -846,15 +891,56 @@ public class DataExplorerPolicyTimingTests(ITestOutputHelper output)
     {
         foreach (var d in PolicyHelpers.Dialects.Where(d => d != DataExplorerDialect.Sqlite))
         {
-            var times = new[] { N / 4, N / 2, N }.Select(n =>
+            var (linear, quarter, whole) = PolicyHelpers.CheckLinear(n =>
             {
                 // Whole units only: a cut in the middle of a unit can leave the parentheses open, which ends the estimate early and would
                 // make the two lengths do different work
                 var text = "DELETE FROM t WHERE " + prefix + string.Concat(Enumerable.Repeat(unit, Math.Max(1, (n - 20 - prefix.Length) / unit.Length)));
-                return (n, ms: PolicyHelpers.Minimum(() => P.WriteEstimateQuery(L.Sql, text, d), 3));
-            }).ToList();
-            if (times[2].ms > 100) output.WriteLine($"WriteEstimateQuery {d} {prefix}{unit}: {string.Join(", ", times.Select(t => $"{t.ms:F0} ms at {t.n}"))}");
-            Assert.True(times[2].ms <= 10 * times[0].ms + 100, $"WriteEstimateQuery {d} is not linear for {prefix}{unit}: {string.Join(", ", times.Select(t => $"{t.ms:F0} ms at {t.n}"))}");
+                return () => P.WriteEstimateQuery(L.Sql, text, d);
+            }, N);
+            if (whole > 100) output.WriteLine($"WriteEstimateQuery {d} {prefix}{unit}: {quarter:F0} ms at {N / 4}, {whole:F0} ms at {N}");
+            Assert.True(linear, $"WriteEstimateQuery {d} is not linear for {prefix}{unit}: {quarter:F0} ms at {N / 4}, {whole:F0} ms at {N}");
+        }
+    }
+
+    /// <summary>
+    /// The inputs of <see cref="PolicyCostGrowsLinearly"/> at the bound, run to completion with the hang guard and no ratio: what CI runs
+    /// where the growth tests are skipped.
+    /// </summary>
+    [Theory]
+    [InlineData("WHERE ")]
+    [InlineData("(a = 1) AND ")]
+    [InlineData("open = 1 AND ")]
+    [InlineData("a = ') ' AND ")]
+    [InlineData("\U0001F600")]
+    [InlineData("END\n")]
+    public void PolicyCompletesAtTheBound(string unit)
+    {
+        foreach (var head in new[] { "UPDATE t SET a=1 WHERE ", "DELETE FROM t WHERE " })
+        {
+            var input = head + string.Concat(Enumerable.Repeat(unit, Math.Max(1, (N - head.Length) / unit.Length)));
+            foreach (var (name, call) in SqlCalls(input)) Within($"{head.Split(' ')[0]} {name}: {unit}", call);
+        }
+    }
+
+    /// <summary>The texts of <see cref="WriteEstimateQueryCostGrowsLinearly"/> at the bound, run to completion with the hang guard and no ratio.</summary>
+    [Theory]
+    [InlineData("AS t(a, b) ", "")]
+    [InlineData("AS t(a, b) ", "SELECT 1 ")]
+    [InlineData("(a = 1) AND ", "")]
+    [InlineData("WHERE ", "")]
+    [InlineData("x = 1 AND ", "")]
+    [InlineData("a = ') ' AND ", "")]
+    [InlineData("\U0001F600", "")]
+    [InlineData("END\n", "")]
+    [InlineData("(", "")]
+    [InlineData("/* ", "")]
+    public void WriteEstimateQueryCompletesAtTheBound(string unit, string prefix)
+    {
+        foreach (var d in PolicyHelpers.Dialects.Where(d => d != DataExplorerDialect.Sqlite))
+        {
+            var text = "DELETE FROM t WHERE " + prefix + string.Concat(Enumerable.Repeat(unit, Math.Max(1, (N - 20 - prefix.Length) / unit.Length)));
+            Within($"WriteEstimateQuery {d}: {prefix}{unit}", () => P.WriteEstimateQuery(L.Sql, text, d));
         }
     }
 
@@ -1138,7 +1224,7 @@ public class DataExplorerPolicyTimingTests(ITestOutputHelper output)
         Assert.Equal(DataExplorerStatementKind.OtherWrite, P.StatementKind(L.Redis, over));
         Assert.Null(P.WriteEstimateQuery(L.Sql, "DELETE FROM t WHERE " + new string(' ', N)));
         Assert.Null(P.QueryObjects(L.Sql, over));
-        Assert.True(watch.ElapsedMilliseconds < 10_000, "the length checks answer at once (hang guard)");
+        Assert.True(watch.ElapsedMilliseconds < TimingGate.HangGuardMs, "the length checks answer at once (hang guard)");
 
         // A text of exactly the bound is still read
         var q = "SELECT 1" + new string(' ', N - 8);
