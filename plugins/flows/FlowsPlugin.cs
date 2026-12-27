@@ -116,7 +116,7 @@ public sealed class FlowsPluginEntry : ICliPluginEntry
     }
 }
 
-/// <summary>The Console's Flows page (<c>@qodalis/console-module-flows</c>, not published yet: the package carries no build and the page is left out until it does).</summary>
+/// <summary>The Console's Flows page (<c>@qodalis/console-module-flows</c>, embedded in the package at build).</summary>
 public static class FlowsConsolePage
 {
     public static readonly CliConsoleModule Module = new()

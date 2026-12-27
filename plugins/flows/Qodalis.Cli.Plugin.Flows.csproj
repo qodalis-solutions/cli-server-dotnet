@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Flows</RootNamespace>
-    <Version>1.0.0-beta.58</Version>
+    <Version>1.0.0-beta.59</Version>
     <Description>Flows plugin for Qodalis CLI Server: automations built from triggers, steps and branches that run on events, on a schedule or by hand, with a definition model, an expression language, validation, runs and a Console page</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
@@ -34,4 +34,9 @@
     <!-- The package's icon on the Console's plugins page (CliInstalledPlugin.Icon) -->
     <AssemblyMetadata Include="QodalisCliIcon" Value="🔀" />
   </ItemGroup>
+  <!-- The Console page this package serves (build/Qcli.ConsoleModules.targets) -->
+  <ItemGroup>
+    <QcliConsoleModule Include="flows" />
+  </ItemGroup>
+  <Import Project="..\..\build\Qcli.ConsoleModules.targets" />
 </Project>

@@ -205,7 +205,7 @@ A failed call is `isError: true` with the API's body (`{ error, message, ... }`)
 ## Console
 
 The page `flows` (group `operations`, order 20, titles in 11 languages, widgets `overview` and `palette`, search `/?q=`) is registered with `AddConsoleModule` and served from the
-package when it carries the build of `@qodalis/console-module-flows` under `wwwroot/flows`. That module is not published yet, so until it is the page is left out (`SetConsolePage(false)` leaves it out always).
+package when it carries the build of `@qodalis/console-module-flows` under `wwwroot/flows`. The package embeds it at build (`@qodalis/console-module-flows`, from the Console repository or npm); without a build the page is left out (`SetConsolePage(false)` leaves it out always).
 
 ## Definition sources (flows from code and files)
 

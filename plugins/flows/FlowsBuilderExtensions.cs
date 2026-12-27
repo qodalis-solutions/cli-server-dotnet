@@ -315,7 +315,7 @@ public static class FlowsBuilderExtensions
         builder.AddProcessor<FlowsCommands>();
         builder.Services.AddMcpToolProvider<FlowsMcpToolProvider>();
         builder.AddApplicationPart(assembly);
-        // The Console's Flows page, when the package carries its build (@qodalis/console-module-flows is not published yet: the plugin works without it)
+        // The Console's Flows page, when the package carries its build (@qodalis/console-module-flows, embedded at build; the plugin works without it)
         if (options.ConsolePage) builder.AddConsoleModule(FlowsConsolePage.Module, assembly);
         return builder;
     }

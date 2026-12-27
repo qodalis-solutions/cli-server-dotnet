@@ -332,7 +332,9 @@ public sealed class FlowsApiTests
     public async Task TheConsolePage_IsLeftOutWhenThePackageCarriesNoBuild_AndWhenSwitchedOff()
     {
         CliBuilder? plain = null, off = null;
-        await using (await StartAsync(cli: c => plain = c)) Assert.DoesNotContain(plain!.ConsoleExtensions, e => e.Id == "flows");
+        // The package's own build is embedded when it was built with the module (npm or a Console checkout)
+        var embedded = typeof(Qodalis.Cli.Plugin.Flows.FlowsConsolePage).Assembly.GetManifestResourceNames().Any(n => n.EndsWith("flows.extension.js", StringComparison.Ordinal));
+        await using (await StartAsync(cli: c => plain = c)) Assert.Equal(embedded, plain!.ConsoleExtensions.Any(e => e.Id == "flows"));
         var dir = Path.Combine(Path.GetTempPath(), $"qcli-flows-console-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
         try

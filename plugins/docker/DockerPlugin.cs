@@ -153,7 +153,7 @@ public static class CliBuilderDockerExtensions
         builder.Services.AddHostedService(sp => new Qodalis.Cli.Cache.CliLocalCacheRegistrar(sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>(), [sp.GetRequiredService<DockerService>().FolderChecksRegistration()]));
         builder.Services.AddHostedService(sp => new DockerStartup(sp.GetRequiredService<DockerService>(), sp.GetService<Qodalis.Cli.Services.ICliEventSocketManager>()));
         builder.AddApplicationPart(assembly);
-        // The Console's Docker page, when the package carries its build (the module is not published yet)
+        // The Console's Docker page, when the package carries its build
         builder.AddConsoleModule(DockerConsolePage.Module, assembly);
         return builder;
     }

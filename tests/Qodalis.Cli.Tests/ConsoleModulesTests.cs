@@ -257,7 +257,9 @@ public sealed class ConsoleModulesTests : IDisposable
         var page = Assert.Single(served.ConsoleExtensions, e => e.Id == "flows");
         Assert.Matches(@"^/qcli/modules/flows/extension\.js\?v=[0-9a-f]{12}$", page.Entry);
         Assert.Equal("flows:read", page.Permission);
-        Assert.DoesNotContain(new CliBuilder(new ServiceCollection()).AddFlows().ConsoleExtensions, e => e.Id == "flows");
+        // Without an override the page is the package's embedded build: served when the package was built with the module (npm or a Console checkout), else left out
+        var embedded = typeof(Qodalis.Cli.Plugin.Flows.FlowsConsolePage).Assembly.GetManifestResourceNames().Any(n => n.EndsWith("flows.extension.js", StringComparison.Ordinal));
+        Assert.Equal(embedded, new CliBuilder(new ServiceCollection()).AddFlows().ConsoleExtensions.Any(e => e.Id == "flows"));
     }
 
     [Fact]
