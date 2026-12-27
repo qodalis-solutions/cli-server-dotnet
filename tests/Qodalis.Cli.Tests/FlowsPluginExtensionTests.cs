@@ -21,14 +21,14 @@ public class FlowsPluginExtensionTests
         [
             new FlowStepType
             {
-                Type = "ext.hold", Title = "Hold", Group = "Ext", Ports = ["out", "other"], ParksOnEvents = true,
-                ConfigSchema = JsonNode.Parse("""{"type":"object","properties":{"key":{"type":"string"}}}""")!.AsObject(),
+                Type = "ext.hold", Title = "Hold", Group = "Ext", Ports = ["out", "other", "timeout"], ParksOnEvents = true,
+                ConfigSchema = JsonNode.Parse("""{"type":"object","properties":{"key":{"type":"string"},"timeoutMs":{"type":"number"}}}""")!.AsObject(),
                 Execute = async (ctx, ct) =>
                 {
                     var key = ctx.Config["key"]!.GetValue<string>();
-                    var until = DateTimeOffset.UtcNow.AddHours(1).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
+                    var until = DateTimeOffset.UtcNow.AddMilliseconds(ctx.Config["timeoutMs"]?.GetValue<int>() ?? 3_600_000).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
                     await ctx.Events!.WaitAsync([new FlowEventWaitSpec("ext:ping"), new FlowEventWaitSpec("ext:pong")], until, new JsonObject { ["key"] = key }, ct);
-                    return FlowStepResult.WaitForSignal(until);
+                    return FlowStepResult.WaitForSignal(until, new JsonObject { ["event"] = "ext:ping", ["match"] = new JsonObject { ["key"] = key } });
                 },
                 ResolveWait = (e, parked, _) =>
                 {
@@ -228,6 +228,67 @@ public class FlowsPluginExtensionTests
         Assert.Equal(count, ended);
         for (var i = 0; i < 400 && await InStatus("failed") < count; i++) await Task.Delay(50);
         Assert.Equal((count, 0), (await InStatus("failed"), await InStatus("waiting")));
+    }
+
+    private static string HoldFlow(string key) => Chain("trigger.manual", "{}", "ext.hold", "{\"key\":\"" + key + "\"}", other: false);
+
+    [Fact]
+    public async Task EndingTheWaitsOfAFlow_FailsItsRunsWithTheError_AFilterKeepsTheOthers_AndOnlyTheFlowsOwnWaitsEnd()
+    {
+        await using var h = await Start();
+        var flows = h.Service<FlowsService>();
+        var store = h.Service<IFlowsStore>();
+        var a = await h.MakeAsync("end-a", HoldFlow("ka"), publish: true);
+        var b = await h.MakeAsync("end-b", HoldFlow("kb"), publish: true);
+        async Task<string> Park(string flowId)
+        {
+            var runId = (await h.Post($"/{flowId}/run", "{}")).Body!["runId"]!.GetValue<string>();
+            for (var i = 0; i < 200 && (await h.Get($"/runs/{runId}")).Body!["status"]!.GetValue<string>() != "waiting"; i++) await Task.Delay(20);
+            return runId;
+        }
+        var runA = await Park(a);
+        var runB = await Park(b);
+        var error = new FlowStepErrorInfo("forbidden", "lost it");
+        // a filter that judges by what the wait says of itself, and says no: nothing ends
+        var seen = new List<string?>();
+        Assert.Equal(0, await flows.FailEventWaitsAsync(a, "ext.hold", error, wait => { seen.Add(wait.Match?["key"]?.GetValue<string>()); return false; }));
+        Assert.Equal(["ka"], seen);
+        Assert.Equal("waiting", (await h.Get($"/runs/{runA}")).Body!["status"]!.GetValue<string>());
+        // the same step type under another flow is not the flow's wait
+        Assert.Equal(0, await flows.FailEventWaitsAsync(a, "other.step", error));
+        Assert.Equal(0, await flows.FailEventWaitsAsync(a, "ext.hold", error, wait => wait.Match?["key"]?.GetValue<string>() == "kb"));
+        Assert.Equal(1, await flows.FailEventWaitsAsync(a, "ext.hold", error, wait => wait.Match?["key"]?.GetValue<string>() == "ka"));
+        JsonNode? failed = null;
+        for (var i = 0; i < 200 && failed == null; i++)
+        {
+            var run = (await h.Get($"/runs/{runA}")).Body!;
+            if (run["status"]!.GetValue<string>() == "failed") failed = run;
+            else await Task.Delay(20);
+        }
+        Assert.NotNull(failed);
+        Assert.Equal(("forbidden", "lost it"), (failed!["error"]!["code"]!.GetValue<string>(), failed["error"]!["message"]!.GetValue<string>()));
+        Assert.Equal("waiting", (await h.Get($"/runs/{runB}")).Body!["status"]!.GetValue<string>());
+        Assert.Equal(2, (await store.ListEventWaitsAsync(["ext:ping", "ext:pong"])).Count(r => r.RunId == runB));
+        Assert.DoesNotContain(await store.ListEventWaitsAsync(["ext:ping", "ext:pong"]), r => r.RunId == runA);
+        Assert.Equal(0, await flows.FailEventWaitsAsync(b, "ext.hold", error, _ => false));
+    }
+
+    [Fact]
+    public async Task AStepThatLeavesByItsTimeout_DropsTheEventWaitRowsOfThatVisitAtOnce_WhileTheRunGoesOnWaiting()
+    {
+        await using var h = await Start();
+        var store = h.Service<IFlowsStore>();
+        const string definition = "{\"schema\":1,\"nodes\":[{\"id\":\"trigger\",\"type\":\"trigger.manual\",\"config\":{}},{\"id\":\"first\",\"type\":\"ext.hold\",\"config\":{\"key\":\"a\",\"timeoutMs\":600}},"
+            + "{\"id\":\"second\",\"type\":\"ext.hold\",\"config\":{\"key\":\"b\"}},{\"id\":\"end\",\"type\":\"control.end\",\"config\":{}}],"
+            + "\"edges\":[{\"id\":\"e1\",\"from\":\"trigger\",\"to\":\"first\",\"port\":\"out\"},{\"id\":\"e2\",\"from\":\"first\",\"to\":\"second\",\"port\":\"timeout\"},{\"id\":\"e3\",\"from\":\"second\",\"to\":\"end\",\"port\":\"out\"}]}";
+        var id = await h.MakeAsync("timed", definition, publish: true);
+        var runId = (await h.Post($"/{id}/run", "{}")).Body!["runId"]!.GetValue<string>();
+        async Task<List<string>> Steps() => [.. (await store.ListEventWaitsAsync(["ext:ping", "ext:pong"])).Where(r => r.RunId == runId).Select(r => r.StepId).Distinct()];
+        for (var i = 0; i < 100 && !(await Steps()).Contains("first"); i++) await Task.Delay(20);
+        // `second` parks once `first` left by its time; the rows of `first` are gone and the run is still alive
+        for (var i = 0; i < 300 && !(await Steps()).Contains("second"); i++) await Task.Delay(20);
+        Assert.Equal(["second"], await Steps());
+        Assert.Equal("waiting", (await h.Get($"/runs/{runId}")).Body!["status"]!.GetValue<string>());
     }
 
     [Fact]
