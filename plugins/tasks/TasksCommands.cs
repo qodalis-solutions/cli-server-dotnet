@@ -221,7 +221,7 @@ internal sealed class TodoAdd : TodoProcessor
         [
             Param("project", "The project key (default: your only project)", ["p"]), Param("assignee", "Assign to @user (repeat or separate with commas)", ["a"]),
             Param("label", "A label of the project (repeat or separate with commas)", ["l"]), Param("due", "ISO date or time, today, tomorrow, a weekday (fri), +3d, -2d or +2w", ["d"]),
-            Param("start", "Start date (as --due)"), Param("priority", "none, low, medium, high or urgent"), Param("status", "A status of the project (default: the first todo status)"),
+            Param("start", "Start date or time (as --due)"), Param("priority", "none, low, medium, high or urgent"), Param("status", "A status of the project (default: the first todo status)"),
             Param("description", "The description (markdown)"), Param("parent", "The parent task (a subtask is one level deep)"), JsonParam,
         ];
         Examples = [new CliCommandExample("todo add \"Fix the login\" -p RB -a @ann -l bug --due fri --priority high")];
@@ -238,7 +238,7 @@ internal sealed class TodoAdd : TodoProcessor
         {
             Project = V("project"), Title = title, Description = V("description"), Status = V("status"), Priority = V("priority"),
             Assignees = TasksLine.SplitList(line.Lists.GetValueOrDefault("assignee")), Labels = TasksLine.SplitList(line.Lists.GetValueOrDefault("label")),
-            Due = V("due") is { } due && !IsClearWord(due) ? due : null, Start = V("start"), Parent = V("parent"),
+            Due = V("due") is { } due && !IsClearWord(due) ? due : null, Start = V("start") is { } start && !IsClearWord(start) ? start : null, Parent = V("parent"),
         });
         if (line.Bools.Contains("json")) return Json(output, task);
         output.Success($"Created {Str(task["ref"])}: {Str(task["title"])}{(task["dueAt"] != null ? $" (due {Str(task["dueAt"])[..10]})" : "")}");
@@ -252,14 +252,14 @@ internal sealed class TodoEdit : TodoProcessor
     {
         Parameters =
         [
-            Param("due", "ISO date or time, today, tomorrow, a weekday, +3d, or none to clear", ["d"]), Param("priority", "none, low, medium, high or urgent"),
+            Param("due", "ISO date or time, today, tomorrow, a weekday, +3d, or none to clear", ["d"]), Param("start", "Start date or time (as --due), or none to clear"), Param("priority", "none, low, medium, high or urgent"),
             Param("label", "Labels to add (+name or name) or remove (-name)", ["l"]), Param("assignee", "People to add (+@user or @user) or remove (-@user)", ["a"]),
             Param("status", "Move to a status of the project"), Param("description", "Replace the description"), JsonParam,
         ];
         Examples = [new CliCommandExample("todo edit RB-12 \"Better title\" --due +3d -l +ui -bug -a +@ann")];
     }
 
-    protected override LineSpec LineSpec { get; } = Spec(["due", "priority", "status", "description"], ["assignee", "label"], ["json"], ShortForms);
+    protected override LineSpec LineSpec { get; } = Spec(["due", "start", "priority", "status", "description"], ["assignee", "label"], ["json"], ShortForms);
 
     protected override async Task<int> RunAsync(ParsedLine line, ICliOutput output, TasksCaller caller)
     {
@@ -270,7 +270,8 @@ internal sealed class TodoEdit : TodoProcessor
         string? V(string k) => line.Values.TryGetValue(k, out var s) ? s : null;
         var task = await Actions.EditAsync(caller, reference, new EditInput
         {
-            Title = title.Length > 0 ? title : null, Description = V("description"), Due = V("due") is { } due && !IsClearWord(due) ? due : null, ClearDue = V("due") is { } clear && IsClearWord(clear), Priority = V("priority"), Status = V("status"),
+            Title = title.Length > 0 ? title : null, Description = V("description"), Due = V("due") is { } due && !IsClearWord(due) ? due : null, ClearDue = V("due") is { } clear && IsClearWord(clear),
+            Start = V("start") is { } start && !IsClearWord(start) ? start : null, ClearStart = V("start") is { } clearStart && IsClearWord(clearStart), Priority = V("priority"), Status = V("status"),
             AddLabels = labels.Add, RemoveLabels = labels.Remove, AddAssignees = assignees.Add, RemoveAssignees = assignees.Remove,
         });
         if (line.Bools.Contains("json")) return Json(output, task);

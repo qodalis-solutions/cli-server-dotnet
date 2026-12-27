@@ -25,7 +25,7 @@ public sealed partial class TasksService
         if (Present(body, "description")) output.Description = Text(body["description"], "description", TasksLimits.Description, 0, false);
         if (Present(body, "priority")) output.Priority = OneOf(body["priority"], "priority", TasksKinds.Priorities);
         if (Present(body, "dueAt")) (output.HasDue, output.DueAt) = (true, ResolveDueAt(body["dueAt"], "dueAt"));
-        if (Present(body, "startAt")) (output.HasStart, output.StartAt) = (true, DateOf(body["startAt"], "startAt"));
+        if (Present(body, "startAt")) (output.HasStart, output.StartAt) = (true, ResolveStartAt(body["startAt"], "startAt"));
         var start = output.HasStart ? output.StartAt : task?.StartAt;
         var due = output.HasDue ? output.DueAt : task?.DueAt;
         if ((output.HasStart || output.HasDue) && start != null && due != null && string.CompareOrdinal(start[..10], due[..10]) > 0) throw TasksException.InvalidField("startAt", "startAt is after dueAt");

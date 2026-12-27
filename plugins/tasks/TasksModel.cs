@@ -129,6 +129,21 @@ public static class TasksRules
 
     public static bool CanSeeProject(bool isPrivate, IEnumerable<MemberRecord> members, AccessSubject subject) => RoleIn(isPrivate, members, subject) != null;
 
+    /// <summary>Whether the account, or one of its groups, is in the project's members list (<c>tasks:admin</c> and a public project give a role without it).</summary>
+    public static bool IsMemberOf(IEnumerable<MemberRecord> members, AccessSubject subject)
+    {
+        var groups = new HashSet<string>(subject.Groups.Select(g => g.ToLowerInvariant()), StringComparer.Ordinal);
+        return members.Any(m => m.Kind == "user" ? subject.UserId != null && m.SubjectId == subject.UserId : groups.Contains(m.SubjectId.ToLowerInvariant()));
+    }
+
+    private static readonly Regex Separators = new(@"[\s_-]+", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// A name compared loosely, the one matcher of the commands, the tools and the status filter: case ignored, spaces, <c>-</c> and <c>_</c> count alike and a run of them is one space
+    /// (<c>in-progress</c> is <c>In progress</c>; <c>inprogress</c> is not).
+    /// </summary>
+    public static string LooseName(string? text) => Separators.Replace((text ?? "").Trim().ToLowerInvariant(), " ");
+
     // ------------------------------------------------------------------------------------------------------------ statuses
 
     /// <summary>A workflow keeps at least one <c>todo</c> and one <c>done</c> status and at most 20. Returns the problems.</summary>

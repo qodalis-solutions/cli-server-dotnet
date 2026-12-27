@@ -28,6 +28,11 @@ public sealed class EditInput
 
     /// <summary>Clear the due date (JSON null); <see cref="Due"/> is the text as typed, resolved by the service.</summary>
     public bool ClearDue;
+
+    /// <summary>The start text as typed (the service resolves it); <see cref="ClearStart"/> clears it (JSON null).</summary>
+    public string? Start;
+
+    public bool ClearStart;
     public List<string>? AddAssignees, RemoveAssignees, AddLabels, RemoveLabels, Assignees;
 }
 
@@ -39,7 +44,6 @@ public sealed class EditInput
 public sealed class TasksActions(TasksService service, Func<DateTimeOffset>? clock = null)
 {
     private static readonly Regex RefPattern = new(@"\A[A-Za-z][A-Za-z0-9]{1,9}-[0-9]+\z", RegexOptions.CultureInvariant);
-    private static readonly Regex Spaces = new(@"[\s_-]+", RegexOptions.CultureInvariant);
 
     public TasksService Service { get; } = service;
 
@@ -63,7 +67,7 @@ public sealed class TasksActions(TasksService service, Func<DateTimeOffset>? clo
     }
 
     /// <summary>A name compared loosely: case, and spaces, <c>-</c> and <c>_</c> count alike (<c>in-progress</c> is <c>In progress</c>).</summary>
-    public static string LooseName(string? text) => Spaces.Replace((text ?? "").Trim().ToLowerInvariant(), " ");
+    public static string LooseName(string? text) => TasksRules.LooseName(text);
 
     /// <summary>A status by id or by name (loosely).</summary>
     public static StatusLike? PickStatus(IEnumerable<StatusLike> statuses, string? text)
@@ -107,13 +111,6 @@ public sealed class TasksActions(TasksService service, Func<DateTimeOffset>? clo
     // ---- the verbs
 
     private DateTimeOffset Now => clock?.Invoke() ?? DateTimeOffset.UtcNow;
-
-    /// <summary>A start text as the API's <c>startAt</c>: a date or time, or <c>null</c> (cleared). Words are counted here; the due date's are resolved by the service.</summary>
-    public string? Start(string text)
-    {
-        var parsed = TasksWhen.ParseDueText(text, Now, Service.TimeZone, allowClear: true);
-        return parsed.Ok ? parsed.Value : throw TasksException.InvalidField("start", parsed.Message ?? "not a date");
-    }
 
     private static readonly Dictionary<string, string> PriorityAliases = new()
     {
@@ -187,7 +184,7 @@ public sealed class TasksActions(TasksService service, Func<DateTimeOffset>? clo
         if (input.Labels.Count > 0) body["labels"] = new JsonArray([.. (await LabelIdsAsync(caller, project, input.Labels)).Select(a => (JsonNode?)a)]);
         if (!string.IsNullOrEmpty(input.Status)) body["statusId"] = (await StatusOfAsync(caller, project, input.Status)).Id;
         if (!string.IsNullOrEmpty(input.Due)) body["dueAt"] = input.Due;
-        if (!string.IsNullOrEmpty(input.Start)) body["startAt"] = Start(input.Start);
+        if (!string.IsNullOrEmpty(input.Start)) body["startAt"] = input.Start;
         if (!string.IsNullOrEmpty(input.Parent)) body["parentId"] = NormalizeRef(input.Parent);
         return await Service.CreateTaskAsync(caller, body);
     }
@@ -203,6 +200,8 @@ public sealed class TasksActions(TasksService service, Func<DateTimeOffset>? clo
         if (!string.IsNullOrEmpty(input.Priority)) body["priority"] = Priority(input.Priority);
         if (input.ClearDue) body["dueAt"] = null;
         else if (input.Due != null) body["dueAt"] = input.Due;
+        if (input.ClearStart) body["startAt"] = null;
+        else if (input.Start != null) body["startAt"] = input.Start;
         if (input.Assignees != null) body["assignees"] = Strings(input.Assignees.Select(PersonName));
         if (input.AddAssignees is { Count: > 0 }) body["addAssignees"] = Strings(input.AddAssignees.Select(PersonName));
         if (input.RemoveAssignees is { Count: > 0 }) body["removeAssignees"] = Strings(input.RemoveAssignees.Select(PersonName));
@@ -213,7 +212,7 @@ public sealed class TasksActions(TasksService service, Func<DateTimeOffset>? clo
             if (input.RemoveLabels is { Count: > 0 }) body["removeLabels"] = Strings(await LabelIdsAsync(caller, key, input.RemoveLabels));
         }
         if (!string.IsNullOrEmpty(input.Status)) body["statusId"] = (await StatusOfAsync(caller, await ProjectKeyOfAsync(caller, r), input.Status)).Id;
-        if (body.Count == 0) throw TasksException.InvalidRequest("nothing to change: give a title, --due, --priority, -l or -a");
+        if (body.Count == 0) throw TasksException.InvalidRequest("nothing to change: give a title, --due, --start, --priority, -l or -a");
         return await Service.UpdateTaskLatestAsync(caller, r, body);
     }
 

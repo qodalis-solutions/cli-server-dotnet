@@ -64,6 +64,43 @@ public abstract class TasksStoreContract : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task TheStatusNameFilter_IgnoresCase_AndTreatsSpacesDashesAndUnderscoresAsOneSeparator_OnTheStoredNameToo()
+    {
+        // The commands' matcher (spec section 18): `in-progress`, `IN_PROGRESS` and `in  progress` are "In progress"; `inprogress` is not; one statement on every database
+        ProjectRecord Make(string key) => Project(key);
+        List<StatusRecord> Named(string projectId, params string[] names) => [.. names.Select((n, i) => new StatusRecord($"{projectId}-{i}", projectId, n, i == 0 ? "todo" : i == names.Length - 1 ? "done" : "active", i, null))];
+        var rb = Make("RB");
+        var qa = Make("QA");
+        await Store.CreateProjectAsync(rb, Named(rb.Id, "To do", "In progress", "Ready-for QA", "Code  review", "Done"), []);
+        await Store.CreateProjectAsync(qa, Named(qa.Id, "To do", "In Progress", "Done"), []);
+        await Store.CreateTaskAsync(NewTask(rb.Id, "a", minute: 1, status: $"{rb.Id}-1"), At(1));
+        await Store.CreateTaskAsync(NewTask(qa.Id, "b", minute: 2, status: $"{qa.Id}-1"), At(2));
+        await Store.CreateTaskAsync(NewTask(rb.Id, "c", minute: 3, status: $"{rb.Id}-2"), At(3));
+        await Store.CreateTaskAsync(NewTask(rb.Id, "d", minute: 4, status: $"{rb.Id}-3"), At(4));
+        await Store.CreateTaskAsync(NewTask(rb.Id, "e", minute: 5, status: $"{rb.Id}-0"), At(5));
+        TaskQuery Q(Action<TaskQuery> set)
+        {
+            var q = new TaskQuery { Scope = AccessScope.Everyone, Sort = new TasksSortSpec("created", false), Paging = new TasksPageRequest(1, 50), StartOfToday = "2026-12-26T00:00:00.000Z", EndOfToday = "2026-12-27T00:00:00.000Z", EndOfWeek = "2027-01-02T00:00:00.000Z" };
+            set(q);
+            return q;
+        }
+        static bool Same(string[] expected, string[] actual) => expected.SequenceEqual(actual);
+        async Task<string[]> Ids(Action<TaskQuery> set) => [.. (await Store.ListTasksAsync(Q(set))).Items.Select(r => r.Task.Id)];
+        foreach (var name in new[] { "In progress", "in-progress", "IN_PROGRESS", "in  progress", " In - Progress ", "in_progress", "IN-_-PROGRESS" })
+        {
+            Assert.True(Same(new[] { "a", "b" }, await Ids(q => q.StatusName = name)), name);
+            Assert.True(Same(new[] { "a" }, await Ids(q => { q.StatusName = name; q.ProjectId = rb.Id; })), name);
+        }
+        foreach (var name in new[] { "inprogress", "in-progres", "progress", "in progress x", "-" }) Assert.Empty(await Ids(q => q.StatusName = name));
+        // the stored name has separators too
+        foreach (var name in new[] { "ready for qa", "READY_FOR_QA", "Ready-for-QA" }) Assert.True(Same(new[] { "c" }, await Ids(q => q.StatusName = name)), name);
+        foreach (var name in new[] { "code review", "CODE-REVIEW", "code_review" }) Assert.True(Same(new[] { "d" }, await Ids(q => q.StatusName = name)), name);
+        Assert.Equal(["e"], await Ids(q => q.StatusName = "to-DO"));
+        // an id matches exactly, and not by the name path
+        Assert.Equal(["a"], await Ids(q => q.StatusId = $"{rb.Id}-1"));
+    }
+
+    [SkippableFact]
     public async Task ListProjects_ShowsWhatTheScopeSees_WithTheirCounts()
     {
         await MakeProjectAsync("PUB");

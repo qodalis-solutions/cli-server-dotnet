@@ -825,8 +825,11 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
         if (query.StatusId != null) q = q.Where(t => t.StatusId == query.StatusId);
         if (query.StatusName != null)
         {
-            var name = query.StatusName.ToLowerInvariant();
-            q = q.Where(t => statuses.Any(s => s.Id == t.StatusId && s.Name.ToLower() == name));
+            // Like TasksRules.LooseName (the commands' matcher), in one statement: case ignored, spaces, dashes and underscores one separator, runs collapsed (the stored name: five
+            // halving passes cover runs up to 32; stored names are trimmed). LOWER and REPLACE exist on SQLite, PostgreSQL and SQL Server.
+            var name = TasksRules.LooseName(query.StatusName);
+            q = q.Where(t => statuses.Any(s => s.Id == t.StatusId
+                && s.Name.ToLower().Replace("-", " ").Replace("_", " ").Replace("  ", " ").Replace("  ", " ").Replace("  ", " ").Replace("  ", " ").Replace("  ", " ") == name));
         }
         if (query.Category == "open") q = q.Where(t => !statuses.Any(s => s.Id == t.StatusId && s.Category == "done"));
         else if (query.Category != null)

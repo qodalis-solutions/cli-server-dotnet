@@ -321,7 +321,7 @@ public sealed class InMemoryTasksStore : ITasksStore
         if (q.ProjectId != null && t.ProjectId != q.ProjectId) return false;
         _statuses.TryGetValue(t.StatusId, out var status);
         if (q.StatusId != null && t.StatusId != q.StatusId) return false;
-        if (q.StatusName != null && !string.Equals(status?.Name.ToLowerInvariant(), q.StatusName.ToLowerInvariant(), StringComparison.Ordinal)) return false;
+        if (q.StatusName != null && (status == null || TasksRules.LooseName(status.Name) != TasksRules.LooseName(q.StatusName))) return false;
         if (q.Category == "open" ? status?.Category == "done" : q.Category != null && status?.Category != q.Category) return false;
         if (q.AssigneeId != null && !t.Assignees.Contains(q.AssigneeId)) return false;
         if (q.ReporterId != null && t.ReporterId != q.ReporterId) return false;

@@ -104,11 +104,11 @@ public sealed partial class TasksService
 
     private sealed record Access(TasksCaller Caller, string? UserId, string ActorId, string ActorName, AccessSubject Subject, AccessScope Scope, string Identity);
 
-    private sealed record ProjectContext(ProjectRecord Project, IReadOnlyList<MemberRecord> Members, string Role);
+    private sealed record ProjectContext(ProjectRecord Project, IReadOnlyList<MemberRecord> Members, string Role, bool Member);
 
-    private sealed record TaskContext(ProjectRecord Project, IReadOnlyList<MemberRecord> Members, string Role, TaskRecord Task)
+    private sealed record TaskContext(ProjectRecord Project, IReadOnlyList<MemberRecord> Members, string Role, bool Member, TaskRecord Task)
     {
-        public ProjectContext AsProject() => new(Project, Members, Role);
+        public ProjectContext AsProject() => new(Project, Members, Role, Member);
     }
 
     /// <summary>Who is calling and what they hold; without <c>tasks:use</c> (or <c>tasks:admin</c>) nothing here is open to them (403, the same for every route).</summary>
@@ -155,7 +155,7 @@ public sealed partial class TasksService
         if (project == null || role == null) throw TasksException.NotFound();
         if (!TasksKinds.RoleAtLeast(role, need)) throw TasksException.Forbidden($"the project role {need}");
         if (need != "viewer" && project.ArchivedAt != null) throw TasksException.Archived();
-        return new ProjectContext(project, members, role);
+        return new ProjectContext(project, members, role, TasksRules.IsMemberOf(members, access.Subject));
     }
 
     /// <summary>A task by <c>KEY-n</c> or id, with its project: the reads are the same whether the task is missing or hidden.</summary>
@@ -168,14 +168,14 @@ public sealed partial class TasksService
             var members = await _store.GetMembersAsync(project?.Id ?? TasksRules.NilId);
             var ctx = Checked(access, project, members, "viewer");
             var found = await _store.GetTaskByNumberAsync(ctx.Project.Id, r.Number) ?? throw TasksException.NotFound();
-            return WithNeed(new TaskContext(ctx.Project, ctx.Members, ctx.Role, found), need);
+            return WithNeed(new TaskContext(ctx.Project, ctx.Members, ctx.Role, ctx.Member, found), need);
         }
         var task = await _store.GetTaskByIdAsync(parsed?.Id ?? TasksRules.NilId);
         var owner = await _store.GetProjectByIdAsync(task?.ProjectId ?? TasksRules.NilId);
         var ownerMembers = await _store.GetMembersAsync(owner?.Id ?? TasksRules.NilId);
         var checkedProject = Checked(access, owner, ownerMembers, "viewer");
         if (task == null) throw TasksException.NotFound();
-        return WithNeed(new TaskContext(checkedProject.Project, checkedProject.Members, checkedProject.Role, task), need);
+        return WithNeed(new TaskContext(checkedProject.Project, checkedProject.Members, checkedProject.Role, checkedProject.Member, task), need);
     }
 
     private static TaskContext WithNeed(TaskContext ctx, string need)
@@ -233,11 +233,14 @@ public sealed partial class TasksService
         return TasksRules.ParseDueDay(parsed.Value) ?? throw TasksException.InvalidField(field, message);
     }
 
-    private static string? DateOf(JsonNode? value, string field)
+    /// <summary>
+    /// A start (spec section 18): the words and days of <see cref="ResolveDueAt"/>, resolved the same way, answered as the stored day <c>YYYY-MM-DDT00:00:00.000Z</c>. A start keeps its
+    /// time of day, unlike a due date (it is an instant): an ISO date-time is kept as the instant it names. JSON null clears it.
+    /// </summary>
+    public string? ResolveStartAt(JsonNode? value, string field = "startAt")
     {
-        if (value == null) return null;
-        var iso = TasksRules.ParseDateText(AsString(value));
-        return iso ?? throw TasksException.InvalidField(field, $"{field} must be an ISO 8601 date or time, or null");
+        if (value != null && AsString(value) is { } text && TasksRules.ParseDateText(text.Trim()) is { } instant) return instant;
+        return ResolveDueAt(value, field);
     }
 
     private static string OneOf(JsonNode? value, string field, IReadOnlyCollection<string> list)
@@ -357,12 +360,12 @@ public sealed partial class TasksService
 
     // ------------------------------------------------------------------ views
 
-    private static JsonObject ProjectView(ProjectRecord p, string role, Action<JsonObject>? extra = null)
+    private static JsonObject ProjectView(ProjectRecord p, string role, bool member, Action<JsonObject>? extra = null)
     {
         var view = new JsonObject
         {
             ["id"] = p.Id, ["key"] = p.Key, ["name"] = p.Name, ["description"] = p.Description, ["private"] = p.Private, ["archived"] = p.ArchivedAt != null, ["archivedAt"] = p.ArchivedAt,
-            ["version"] = p.Version, ["role"] = role, ["createdAt"] = p.CreatedAt, ["updatedAt"] = p.UpdatedAt,
+            ["version"] = p.Version, ["role"] = role, ["member"] = member, ["createdAt"] = p.CreatedAt, ["updatedAt"] = p.UpdatedAt,
         };
         extra?.Invoke(view);
         return view;
@@ -647,6 +650,7 @@ public sealed partial class TasksService
         {
             ["total"] = page.Total,
             ["items"] = ArrayOf(page.Items.Select(p => (JsonNode?)ProjectView(p.Project, TasksRules.RoleIn(p.Project.Private, members.Where(m => m.ProjectId == p.Project.Id), access.Subject) ?? "viewer",
+                TasksRules.IsMemberOf(members.Where(m => m.ProjectId == p.Project.Id), access.Subject),
                 v => { v["taskCount"] = p.TaskCount; v["openCount"] = p.OpenCount; }))),
         };
     }
@@ -679,10 +683,10 @@ public sealed partial class TasksService
         {
             throw TasksException.KeyTaken(project.Key);
         }
-        var ctx = new ProjectContext(project, members, "admin");
+        var ctx = new ProjectContext(project, members, "admin", TasksRules.IsMemberOf(members, access.Subject));
         AuditOf(access, "project.create", project.Key);
         await EmitAsync("task:project-changed", access, ctx, new EventData(Fields: ["created"]));
-        return ProjectView(project, "admin", v =>
+        return ProjectView(project, "admin", ctx.Member, v =>
         {
             v["statuses"] = ArrayOf(statuses.Select(s => (JsonNode?)StatusView(s)));
             v["labels"] = new JsonArray();
@@ -706,7 +710,7 @@ public sealed partial class TasksService
         var ctx = await ProjectAsync(access, reference, "viewer");
         var statuses = await _store.ListStatusesAsync(ctx.Project.Id);
         var labels = await _store.ListLabelsAsync(ctx.Project.Id);
-        return ProjectView(ctx.Project, ctx.Role, v =>
+        return ProjectView(ctx.Project, ctx.Role, ctx.Member, v =>
         {
             v["statuses"] = ArrayOf(statuses.Select(s => (JsonNode?)StatusView(s)));
             v["labels"] = ArrayOf(labels.Select(l => (JsonNode?)LabelView(l)));
@@ -742,12 +746,12 @@ public sealed partial class TasksService
         if (!result.Ok)
         {
             if (result.Reason == "not_found") throw TasksException.NotFound();
-            throw TasksException.Conflict(new JsonObject { ["project"] = ProjectView(result.Current!, ctx.Role) });
+            throw TasksException.Conflict(new JsonObject { ["project"] = ProjectView(result.Current!, ctx.Role, ctx.Member) });
         }
         var next = ctx with { Project = result.Value! };
         AuditOf(access, "project.update", ctx.Project.Key);
         await EmitAsync("task:project-changed", access, next, new EventData(Fields: changed));
-        return ProjectView(result.Value!, ctx.Role);
+        return ProjectView(result.Value!, ctx.Role, ctx.Member);
     }
 
     public async Task<JsonObject> ArchiveAsync(TasksCaller caller, string reference, bool archived)
@@ -756,12 +760,12 @@ public sealed partial class TasksService
         // Unarchiving must work on an archived project: the archived check is for what changes inside it
         var ctx = await ProjectAsync(access, reference, "viewer");
         if (!TasksKinds.RoleAtLeast(ctx.Role, "admin")) throw TasksException.Forbidden("the project role admin");
-        if ((ctx.Project.ArchivedAt != null) == archived) return ProjectView(ctx.Project, ctx.Role);
+        if ((ctx.Project.ArchivedAt != null) == archived) return ProjectView(ctx.Project, ctx.Role, ctx.Member);
         var result = await _store.UpdateProjectAsync(ctx.Project.Id, null, new ProjectPatch { SetArchivedAt = true, ArchivedAt = archived ? Stamp() : null }, Stamp());
         if (!result.Ok) throw TasksException.NotFound();
         AuditOf(access, archived ? "project.archive" : "project.unarchive", ctx.Project.Key);
         await EmitAsync("task:project-changed", access, ctx with { Project = result.Value! }, new EventData(Fields: ["archived"]));
-        return ProjectView(result.Value!, ctx.Role);
+        return ProjectView(result.Value!, ctx.Role, ctx.Member);
     }
 
     /// <summary>Deleting a project is for <c>tasks:admin</c>, with its key typed as confirmation.</summary>

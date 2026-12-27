@@ -192,6 +192,7 @@ public sealed class TasksMcpToolProvider(IServiceProvider services) : IMcpToolPr
                     ["status"] = Prop("string", "A status of the project (name or id)"),
                     ["priority"] = PriorityProp(),
                     ["dueAt"] = With(DateText("The due date, or null to clear it"), new JsonObject { ["type"] = new JsonArray("string", "null") }),
+                    ["startAt"] = With(DateText("The start date, or null to clear it"), new JsonObject { ["type"] = new JsonArray("string", "null") }),
                     ["assignees"] = Prop("array", "Replace the assignees (user names)", p => p["maxItems"] = TasksLimits.AssigneesPerTask),
                     ["addAssignees"] = Prop("array", null, p => p["maxItems"] = TasksLimits.AssigneesPerTask),
                     ["removeAssignees"] = Prop("array", null, p => p["maxItems"] = TasksLimits.AssigneesPerTask),
@@ -210,12 +211,14 @@ public sealed class TasksMcpToolProvider(IServiceProvider services) : IMcpToolPr
                         foreach (var key in new[] { "title", "description", "priority", "assignees", "addAssignees", "removeAssignees", "addLabels", "removeLabels" })
                             if (args[key] != null) body[key] = args[key]!.DeepClone();
                         if (args.ContainsKey("dueAt")) body["dueAt"] = args["dueAt"]?.DeepClone();
+                        if (args.ContainsKey("startAt")) body["startAt"] = args["startAt"]?.DeepClone();
                         if (Str(args, "status") != null) body["statusId"] = (await a.StatusOfAsync(caller, await a.ProjectOfAsync(caller, r), Str(args, "status")!)).Id;
                         return Ok(await s.UpdateTaskAsync(caller, r, body));
                     }
                     return Ok(await a.EditAsync(caller, Raw(args, "ref") ?? "", new EditInput
                     {
                         Title = Str(args, "title"), Description = Raw(args, "description"), Status = Str(args, "status"), Priority = Str(args, "priority"), Due = Raw(args, "dueAt"), ClearDue = args.ContainsKey("dueAt") && args["dueAt"] == null,
+                        Start = Raw(args, "startAt"), ClearStart = args.ContainsKey("startAt") && args["startAt"] == null,
                         Assignees = List(args, "assignees"), AddAssignees = List(args, "addAssignees"), RemoveAssignees = List(args, "removeAssignees"),
                         AddLabels = List(args, "addLabels"), RemoveLabels = List(args, "removeLabels"),
                     }));
