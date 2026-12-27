@@ -10,7 +10,7 @@ namespace Qodalis.Cli.Demo;
 /// </summary>
 public sealed class DemoUsersSeed(UsersBootstrapService bootstrap, IUserStore users, IGroupStore groups, AuthService auth) : IHostedService
 {
-    private static readonly string[] TaskPermissions = ["commands:execute", "flows:read", "flows:tasks"];
+    private static readonly string[] TaskPermissions = ["admin:access", "commands:execute", "flows:read", "flows:tasks", "tasks:use"];
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {

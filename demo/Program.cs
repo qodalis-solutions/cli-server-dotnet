@@ -29,6 +29,8 @@ using Qodalis.Cli.Plugin.Docs;
 using Qodalis.Cli.Plugin.Portal;
 using Qodalis.Cli.Plugin.Content;
 using Qodalis.Cli.Plugin.Flows;
+using Qodalis.Cli.Plugin.Tasks;
+using Qodalis.Cli.Plugin.Tasks.EfCore;
 using Qodalis.Cli.Plugin.Events.EfCore;
 using Qodalis.Cli.Plugin.Cache.Redis;
 using Qodalis.Cli.Plugin.Events.RabbitMq;
@@ -473,13 +475,18 @@ builder.Services
             .SetSettings(() => new FlowsRuntimeSettings { HttpAllowedHosts = DemoFlows.HttpHosts })
             .AddDefinitionDirectory("flows", new FlowFilesOptions { Id = "demo-flows", Title = "demo/flows" }));
 
+        // Tasks: projects with a board, tasks, comments and My work (/api/v1/qcli/tasks), kept in the demo SQLite database (tables QcliTasks*). A project DEMO with a few
+        // tasks is made at the start when the database holds no project yet (DemoTasksSeed); anyone with tasks:use sees it.
+        cli.AddTasks();
+        cli.AddTasksEfCore(o => o.UseSqlite($"Data Source={Environment.GetEnvironmentVariable("QCLI_DEMO_DB") ?? "demo.db"}"));
+
         // The jobs of demo/Jobs/*.job.yaml (read-only file jobs: prune-flow-runs, ping-site, daily-hello, greet, pack-order)
         cli.AddJobDirectory("Jobs", new Qodalis.Cli.Plugin.Jobs.Definitions.JobFilesOptions { Id = "demo-jobs", Title = "demo/Jobs" });
         cli.ConfigureJobs(o => o.HttpAllowedHosts = () => DemoFlows.HttpHosts);
 
         // Local builds of the Console's flows and jobs pages (the modules/<id>/dist folders of the Console repo; each folder holds extension.js),
         // served at /qcli/modules/<id>/ and listed as Console extensions; unset: the page the package embeds (flows has none yet)
-        foreach (var id in new[] { "flows", "jobs" })
+        foreach (var id in new[] { "flows", "jobs", "tasks" })
         {
             if (Environment.GetEnvironmentVariable($"QCLI_DEMO_{id.ToUpperInvariant()}_CONSOLE") is { Length: > 0 } dir)
                 cli.ConfigureConsoleModule(id, new Microsoft.Extensions.FileProviders.PhysicalFileProvider(Path.GetFullPath(dir)));
@@ -493,6 +500,7 @@ builder.Services
 
 // The people of the example flows' tasks: groups finance and it, users ann and bob (password demo)
 builder.Services.AddHostedService<DemoUsersSeed>();
+builder.Services.AddHostedService<DemoTasksSeed>();
 builder.Services.AddHostedService<DemoEventsHost>();
 
 builder.Services.AddEndpointsApiExplorer();

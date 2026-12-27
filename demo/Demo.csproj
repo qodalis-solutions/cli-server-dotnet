@@ -45,6 +45,8 @@
         <ProjectReference Include="../plugins/messaging/Qodalis.Cli.Plugin.Messaging.csproj" />
         <ProjectReference Include="../plugins/databases/Qodalis.Cli.Plugin.Databases.csproj" />
         <ProjectReference Include="../plugins/flows/Qodalis.Cli.Plugin.Flows.csproj" />
+        <ProjectReference Include="../plugins/tasks/Qodalis.Cli.Plugin.Tasks.csproj" />
+        <ProjectReference Include="../plugins/tasks-efcore/Qodalis.Cli.Plugin.Tasks.EfCore.csproj" />
         <ProjectReference Include="../plugins/events-efcore/Qodalis.Cli.Plugin.Events.EfCore.csproj" />
         <ProjectReference Include="../plugins/events-rabbitmq/Qodalis.Cli.Plugin.Events.RabbitMq.csproj" />
         <ProjectReference Include="../plugins/cache-redis/Qodalis.Cli.Plugin.Cache.Redis.csproj" />
