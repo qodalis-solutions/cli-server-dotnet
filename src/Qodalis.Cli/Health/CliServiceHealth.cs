@@ -29,11 +29,18 @@ public sealed class CliServiceHealth(TimeProvider? timeProvider = null) : ICliSe
         public readonly Dictionary<long, (int Checks, int Failures)> Buckets = [];
     }
 
+    /// <summary>
+    /// What the list shows of a text: URLs as scheme, host, port and path (<see cref="CliUrlRedaction"/>), then the data explorer's scrubber over the rest, so a
+    /// connection string (<c>Password=</c>, <c>pwd=</c>), <c>user:pass@host</c> of a URL or a bearer token in a driver's message never reaches the list.
+    /// </summary>
+    private static string? Redact(string? text) =>
+        string.IsNullOrEmpty(text) ? text : Qodalis.Cli.Abstractions.DataExplorer.DataExplorerSecrets.Scrub(CliUrlRedaction.RedactUrlsInText(text));
+
     /// <inheritdoc />
     public void Register(string id, string name, string? description = null)
     {
         ValidateId(id);
-        description = CliUrlRedaction.RedactUrlsInText(description);
+        description = Redact(description);
         lock (_lock)
         {
             _removed.Remove(id);
@@ -72,7 +79,7 @@ public sealed class CliServiceHealth(TimeProvider? timeProvider = null) : ICliSe
     private void Report(string id, string? error)
     {
         ValidateId(id);
-        error = CliUrlRedaction.RedactUrlsInText(error);
+        error = Redact(error);
         var now = _time.GetUtcNow();
         lock (_lock)
         {

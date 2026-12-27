@@ -60,4 +60,35 @@ public sealed class HealthRedactionTests
     [Fact]
     public void ATrailingPunctuationStaysOutsideTheUrl() =>
         Assert.Equal("see (https://h.test/a), then https://h.test:8080/b; done.", CliUrlRedaction.RedactUrlsInText("see (https://u:p@h.test/a?k=v), then https://h.test:8080/b?x=1; done."));
+
+    [Theory]
+    [InlineData("connect failed: Server=db.internal;Database=app;User Id=sa;Password=hunter2;Encrypt=true", "hunter2", "Server=db.internal;Database=app;User Id=sa;Password=***;Encrypt=true")]
+    [InlineData("login failed (pwd=hunter2); host db.internal", "hunter2", "login failed (pwd=***; host db.internal")]
+    [InlineData("could not connect: password=hunter2; host=db.internal", "hunter2", "could not connect: password=***; host=db.internal")]
+    [InlineData("connect failed: postgres://app:hunter2@db.internal:5432/main", "hunter2", "connect failed: postgres://db.internal:5432/main")]
+    [InlineData("the feed answered 401 for Authorization: Bearer abcdef123456.tok", "abcdef123456", "the feed answered 401 for Authorization: ***")]
+    [InlineData("sent Bearer abcdef123456.tok", "abcdef123456", "sent Bearer ***")]
+    public void AConnectionSecretInAnErrorOrADescription_IsMaskedByTheDataExplorersScrubber_AndTheRestStaysReadable(string text, string secret, string shown)
+    {
+        var health = new CliServiceHealth();
+        health.Register("db", "Database", text);
+        health.ReportFailure("db", text);
+        health.ReportFailure("db2", new InvalidOperationException(text));
+        foreach (var entry in health.GetAll())
+        {
+            Assert.DoesNotContain(secret, entry.Description ?? "");
+            Assert.DoesNotContain(secret, entry.LastError ?? "");
+        }
+        var mine = health.GetAll().Single(e => e.Id == "db");
+        Assert.EndsWith(shown, mine.LastError!);
+        Assert.EndsWith(shown, mine.Description!);
+    }
+
+    [Fact]
+    public void AnErrorWithoutASecret_IsNotChangedByTheScrubber()
+    {
+        var health = new CliServiceHealth();
+        health.ReportFailure("db", "timeout after 30000 ms (db.internal:5432)");
+        Assert.Equal("timeout after 30000 ms (db.internal:5432)", health.GetAll().Single().LastError);
+    }
 }

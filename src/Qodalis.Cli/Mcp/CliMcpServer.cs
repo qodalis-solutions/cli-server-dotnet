@@ -89,7 +89,8 @@ public sealed partial class CliMcpServer
             new DataExplorerMcpToolProvider(services.GetRequiredService<IDataExplorerRegistry>(),
                 services.GetRequiredService<IDataExplorerExecutorService>(),
                 services.GetService<IDataExplorerWorkbench>(),
-                services.GetService<DataExplorerSavedQueryHost>()),
+                services.GetService<DataExplorerSavedQueryHost>(),
+                services.GetService<DataExplorerSchemaCache>()),
         };
         list.AddRange(providers);
         list.Add(new CommandsMcpToolProvider(registry, executor, logger));

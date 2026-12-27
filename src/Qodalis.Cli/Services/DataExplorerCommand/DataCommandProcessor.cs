@@ -135,6 +135,10 @@ internal sealed class DataLeaf : CliCommandProcessor, ICliOutputCommandProcessor
         {
             if (Flag(command, "yes", "y") != null)
                 throw new DataUsageException("--yes does not exist on the server: a statement that changes data runs only with --confirm <token> of the answer that listed it.");
+            // An option the sub-command does not declare is a mistake (`--max-row`), never ignored: the request would run with other limits than were asked
+            var known = new HashSet<string>(Parameters!.SelectMany(p => new[] { p.Name }.Concat(p.Aliases ?? [])), StringComparer.OrdinalIgnoreCase);
+            var unknown = command.Args?.Keys.Where(k => !known.Contains(k)).Select(k => $"--{k}").Distinct().ToList() ?? [];
+            if (unknown.Count > 0) throw new DataUsageException($"unknown option {string.Join(", ", unknown)}");
             var env = new DataEnv
             {
                 Facade = facade,
@@ -272,6 +276,9 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
 
     /// <inheritdoc />
     public override string Description { get; set; } = "Work with the server's data sources: sources, schema, objects, query, browse, export, saved queries";
+
+    /// <summary>The <c>data_*</c> tools are the sub-commands, with structured answers: the command tree makes no tools of its own (no <c>data_saved_show</c> next to <c>data_saved_get</c>).</summary>
+    public override bool? ExposeToMcp { get; set; } = false;
 
     /// <summary><c>data</c> alone lists the sub-commands.</summary>
     public Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken cancellationToken)

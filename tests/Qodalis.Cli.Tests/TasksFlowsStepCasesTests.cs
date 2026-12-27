@@ -198,6 +198,21 @@ public class TasksFlowsStepCasesTests
     }
 
     [Fact]
+    public async Task TheCanonicalExample_TaskFollowUp_ChecksAndWritesBack_WithTheTasksPluginMounted()
+    {
+        await using var h = await FlowTasksHost.StartAsync();
+        using var stream = typeof(TasksFlowsStepCasesTests).Assembly.GetManifestResourceStream("flows-vectors.examples.task-follow-up.flow.yaml") ?? throw new FileNotFoundException("task-follow-up");
+        var yaml = new StreamReader(stream).ReadToEnd();
+        var checkedYaml = await h.Flows.YamlCheckAsync(FlowsService.SystemCaller, JsonValue.Create(yaml));
+        Assert.True(checkedYaml.Errors.Count == 0, string.Join("; ", checkedYaml.Errors.Select(e => $"{e.Line}:{e.Column} {e.Code} {e.Message}")));
+        Assert.Equal("follow-up", Assert.Single(checkedYaml.Flows).Name);
+        var imported = await h.Flows.ImportYamlAsync(FlowsService.SystemCaller, JsonValue.Create(yaml));
+        var exported = await h.Flows.ToYamlAsync(FlowsService.SystemCaller, new FlowYamlExportRequest { Ids = new JsonArray(imported.Flows[0].Name) });
+        Assert.Contains("type: trigger.task", exported.Yaml);
+        Assert.Empty((await h.Flows.YamlCheckAsync(FlowsService.SystemCaller, JsonValue.Create(exported.Yaml))).Errors);
+    }
+
+    [Fact]
     public async Task TheStepsAndTheTrigger_WriteAndReadBackInYaml_TheTriggerFlat_TheSettingsUnderWith_ThePortsAsOnTimeoutAndOnDeleted()
     {
         await using var h = await FlowTasksHost.StartAsync();

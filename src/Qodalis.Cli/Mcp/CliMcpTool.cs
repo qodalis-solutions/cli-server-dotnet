@@ -159,9 +159,7 @@ public sealed class CommandsMcpToolProvider : IMcpToolProvider
         {
             // The config command is served by the config_* tools instead
             if (root is Qodalis.Cli.Config.CliConfigCommandProcessor) continue;
-            // So is the data command: the data_* tools are its sub-commands, with structured answers
-            if (root is DataCommandProcessor) continue;
-            // A command that says ExposeToMcp = false (the tasks plugin's `todo`) is served by its own tools
+            // A command that says ExposeToMcp = false is served by its own tools: the tasks plugin's `todo`, and `data` (the data_* tools are its sub-commands, with structured answers)
             if (root.ExposeToMcp == false) continue;
             Walk(root, [], [], tools, names);
         }

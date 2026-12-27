@@ -46,12 +46,23 @@ public sealed class DataExplorerMcpToolProvider : IMcpToolProvider
     /// <param name="workbench">The structured operations; without it only the first three tools exist.</param>
     /// <param name="savedQueries">The saved query store and service; without a store the saved query tools are not listed.</param>
     public DataExplorerMcpToolProvider(IDataExplorerRegistry registry, IDataExplorerExecutorService executor, IDataExplorerWorkbench? workbench, DataExplorerSavedQueryHost? savedQueries)
+        : this(registry, executor, workbench, savedQueries, null)
+    {
+    }
+
+    /// <summary>Initializes the provider with the schema cache the <c>/schema</c> route and the <c>data schema</c> command share.</summary>
+    /// <param name="registry">The registered data sources.</param>
+    /// <param name="executor">Runs queries.</param>
+    /// <param name="workbench">The structured operations; without it only the first three tools exist.</param>
+    /// <param name="savedQueries">The saved query store and service; without a store the saved query tools are not listed.</param>
+    /// <param name="schemas">The schema cache (the schema is read from the source every time without it).</param>
+    public DataExplorerMcpToolProvider(IDataExplorerRegistry registry, IDataExplorerExecutorService executor, IDataExplorerWorkbench? workbench, DataExplorerSavedQueryHost? savedQueries, DataExplorerSchemaCache? schemas)
     {
         _registry = registry;
         _workbench = workbench;
         _savedQueries = savedQueries;
         // The same operations the `data` server command calls: the tools only translate their answers
-        _facade = new DataExplorerFacade(registry, executor, workbench, savedQueries);
+        _facade = new DataExplorerFacade(registry, executor, workbench, savedQueries, null, schemas);
     }
 
     /// <summary>

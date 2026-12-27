@@ -69,4 +69,73 @@ public sealed class DataExplorerSchemaCacheTests
         // one read serves every caller: it must not stop because the caller that started it went away
         Assert.False(provider.TokenCanBeCancelled);
     }
+
+    [Fact]
+    public async Task TheSchemaNamespaceIsPrivate_TheCacheApiListsTheKeyAndNeverShowsTheValue()
+    {
+        var provider = new CountingProvider();
+        await using var h = await ConfigTestHost.StartAsync(cli => cli.AddDataExplorerProvider(provider, o => { o.Name = "main"; o.Language = DataExplorerLanguage.Sql; }));
+        Assert.Equal("t1", await Tables(h));
+        var keys = JsonDocument.Parse(await h.Client.GetStringAsync("/api/v1/qcli/cache/keys?namespace=data-explorer")).RootElement.GetProperty("items");
+        var key = Assert.Single(keys.EnumerateArray());
+        Assert.True(key.GetProperty("private").GetBoolean());
+        var name = key.GetProperty("key").GetString()!;
+        Assert.StartsWith("data-explorer:schema:main:", name);
+        var entry = JsonDocument.Parse(await h.Client.GetStringAsync("/api/v1/qcli/cache/entry?key=" + Uri.EscapeDataString(name))).RootElement;
+        Assert.True(entry.GetProperty("private").GetBoolean());
+        Assert.Equal("", entry.GetProperty("value").GetString());
+        Assert.DoesNotContain("t1", entry.GetProperty("value").GetString());
+        Assert.True(entry.GetProperty("size").GetInt32() > 0);
+        Assert.True(h.Service<CliCache>().IsPrivate(name));
+    }
+
+    private static async Task<string> CommandText(ConfigTestHost h, string line)
+    {
+        var res = await h.Client.PostAsJsonAsync("/api/v1/qcli/execute", new { command = "data", chainCommands = line.Split(' ').Skip(1).Take(1), rawCommand = line, args = new Dictionary<string, object?>(), positionals = line.Split(' ').Skip(2) });
+        return await res.Content.ReadAsStringAsync();
+    }
+
+    [Fact]
+    public async Task TheDataSchemaCommand_AndTheDataSchemaTool_ReadThroughTheSameCache()
+    {
+        var provider = new CountingProvider();
+        await using var h = await ConfigTestHost.StartAsync(cli =>
+        {
+            cli.AddMcp();
+            cli.AddDataExplorerProvider(provider, o => { o.Name = "main"; o.Language = DataExplorerLanguage.Sql; });
+        });
+        // the route, the command and the tool: one read for the three
+        Assert.Equal("t1", await Tables(h));
+        Assert.Contains("t1", await CommandText(h, "data schema main"));
+        Assert.Contains("t1", Mcp.Text(await Mcp.CallAsync(h.Client, "data_schema", new { source = "main" })));
+        Assert.Equal(1, provider.Reads);
+        // the other way round: the command fills what the route then reads
+        var second = new CountingProvider();
+        await using var h2 = await ConfigTestHost.StartAsync(cli =>
+        {
+            cli.AddMcp();
+            cli.AddDataExplorerProvider(second, o => { o.Name = "main"; o.Language = DataExplorerLanguage.Sql; });
+        });
+        Assert.Contains("t1", await CommandText(h2, "data schema main"));
+        Assert.Contains("t1", Mcp.Text(await Mcp.CallAsync(h2.Client, "data_schema", new { source = "main" })));
+        Assert.Equal("t1", await Tables(h2));
+        Assert.Equal(1, second.Reads);
+        Assert.Single((await h2.Service<CliCache>().KeysAsync("data-explorer", "", 1, 10)).Items);
+    }
+
+    [Fact]
+    public async Task TheCommandAndTheTool_ForAProviderThatFails_ThrowTheSameErrorsAsBeforeAndKeepNothing()
+    {
+        var provider = new CountingProvider { Fail = true };
+        await using var h = await ConfigTestHost.StartAsync(cli =>
+        {
+            cli.AddMcp();
+            cli.AddDataExplorerProvider(provider, o => { o.Name = "main"; o.Language = DataExplorerLanguage.Sql; });
+        });
+        Assert.Contains("not supported", (await CommandText(h, "data schema main")).ToLowerInvariant());
+        Assert.Contains("not_supported", (await Mcp.CallAsync(h.Client, "data_schema", new { source = "main" })).GetRawText());
+        provider.Fail = false;
+        Assert.Contains("t3", await CommandText(h, "data schema main"));
+        Assert.Single((await h.Service<CliCache>().KeysAsync("data-explorer", "", 1, 10)).Items);
+    }
 }

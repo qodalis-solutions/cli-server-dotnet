@@ -80,6 +80,7 @@ public sealed class DataExplorerFacade
     private readonly IDataExplorerWorkbench? _workbench;
     private readonly DataExplorerSavedQueryHost? _savedQueries;
     private readonly IServiceProvider? _services;
+    private readonly DataExplorerSchemaCache _schemas;
 
     /// <summary>Initializes the facade.</summary>
     /// <param name="registry">The registered data sources.</param>
@@ -87,9 +88,11 @@ public sealed class DataExplorerFacade
     /// <param name="workbench">The structured operations; without it only sources, schema and query exist.</param>
     /// <param name="savedQueries">The saved query store and service; without a store the saved query operations answer <c>not_supported</c>.</param>
     /// <param name="services">Where the server's JSON options and the caller of the current request are read.</param>
+    /// <param name="schemas">The schema cache the <c>/schema</c> route shares (the schema is read from the source every time without it); the one of <paramref name="services"/> when <c>null</c>.</param>
     public DataExplorerFacade(IDataExplorerRegistry registry, IDataExplorerExecutorService executor, IDataExplorerWorkbench? workbench = null,
-        DataExplorerSavedQueryHost? savedQueries = null, IServiceProvider? services = null)
+        DataExplorerSavedQueryHost? savedQueries = null, IServiceProvider? services = null, DataExplorerSchemaCache? schemas = null)
     {
+        _schemas = schemas ?? services?.GetService<DataExplorerSchemaCache>() ?? DataExplorerSchemaCache.None;
         _registry = registry;
         _executor = executor;
         _workbench = workbench;
@@ -275,13 +278,13 @@ public sealed class DataExplorerFacade
             var text = $"forbidden: missing permission {string.Join(", ", missing)}";
             return Fail(StatusCodes.Status403Forbidden, text, DataExplorerErrorCodes.Forbidden, null, new JsonObject { ["error"] = text, ["errorCode"] = DataExplorerErrorCodes.Forbidden });
         }
-        var provided = await provider.GetSchemaAsync(options, call.Cancellation);
-        if (provided == null)
+        // The cached read the /schema route makes too: command and tool do not read the source every time
+        var schema = await _schemas.SchemaOfAsync(provider, options, false, call.Cancellation);
+        if (schema == null)
         {
             const string text = "Schema introspection is not supported by this data source.";
             return Fail(StatusCodes.Status404NotFound, text, DataExplorerErrorCodes.NotSupported, null, new JsonObject { ["error"] = text, ["errorCode"] = DataExplorerErrorCodes.NotSupported });
         }
-        var schema = DataExplorerPolicy.FilterSchema(provided, options);
         return new DataAnswer { Ok = true, Status = 200, Data = Structured(schema), Body = Rest(schema) };
     });
 

@@ -97,6 +97,25 @@ public sealed class DataExplorerMcpToolsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheDataCommandIsServedByTheDedicatedToolsOnly_ByExposeToMcpFalse_NoDuplicateNamesAndNoToolOfTheCommandTree()
+    {
+        var data = _h.Service<ICliCommandRegistry>().FindProcessor("data")!;
+        // the general mechanism (the todo command's), not a special case by type
+        Assert.False(data.ExposeToMcp ?? true);
+        var names = (await Mcp.ToolsAsync(_h.Client, _tokens["manager"])).Select(t => t.GetProperty("name").GetString()!).ToList();
+        Assert.Equal(names.Count, names.Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(AllTools.Length, names.Count(n => n.StartsWith("data_", StringComparison.Ordinal)));
+        Assert.Equal(18, AllTools.Length);
+        // `data saved show` would have been `data_saved_show`: the dedicated tool is `data_saved_get`
+        Assert.DoesNotContain("data_saved_show", names);
+        // the command provider makes no tool out of the data tree
+        var generated = new Qodalis.Cli.Mcp.CommandsMcpToolProvider(_h.Service<ICliCommandRegistry>(), _h.Service<ICliCommandExecutorService>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance).AllTools();
+        Assert.NotEmpty(generated);
+        Assert.DoesNotContain(generated, t => t.Name == "data" || t.Name.StartsWith("data_", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task HidesEveryToolFromACallerWithoutDataQueryAndRefusesTheCall()
     {
         Assert.Empty(await Listed("nodata"));

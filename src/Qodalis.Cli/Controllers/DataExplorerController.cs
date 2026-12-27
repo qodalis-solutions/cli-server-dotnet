@@ -23,8 +23,7 @@ public class DataExplorerController : ControllerBase
     private readonly IDataExplorerWorkbench _workbench;
     private readonly DataExplorerSavedQueryHost? _savedQueries;
     private readonly ILogger<DataExplorerController> _logger;
-    private readonly Qodalis.Cli.Abstractions.Cache.ICliCache? _cache;
-    private readonly Qodalis.Cli.Cache.CliRefreshGate? _refresh;
+    private readonly DataExplorerSchemaCache _schemas;
 
     /// <summary>
     /// The constructor of the first release, kept so code compiled against it still runs: the executor is also the workbench (the
@@ -40,6 +39,7 @@ public class DataExplorerController : ControllerBase
         _executor = executor;
         _workbench = executor as IDataExplorerWorkbench ?? throw new ArgumentException("The executor must also be an IDataExplorerWorkbench.", nameof(executor));
         _savedQueries = null;
+        _schemas = DataExplorerSchemaCache.None;
         _logger = logger;
     }
 
@@ -59,10 +59,10 @@ public class DataExplorerController : ControllerBase
         DataExplorerSavedQueryHost savedQueries,
         ILogger<DataExplorerController> logger,
         Qodalis.Cli.Abstractions.Cache.ICliCache? cache = null,
-        Qodalis.Cli.Cache.CliRefreshGate? refresh = null)
+        Qodalis.Cli.Cache.CliRefreshGate? refresh = null,
+        DataExplorerSchemaCache? schemas = null)
     {
-        _cache = cache?.Namespace("data-explorer");
-        _refresh = refresh;
+        _schemas = schemas ?? new DataExplorerSchemaCache(cache, refresh);
         _registry = registry;
         _executor = executor;
         _workbench = workbench;
@@ -480,7 +480,7 @@ public class DataExplorerController : ControllerBase
         DataExplorerSchemaResult? filtered;
         try
         {
-            filtered = await SchemaOfAsync(provider, options, refresh is "1" or "true", ct);
+            filtered = await _schemas.SchemaOfAsync(provider, options, refresh is "1" or "true", ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -504,34 +504,4 @@ public class DataExplorerController : ControllerBase
         return Ok(new { source = filtered.Source, items = result.Items, total = result.Total });
     }
 
-    /// <summary>
-    /// The schema as its callers see it (allowed tables, without dropped columns), from the cache when it holds one (key <c>data-explorer:schema:&lt;source&gt;:&lt;filter hash&gt;</c>,
-    /// 600 seconds, one introspection at a time per source); <c>refresh</c> reads the source again, at most once every 10 seconds per source. A source that gives no schema
-    /// is not kept (null).
-    /// </summary>
-    private async Task<DataExplorerSchemaResult?> SchemaOfAsync(IDataExplorerProvider provider, DataExplorerProviderOptions options, bool refresh, CancellationToken ct)
-    {
-        async Task<DataExplorerSchemaResult?> Read(CancellationToken token)
-        {
-            var schema = await provider.GetSchemaAsync(options, token);
-            return schema == null ? null : DataExplorerPolicy.FilterSchema(schema, options);
-        }
-        if (_cache == null) return await Read(ct);
-        // The key has a hash of what filters the schema: hiding a table changes the key, so a kept schema of the old options is never served
-        var hash = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
-            System.Text.Json.JsonSerializer.Serialize(new[] { options.AllowedObjects, options.DropColumns })))).Replace('+', '-').Replace('/', '_')[..16];
-        var prefix = $"schema:{Uri.EscapeDataString(options.Name)}:";
-        if (refresh && (_refresh?.Allow("schema:" + options.Name) ?? true)) await _cache.DeleteByPrefixAsync(prefix);
-        // A source that gives no schema (null: unsupported, or a failure) is not kept: the factory throws, so nothing is stored
-        try
-        {
-            return await _cache.GetOrCreateAsync(prefix + hash, async () => await Read(CancellationToken.None) ?? throw new NoSchema(), new Qodalis.Cli.Abstractions.Cache.CliCacheOptions { Ttl = 600 }, ct);
-        }
-        catch (NoSchema)
-        {
-            return null;
-        }
-    }
-
-    private sealed class NoSchema : Exception;
 }

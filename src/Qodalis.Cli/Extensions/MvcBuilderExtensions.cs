@@ -273,6 +273,9 @@ public static class MvcBuilderExtensions
         // The saved query store (a registered IDataExplorerSavedQueryStore, or the data explorer plugin's choice)
         builder.Services.AddSingleton<DataExplorerSavedQueryHost>();
         builder.Services.AddHostedService<DataExplorerSavedQueryValidator>();
+        // The one cached read of a source's schema (route, `data schema`, `data_schema`); a private cache namespace, declared at start
+        builder.Services.AddSingleton(sp => new DataExplorerSchemaCache(sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>(), sp.GetService<Qodalis.Cli.Cache.CliRefreshGate>()));
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<DataExplorerSchemaCache>());
         // The operations behind the data_* MCP tools and the `data` command (reads the sources, executor and saved queries on every call)
         builder.Services.AddSingleton(sp => new DataExplorerFacade(sp.GetRequiredService<IDataExplorerRegistry>(),
             sp.GetRequiredService<IDataExplorerExecutorService>(), sp.GetRequiredService<IDataExplorerWorkbench>(),

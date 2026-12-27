@@ -4,7 +4,7 @@ namespace Qodalis.Cli.Abstractions.Health;
 
 /// <summary>
 /// What the health list shows of a URL (the same rules on the .NET, Node and Python servers): scheme, host, port and path, never the user info, the query string or the fragment
-/// (a feed token in <c>?apikey=</c> is not shown to everyone who reads the list). The health registry applies <see cref="RedactUrlsInText"/> to every description and every last error.
+/// (a feed token in <c>?apikey=</c> is not shown to everyone who reads the list). The health registry applies <see cref="RedactUrlsInText"/> and then the data explorer's secret scrubber (<c>DataExplorerSecrets.Scrub</c>) to every description and every last error.
 /// </summary>
 public static partial class CliUrlRedaction
 {

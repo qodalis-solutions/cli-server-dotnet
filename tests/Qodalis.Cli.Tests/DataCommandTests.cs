@@ -181,6 +181,18 @@ public sealed class DataCommandTests(DataCommandFixture f) : IClassFixture<DataC
 
     private Task<CommandRun> Run(string line, string who = "querier") => Execute(line, f.Tokens[who]);
 
+    /// <summary>The line parsed by the server's parser (which ends the options at <c>--</c>, as the web CLI does), then sent as a request.</summary>
+    private async Task<CommandRun> RunParsed(string line, string who = "querier")
+    {
+        var parsed = CliPluginCommandExecutor.Parse(f.Registry, line);
+        var body = JsonSerializer.SerializeToNode(new { command = parsed.Command, chainCommands = parsed.ChainCommands, positionals = parsed.Positionals, value = parsed.Value, args = parsed.Args, rawCommand = line, outputVersion = 2 })!;
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/qcli/execute") { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", f.Tokens[who]);
+        using var response = await f.Host.Client.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        return new CommandRun((int)response.StatusCode, text.Length == 0 ? null : JsonNode.Parse(text));
+    }
+
     private async Task<(int Status, JsonNode? Body)> Rest(HttpMethod method, string url, object? body = null, string who = "querier")
     {
         var res = await f.Host.SendAsync(method, De + url, f.Tokens[who], body);
@@ -767,5 +779,84 @@ public sealed class DataCommandTests(DataCommandFixture f) : IClassFixture<DataC
         var deadline = DateTime.UtcNow.AddSeconds(10);
         while (!token.IsCancellationRequested && DateTime.UtcNow < deadline) await Task.Delay(25);
         Assert.True(token.IsCancellationRequested);
+    }
+
+    // ── Unknown options are a usage error (exit 2), nothing runs ─────────
+
+    public static TheoryData<string> LinesWithAnOptionNoSubCommandKnows => new()
+    {
+        { "data sources --bogus" },
+        { "data schema lite --bogus" },
+        { "data objects lite --bogus" },
+        { "data describe lite notes --bogus" },
+        { "data count lite notes --bogus" },
+        { "data browse lite notes --bogus" },
+        { "data query lite \"select 1\" --bogus" },
+        { "data explain lite \"select 1\" --bogus" },
+        { "data cancel some-id --bogus" },
+        { "data export lite \"select 1\" --bogus" },
+        { "data relations lite --bogus" },
+        { "data access lite --bogus" },
+        { "data saved list --bogus" },
+        { "data saved show some-id --bogus" },
+        { "data saved create \"x\" \"select 1\" --source lite --bogus" },
+        { "data saved update some-id --bogus" },
+        { "data saved delete some-id --bogus" },
+        { "data saved run some-id --bogus" },
+    };
+
+    [Theory]
+    [MemberData(nameof(LinesWithAnOptionNoSubCommandKnows))]
+    public async Task AnOptionTheSubCommandDoesNotDeclare_IsAUsageError_ExitCode2_AndNothingRuns(string line)
+    {
+        var r = await Run(line);
+        Assert.Equal(2, r.ExitCode);
+        Assert.Contains("unknown option --bogus", r.Text);
+        Assert.Empty(r.Tables);
+        var json = await Run(line + " --json");
+        Assert.Equal(2, json.ExitCode);
+        var body = json.JsonText!;
+        Assert.Equal("unknown option --bogus", body["error"]!.GetValue<string>());
+        Assert.Equal("usage", body["errorCode"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AMistypedMaxRows_FailsAndTheQueryDoesNotRun_WhileTheRightSpellingWorks()
+    {
+        var typo = await Run("data query lite \"select id from notes order by id\" --max-row 2");
+        Assert.Equal(2, typo.ExitCode);
+        Assert.Contains("unknown option --max-row", typo.Text);
+        Assert.Empty(typo.Tables);
+        var typoExport = await Run("data export lite \"select id from notes\" --max-row 2");
+        Assert.Equal(2, typoExport.ExitCode);
+        Assert.Contains("unknown option --max-row", typoExport.Text);
+        var right = await Run("data query lite \"select id from notes order by id\" --max-rows 2");
+        Assert.Equal(0, right.ExitCode);
+        Assert.Equal(2, right.Tables[0]["rows"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task AWriteWithAnUnknownOption_IsNeitherRunNorListedForConfirmation()
+    {
+        var r = await Run("data query lite \"delete from other\" --confirmm abc");
+        Assert.Equal(2, r.ExitCode);
+        Assert.Contains("unknown option --confirmm", r.Text);
+        Assert.Empty(r.Tables);
+    }
+
+    [Fact]
+    public async Task EveryDeclaredOptionAndAliasIsKnown_AndDoubleDashEndsTheOptions()
+    {
+        Assert.Equal(0, (await Run("data objects lite --search note --namespace main --kind table --page 1 --size 5")).ExitCode);
+        Assert.Equal(0, (await Run("data objects lite -q note")).ExitCode);
+        Assert.Equal(0, (await Run("data browse lite notes --sort id --desc --fields id,body --page 1 --size 2 --request-id r1")).ExitCode);
+        Assert.Equal(0, (await Run("data query lite \"select :a as a\" --param a=1 --statement 0 --max-rows 5 --request-id r2")).ExitCode);
+        Assert.Equal(0, (await Run("data access lite --refresh --search note --page 1 --size 5")).ExitCode);
+        Assert.Equal(0, (await Run("data relations lite --limit 5 --namespace main -q note")).ExitCode);
+        Assert.Equal(0, (await Run("data saved list --scope mine --source lite --search x --page 1 --size 5")).ExitCode);
+        // after `--` an option-looking word is text (here a SQL comment): the line as the server's own parser reads it (flows, MCP and plugins run commands through it)
+        var rest = await RunParsed("data query lite \"select 1 as n\" -- --max-row 5");
+        Assert.True(rest.ExitCode == 0, rest.Text);
+        Assert.DoesNotContain("unknown option", rest.Text);
     }
 }
