@@ -482,4 +482,71 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Equal(["group:it", "user:bob"], (await Store.GetMembersAsync(p.Id)).Select(m => $"{m.Kind}:{m.SubjectId}"));
         Assert.Equal(2, (await Store.GetMembersOfAsync([p.Id, "zz"])).Count);
     }
+
+    // ---- flows (spec 19.1): the memberships of a flow, the tasks and comments of a step found again, the scope of a flow
+
+    [SkippableFact]
+    public async Task FlowMembers_AreReadBySubject_AndRemovedWithTheFlow()
+    {
+        var a = await MakeProjectAsync("AA", false, new MemberRecord("p-AA", "user", "ann", "admin"), new MemberRecord("p-AA", "flow", "f1", "member"));
+        var b = await MakeProjectAsync("BB", true, new MemberRecord("p-BB", "user", "ann", "admin"), new MemberRecord("p-BB", "flow", "f1", "viewer"), new MemberRecord("p-BB", "flow", "f2", "member"));
+        Assert.Equal(["p-AA:member", "p-BB:viewer"], (await Store.MembershipsOfAsync("flow", "f1")).Select(m => $"{m.ProjectId}:{m.Role}").Order());
+        Assert.Equal([a.Id, b.Id], (await Store.RemoveMembersOfAsync("flow", "f1")).Order());
+        Assert.Empty(await Store.MembershipsOfAsync("flow", "f1"));
+        Assert.Equal(["flow:f2", "user:ann"], (await Store.GetMembersAsync(b.Id)).Select(m => $"{m.Kind}:{m.SubjectId}").Order());
+        Assert.Empty(await Store.RemoveMembersOfAsync("flow", "f1"));
+    }
+
+    [SkippableFact]
+    public async Task AFlowsScope_ListsNothing_ItsRoleIsReadFromTheMembersOfTheProjectItNames()
+    {
+        await MakeProjectAsync("PUB", false, new MemberRecord("p-PUB", "user", "ann", "admin"));
+        await MakeProjectAsync("MINE", false, new MemberRecord("p-MINE", "user", "ann", "admin"), new MemberRecord("p-MINE", "flow", "f1", "member"));
+        await MakeProjectAsync("PRV", true, new MemberRecord("p-PRV", "user", "ann", "admin"), new MemberRecord("p-PRV", "flow", "f1", "viewer"));
+        ProjectListQuery Q(AccessScope scope) => new(scope, "false", null, First);
+        // no list matches a member of kind flow (the plugin reads the flow's role of the one project a step names), public projects included
+        Assert.Empty((await Store.ListProjectsAsync(Q(AccessScope.OfFlow("f1")))).Items);
+        Assert.Equal(["MINE", "PRV", "PUB"], (await Store.ListProjectsAsync(Q(AccessScope.Everyone))).Items.Select(r => r.Project.Key).ToList());
+        // a person called like the flow's actor id is no flow
+        Assert.Equal(["MINE", "PUB"], (await Store.ListProjectsAsync(Q(AccessScope.Of("flow:f1", [])))).Items.Select(r => r.Project.Key).ToList());
+    }
+
+    [SkippableFact]
+    public async Task ATaskOfAStep_IsMadeOnce_PerSourceReferenceAndProject_AndCounted()
+    {
+        var a = await MakeProjectAsync("AA");
+        var b = await MakeProjectAsync("BB");
+        NewTask Of(string project, string id, string? sourceRef, string? source = "flows", int minute = 2) => NewTask(project, id, minute: minute, more: t => t with { Source = source, SourceRef = sourceRef, ReporterId = "flow:f1" });
+        var first = await Store.CreateTaskOnceAsync(Of(a.Id, "t1", "run1:make:1"), At(2));
+        Assert.False(first.Existed);
+        // the step runs again: the same task answers, nothing is written
+        var again = await Store.CreateTaskOnceAsync(Of(a.Id, "t2", "run1:make:1"), At(3));
+        Assert.True(again.Existed);
+        Assert.Equal("t1", again.Task.Id);
+        Assert.Null(await Store.GetTaskByIdAsync("t2"));
+        // another project, another visit, another source: new tasks
+        Assert.False((await Store.CreateTaskOnceAsync(Of(b.Id, "t3", "run1:make:1", minute: 4), At(4))).Existed);
+        Assert.False((await Store.CreateTaskOnceAsync(Of(a.Id, "t4", "run1:make:2", minute: 5), At(5))).Existed);
+        Assert.False((await Store.CreateTaskOnceAsync(Of(a.Id, "t5", "run1:make:1", "import"), At(6))).Existed);
+        Assert.Equal(3, await Store.CountFlowTasksAsync(sourceRefPrefix: "run1"));
+        Assert.Equal(0, await Store.CountFlowTasksAsync(sourceRefPrefix: "run"));
+        Assert.Equal(3, await Store.CountFlowTasksAsync(reporterId: "flow:f1", since: At(0)));
+        Assert.Equal(1, await Store.CountFlowTasksAsync(reporterId: "flow:f1", since: At(5)));
+    }
+
+    [SkippableFact]
+    public async Task ACommentOfAStep_IsWrittenOnce_PerTaskAndSourceReference()
+    {
+        var p = await MakeProjectAsync("AA");
+        await Store.CreateTaskAsync(NewTask(p.Id, "t1"), At(1));
+        await Store.CreateTaskAsync(NewTask(p.Id, "t2"), At(1));
+        ActivityRecord Act(string id, string task) => new(id, task, "flow:f1", At(2), "commented", null, null, null);
+        Assert.Null(await Store.InsertCommentAsync(new CommentRecord("c1", "t1", "flow:f1", "hi", null, null, At(2), At(2), "run1:note:1"), Act("a1", "t1"), [], []));
+        var earlier = await Store.InsertCommentAsync(new CommentRecord("c2", "t1", "flow:f1", "hi again", null, null, At(3), At(3), "run1:note:1"), Act("a2", "t1"), [], []);
+        Assert.Equal("c1", earlier!.Id);
+        Assert.Equal(1, (await Store.ListCommentsAsync("t1", First)).Total);
+        Assert.Null(await Store.InsertCommentAsync(new CommentRecord("c3", "t2", "flow:f1", "hi", null, null, At(4), At(4), "run1:note:1"), Act("a3", "t2"), [], []));
+        Assert.Null(await Store.InsertCommentAsync(new CommentRecord("c4", "t1", "ann", "plain", null, null, At(5), At(5)), Act("a4", "t1"), [], []));
+        Assert.Equal(2, (await Store.ListCommentsAsync("t1", First)).Total);
+    }
 }
