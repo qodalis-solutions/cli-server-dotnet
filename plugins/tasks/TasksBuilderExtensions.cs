@@ -1,0 +1,353 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Abstractions.Audit;
+using Qodalis.Cli.Abstractions.Cache;
+using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Abstractions.Health;
+using Qodalis.Cli.Abstractions.Jobs;
+using Qodalis.Cli.Abstractions.Notifications;
+using Qodalis.Cli.Mcp;
+using Qodalis.Cli.Plugin.Tasks;
+using Qodalis.Cli.Plugin.Users.Stores;
+
+namespace Qodalis.Cli.Plugin.Tasks
+{
+    /// <summary>The options of the tasks plugin in code (<c>cli.AddTasks(t =&gt; ...)</c>), the twin of the Node <c>CliTasksBuilder</c>.</summary>
+    public sealed class CliTasksBuilder
+    {
+        internal ITasksStore? Store { get; private set; }
+        internal Type? StoreType { get; private set; }
+        internal Func<TasksSettings>? SettingsFn { get; private set; }
+        internal Func<ITasksDirectory?>? DirectoryFn { get; private set; }
+        internal Func<AuditEntry, CancellationToken, Task>? AuditFn { get; private set; }
+        internal Func<DateTimeOffset>? ClockFn { get; private set; }
+        internal bool BackgroundWork { get; private set; } = true;
+        internal bool ConsolePage { get; private set; } = true;
+        internal int MyWorkTimeout { get; private set; } = 2000;
+        internal string? Zone { get; private set; }
+
+        /// <summary>Keeps projects and tasks in the given store (the EF Core plugin does this for a database).</summary>
+        public CliTasksBuilder UseStore(ITasksStore store)
+        {
+            Store = store;
+            StoreType = null;
+            return this;
+        }
+
+        internal CliTasksBuilder UseStore(Type type)
+        {
+            StoreType = type;
+            Store = null;
+            return this;
+        }
+
+        /// <summary>The settings, read when they are used (the plugin entry passes the live settings).</summary>
+        public CliTasksBuilder SetSettings(Func<TasksSettings> settings)
+        {
+            SettingsFn = settings;
+            return this;
+        }
+
+        /// <summary>Who the accounts are (the users plugin's directory by default).</summary>
+        public CliTasksBuilder SetDirectory(Func<ITasksDirectory?> directory)
+        {
+            DirectoryFn = directory;
+            return this;
+        }
+
+        public CliTasksBuilder SetAudit(Func<AuditEntry, CancellationToken, Task> audit)
+        {
+            AuditFn = audit;
+            return this;
+        }
+
+        /// <summary>The tasks time zone (IANA): the calendar day for overdue, the due filters, My work and the reminders, whose job is registered with it (default: the server's).</summary>
+        public CliTasksBuilder SetTimeZone(string? timeZone)
+        {
+            Zone = timeZone;
+            return this;
+        }
+
+        public CliTasksBuilder SetClock(Func<DateTimeOffset> clock)
+        {
+            ClockFn = clock;
+            return this;
+        }
+
+        /// <summary><c>false</c>: no job or timer removes deleted tasks or sends reminders (tests call the service).</summary>
+        public CliTasksBuilder Background(bool on)
+        {
+            BackgroundWork = on;
+            return this;
+        }
+
+        /// <summary>How long a My work provider may take before it is left out (default 2000 ms).</summary>
+        public CliTasksBuilder SetMyWorkTimeout(int milliseconds)
+        {
+            MyWorkTimeout = milliseconds;
+            return this;
+        }
+
+        /// <summary><c>false</c> leaves the Console page out.</summary>
+        public CliTasksBuilder SetConsolePage(bool on)
+        {
+            ConsolePage = on;
+            return this;
+        }
+    }
+
+    /// <summary>The tasks job ids and schedules.</summary>
+    public static class TasksJobs
+    {
+        /// <summary>The job that removes the tasks deleted more than <c>deletedTaskDays</c> ago.</summary>
+        public const string CleanupId = "tasks.cleanup";
+
+        /// <summary>The job that tells people their tasks are due tomorrow or overdue (needs the jobs plugin; without it there are no reminders).</summary>
+        public const string RemindersId = "tasks.reminders";
+
+        /// <summary>08:00 every day, in the tasks time zone.</summary>
+        public const string RemindersSchedule = "0 8 * * *";
+
+        public const string CleanupSchedule = "30 3 * * *";
+    }
+
+    /// <summary>The Console's Tasks page (<c>@qodalis/console-module-tasks</c>), in the Operations group.</summary>
+    public static class TasksConsolePage
+    {
+        public static readonly Qodalis.Cli.Models.CliConsoleModule Module = new()
+        {
+            Id = "tasks",
+            Title = "Tasks",
+            Titles = new Dictionary<string, string>
+            {
+                ["es"] = "Tareas", ["fr"] = "Tâches", ["de"] = "Aufgaben", ["pt"] = "Tarefas", ["it"] = "Attività",
+                ["ja"] = "タスク", ["ko"] = "작업", ["zh"] = "任务", ["ru"] = "Задачи", ["ro"] = "Sarcini",
+            },
+            Icon = "✅",
+            Group = "operations",
+            Order = 25,
+            Permission = TasksNames.Use,
+            Widgets = [],
+            Search = "/list?q=",
+        };
+    }
+
+    /// <summary>Tells the Needs attention list that tasks are lost on a restart (the memory store).</summary>
+    internal sealed class TasksAttentionProvider(IServiceProvider services) : ICliAttentionProvider
+    {
+        public string Source => "tasks";
+
+        public Task<IReadOnlyList<CliAttentionItem>> GetAsync(CancellationToken cancellationToken)
+        {
+            IReadOnlyList<CliAttentionItem> items = (services.GetService(typeof(ITasksStore)) as ITasksStore)?.Kind == "memory"
+                ?
+                [
+                    new CliAttentionItem
+                    {
+                        Id = "tasks.memory", Level = CliAttentionLevels.Warning, Source = "tasks", Title = "Tasks are kept in memory and are lost on restart",
+                        Detail = "Add the tasks-efcore plugin (or a store) to keep projects and tasks.",
+                    },
+                ]
+                : [];
+            return Task.FromResult(items);
+        }
+    }
+
+    /// <summary>
+    /// Starts what the plugin does while the host runs: the cached answers go when a task event arrives (on every copy), the cached user directory when the users plugin
+    /// says an account or a group changed, the daily jobs are registered, and the notifications of the last writes are sent before the host stops.
+    /// </summary>
+    internal sealed class TasksHost(TasksService service, ITasksStore store, ICliEventBus bus, ICliCache? cache, ICliJobRegistry? jobs, bool background, ILogger? logger) : IHostedService
+    {
+        private readonly List<IDisposable> _subscriptions = [];
+        private readonly List<string> _jobs = [];
+        private CancellationTokenSource? _stop;
+        private Task? _loop;
+
+        public async Task StartAsync(CancellationToken cancellationToken)
+        {
+            service.SetEventBus(bus);
+            if (cache != null)
+            {
+                service.Cache = cache;
+                // The cached user directory goes when the users plugin publishes that an account or a group changed
+                foreach (var pattern in new[] { "user:*", "group:*" })
+                    _subscriptions.Add(cache.Local.InvalidateOn(pattern, _ => [TasksService.DirectoryTag], "Drops the cached user directory of the tasks plugin"));
+                // The cached boards and lists go when a task event arrives, on every copy: the tags are the project's and the cross-project lists'
+                _subscriptions.Add(cache.InvalidateOn("task:*", e =>
+                {
+                    // Local events carry plain values, ones from another copy JSON: read both the same way
+                    var data = System.Text.Json.JsonSerializer.SerializeToNode(e.Data) as System.Text.Json.Nodes.JsonObject;
+                    var projectId = data?["projectId"]?.ToString() ?? "";
+                    // A person's reading of mentions drops their counts and the cross-project lists; a project's events, its boards and lists and every cross-project list
+                    return e.Type == "task:mentions-read" ? ["lists", $"mywork:{data?["actor"]?["id"]}"] : [$"project:{projectId}", "lists"];
+                }, "Drops the cached boards and task lists of the project"));
+            }
+            try
+            {
+                await store.ReadyAsync();
+            }
+            catch (Exception err)
+            {
+                logger?.LogWarning("tasks: the storage is not ready: {Message}", err.Message);
+                return;
+            }
+            if (!background) return;
+            if (jobs != null)
+            {
+                Register(new TasksJob(async ctx => ctx.Properties["removed"] = await service.CleanupAsync()),
+                    new CliJobOptions { Id = TasksJobs.CleanupId, Name = "Tasks: remove deleted tasks", Description = "Removes for good the tasks deleted more than the retention ago", Group = "tasks", Tags = ["tasks"], Schedule = TasksJobs.CleanupSchedule });
+                Register(new TasksJob(async ctx =>
+                    {
+                        var r = await service.SendDueRemindersAsync();
+                        ctx.Properties["checked"] = r.Checked;
+                        ctx.Properties["due"] = r.Due;
+                        ctx.Properties["overdue"] = r.Overdue;
+                        ctx.Properties["notified"] = r.Notified;
+                        ctx.Properties["skipped"] = r.Skipped;
+                    }),
+                    new CliJobOptions { Id = TasksJobs.RemindersId, Name = "Tasks: due and overdue reminders", Description = "Tells the assignees of the tasks due tomorrow and of those that became overdue", Group = "tasks", Tags = ["tasks"], Schedule = TasksJobs.RemindersSchedule, TimeZone = service.TimeZone });
+            }
+            else
+            {
+                _stop = new CancellationTokenSource();
+                _loop = Task.Run(() => LoopAsync(_stop.Token));
+            }
+        }
+
+        private void Register(ICliJob job, CliJobOptions options)
+        {
+            try
+            {
+                options.MaxRetries = 0;
+                options.OverlapPolicy = JobOverlapPolicy.Skip;
+                options.Enabled = true;
+                if (jobs!.IsRegistered(options.Id)) return;
+                jobs.Register(job, options);
+                _jobs.Add(options.Id);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                logger?.LogWarning("tasks: the job {Id} was not registered: {Message}", options.Id, ex.Message);
+            }
+        }
+
+        /// <summary>Without the jobs plugin only the removal of deleted tasks runs, on a timer.</summary>
+        private async Task LoopAsync(CancellationToken ct)
+        {
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    await Task.Delay(TimeSpan.FromDays(1), ct);
+                    try
+                    {
+                        await service.CleanupAsync();
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        logger?.LogWarning("tasks: removing deleted tasks: {Message}", ex.Message);
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+
+        public async Task StopAsync(CancellationToken cancellationToken)
+        {
+            _stop?.Cancel();
+            if (_loop != null) await _loop;
+            await service.WhenNotifiedAsync();
+            foreach (var id in _jobs) jobs?.Unregister(id);
+            foreach (var s in _subscriptions) s.Dispose();
+            _subscriptions.Clear();
+        }
+    }
+
+    internal sealed class TasksJob(Func<ICliJobExecutionContext, Task> run) : ICliJob
+    {
+        public Task ExecuteAsync(ICliJobExecutionContext context, CancellationToken cancellationToken) => run(context);
+    }
+}
+
+namespace Qodalis.Cli.Extensions
+{
+    /// <summary>Registers the tasks plugin.</summary>
+    public static class TasksBuilderExtensions
+    {
+        /// <summary>
+        /// Adds the tasks plugin: projects with a board and a list, tasks with a status, people, comments and a history, and one inbox per person (My work). The
+        /// API (<c>/api/v1/qcli/tasks</c>, gated by <c>tasks:use</c>; the service checks the project roles), the <c>task:*</c> events, the <c>todo</c> commands, the
+        /// <c>tasks_*</c> MCP tools, the daily cleanup and reminders jobs (the jobs plugin) and the Console's Tasks page when the package carries its build. Kept in memory
+        /// (with a notice in "Needs attention") unless <c>AddTasksEfCore</c> sets a database store, in either order. Once per builder.
+        /// </summary>
+        public static CliBuilder AddTasks(this CliBuilder builder, Action<CliTasksBuilder>? configure = null)
+        {
+            if (builder.Services.Any(d => d.ServiceType == typeof(TasksService))) return builder;
+            var options = new CliTasksBuilder();
+            configure?.Invoke(options);
+            var assembly = typeof(TasksService).Assembly;
+
+            builder.AddInstalledPlugin(assembly);
+            builder.AddEventsOnce(TasksEvents.Source, TasksEvents.Declare);
+            builder.AddPermissionsOnce("tasks", p => p.Group("Tasks")
+                .Add(TasksNames.Use, "See the projects you are a member of and work on their tasks (what you may do depends on your role in each project)")
+                .Add(TasksNames.Admin, "Every project and task, whatever the membership; delete projects"));
+            // Any signed-in caller with tasks:use reaches the API; the service checks the project roles
+            builder.AddRoutePermission(TasksNames.Prefix, TasksNames.Use, TasksNames.Use);
+            builder.Services.AddSingleton(sp => options.SettingsFn ?? (() => TasksSettings.Default));
+            if (options.Store != null)
+            {
+                builder.Services.RemoveAll<ITasksStore>();
+                builder.Services.AddSingleton(options.Store);
+            }
+            else if (options.StoreType != null)
+            {
+                builder.Services.RemoveAll<ITasksStore>();
+                builder.Services.AddSingleton(typeof(ITasksStore), options.StoreType);
+            }
+            else builder.Services.TryAddSingleton<ITasksStore, InMemoryTasksStore>();
+            builder.Services.AddSingleton(sp =>
+            {
+                var settings = sp.GetRequiredService<Func<TasksSettings>>();
+                ICliNotifications? notifications() => sp.GetService<ICliNotifications>();
+                ITasksDirectory? directory() => options.DirectoryFn != null ? options.DirectoryFn() : sp.GetService<ITasksDirectory>() ?? UsersDirectory(sp);
+                var audit = options.AuditFn ?? ((entry, _) => sp.GetService<IAuditStore>()?.LogAsync(entry) ?? Task.CompletedTask);
+                var service = new TasksService(new TasksServiceOptions
+                {
+                    Store = sp.GetRequiredService<ITasksStore>(),
+                    Directory = directory,
+                    Settings = settings,
+                    Clock = options.ClockFn,
+                    Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Tasks"),
+                    Audit = entry => audit(entry, CancellationToken.None),
+                    MyWorkTimeoutMs = options.MyWorkTimeout,
+                    Notifications = notifications,
+                    TimeZone = options.Zone,
+                });
+                service.SetEventBus(sp.GetService<ICliEventBus>());
+                // The cached lists and boards hold titles of private projects: the Cache page shows their keys and sizes, never their values
+                service.Cache = sp.GetService<ICliCache>()?.Namespace("tasks", new CliCacheNamespaceOptions { Private = true });
+                return service;
+            });
+            builder.Services.AddSingleton(sp => new TasksActions(sp.GetRequiredService<TasksService>(), options.ClockFn));
+            builder.Services.AddSingleton<ICliAttentionProvider, TasksAttentionProvider>();
+            builder.Services.AddHostedService(sp => new TasksHost(sp.GetRequiredService<TasksService>(), sp.GetRequiredService<ITasksStore>(), sp.GetRequiredService<ICliEventBus>(),
+                sp.GetService<ICliCache>()?.Namespace("tasks", new CliCacheNamespaceOptions { Private = true }), sp.GetService<ICliJobRegistry>(), options.BackgroundWork,
+                sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Tasks")));
+            builder.AddProcessor<TasksCommands>();
+            builder.Services.AddMcpToolProvider<TasksMcpToolProvider>();
+            builder.AddApplicationPart(assembly);
+            if (options.ConsolePage) builder.AddConsoleModule(TasksConsolePage.Module, assembly);
+            return builder;
+        }
+
+        private static ITasksDirectory? UsersDirectory(IServiceProvider sp) =>
+            sp.GetService<IUserStore>() is { } users && sp.GetService<IGroupStore>() is { } groups ? new UsersTasksDirectory(users, groups) : null;
+    }
+}
