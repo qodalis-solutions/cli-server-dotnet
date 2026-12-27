@@ -111,6 +111,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Cli.Plugin.Events.R
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Cli.Plugin.Cache.Redis", "..\plugins\cache-redis\Qodalis.Cli.Plugin.Cache.Redis.csproj", "{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Qodalis.Cli.Plugin.Tasks", "..\plugins\tasks\Qodalis.Cli.Plugin.Tasks.csproj", "{49609338-6D81-44D0-BED2-9DB25DC49728}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -769,6 +771,18 @@ Global
 		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Release|x64.Build.0 = Release|Any CPU
 		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Release|x86.ActiveCfg = Release|Any CPU
 		{7DD675C1-65E3-4DB1-8728-B4FDA5E23ECF}.Release|x86.Build.0 = Release|Any CPU
+		{49609338-6D81-44D0-BED2-9DB25DC49728}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{49609338-6D81-44D0-BED2-9DB25DC49728}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{49609338-6D81-44D0-BED2-9DB25DC49728}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{49609338-6D81-44D0-BED2-9DB25DC49728}.Debug|x64.Build.0 = Debug|Any CPU
+		{49609338-6D81-44D0-BED2-9DB25DC49728}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{49609338-6D81-44D0-BED2-9DB25DC49728}.Debug|x86.Build.0 = Debug|Any CPU
+		{49609338-6D81-44D0-BED2-9DB25DC49728}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{49609338-6D81-44D0-BED2-9DB25DC49728}.Release|Any CPU.Build.0 = Release|Any CPU
+		{49609338-6D81-44D0-BED2-9DB25DC49728}.Release|x64.ActiveCfg = Release|Any CPU
+		{49609338-6D81-44D0-BED2-9DB25DC49728}.Release|x64.Build.0 = Release|Any CPU
+		{49609338-6D81-44D0-BED2-9DB25DC49728}.Release|x86.ActiveCfg = Release|Any CPU
+		{49609338-6D81-44D0-BED2-9DB25DC49728}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

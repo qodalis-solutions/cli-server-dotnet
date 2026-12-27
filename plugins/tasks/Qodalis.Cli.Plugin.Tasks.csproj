@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Qodalis.Cli.Plugin.Tasks</RootNamespace>
+    <Version>1.0.0-beta.57</Version>
+    <Description>Tasks plugin for Qodalis CLI Server: projects with a board and a list, tasks with a status, people, comments and a history, My work, the todo commands, MCP tools, notifications and daily reminders</Description>
+    <Authors>Nicolae Lupei</Authors>
+    <Company>Qodalis Solutions</Company>
+    <PackageProjectUrl>https://qodalis.com/</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/qodalis-solutions/cli-server-dotnet</RepositoryUrl>
+    <PackageTags>cli;qodalis;tasks;projects;board;plugin</PackageTags>
+    <PackageOutputPath>nupkg\</PackageOutputPath>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>logo.png</PackageIcon>
+    <PackageRequireLicenseAcceptance>False</PackageRequireLicenseAcceptance>
+    <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="..\..\assets\logo.png" Pack="True" PackagePath="\" />
+    <None Include="..\..\LICENSE" Pack="True" PackagePath="\" />
+    <None Include="README.md" Pack="True" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Qodalis.Cli.Tests" />
+    <InternalsVisibleTo Include="Qodalis.Cli.Plugin.Tasks.EfCore" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Qodalis.Cli\Qodalis.Cli.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The package's icon on the Console's plugins page (CliInstalledPlugin.Icon) -->
+    <AssemblyMetadata Include="QodalisCliIcon" Value="✅" />
+  </ItemGroup>
+  <!-- The Console page this package serves (build/Qcli.ConsoleModules.targets) -->
+  <ItemGroup>
+    <QcliConsoleModule Include="tasks" />
+  </ItemGroup>
+  <Import Project="..\..\build\Qcli.ConsoleModules.targets" />
+</Project>
