@@ -529,9 +529,46 @@ public sealed class CliNotificationService : ICliNotifications
     private void Save()
     {
         if (_file == null) return;
+        HookProcessExit();
+        // A fixed window: the timer starts with the first change that waits and is not moved by the next ones, so a server that keeps changing still writes within 250 ms
+        if (_saveWaiting) return;
         _saveWaiting = true;
-        _saveTimer ??= Time.CreateTimer(_ => Flush(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _saveTimer ??= Time.CreateTimer(_ => FlushFromTimer(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         _saveTimer.Change(CliNotificationsOptions.SaveDelay, Timeout.InfiniteTimeSpan);
+    }
+
+    private bool _exitHooked;
+
+    /// <summary>Writes what is waiting when the process exits (the host's stop does it too; a <c>Notify</c> after that would be lost). Holds the service weakly.</summary>
+    private void HookProcessExit()
+    {
+        if (_exitHooked) return;
+        _exitHooked = true;
+        var weak = new WeakReference<CliNotificationService>(this);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            if (weak.TryGetTarget(out var service)) service.FlushFromTimer();
+        };
+    }
+
+    /// <summary>The flush of the save timer and of the process exit: no exception leaves it (on a timer thread it would end the process).</summary>
+    private void FlushFromTimer()
+    {
+        try
+        {
+            Flush();
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                Logger.LogWarning("Saving {File} failed: {Error}", _file, ex.Message);
+            }
+            catch (Exception)
+            {
+                // nothing more to do
+            }
+        }
     }
 
     /// <summary>Writes what is waiting for its save now (the server calls it when it shuts down).</summary>

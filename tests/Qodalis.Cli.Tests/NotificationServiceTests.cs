@@ -246,6 +246,45 @@ public sealed class NotificationServiceTests : IDisposable
     }
 
     [Fact]
+    public void ABusyServerStillWritesWithin250Ms_TheWindowIsNotMovedByTheNextChanges()
+    {
+        var file = Path.Combine(TempDir(), "notifications.json");
+        var clock = new FakeTimeProvider();
+        var s = new CliNotificationService(new CliNotificationsOptions { File = file }, time: clock);
+        s.Notify(Input("k0"));
+        for (var i = 1; i <= 2; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(100));
+            s.Notify(Input($"k{i}"));
+            Assert.False(File.Exists(file), $"at {i * 100} ms the window is still open");
+        }
+        clock.Advance(TimeSpan.FromMilliseconds(50));
+        Assert.True(File.Exists(file), "written at 250 ms after the first change, though changes keep coming");
+        Assert.Equal(3, JsonNode.Parse(File.ReadAllText(file))!["items"]!.AsArray().Count);
+        // The next change opens a new window
+        File.Delete(file);
+        s.Notify(Input("k3"));
+        clock.Advance(TimeSpan.FromMilliseconds(100));
+        s.Notify(Input("k4"));
+        clock.Advance(TimeSpan.FromMilliseconds(150));
+        Assert.Equal(5, JsonNode.Parse(File.ReadAllText(file))!["items"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public void ATimerWriteThatThrowsAnythingIsLoggedNotRaised()
+    {
+        // The file path is a directory: the write fails with an IOException the service handles; a path under a file fails differently on each system, so use the timer entry directly
+        var dir = TempDir();
+        var file = Path.Combine(dir, "notifications.json");
+        Directory.CreateDirectory(file);
+        var clock = new FakeTimeProvider();
+        var s = new CliNotificationService(new CliNotificationsOptions { File = file }, time: clock);
+        s.Notify(Input("a"));
+        var ex = Record.Exception(() => clock.Advance(TimeSpan.FromMilliseconds(300)));
+        Assert.Null(ex);
+    }
+
+    [Fact]
     public void AtMostMaxItemsPerUserForEachRecipient_AndMaxItemsForEveryone_TheOldestDroppedFirst()
     {
         var clock = new Qodalis.Cli.Tests.Helpers.FakeTimeProvider();
