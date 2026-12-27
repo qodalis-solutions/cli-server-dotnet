@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Cache.Redis</RootNamespace>
-    <Version>1.0.0-beta.55</Version>
+    <Version>1.0.0-beta.58</Version>
     <Description>The cache of the Qodalis CLI Server in Redis, shared by every copy of the server: entries, tags, the single-flight lock, and a two-level mode with a memory in front</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>

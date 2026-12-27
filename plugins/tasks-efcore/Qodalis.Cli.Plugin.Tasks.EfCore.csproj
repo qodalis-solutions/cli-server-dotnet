@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Tasks.EfCore</RootNamespace>
-    <Version>1.0.0-beta.57</Version>
+    <Version>1.0.0-beta.58</Version>
     <Description>Entity Framework Core store for the Qodalis CLI Server tasks plugin: its own DbContext, or the entities mapped into the host DbContext (modelBuilder.ApplyQcliTasks()) and created by the host migrations</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>

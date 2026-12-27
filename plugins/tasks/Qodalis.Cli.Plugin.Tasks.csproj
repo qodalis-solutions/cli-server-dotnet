@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Qodalis.Cli.Plugin.Tasks</RootNamespace>
-    <Version>1.0.0-beta.57</Version>
+    <Version>1.0.0-beta.58</Version>
     <Description>Tasks plugin for Qodalis CLI Server: projects with a board and a list, tasks with a status, people, comments and a history, My work, the todo commands, MCP tools, notifications and daily reminders</Description>
     <Authors>Nicolae Lupei</Authors>
     <Company>Qodalis Solutions</Company>
