@@ -13,14 +13,19 @@ public class TasksVectorApiTests
     private static string? S(JsonNode? n) => TasksVectors.Str(n);
 
     [Fact]
-    public async Task PermissionMatrix_EveryRoute_EveryCaller_BothKindsOfProject()
+    public Task PermissionMatrix_EveryRoute_EveryCaller_BothKindsOfProject() => RunPermissionMatrixAsync(false);
+
+    [Fact]
+    public Task PermissionMatrix_OnAProtectedServer_TheRouteGateDoesNotShadowThePlugin() => RunPermissionMatrixAsync(true);
+
+    private static async Task RunPermissionMatrixAsync(bool protectedServer)
     {
         var matrix = TasksVectors.Section("permissionMatrix");
         var actors = matrix["actors"]!.AsObject().ToDictionary(a => a.Key, a => a.Value!.AsArray().Select(p => p!.GetValue<string>()).ToArray());
         await using var h = await TasksApiHost.StartAsync(d =>
         {
             foreach (var (name, permissions) in actors) d.Add(name, [], permissions);
-        });
+        }, cli: protectedServer ? c => c.ServerOptions.RequireAuthentication = true : null);
         var roleOf = matrix["members"]!.AsObject().ToDictionary(m => m.Key, m => m.Value!.GetValue<string>());
         var members = roleOf.Select(m => new { kind = "user", subjectId = m.Key, role = m.Value }).ToArray();
         var counter = 0;
