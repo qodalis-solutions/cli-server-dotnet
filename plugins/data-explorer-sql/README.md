@@ -23,6 +23,10 @@ builder.Services.AddControllers().AddCli(cli =>
 });
 ```
 
+## Workbench
+
+SQLite is a relational source with browse, count, explain (`EXPLAIN QUERY PLAN`), several statements, parameters, relations and access. Cancel is `database`: the statement is stopped with `sqlite3_interrupt` (on the Node server SQLite cannot be interrupted and the capability is `request`). A query is read by a reader that stops at `MaxRows + 1`, and a read-only source runs with `query_only` (plus the policy's checks of the text: `ATTACH`, `load_extension`, `readfile` and `writefile` are refused by name from a list, and the checks are a best effort over text; **when the data matters, open the file with a read-only connection (`Mode=ReadOnly`) or give the process no write permission on it**). A failure of a script reports every statement that did not run, and every error message is scrubbed of credentials.
+
 ## Schema Introspection
 
 The provider retrieves all tables and views from `sqlite_master` (excluding internal `sqlite_*` tables) along with their column metadata.
@@ -52,6 +56,8 @@ Its settings (config provider `data-explorer-sql` unless noted; code options are
 Reports its `dialect` (`sqlite`) in the data explorer's source list (`DataExplorerProviderOptions.Dialect`).
 
 Named parameters: `@name` in a query is bound from the request's `parameters` (an array expands to `@ids_0, @ids_1, ...`, an empty one to `NULL`; a missing name fails with `ErrorCode = "missing_parameter"`). `:name` and `$name` work too; without parameters the query runs as written.
+
+Relations and access (SQLite): `ListRelationsAsync` reads tables, views, columns, primary and unique keys and foreign keys (composite ones in key order, with their `ON DELETE` and `ON UPDATE` rules, a table that references itself, a foreign key written without a target column points at the parent's primary key) with the `pragma_*` table-valued functions, in one catalog query per kind of thing. `DescribeAccessAsync` has no account to describe: the file is the account (`name` is the file name, `:memory:` for a memory database). `read` is `all`; `write` is `all` when the file can be written (a memory database always can) and `none` for a read-only file; `ddl` is `yes` exactly when `write` is; `admin` is `no`. Tables get `select`, `insert`, `update`, `delete` when writable, views only `select`. There are no roles or grants.
 
 ## License
 
