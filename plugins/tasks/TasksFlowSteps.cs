@@ -478,15 +478,21 @@ public static class TasksFlowSteps
                     // The cheap rules first: an event of another project costs nothing
                     if (FlowRules.TriggerConfigProblems(config).Count > 0 || !FlowRules.TaskTriggerPrefilter(cfg, flow.Id, like)) return null;
                     var caller = FlowCaller(new FlowIdentity(flow.Id, flow.Name), flow.Permissions);
-                    // The flow acts only where it is a member (a project it cannot see, or only sees, starts nothing); a flow without tasks:use is not a member of anything
-                    try
+                    // The flow acts only where it is a member (a project it cannot see, or only sees, starts nothing); a flow without tasks:use is a member of nothing.
+                    // What its owner must fix is answered as a refusal, shown on the flow
+                    var grantsUse = CliPermissionMatcher.HasPermission(flow.Permissions, "tasks:use") || CliPermissionMatcher.HasPermission(flow.Permissions, "tasks:admin");
+                    var member = false;
+                    if (grantsUse)
                     {
-                        if (await service.FlowMemberRoleAsync(caller, cfg.Project) == null) return null;
+                        try
+                        {
+                            member = await service.FlowMemberRoleAsync(caller, cfg.Project) != null;
+                        }
+                        catch (TasksException err) when (err.Status is 401 or 403 or 404)
+                        {
+                        }
                     }
-                    catch (TasksException err) when (err.Status is 401 or 403 or 404)
-                    {
-                        return null;
-                    }
+                    if (FlowRules.TaskTriggerRefusal(grantsUse, member, cfg.Project) is { } refused) return FlowTriggerStart.Refusal(refused.Code, refused.Message);
                     var named = cfg.ToStatus != null && e.Type == "task:moved";
                     var statuses = new List<(string Id, string Name)>();
                     if (named)

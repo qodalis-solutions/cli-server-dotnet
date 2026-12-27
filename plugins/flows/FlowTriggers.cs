@@ -516,7 +516,11 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 // rejects is none of the flow's business: it is neither counted nor logged as refused for a missing permission
                 if (!PassesPrefilter(trigger, e)) continue;
                 // A type whose audience names a permission starts only a flow that holds it
-                if (need != null && !await HoldsAsync(trigger.Row, need, e.Type, ct)) continue;
+                if (need != null && !await HoldsAsync(trigger.Row, need, e.Type, ct))
+                {
+                    if (trigger.Plugin != null) RecordError(trigger.Id, FlowGuardRules.EventPermissionRefusal(need).Message, "forbidden");
+                    continue;
+                }
                 var start = Consider(trigger, e, ref json);
                 if (start != null) (mine ??= []).Add(start);
                 // One event can start a run of every flow: write as the queue fills, so it never reaches its bound
@@ -830,7 +834,11 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
                 try
                 {
                     if (accepted.Count > 0) await _store.InsertRunsAsync([.. accepted.Select(s => s.Run)], ct);
-                    foreach (var start in accepted) _options.Count?.Invoke(start.FlowId, CliEventSubscriberOutcome.Started);
+                    foreach (var start in accepted)
+                    {
+                        _options.Count?.Invoke(start.FlowId, CliEventSubscriberOutcome.Started);
+                        ClearError(start.FlowId);
+                    }
                     foreach (var start in accepted) start.Done.TrySetResult();
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -890,9 +898,15 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
             try
             {
                 var decided = await plugin.Step.EventTrigger!.Accept(e, plugin.Config, new FlowTriggerFlow(entry.Id, entry.Name, permissions), ct);
-                _lastErrors.TryRemove(entry.Id, out _);
                 if (decided == null)
                 {
+                    start.Done.TrySetResult();
+                    continue;
+                }
+                if (decided.Refused is { } refused)
+                {
+                    // A refusal the flow's owner must fix: shown on the flow (an admission refusal is no error)
+                    RecordError(entry.Id, refused.Message, refused.Code);
                     start.Done.TrySetResult();
                     continue;
                 }
@@ -917,14 +931,28 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
         return kept;
     }
 
-    private readonly ConcurrentDictionary<string, (string Message, string At)> _lastErrors = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (string Message, string At, string? Code)> _lastErrors = new(StringComparer.Ordinal);
 
-    /// <summary>The last time the plugin trigger of the flow failed to judge an event, in this process (<c>FlowView.LastTriggerError</c>).</summary>
-    public (string Message, string At)? LastError(string flowId) => _lastErrors.TryGetValue(flowId, out var error) ? error : null;
+    /// <summary>A trigger error of a flow is written at most this often.</summary>
+    private static readonly TimeSpan ErrorWriteEvery = TimeSpan.FromSeconds(60);
+
+    /// <summary>The last time the plugin trigger of the flow failed or refused an event its owner must fix, in this process (<c>FlowView.LastTriggerError</c>).</summary>
+    public (string Message, string At, string? Code)? LastError(string flowId) => _lastErrors.TryGetValue(flowId, out var error) ? error : null;
+
+    /// <summary>Records a trigger error: at most once per flow per minute, so a busy stream does not write on every event.</summary>
+    public void RecordError(string flowId, string message, string? code = null)
+    {
+        var now = _time.GetUtcNow();
+        if (_lastErrors.TryGetValue(flowId, out var stored) && DateTimeOffset.TryParse(stored.At, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at) && now - at < ErrorWriteEvery) return;
+        _lastErrors[flowId] = (message, FlowTime.Iso(now), code);
+    }
+
+    /// <summary>Forgets the last trigger error of a flow (a run was started by its trigger, a new version was published).</summary>
+    public void ClearError(string flowId) => _lastErrors.TryRemove(flowId, out _);
 
     private void TriggerFailed(EventTriggerEntry entry, CliEvent e, Exception ex)
     {
-        _lastErrors[entry.Id] = (ex.Message, FlowTime.Iso(_time.GetUtcNow()));
+        RecordError(entry.Id, ex.Message, "error");
         _options.Count?.Invoke(entry.Id, CliEventSubscriberOutcome.Failed);
         if (_skippedLogged.TryAdd($"accept:{entry.Id}:{ex.Message}", Minute)) _options.Logger?.LogWarning("flows: the trigger of {Name} on {Type} failed: {Message}", entry.Name, e.Type, ex.Message);
     }

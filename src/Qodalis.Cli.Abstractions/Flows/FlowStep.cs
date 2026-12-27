@@ -296,7 +296,16 @@ public interface IFlowStepEvents
 public sealed record FlowTriggerFlow(string Id, string Name, IReadOnlyList<string> Permissions);
 
 /// <summary>The answer of <see cref="FlowEventTriggerSpec.Accept"/>: the event starts a run whose input is <see cref="Input"/>.</summary>
-public sealed record FlowTriggerStart(JsonNode? Input);
+public sealed record FlowTriggerStart(JsonNode? Input)
+{
+    /// <summary>Set instead of an input when the trigger refuses an event for a reason the flow's owner must fix (<c>forbidden</c> for a missing permission, <c>not_member</c> for a project the flow is not a member of): nothing starts and the flow shows it as its last trigger error. The message names only what the flow's own config names, never data of the event.</summary>
+    public FlowTriggerRefusal? Refused { get; init; }
+
+    public static FlowTriggerStart Refusal(string code, string message) => new((JsonNode?)null) { Refused = new FlowTriggerRefusal(code, message) };
+}
+
+/// <summary>Why a plugin trigger refused an event: a code (<c>forbidden</c>, <c>not_member</c>) and a message for the flow's owner.</summary>
+public sealed record FlowTriggerRefusal(string Code, string Message);
 
 /// <summary>What a plugin's trigger type says about the events that start its flows.</summary>
 public sealed class FlowEventTriggerSpec

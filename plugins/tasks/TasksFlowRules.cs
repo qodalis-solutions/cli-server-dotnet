@@ -107,6 +107,16 @@ public sealed record SourceRefParts(string RunId, string? NodeId = null, int? Vi
 /// </summary>
 public static class FlowRules
 {
+    /// <summary>
+    /// Why a <c>trigger.task</c> refuses an event for a reason the flow's owner must fix (shown as the flow's last trigger error): the flow is not granted <c>tasks:use</c> (<c>forbidden</c>,
+    /// judged first), or is not a member of the project its own config names (<c>not_member</c>; <c>tasks:admin</c> is no membership). The message names only the key from the flow's
+    /// config, never data of the event. Null: no refusal.
+    /// </summary>
+    public static Qodalis.Cli.Abstractions.Flows.FlowTriggerRefusal? TaskTriggerRefusal(bool grantsUse, bool member, string project) =>
+        !grantsUse ? new("forbidden", "the flow is not granted tasks:use")
+        : !member ? new("not_member", $"the flow is not a member of the project {project}")
+        : null;
+
     /// <summary>A run started by a task event may itself change tasks, which start more runs: the chain stops here (the sixth run is dropped and logged).</summary>
     public const int FlowTriggerMaxDepth = 5;
 

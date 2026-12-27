@@ -138,6 +138,9 @@ public sealed class FlowGuardSet(Func<IEnumerable<IFlowGuards>> source, ILogger?
 /// <summary>The pure rules of the guards (shared vectors <c>runNeedsPublishGuard</c>).</summary>
 public static class FlowGuardRules
 {
+    /// <summary>The last trigger error of a flow whose event needs a permission the flow does not declare (checked before admission).</summary>
+    public static FlowTriggerRefusal EventPermissionRefusal(string permission) => new("forbidden", $"the flow is not granted {permission}");
+
     /// <summary>
     /// Whether starting a run needs the <c>canPublish</c> guard (spec 19.2): a run of anything that is not the published version as it is. A debug run, the draft and a numbered
     /// version other than the published one do; no version (the published one) and the published number named explicitly do not.

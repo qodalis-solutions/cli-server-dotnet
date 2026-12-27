@@ -70,7 +70,7 @@ public partial class CliConsoleExtension
 
     /// <summary>
     /// Slots the module fills besides its page (see <see cref="WidgetSlots"/>): <c>overview</c> shows its cards on
-    /// the Console's Overview, <c>palette</c> adds entries to its command palette (e.g. jump to a job). Left out of
+    /// the Console's Overview, <c>palette</c> adds entries to its command palette (e.g. jump to a job), <c>menu</c> adds a badge to its entry in the sidebar menu (the tasks page shows the count of My work). Left out of
     /// the JSON when empty.
     /// </summary>
     [JsonPropertyName("widgets")]
@@ -94,7 +94,7 @@ public partial class CliConsoleExtension
     public string? Package { get; init; }
 
     /// <summary>The slots a module can fill (<see cref="Widgets"/>).</summary>
-    public static readonly IReadOnlyList<string> WidgetSlots = ["overview", "palette"];
+    public static readonly IReadOnlyList<string> WidgetSlots = ["overview", "palette", "menu"];
 
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,39}$")]
     private static partial Regex IdPattern();

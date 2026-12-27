@@ -41,16 +41,17 @@ public class FlowsPluginExtensionTests
             new FlowStepType
             {
                 Type = "trigger.ext", Title = "Ext event", Group = "trigger", Ports = ["out"],
-                ConfigSchema = JsonNode.Parse("""{"type":"object","properties":{"only":{"type":"string"}}}""")!.AsObject(),
+                ConfigSchema = JsonNode.Parse("""{"type":"object","properties":{"only":{"type":"string"},"refuse":{"type":"string"}}}""")!.AsObject(),
                 OutputSchema = JsonNode.Parse("""{"type":"object"}""")!.AsObject(),
                 Execute = (_, _) => Task.FromResult(FlowStepResult.Next("out")),
                 EventTrigger = new FlowEventTriggerSpec
                 {
                     Events = _ => ["ext:go"], MaxHops = 2,
                     Matches = (e, config, _) => config["only"] == null || Get(e, "kind") == config["only"]!.GetValue<string>(),
-                    Accept = (e, _, flow, _) =>
+                    Accept = (e, config, flow, _) =>
                     {
                         if (Get(e, "boom") != null || flow.Name.StartsWith("bad-", StringComparison.Ordinal)) throw new InvalidOperationException("accept failed");
+                        if (config["refuse"] is { } refuse) return Task.FromResult<FlowTriggerStart?>(FlowTriggerStart.Refusal(refuse.GetValue<string>(), $"refused: {refuse.GetValue<string>()}"));
                         return Task.FromResult<FlowTriggerStart?>(Get(e, "skip") != null ? null : new FlowTriggerStart(new JsonObject { ["n"] = Get(e, "n"), ["flow"] = flow.Name }));
                     },
                 },
@@ -331,5 +332,150 @@ public class FlowsPluginExtensionTests
             new FlowStepType { Type = "other.stolen", Title = "x", Group = "x", Ports = ["out"], ConfigSchema = new JsonObject(), Execute = (_, _) => Task.FromResult(FlowStepResult.Next("out")) },
             new FlowStepType { Type = "trigger.manual2", Title = "x", Group = "trigger", Ports = ["out"], ConfigSchema = new JsonObject(), Execute = (_, _) => Task.FromResult(FlowStepResult.Next("out")) },
         ];
+    }
+
+    // ---------------------------------------------------------------------------------------------------- the last trigger error records refusals
+
+    private sealed class MovableTime : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 28, 10, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private static async Task<string> RefusingFlowAsync(FlowsApiHost h, string name, string? refuse, string? limits = null)
+    {
+        var config = refuse == null ? "{\"only\":\"x\"}" : "{\"only\":\"x\",\"refuse\":\"" + refuse + "\"}";
+        var def = Chain("trigger.ext", config, "ext.hold", "{\"key\":\"" + name + "\"}");
+        if (limits != null) def = def.Replace("{\"schema\":1,", "{\"schema\":1,\"limits\":" + limits + ",");
+        var id = await h.MakeAsync(name, def, publish: true);
+        Assert.Equal(200, (await h.Post($"/{id}/enable")).Code);
+        var triggers = h.Service<FlowTriggers>();
+        for (var i = 0; i < 200 && !triggers.Index.Match("ext:go").Any(t => t.Id == id); i++) await Task.Delay(20);
+        return id;
+    }
+
+    private static async Task<JsonNode> ErrorOfAsync(FlowsApiHost h, string id)
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            if ((await h.Get($"/{id}")).Body!["lastTriggerError"] is { } error) return error;
+            await Task.Delay(20);
+        }
+        throw new TimeoutException($"flow {id} has no last trigger error");
+    }
+
+    private static Task GoAsync(FlowsApiHost h, bool boom = false) =>
+        h.Service<ICliEventBus>().PublishAsync("ext:go", new Dictionary<string, object?> { ["kind"] = "x", ["n"] = "1", ["boom"] = boom ? "yes" : null });
+
+    [Fact]
+    public async Task LastTriggerError_EachCauseSetsItWithItsCode_AThrowIsError_ARefusalIsForbiddenOrNotMember()
+    {
+        await using var h = await Start();
+        var bad = await RefusingFlowAsync(h, "bad-one", null);
+        var forbidden = await RefusingFlowAsync(h, "forbidden", "forbidden");
+        var member = await RefusingFlowAsync(h, "member", "not_member");
+        await GoAsync(h);
+        var error = await ErrorOfAsync(h, bad);
+        Assert.Equal(("error", true), (error["code"]!.GetValue<string>(), error["message"]!.GetValue<string>().Contains("accept failed")));
+        Assert.NotNull(error["at"]);
+        var f = await ErrorOfAsync(h, forbidden);
+        Assert.Equal(("forbidden", "refused: forbidden"), (f["code"]!.GetValue<string>(), f["message"]!.GetValue<string>()));
+        var m = await ErrorOfAsync(h, member);
+        Assert.Equal(("not_member", "refused: not_member"), (m["code"]!.GetValue<string>(), m["message"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task LastTriggerError_TheEventPermissionThatTheFlowDoesNotHold_IsForbidden_AndNamesThePermission()
+    {
+        await using var h = await Start();
+        var builder = new CliEventCatalogBuilder();
+        builder.Add("ext:go", "needs a permission", "Ext", audience: CliEventAudienceSpec.WithPermission("ext:read"), schema: CliEventPolicy.Fields("kind", "n"));
+        h.Service<CliEventCatalog>().Add("ext", builder.Entries);
+        var id = await TriggerFlowAsync(h, "no-grant-perm", "x");
+        await GoAsync(h);
+        var error = await ErrorOfAsync(h, id);
+        Assert.Equal(("forbidden", "the flow is not granted ext:read"), (error["code"]!.GetValue<string>(), error["message"]!.GetValue<string>()));
+        Assert.Empty((await h.Get("/runs?size=100")).Body!["items"]!.AsArray().Where(r => r!["flowId"]!.GetValue<string>() == id));
+    }
+
+    [Fact]
+    public async Task LastTriggerError_IsShownByTheListAndByTheFlow()
+    {
+        await using var h = await Start();
+        var id = await RefusingFlowAsync(h, "shown", "forbidden");
+        await GoAsync(h);
+        await ErrorOfAsync(h, id);
+        var listed = (await h.Get("?size=100")).Body!["items"]!.AsArray().First(f => f!["name"]!.GetValue<string>() == "shown")!;
+        Assert.Equal("forbidden", listed["lastTriggerError"]!["code"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task LastTriggerError_ABusyStreamWritesOnceAMinute_LaterEventsWithinTheMinuteChangeNothing_AnOlderOneIsWrittenAgain()
+    {
+        var clock = new MovableTime();
+        await using var h = await FlowsApiHost.StartAsync(cli: c =>
+        {
+            c.Services.AddSingleton<TimeProvider>(clock);
+            c.Services.AddSingleton<IFlowStepProvider, ExtSteps>();
+        });
+        var id = await RefusingFlowAsync(h, "busy", "forbidden");
+        await GoAsync(h);
+        var first = (await ErrorOfAsync(h, id))["at"]!.GetValue<string>();
+        for (var i = 0; i < 5; i++)
+        {
+            clock.Now = clock.Now.AddSeconds(5);
+            await GoAsync(h);
+        }
+        await Task.Delay(500);
+        await h.Service<FlowTriggers>().FlushAsync();
+        Assert.Equal(first, (await ErrorOfAsync(h, id))["at"]!.GetValue<string>());
+        clock.Now = clock.Now.AddSeconds(61);
+        await GoAsync(h);
+        string? now = first;
+        for (var i = 0; i < 200 && now == first; i++)
+        {
+            now = (await ErrorOfAsync(h, id))["at"]!.GetValue<string>();
+            if (now == first) await Task.Delay(20);
+        }
+        Assert.NotEqual(first, now);
+    }
+
+    [Fact]
+    public async Task LastTriggerError_AStartByTheTriggerClearsIt_AndSoDoesPublishingANewVersion()
+    {
+        await using var h = await Start();
+        var triggers = h.Service<FlowTriggers>();
+        var id = await RefusingFlowAsync(h, "clears", "forbidden");
+        await GoAsync(h);
+        await ErrorOfAsync(h, id);
+        var view = (await h.Get($"/{id}")).Body!;
+        var definition = view["definition"]!.DeepClone().AsObject();
+        definition["nodes"]!.AsArray().First(n => n!["id"]!.GetValue<string>() == "trigger")!["config"] = JsonNode.Parse("{\"only\":\"x\"}");
+        var saved = await h.Put($"/{id}", new JsonObject { ["definition"] = definition, ["expectedRevision"] = view["draftRevision"]!.GetValue<int>() }.ToJsonString());
+        Assert.Equal(200, saved.Code);
+        Assert.Equal(200, (await h.Post($"/{id}/publish")).Code);
+        Assert.Null((await h.Get($"/{id}")).Body!["lastTriggerError"]);
+        // an error written by hand is cleared by the next start of the flow's trigger
+        for (var i = 0; i < 200 && !triggers.Index.Match("ext:go").Any(t => t.Id == id && t.Plugin?.Config["refuse"] == null); i++) await Task.Delay(20);
+        triggers.RecordError(id, "old", "error");
+        Assert.NotNull((await h.Get($"/{id}")).Body!["lastTriggerError"]);
+        await GoAsync(h);
+        for (var i = 0; i < 200 && (await h.Get($"/{id}")).Body!["lastTriggerError"] != null; i++) await Task.Delay(20);
+        Assert.Null((await h.Get($"/{id}")).Body!["lastTriggerError"]);
+    }
+
+    [Fact]
+    public async Task LastTriggerError_AnOverlapRefusalIsNoError()
+    {
+        await using var h = await Start();
+        var id = await RefusingFlowAsync(h, "overlap", null, "{\"maxConcurrentRuns\":1,\"overlap\":\"skip\"}");
+        var triggers = h.Service<FlowTriggers>();
+        await GoAsync(h);
+        for (var i = 0; i < 200 && (await h.Get("/runs?size=100")).Body!["items"]!.AsArray().Count(r => r!["flowId"]!.GetValue<string>() == id) < 1; i++) await Task.Delay(20);
+        await GoAsync(h);
+        for (var i = 0; i < 200 && triggers.Dropped == 0; i++) await Task.Delay(20);
+        Assert.True(triggers.Dropped > 0);
+        Assert.Null((await h.Get($"/{id}")).Body!["lastTriggerError"]);
     }
 }

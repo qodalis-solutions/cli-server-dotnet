@@ -156,7 +156,10 @@ public sealed class FlowsServiceOptions
     public FlowGuardSet? Guards { get; init; }
 
     /// <summary>The last error the trigger of a flow raised in this process (<c>FlowView.LastTriggerError</c>).</summary>
-    public Func<string, (string Message, string At)?>? LastTriggerError { get; init; }
+    public Func<string, (string Message, string At, string? Code)?>? LastTriggerError { get; init; }
+
+    /// <summary>Forgets it (a new version was published).</summary>
+    public Action<string>? ClearTriggerError { get; init; }
 
     /// <summary>The view of the cache namespace <c>flows.steps</c>: where the results kept by the <c>cache</c> option of steps live; their entries of a flow go when it is published, disabled or deleted (contract 35.6).</summary>
     public Func<Qodalis.Cli.Abstractions.Cache.ICliCache?>? StepCache { get; init; }
@@ -261,6 +264,10 @@ public record FlowListItem : FlowListRow
     /// <summary>The caller may start the flow by hand (<c>flows:run</c> and, when the flow names runners, a match): the Run button follows it. Set by list and get.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? CanRun { get; init; }
+
+    /// <summary>The last time the flow's trigger failed or refused an event its owner must fix, in this process.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FlowTriggerError? LastTriggerError { get; init; }
 }
 
 /// <summary>A flow with its draft, the draft's revision and the issues of the draft.</summary>
@@ -284,7 +291,7 @@ public sealed record FlowView : FlowListItem
 }
 
 /// <summary>A failure of a plugin trigger: what it said and when.</summary>
-public sealed record FlowTriggerError(string Message, string At);
+public sealed record FlowTriggerError(string Message, string At, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Code = null);
 
 /// <summary>A run without its claim, with the definition it executes (its version's, or its copy of the draft).</summary>
 public sealed record FlowRunView : FlowRunListRow
@@ -705,9 +712,11 @@ public sealed partial class FlowsService
         }
         var page = await _store.ListFlowsAsync(new FlowListQuery { Q = Blank(query.Q), Enabled = enabled, Origin = Blank(query.Origin), Paging = paging }, ct);
         var items = new List<FlowListItem>();
-        foreach (var row in page.Items) items.Add(Titled(row) with { CanRun = await CanRunAsync(caller, row.Runners, ct) });
+        foreach (var row in page.Items) items.Add(Titled(row) with { CanRun = await CanRunAsync(caller, row.Runners, ct), LastTriggerError = TriggerErrorOf(row.Id) });
         return new FlowPage<FlowListItem>(items, page.Total);
     }
+
+    private FlowTriggerError? TriggerErrorOf(string flowId) => _options.LastTriggerError?.Invoke(flowId) is { } e ? new FlowTriggerError(e.Message, e.At, e.Code) : null;
 
     private static string? Blank(string? text) => string.IsNullOrEmpty(text) ? null : text;
 
@@ -718,7 +727,7 @@ public sealed partial class FlowsService
         var view = View(flow);
         var warnings = await GuardIssuesAsync(flow, flow.Draft, ct);
         var last = _options.LastTriggerError?.Invoke(flow.Id);
-        return view with { Issues = [.. view.Issues, .. warnings], LastTriggerError = last is { } e ? new FlowTriggerError(e.Message, e.At) : null, CanRun = await CanRunAsync(caller, flow.Runners, ct) };
+        return view with { Issues = [.. view.Issues, .. warnings], LastTriggerError = last is { } e ? new FlowTriggerError(e.Message, e.At, e.Code) : null, CanRun = await CanRunAsync(caller, flow.Runners, ct) };
     }
 
     /// <param name="audit">False when the caller writes its own audit entry (an import).</param>
@@ -871,6 +880,7 @@ public sealed partial class FlowsService
             new FlowStatePatch { PublishedVersion = new FlowSet<int?>(version), DraftChanged = false, Trigger = TriggerOf(flow.Draft), Limits = LimitsOf(flow.Draft), Runners = new FlowSet<FlowActors?>(RunnersOf(flow.Draft)) },
             new FlowStamp(now, new FlowSet<string?>(Actor(caller))), ct);
         await AuditAsync("flows.publish", caller, $"flow:{flow.Name}", $"Published version {version} of flow {flow.Name}", new() { ["flowId"] = flow.Id, ["version"] = version }, ct);
+        _options.ClearTriggerError?.Invoke(flow.Id);
         await EmitAsync("flow:published", flow, ct, version);
         return version;
     }

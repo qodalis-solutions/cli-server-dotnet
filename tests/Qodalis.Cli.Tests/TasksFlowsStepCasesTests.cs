@@ -304,4 +304,85 @@ public class TasksFlowsStepCasesTests
         // the 60 accounts were read at most a few times over 40 steps (the cached directory), not once per step
         Assert.InRange(big.Host.Directory.UserReads - readsBefore, 0, 3);
     }
+
+    // ---------------------------------------------------------------------------------------------------- refusals shown on the flow, and the menu badge
+
+    [Fact]
+    public async Task TheConsoleModule_DeclaresTheMenuWidget()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"tfd-console-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(dir, "extension.js"), "export default {};");
+            using var files = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(dir);
+            CliBuilder? captured = null;
+            await using var h = await TasksApiHost.StartAsync(cli: c =>
+            {
+                captured = c;
+                c.ConfigureConsoleModule("tasks", files);
+            });
+            var extension = Assert.Single(captured!.ConsoleExtensions, e => e.Id == "tasks");
+            Assert.Equal(["menu"], extension.Widgets);
+            Assert.Equal(("operations", "tasks:use"), (extension.Group, extension.Permission));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public async Task TriggerTask_RefusalsAreShownOnTheFlow_ForbiddenWithoutTasksUse_NotMemberWithTheKeyOfItsOwnConfig_AStartClearsThem()
+    {
+        await using var h = await FlowTasksHost.StartAsync();
+        await h.ProjectAsync("RB");
+        JsonObject Trigger() => FlowTasksHost.Node("trigger", "trigger.task", Cfg("""{"on":["created"],"project":"RB"}"""));
+        var noGrant = await h.MakeFlowAsync("nogrant", [Trigger(), FlowTasksHost.Node("end", "control.end")], permissions: []);
+        await h.AddFlowMemberAsync("RB", noGrant);
+        var lonely = await h.MakeFlowAsync("lonely", [Trigger(), FlowTasksHost.Node("end", "control.end")]);
+        var fine = await h.MakeFlowAsync("fine", [Trigger(), FlowTasksHost.Node("end", "control.end")]);
+        await h.AddFlowMemberAsync("RB", fine);
+        var triggers = h.Host.Services.GetRequiredService<FlowTriggers>();
+        for (var i = 0; i < 200 && triggers.Index.Match("task:created").Count < 3; i++) await Task.Delay(20);
+        await h.CreateTaskAsync("RB", "a secret title");
+        await h.RunOfAsync(fine, "completed");
+        async Task<JsonNode> Read(string id)
+        {
+            for (var i = 0; i < 200; i++)
+            {
+                if ((await h.OkAsync(h.FlowsApi(HttpMethod.Get, $"/{id}")))["lastTriggerError"] is { } e) return e;
+                await Task.Delay(20);
+            }
+            throw new TimeoutException("no last trigger error");
+        }
+        var forbidden = await Read(noGrant);
+        Assert.Equal(("forbidden", "the flow is not granted tasks:use"), (forbidden["code"]!.GetValue<string>(), forbidden["message"]!.GetValue<string>()));
+        var notMember = await Read(lonely);
+        Assert.Equal(("not_member", "the flow is not a member of the project RB"), (notMember["code"]!.GetValue<string>(), notMember["message"]!.GetValue<string>()));
+        Assert.DoesNotContain("secret", notMember.ToJsonString());
+        Assert.Null((await h.OkAsync(h.FlowsApi(HttpMethod.Get, $"/{fine}")))["lastTriggerError"]);
+        // the list answers it too
+        var listed = (await h.OkAsync(h.FlowsApi(HttpMethod.Get, "?size=100")))["items"]!.AsArray().First(f => f!["name"]!.GetValue<string>() == "lonely")!;
+        Assert.Equal("not_member", listed["lastTriggerError"]!["code"]!.GetValue<string>());
+        // a member, and the next event starts it: the error goes
+        await h.AddFlowMemberAsync("RB", lonely);
+        await h.CreateTaskAsync("RB", "another");
+        await h.RunOfAsync(lonely, "completed");
+        for (var i = 0; i < 200 && (await h.OkAsync(h.FlowsApi(HttpMethod.Get, $"/{lonely}")))["lastTriggerError"] != null; i++) await Task.Delay(20);
+        Assert.Null((await h.OkAsync(h.FlowsApi(HttpMethod.Get, $"/{lonely}")))["lastTriggerError"]);
+    }
+
+    [Fact]
+    public async Task TriggerTask_AdminIsNoMembership_AndAccept_AnswersTheRefusalInsteadOfNothing()
+    {
+        await using var h = await FlowTasksHost.StartAsync();
+        await h.ProjectAsync("RB");
+        var trigger = Step(h, "trigger.task").EventTrigger!;
+        var e = new CliEvent { Type = "task:created", Source = "tasks", Data = new Dictionary<string, object?> { ["projectKey"] = "RB", ["ref"] = "RB-1" } };
+        var none = await trigger.Accept(e, Cfg("""{"on":["created"],"project":"RB"}"""), new FlowTriggerFlow("f1", "nogrant", []), default);
+        Assert.Equal(("forbidden", "the flow is not granted tasks:use"), (none!.Refused!.Code, none.Refused.Message));
+        var admin = await trigger.Accept(e, Cfg("""{"on":["created"],"project":"RB"}"""), new FlowTriggerFlow("f1", "adminflow", ["tasks:admin"]), default);
+        Assert.Equal("not_member", admin!.Refused!.Code);
+    }
 }

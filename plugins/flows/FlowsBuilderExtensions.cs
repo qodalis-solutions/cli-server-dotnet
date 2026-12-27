@@ -137,6 +137,7 @@ public static class FlowsBuilderExtensions
                 CloseRunTasks = async runId => await sp.GetRequiredService<FlowTasksService>().RunEndedAsync(runId),
                 Guards = sp.GetRequiredService<FlowGuardSet>(),
                 LastTriggerError = flowId => sp.GetRequiredService<FlowTriggers>().LastError(flowId),
+                ClearTriggerError = flowId => sp.GetRequiredService<FlowTriggers>().ClearError(flowId),
                 // `GET /flows/stats` is kept in the server's cache for 10 seconds (contract 35.5)
                 Cache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("flows"),
                 StepCache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace(FlowStepCache.Namespace, new Qodalis.Cli.Abstractions.Cache.CliCacheNamespaceOptions { Private = true }),

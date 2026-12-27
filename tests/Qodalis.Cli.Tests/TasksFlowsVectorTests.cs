@@ -33,6 +33,7 @@ public class TasksFlowsVectorTests
     public static IEnumerable<object[]> Limit() => Section("flowLimit");
     public static IEnumerable<object[]> SourceRef() => Section("sourceRef");
     public static IEnumerable<object[]> RunGuard() => Section("runNeedsPublishGuard");
+    public static IEnumerable<object[]> TriggerRefusal() => Section("triggerRefusal");
 
     private static JsonObject Case(string section, int index) => (JsonObject)((JsonArray)Vectors[section]!)[index]!;
 
@@ -167,6 +168,16 @@ public class TasksFlowsVectorTests
     {
         var c = Case(section, i);
         Assert.Equal(c["expect"]!.GetValue<bool>(), Qodalis.Cli.Plugin.Flows.FlowGuardRules.RunNeedsPublishGuard(c["version"], c["publishedVersion"]?.GetValue<int>(), c["debug"]!.GetValue<bool>()));
+    }
+
+    [Theory, MemberData(nameof(TriggerRefusal))]
+    public void TriggerRefusals(string section, int i)
+    {
+        var c = Case(section, i);
+        var refusal = c["kind"]!.GetValue<string>() == "task"
+            ? FlowRules.TaskTriggerRefusal(c["grantsUse"]!.GetValue<bool>(), c["member"]!.GetValue<bool>(), c["project"]!.GetValue<string>())
+            : Qodalis.Cli.Plugin.Flows.FlowGuardRules.EventPermissionRefusal(c["permission"]!.GetValue<string>());
+        Same(c["expect"], refusal == null ? null : new JsonObject { ["code"] = refusal.Code, ["message"] = refusal.Message });
     }
 
     [Theory, MemberData(nameof(SourceRef))]

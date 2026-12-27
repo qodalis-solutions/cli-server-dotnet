@@ -142,7 +142,7 @@ namespace Qodalis.Cli.Plugin.Tasks
             Group = "operations",
             Order = 25,
             Permission = TasksNames.Use,
-            Widgets = [],
+            Widgets = ["menu"],
             Search = "/list?q=",
         };
     }
