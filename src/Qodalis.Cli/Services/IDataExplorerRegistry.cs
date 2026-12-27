@@ -27,4 +27,15 @@ public interface IDataExplorerRegistry
     /// <param name="caller">Who asks; <c>null</c> for trusted code.</param>
     /// <returns>A list of data source information objects.</returns>
     List<DataExplorerSourceInfo> GetSources(DataExplorerCaller? caller);
+
+    /// <summary>
+    /// Like <see cref="GetSources(DataExplorerCaller?)"/> with what the server knows about saved queries (the registry
+    /// does not hold the store): their capabilities say whether the store exists and whether the caller manages shared queries.
+    /// </summary>
+    /// <param name="caller">Who asks; <c>null</c> for trusted code.</param>
+    /// <param name="extras">What the server knows about saved queries.</param>
+    List<DataExplorerSourceInfo> GetSources(DataExplorerCaller? caller, DataExplorerCapabilityExtras extras) => GetSources(caller);
+
+    /// <summary>The names of every registered source (including the ones the caller may not use).</summary>
+    IReadOnlyList<string> Names() => GetSources().Select(s => s.Name).ToList();
 }
