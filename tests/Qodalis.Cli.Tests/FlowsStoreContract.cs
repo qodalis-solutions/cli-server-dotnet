@@ -1286,7 +1286,8 @@ public abstract class FlowsStoreContract : IAsyncLifetime
         Assert.Equal("two", (await Store.ListFlowsAsync(new FlowListQuery { Paging = Paging() })).Items.Single(x => x.Id == f.Id).LastTriggerError!.Message);
         Assert.True((await Store.ListTriggerFlowsAsync()).Single(x => x.Id == f.Id).HasTriggerError);
         // saving the draft keeps it
-        Assert.True(await Store.UpdateFlowAsync(after with { Title = "Renamed" }, after.DraftRevision));
+        // (the record the caller saves does not carry it: a copy read before the error was written)
+        Assert.True(await Store.UpdateFlowAsync(after with { Title = "Renamed", LastTriggerError = null }, after.DraftRevision));
         Assert.Equal("two", (await Store.GetFlowAsync(f.Id))!.LastTriggerError!.Message);
         // clear: how many had one
         Assert.Equal(1, await Store.ClearTriggerErrorAsync([f.Id, "nobody"]));
