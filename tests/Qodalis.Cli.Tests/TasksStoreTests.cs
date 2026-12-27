@@ -121,7 +121,7 @@ public sealed class EfCoreTasksStoreTests : TasksStoreContract
     public void TheRankColumnIsBinaryOnEveryProviderThatHasCollations(string provider, string? collation) => Assert.Equal(collation, TasksModelBuilderExtensions.RankCollationOf(provider));
 
     [Fact]
-    public async Task DeleteStatus_GuardsEachTaskByItsStatus_ATaskThatLeftMeanwhileIsNotMovedNorReported()
+    public async Task DeleteStatus_ATaskThatLeftTheStatusMeanwhile_IsNotMovedNotBumpedAndNotReported()
     {
         var recorder = new SqlRecorder();
         var store = Open(recorder);
@@ -130,24 +130,117 @@ public sealed class EfCoreTasksStoreTests : TasksStoreContract
         var (todo, doing, done) = ($"{p.Id}-todo", $"{p.Id}-doing", $"{p.Id}-done");
         await store.CreateTaskAsync(NewTask(p.Id, "b", status: doing), At(1));
         await store.CreateTaskAsync(NewTask(p.Id, "c", status: doing, minute: 2), At(2));
-        // while the delete runs, another request moves "c" out of the status (at the moment of the delete's first write)
-        var moved = false;
-        recorder.BeforeWrite = async sql =>
+        // at the delete's first write another request has moved "c" out of the status: done here through the delete's own connection and transaction, so there is no second
+        // writer to wait for (a second SQLite connection would wait for the lock the delete holds)
+        var left = false;
+        recorder.BeforeWriteCommand = async command =>
         {
-            if (moved || !sql.Contains("UPDATE", StringComparison.OrdinalIgnoreCase) || !sql.Contains("QcliTasksTasks")) return;
-            moved = true;
-            await using var other = new SqliteConnection(ConnectionString);
-            await other.OpenAsync();
-            await using var command = other.CreateCommand();
-            command.CommandText = $"UPDATE QcliTasksTasks SET StatusId = '{todo}' WHERE Id = 'c'";
-            await command.ExecuteNonQueryAsync();
+            if (left || !command.CommandText.Contains("UPDATE", StringComparison.OrdinalIgnoreCase) || !command.CommandText.Contains("QcliTasksTasks")) return;
+            left = true;
+            await using var other = command.Connection!.CreateCommand();
+            other.Transaction = command.Transaction;
+            other.CommandText = $"UPDATE \"QcliTasksTasks\" SET \"StatusId\" = '{todo}', \"Version\" = 7 WHERE \"Id\" = 'c'";
+            await other.ExecuteNonQueryAsync();
         };
-        // the writer lock of SQLite is held by the delete's transaction, so the other connection waits: the point is the guard, which holds without the interleaving too
-        var result = await Task.WhenAny(Task.Run(async () => await store.DeleteStatusAsync(p.Id, doing, done, CompletedEffect.Keep, At(3))), Task.Delay(TimeSpan.FromSeconds(30)));
-        Assert.NotNull(result);
-        var statements = recorder.Statements.Where(s => s.Contains("UPDATE", StringComparison.OrdinalIgnoreCase) && s.Contains("QcliTasksTasks")).ToList();
-        // every task update is guarded by the status it expects the task to be in
-        Assert.All(statements.Where(s => s.Contains("SET", StringComparison.OrdinalIgnoreCase) && s.Contains("\"Rank\"")), s => Assert.Contains("\"StatusId\" =", s));
+        var started = DateTime.UtcNow;
+        var moved = await store.DeleteStatusAsync(p.Id, doing, done, CompletedEffect.Set, At(3));
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(10), "the delete does not wait for anyone");
+        Assert.True(left, "the interleaving happened");
+        // only the task that was really moved is reported
+        Assert.Equal(["b"], moved.Select(m => m.Id));
+        var b = (await store.GetTaskByIdAsync("b"))!;
+        Assert.Equal((done, At(3), 2), (b.StatusId, b.CompletedAt, b.Version));
+        // "c" is where the other request put it: not moved to the target, its version and completedAt untouched
+        var c = (await store.GetTaskByIdAsync("c"))!;
+        Assert.Equal((todo, 7, null), (c.StatusId, c.Version, c.CompletedAt));
+        Assert.Null(await store.GetTaskByIdAsync("zz"));
+        Assert.Equal(2, (await store.ListStatusesAsync(p.Id)).Count);
+    }
+
+    // ---- the reads of the review: no table is read to answer a count or a place
+
+    [Fact]
+    public async Task ListProjects_CountsTheTasksInSql_NoTaskRowIsRead()
+    {
+        var recorder = new SqlRecorder();
+        var store = Open(recorder);
+        var p = Project("RB");
+        await store.CreateProjectAsync(p, Statuses(p.Id), []);
+        for (var i = 1; i <= 25; i++) await store.CreateTaskAsync(NewTask(p.Id, $"t{i}", status: i % 5 == 0 ? $"{p.Id}-done" : null, minute: i), At(i));
+        recorder.Reset();
+        var page = await store.ListProjectsAsync(new ProjectListQuery(AccessScope.Everyone, "false", null, First));
+        var row = Assert.Single(page.Items);
+        Assert.Equal((25, 20), (row.TaskCount, row.OpenCount));
+        // the total and the page with its two counts: two statements, whatever the number of tasks
+        var statements = recorder.Statements;
+        Assert.Equal(2, statements.Count);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(statements[1], @"COUNT\(\*\)").Count);
+        Assert.DoesNotContain(statements, s => s.Contains("\"Rank\""));
+    }
+
+    [Fact]
+    public async Task CreateTask_ReadsTheLastRankOfTheColumn_NotTheColumn()
+    {
+        var recorder = new SqlRecorder();
+        var store = Open(recorder);
+        var p = Project("RB");
+        await store.CreateProjectAsync(p, Statuses(p.Id), []);
+        for (var i = 1; i <= 30; i++) await store.CreateTaskAsync(NewTask(p.Id, $"t{i}", minute: i), At(i));
+        recorder.Reset();
+        var created = await store.CreateTaskAsync(NewTask(p.Id, "next", minute: 40), At(40));
+        Assert.Equal(31, created.Number);
+        var reads = recorder.Statements.Where(s => s.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase) && s.Contains("\"Rank\"") && s.Contains("FROM \"QcliTasksTasks\"")).ToList();
+        // the rank of the last card: sorted descending, one row; and the new task read back by its id
+        Assert.Contains(reads, s => s.Contains("ORDER BY \"q\".\"Rank\" DESC", StringComparison.Ordinal) && s.Contains("LIMIT"));
+        Assert.All(reads, s => Assert.True(s.Contains("LIMIT") || s.Contains("\"Id\" = "), s));
+    }
+
+    [Fact]
+    public async Task AMoveBetweenTwoCards_ReadsTheNeighboursOnly_AndPlacesTheCardWhereTheBoardShowsIt()
+    {
+        var recorder = new SqlRecorder();
+        var store = Open(recorder);
+        var p = Project("RB");
+        await store.CreateProjectAsync(p, Statuses(p.Id), []);
+        for (var i = 1; i <= 30; i++) await store.CreateTaskAsync(NewTask(p.Id, $"t{i:D2}", minute: i), At(i));
+        var todo = $"{p.Id}-todo";
+        recorder.Reset();
+        await store.UpdateTaskAsync("t30", new TaskChange { Now = At(50), Place = new TaskPlace(todo, After: "t10") });
+        var reads = recorder.Statements.Where(s => s.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase) && s.Contains("\"Rank\"") && s.Contains("FROM \"QcliTasksTasks\"")).ToList();
+        // the last card, the card the move names and its next neighbour: each one row
+        Assert.All(reads, s => Assert.True(s.Contains("LIMIT") || s.Contains("\"Id\" = "), s));
+        var column = (await store.BoardPageAsync(p.Id, todo, new TasksPageRequest(1, 100))).Items.Select(r => r.Task.Id).ToList();
+        Assert.Equal(["t01", "t02", "t03", "t04", "t05", "t06", "t07", "t08", "t09", "t10", "t30", "t11"], column.Take(12));
+        Assert.Equal(30, column.Count);
+    }
+
+    // ---- Low 1
+
+    [Fact]
+    public async Task ReorderStatuses_LocksTheStatusRowsInIdOrderFirst_InsideTheTransaction()
+    {
+        var recorder = new SqlRecorder();
+        var store = Open(recorder);
+        var p = Project("RB");
+        await store.CreateProjectAsync(p, Statuses(p.Id), []);
+        recorder.Reset();
+        await store.ReorderStatusesAsync(p.Id, [$"{p.Id}-done", $"{p.Id}-todo", $"{p.Id}-doing"], At(1));
+        var statements = recorder.Statements;
+        var first = statements[statements.IndexOf("BEGIN") + 1];
+        Assert.Contains("QcliTasksStatuses", first);
+        Assert.Contains("ORDER BY", first);
+        Assert.Equal([$"{p.Id}-done", $"{p.Id}-todo", $"{p.Id}-doing"], (await store.ListStatusesAsync(p.Id)).Select(s => s.Id));
+    }
+
+    [Fact]
+    public async Task ALabelWhoseNameIsTakenAtTheSameMoment_IsNameTaken_OnInsertAndOnRename()
+    {
+        var p = await MakeProjectAsync();
+        await Store.InsertLabelAsync(new LabelRecord("l1", p.Id, "bug", null), At(1));
+        await Store.InsertLabelAsync(new LabelRecord("l2", p.Id, "ui", null), At(1));
+        Assert.Equal("bug", (await Assert.ThrowsAsync<NameTakenException>(() => Store.InsertLabelAsync(new LabelRecord("l3", p.Id, "bug", null), At(2)))).Name);
+        await Assert.ThrowsAsync<NameTakenException>(() => Store.UpdateLabelAsync(new LabelRecord("l2", p.Id, "bug", null), At(2)));
+        Assert.Equal(["bug", "ui"], (await Store.ListLabelsAsync(p.Id)).Select(l => l.Name));
     }
 
     [Fact]

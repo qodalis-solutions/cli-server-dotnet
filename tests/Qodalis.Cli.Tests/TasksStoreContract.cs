@@ -41,7 +41,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
 
     protected static readonly TasksPageRequest First = new(1, 50);
 
-    [Fact]
+    [SkippableFact]
     public async Task Projects_KeyIsUnique_VersionGuardsUpdates_DeleteTakesEverythingWithIt()
     {
         var p = await MakeProjectAsync("RB", false, new MemberRecord("p-RB", "user", "ann", "admin"));
@@ -63,7 +63,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Empty(await Store.GetMembersAsync(p.Id));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ListProjects_ShowsWhatTheScopeSees_WithTheirCounts()
     {
         await MakeProjectAsync("PUB");
@@ -81,7 +81,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Equal(0, (await Store.ListProjectsAsync(Q(AccessScope.Everyone, "true"))).Total);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task CreateTask_NumbersAreConsecutive_TheRankIsAtTheEndOfTheColumn_AFailedInsertTakesNoNumber()
     {
         var p = await MakeProjectAsync();
@@ -95,7 +95,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Equal(1, (await Store.ListActivityAsync("a", First)).Total);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Lists_AreFilteredSortedAndPaged_ByTheScopeToo()
     {
         var p = await MakeProjectAsync("RB");
@@ -136,7 +136,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Equal((4, 1), (page.Total, page.Items.Count));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task UpdateTask_IsGuardedByTheVersion_ReplacesTheLists_AndRecordsActivityWatchersAndMentions()
     {
         var p = await MakeProjectAsync();
@@ -171,7 +171,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
 
     private static MyWorkQuery MyQuery(string user, int limit = 50) => new() { UserId = user, Scope = AccessScope.Of(user, []), Limit = limit, DueBefore = "2026-12-30T00:00:00.000Z" };
 
-    [Fact]
+    [SkippableFact]
     public async Task Move_PlansTheRankInsideTheWrite_BetweenNeighboursAndRenumbersATie()
     {
         var p = await MakeProjectAsync();
@@ -206,7 +206,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Equal("n0", column[^4].Id.Length > 0 ? "n0" : "");
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Ranks_AreComparedByCodeUnit_UpperCaseBeforeLowerCase()
     {
         var p = await MakeProjectAsync();
@@ -222,7 +222,49 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Equal(3, column.Distinct().Count());
     }
 
-    [Fact]
+    /// <summary>A task with a rank of its own (the ranks of a board are made of digits and both cases of letters; the database's collation must not reorder them).</summary>
+    private async Task SeedAsync(string projectId, string id, string rank, int minute)
+    {
+        var made = NewTask(projectId, id, minute: minute);
+        await Store.CreateTaskAsync(new NewTask { Task = made.Task, Rank = rank, Activity = made.Activity, Watchers = made.Watchers }, At(minute));
+    }
+
+    [SkippableFact]
+    public async Task TheBoardOrder_IsByCodeUnitOfTheRank_OnEveryPath_AndNewAndMovedCardsAreFirstPlannedInThatOrder()
+    {
+        var p = await MakeProjectAsync();
+        var todo = $"{p.Id}-todo";
+        // by code unit: digits, then upper case, then lower case ("5" < "B1" < "a1"); a case-insensitive collation would put "a1" before "B1"
+        await SeedAsync(p.Id, "lower", "a1", 1);
+        await SeedAsync(p.Id, "upper", "B1", 2);
+        await SeedAsync(p.Id, "digit", "5", 3);
+        async Task<string[]> Column() => [.. (await Store.BoardPageAsync(p.Id, todo, First)).Items.Select(r => r.Task.Id)];
+        Assert.Equal(["digit", "upper", "lower"], await Column());
+        Assert.Equal(["digit", "upper", "lower"], (await Store.BoardAsync(p.Id, 10))[0].Items.Select(r => r.Task.Id));
+        Assert.Equal("lower", (await Store.LastRankAsync(todo))!.Id);
+        // a new card goes after the last one by code unit
+        var end = await Store.CreateTaskAsync(NewTask(p.Id, "end", minute: 4), At(4));
+        Assert.True(string.CompareOrdinal(end.Rank, "a1") > 0, end.Rank);
+        Assert.Equal(["digit", "upper", "lower", "end"], await Column());
+        // the neighbours a move reads are those of the board
+        var window = await Store.ColumnWindowAsync(todo, null, before: "lower", after: "upper");
+        Assert.Equal(("lower", "upper"), (window.Before!.Anchor.Id, window.After!.Anchor.Id));
+        Assert.Equal(("upper", "lower"), (window.Before.Prev!.Id, window.After.Next!.Id));
+        Assert.Equal("end", window.Last!.Id);
+        await Store.UpdateTaskAsync("digit", new TaskChange { Now = At(5), Place = new TaskPlace(todo, After: "upper") });
+        Assert.Equal(["upper", "digit", "lower", "end"], await Column());
+        await Store.UpdateTaskAsync("end", new TaskChange { Now = At(6), Place = new TaskPlace(todo, Before: "lower") });
+        Assert.Equal(["upper", "digit", "end", "lower"], await Column());
+        var ranks = (await Store.BoardPageAsync(p.Id, todo, First)).Items.Select(r => r.Task.Rank).ToList();
+        Assert.Equal(ranks.Order(StringComparer.Ordinal), ranks);
+        Assert.Equal(4, ranks.Distinct().Count());
+        // deleting a status moves its tasks after the last card of the target by code unit
+        await Store.CreateTaskAsync(NewTask(p.Id, "doing1", status: $"{p.Id}-doing", minute: 7), At(7));
+        await Store.DeleteStatusAsync(p.Id, $"{p.Id}-doing", todo, CompletedEffect.Keep, At(8));
+        Assert.Equal(["upper", "digit", "end", "lower", "doing1"], await Column());
+    }
+
+    [SkippableFact]
     public async Task SoftDelete_TakesTheSubtasksToo_TheNumberIsNotReused_PurgeRemovesForGood()
     {
         var p = await MakeProjectAsync();
@@ -247,7 +289,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Empty(await Store.ListWatchersAsync("parent"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Statuses_ACategoryChangeBumpsTheVersions_DoneSetsAndClearsCompletedAt()
     {
         var p = await MakeProjectAsync();
@@ -270,7 +312,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Equal("Busy", (await Store.ListStatusesAsync(p.Id)).First(s => s.Id == doing).Name);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task DeleteStatus_MovesItsTasksAfterTheLastOfTheTarget_ReportsOnlyThoseMoved_AndKeepsPositionsGapless()
     {
         var p = await MakeProjectAsync();
@@ -292,7 +334,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.NotNull(await Store.GetTaskByIdAsync("a"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Board_ListsEveryStatusWithItsTotalAndTheFirstCards()
     {
         var p = await MakeProjectAsync();
@@ -306,7 +348,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Equal(0, (await Store.BoardPageAsync(p.Id, "other", First)).Total);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Labels_AreUniquePerProjectName_DeletingOneRemovesItFromTheTasks()
     {
         var p = await MakeProjectAsync();
@@ -322,7 +364,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Single(await Store.ListLabelsAsync(p.Id));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Comments_ActivityAndWatchers()
     {
         var p = await MakeProjectAsync();
@@ -345,7 +387,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Equal(["ann", "cy"], await Store.ListWatchersAsync("t1"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Mentions_AreMarkedReadByTheRowsThatChanged_InTheCallersScopeOnly()
     {
         var pub = await MakeProjectAsync("PUB");
@@ -366,7 +408,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Equal(0, await Store.MarkMentionsReadAsync("cy", AccessScope.Everyone, At(8)));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task MyWork_AssignedDueWatching_OpenTasksOfActiveProjectsOnly_UrgentFirst()
     {
         var p = await MakeProjectAsync("RB");
@@ -385,7 +427,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Single(await Store.MyWorkAsync("assigned", MyQuery("bob", 1)));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ReminderRuns_AreClaimedOncePerDay_AndPrunedByTime()
     {
         Assert.True(await Store.ClaimReminderRunAsync("2026-12-26", At(0)));
@@ -395,7 +437,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.True(await Store.ClaimReminderRunAsync("2026-12-26", At(2000)));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task Members_AreReplacedAsAWhole()
     {
         var p = await MakeProjectAsync("RB", false, new MemberRecord("p-RB", "user", "ann", "admin"));

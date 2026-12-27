@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Qodalis.Cli.Plugin.Databases.EfCore;
 
 namespace Qodalis.Cli.Plugin.Tasks.EfCore;
@@ -45,13 +46,21 @@ public static class TasksModelBuilderExtensions
     };
 
     /// <summary>
+    /// <see cref="ApplyQcliTasks(ModelBuilder, Func{string, string}?, string?, string?)"/> with the rank column's binary collation of the host context's provider
+    /// (<c>modelBuilder.ApplyQcliTasks(Database)</c> in <c>OnModelCreating</c>): the board's order comes from the database, so it must compare ranks by code unit. The store also
+    /// sorts with the binary collation at query time, so a model without it is correct, only slower (no index for the order).
+    /// </summary>
+    public static ModelBuilder ApplyQcliTasks(this ModelBuilder modelBuilder, DatabaseFacade database, Func<string, string>? table = null, string? schema = null) =>
+        modelBuilder.ApplyQcliTasks(table, schema, RankCollationOf(database.ProviderName));
+
+    /// <summary>
     /// Adds the tasks tables (<c>QcliTasksProjects</c>, …) to <paramref name="modelBuilder"/>; call it from the host's <c>OnModelCreating</c>, and give the store the same
     /// names (<c>AddTasksEfCore&lt;THostContext&gt;(o =&gt; o.TablePrefix = …)</c>).
     /// </summary>
     /// <param name="modelBuilder">The host's model builder.</param>
     /// <param name="table">Base name → table name (default <c>Qcli</c> + base name).</param>
     /// <param name="schema">The tables' schema.</param>
-    /// <param name="rankCollation">The binary collation of the rank column (see <see cref="RankCollationOf"/>); none: the database's default.</param>
+    /// <param name="rankCollation">The binary collation of the rank column (see <see cref="RankCollationOf"/>); none: the database's default (the store then sorts with the collation at query time).</param>
     public static ModelBuilder ApplyQcliTasks(this ModelBuilder modelBuilder, Func<string, string>? table = null, string? schema = null, string? rankCollation = null)
     {
         string Name(string baseName) => table?.Invoke(baseName) ?? "Qcli" + baseName;

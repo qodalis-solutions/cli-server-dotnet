@@ -75,6 +75,9 @@ public sealed class SqlRecorder : DbCommandInterceptor, IDbTransactionIntercepto
     /// <summary>Runs before a statement that is not a read, with its text (lets a test make another store act at that moment).</summary>
     public Func<string, Task>? BeforeWrite { get; set; }
 
+    /// <summary>Like <see cref="BeforeWrite"/> with the command itself: its connection and transaction let a test change a row inside the same transaction, with no second writer.</summary>
+    public Func<DbCommand, Task>? BeforeWriteCommand { get; set; }
+
     public List<string> Statements
     {
         get
@@ -128,6 +131,7 @@ public sealed class SqlRecorder : DbCommandInterceptor, IDbTransactionIntercepto
         if (Blind?.Invoke(command.CommandText) == true) return InterceptionResult<DbDataReader>.SuppressWithResult(new System.Data.DataTable().CreateDataReader());
         // EF reads back an INSERT's generated values through a reader: a write is any statement that is not a SELECT
         if (BeforeWrite != null && !command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)) await BeforeWrite(command.CommandText);
+        if (BeforeWriteCommand != null && !command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)) await BeforeWriteCommand(command);
         return await base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
     }
 
@@ -135,6 +139,7 @@ public sealed class SqlRecorder : DbCommandInterceptor, IDbTransactionIntercepto
     {
         Add(command.CommandText, command);
         if (BeforeWrite != null) await BeforeWrite(command.CommandText);
+        if (BeforeWriteCommand != null) await BeforeWriteCommand(command);
         return await base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
     }
 

@@ -120,7 +120,7 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
     }
 
     /// <summary>Runs a write again after a deadlock or serialization failure with another writer (the transaction was rolled back), at most three times.</summary>
-    private static async Task<T> RetryAsync<T>(Func<Task<T>> write)
+    internal static async Task<T> RetryAsync<T>(Func<Task<T>> write)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -325,7 +325,8 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
     public async Task<ProjectRecord?> GetProjectByKeyAsync(string key)
     {
         await using var l = await OpenAsync();
-        var e = await l.Db.Set<TasksProjectEntity>().FirstOrDefaultAsync(p => p.Key == key);
+        // A key is compared exactly: the database's default collation may be case-insensitive (SQL Server, MySQL), so a match is checked again here
+        var e = (await l.Db.Set<TasksProjectEntity>().Where(p => p.Key == key).ToListAsync()).FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.Ordinal));
         return e == null ? null : ToProject(e);
     }
 
@@ -346,11 +347,17 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
         var needle = query.Q?.Trim().ToLowerInvariant();
         if (!string.IsNullOrEmpty(needle)) q = q.Where(p => p.Name.ToLower().Contains(needle) || p.Key.ToLower().Contains(needle) || p.Description.ToLower().Contains(needle));
         var total = await q.CountAsync();
-        var page = await q.OrderBy(p => p.Name.ToLower()).ThenBy(p => p.Id).Skip(query.Paging.Skip).Take(query.Paging.Size).ToListAsync();
-        var ids = page.Select(p => p.Id).ToList();
-        var live = await l.Db.Set<TasksTaskEntity>().Where(t => ids.Contains(t.ProjectId) && t.DeletedAt == null)
-            .Select(t => new { t.ProjectId, Done = l.Db.Set<TasksStatusEntity>().Any(s => s.Id == t.StatusId && s.Category == "done") }).ToListAsync();
-        return new Page<ProjectRow>([.. page.Select(p => new ProjectRow(ToProject(p), live.Count(t => t.ProjectId == p.Id), live.Count(t => t.ProjectId == p.Id && !t.Done)))], total);
+        // The counts are two correlated COUNT(*) per project of the page: no task row is read
+        var tasks = l.Db.Set<TasksTaskEntity>();
+        var statuses = l.Db.Set<TasksStatusEntity>();
+        var page = await q.OrderBy(p => p.Name.ToLower()).ThenBy(p => p.Id).Skip(query.Paging.Skip).Take(query.Paging.Size)
+            .Select(p => new
+            {
+                Project = p,
+                Total = tasks.Count(t => t.ProjectId == p.Id && t.DeletedAt == null),
+                Open = tasks.Count(t => t.ProjectId == p.Id && t.DeletedAt == null && !statuses.Any(s => s.Id == t.StatusId && s.Category == "done")),
+            }).ToListAsync();
+        return new Page<ProjectRow>([.. page.Select(p => new ProjectRow(ToProject(p.Project), p.Total, p.Open))], total);
     }
 
     public async Task<Updated<ProjectRecord>> UpdateProjectAsync(string id, int? expectedVersion, ProjectPatch patch, string now)
@@ -450,9 +457,13 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
 
     public async Task InsertStatusAsync(StatusRecord status, string now)
     {
-        await using var l = await OpenWriteAsync();
-        l.Db.Add(new TasksStatusEntity { Id = status.Id, ProjectId = status.ProjectId, Name = status.Name, Category = status.Category, Position = status.Position, Color = status.Color });
-        await l.Db.SaveChangesAsync();
+        await RetryAsync(async () =>
+        {
+            await using var l = await OpenWriteAsync();
+            l.Db.Add(new TasksStatusEntity { Id = status.Id, ProjectId = status.ProjectId, Name = status.Name, Category = status.Category, Position = status.Position, Color = status.Color });
+            await l.Db.SaveChangesAsync();
+            return 0;
+        });
     }
 
     public async Task UpdateStatusAsync(StatusRecord status, CompletedEffect completed, string now)
@@ -480,15 +491,21 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
 
     public async Task ReorderStatusesAsync(string projectId, IReadOnlyList<string> ids, string now)
     {
-        await using var l = await OpenWriteAsync();
-        await using var tx = await l.Db.Database.BeginTransactionAsync();
-        for (var i = 0; i < ids.Count; i++)
+        await RetryAsync(async () =>
         {
-            var position = i;
-            var id = ids[i];
-            await l.Db.Set<TasksStatusEntity>().Where(s => s.Id == id && s.ProjectId == projectId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Position, position));
-        }
-        await tx.CommitAsync();
+            await using var l = await OpenWriteAsync();
+            await using var tx = await l.Db.Database.BeginTransactionAsync();
+            // The status rows in id order first (as a delete of two statuses takes them), then the positions in the new order
+            await LockStatusesAsync(l.Db, [.. ids]);
+            for (var i = 0; i < ids.Count; i++)
+            {
+                var position = i;
+                var id = ids[i];
+                await l.Db.Set<TasksStatusEntity>().Where(s => s.Id == id && s.ProjectId == projectId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Position, position));
+            }
+            await tx.CommitAsync();
+            return 0;
+        });
     }
 
     public async Task<IReadOnlyList<MovedTask>> DeleteStatusAsync(string projectId, string id, string moveTo, CompletedEffect completed, string now)
@@ -506,8 +523,7 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
             // Every task of the status, deleted ones too (they keep a status), in their order, after the last task of the target
             var moving = (await db.Set<TasksTaskEntity>().Where(t => t.StatusId == id && t.ProjectId == projectId).Select(t => new { t.Id, t.Rank }).ToListAsync())
                 .OrderBy(t => t.Rank, StringComparer.Ordinal).ThenBy(t => t.Id, StringComparer.Ordinal).ToList();
-            var column = await ColumnAsync(db, moveTo, null);
-            var last = column.Count > 0 ? column[^1].Rank : null;
+            var last = (await EdgeAsync(LiveColumn(db, moveTo, null), RankCollation(db), last: true))?.Rank;
             var longRank = false;
             var moved = new List<MovedTask>();
             foreach (var t in moving)
@@ -564,46 +580,114 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
 
     public async Task InsertLabelAsync(LabelRecord label, string now)
     {
-        await using var l = await OpenWriteAsync();
-        l.Db.Add(new TasksLabelEntity { Id = label.Id, ProjectId = label.ProjectId, Name = label.Name, Color = label.Color });
-        await l.Db.SaveChangesAsync();
+        await RetryAsync(async () =>
+        {
+            await using var l = await OpenWriteAsync();
+            l.Db.Add(new TasksLabelEntity { Id = label.Id, ProjectId = label.ProjectId, Name = label.Name, Color = label.Color });
+            try
+            {
+                await l.Db.SaveChangesAsync();
+            }
+            catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+            {
+                // Two creates of one name at the same moment: the unique key (project, name) is the arbiter
+                throw new NameTakenException(label.Name);
+            }
+            return 0;
+        });
     }
 
     public async Task UpdateLabelAsync(LabelRecord label, string now)
     {
-        await using var l = await OpenWriteAsync();
-        await l.Db.Set<TasksLabelEntity>().Where(x => x.Id == label.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Name, label.Name).SetProperty(x => x.Color, label.Color));
+        await RetryAsync(async () =>
+        {
+            await using var l = await OpenWriteAsync();
+            try
+            {
+                await l.Db.Set<TasksLabelEntity>().Where(x => x.Id == label.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Name, label.Name).SetProperty(x => x.Color, label.Color));
+            }
+            catch (Exception e) when (QcliEfStoreSchema.IsUniqueViolation(e))
+            {
+                throw new NameTakenException(label.Name);
+            }
+            return 0;
+        });
     }
 
     public async Task DeleteLabelAsync(string projectId, string id)
     {
-        await using var l = await OpenWriteAsync();
-        await using var tx = await l.Db.Database.BeginTransactionAsync();
-        if (await l.Db.Set<TasksLabelEntity>().AnyAsync(x => x.Id == id && x.ProjectId == projectId))
+        await RetryAsync(async () =>
         {
-            await l.Db.Set<TasksTaskLabelEntity>().Where(x => x.LabelId == id).ExecuteDeleteAsync();
-            await l.Db.Set<TasksLabelEntity>().Where(x => x.Id == id).ExecuteDeleteAsync();
-        }
-        await tx.CommitAsync();
+            await using var l = await OpenWriteAsync();
+            await using var tx = await l.Db.Database.BeginTransactionAsync();
+            if (await l.Db.Set<TasksLabelEntity>().AnyAsync(x => x.Id == id && x.ProjectId == projectId))
+            {
+                await l.Db.Set<TasksTaskLabelEntity>().Where(x => x.LabelId == id).ExecuteDeleteAsync();
+                await l.Db.Set<TasksLabelEntity>().Where(x => x.Id == id).ExecuteDeleteAsync();
+            }
+            await tx.CommitAsync();
+            return 0;
+        });
     }
 
     // ---------------------------------------------------------------- the place of a task in a column
 
-    /// <summary>The live tasks of a status as (id, rank) in their order (by code unit: the order is made here, not by the database's collation).</summary>
+    /// <summary>
+    /// The binary collation the rank is compared and sorted with in a query: the provider's (<see cref="TasksModelBuilderExtensions.RankCollationOf"/>) whatever the column was
+    /// created with, so a host's own <c>DbContext</c> that forgot the model's collation gets the same order everywhere (null: SQLite, which compares by code unit already).
+    /// </summary>
+    private static string? RankCollation(DbContext db) => TasksModelBuilderExtensions.RankCollationOf(db.Database.ProviderName);
+
+    /// <summary>The tasks in the order of the board: by rank (by code unit), then id.</summary>
+    internal static IOrderedQueryable<TasksTaskEntity> ByRank(IQueryable<TasksTaskEntity> q, string? collation, bool descending = false)
+    {
+        if (collation == null) return descending ? q.OrderByDescending(t => t.Rank).ThenByDescending(t => t.Id) : q.OrderBy(t => t.Rank).ThenBy(t => t.Id);
+        return descending ? q.OrderByDescending(t => EF.Functions.Collate(t.Rank, collation)).ThenByDescending(t => t.Id) : q.OrderBy(t => EF.Functions.Collate(t.Rank, collation)).ThenBy(t => t.Id);
+    }
+
+    /// <summary>The tasks of a column that come before (<paramref name="after"/> false: after) a task of it in the board's order.</summary>
+    internal static IQueryable<TasksTaskEntity> Beyond(IQueryable<TasksTaskEntity> q, string? collation, Anchor from, bool after)
+    {
+        var (rank, id) = (from.Rank, from.Id);
+        if (collation == null)
+            return after ? q.Where(t => t.Rank.CompareTo(rank) > 0 || (t.Rank == rank && t.Id.CompareTo(id) > 0)) : q.Where(t => t.Rank.CompareTo(rank) < 0 || (t.Rank == rank && t.Id.CompareTo(id) < 0));
+        return after
+            ? q.Where(t => EF.Functions.Collate(t.Rank, collation).CompareTo(rank) > 0 || (EF.Functions.Collate(t.Rank, collation) == rank && t.Id.CompareTo(id) > 0))
+            : q.Where(t => EF.Functions.Collate(t.Rank, collation).CompareTo(rank) < 0 || (EF.Functions.Collate(t.Rank, collation) == rank && t.Id.CompareTo(id) < 0));
+    }
+
+    private static IQueryable<TasksTaskEntity> LiveColumn(DbContext db, string statusId, string? excludeId)
+    {
+        var q = db.Set<TasksTaskEntity>().Where(t => t.StatusId == statusId && t.DeletedAt == null);
+        return excludeId == null ? q : q.Where(t => t.Id != excludeId);
+    }
+
+    private static async Task<Anchor?> EdgeAsync(IQueryable<TasksTaskEntity> q, string? collation, bool last)
+    {
+        var row = await ByRank(q, collation, descending: last).Select(t => new { t.Id, t.Rank }).FirstOrDefaultAsync();
+        return row == null ? null : new Anchor(row.Id, row.Rank);
+    }
+
+    /// <summary>The live tasks of a status as (id, rank) in their order (by code unit: the order is made here, not by the database's collation). Only a renumbering reads a whole column.</summary>
     private static async Task<List<Anchor>> ColumnAsync(DbContext db, string statusId, string? excludeId) =>
         [.. (await db.Set<TasksTaskEntity>().Where(t => t.StatusId == statusId && t.DeletedAt == null && t.Id != excludeId).Select(t => new { t.Id, t.Rank }).ToListAsync())
             .OrderBy(t => t.Rank, StringComparer.Ordinal).ThenBy(t => t.Id, StringComparer.Ordinal).Select(t => new Anchor(t.Id, t.Rank))];
 
+    /// <summary>The last task of the column and the neighbours of the tasks a move names: the rows read are those few, not the column.</summary>
     private static async Task<MoveWindow> WindowAsync(DbContext db, string statusId, string? excludeId, string? before, string? after)
     {
-        var column = await ColumnAsync(db, statusId, excludeId);
-        Anchor? last = column.Count > 0 ? column[^1] : null;
+        var collation = RankCollation(db);
+        var column = LiveColumn(db, statusId, excludeId);
+        var last = await EdgeAsync(column, collation, last: true);
+        async Task<Anchor?> Find(string id)
+        {
+            var row = await column.Where(t => t.Id == id).Select(t => new { t.Id, t.Rank }).FirstOrDefaultAsync();
+            return row == null ? null : new Anchor(row.Id, row.Rank);
+        }
         BeforeInfo? b = null;
         AfterInfo? a = null;
-        var bi = before != null ? column.FindIndex(t => t.Id == before) : -1;
-        if (bi >= 0) b = new BeforeInfo(column[bi], bi > 0 ? column[bi - 1] : null);
-        var ai = after != null ? column.FindIndex(t => t.Id == after) : -1;
-        if (ai >= 0) a = new AfterInfo(column[ai], ai < column.Count - 1 ? column[ai + 1] : null);
+        if (before != null && await Find(before) is { } bAnchor) b = new BeforeInfo(bAnchor, await EdgeAsync(Beyond(column, collation, bAnchor, after: false), collation, last: true));
+        if (after != null && await Find(after) is { } aAnchor) a = new AfterInfo(aAnchor, await EdgeAsync(Beyond(column, collation, aAnchor, after: true), collation, last: false));
         return new MoveWindow { Last = last, Before = b, After = a };
     }
 
@@ -642,8 +726,7 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
     public async Task<Anchor?> LastRankAsync(string statusId)
     {
         await using var l = await OpenAsync();
-        var column = await ColumnAsync(l.Db, statusId, null);
-        return column.Count > 0 ? column[^1] : null;
+        return await EdgeAsync(LiveColumn(l.Db, statusId, null), RankCollation(l.Db), last: true);
     }
 
     // ---------------------------------------------------------------- tasks
@@ -696,8 +779,7 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
             var taken = await db.Set<TasksProjectEntity>().Where(p => p.Id == t.ProjectId).ExecuteUpdateAsync(s => s.SetProperty(p => p.NextNumber, p => p.NextNumber + 1));
             if (taken == 0) throw new InvalidOperationException("unknown project");
             var number = await db.Set<TasksProjectEntity>().Where(p => p.Id == t.ProjectId).Select(p => p.NextNumber - 1).FirstAsync();
-            var column = await ColumnAsync(db, t.StatusId, null);
-            var rank = input.Rank ?? TasksRanks.After(column.Count > 0 ? column[^1].Rank : null);
+            var rank = input.Rank ?? TasksRanks.After((await EdgeAsync(LiveColumn(db, t.StatusId, null), RankCollation(db), last: true))?.Rank);
             var row = Row(t);
             row.Number = number;
             row.Rank = rank;
@@ -826,7 +908,7 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
         {
             var live = l.Db.Set<TasksTaskEntity>().Where(t => t.StatusId == s.Id && t.DeletedAt == null);
             var total = await live.CountAsync();
-            var first = await live.OrderBy(t => t.Rank).ThenBy(t => t.Id).Take(perStatus).ToListAsync();
+            var first = await ByRank(live, RankCollation(l.Db)).Take(perStatus).ToListAsync();
             output.Add(new BoardColumn(s.Id, total, await RowsAsync(l.Db, first)));
         }
         return output;
@@ -837,7 +919,7 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
         await using var l = await OpenAsync();
         if (!await l.Db.Set<TasksStatusEntity>().AnyAsync(s => s.Id == statusId && s.ProjectId == projectId)) return new Page<TaskRow>([], 0);
         var live = l.Db.Set<TasksTaskEntity>().Where(t => t.StatusId == statusId && t.DeletedAt == null);
-        var page = await live.OrderBy(t => t.Rank).ThenBy(t => t.Id).Skip(paging.Skip).Take(paging.Size).ToListAsync();
+        var page = await ByRank(live, RankCollation(l.Db)).Skip(paging.Skip).Take(paging.Size).ToListAsync();
         return new Page<TaskRow>(await RowsAsync(l.Db, page), await live.CountAsync());
     }
 
@@ -936,22 +1018,25 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
 
     public async Task<int> PurgeDeletedAsync(string before)
     {
-        await using var l = await OpenWriteAsync();
-        var db = l.Db;
-        var ids = await db.Set<TasksTaskEntity>().Where(t => t.DeletedAt != null && t.DeletedAt.CompareTo(before) < 0).Select(t => t.Id).ToListAsync();
-        foreach (var chunk in Chunks(ids))
+        return await RetryAsync(async () =>
         {
-            await using var tx = await db.Database.BeginTransactionAsync();
-            await db.Set<TasksAssigneeEntity>().Where(a => chunk.Contains(a.TaskId)).ExecuteDeleteAsync();
-            await db.Set<TasksTaskLabelEntity>().Where(a => chunk.Contains(a.TaskId)).ExecuteDeleteAsync();
-            await db.Set<TasksCommentEntity>().Where(a => chunk.Contains(a.TaskId)).ExecuteDeleteAsync();
-            await db.Set<TasksActivityEntity>().Where(a => chunk.Contains(a.TaskId)).ExecuteDeleteAsync();
-            await db.Set<TasksWatcherEntity>().Where(a => chunk.Contains(a.TaskId)).ExecuteDeleteAsync();
-            await db.Set<TasksMentionEntity>().Where(a => chunk.Contains(a.TaskId)).ExecuteDeleteAsync();
-            await db.Set<TasksTaskEntity>().Where(t => chunk.Contains(t.Id)).ExecuteDeleteAsync();
-            await tx.CommitAsync();
-        }
-        return ids.Count;
+            await using var l = await OpenWriteAsync();
+            var db = l.Db;
+            var ids = await db.Set<TasksTaskEntity>().Where(t => t.DeletedAt != null && t.DeletedAt.CompareTo(before) < 0).Select(t => t.Id).ToListAsync();
+            foreach (var chunk in Chunks(ids))
+            {
+                await using var tx = await db.Database.BeginTransactionAsync();
+                await db.Set<TasksAssigneeEntity>().Where(a => chunk.Contains(a.TaskId)).ExecuteDeleteAsync();
+                await db.Set<TasksTaskLabelEntity>().Where(a => chunk.Contains(a.TaskId)).ExecuteDeleteAsync();
+                await db.Set<TasksCommentEntity>().Where(a => chunk.Contains(a.TaskId)).ExecuteDeleteAsync();
+                await db.Set<TasksActivityEntity>().Where(a => chunk.Contains(a.TaskId)).ExecuteDeleteAsync();
+                await db.Set<TasksWatcherEntity>().Where(a => chunk.Contains(a.TaskId)).ExecuteDeleteAsync();
+                await db.Set<TasksMentionEntity>().Where(a => chunk.Contains(a.TaskId)).ExecuteDeleteAsync();
+                await db.Set<TasksTaskEntity>().Where(t => chunk.Contains(t.Id)).ExecuteDeleteAsync();
+                await tx.CommitAsync();
+            }
+            return ids.Count;
+        });
     }
 
     // ---------------------------------------------------------------- comments, activity, watchers, mentions
@@ -1039,18 +1124,21 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
 
     public async Task<int> MarkMentionsReadAsync(string userId, AccessScope scope, string now, IReadOnlyList<string>? taskIds = null)
     {
-        await using var l = await OpenWriteAsync();
-        var db = l.Db;
-        var visible = VisibleProjectIds(db, scope);
-        var live = db.Set<TasksTaskEntity>().Where(t => t.DeletedAt == null && visible.Contains(t.ProjectId)).Select(t => t.Id);
-        var total = 0;
-        foreach (var chunk in taskIds == null ? [(List<string>?)null] : Chunks(taskIds).Select(c => (List<string>?)c))
+        return await RetryAsync(async () =>
         {
-            var q = db.Set<TasksMentionEntity>().Where(m => m.UserId == userId && m.ReadAt == null && live.Contains(m.TaskId));
-            if (chunk != null) q = q.Where(m => chunk.Contains(m.TaskId));
-            total += await q.ExecuteUpdateAsync(s => s.SetProperty(m => m.ReadAt, now));
-        }
-        return total;
+            await using var l = await OpenWriteAsync();
+            var db = l.Db;
+            var visible = VisibleProjectIds(db, scope);
+            var live = db.Set<TasksTaskEntity>().Where(t => t.DeletedAt == null && visible.Contains(t.ProjectId)).Select(t => t.Id);
+            var total = 0;
+            foreach (var chunk in taskIds == null ? [(List<string>?)null] : Chunks(taskIds).Select(c => (List<string>?)c))
+            {
+                var q = db.Set<TasksMentionEntity>().Where(m => m.UserId == userId && m.ReadAt == null && live.Contains(m.TaskId));
+                if (chunk != null) q = q.Where(m => chunk.Contains(m.TaskId));
+                total += await q.ExecuteUpdateAsync(s => s.SetProperty(m => m.ReadAt, now));
+            }
+            return total;
+        });
     }
 
     // ---------------------------------------------------------------- the daily reminders
