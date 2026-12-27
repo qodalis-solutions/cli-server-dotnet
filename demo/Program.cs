@@ -329,7 +329,11 @@ builder.Services
         // as tools with the caller's permissions (users plugin sessions or API tokens).
         cli.AddMcp(o => o.Instructions = "Tools of the Qodalis CLI demo server: commands, files, data explorer and jobs.");
 
-        cli.AddUsers(o => o.DefaultAdminPassword = "root");
+        cli.AddUsers(o =>
+        {
+            o.DefaultAdminPassword = "root";
+            o.SetUserStore(_ => new Qodalis.Cli.Plugin.Users.Stores.InMemoryUserStore(Qodalis.Cli.Demo.DemoUsersSeed.IdOf));
+        });
         // QCLI_DEMO_CONSOLE_DIST: a local build of the Console (its dist folder) for the admin plugin; unset: the embedded or sibling build
         cli.AddAdmin(o => o.ConsolePath = Environment.GetEnvironmentVariable("QCLI_DEMO_CONSOLE_DIST"));
         // Restart from the Console or `admin restart --yes`: the demo runs bare (dotnet run), with no supervisor, so it

@@ -11,6 +11,17 @@ public class InMemoryUserStore : IUserStore
 {
     private readonly ConcurrentDictionary<string, User> _users = new();
     private readonly object _lock = new();
+    private readonly Func<string, string>? _newId;
+
+    public InMemoryUserStore()
+    {
+    }
+
+    /// <summary>
+    /// <paramref name="newId"/> gives a new account its id from its name (a random GUID otherwise). A host that keeps records by account id in a store that
+    /// outlives the process (the demo's tasks) gives its accounts the same ids on every start, so what points at them does not end up pointing at nobody.
+    /// </summary>
+    public InMemoryUserStore(Func<string, string> newId) => _newId = newId;
 
     public Task<List<User>> GetUsersAsync() =>
         Task.FromResult(_users.Values
@@ -41,7 +52,7 @@ public class InMemoryUserStore : IUserStore
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var user = new User
             {
-                Id = Guid.NewGuid().ToString(),
+                Id = _newId?.Invoke(data.Name) ?? Guid.NewGuid().ToString(),
                 Name = data.Name,
                 Email = data.Email,
                 Groups = data.Groups != null ? [.. data.Groups] : [],

@@ -52,10 +52,12 @@ public sealed class DemoFlowTasksSeed(FlowsService flows, IFlowsStore flowStore,
             // DEMO needs a person with the role admin (a project's members cannot be saved without one): `root`, plus the flow as a member
             var root = await users.GetUserAsync("root");
             var members = (await tasks.GetMembersAsync(project.Id)).ToList();
-            var wanted = new List<MemberRecord>(members);
+            // Members that are accounts of an earlier start (the ids were random then) are dropped: they would read as raw ids
+            var accounts = (await users.GetUsersAsync()).Select(u => u.Id).ToHashSet();
+            var wanted = members.Where(m => m.Kind != "user" || accounts.Contains(m.SubjectId)).ToList();
             if (root != null && !wanted.Any(m => m.Kind == "user" && m.SubjectId == root.Id && m.Role == "admin")) wanted.Add(new MemberRecord(project.Id, "user", root.Id, "admin"));
             if (!wanted.Any(m => m.Kind == "flow" && m.SubjectId == flow.Id)) wanted.Add(new MemberRecord(project.Id, "flow", flow.Id, "member"));
-            if (wanted.Count != members.Count) await tasks.ReplaceMembersAsync(project.Id, wanted, DateTimeOffset.UtcNow.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'"));
+            if (wanted.Count != members.Count || !wanted.SequenceEqual(members)) await tasks.ReplaceMembersAsync(project.Id, wanted, DateTimeOffset.UtcNow.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'"));
         }
         catch (Exception e)
         {

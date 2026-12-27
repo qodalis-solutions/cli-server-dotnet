@@ -10,6 +10,16 @@ namespace Qodalis.Cli.Demo;
 /// </summary>
 public sealed class DemoUsersSeed(UsersBootstrapService bootstrap, IUserStore users, IGroupStore groups, AuthService auth) : IHostedService
 {
+    /// <summary>
+    /// The users are kept in memory and the tasks in the demo database: an account gets the same id on every start (a GUID made from its name), so the
+    /// members, reporters and assignees the tasks keep still point at someone after a restart.
+    /// </summary>
+    public static string IdOf(string name)
+    {
+        var h = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"qcli-demo-user:{name.ToLowerInvariant()}"))).ToLowerInvariant();
+        return $"{h[..8]}-{h[8..12]}-{h[12..16]}-{h[16..20]}-{h[20..32]}";
+    }
+
     private static readonly string[] TaskPermissions = ["admin:access", "commands:execute", "flows:read", "flows:tasks", "tasks:use"];
 
     public async Task StartAsync(CancellationToken cancellationToken)
