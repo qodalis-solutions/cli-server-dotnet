@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Abstractions.Flows;
 using Qodalis.Cli.Extensions;
 using Qodalis.Cli.Plugin.Flows;
+using Qodalis.Cli.Plugin.Databases.EfCore;
 using Qodalis.Cli.Plugin.Flows.EfCore;
 
 namespace Qodalis.Cli.Tests;
@@ -793,6 +794,26 @@ public sealed class EfCorePostgresFlowsStoreTests : FlowsStoreContract
         return Open();
     }
 
+    [SkippableFact]
+    public async Task AnExistingDatabase_GainsTheLastTriggerErrorColumn_AndKeepsItsRows()
+    {
+        var store = Open();
+        var f = Flow();
+        await store.InsertFlowAsync(f);
+        await using (var connection = new Npgsql.NpgsqlConnection(_connectionString))
+        {
+            await connection.OpenAsync();
+            await using var drop = new Npgsql.NpgsqlCommand("ALTER TABLE \"QcliFlows\" DROP COLUMN \"LastTriggerErrorJson\"", connection);
+            await drop.ExecuteNonQueryAsync();
+        }
+        await using (var db = new FlowsDbContext(new DbContextOptionsBuilder<FlowsDbContext>().UseNpgsql(_connectionString).Options))
+            Assert.Equal(["LastTriggerErrorJson"], await QcliEfStoreSchema.EnsureColumnsAsync(db, "QcliFlows", ["LastTriggerErrorJson"]));
+        var again = Open();
+        Assert.Equal(f.Id, (await again.GetFlowAsync(f.Name))!.Id);
+        Assert.True(await again.RecordTriggerErrorAsync(f.Id, new FlowTriggerError("later", "2026-12-28T10:00:00.000Z", "forbidden"), TimeSpan.FromMinutes(1)));
+        Assert.Equal("later", (await again.GetFlowAsync(f.Id))!.LastTriggerError!.Message);
+    }
+
     // ------------------------------------------------------------------ replicas: two stores on one database (the claim lock of contract section 9a)
 
     [SkippableFact]
@@ -915,5 +936,58 @@ public sealed class EfCorePostgresFlowsStoreTests : FlowsStoreContract
     {
         foreach (var sp in _providers) await sp.DisposeAsync();
         if (_drop != null) await _drop();
+    }
+}
+
+
+/// <summary>The contract on the EF Core store on SQL Server: runs when <c>QCLI_TEST_MSSQL</c> is set.</summary>
+public sealed class EfCoreSqlServerFlowsStoreTests : FlowsStoreContract
+{
+    private readonly List<ServiceProvider> _providers = [];
+    private Func<Task>? _drop;
+    private string _connectionString = "";
+
+    private IFlowsStore Open()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddControllers().AddCli(cli => cli.AddFlowsEfCore(o => MssqlTestSupport.Use(o, _connectionString)));
+        var sp = services.BuildServiceProvider();
+        _providers.Add(sp);
+        return sp.GetRequiredService<IFlowsStore>();
+    }
+
+    protected override async Task<IFlowsStore> MakeAsync()
+    {
+        (_connectionString, _drop) = await MssqlTestSupport.NewDatabaseAsync();
+        return Open();
+    }
+
+    protected override async Task CleanupAsync()
+    {
+        foreach (var p in _providers) await p.DisposeAsync();
+        if (_drop != null) await _drop();
+    }
+
+    [SkippableFact]
+    public async Task AnExistingDatabase_GainsTheLastTriggerErrorColumn_AndKeepsItsRows()
+    {
+        var store = Open();
+        var f = Flow();
+        await store.InsertFlowAsync(f);
+        await using (var connection = new Microsoft.Data.SqlClient.SqlConnection(_connectionString))
+        {
+            await connection.OpenAsync();
+            await using var drop = new Microsoft.Data.SqlClient.SqlCommand("ALTER TABLE [QcliFlows] DROP COLUMN [LastTriggerErrorJson]", connection);
+            await drop.ExecuteNonQueryAsync();
+        }
+        var options = new DbContextOptionsBuilder<FlowsDbContext>();
+        MssqlTestSupport.Use(options, _connectionString);
+        await using (var db = new FlowsDbContext(options.Options))
+            Assert.Equal(["LastTriggerErrorJson"], await QcliEfStoreSchema.EnsureColumnsAsync(db, "QcliFlows", ["LastTriggerErrorJson"]));
+        var again = Open();
+        Assert.Equal(f.Id, (await again.GetFlowAsync(f.Name))!.Id);
+        Assert.True(await again.RecordTriggerErrorAsync(f.Id, new FlowTriggerError("later", "2026-12-28T10:00:00.000Z", "forbidden"), TimeSpan.FromMinutes(1)));
+        Assert.Equal("later", (await again.GetFlowAsync(f.Id))!.LastTriggerError!.Message);
     }
 }
