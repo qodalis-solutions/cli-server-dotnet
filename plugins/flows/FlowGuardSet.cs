@@ -134,3 +134,20 @@ public sealed class FlowGuardSet(Func<IEnumerable<IFlowGuards>> source, ILogger?
     /// <summary>A step row without input, output, error text and trace.</summary>
     public static FlowRunStepRecord HideStep(FlowRunStepRecord row) => row with { Input = null, Output = null, Error = HiddenError(row.Error), Trace = null, DataHidden = true };
 }
+
+/// <summary>The pure rules of the guards (shared vectors <c>runNeedsPublishGuard</c>).</summary>
+public static class FlowGuardRules
+{
+    /// <summary>
+    /// Whether starting a run needs the <c>canPublish</c> guard (spec 19.2): a run of anything that is not the published version as it is. A debug run, the draft and a numbered
+    /// version other than the published one do; no version (the published one) and the published number named explicitly do not.
+    /// </summary>
+    /// <param name="version">Null (the published version), <c>"draft"</c> or a version number.</param>
+    public static bool RunNeedsPublishGuard(JsonNode? version, int? publishedVersion, bool debug)
+    {
+        if (debug) return true;
+        if (version == null) return false;
+        if (version is JsonValue v && v.TryGetValue<string>(out var text)) return text == "draft";
+        return !(version is JsonValue n && n.TryGetValue<double>(out var d) && publishedVersion != null && d == publishedVersion.Value);
+    }
+}

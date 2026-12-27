@@ -11,7 +11,7 @@ public sealed class MyWorkUser
     public IReadOnlyList<string>? Permissions { get; init; }
 
     /// <summary>Whether the person holds a permission.</summary>
-    public Func<string, bool> Can { get; init; } = _ => true;
+    public Func<string, bool> Can { get; init; } = _ => false;
 }
 
 /// <summary>

@@ -32,6 +32,7 @@ public class TasksFlowsVectorTests
     public static IEnumerable<object[]> Publish() => Section("publishDecision");
     public static IEnumerable<object[]> Limit() => Section("flowLimit");
     public static IEnumerable<object[]> SourceRef() => Section("sourceRef");
+    public static IEnumerable<object[]> RunGuard() => Section("runNeedsPublishGuard");
 
     private static JsonObject Case(string section, int index) => (JsonObject)((JsonArray)Vectors[section]!)[index]!;
 
@@ -46,6 +47,9 @@ public class TasksFlowsVectorTests
 
     [Fact]
     public void TheDepthLimitIsTheFilesOwn() => Assert.Equal(Vectors["maxDepth"]!.GetValue<int>(), FlowRules.FlowTriggerMaxDepth);
+
+    [Fact]
+    public void TheVectorsAreOfTheVersionTheServersShare() => Assert.True(Vectors["version"]!.GetValue<int>() >= 3);
 
     [Theory, MemberData(nameof(TriggerFilter))]
     public void Trigger(string section, int i)
@@ -156,6 +160,13 @@ public class TasksFlowsVectorTests
         var c = Case(section, i);
         var over = FlowRules.FlowLimitDecision(c["perRun"]!.GetValue<int>(), c["perHour"]!.GetValue<int>(), c["inRun"]!.GetValue<int>(), c["inHour"]!.GetValue<int>());
         Same(c["expect"], over is { } o ? new JsonObject { ["ok"] = false, ["limit"] = o.Limit, ["max"] = o.Max } : new JsonObject { ["ok"] = true });
+    }
+
+    [Theory, MemberData(nameof(RunGuard))]
+    public void WhichRunsAskThePublishGuard(string section, int i)
+    {
+        var c = Case(section, i);
+        Assert.Equal(c["expect"]!.GetValue<bool>(), Qodalis.Cli.Plugin.Flows.FlowGuardRules.RunNeedsPublishGuard(c["version"], c["publishedVersion"]?.GetValue<int>(), c["debug"]!.GetValue<bool>()));
     }
 
     [Theory, MemberData(nameof(SourceRef))]

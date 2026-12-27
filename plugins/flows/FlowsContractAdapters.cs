@@ -34,7 +34,7 @@ public sealed class FlowApprovalsMyWork(FlowTasksService tasks) : IMyWorkProvide
     public IReadOnlyList<string> InvalidateOn => ApprovalEvents;
 
     private static CliPrincipal CallerOf(MyWorkUser user) =>
-        new(user.UserId ?? "system", user.UserName ?? user.UserId ?? "system", user.Permissions ?? ["*"]);
+        new(user.UserId ?? "system", user.UserName ?? user.UserId ?? "system", user.Permissions ?? []);
 
     public async Task<IReadOnlyList<MyWorkItem>> ListAsync(MyWorkUser user, IReadOnlyList<string> kinds, int limit)
     {

@@ -811,17 +811,23 @@ public sealed class EfCoreTasksStore<TContext> : ITasksStore where TContext : Db
             await using var tx = await l.Db.Database.BeginTransactionAsync();
             var db = l.Db;
             var t = input.Task;
-            // A step of a flow that runs again finds the task it made (its key is <runId>:<nodeId>:<visit>): nothing is written
-            if (t.Source == "flows" && !string.IsNullOrEmpty(t.SourceRef))
-            {
-                var there = await db.Set<TasksTaskEntity>().Where(x => x.Source == "flows" && x.SourceRef == t.SourceRef && x.ProjectId == t.ProjectId && x.DeletedAt == null).Select(x => x.Id).FirstOrDefaultAsync();
-                if (there != null) return new CreatedTask((await TaskOfAsync(db, there))!, true);
-            }
             // The status row first (so a delete of it waits for this insert, or this insert sees it gone), then the project row for the next number
             await LockStatusesAsync(db, t.StatusId);
             if (!await db.Set<TasksStatusEntity>().AnyAsync(s => s.Id == t.StatusId && s.ProjectId == t.ProjectId)) throw new StatusGoneException(t.StatusId);
             var taken = await db.Set<TasksProjectEntity>().Where(p => p.Id == t.ProjectId).ExecuteUpdateAsync(s => s.SetProperty(p => p.NextNumber, p => p.NextNumber + 1));
             if (taken == 0) throw new InvalidOperationException("unknown project");
+            // The project row is locked now: a step of a flow that runs again (here or on another copy of the server) finds the task the first one made, which was committed before
+            // this one got the lock (its key is <runId>:<nodeId>:<visit>); the number just taken goes back with the rollback. Only the create of a step asks for it (spec 19.2)
+            if (input.DedupeBySourceRef && t.Source == "flows" && !string.IsNullOrEmpty(t.SourceRef))
+            {
+                var there = await db.Set<TasksTaskEntity>().Where(x => x.Source == "flows" && x.SourceRef == t.SourceRef && x.ProjectId == t.ProjectId && x.DeletedAt == null).Select(x => x.Id).FirstOrDefaultAsync();
+                if (there != null)
+                {
+                    var existing = (await TaskOfAsync(db, there))!;
+                    await tx.RollbackAsync();
+                    return new CreatedTask(existing, true);
+                }
+            }
             var number = await db.Set<TasksProjectEntity>().Where(p => p.Id == t.ProjectId).Select(p => p.NextNumber - 1).FirstAsync();
             var rank = input.Rank ?? TasksRanks.After((await EdgeAsync(LiveColumn(db, t.StatusId, null), RankCollation(db), last: true))?.Rank);
             var row = Row(t);

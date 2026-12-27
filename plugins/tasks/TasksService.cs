@@ -132,6 +132,7 @@ public sealed partial class TasksService
     public async Task OnFlowDeletedAsync(string flowId)
     {
         if (flowId.Length == 0) return;
+        _restricted.Clear();
         var projectIds = await _store.RemoveMembersOfAsync("flow", flowId);
         if (projectIds.Count == 0) return;
         var access = await AccessAsync(TasksCaller.System);

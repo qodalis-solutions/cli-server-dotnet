@@ -174,6 +174,12 @@ public sealed class NewTask
     public IReadOnlyList<ActivityRecord> Activity { get; init; } = [];
     public IReadOnlyList<string> Watchers { get; init; } = [];
     public IReadOnlyList<MentionRecord> Mentions { get; init; } = [];
+
+    /// <summary>
+    /// Look the task up by <c>(source, sourceRef, project)</c> first and answer the one found (spec 19.2): only the create of a step (<c>tasks.create</c>, whose reference is
+    /// <c>&lt;runId&gt;:&lt;nodeId&gt;:&lt;visit&gt;</c>) asks for it; a command or a tool of a run carries the bare run id and never looks up.
+    /// </summary>
+    public bool DedupeBySourceRef { get; init; }
 }
 
 public static class MyWorkKinds

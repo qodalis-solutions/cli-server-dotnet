@@ -42,15 +42,32 @@ public sealed class CliPrincipal
 
     /// <summary>
     /// Set when a step of a flow run acts (a command or a tool it runs): the plugins that know flows (tasks) treat the call as the flow's, with its memberships, its
-    /// name and one more level of depth.
+    /// name and one more level of depth. Only the flows engine can make one (the setter and the constructor of <see cref="CliPrincipalFlow"/> are internal to it): a request,
+    /// a token or a host's own authentication adapter cannot produce a flow identity.
     /// </summary>
-    public CliPrincipalFlow? Flow { get; init; }
+    public CliPrincipalFlow? Flow { get; internal init; }
 
     public bool Can(string permission) => CliPermissionMatcher.HasPermission(Permissions, permission);
 }
 
 /// <summary>The flow behind a call made by a step of a run: its id and name, the run, how deep the run is (<c>Hops</c>) and the run's correlation id.</summary>
-public sealed record CliPrincipalFlow(string Id, string Name, string? RunId = null, int? Hops = null, string? CorrelationId = null);
+public sealed record CliPrincipalFlow
+{
+    internal CliPrincipalFlow(string id, string name, string? runId = null, int? hops = null, string? correlationId = null)
+    {
+        Id = id;
+        Name = name;
+        RunId = runId;
+        Hops = hops;
+        CorrelationId = correlationId;
+    }
+
+    public string Id { get; }
+    public string Name { get; }
+    public string? RunId { get; }
+    public int? Hops { get; }
+    public string? CorrelationId { get; }
+}
 
 /// <summary>
 /// Permission matching. Permissions are <c>resource:action</c>; a trailing <c>*</c> segment matches

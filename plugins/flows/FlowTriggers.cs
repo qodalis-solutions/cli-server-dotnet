@@ -512,6 +512,9 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
             JsonObject? json = null;
             foreach (var trigger in matches)
             {
+                // The order of a plugin trigger (spec 19.2): the cheap prefilter, then the permission of the event, then admission, then accept. An event the prefilter
+                // rejects is none of the flow's business: it is neither counted nor logged as refused for a missing permission
+                if (!PassesPrefilter(trigger, e)) continue;
                 // A type whose audience names a permission starts only a flow that holds it
                 if (need != null && !await HoldsAsync(trigger.Row, need, e.Type, ct)) continue;
                 var start = Consider(trigger, e, ref json);
@@ -574,22 +577,24 @@ public sealed class FlowTriggers : IHostedService, IAsyncDisposable, IDisposable
         return new JsonObject { ["event"] = e.Type, ["data"] = data, ["id"] = e.Id, ["timestamp"] = EventTime(e.Timestamp), ["source"] = e.Source };
     }
 
+    /// <summary>The synchronous, pure test a plugin's trigger type gives (<see cref="FlowEventTriggerSpec.Matches"/>); a trigger without one, and a prefilter that throws, decide as "no".</summary>
+    private static bool PassesPrefilter(EventTriggerEntry trigger, CliEvent e)
+    {
+        if (trigger.Plugin?.Step.EventTrigger?.Matches is not { } prefilter) return true;
+        try
+        {
+            return prefilter(e, trigger.Plugin.Config, new FlowIdentity(trigger.Id, trigger.Name));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private PendingStart? Consider(EventTriggerEntry trigger, CliEvent e, ref JsonObject? json)
     {
         // A flow never starts from its own run events
         if (e.Type.StartsWith("flow:run-", StringComparison.Ordinal) && DataText(e.Data, "flowId") == trigger.Id) return null;
-        // A plugin trigger's own cheap test first: an event of another project never uses a slot of the flow, is never counted and never refused
-        if (trigger.Plugin?.Step.EventTrigger?.Matches is { } prefilter)
-        {
-            try
-            {
-                if (!prefilter(e, trigger.Plugin.Config, new FlowIdentity(trigger.Id, trigger.Name))) return null;
-            }
-            catch
-            {
-                return null;
-            }
-        }
         if (trigger.Filter != null)
         {
             try

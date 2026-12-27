@@ -303,7 +303,7 @@ public sealed class InMemoryTasksStore : ITasksStore
             var t = input.Task;
             if (!_projects.TryGetValue(t.ProjectId, out var project)) throw new InvalidOperationException("unknown project");
             // A step of a flow that runs again finds the task it made (its key is <runId>:<nodeId>:<visit>): nothing is written
-            if (t.Source == "flows" && !string.IsNullOrEmpty(t.SourceRef)
+            if (input.DedupeBySourceRef && t.Source == "flows" && !string.IsNullOrEmpty(t.SourceRef)
                 && _tasks.Values.FirstOrDefault(x => x.ProjectId == t.ProjectId && x.Source == "flows" && x.SourceRef == t.SourceRef && x.DeletedAt == null) is { } there)
                 return Done(new CreatedTask(there, true));
             if (_tasks.ContainsKey(t.Id)) throw new InvalidOperationException($"duplicate task id {t.Id}");

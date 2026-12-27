@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Cli.Events;
+using Qodalis.Cli.Plugin.Flows;
 using Xunit;
 
 namespace Qodalis.Cli.Tests;
@@ -47,7 +49,7 @@ public class FlowsPluginExtensionTests
                     Matches = (e, config, _) => config["only"] == null || Get(e, "kind") == config["only"]!.GetValue<string>(),
                     Accept = (e, _, flow, _) =>
                     {
-                        if (Get(e, "boom") != null) throw new InvalidOperationException("accept failed");
+                        if (Get(e, "boom") != null || flow.Name.StartsWith("bad-", StringComparison.Ordinal)) throw new InvalidOperationException("accept failed");
                         return Task.FromResult<FlowTriggerStart?>(Get(e, "skip") != null ? null : new FlowTriggerStart(new JsonObject { ["n"] = Get(e, "n"), ["flow"] = flow.Name }));
                     },
                 },
@@ -125,8 +127,106 @@ public class FlowsPluginExtensionTests
         await Task.Delay(300);
         Assert.Equal(2, await Runs());
         // the flow is listed with the event it listens to
-        var subscribers = (await h.Get("/../events/subscribers")).Body;
-        Assert.True(subscribers == null || subscribers.ToJsonString().Length > 0);
+        var listed = (await h.Client.GetStringAsync("/api/v1/qcli/events/subscribers"));
+        var entries = JsonNode.Parse(listed)!;
+        var items = (entries as JsonArray ?? entries["items"]?.AsArray() ?? entries["subscribers"]!.AsArray()).Select(x => x!.AsObject()).ToList();
+        Assert.Contains(items, x => x["kind"]?.ToString() == "flow" && x["pattern"]?.ToString() == "ext:go" && x["title"]?.ToString() == "listener" && x["source"]?.ToString() == "flows");
+    }
+
+    private static async Task<string> TriggerFlowAsync(FlowsApiHost h, string name, string only, string? limits = null)
+    {
+        var def = Chain("trigger.ext", "{\"only\":\"" + only + "\"}", "ext.hold", "{\"key\":\"" + name + "\"}");
+        if (limits != null) def = def.Replace("{\"schema\":1,", "{\"schema\":1,\"limits\":" + limits + ",");
+        var id = await h.MakeAsync(name, def, publish: true);
+        Assert.Equal(200, (await h.Post($"/{id}/enable")).Code);
+        // the index of the triggers learns the flow a moment after it is enabled
+        var triggers = h.Service<FlowTriggers>();
+        for (var i = 0; i < 200 && !triggers.Index.Match("ext:go").Any(t => t.Id == id); i++) await Task.Delay(20);
+        return id;
+    }
+
+    [Fact]
+    public async Task H3_AThrowingAccept_NeverFailsTheBatch_TheOtherFlowOfTheSameEventStartsOnce_AndTheFlowKeepsTheError()
+    {
+        await using var h = await Start();
+        var bus = h.Service<ICliEventBus>();
+        // the bad flow is first in the index: its accept throws before the good one is asked
+        var bad = await TriggerFlowAsync(h, "bad-first", "x");
+        var good = await TriggerFlowAsync(h, "good-second", "x");
+        await bus.PublishAsync("ext:go", new Dictionary<string, object?> { ["kind"] = "x", ["n"] = "7" });
+        async Task<int> Runs(string id) => (await h.Get("/runs?size=100")).Body!["items"]!.AsArray().Count(r => r!["flowId"]!.GetValue<string>() == id);
+        for (var i = 0; i < 200 && await Runs(good) < 1; i++) await Task.Delay(20);
+        await Task.Delay(300);
+        Assert.Equal((0, 1), (await Runs(bad), await Runs(good)));
+        string? message = null;
+        for (var i = 0; i < 100 && message == null; i++)
+        {
+            message = (await h.Get($"/{bad}")).Body!["lastTriggerError"]?["message"]?.GetValue<string>();
+            if (message == null) await Task.Delay(20);
+        }
+        Assert.NotNull(message);
+        Assert.Null((await h.Get($"/{good}")).Body!["lastTriggerError"]);
+    }
+
+    [Fact]
+    public async Task M4_TheCheapPrefilterComesFirst_AnEventOfAnotherKindNeverUsesTheSlotOfAFlowThatSkipsOverlaps()
+    {
+        await using var h = await Start();
+        var bus = h.Service<ICliEventBus>();
+        var id = await TriggerFlowAsync(h, "one-at-a-time", "x", "{\"maxConcurrentRuns\":1,\"overlap\":\"skip\"}");
+        // the events of kind y come first: without the prefilter one of them would start the only run the flow may have
+        for (var i = 0; i < 3; i++) await bus.PublishAsync("ext:go", new Dictionary<string, object?> { ["kind"] = "y", ["n"] = $"y{i}" });
+        await bus.PublishAsync("ext:go", new Dictionary<string, object?> { ["kind"] = "x", ["n"] = "the-x-event" });
+        JsonNode? run = null;
+        for (var i = 0; i < 200 && run == null; i++)
+        {
+            run = (await h.Get("/runs?size=100")).Body!["items"]!.AsArray().FirstOrDefault(r => r!["flowId"]!.GetValue<string>() == id);
+            if (run == null) await Task.Delay(20);
+        }
+        Assert.NotNull(run);
+        Assert.Equal("the-x-event", (await h.Get($"/runs/{run!["id"]!.GetValue<string>()}")).Body!["input"]!["n"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task TheOrderOfAPluginTrigger_IsPrefilter_ThenThePermissionOfTheEvent_ThenAdmission_ThenAccept()
+    {
+        await using var h = await Start();
+        var bus = h.Service<ICliEventBus>();
+        // the event type names a permission the flow does not hold
+        var builder = new CliEventCatalogBuilder();
+        builder.Add("ext:go", "needs a permission", "Ext", audience: CliEventAudienceSpec.WithPermission("ext:read"), schema: CliEventPolicy.Fields("kind", "n"));
+        h.Service<CliEventCatalog>().Add("ext", builder.Entries);
+        await TriggerFlowAsync(h, "no-grant", "x");
+        var triggers = h.Service<FlowTriggers>();
+        var before = triggers.Dropped;
+        // an event the prefilter rejects is none of the flow's business: it is not even counted as refused for the missing permission
+        await bus.PublishAsync("ext:go", new Dictionary<string, object?> { ["kind"] = "y", ["n"] = "1" });
+        await Task.Delay(300);
+        Assert.Equal(before, triggers.Dropped);
+        // an event it accepts is then refused by the permission check, and counted
+        await bus.PublishAsync("ext:go", new Dictionary<string, object?> { ["kind"] = "x", ["n"] = "2" });
+        for (var i = 0; i < 200 && triggers.Dropped == before; i++) await Task.Delay(20);
+        Assert.Equal(before + 1, triggers.Dropped);
+    }
+
+    [Fact]
+    public async Task EndingTheParkedWaitsOfAFlow_EndsAllOfThem_AlsoWhenThereAreMoreThanOnePageOfThem()
+    {
+        await using var h = await Start();
+        var flows = h.Service<FlowsService>();
+        var def = Chain("trigger.manual", "{}", "ext.hold", "{\"key\":\"k\"}").Replace("{\"schema\":1,", "{\"schema\":1,\"limits\":{\"maxConcurrentRuns\":100},");
+        var id = await h.MakeAsync("many", def, publish: true);
+        const int count = 50;
+        // read 20 at a time: a page of waits the loop ended leaves the next page where the first one was (the old loop skipped them)
+        flows.WaitEndingPageSize = 20;
+        for (var i = 0; i < count; i++) await flows.StartRunAsync(id);
+        async Task<int> InStatus(string status) => (await h.Get($"/runs?flow=many&status={status}&size=1")).Body!["total"]!.GetValue<int>();
+        for (var i = 0; i < 400 && await InStatus("waiting") < count; i++) await Task.Delay(50);
+        Assert.Equal(count, await InStatus("waiting"));
+        var ended = await flows.FailEventWaitsAsync(id, "ext.hold", new FlowStepErrorInfo("forbidden", "the flow lost its place"));
+        Assert.Equal(count, ended);
+        for (var i = 0; i < 400 && await InStatus("failed") < count; i++) await Task.Delay(50);
+        Assert.Equal((count, 0), (await InStatus("failed"), await InStatus("waiting")));
     }
 
     [Fact]

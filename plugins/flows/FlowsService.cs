@@ -387,32 +387,39 @@ public sealed partial class FlowsService
     /// </summary>
     public async Task<int> FailEventWaitsAsync(string flowId, string stepType, FlowStepErrorInfo error, Func<FlowWaitInfo, bool>? filter = null, CancellationToken ct = default)
     {
-        var ended = 0;
+        // All the waiting runs are collected first, page by page, and only then ended: a run that is ended leaves `waiting`, so ending while paging would skip the page after it (spec 19.2)
+        var candidates = new List<FlowRunListRow>();
         for (var page = 1; ; page++)
         {
             var waiting = await _store.ListRunsAsync(new FlowRunQuery
             {
-                FlowId = flowId, Status = [FlowRunStatuses.Waiting], WaitingFor = [FlowWaitKinds.Event], WorkerBefore = FlowTime.Iso(UtcNow), Paging = new FlowPageRequest(page, 100),
+                FlowId = flowId, Status = [FlowRunStatuses.Waiting], WaitingFor = [FlowWaitKinds.Event], WorkerBefore = FlowTime.Iso(UtcNow), Paging = new FlowPageRequest(page, WaitEndingPageSize),
             }, ct);
-            foreach (var row in waiting.Items)
-            {
-                if (filter != null && !filter(new FlowWaitInfo(FlowModel.Text(row.WaitData ?? new JsonObject(), "type"), row.WaitData?["match"] as JsonObject))) continue;
-                var run = await _store.GetRunAsync(row.Id, ct);
-                if (run == null || run.State["tokens"] is not JsonArray { Count: > 0 } tokens || tokens[0] is not JsonObject token) continue;
-                var nodeId = FlowModel.Text(token, "nodeId") ?? "";
-                var visit = token["visit"] is JsonValue v && v.TryGetValue<int>(out var n) ? n : 1;
-                var definition = run.DraftDefinition ?? (await _store.GetVersionAsync(run.FlowId, run.FlowVersion, ct))?.Definition;
-                var node = (definition?["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(x => FlowModel.Text(x, "id") == nodeId);
-                if (FlowModel.Text(node ?? new JsonObject(), "type") != stepType) continue;
-                if (await SignalAsync(run.Id, nodeId, visit, new FlowSignalResult("out", Error: error), ct))
-                {
-                    await _store.DeleteEventWaitsOfRunAsync(run.Id, nodeId, ct, visit.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                    ended++;
-                }
-            }
-            if (page * 100 >= waiting.Total) return ended;
+            candidates.AddRange(waiting.Items);
+            if (waiting.Items.Count == 0 || page * WaitEndingPageSize >= waiting.Total) break;
         }
+        var ended = 0;
+        foreach (var row in candidates)
+        {
+            if (filter != null && !filter(new FlowWaitInfo(FlowModel.Text(row.WaitData ?? new JsonObject(), "type"), row.WaitData?["match"] as JsonObject))) continue;
+            var run = await _store.GetRunAsync(row.Id, ct);
+            if (run == null || run.State["tokens"] is not JsonArray { Count: > 0 } tokens || tokens[0] is not JsonObject token) continue;
+            var nodeId = FlowModel.Text(token, "nodeId") ?? "";
+            var visit = token["visit"] is JsonValue v && v.TryGetValue<int>(out var n) ? n : 1;
+            var definition = run.DraftDefinition ?? (await _store.GetVersionAsync(run.FlowId, run.FlowVersion, ct))?.Definition;
+            var node = (definition?["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(x => FlowModel.Text(x, "id") == nodeId);
+            if (FlowModel.Text(node ?? new JsonObject(), "type") != stepType) continue;
+            if (await SignalAsync(run.Id, nodeId, visit, new FlowSignalResult("out", Error: error), ct))
+            {
+                await _store.DeleteEventWaitsOfRunAsync(run.Id, nodeId, ct, visit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                ended++;
+            }
+        }
+        return ended;
     }
+
+    /// <summary>How many waiting runs <see cref="FailEventWaitsAsync"/> reads from the store at a time.</summary>
+    public int WaitEndingPageSize { get; set; } = 100;
 
     /// <summary>The guards of other plugins may refuse to let the caller put this definition of the flow live (403 <c>forbidden</c>).</summary>
     private async Task CheckGuardsAsync(CliPrincipal caller, FlowListRow flow, JsonObject definition, CancellationToken ct)
@@ -945,7 +952,6 @@ public sealed partial class FlowsService
             var lacking = (flow.Draft["permissions"] as JsonArray)?.Select(TextOf).OfType<string>().Where(p => !caller.Can(p)).ToList() ?? [];
             if (lacking.Count > 0) throw FlowsException.PermissionEscalation(lacking);
             await CheckSubflowRunnersAsync(caller, flow.Draft, ct);
-            await CheckGuardsAsync(caller, flow, flow.Draft, ct);
         }
         else if (request.Version != null)
         {
@@ -980,6 +986,9 @@ public sealed partial class FlowsService
             fromData = (from.Trigger as JsonObject)?["data"];
         }
         var debugState = DebugOptions(caller, request, definition);
+        // Whatever is not the published version as it is (the draft, a named version, a debug run: mocks steer what the steps do) needs the guard of publishing too (spec 19.2)
+        if (FlowGuardRules.RunNeedsPublishGuard(request.Draft ? JsonValue.Create("draft") : request.Version != null ? JsonValue.Create(request.Version.Value) : null, flow.PublishedVersion, request.Debug))
+            await CheckGuardsAsync(caller, flow, definition, ct);
         var triggerNode = (definition["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(n => TextOf(n["id"]) == FlowModel.TriggerNodeId);
         var manual = triggerNode != null && TextOf(triggerNode["type"]) == "trigger.manual" ? triggerNode["config"] as JsonObject : null;
         var schema = manual?["inputSchema"] as JsonObject;
@@ -1112,7 +1121,12 @@ public sealed partial class FlowsService
         var definition = run.DraftDefinition ?? (await _store.GetVersionAsync(run.FlowId, run.FlowVersion, ct))?.Definition ?? new JsonObject { ["schema"] = 1, ["nodes"] = new JsonArray(), ["edges"] = new JsonArray() };
         var output = new JsonObject { ["action"] = action };
         if (body?["breakpoints"] != null) output["breakpoints"] = new JsonArray([.. CheckBreakpoints(body["breakpoints"], definition).Select(b => (JsonNode?)JsonValue.Create(b))]);
-        if (body?["mocks"] != null) output["mocks"] = CheckMocks(body["mocks"], definition);
+        if (body?["mocks"] != null)
+        {
+            // Mocks steer what the steps of the run do: the run's definition goes through the guard of publishing for the person who sends them (spec 19.2)
+            await CheckGuardsAsync(caller, await LoadAsync(run.FlowId, ct), definition, ct);
+            output["mocks"] = CheckMocks(body["mocks"], definition);
+        }
         var nodeId = FlowModel.Text(token, "nodeId") ?? "";
         var visit = FlowExpression.IsNumber(token!["visit"], out var v) ? (int)v : 1;
         var outcome = await _store.SignalRunAsync(id, nodeId, visit, new FlowSignalResult("out", output), Now(), ct);

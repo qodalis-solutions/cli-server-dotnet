@@ -37,6 +37,8 @@ public abstract class TasksStoreContract : IAsyncLifetime
         return new NewTask { Task = more?.Invoke(t) ?? t, Activity = [new ActivityRecord($"a-{id}", id, "ann", At(minute), "created", null, null, null)], Watchers = ["ann"] };
     }
 
+    protected static NewTask Dedupe(NewTask n, bool on) => new() { Task = n.Task, Rank = n.Rank, Activity = n.Activity, Watchers = n.Watchers, Mentions = n.Mentions, DedupeBySourceRef = on };
+
     protected static TaskChange Change(string now, Action<Func<TaskChange>>? _ = null) => new() { Now = now };
 
     protected static readonly TasksPageRequest First = new(1, 50);
@@ -516,7 +518,7 @@ public abstract class TasksStoreContract : IAsyncLifetime
     {
         var a = await MakeProjectAsync("AA");
         var b = await MakeProjectAsync("BB");
-        NewTask Of(string project, string id, string? sourceRef, string? source = "flows", int minute = 2) => NewTask(project, id, minute: minute, more: t => t with { Source = source, SourceRef = sourceRef, ReporterId = "flow:f1" });
+        NewTask Of(string project, string id, string? sourceRef, string? source = "flows", int minute = 2) => Dedupe(NewTask(project, id, minute: minute, more: t => t with { Source = source, SourceRef = sourceRef, ReporterId = "flow:f1" }), source == "flows");
         var first = await Store.CreateTaskOnceAsync(Of(a.Id, "t1", "run1:make:1"), At(2));
         Assert.False(first.Existed);
         // the step runs again: the same task answers, nothing is written
@@ -548,5 +550,32 @@ public abstract class TasksStoreContract : IAsyncLifetime
         Assert.Null(await Store.InsertCommentAsync(new CommentRecord("c3", "t2", "flow:f1", "hi", null, null, At(4), At(4), "run1:note:1"), Act("a3", "t2"), [], []));
         Assert.Null(await Store.InsertCommentAsync(new CommentRecord("c4", "t1", "ann", "plain", null, null, At(5), At(5)), Act("a4", "t1"), [], []));
         Assert.Equal(2, (await Store.ListCommentsAsync("t1", First)).Total);
+    }
+
+    [SkippableFact]
+    public async Task OnlyACreateThatAsksForIt_IsLookedUpBySourceReference_TheOthersOfARunAllMakeTheirTask()
+    {
+        var p = await MakeProjectAsync("AA");
+        NewTask Of(string id, bool dedupe, string reference = "run1") => Dedupe(NewTask(p.Id, id, minute: 2, more: t => t with { Source = "flows", SourceRef = reference, ReporterId = "flow:f1" }), dedupe);
+        // two commands of one run carry the bare run id and are never looked up
+        Assert.False((await Store.CreateTaskOnceAsync(Of("c1", false), At(2))).Existed);
+        Assert.False((await Store.CreateTaskOnceAsync(Of("c2", false), At(3))).Existed);
+        Assert.Equal(["c1", "c2"], (await Store.ListTasksAsync(new TaskQuery { Scope = AccessScope.Everyone, Sort = new TasksSortSpec("created", true), Paging = First, StartOfToday = "2026-12-26T00:00:00.000Z", EndOfToday = "2026-12-27T00:00:00.000Z", EndOfWeek = "2027-01-02T00:00:00.000Z" })).Items.Select(r => r.Task.Id).Order());
+        // and a keyed create of the same reference looks only at what asked to be looked up too
+        Assert.False((await Store.CreateTaskOnceAsync(Of("k1", true, "run1:make:1"), At(4))).Existed);
+        Assert.True((await Store.CreateTaskOnceAsync(Of("k2", true, "run1:make:1"), At(5))).Existed);
+    }
+
+    [SkippableFact]
+    public async Task TwoCopiesRetryingTheSameStep_MakeOneTask_TheLookupFollowsTheLockOfTheProjectRow()
+    {
+        var p = await MakeProjectAsync("AA");
+        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(() =>
+            Store.CreateTaskOnceAsync(Dedupe(NewTask(p.Id, $"t{i}", minute: 2, more: t => t with { Source = "flows", SourceRef = "run1:make:1", ReporterId = "flow:f1" }), true), At(2)))));
+        Assert.Single(results, r => !r.Existed);
+        Assert.Equal(1, results.Select(r => r.Task.Id).Distinct().Count());
+        Assert.Equal(1, await Store.CountFlowTasksAsync(sourceRefPrefix: "run1"));
+        // the numbers of the project went on from the one task that was made
+        Assert.Equal(2, (await Store.CreateTaskAsync(NewTask(p.Id, "after", minute: 3), At(3))).Number);
     }
 }

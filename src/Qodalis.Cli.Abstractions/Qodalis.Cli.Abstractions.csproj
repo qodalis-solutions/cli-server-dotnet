@@ -39,6 +39,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Qodalis.Cli.Tests" />
+    <InternalsVisibleTo Include="Qodalis.Cli.Plugin.Flows" />
   </ItemGroup>
   <ItemGroup>
     <!-- The package's icon on the Console's plugins page (CliInstalledPlugin.Icon) -->

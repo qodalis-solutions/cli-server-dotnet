@@ -39,7 +39,9 @@ public sealed partial class TasksService
     {
         try
         {
-            return await AccessAsync(TasksCaller.Of(caller));
+            // The person who started or published, never the flow's own memberships (spec 19.2): a command a step runs is judged as the account behind it,
+            // so a flow does not stand for a person (it would see the data of the projects it is a member of, and put another flow of them live)
+            return await AccessAsync(TasksCaller.Of(caller, ignoreFlow: true));
         }
         catch (TasksException err) when (err.Status == 403)
         {

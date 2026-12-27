@@ -93,6 +93,8 @@ public sealed partial class TasksService
             Activity = [ActivityOf(id, access, now, "created", null)],
             Watchers = Unique((access.UserId != null ? [access.UserId] : Enumerable.Empty<string>()).Concat(assignees)),
             Mentions = mentions,
+            // Only the create of a step (its key is <runId>:<nodeId>:<visit>) is looked up; a command or a tool of the run carries the bare run id and makes a task every time
+            DedupeBySourceRef = access.Flow?.Key != null,
         }, now));
         var task = created.Task;
         // The step ran before and made this task: it is answered again, nothing is published a second time
