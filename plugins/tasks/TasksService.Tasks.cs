@@ -327,6 +327,42 @@ public sealed partial class TasksService
 
     // ------------------------------------------------------------------ bulk
 
+    /// <summary>
+    /// One task of a bulk request, applied to the task as it is now: a version conflict (someone wrote between the read and the write) reads the task again and applies the change once
+    /// more; a second conflict is the item's result <c>conflict</c>. Anything unexpected is <c>internal</c> (logged, nothing of it in the answer).
+    /// </summary>
+    private async Task<JsonObject> BulkItemAsync(Access access, string reference, JsonObject set, string? dueAt, List<BulkNote> notes)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                // Each task is checked on its own: visible, writable, in a project that takes the change
+                var ctx = await TaskAsync(access, reference, "member");
+                var patch = new JsonObject();
+                foreach (var (k, v) in await RelativeListsAsync(set, ctx)) patch[k] = v;
+                if (Present(set, "statusId")) patch["statusId"] = set["statusId"]?.DeepClone();
+                if (Present(set, "priority")) patch["priority"] = set["priority"]?.DeepClone();
+                if (Present(set, "dueAt")) patch["dueAt"] = dueAt == null ? null : JsonValue.Create(dueAt);
+                var fields = await UpdateInputAsync(patch, ctx.AsProject(), ctx.Task);
+                var done = await ApplyUpdateAsync(access, ctx, fields, ctx.Task.Version, notes);
+                return new JsonObject { ["ref"] = reference, ["ok"] = true, ["task"] = await TaskViewAsync(done) };
+            }
+            catch (TasksException err)
+            {
+                if (err.Code == "conflict" && attempt < 2) continue;
+                var item = new JsonObject { ["ref"] = reference, ["ok"] = false, ["error"] = err.Code, ["message"] = err.Message };
+                if (!string.IsNullOrEmpty(err.Field)) item["field"] = err.Field;
+                return item;
+            }
+            catch (Exception err) when (err is not OperationCanceledException)
+            {
+                _options.Logger?.LogWarning(err, "tasks: bulk change of {Ref}: {Message}", reference, err.Message);
+                return new JsonObject { ["ref"] = reference, ["ok"] = false, ["error"] = "internal" };
+            }
+        }
+    }
+
     public async Task<JsonObject> BulkAsync(TasksCaller caller, JsonNode? input)
     {
         var access = await AccessAsync(caller);
@@ -348,29 +384,15 @@ public sealed partial class TasksService
         var results = new JsonArray();
         // What each task would have told: one notification per person for the whole request, sent when it is done
         var notes = new List<BulkNote>();
-        foreach (var reference in Unique(refs))
+        try
         {
-            try
-            {
-                // Each task is checked on its own: visible, writable, in a project that takes the change
-                var ctx = await TaskAsync(access, reference, "member");
-                var patch = new JsonObject();
-                foreach (var (k, v) in await RelativeListsAsync(set, ctx)) patch[k] = v;
-                if (Present(set, "statusId")) patch["statusId"] = set["statusId"]?.DeepClone();
-                if (Present(set, "priority")) patch["priority"] = set["priority"]?.DeepClone();
-                if (Present(set, "dueAt")) patch["dueAt"] = dueAt == null ? null : JsonValue.Create(dueAt);
-                var fields = await UpdateInputAsync(patch, ctx.AsProject(), ctx.Task);
-                var done = await ApplyUpdateAsync(access, ctx, fields, ctx.Task.Version, notes);
-                results.Add(new JsonObject { ["ref"] = reference, ["ok"] = true, ["task"] = await TaskViewAsync(done) });
-            }
-            catch (TasksException err)
-            {
-                var item = new JsonObject { ["ref"] = reference, ["ok"] = false, ["error"] = err.Code, ["message"] = err.Message };
-                if (!string.IsNullOrEmpty(err.Field)) item["field"] = err.Field;
-                results.Add(item);
-            }
+            foreach (var reference in Unique(refs)) results.Add(await BulkItemAsync(access, reference, set, dueAt, notes));
         }
-        TellBulk(access, notes, Guid.NewGuid().ToString());
+        finally
+        {
+            // Whatever happened to the last item, the people the earlier items touched are told (once each)
+            TellBulk(access, notes, Guid.NewGuid().ToString());
+        }
         var succeeded = results.Count(r => r!["ok"]!.GetValue<bool>());
         return new JsonObject { ["results"] = results, ["succeeded"] = succeeded, ["failed"] = results.Count - succeeded };
     }
