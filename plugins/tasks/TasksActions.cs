@@ -41,7 +41,7 @@ public sealed class EditInput
 /// name, <c>tomorrow</c>) into what the service takes, then calls the SAME service methods the routes call. There is no permission or visibility check here: the
 /// service makes every one of them, so a command, a tool and a route can never differ.
 /// </summary>
-public sealed class TasksActions(TasksService service, Func<DateTimeOffset>? clock = null)
+public class TasksActions(TasksService service, Func<DateTimeOffset>? clock = null)
 {
     private static readonly Regex RefPattern = new(@"\A[A-Za-z][A-Za-z0-9]{1,9}-[0-9]+\z", RegexOptions.CultureInvariant);
 
@@ -191,7 +191,7 @@ public sealed class TasksActions(TasksService service, Func<DateTimeOffset>? clo
 
     private static JsonArray Strings(IEnumerable<string> list) => new([.. list.Select(x => (JsonNode?)x)]);
 
-    public async Task<JsonObject> EditAsync(TasksCaller caller, string reference, EditInput input)
+    public virtual async Task<JsonObject> EditAsync(TasksCaller caller, string reference, EditInput input)
     {
         var r = NormalizeRef(reference);
         var body = new JsonObject();
@@ -217,7 +217,7 @@ public sealed class TasksActions(TasksService service, Func<DateTimeOffset>? clo
     }
 
     /// <summary>Moves a task to a status of its project (by name or id), to the end of its column.</summary>
-    public async Task<JsonObject> MoveAsync(TasksCaller caller, string reference, string status)
+    public virtual async Task<JsonObject> MoveAsync(TasksCaller caller, string reference, string status)
     {
         var r = NormalizeRef(reference);
         var target = await StatusOfAsync(caller, await ProjectKeyOfAsync(caller, r), status);
