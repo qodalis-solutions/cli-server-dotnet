@@ -583,11 +583,14 @@ public sealed class EfCoreEventTransport(IDbContextFactory<EventsDbContext> fact
             var token = Guid.NewGuid().ToString();
             var lease = At(_o.Lease);
             // Candidates: due, pending, and no live lease
-            var ids = await db.Set<EventDeliveryEntity>().Where(d => d.GroupName == groupName && d.Status == Pending && string.Compare(d.AvailableAt, now) <= 0 && (d.LeaseUntil == null || string.Compare(d.LeaseUntil, now) < 0))
+            // The pause is part of the claim itself, not a flag this copy read earlier: once the pause row is committed no claim can succeed, whichever copy makes it (contract 28.2)
+            var ids = await db.Set<EventDeliveryEntity>().Where(d => d.GroupName == groupName && d.Status == Pending && string.Compare(d.AvailableAt, now) <= 0 && (d.LeaseUntil == null || string.Compare(d.LeaseUntil, now) < 0)
+                    && !db.Set<EventGroupEntity>().Any(g => g.Name == groupName && g.State == "paused"))
                 .OrderBy(d => d.AvailableAt).Take(limit).Select(d => d.Id).ToListAsync(ct);
             if (ids.Count == 0) return [];
             // A claim counts as an attempt, so an event whose copy dies in the handler every time ends as a dead letter
-            await db.Set<EventDeliveryEntity>().Where(d => ids.Contains(d.Id) && d.Status == Pending && string.Compare(d.AvailableAt, now) <= 0 && (d.LeaseUntil == null || string.Compare(d.LeaseUntil, now) < 0))
+            await db.Set<EventDeliveryEntity>().Where(d => ids.Contains(d.Id) && d.Status == Pending && string.Compare(d.AvailableAt, now) <= 0 && (d.LeaseUntil == null || string.Compare(d.LeaseUntil, now) < 0)
+                    && !db.Set<EventGroupEntity>().Any(g => g.Name == groupName && g.State == "paused"))
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.ClaimToken, token).SetProperty(d => d.LeaseUntil, lease).SetProperty(d => d.Attempts, d => d.Attempts + 1), ct);
             var mine = await db.Set<EventDeliveryEntity>().Where(d => d.ClaimToken == token).ToListAsync(ct);
             if (mine.Count == 0) return [];
