@@ -170,14 +170,16 @@ namespace Qodalis.Cli.Plugin.Tasks
         public async Task StartAsync(CancellationToken cancellationToken)
         {
             service.SetEventBus(bus);
-            if (cache != null)
+            // The service's own cache is the private namespace `tasks` (set when it was built); the invalidations are registered on the same one, so a tag names its entries only
+            var own = service.Cache ?? cache;
+            if (own != null)
             {
-                service.Cache = cache;
+                service.Cache ??= cache;
                 // The cached user directory goes when the users plugin publishes that an account or a group changed
                 foreach (var pattern in new[] { "user:*", "group:*" })
-                    _subscriptions.Add(cache.Local.InvalidateOn(pattern, _ => [TasksService.DirectoryTag], "Drops the cached user directory of the tasks plugin"));
+                    _subscriptions.Add(own.Local.InvalidateOn(pattern, _ => [TasksService.DirectoryTag], "Drops the cached user directory of the tasks plugin"));
                 // The cached boards and lists go when a task event arrives, on every copy: the tags are the project's and the cross-project lists'
-                _subscriptions.Add(cache.InvalidateOn("task:*", e =>
+                _subscriptions.Add(own.InvalidateOn("task:*", e =>
                 {
                     // Local events carry plain values, ones from another copy JSON: read both the same way
                     var data = System.Text.Json.JsonSerializer.SerializeToNode(e.Data) as System.Text.Json.Nodes.JsonObject;

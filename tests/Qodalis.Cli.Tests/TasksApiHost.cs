@@ -31,6 +31,9 @@ internal sealed class TestTasksDirectory : ITasksDirectory
     private readonly List<DirectoryUser> _users = [];
     public int UserReads { get; private set; }
 
+    /// <summary>The account of a name, read without counting as a read of the plugin.</summary>
+    public DirectoryUser Find(string name) => _users.First(u => u.Name == name);
+
     public static string IdOf(string name) => $"u-{name}";
 
     public TestTasksDirectory Add(string name, string[]? groups = null, string[]? permissions = null, bool disabled = false)
@@ -137,7 +140,7 @@ internal sealed class TasksApiHost : IAsyncDisposable
     /// <summary>A header value for a signed-in test caller: <c>who</c> holds the permissions of the directory.</summary>
     public string As(string name)
     {
-        var user = Directory.UsersAsync().GetAwaiter().GetResult().First(u => u.Name == name);
+        var user = Directory.Find(name);
         return $"{name};{string.Join(',', user.Permissions)}";
     }
 
