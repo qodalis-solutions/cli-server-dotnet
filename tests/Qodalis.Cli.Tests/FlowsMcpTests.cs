@@ -119,7 +119,7 @@ public sealed class FlowsMcpTests
         Assert.True(JsonNode.DeepEquals(Def("""{"valid":true,"issues":[]}"""), Structured(await Call(h, "flows_validate", new { name = "hello" }, "reader"))));
         var bad = await Call(h, "flows_validate", new { name = "hello", definition = new { schema = 1, nodes = new[] { new { id = "x", type = "nope.type", config = new { } } }, edges = Array.Empty<object>() } }, "reader");
         Assert.False(Structured(bad)!["valid"]!.GetValue<bool>());
-        Assert.True(JsonNode.DeepEquals(Def("""{"version":1}"""), Structured(await Call(h, "flows_publish", new { name = "hello", note = "n" }, "publisher"))));
+        Assert.True(JsonNode.DeepEquals(Def("""{"version":1,"issues":[]}"""), Structured(await Call(h, "flows_publish", new { name = "hello", note = "n" }, "publisher"))));
         Assert.True(Structured(await Call(h, "flows_set_enabled", new { name = "hello", enabled = true }, "publisher"))!["enabled"]!.GetValue<bool>());
         Assert.False(Structured(await Call(h, "flows_set_enabled", new { name = "hello", enabled = false }, "publisher"))!["enabled"]!.GetValue<bool>());
 

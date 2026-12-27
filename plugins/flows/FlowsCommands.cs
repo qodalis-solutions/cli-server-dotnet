@@ -306,9 +306,9 @@ internal sealed class FlowsPublish : FlowsProcessor
     protected override async Task<int> RunAsync(CliProcessCommand command, ICliOutput output, CliPrincipal caller, CancellationToken ct)
     {
         var name = NameOf(command, "flows publish <name>");
-        var version = await Service.PublishAsync(caller, name, Text(command, "note") is { } note ? JsonValue.Create(note) : null, ct);
-        if (Flag(command, "json")) return Json(output, new { version });
-        output.Success($"{name} is published as version {version}.");
+        var published = await Service.PublishWithIssuesAsync(caller, name, Text(command, "note") is { } note ? JsonValue.Create(note) : null, ct);
+        if (Flag(command, "json")) return Json(output, published);
+        output.Success($"{name} is published as version {published.Version}.");
         return 0;
     }
 }

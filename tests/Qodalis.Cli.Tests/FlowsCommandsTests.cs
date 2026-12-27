@@ -149,7 +149,7 @@ public sealed class FlowsCommandsTests
         await using var h = await StartAsync();
         var service = h.Service<FlowsService>();
         await h.MakeAsync("hello");
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"version":1}"""), Parsed((await Run(h, "flows publish hello --note first --json")).Text)));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"version":1,"issues":[]}"""), Parsed((await Run(h, "flows publish hello --note first --json")).Text)));
         Assert.Contains("\"enabled\": true", (await Run(h, "flows enable hello --json")).Text);
         Assert.True((await service.GetAsync(Sys, "hello")).Enabled);
         Assert.Equal(0, (await Run(h, "flows disable hello")).ExitCode);

@@ -394,7 +394,7 @@ public sealed class FlowsController(FlowsService flows, FlowActionsService actio
     public async Task<IActionResult> Publish(string id, CancellationToken ct)
     {
         var body = await BodyAsync(ct);
-        return Ok(new { version = await flows.PublishAsync(Caller, id, Take(body, "note"), ct) });
+        return Ok(await flows.PublishWithIssuesAsync(Caller, id, Take(body, "note"), ct));
     }
 
     [HttpPost("{id}/enable")]

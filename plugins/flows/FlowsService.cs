@@ -328,7 +328,10 @@ public sealed record FlowYamlExportRequest
 public sealed record FlowYamlText(string Yaml);
 
 /// <summary>One flow of an import.</summary>
-public sealed record FlowImported(string Id, string Name, bool Created);
+public sealed record FlowImported(string Id, string Name, bool Created, IReadOnlyList<FlowIssue> Issues);
+
+/// <summary>The answer of publishing: the version, and the warnings of the published draft (validation and the guards of other plugins).</summary>
+public sealed record FlowPublished(int Version, IReadOnlyList<FlowIssue> Issues);
 
 /// <summary>The answer of <c>POST /import</c>.</summary>
 public sealed record FlowImportResult(IReadOnlyList<FlowImported> Flows);
@@ -568,6 +571,21 @@ public sealed partial class FlowsService
         }
     }
 
+    /// <summary>The view of a flow with what the guards of other plugins add (warnings that need the flow's id): what every answer carrying <c>issues</c> returns.</summary>
+    private async Task<FlowView> ViewOfAsync(FlowRecord flow, CancellationToken ct)
+    {
+        var view = View(flow);
+        return view with { Issues = MergeIssues(view.Issues, await GuardIssuesAsync(flow, flow.Draft, ct)) };
+    }
+
+    private static List<FlowIssue> MergeIssues(IEnumerable<FlowIssue> a, IEnumerable<FlowIssue> b)
+    {
+        var first = a.ToList();
+        var seen = new HashSet<string>(first.Select(i => $"{i.Code}|{i.NodeId}|{i.Field}"), StringComparer.Ordinal);
+        first.AddRange(b.Where(i => seen.Add($"{i.Code}|{i.NodeId}|{i.Field}")));
+        return first;
+    }
+
     private FlowView View(FlowRecord flow)
     {
         var title = OriginTitleOf(flow.OriginSource);
@@ -724,10 +742,9 @@ public sealed partial class FlowsService
     {
         Require(caller, FlowsPermissions.Read);
         var flow = await LoadAsync(idOrName, ct);
-        var view = View(flow);
-        var warnings = await GuardIssuesAsync(flow, flow.Draft, ct);
+        var view = await ViewOfAsync(flow, ct);
         var last = _options.LastTriggerError?.Invoke(flow.Id);
-        return view with { Issues = [.. view.Issues, .. warnings], LastTriggerError = last is { } e ? new FlowTriggerError(e.Message, e.At, e.Code) : null, CanRun = await CanRunAsync(caller, flow.Runners, ct) };
+        return view with { LastTriggerError = last is { } e ? new FlowTriggerError(e.Message, e.At, e.Code) : null, CanRun = await CanRunAsync(caller, flow.Runners, ct) };
     }
 
     /// <param name="audit">False when the caller writes its own audit entry (an import).</param>
@@ -748,7 +765,7 @@ public sealed partial class FlowsService
         await InsertAsync(flow, ct);
         if (audit) await AuditAsync("flows.create", caller, $"flow:{flow.Name}", $"Created flow {flow.Name}", new() { ["flowId"] = flow.Id }, ct);
         await EmitAsync("flow:created", flow, ct);
-        return View(flow);
+        return await ViewOfAsync(flow, ct);
     }
 
     private async Task InsertAsync(FlowRecord flow, CancellationToken ct)
@@ -795,7 +812,7 @@ public sealed partial class FlowsService
         }
         if (audit) await AuditAsync("flows.update", caller, $"flow:{flow.Name}", $"Updated the draft of flow {flow.Name}", new() { ["flowId"] = flow.Id }, ct);
         await EmitAsync("flow:updated", flow, ct);
-        return View(next with { DraftRevision = expected + 1 });
+        return await ViewOfAsync(next with { DraftRevision = expected + 1 }, ct);
     }
 
     public async Task RemoveAsync(CliPrincipal caller, string idOrName, bool force = false, CancellationToken ct = default)
@@ -840,7 +857,7 @@ public sealed partial class FlowsService
         await InsertAsync(flow, ct);
         await AuditAsync("flows.create", caller, $"flow:{flow.Name}", $"Duplicated flow {source.Name} as {flow.Name}", new() { ["flowId"] = flow.Id, ["from"] = source.Id }, ct);
         await EmitAsync("flow:created", flow, ct);
-        return View(flow);
+        return await ViewOfAsync(flow, ct);
     }
 
     /// <summary>Checks the draft, or <paramref name="definition"/> when given. Writes nothing.</summary>
@@ -856,7 +873,10 @@ public sealed partial class FlowsService
     // ------------------------------------------------------------------ versions and publishing
 
     /// <returns>The new version.</returns>
-    public async Task<int> PublishAsync(CliPrincipal caller, string idOrName, JsonNode? note = null, CancellationToken ct = default)
+    public async Task<int> PublishAsync(CliPrincipal caller, string idOrName, JsonNode? note = null, CancellationToken ct = default) => (await PublishWithIssuesAsync(caller, idOrName, note, ct)).Version;
+
+    /// <summary>Publishes the draft and answers the version with the warnings of the published draft.</summary>
+    public async Task<FlowPublished> PublishWithIssuesAsync(CliPrincipal caller, string idOrName, JsonNode? note = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Publish);
         var text = CheckText(note, "note", 500);
@@ -882,7 +902,7 @@ public sealed partial class FlowsService
         await AuditAsync("flows.publish", caller, $"flow:{flow.Name}", $"Published version {version} of flow {flow.Name}", new() { ["flowId"] = flow.Id, ["version"] = version }, ct);
         _options.ClearTriggerError?.Invoke(flow.Id);
         await EmitAsync("flow:published", flow, ct, version);
-        return version;
+        return new FlowPublished(version, MergeIssues(issues, await GuardIssuesAsync(flow, flow.Draft, ct)));
     }
 
     public async Task<FlowListRow> SetEnabledAsync(CliPrincipal caller, string idOrName, bool enabled, CancellationToken ct = default)
@@ -934,7 +954,7 @@ public sealed partial class FlowsService
             throw FlowsException.Conflict((await _store.GetFlowAsync(flow.Id, ct))?.DraftRevision ?? flow.DraftRevision);
         await AuditAsync("flows.restore", caller, $"flow:{flow.Name}", $"Restored version {version} of flow {flow.Name} into the draft", new() { ["flowId"] = flow.Id, ["version"] = version }, ct);
         await EmitAsync("flow:updated", flow, ct);
-        return View(next with { DraftRevision = flow.DraftRevision + 1 });
+        return await ViewOfAsync(next with { DraftRevision = flow.DraftRevision + 1 }, ct);
     }
 
     // ------------------------------------------------------------------ runs
@@ -1392,13 +1412,18 @@ public sealed partial class FlowsService
 
     /// <summary>The reader's result for a text: the flows it gives and the problems with line and column. Writes nothing.</summary>
     /// <param name="defaults">An object <c>{ name?, title? }</c>: what a missing <c>name</c> and <c>title</c> keep (anything else is ignored).</param>
-    public Task<FlowYamlResult> YamlCheckAsync(CliPrincipal caller, JsonNode? yaml, JsonNode? defaults = null, CancellationToken ct = default)
+    public async Task<FlowYamlResult> YamlCheckAsync(CliPrincipal caller, JsonNode? yaml, JsonNode? defaults = null, CancellationToken ct = default)
     {
         Require(caller, FlowsPermissions.Read);
         FlowYamlDefaults? read = null;
         if (defaults is JsonObject d)
             read = new FlowYamlDefaults(FlowExpression.IsString(d["name"], out var name) ? name : null, FlowExpression.IsString(d["title"], out var title) ? title : null);
-        return Task.FromResult(ReadYaml(yaml, read));
+        var result = ReadYaml(yaml, read);
+        // The guards get the stored flow of that name when there is one (so the membership is judged), else only the grant can be
+        var flows = new List<Yaml.FlowYamlDocument>();
+        foreach (var f in result.Flows)
+            flows.Add(f with { Issues = MergeIssues(f.Issues, await GuardIssuesAsync(await _store.GetFlowAsync(f.Name, ct), f.Definition, ct)) });
+        return result with { Flows = flows };
     }
 
     /// <summary>YAML text of the given flows (<c>Ids</c>: stored flows, by id or name) or of one definition given in the request.</summary>
@@ -1490,7 +1515,7 @@ public sealed partial class FlowsService
             }
             await AuditAsync("flows.import", caller, $"flow:{flow.Name}", $"{(before != null ? "Replaced the draft of" : "Imported")} flow {flow.Name} from YAML",
                 new() { ["flowId"] = view.Id, ["overwrite"] = before != null }, ct);
-            result.Add(new FlowImported(view.Id, flow.Name, before == null));
+            result.Add(new FlowImported(view.Id, flow.Name, before == null, view.Issues));
         }
         return new FlowImportResult(result);
     }

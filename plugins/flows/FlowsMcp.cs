@@ -231,7 +231,7 @@ public sealed class FlowsMcpToolProvider(IServiceProvider services) : IMcpToolPr
                 Description = "Publishes the draft as a new version (it must be valid; the publisher must hold every permission the definition lists); a published flow can be run and enabled",
                 InputSchema = McpSchema.Object(new JsonObject { ["name"] = name.DeepClone(), ["note"] = McpSchema.Property("string", "A note kept with the version") }, "name"),
                 RequiredPermissions = [FlowsPermissions.Publish],
-                CallAsync = Guarded(async (args, caller, ct) => Result(new { version = await flows.PublishAsync(caller, NameArg(args), Take(args, "note"), ct) })),
+                CallAsync = Guarded(async (args, caller, ct) => Result(await flows.PublishWithIssuesAsync(caller, NameArg(args), Take(args, "note"), ct))),
             },
             new()
             {
