@@ -8,6 +8,7 @@ using Qodalis.Cli.Plugin.Databases;
 using Qodalis.Cli.Plugin.Docker;
 using Qodalis.Cli.Plugin.Jobs;
 using Qodalis.Cli.Plugin.Messaging;
+using Qodalis.Cli.Plugin.Tasks;
 using Qodalis.Cli.Plugin.Reports;
 using Qodalis.Cli.Plugin.Users.Extensions;
 
@@ -135,6 +136,7 @@ public sealed partial class DeclaredEventsCatalogTests
         cli.AddMessaging();
         cli.AddReports();
         cli.AddFlows();
+        cli.AddTasks();
         return cli;
     }
 
