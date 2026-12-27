@@ -231,6 +231,33 @@ error is an attention item (`flows.source`), a notification `flows:source:<id>` 
 source has `FailOnError = false` (the default for sources made from settings). Source ids are unique; `code` and `ui` are reserved. Sources start when the host starts,
 before the worker and the triggers, and stop with it.
 
+### Steps and triggers that plugins add: event waits and trigger types
+
+A plugin's step may park the run on events and a plugin may add a **trigger type**; the tasks plugin does both (`tasks.wait`, `trigger.task`).
+
+- `FlowStepContext.Events.WaitAsync(specs, until, data)` registers one wait per event type for the visit (replacing earlier ones) and
+  `Events.ClearAsync()` drops them; a spec is `FlowEventWaitSpec(Event, Match?, Filter?)` as in `control.waitForEvent`. The step then returns
+  `FlowStepResult.WaitForSignal(until)`. The waits are rows of the event waits table, so they survive a restart and any copy delivers. When an event
+  reaches a row (after `Match` and `Filter`) the **step type's** `ResolveWait(event, parked)` judges it: a
+  `FlowSignalResult(port, output)` resumes the run by that port (any port of the step), `null` keeps waiting; the other rows of the visit are dropped when one resumes it.
+  A step type that does this sets `ParksOnEvents = true` (the run page says "waiting for an event", the run's end drops its waits, and a cycle
+  through it is not a busy loop). The stores take `InsertEventWaitsAsync(rows)` (replaces the visit's rows) and `DeleteEventWaitsOfRunAsync(runId, stepId, tokenId)`.
+- A trigger type is a step type with `Group = "trigger"` and `EventTrigger = new FlowEventTriggerSpec { Events, MaxHops, Matches?, Accept }`; its name may be
+  `trigger.<name>` (the one use of that prefix by a plugin; the built-in names are refused). The index of published flows listens to the types
+  `Events(config)` gives (the config is read from the published version, once per version); `Matches` is a synchronous prefilter called before the
+  flow is counted or admitted; an event that matches calls `Accept`, which answers `FlowTriggerStart(input)` (the run's `trigger.input`) or `null` (no run), and may read a
+  store; an event `MaxHops` or more events deep is dropped and audited. An `Accept` that throws starts nothing for its flow, is counted `failed`, logged once and kept as
+  `lastTriggerError` of the flow, and never fails the batch of the other flows; a failure of the store (reading the flow's permissions) fails the delivery, so the events come again.
+  Flows with a plugin trigger are listed in `GET /events/subscribers`.
+- `CheckConfig(config)` on a step type adds problems of the values as written when a flow is validated (`invalid_field` on the node).
+- YAML: a plugin trigger's settings are written flat under `trigger:`, a plugin step's under `with:`, and its ports other than `out` as `on_<port>`
+  (`on_timeout`, `on_deleted`).
+- **Guards.** A plugin may register an `IFlowGuards` in the container: `CanSeeRunDataAsync` (hides input, outputs, variables and error texts of runs: `dataHidden: true`),
+  `RestrictsRunDataAsync` (events of such runs carry no error text), `CanPublishAsync` (asked on publish, enable and a draft run; 403 `forbidden`) and `ValidateAsync` (warnings).
+  A step run by a flow's run carries the flow in `CliPrincipal.Flow` (commands and tools a step runs act as the flow).
+- **My work.** When the tasks plugin is there, in either mounting order, flows registers the provider `flows` (kind `approval`, `InvalidateOn` the events that open or close a task for people)
+  with `ITasksMyWork`. `IFlowsNames` gives the tasks plugin the names of flows and ends the waits of a flow taken out of a project. Nothing changes without the tasks plugin.
+
 ## Custom actions
 
 A custom action is a definition `{ name, title?, description?, icon?, group?, inputs?, run, output? }` stored with the flows (table `QcliFlowActions`, `FlowActionsService`)
@@ -320,7 +347,7 @@ Listed when the plugin is mounted (it shares them as an `IFlowStepProvider` in t
 
 `demo/` (the demo server) loads `demo/flows/*.flow.yaml` as read-only files (`hello`, `debug-me`, `roll-dice`, `weather-check`, `welcome-user`, `notify-on-call`, `failed-job-alert`, `nightly-report`,
 `order-fulfilment`, `refund-approval`, `employee-onboarding`, `incident-response`) and one flow from code (`hello-from-code`, `AddFlow`), the host step `demo.roll_dice`, the custom actions `custom.greet` and `custom.create_account`, five example runtime jobs
-(`demo/Jobs/*.job.yaml`) and the people of the task examples: `ann` (group `finance`) and `bob` (group `it`), password `demo`, next to `root`/`root`. `scripts/flows-demo-smoke.sh`
+(`demo/Jobs/*.job.yaml`) and the people of the task examples: `ann` (group `finance`) and `bob` (group `it`), password `demo`, next to `root`/`root`, and the flow `demo-comment-on-done` (a member of the tasks project `DEMO`: it comments on a task that moves to a done status). `scripts/flows-demo-smoke.sh`
 starts it for real and runs the examples through the API.
 
 ## Differences from the Node and Python servers
