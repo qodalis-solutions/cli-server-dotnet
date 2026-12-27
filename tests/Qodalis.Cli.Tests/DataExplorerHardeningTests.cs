@@ -206,7 +206,8 @@ public class DataExplorerAllowedObjectsTests
     [InlineData("SELECT \"Email\", \"CountryCode\" FROM \"Users\" LIMIT 3")]
     [InlineData("SELECT \"CountryCode\", count(*) FROM \"Users\" GROUP BY \"CountryCode\" ORDER BY 2 DESC LIMIT 5")]
     public void AcceptsQuotedNamesOfAllowedTables(string query) =>
-        Assert.Null(P.ObjectsError(Opts(o => o.AllowedObjects = ["Users", "Bots"]), query));
+        // PostgreSQL reads the quotes as names (a source with no dialect must pass T-SQL's reading, which has no LIMIT)
+        Assert.Null(P.ObjectsError(Opts(o => { o.AllowedObjects = ["Users", "Bots"]; o.Dialect = DataExplorerDialect.Postgres; }), query));
 
     [Theory]
     // Read as each dialect reads its comments and brackets
@@ -506,11 +507,12 @@ public class DataExplorerExecutorNameCaseTests
 
 public class DataExplorerMaskedColumnsTests
 {
-    private static DataExplorerProviderOptions Opts(L language = L.Sql) => new()
+    private static DataExplorerProviderOptions Opts(DataExplorerDialect? dialect = null, L language = L.Sql) => new()
     {
         Name = "db",
         Description = "Test",
         Language = language,
+        Dialect = dialect,
         MaskColumns = ["email", "*phone*"],
         DropColumns = ["password_hash"],
     };
@@ -519,12 +521,14 @@ public class DataExplorerMaskedColumnsTests
     [InlineData("SELECT * FROM users")]
     [InlineData("SELECT email FROM users")]
     [InlineData("SELECT DISTINCT u.email, name FROM users u")]
-    [InlineData("SELECT TOP 5 email FROM users")]
     [InlineData("SELECT password_hash FROM users;")]
     [InlineData("SELECT * FROM phones")]
     [InlineData("SELECT p.number FROM phones AS p")]
     [InlineData("WITH x AS (SELECT 1 AS a) SELECT a FROM x")]
     public void AllowsMaskedColumnsSelectedByTheirOwnName(string query) => Assert.Null(P.MaskedColumnError(Opts(), query));
+
+    [Fact]
+    public void AllowsTopOnSqlServer() => Assert.Null(P.MaskedColumnError(Opts(DataExplorerDialect.Mssql), "SELECT TOP 5 email FROM users"));
 
     [Theory]
     [InlineData("SELECT email AS e FROM users", "email")]
@@ -543,15 +547,19 @@ public class DataExplorerMaskedColumnsTests
     [InlineData("SELECT \"id\" FROM \"users\" WHERE \"email\" LIKE '%a%'", "email")]
     [InlineData("SELECT \"id\" FROM \"users\" u WHERE u.\"email\" = 'x'", "email")]
     public void RefusesOtherUsesOfMaskedColumns(string query, string column) =>
-        Assert.Equal($"Masked column '{column}' can only be selected by its own name", P.MaskedColumnError(Opts(), query));
+        // Since Follow-up 7 the message goes on to say where the column stood and what to change
+        Assert.StartsWith($"Masked column '{column}' can only be selected by its own name", P.MaskedColumnError(Opts(DataExplorerDialect.Postgres), query));
 
     [Theory]
     [InlineData("SELECT u FROM users u", "u")]
     [InlineData("SELECT row_to_json(u) FROM users AS u", "u")]
     [InlineData("SELECT * FROM users WHERE users::text LIKE '%@%'", "users")]
-    [InlineData("WITH x AS (SELECT * FROM users) SELECT x FROM x", "x")]
     public void RefusesWholeRows(string query, string name) =>
-        Assert.Equal($"'{name}' is a whole row and this source masks columns: select its columns by name", P.MaskedColumnError(Opts(), query));
+        Assert.Equal($"'{name}' is a whole row and this source masks columns: select its columns by name", P.MaskedColumnError(Opts(DataExplorerDialect.Postgres), query));
+
+    [Fact]
+    public void RefusesAStarInACte() =>
+        Assert.StartsWith("This source masks columns: `*` anywhere b", P.MaskedColumnError(Opts(DataExplorerDialect.Postgres), "WITH x AS (SELECT * FROM users) SELECT x FROM x"));
 
     [Fact]
     public void RefusesUnicodeEscapedNames() =>
@@ -562,7 +570,7 @@ public class DataExplorerMaskedColumnsTests
     public void ChecksOnlySqlSourcesThatMask()
     {
         Assert.Null(P.MaskedColumnError(new DataExplorerProviderOptions { Name = "db", Description = "Test" }, "SELECT email AS e FROM users"));
-        Assert.Null(P.MaskedColumnError(Opts(L.Shell), "db.users.find({email: 'a'})"));
+        Assert.Null(P.MaskedColumnError(Opts(null, L.Shell), "db.users.find({email: 'a'})"));
     }
 
     [Fact]
@@ -613,6 +621,23 @@ public class DataExplorerExecutorHardeningTests
         Assert.Empty(provider.Queries);
     }
 
+    [Theory]
+    [InlineData("db.users.find(")]
+    [InlineData("db.users.find({a: })")]
+    [InlineData("find everything")]
+    [InlineData("db.users.find({a: 1}).nope(2)")]
+    public async Task AQueryThatCannotBeParsed_FailsWithTheParseMessageAndNoCode_OnAReadOnlySource(string query)
+    {
+        // The writable half (the Mongo provider's own message, the same text) runs in the Mongo real-database tests and the parity run
+        var (executor, provider, _, _) = Create(o => o.Language = L.Json);
+        var result = await executor.ExecuteAsync(Q(query));
+        Assert.False(result.Success);
+        Assert.Null(result.ErrorCode);
+        Assert.DoesNotContain("read-only", result.Error!, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith("NumberDecimal(\"...\")", result.Error);
+        Assert.Empty(provider.Queries);
+    }
+
     [Fact]
     public async Task RefusesMaskedColumnsUnderAnotherName_WithoutCallingTheProvider_AndAudits()
     {
@@ -621,14 +646,15 @@ public class DataExplorerExecutorHardeningTests
         Assert.False(result.Success);
         Assert.Equal(DataExplorerErrorCodes.MaskedColumn, result.ErrorCode);
         Assert.Empty(provider.Queries);
-        Assert.Equal("Masked column 'email' can only be selected by its own name", Assert.Single(audit.Entries).Properties!["error"]);
+        Assert.StartsWith("Masked column 'email' can only be selected by its own name", Assert.Single(audit.Entries).Properties!["error"] as string);
 
         // The provider answers the columns id, email, password: a selected masked column that is not one of them
         // came back under another name, so the rows are withheld
         Assert.True((await executor.ExecuteAsync(Q("SELECT email FROM users"))).Success);
         var withheld = await executor.ExecuteAsync(Q("SELECT token FROM users"));
         Assert.Equal(DataExplorerErrorCodes.MaskedColumn, withheld.ErrorCode);
-        Assert.Null(withheld.Rows);
+        // A failed answer carries rows: [], as the other servers send it
+        Assert.Empty(withheld.Rows!);
         Assert.Equal(2, provider.Queries.Count);
     }
 
@@ -636,10 +662,15 @@ public class DataExplorerExecutorHardeningTests
     public async Task RunsWrites_WhenReadOnlyIsFalse()
     {
         var (executor, provider, _, _) = Create(o => o.ReadOnly = false);
-        var result = await executor.ExecuteAsync(Q("DELETE FROM users"));
+        var preview = await executor.ExecuteAsync(Q("DELETE FROM users"));
+        Assert.Equal(DataExplorerErrorCodes.ConfirmationRequired, preview.ErrorCode);
+        var request = Q("DELETE FROM users");
+        request.ConfirmationToken = preview.Confirmation!.Token;
+        var result = await executor.ExecuteAsync(request);
         Assert.True(result.Success);
         Assert.Null(result.ErrorCode);
-        Assert.Equal(["DELETE FROM users"], provider.Queries);
+        // The preview counted the rows first, then the confirmed write ran
+        Assert.Equal(["SELECT COUNT(*) FROM users", "DELETE FROM users"], provider.Queries);
     }
 
     [Fact]
