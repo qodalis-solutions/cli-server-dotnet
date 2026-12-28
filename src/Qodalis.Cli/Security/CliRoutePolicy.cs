@@ -155,7 +155,7 @@ public static class CliRoutePolicy
     [
         "execute", "fs", "data-explorer", "mcp", "jobs", "audit", "config", "users", "admin", "auth", "sessions", "version", "versions", "capabilities", "commands",
         "health", "status", "attention", "plugins", "logs", "console", "dashboard", "server", "link", "tokens", "notifications", "updates", "events", "shell", "ws", "databases",
-        "docker", "portal", "docs", "public-api", "filesystem", "marketplace", "cache", "secrets", "choices",
+        "docker", "portal", "docs", "public-api", "filesystem", "marketplace", "cache", "secrets", "choices", "connections",
     ];
 
     /// <summary>
@@ -252,6 +252,12 @@ public static class CliRoutePolicy
         }
         // The secrets vault: every route needs secrets:read at the gate, each route then asks for its own permission (write, reveal, admin)
         if (IsUnder(path, "/api/v1/qcli/secrets")) return new(true, false, SecretsRead, false);
+        // Connections: reads need connections:read, everything else connections:write. The names of the connections feed pickers: any one of connections:read, config:read or data:admin
+        // reads them (the route checks which), so a signed-in caller passes the gate
+        if (IsUnder(path, "/api/v1/qcli/connections"))
+            return isGet && string.Equals(path.TrimEnd('/'), "/api/v1/qcli/connections/choices", StringComparison.OrdinalIgnoreCase)
+                ? new(true, false, null, false)
+                : new(true, false, isGet ? ConnectionsRead : ConnectionsWrite, false);
         if (IsUnder(path, "/api/v1/qcli/audit")) return new(true, false, isGet ? AuditRead : AuditClear, false);
         // Config providers: config:read to see, config:write to change (the admin plugin's auth also applies)
         if (IsUnder(path, "/api/v1/qcli/config"))
