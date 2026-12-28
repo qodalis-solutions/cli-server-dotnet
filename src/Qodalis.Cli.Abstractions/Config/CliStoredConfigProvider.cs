@@ -386,6 +386,16 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
 
     private CliConfigSectionDefinition? Section(string sectionId) => _sections.FirstOrDefault(s => s.Id == sectionId);
 
+    /// <summary>The <c>connection</c> settings and the connection each names now (<c>""</c>: the default of its kind), for usage scans and <c>forSetting</c>.</summary>
+    public IReadOnlyList<CliConnectionSetting> ConnectionSettings()
+    {
+        var found = new List<CliConnectionSetting>();
+        foreach (var section in _sections)
+            foreach (var setting in section.Settings.Where(s => s.Type == CliConfigEntryTypes.Connection))
+                found.Add(new CliConnectionSetting(section.Id, setting.Key, CliConfigValues.AsString(GetValue(section.Id, setting.Key)) ?? "", setting.Connection ?? new CliConfigConnectionDeclaration(), setting.RequiresRestart));
+        return found;
+    }
+
     /// <summary>
     /// A setting's effective value: the stored one, else its default (or the live value of a read-only setting).
     /// Secrets included: for the host's own code, never for clients. Null for an unknown key.

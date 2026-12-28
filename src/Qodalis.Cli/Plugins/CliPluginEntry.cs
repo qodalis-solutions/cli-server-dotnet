@@ -159,6 +159,7 @@ public sealed class CliPluginContext
         ServerDataDir = serverDataDir;
         Restart = restart;
         _settings = settings;
+        Connections = new Qodalis.Cli.Connections.CliPluginConnections(() => builder.Connections, () => { lock (_ownProviders) return [.. _ownProviders]; });
     }
 
     /// <summary>The store of the plugins' own settings file (the plugin settings store): a plugin keeps small state of its own in it, such as the groups an events transport paused. Null for a context made without one.</summary>
@@ -228,6 +229,12 @@ public sealed class CliPluginContext
     /// </summary>
     public Qodalis.Cli.Abstractions.Secrets.ICliSecrets? Secrets { get; internal set; }
 
+    /// <summary>
+    /// The connections: resolve a named one, read the default of a kind and <c>ForSetting(key)</c> for the plugin's own <c>connection</c> settings. Usable from the moment the
+    /// plugin registers; reads answer nothing until the server started and the connections service loaded its records.
+    /// </summary>
+    public Qodalis.Cli.Connections.CliPluginConnections Connections { get; }
+
     /// <summary>The server's restart service (usable once the server started; a setting that needs a restart marks it).</summary>
     public ICliServerRestart Restart { get; }
 
@@ -245,7 +252,14 @@ public sealed class CliPluginContext
     /// them lazily). A <c>Required</c> setting without a value marks the plugin <c>needs-configuration</c> (with
     /// <c>missing</c>); it should then stay idle until the value is set.
     /// </summary>
-    public CliStoredConfigProvider Settings(CliPluginSettingsOptions options) => _settings(options ?? new CliPluginSettingsOptions());
+    public CliStoredConfigProvider Settings(CliPluginSettingsOptions options)
+    {
+        var provider = _settings(options ?? new CliPluginSettingsOptions());
+        lock (_ownProviders) _ownProviders.Add(provider);
+        return provider;
+    }
+
+    private readonly List<CliStoredConfigProvider> _ownProviders = [];
 
     /// <summary>
     /// Lets the other installed plugins load the assemblies of this plugin's folder that neither they nor the host have

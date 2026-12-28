@@ -366,6 +366,7 @@ public static class MvcBuilderExtensions
             Migrate = () => CliSecretSettings.MigratePlainTextSettingsAsync(sp.GetRequiredService<CliConfigRegistry>(), secrets.Vault),
         });
         services.AddHostedService(sp => new CliSecretsStartup(secrets, cliBuilder.PluginServices, sp));
+        services.AddHostedService(sp => new Qodalis.Cli.Connections.CliConnectionsStartup(cliBuilder, secrets, sp));
         services.AddHostedService<CliConfigStartup>();
         services.AddMcpToolProvider<ConfigMcpToolProvider>();
     }

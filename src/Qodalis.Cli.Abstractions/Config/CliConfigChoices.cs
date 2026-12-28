@@ -141,6 +141,9 @@ public sealed class CliConfigItems
 }
 
 /// <summary>A <c>connection</c> setting: which connection it takes (resolution, existence and kind checks come with the connections service).</summary>
+/// <summary>A <c>connection</c> setting of a stored provider and what it names now.</summary>
+public sealed record CliConnectionSetting(string Section, string Key, string Value, CliConfigConnectionDeclaration Connection, bool RequiresRestart);
+
 public sealed class CliConfigConnectionDeclaration
 {
     /// <summary>The kind of connection (<c>sql</c>, <c>redis</c>, ...).</summary>
