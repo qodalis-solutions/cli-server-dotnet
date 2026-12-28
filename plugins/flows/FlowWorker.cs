@@ -47,6 +47,10 @@ public sealed class FlowWorker : BackgroundService
     private volatile bool _draining;
     private int _ticking;
 
+    // Wake-ups asked for, and how many the last finished pass had been asked for when it began: with nothing in the channel, equal numbers mean no pass is pending (IsIdle, for tests)
+    private long _wakeRequests;
+    private long _wakeHandled;
+
     /// <summary>The last claim filled its batch: more runs are probably due, so the next claim does not wait for the poll.</summary>
     private volatile bool _backlog;
 
@@ -78,6 +82,7 @@ public sealed class FlowWorker : BackgroundService
         if (_draining) return;
         if (after <= TimeSpan.Zero)
         {
+            Interlocked.Increment(ref _wakeRequests);
             _signal.Writer.TryWrite(true);
             return;
         }
@@ -88,7 +93,11 @@ public sealed class FlowWorker : BackgroundService
             if (_wakeTimer != null && _wakeDue > _time.GetUtcNow() && _wakeDue <= due) return;
             _wakeTimer?.Dispose();
             _wakeDue = due;
-            _wakeTimer = _time.CreateTimer(_ => _signal.Writer.TryWrite(true), null, after, Timeout.InfiniteTimeSpan);
+            _wakeTimer = _time.CreateTimer(_ =>
+            {
+                Interlocked.Increment(ref _wakeRequests);
+                _signal.Writer.TryWrite(true);
+            }, null, after, Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -96,6 +105,7 @@ public sealed class FlowWorker : BackgroundService
     {
         while (!stoppingToken.IsCancellationRequested)
         {
+            var requested = Volatile.Read(ref _wakeRequests);
             try
             {
                 await TickAsync();
@@ -103,6 +113,10 @@ public sealed class FlowWorker : BackgroundService
             catch (Exception error) when (error is not OperationCanceledException)
             {
                 LogError(error);
+            }
+            finally
+            {
+                Volatile.Write(ref _wakeHandled, requested);
             }
             try
             {
@@ -188,6 +202,22 @@ public sealed class FlowWorker : BackgroundService
             flight.Done.TrySetResult();
             // A slot is free and the last claim found more work than it could take: refill it without waiting for the poll
             if (_backlog) Wake();
+        }
+    }
+
+    /// <summary>
+    /// Nothing is running, no claim is in progress, no wake-up waits in the channel and every wake-up asked for was known to a pass that has finished: the worker does nothing until the
+    /// next poll or wake-up. For tests that move the clock and must know no pass is still about to read it.
+    /// </summary>
+    internal bool IsIdle
+    {
+        get
+        {
+            lock (_lock)
+            {
+                if (_inFlight.Count != 0) return false;
+            }
+            return Volatile.Read(ref _ticking) == 0 && _signal.Reader.Count == 0 && Volatile.Read(ref _wakeHandled) == Volatile.Read(ref _wakeRequests);
         }
     }
 

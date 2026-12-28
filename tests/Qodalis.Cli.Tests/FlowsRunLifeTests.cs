@@ -116,17 +116,26 @@ public sealed partial class FlowsTasksTests
     [Fact]
     public async Task MaxRunDays_ATaskWithoutADueTimeHasNoWakeUp_ItIsAnsweredAfterTheLife_TheRunIsTimedOutAndTheStepRowSaysSo()
     {
-        await using var t = await Rig.StartAsync(configure: f => f.SetSettings(() => new FlowsRuntimeSettings { MaxRunSeconds = 86_400, MaxRunDays = 30 }));
+        // The worker's poll never fires in this test (an hour): a run due at the end of its life is woken by the poll, so with the poll running the "still parked" look below would only hold
+        // while no poll lands in it (a slow machine made one land). The test moves the worker by hand where it needs it, and a signal wakes it by itself.
+        await using var t = await Rig.StartAsync(configure: f => f.SetSettings(() => new FlowsRuntimeSettings { MaxRunSeconds = 86_400, MaxRunDays = 30, WorkerIntervalMs = 3_600_000 }));
+        var worker = t.H.Service<FlowWorker>();
         await MakeWaitThenTaskAsync(t, "no-due", "16d", Obj("""{"form":[]}"""));
         var runId = await t.StartRunAsync("no-due");
         await t.WaitFor(async () => (await t.Flows.RunAsync(Sys, runId)).Status == "waiting" ? "ok" : null);
         t.Time.Skew = TimeSpan.FromDays(16) + TimeSpan.FromMinutes(1);
-        var id = (await t.WaitFor<JsonNode>(async () => (await t.Get("/tasks", "ann")).Body!["items"]!.AsArray().FirstOrDefault()))["id"]!.GetValue<string>();
-        // the run must be parked on the task before the clock moves on, or the worker that is still finishing the wake sees a run older than its life
-        await t.WaitFor(async () => (await t.Flows.StepsAsync(Sys, runId)).Items.Any(s => s.NodeId == "ask" && s.Status == "waiting") ? "ok" : null);
+        var id = (await t.WaitFor<JsonNode>(async () =>
+        {
+            await worker.TickAsync();
+            return (await t.Get("/tasks", "ann")).Body!["items"]!.AsArray().FirstOrDefault();
+        }))["id"]!.GetValue<string>();
+        // The run must be parked on the task, and the worker must have answered the wake-up that parking asks for, before the clock moves on: a pass that reads the clock after the move
+        // finds the run older than its life and ends it. The step row says "waiting" before that wake-up is requested (FlowEngine.ParkAsync saves the row, then calls Wake), so it proves
+        // nothing; the worker is idle once the run has left its flights (which is after Wake) and every wake-up asked for has been answered by a finished pass.
+        await t.WaitFor(async () => (await t.Flows.StepsAsync(Sys, runId)).Items.Any(s => s.NodeId == "ask" && s.Status == "waiting") && worker.IsIdle ? "ok" : null);
         t.Time.Skew = TimeSpan.FromDays(40);
-        await Task.Delay(300);
-        // nothing wakes a run that waits for a person without a due time: it is still parked, and the task is still open
+        // The life end is a wake-up like the others (the engine parks every wait no later than that), and nothing asks the worker for one here: the poll is an hour and no signal came,
+        // so the run is still parked and its task still open. This holds because the worker is idle, not because of a pause, so there is no delay.
         Assert.Equal("waiting", (await t.Flows.RunAsync(Sys, runId)).Status);
         Assert.Equal("open", (await t.Get($"/tasks/{id}", "ann"))["status"]!.GetValue<string>());
         // the answer resumes it, and the life check ends it before the next step
