@@ -12,7 +12,7 @@ public class PermissionCatalogTests
     [
         "commands:execute", "shell:execute", "http:request", "files:read", "files:write", "data:query", "data:manage", "jobs:read",
         "jobs:manage", "logs:read", "admin:access", "console:install", "server:restart",
-        "updates:read", "notifications:manage", "plugins:install", "config:read", "config:write", "secrets:read", "secrets:write", "secrets:reveal", "secrets:admin", "audit:read", "audit:clear",
+        "updates:read", "notifications:manage", "plugins:install", "config:read", "config:write", "secrets:read", "secrets:write", "secrets:reveal", "secrets:admin", "connections:read", "connections:write", "data:admin", "audit:read", "audit:clear",
         "events:read", "events:publish", "events:admin", "events:operate", "cache:read", "cache:manage",
     ];
 
@@ -47,9 +47,9 @@ public class PermissionCatalogTests
             .Add("banks:read", "Banks and their buy and sell rates"));
 
         var all = Resolve().All;
-        Assert.Equal(32, all.Count);
-        Assert.Equal(new CliPermission("rates:read", "Official exchange rates", "Rates", "host"), all[30]);
-        Assert.Equal(new CliPermission("banks:read", "Banks and their buy and sell rates", "Rates", "host"), all[31]);
+        Assert.Equal(35, all.Count);
+        Assert.Equal(new CliPermission("rates:read", "Official exchange rates", "Rates", "host"), all[33]);
+        Assert.Equal(new CliPermission("banks:read", "Banks and their buy and sell rates", "Rates", "host"), all[34]);
     }
 
     [Fact]
@@ -58,7 +58,7 @@ public class PermissionCatalogTests
         _builder.AddPermissions(p => p.Group("Rates").Add("rates:read", "Official exchange rates"));
         _builder.AddPermissions(p => p.Group("Things").Add("things:read", "Read things"), CliPermissionSurface.Cli);
 
-        Assert.Equal(["things:read", "rates:read"], Resolve().All.Skip(30).Select(p => p.Name));
+        Assert.Equal(["things:read", "rates:read"], Resolve().All.Skip(33).Select(p => p.Name));
     }
 
     [Fact]
@@ -162,7 +162,7 @@ public class PermissionCatalogTests
         var second = provider.GetRequiredService<ICliPermissionCatalog>();
 
         Assert.Same(first, second);
-        Assert.Equal(42, first.All.Count);
+        Assert.Equal(45, first.All.Count);
         Assert.Equal(first.All.Count, first.All.Select(p => p.Name).Distinct().Count());
         Assert.Equal("cli", first.Find("users:read")!.Surface);
     }
@@ -181,7 +181,7 @@ public class PermissionCatalogPerAddCliTests
 
         // The last registration wins: the second builder's catalog has the plugin's entries too.
         var catalog = services.BuildServiceProvider().GetRequiredService<ICliPermissionCatalog>();
-        Assert.Equal(42, catalog.All.Count);
+        Assert.Equal(45, catalog.All.Count);
         Assert.NotNull(catalog.Find("users:read"));
     }
 }

@@ -14,6 +14,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Qodalis.Cli.Controllers;
 using Qodalis.Cli.Processors;
+using Qodalis.Cli.Connections;
 using Qodalis.Cli.FileSystem;
 using Qodalis.Cli.Logging;
 using Qodalis.Cli.Mcp;
@@ -124,6 +125,10 @@ public static class MvcBuilderExtensions
             if (cliBuilder.ServerOptions.CliRoutes && registry.FindProcessor("secrets") == null)
             {
                 registry.Register(new CliSecretsCommandProcessor(() => sp.GetRequiredService<CliSecretsApi>()));
+            }
+            if (cliBuilder.ServerOptions.CliRoutes && registry.FindProcessor("connections") == null)
+            {
+                registry.Register(new CliConnectionsCommandProcessor(() => sp.GetRequiredService<CliConnectionsApi>()));
             }
             return registry;
         });
@@ -367,6 +372,9 @@ public static class MvcBuilderExtensions
         });
         services.AddHostedService(sp => new CliSecretsStartup(secrets, cliBuilder.PluginServices, sp));
         services.AddHostedService(sp => new Qodalis.Cli.Connections.CliConnectionsStartup(cliBuilder, secrets, sp));
+        services.AddSingleton(sp => cliBuilder.Connections ?? throw new InvalidOperationException("the connections service is not started yet"));
+        services.AddSingleton(sp => new Qodalis.Cli.Connections.CliConnectionsApi(() => cliBuilder.Connections, sp.GetRequiredService<CliSecretsApi>(),
+            new Qodalis.Cli.Connections.CliActorRateLimit(cliBuilder.ConnectionsOptions.RateLimitMax, cliBuilder.ConnectionsOptions.RateLimitWindow)));
         services.AddHostedService<CliConfigStartup>();
         services.AddMcpToolProvider<ConfigMcpToolProvider>();
     }

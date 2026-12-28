@@ -123,4 +123,10 @@ public sealed class CliConnectionsHostOptions
 
     /// <summary>The time limit of a test (default 10 seconds).</summary>
     public TimeSpan? TestTimeout { get; set; }
+
+    /// <summary>How many tests one caller may start per <see cref="RateLimitWindow"/> (default 10).</summary>
+    public int RateLimitMax { get; set; } = 10;
+
+    /// <summary>The window of <see cref="RateLimitMax"/> (default one minute).</summary>
+    public TimeSpan RateLimitWindow { get; set; } = TimeSpan.FromMinutes(1);
 }

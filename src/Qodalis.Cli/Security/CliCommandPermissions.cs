@@ -48,6 +48,9 @@ public static class CliCommandPermissions
         CliRoutePolicy.SecretsWrite,
         CliRoutePolicy.SecretsReveal,
         CliRoutePolicy.SecretsAdmin,
+        // Connections: creating, changing, deleting and testing one opens network connections; the data explorer's sources name the hosts they open
+        CliRoutePolicy.ConnectionsWrite,
+        CliRoutePolicy.DataAdmin,
     ];
 
     /// <summary>
