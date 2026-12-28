@@ -148,12 +148,28 @@ The package declares an entry point (`DatabasesPluginEntry`, plugin id `database
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<DatabasesPluginEntry>(new { dialect = "sqlite", connectionString = "app.db" });
+cli.AddPlugin<DatabasesPluginEntry>(new { connection = "main", migrationsFolder = "migrations", applyOnStartup = true });
 ```
 
+Every SQL connection of the server (postgres, mysql, mssql, sqlite: the Console's Connections page, `connections`, `builder.AddConnection`) is a database:
+`CliDatabases.Database(name)` opens it on first use with the driver of its dialect and keeps it until the connection is changed or deleted;
+`Database()` without a name is the default `sql` connection. The list (`GET /api/v1/qcli/databases`, `databases`) shows every SQL connection by name; one nobody
+opened yet carries `opened: false` and no counts. A database added in code (`cli.AddDatabases(d => d.AddDatabase(...))`) is listed as an opaque `sql` connection
+of its dialect (origin `code`, no fields); one whose name is a stored connection's is not (a warning says so). The plugin tests the four types itself ("Test" on the
+connection): a missing driver is reported first, then it opens the connection and reads the server's version; failures are described in a sentence and never carry
+the password or the connection string.
+
 Its settings (config provider `databases` unless noted; code options are their defaults, saved settings override them):
-`name`, `dialect` (postgres, mysql, mssql, sqlite), `connectionString` (secret; empty: the connection of the dialect's driver plugin), `migrationsFolder`, `applyOnStartup`; order Core (30); the driver (Npgsql, MySqlConnector, Microsoft.Data.SqlClient, Microsoft.Data.Sqlite) comes from the host, from the driver plugin installed from the plugin store (database-postgres, database-mssql) or is installed with the plugin. Without any connection it is `needs-configuration` (`settings.connectionString or the database-postgres plugin's connection`). A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-console).
+`connection` (the connection the migrations folder and "apply on startup" apply to; empty: the default `sql` connection; `none` is not valid), `migrationsFolder`,
+`applyOnStartup`; order Core (30); the driver (Npgsql, MySqlConnector, Microsoft.Data.SqlClient, Microsoft.Data.Sqlite) comes from the host, from the driver plugin installed from the plugin store (database-postgres, database-mssql) or is installed with the plugin. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
+A host that adds databases in code and sets no connection starts all the same.
+
+Older versions had the settings `name`, `dialect` and `connectionString` (secret): they are converted into a connection and the `connection` setting once, at the
+first start after the update. For that first run the plugin keeps working from them (also from code options of those names): one database named `name` (default
+`main`), `dialect` (default postgres), `connectionString` (empty: the connection of the dialect's driver plugin, else the plugin is `needs-configuration` with
+`settings.connectionString`), on the same storage as before; the next start opens the same storage through the connection `main`.
+
+See [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## Flow step
 

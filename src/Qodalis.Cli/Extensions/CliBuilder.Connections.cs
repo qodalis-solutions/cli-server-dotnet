@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Config;
 using Qodalis.Cli.Abstractions.Connections;
 using Qodalis.Cli.Connections;
+using Qodalis.Cli.Secrets;
 using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Extensions;
@@ -17,6 +18,46 @@ public partial class CliBuilder
     /// <see cref="AddConnectionTester"/> and <see cref="AddConnection"/> were given until then is applied when it starts.
     /// </summary>
     public CliConnections? Connections => _connections;
+
+    private CliConnections? _boot;
+    private bool _bootTried;
+
+    /// <summary>
+    /// The connections as the plugins read them while they register, before the service started: a read-only copy over the records file (and the vault's boot copy for the
+    /// secret fields), with what the host declared in code. Null for a shared store (a database settings store cannot be read this early: those consumers resolve their
+    /// connection when they first need it) or when the vault did not open.
+    /// </summary>
+    internal CliConnections? BootConnections()
+    {
+        lock (_pendingConnections)
+        {
+            if (_bootTried) return _boot;
+            _bootTried = true;
+            try
+            {
+                var runtime = SecretsRuntime;
+                var vault = runtime?.BootVault();
+                if (runtime == null || vault == null) return null;
+                var options = ConnectionsOptions;
+                var store = options.Store ?? new JsonFileConnectionStore(options.File ?? (Environment.GetEnvironmentVariable("QCLI_CONNECTIONS_FILE") is { Length: > 0 } env ? env.Trim() : Path.Combine(runtime.DataDir, "connections.json")));
+                if (store.Shared) return null;
+                var boot = new CliConnections(new CliConnectionsOptions { Store = store, Secrets = vault, Logger = runtime.Logger, DataDir = runtime.DataDir });
+                boot.StartAsync().GetAwaiter().GetResult();
+                foreach (var apply in _pendingConnections.ToList())
+                {
+                    try { apply(boot); }
+                    catch { /* a refused declaration is reported when the real service applies it */ }
+                }
+                _boot = boot;
+            }
+            catch (Exception e)
+            {
+                SecretsRuntime?.Logger.LogWarning("connections: the records could not be read while the plugins register: {Error}", CliLogSafe.Message(e));
+                _boot = null;
+            }
+            return _boot;
+        }
+    }
 
     private readonly List<CliPendingUpgrade> _pendingUpgrades = [];
 
@@ -63,6 +104,13 @@ public partial class CliBuilder
             try { apply(connections); }
             catch (Exception e) { new Qodalis.Cli.Plugins.CliPluginLogger("Qodalis.Cli.Connections").LogWarning("a connection registration was refused: {Error}", e.Message); }
         }
+        List<Action<CliConnections>> hooks;
+        lock (_pendingConnections) hooks = [.. _startedHooks];
+        foreach (var hook in hooks)
+        {
+            try { hook(connections); }
+            catch (Exception e) { new Qodalis.Cli.Plugins.CliPluginLogger("Qodalis.Cli.Connections").LogWarning("a connections hook failed: {Error}", CliLogSafe.Message(e)); }
+        }
     }
 
     private void WithConnections(Action<CliConnections> apply)
@@ -82,6 +130,20 @@ public partial class CliBuilder
         WithConnections(c => c.AddType(descriptor));
         return this;
     }
+
+    /// <summary>
+    /// Runs <paramref name="apply"/> once the connections service started (at once when it did): how a plugin that holds objects in code lists them as connections
+    /// (the databases plugin) once the service can take them. Not run for the read-only copy the plugins read while they register.
+    /// </summary>
+    public CliBuilder OnConnectionsStarted(Action<CliConnections> apply)
+    {
+        ArgumentNullException.ThrowIfNull(apply);
+        lock (_pendingConnections) _startedHooks.Add(apply);
+        if (_connections != null) apply(_connections);
+        return this;
+    }
+
+    private readonly List<Action<CliConnections>> _startedHooks = [];
 
     /// <summary>Registers what tries a connection of the type; without one the core only checks that the host answers.</summary>
     public CliBuilder AddConnectionTester(string type, CliConnectionTester tester)

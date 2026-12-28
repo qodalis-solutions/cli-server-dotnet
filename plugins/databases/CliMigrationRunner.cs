@@ -186,6 +186,16 @@ public sealed class CliMigrationRunner
 
     public bool ApplyOnStartup => _options.ApplyOnStartup;
 
+    /// <summary>Adds a source of migrations to this database (a source of the same name is already there: nothing changes); applies after the sources it has.</summary>
+    internal void AddSource(ICliMigrationSource source)
+    {
+        lock (_sources)
+        {
+            if (_sources.Any(s => s.Name == source.Name)) return;
+            _sources.Add(source);
+        }
+    }
+
     private DbConnection NewConnection() => _options.Connection!(_services);
 
     /// <summary>Runs <paramref name="work"/> on a connection of this database, opened and closed around it (the flow step <c>databases.query</c>).</summary>

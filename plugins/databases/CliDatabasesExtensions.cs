@@ -1,6 +1,8 @@
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Connections;
 using Qodalis.Cli.Extensions;
 using Qodalis.Cli.Mcp;
 
@@ -10,6 +12,9 @@ namespace Qodalis.Cli.Plugin.Databases;
 public sealed partial class CliDatabasesBuilder
 {
     internal List<(string Name, CliMigrationDatabaseOptions Options)> Databases { get; } = [];
+
+    /// <summary>Databases that are not listed as connections (the old single database of the plugin's old settings).</summary>
+    internal HashSet<string> Hidden { get; } = [];
 
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
     private static partial Regex DatabaseName();
@@ -57,9 +62,31 @@ public sealed partial class CliDatabasesBuilder
 /// <summary>Adds the databases plugin to the CLI server.</summary>
 public static class CliDatabasesExtensions
 {
-    private sealed class State
+    /// <summary>What the databases of a server share: the builder, the connections the plugin reads and what it applies at start.</summary>
+    internal sealed class State
     {
         public CliDatabasesBuilder Builder { get; } = new();
+
+        /// <summary>The plugin's view of the connections (it reads them while it registers); null: the started service only.</summary>
+        public CliPluginConnections? Connections { get; set; }
+
+        /// <summary>The connection the migrations folder and "apply on startup" apply to.</summary>
+        public CliDatabasesTarget? Target { get; set; }
+
+        /// <summary>The service, once the container built it.</summary>
+        public CliDatabases? Instance { get; set; }
+    }
+
+    internal static State StateOf(CliBuilder builder)
+    {
+        var state = builder.Services.FirstOrDefault(d => d.ServiceType == typeof(State))?.ImplementationInstance as State;
+        if (state == null)
+        {
+            state = new State();
+            builder.Services.AddSingleton(state);
+            Register(builder, state);
+        }
+        return state;
     }
 
     /// <summary>
@@ -78,14 +105,7 @@ public static class CliDatabasesExtensions
     /// </example>
     public static CliBuilder AddDatabases(this CliBuilder builder, Action<CliDatabasesBuilder> configure)
     {
-        var state = builder.Services.FirstOrDefault(d => d.ServiceType == typeof(State))?.ImplementationInstance as State;
-        if (state == null)
-        {
-            state = new State();
-            builder.Services.AddSingleton(state);
-            Register(builder, state);
-        }
-        configure(state.Builder);
+        configure(StateOf(builder).Builder);
         return builder;
     }
 
@@ -101,11 +121,19 @@ public static class CliDatabasesExtensions
         builder.AddRoutePermission(CliDatabasesController.Prefix, DatabasesPermissions.Read, DatabasesPermissions.Migrate);
 
         builder.Services.AddHttpContextAccessor();
-        builder.Services.AddSingleton(sp => new CliDatabases(
-            state.Builder.Databases.Select(d => new CliMigrationRunner(d.Name, d.Options, sp)).ToList(), sp));
+        builder.Services.AddSingleton(sp =>
+        {
+            var databases = new CliDatabases(
+                state.Builder.Databases.Select(d => new CliMigrationRunner(d.Name, d.Options, sp)).ToList(), sp,
+                state.Connections ?? new CliPluginConnections(() => builder.Connections, () => []), state.Builder.Hidden);
+            state.Instance = databases;
+            return databases;
+        });
+        // The databases added in code are listed as opaque connections once the connections service can take them
+        builder.OnConnectionsStarted(_ => state.Instance?.Announce());
         builder.AddProcessor<CliDatabasesCommandProcessor>();
         builder.Services.AddMcpToolProvider<DatabasesMcpToolProvider>();
-        builder.Services.AddHostedService<MigrationsStartupService>();
+        builder.Services.AddHostedService(sp => new MigrationsStartupService(sp.GetRequiredService<CliDatabases>(), state.Target, sp.GetService<ILoggerFactory>()?.CreateLogger<CliDatabases>()));
         // The flow step databases.query, collected by the flows plugin when it is mounted (this plugin does not reference it)
         builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowStepProvider>(sp => new DatabasesFlowSteps(() => sp.GetRequiredService<CliDatabases>()));
 
@@ -114,29 +142,85 @@ public static class CliDatabasesExtensions
     }
 }
 
+/// <summary>
+/// What the databases plugin applies to the connection its <c>connection</c> setting names: the migrations folder (<see cref="Folder"/>, a source <c>app</c>) and, with <see cref="Apply"/>,
+/// the pending migrations at start.
+/// </summary>
+/// <param name="Name">The connection's name: the setting's value, else the default <c>sql</c> connection; null while there is none.</param>
+/// <param name="Folder">The folder of <c>NNNN_name.up.sql</c> files, or null.</param>
+/// <param name="Apply">Apply the pending migrations when the server starts.</param>
+internal sealed record CliDatabasesTarget(Func<string?> Name, string? Folder, bool Apply);
+
 /// <summary>Applies the pending migrations of the databases marked <c>ApplyOnStartup</c> before the server takes requests.</summary>
-internal sealed class MigrationsStartupService(CliDatabases databases) : IHostedService
+internal sealed class MigrationsStartupService(CliDatabases databases, CliDatabasesTarget? target = null, ILogger? logger = null) : IHostedService
 {
     private readonly CancellationTokenSource _stopping = new();
+    private readonly CancellationTokenSource _shutdown = new();
     private Task _probe = Task.CompletedTask;
+    private Task _deferred = Task.CompletedTask;
 
     /// <summary>How long the start-up probe waits for a database to open a session.</summary>
     internal static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(15);
 
+    /// <summary>How long the migrations of a connection that cannot be read yet (a shared settings store) wait for the connections service.</summary>
+    internal static readonly TimeSpan ConnectionsTimeout = TimeSpan.FromSeconds(60);
+
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         await databases.ApplyOnStartupAsync(cancellationToken);
+        if (target != null && (target.Folder != null || target.Apply)) await ApplyToTargetAsync(mayDefer: true, cancellationToken);
         // The stores of other plugins reach their database through their own connections, which the health entries do not see: one session per database says whether it answers
         _stopping.CancelAfter(ProbeTimeout);
         _probe = Task.Run(() => databases.ProbeAsync(_stopping.Token));
     }
 
+    /// <summary>The migrations folder and "apply on startup" go to the chosen connection only.</summary>
+    private async Task ApplyToTargetAsync(bool mayDefer, CancellationToken ct)
+    {
+        var name = target!.Name();
+        var runner = name == null ? null : databases.Database(name);
+        if (name == null || runner == null)
+        {
+            // The records of a shared settings store cannot be read while the server registers its services: wait for the service, without holding the start up
+            if (!databases.ConnectionsReady && mayDefer)
+            {
+                _deferred = Task.Run(() => ApplyWhenConnectionsAsync(_shutdown.Token));
+                return;
+            }
+            logger?.LogWarning("databases: the migrations folder or apply on startup is set but the connection it applies to ({Name}) does not exist: nothing was applied", name ?? "none");
+            return;
+        }
+        if (target.Folder != null) databases.SetSources(name, [new CliSqlFolderMigrationSource(target.Folder, "app")]);
+        if (!target.Apply) return;
+        var run = await databases.RunAsync(name, "up", new CliMigrationRunOptions { Trigger = "startup", Wait = true }, ct);
+        if (run.Status == "failed") throw new InvalidOperationException($"migrations of {name} failed: {run.Error}");
+    }
+
+    private async Task ApplyWhenConnectionsAsync(CancellationToken ct)
+    {
+        try
+        {
+            var limit = DateTime.UtcNow + ConnectionsTimeout;
+            while (!databases.ConnectionsReady && DateTime.UtcNow < limit) await Task.Delay(100, ct);
+            await ApplyToTargetAsync(mayDefer: false, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            // the server is stopping
+        }
+        catch (Exception ex)
+        {
+            logger?.LogError("databases: the migrations of the chosen connection were not applied: {Error}", Qodalis.Cli.Secrets.CliLogSafe.Message(ex));
+        }
+    }
+
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         _stopping.Cancel();
+        _shutdown.Cancel();
         try
         {
-            await _probe.WaitAsync(cancellationToken);
+            await Task.WhenAll(_probe, _deferred).WaitAsync(cancellationToken);
         }
         catch (Exception)
         {

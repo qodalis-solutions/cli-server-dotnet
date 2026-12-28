@@ -105,9 +105,11 @@ internal sealed class CliSecretsRuntime
     /// reference is resolved through a read-only copy of the vault over the records file (the store plugin settings are written to while the settings are kept in
     /// memory); a shared store cannot be read this early: the reference stays unresolved (null).
     /// </summary>
-    public string? BootResolve(string stored)
+    public string? BootResolve(string stored) => CliSecretReferences.IsReference(stored) ? BootVault()?.Resolve(stored) : stored;
+
+    /// <summary>The read-only copy of the vault <see cref="BootResolve"/> reads through; null for a shared store (it cannot be read this early) or a vault that did not open.</summary>
+    internal CliSecrets? BootVault()
     {
-        if (!CliSecretReferences.IsReference(stored)) return stored;
         lock (this)
         {
             if (!_bootTried)
@@ -128,7 +130,7 @@ internal sealed class CliSecretsRuntime
                     _boot = null;
                 }
             }
-            return _boot?.Resolve(stored);
+            return _boot;
         }
     }
 

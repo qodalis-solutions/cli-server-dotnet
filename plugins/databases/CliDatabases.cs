@@ -2,7 +2,10 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Audit;
+using Qodalis.Cli.Abstractions.Connections;
 using Qodalis.Cli.Abstractions.Events;
+using Qodalis.Cli.Connections;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Databases;
 
@@ -47,31 +50,63 @@ public sealed class CliDatabaseSummary
     /// <summary>Set when the database could not be read (down, wrong credentials).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Error { get; init; }
+
+    /// <summary>False for a SQL connection nobody looked into yet: it is listed by name, its migration counts are not read (it is opened when someone opens it); left out once it is open.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Opened { get; init; }
 }
 
+/// <summary>A SQL connection as the list shows it (<see cref="CliDatabases.SqlConnections"/>).</summary>
+/// <param name="Name">The connection's name.</param>
+/// <param name="Dialect">Its dialect (<c>postgres</c>, <c>mysql</c>, <c>mssql</c>, <c>sqlite</c>).</param>
+/// <param name="Opaque">Registered as a live object in code (no fields to show).</param>
+/// <param name="Opened">A runner exists (registered in code, or opened by a first call).</param>
+/// <param name="IsDefault">The default of the <c>sql</c> kind.</param>
+public sealed record CliSqlConnectionListing(string Name, string Dialect, bool Opaque, bool Opened, bool IsDefault);
+
 /// <summary>
-/// The registered databases: their stats, and what happens around a migration run: the
-/// <c>databases:migration-run</c> event (audience <c>databases:read</c>) and the audit entry (<c>migrations.up</c> /
-/// <c>migrations.down</c>).
+/// The databases: the ones added in code (<see cref="CliDatabasesExtensions.AddDatabases"/>) and the SQL connections of the server (stored, or declared in code), opened on first use
+/// (<see cref="Database"/>) with the ADO.NET driver of their dialect and kept until the connection changes or goes away. Their stats, and what happens around a migration run: the
+/// <c>databases:migration-run</c> event (audience <c>databases:read</c>) and the audit entry (<c>migrations.up</c> / <c>migrations.down</c>).
 /// </summary>
-public sealed class CliDatabases
+public sealed class CliDatabases : IDisposable
 {
     /// <summary>The event published after every migration run.</summary>
     public const string RunEvent = "databases:migration-run";
 
-    private readonly Dictionary<string, CliMigrationRunner> _runners;
+    private readonly object _lock = new();
+    private readonly OrderedDictionary<string, CliMigrationRunner> _runners;
+    private readonly HashSet<string> _opened = [];
+    private readonly HashSet<string> _announced = [];
+    private readonly HashSet<string> _hidden;
+    private readonly Dictionary<string, List<ICliMigrationSource>> _pendingSources = [];
     private readonly IServiceProvider _services;
+    private readonly CliPluginConnections _connections;
     private readonly ILogger<CliDatabases>? _logger;
+    private IDisposable? _subscription;
 
-    public CliDatabases(IEnumerable<CliMigrationRunner> runners, IServiceProvider services)
+    /// <param name="runners">The databases added in code.</param>
+    /// <param name="services">The server's services.</param>
+    /// <param name="connections">The server's connections (without: only the databases in <paramref name="runners"/> exist).</param>
+    /// <param name="hidden">Databases of <paramref name="runners"/> that are not listed as connections (the old single database of the plugin's old settings: the upgrade turns it into a stored connection of the same name).</param>
+    public CliDatabases(IEnumerable<CliMigrationRunner> runners, IServiceProvider services, CliPluginConnections? connections = null, IEnumerable<string>? hidden = null)
     {
-        _runners = runners.ToDictionary(r => r.Name);
+        _runners = new OrderedDictionary<string, CliMigrationRunner>();
+        foreach (var runner in runners) _runners[runner.Name] = runner;
         _services = services;
+        _connections = connections ?? new CliPluginConnections(() => null, () => []);
+        _hidden = [.. hidden ?? []];
         _logger = services.GetService<ILogger<CliDatabases>>();
         ListInHealth();
+        Announce();
     }
 
     private static readonly Dictionary<string, string> DialectLabels = new() { ["postgres"] = "PostgreSQL", ["mysql"] = "MySQL", ["mssql"] = "SQL Server", ["sqlite"] = "SQLite" };
+
+    private List<CliMigrationRunner> Snapshot()
+    {
+        lock (_lock) return [.. _runners.Values];
+    }
 
     /// <summary>
     /// Lists every database as <c>databases:&lt;name&gt;</c> in the health list (contract 37): <c>unknown</c> until a session was opened on it (the start-up probe, a migration run,
@@ -81,29 +116,113 @@ public sealed class CliDatabases
     /// </summary>
     private void ListInHealth()
     {
+        foreach (var runner in Snapshot()) RegisterHealth(runner);
+    }
+
+    private void RegisterHealth(CliMigrationRunner runner)
+    {
         var health = _services.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>();
-        foreach (var runner in _runners.Values)
+        string? label = null;
+        try
         {
-            string? label = null;
-            try
-            {
-                label = DialectLabels.GetValueOrDefault(runner.Dialect, runner.Dialect);
-            }
-            catch (Exception)
-            {
-                // a missing driver: the entry is listed without it and fails on its first use
-            }
-            runner.Health = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(health, $"databases:{runner.Name}", $"Database: {runner.Name}", label);
+            label = DialectLabels.GetValueOrDefault(runner.Dialect, runner.Dialect);
         }
+        catch (Exception)
+        {
+            // a missing driver: the entry is listed without it and fails on its first use
+        }
+        runner.Health = Qodalis.Cli.Abstractions.Health.CliPluginHealth.Register(health, $"databases:{runner.Name}", $"Database: {runner.Name}", label);
     }
 
     /// <summary>
-    /// Opens (and closes) one session on every database, so each health entry says whether it can be reached; the failure is on the entry, never thrown. Run in the background at
-    /// start, so a database that does not answer never delays the server.
+    /// Lists the databases added in code as opaque <c>sql</c> connections of their dialect (a live object: no fields) once the connections service started, and starts listening to its
+    /// changes. A database whose name is a stored connection's is not listed (a warning says so, the connection keeps its name). Run again by the server when the service starts.
+    /// </summary>
+    internal void Announce()
+    {
+        if (!_connections.Ready) return;
+        EnsureSubscribed();
+        foreach (var runner in Snapshot())
+        {
+            lock (_lock)
+            {
+                if (_opened.Contains(runner.Name) || _hidden.Contains(runner.Name) || _announced.Contains(runner.Name)) continue;
+            }
+            if (_connections.Get(runner.Name) != null)
+            {
+                _logger?.LogWarning("databases: the database {Name} added in code has the name of a connection: it is not listed as a connection of its own", runner.Name);
+                lock (_lock) _announced.Add(runner.Name);
+                continue;
+            }
+            string dialect;
+            try
+            {
+                dialect = runner.Dialect;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogDebug("databases: the database {Name} added in code is not listed as a connection: {Error}", runner.Name, CliLogSafe.Message(ex));
+                continue;
+            }
+            try
+            {
+                _connections.RegisterExternal(runner.Name, dialect, "sql", CliConnectionOrigins.Code, opaque: true);
+                lock (_lock) _announced.Add(runner.Name);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning("databases: the database {Name} could not be listed as a connection: {Error}", runner.Name, CliLogSafe.Message(ex));
+            }
+        }
+    }
+
+    /// <summary>Starts listening to the connections' changes (once, as soon as the service started: a plugin reads its connection before that).</summary>
+    private void EnsureSubscribed()
+    {
+        if (_subscription != null || !_connections.Ready) return;
+        lock (_lock)
+        {
+            if (_subscription != null) return;
+            _subscription = _connections.OnChange((name, change) =>
+            {
+                if (change is CliConnectionChanges.Updated or CliConnectionChanges.Deleted) CloseOpened(name);
+            });
+        }
+    }
+
+    /// <summary>Drops the runner opened for a stored connection that changed or went away: the next call opens it again (or finds nothing).</summary>
+    private void CloseOpened(string name)
+    {
+        CliMigrationRunner? runner;
+        lock (_lock)
+        {
+            if (!_opened.Remove(name)) return;
+            _runners.Remove(name, out runner);
+        }
+        runner?.Health?.Unregister();
+    }
+
+    /// <summary>The migration sources a stored connection's runner gets whenever it is opened, and now when it is open (a database added in code gets them now).</summary>
+    internal void SetSources(string name, IReadOnlyList<ICliMigrationSource> sources)
+    {
+        lock (_lock)
+        {
+            _pendingSources[name] = [.. sources];
+            if (_runners.TryGetValue(name, out var runner))
+                foreach (var source in sources) runner.AddSource(source);
+        }
+    }
+
+    /// <summary>Whether the connections service started (a stored connection can be resolved by name).</summary>
+    internal bool ConnectionsReady => _connections.Ready;
+
+    /// <summary>
+    /// Opens one session on every database, so each health entry says whether it can be reached; the failure is on the entry, never thrown. Run in the
+    /// background at start, so a database that does not answer never delays the server.
     /// </summary>
     public async Task ProbeAsync(CancellationToken ct = default)
     {
-        await Task.WhenAll(_runners.Values.Select(async runner =>
+        await Task.WhenAll(Snapshot().Select(async runner =>
         {
             try
             {
@@ -120,20 +239,120 @@ public sealed class CliDatabases
     /// <summary>Takes the entries out of the health list (the plugin stops).</summary>
     internal void ClearHealth()
     {
-        foreach (var runner in _runners.Values) runner.Health?.Unregister();
+        foreach (var runner in Snapshot()) runner.Health?.Unregister();
     }
 
-    public IReadOnlyList<CliMigrationRunner> Databases => _runners.Values.ToList();
+    /// <summary>Stops listening to the connections.</summary>
+    public void Dispose()
+    {
+        _subscription?.Dispose();
+        _subscription = null;
+    }
 
-    public CliMigrationRunner? Database(string name) => _runners.GetValueOrDefault(name);
+    /// <summary>The runners there are now: the databases added in code and the stored connections opened so far (see <see cref="SqlConnections"/> for all of them).</summary>
+    public IReadOnlyList<CliMigrationRunner> Databases => Snapshot();
+
+    /// <summary>The name of the default <c>sql</c> connection; without one, the only database there is.</summary>
+    public string? DefaultName()
+    {
+        if (_connections.DefaultOf("sql")?.Name is { Length: > 0 } fromConnections) return fromConnections;
+        var all = SqlConnections();
+        return all.Count == 1 ? all[0].Name : null;
+    }
+
+    /// <summary>
+    /// Every SQL connection by name, without opening any: the databases added in code (first, in the order they were added), then the stored ones by name.
+    /// </summary>
+    public IReadOnlyList<CliSqlConnectionListing> SqlConnections()
+    {
+        EnsureSubscribed();
+        var records = _connections.Ready ? _connections.List(kind: "sql").Items.ToDictionary(r => r.Name) : [];
+        var output = new OrderedDictionary<string, CliSqlConnectionListing>();
+        List<(CliMigrationRunner Runner, bool Opened)> runners;
+        lock (_lock) runners = [.. _runners.Values.Select(r => (r, _opened.Contains(r.Name)))];
+        foreach (var (runner, opened) in runners)
+        {
+            if (opened) continue;
+            string dialect;
+            try
+            {
+                dialect = runner.Dialect;
+            }
+            catch (Exception)
+            {
+                dialect = "unknown";
+            }
+            records.TryGetValue(runner.Name, out var record);
+            output[runner.Name] = new CliSqlConnectionListing(runner.Name, dialect, record == null || record.Opaque, true, record?.IsDefault == true);
+        }
+        foreach (var record in records.Values)
+            if (!output.ContainsKey(record.Name))
+                output[record.Name] = new CliSqlConnectionListing(record.Name, record.Type, record.Opaque, runners.Any(r => r.Runner.Name == record.Name), record.IsDefault);
+        return [.. output.Values];
+    }
+
+    /// <summary>
+    /// The migration runner of a database: one added in code, or a stored <c>sql</c> connection opened now (on the first call, then kept). No name: the default <c>sql</c> connection.
+    /// Null for an unknown name (or a connection that is not a SQL one).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The connection's driver is not installed (the message names the package).</exception>
+    /// <exception cref="CliMigrationException">The connection cannot be opened (500).</exception>
+    public CliMigrationRunner? Database(string? name = null)
+    {
+        EnsureSubscribed();
+        var target = name ?? DefaultName();
+        if (target == null) return null;
+        lock (_lock)
+        {
+            if (_runners.TryGetValue(target, out var known)) return known;
+            return Open(target);
+        }
+    }
+
+    private CliMigrationRunner? Open(string name)
+    {
+        var resolved = _connections.Resolve(name, "sql");
+        if (resolved == null || resolved.Opaque) return null;
+        if (string.IsNullOrEmpty(resolved.ConnectionString)) throw new CliMigrationException($"the connection {name} has no connection string to open", 500);
+        var dialect = resolved.Type;
+        var connectionString = resolved.ConnectionString;
+        // A driver that is not installed says so as it is (it names the package); anything else the driver says may quote the connection
+        var options = new CliMigrationDatabaseOptions().UseConnection(_ =>
+        {
+            try
+            {
+                return CliDbConnections.Create(dialect, connectionString);
+            }
+            catch (Exception ex) when (ex is not InvalidOperationException)
+            {
+                throw new CliMigrationException($"could not open the database {name}: {CliLogSafe.Message(ex)}", 500);
+            }
+        });
+        if (_pendingSources.TryGetValue(name, out var sources)) foreach (var source in sources) options.WithSource(source);
+        var runner = new CliMigrationRunner(name, options, _services);
+        _runners[name] = runner;
+        _opened.Add(name);
+        RegisterHealth(runner);
+        return runner;
+    }
 
     /// <summary>The database, or a 404 <see cref="CliMigrationException"/>.</summary>
     public CliMigrationRunner Require(string name) =>
         Database(name) ?? throw new CliMigrationException($"unknown database: {name}", 404);
 
-    /// <summary>Every database with its counts, last run and size; a database that cannot be read carries its error.</summary>
-    public async Task<List<CliDatabaseSummary>> OverviewAsync(CancellationToken ct = default) =>
-        (await Task.WhenAll(_runners.Values.Select(db => SummarizeAsync(db, ct)))).ToList();
+    /// <summary>Every SQL connection: the opened ones with their migration counts, last run and size, the others by name only (<c>Opened</c> false); a database that cannot be read carries its error.</summary>
+    public async Task<List<CliDatabaseSummary>> OverviewAsync(CancellationToken ct = default)
+    {
+        var listing = SqlConnections();
+        return (await Task.WhenAll(listing.Select(async c =>
+        {
+            CliMigrationRunner? runner;
+            lock (_lock) runner = _runners.GetValueOrDefault(c.Name);
+            return runner != null
+                ? await SummarizeAsync(runner, ct)
+                : new CliDatabaseSummary { Name = c.Name, Dialect = c.Dialect, Sources = [], Opened = false };
+        }))).ToList();
+    }
 
     /// <summary>One database's counts, last run and size, or its error.</summary>
     public Task<CliDatabaseSummary> SummaryAsync(string name, CancellationToken ct = default) => SummarizeAsync(Require(name), ct);
@@ -261,7 +480,7 @@ public sealed class CliDatabases
     public async Task<List<CliMigrationRun>> ApplyOnStartupAsync(CancellationToken ct = default)
     {
         var runs = new List<CliMigrationRun>();
-        foreach (var db in _runners.Values.Where(r => r.ApplyOnStartup))
+        foreach (var db in Snapshot().Where(r => r.ApplyOnStartup))
         {
             var run = await RunAsync(db.Name, "up", new CliMigrationRunOptions { Trigger = "startup", Wait = true }, ct);
             runs.Add(run);

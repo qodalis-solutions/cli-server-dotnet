@@ -48,15 +48,18 @@ public sealed class CliConnectionHook(CliConnections connections) : ICliConfigCo
 }
 
 /// <summary>What a plugin gets: reads of the connections, and its own <c>connection</c> settings resolved. Usable from the moment the plugin registers (reads answer nothing until the service started).</summary>
-public sealed class CliPluginConnections(Func<CliConnections?> service, Func<IReadOnlyList<CliStoredConfigProvider>> ownProviders)
+public sealed class CliPluginConnections(Func<CliConnections?> service, Func<IReadOnlyList<CliStoredConfigProvider>> ownProviders, Func<CliConnections?>? boot = null)
 {
     private CliConnections? Started => service();
 
+    /// <summary>The started service, else the read-only copy the plugins read while they register (see <c>CliBuilder.BootConnections</c>).</summary>
+    private CliConnections? Reading => Started ?? boot?.Invoke();
+
     public bool Ready => Started != null;
 
-    public CliResolvedConnection? Resolve(string? name = null, string? kind = null, IReadOnlyList<string>? types = null) => Started?.Resolve(name, kind, types);
-    public CliConnectionRecord? Get(string name) => Started?.Get(name);
-    public CliConnectionRecord? DefaultOf(string kind) => Started?.DefaultOf(kind);
+    public CliResolvedConnection? Resolve(string? name = null, string? kind = null, IReadOnlyList<string>? types = null) => Reading?.Resolve(name, kind, types);
+    public CliConnectionRecord? Get(string name) => Reading?.Get(name);
+    public CliConnectionRecord? DefaultOf(string kind) => Reading?.DefaultOf(kind);
     public (IReadOnlyList<CliConnectionRecord> Items, int Total) List(int? page = null, int? size = null, string? q = null, string? kind = null, string? type = null) =>
         Started?.List(page, size, q, kind, type) ?? ([], 0);
     public void RegisterExternal(string name, string type, string kind, string origin, bool opaque = false, System.Text.Json.Nodes.JsonObject? settings = null, bool isDefault = false, string? description = null) =>
@@ -69,7 +72,7 @@ public sealed class CliPluginConnections(Func<CliConnections?> service, Func<IRe
         foreach (var provider in ownProviders())
         {
             var setting = provider.ConnectionSettings().FirstOrDefault(s => s.Key == key && (section == null || s.Section == section));
-            if (setting != null) return Started?.ResolveDeclared(setting.Connection, setting.Value);
+            if (setting != null) return Reading?.ResolveDeclared(setting.Connection, setting.Value);
         }
         return null;
     }

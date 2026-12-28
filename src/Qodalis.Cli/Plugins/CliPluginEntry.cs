@@ -159,7 +159,7 @@ public sealed class CliPluginContext
         ServerDataDir = serverDataDir;
         Restart = restart;
         _settings = settings;
-        Connections = new Qodalis.Cli.Connections.CliPluginConnections(() => builder.Connections, () => { lock (_ownProviders) return [.. _ownProviders]; });
+        Connections = new Qodalis.Cli.Connections.CliPluginConnections(() => builder.Connections, () => { lock (_ownProviders) return [.. _ownProviders]; }, () => builder.BootConnections());
     }
 
     /// <summary>The store of the plugins' own settings file (the plugin settings store): a plugin keeps small state of its own in it, such as the groups an events transport paused. Null for a context made without one.</summary>
@@ -304,6 +304,21 @@ public sealed class CliPluginContext
     }
 
     /// <summary>
+    /// What an older version of the plugin kept under <paramref name="key"/>, read now (the upgrade step runs once the server started, so for the first run after an upgrade the old
+    /// keys are still stored): the stored value of the old key (a reference to the vault resolved), else the option the host passed in code under that key; empty when there is none.
+    /// </summary>
+    public string OldSetting(CliStoredConfigProvider provider, string key, string section = "settings")
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        var stored = provider.ReadStoredAsync(section).GetAwaiter().GetResult().Values;
+        string Text(System.Text.Json.Nodes.JsonNode? node) => node is System.Text.Json.Nodes.JsonValue v ? (v.TryGetValue<string>(out var s) ? s : v.ToJsonString().Trim('"')).Trim() : "";
+        var value = stored.TryGetValue(key, out var raw) ? Text(raw) : "";
+        if (value.Length > 0)
+            return Qodalis.Cli.Abstractions.Secrets.CliSecretReferences.IsReference(value) ? Builder.SecretsRuntime?.BootResolve(value) ?? "" : value;
+        return Options.TryGetPropertyValue(key, out var code) && code is not System.Text.Json.Nodes.JsonObject ? Text(code) : "";
+    }
+
+    /// <summary>
     /// Settings needed while the services are registered (a config store's own connection, a database's): kept in
     /// <c>&lt;data dir&gt;/plugin-settings.json</c> (never in the store they may set up) and read now, so
     /// <c>provider.GetValue</c> already returns the saved values. A change applies after a restart.
@@ -318,6 +333,7 @@ public sealed class CliPluginContext
         // A secret setting kept in the vault as a reference (a database connection) is read now, before the vault started
         if (Builder.SecretsRuntime is { } vault) provider.SetSecretResolver(new Qodalis.Cli.Secrets.CliBootSecretResolver(vault));
         provider.AttachStoreAsync(store).GetAwaiter().GetResult();
+        lock (_ownProviders) _ownProviders.Add(provider);
         return provider;
     }
 }
