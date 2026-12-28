@@ -114,3 +114,79 @@ public sealed class ConnectionUpgradeHostTests
         }
     }
 }
+
+/// <summary>A plugin reads its connection while it registers, before the connections service started (the boot read of the records file and the vault).</summary>
+[Collection(ProcessEnvironment.Collection)]
+public sealed class ConnectionsBootReadTests
+{
+    private sealed class Reader(Action<CliPluginContext, CliStoredConfigProvider> read) : ICliPluginEntry
+    {
+        public void Register(CliPluginContext context) =>
+            read(context, context.BootSettings(new CliPluginSettingsOptions { Id = "boot-reader", Title = "Reader", Sections = ProbeSections() }));
+
+        private static List<CliConfigSectionDefinition> ProbeSections() =>
+        [
+            new() { Id = "settings", Settings = [new() { Key = "connection", Type = CliConfigEntryTypes.Connection, Connection = new CliConfigConnectionDeclaration { Kind = "sql" } }] },
+        ];
+    }
+
+    private static async Task StartAndStop(string dir, Action<CliBuilder> configure, Func<CliBuilder, Task>? after = null)
+    {
+        CliBuilder builder = null!;
+        var host = await UsersTestHost.StartAsync(configureCli: cli =>
+        {
+            builder = cli;
+            cli.ConfigureServerPlugins(o => o.DataDir = dir);
+            configure(cli);
+        });
+        try { if (after != null) await after(builder); }
+        finally
+        {
+            builder.Connections?.Stop();
+            host.Service<CliSecrets>().Stop();
+            await host.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task AStoredConnection_WithASecretField_ResolvesWhileThePluginRegisters_AndTheDefaultOfItsKindToo()
+    {
+        using var dir = new SecretsTempDir();
+        await StartAndStop(dir.Path, _ => { }, async b =>
+        {
+            await b.Connections!.CreateAsync(new CliConnectionInput
+            {
+                Name = "main", Type = "postgres", Settings = new JsonObject { ["host"] = "db.example.com", ["database"] = "app", ["username"] = "u", ["password"] = "p@ss,w;rd\"1" },
+            });
+        });
+        CliResolvedConnection? named = null, byDefault = null;
+        string? setting = null, failure = null;
+        await StartAndStop(dir.Path, cli => cli.AddPlugin(new Reader((context, provider) =>
+        {
+            byDefault = context.Connections.ForSetting("connection");
+            try { provider.UpdateAsync("settings", new Dictionary<string, JsonNode?> { ["connection"] = "main" }, null, CliConfigContext.For(null, "test")).GetAwaiter().GetResult(); }
+            catch (Exception e) { failure = e.ToString(); }
+            named = context.Connections.ForSetting("connection");
+            setting = provider.GetValue("settings", "connection")?.GetValue<string>();
+        }), null, "boot-reader"));
+        Assert.True(failure == null, failure);
+        Assert.True(File.Exists(Path.Combine(dir.Path, "connections.json")), "connections.json: " + string.Join(",", Directory.GetFileSystemEntries(dir.Path).Select(Path.GetFileName)));
+        Assert.Equal("main", setting);
+        Assert.True(byDefault?.Name == "main", $"default: {byDefault?.Name}; named: {named?.Name}; files: {string.Join(",", Directory.GetFileSystemEntries(dir.Path).Select(Path.GetFileName))}; connections.json: {File.ReadAllText(Path.Combine(dir.Path, "connections.json"))}");
+        Assert.Equal("main", named?.Name);
+        Assert.Equal("Host=db.example.com;Port=5432;Database=app;Username=u;Password=\"p@ss,w;rd\"\"1\";SSL Mode=Disable", named?.ConnectionString);
+    }
+
+    [Fact]
+    public async Task ACodeConnection_DeclaredBeforeThePluginRegisters_ResolvesWhileItRegisters()
+    {
+        using var dir = new SecretsTempDir();
+        CliResolvedConnection? resolved = null;
+        await StartAndStop(dir.Path, cli =>
+        {
+            cli.AddConnection("code-db", "postgres", settings: new JsonObject { ["host"] = "h", ["database"] = "d" });
+            cli.AddPlugin(new Reader((context, _) => resolved = context.Connections.Resolve("code-db")), null, "boot-reader");
+        });
+        Assert.Equal("Host=h;Port=5432;Database=d;SSL Mode=Disable", resolved?.ConnectionString);
+    }
+}

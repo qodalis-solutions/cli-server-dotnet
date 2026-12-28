@@ -27,8 +27,21 @@ public static class CliDbConnections
         if (!Drivers.TryGetValue(dialect, out var d)) throw new InvalidOperationException($"unknown dialect: {dialect} ({string.Join(", ", Dialects)})");
         // The copy this plugin's load context sees, never another plugin's
         var assembly = Qodalis.Cli.Plugins.CliPluginLoadContext.FindAssembly(d.Assembly, typeof(CliDbConnections).Assembly);
-        var type = assembly?.GetType(d.Type)
-            ?? throw new InvalidOperationException($"the {dialect} driver is not installed ({CliDatabaseDrivers.InstallHint(dialect, d.Assembly)})");
+        var type = assembly?.GetType(d.Type) ?? throw new CliDriverMissingException(dialect, d.Assembly);
         return (DbConnection)Activator.CreateInstance(type, connectionString)!;
     }
+}
+
+/// <summary>
+/// The ADO.NET driver of a dialect is not installed: the message names the package and how to get it (the dialect's driver plugin, or the package in the host). An
+/// <see cref="InvalidOperationException"/>, as before.
+/// </summary>
+public sealed class CliDriverMissingException(string dialect, string package)
+    : InvalidOperationException($"the {dialect} driver is not installed ({CliDatabaseDrivers.InstallHint(dialect, package)})")
+{
+    /// <summary>The dialect whose driver is missing.</summary>
+    public string Dialect { get; } = dialect;
+
+    /// <summary>The driver package (<c>Npgsql</c>, <c>MySqlConnector</c>, <c>Microsoft.Data.SqlClient</c>, <c>Microsoft.Data.Sqlite</c>).</summary>
+    public string Package { get; } = package;
 }

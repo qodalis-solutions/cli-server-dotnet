@@ -179,8 +179,7 @@ public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputComma
     {
         var name = CliValueHelpers.GetPositionalText(command)?.Trim();
         if (!string.IsNullOrEmpty(name)) return name;
-        var all = Databases.Databases;
-        return all.Count == 1 ? all[0].Name : null;
+        return Databases.DefaultName();
     }
 
     private static string? Arg(CliProcessCommand command, string name) =>
@@ -279,7 +278,7 @@ public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputComma
             var limit = LimitOf(command, 20, 100);
             if (limit.Error != null) return Fail(output, limit.Error);
             var name = DatabaseOf(command);
-            if (name == null) return Fail(output, $"Error: name the database: {string.Join(", ", Databases.Databases.Select(d => d.Name))}");
+            if (name == null) return Fail(output, $"Error: name the database: {string.Join(", ", Databases.SqlConnections().Select(d => d.Name))}");
             var db = Databases.Database(name);
             if (db == null) return Fail(output, $"Error: unknown database: {name}");
             var page = await db.RunsAsync(limit.Value, 0, ct);
