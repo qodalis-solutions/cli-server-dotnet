@@ -50,6 +50,8 @@
     <None Include="identity-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- The data explorer's shared vectors (a copy of web-cli docs/superpowers/specs/2026-12-26-data-explorer-vectors.json, run by every server), in data-explorer-fixtures/ -->
     <None Include="data-explorer-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The connections and secrets shared vectors (a byte copy of cli-server-node src/__tests__/fixtures/2026-12-28-connections-and-secrets-vectors.json, never edited), in connections-and-secrets-fixtures/ -->
+    <None Include="connections-and-secrets-fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- Report definitions embedded in this assembly (the embedded definition source's test) -->
     <EmbeddedResource Include="reports-embedded\*.report.json" LogicalName="reports-embedded.%(Filename)%(Extension)" />
     <EmbeddedResource Include="flows-vectors\*.json" LogicalName="flows-vectors.%(Filename)%(Extension)" />
