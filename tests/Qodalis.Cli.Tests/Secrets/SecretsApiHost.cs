@@ -9,6 +9,22 @@ namespace Qodalis.Cli.Tests.Secrets;
 /// <summary>A protected server (the users plugin) with a temporary data folder and accounts that hold different secrets permissions.</summary>
 internal sealed class SecretsApiHost : IAsyncDisposable
 {
+    /// <summary>The audit store of the server: the in-memory one, that can be told to fail.</summary>
+    public sealed class SwitchableAuditStore : IAuditStore
+    {
+        private readonly Qodalis.Cli.Plugin.Audit.InMemoryAuditStore _inner = new();
+
+        public volatile bool Fail;
+
+        public Task LogAsync(AuditEntry entry) => Fail ? throw new InvalidOperationException("audit store down") : _inner.LogAsync(entry);
+
+        public Task<List<AuditEntry>> GetEntriesAsync(AuditQueryOptions? options = null) => _inner.GetEntriesAsync(options);
+
+        public Task ClearAsync() => _inner.ClearAsync();
+    }
+
+    public SwitchableAuditStore Audit { get; } = new();
+
     public const string V1 = "/api/v1/qcli";
 
     public SecretsTempDir Dir { get; }
@@ -24,7 +40,7 @@ internal sealed class SecretsApiHost : IAsyncDisposable
     public static async Task<SecretsApiHost> StartAsync(Action<CliBuilder>? configure = null, SecretsTempDir? dir = null, bool accounts = true)
     {
         var h = new SecretsApiHost(dir ?? new SecretsTempDir());
-        h.Host = await UsersTestHost.StartAsync(configureCli: cli =>
+        h.Host = await UsersTestHost.StartAsync(configure: o => o.SetAuditStore(_ => h.Audit), configureCli: cli =>
         {
             cli.ConfigureServerPlugins(o => o.DataDir = h.Dir.Path);
             configure?.Invoke(cli);

@@ -173,6 +173,34 @@ public sealed class CliConfigRegistry
         }
     }
 
+    private ICliConfigSecretResolver? _secretResolver;
+
+    /// <summary>The resolver that keeps the <c>secret</c> settings in the vault (null before the vault exists).</summary>
+    public ICliConfigSecretResolver? SecretResolver
+    {
+        get
+        {
+            lock (_lock) return _secretResolver;
+        }
+    }
+
+    /// <summary>
+    /// Gives every stored provider the resolver of the secrets vault: those registered so far now (they apply the references they hold again), those registered
+    /// later when they are added.
+    /// </summary>
+    public void SetSecretResolver(ICliConfigSecretResolver resolver)
+    {
+        ArgumentNullException.ThrowIfNull(resolver);
+        List<ICliConfigProvider> providers;
+        lock (_lock)
+        {
+            _secretResolver = resolver;
+            providers = [.. _providers];
+        }
+        foreach (var provider in providers)
+            if (provider is ICliConfigSecretResolvable resolvable) resolvable.SetSecretResolver(resolver);
+    }
+
     /// <summary>Gives the providers their store (once); providers added later get theirs when added.</summary>
     public void Start()
     {
@@ -211,6 +239,8 @@ public sealed class CliConfigRegistry
         if (provider is not ICliConfigStoreAttachable attachable) return;
         var store = Resolve(provider, attachable);
         _attached[provider.Id] = store;
+        // Before the stored values are applied, so a reference is resolved the first time
+        if (_secretResolver != null && provider is ICliConfigSecretResolvable resolvable) resolvable.SetSecretResolver(_secretResolver);
         Task loading;
         try
         {

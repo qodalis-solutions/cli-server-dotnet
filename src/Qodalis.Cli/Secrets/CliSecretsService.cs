@@ -180,6 +180,26 @@ public sealed class CliSecrets : ICliSecrets
 
     public Task<CliSecretInfo?> DescribeAsync(string name) => Task.FromResult(_records.TryGetValue(name, out var r) ? Info(r) : null);
 
+    /// <summary><see cref="DescribeAsync"/> without waiting (the records are in memory).</summary>
+    public CliSecretInfo? DescribeSync(string name) => _records.TryGetValue(name, out var r) ? Info(r) : null;
+
+    private readonly List<Func<string, IReadOnlyList<CliSecretUse>>> _usageProviders = [];
+
+    /// <summary>Adds a source of "who uses this secret": the settings (core) and the connections (a later task) each add theirs. Dispose the result to remove it.</summary>
+    public IDisposable AddUsageProvider(Func<string, IReadOnlyList<CliSecretUse>> provider)
+    {
+        lock (_usageProviders) _usageProviders.Add(provider);
+        return new Subscription(() => { lock (_usageProviders) _usageProviders.Remove(provider); });
+    }
+
+    /// <summary>The settings and connections that refer to the secret.</summary>
+    public IReadOnlyList<CliSecretUse> Usages(string name)
+    {
+        Func<string, IReadOnlyList<CliSecretUse>>[] providers;
+        lock (_usageProviders) providers = [.. _usageProviders];
+        return [.. providers.SelectMany(p => p(name))];
+    }
+
     public Task<CliSecretPage> ListAsync(CliSecretFilter? filter = null) => Task.FromResult(ListWhere(filter ?? new CliSecretFilter(), _ => true));
 
     private CliSecretPage ListWhere(CliSecretFilter filter, Func<CliSecretRecord, bool> visible)

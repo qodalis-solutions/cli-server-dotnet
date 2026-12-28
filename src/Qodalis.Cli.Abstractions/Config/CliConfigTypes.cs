@@ -177,6 +177,36 @@ public sealed class CliConfigEntry
 
     /// <summary>A hint for a richer input: <c>tags</c>, <c>cron</c>, <c>code</c>, <c>origins</c>, <c>textarea</c>, ...</summary>
     public string? Editor { get; init; }
+
+    /// <summary>A secret setting that points at a shared secret of the vault (<c>secret://&lt;name&gt;</c>): its name. Never set for a managed one.</summary>
+    public string? SecretRef { get; init; }
+}
+
+/// <summary>
+/// How a stored provider keeps its <c>secret</c> settings in the secrets vault (the server sets it once the vault exists, see
+/// <see cref="ICliConfigSecretResolvable"/>): the config store holds <c>secret://&lt;name&gt;</c>, never the value.
+/// </summary>
+public interface ICliConfigSecretResolver
+{
+    /// <summary>The value a stored string stands for: a reference gives the secret's value (null when missing or unreadable), anything else itself.</summary>
+    string? Resolve(string stored);
+
+    /// <summary>
+    /// What the config store keeps for a write: a literal goes into the vault as the managed secret <c>config:&lt;provider&gt;:&lt;section&gt;:&lt;key&gt;</c> (the reference
+    /// to it is returned; the literal itself where the vault cannot take it), <c>{ "secretRef": "name" }</c> gives the reference to that shared secret, null or <c>""</c>
+    /// deletes the managed secret and gives null / <c>""</c>.
+    /// </summary>
+    Task<JsonNode?> StoreAsync(string provider, string section, string key, JsonNode? value);
+
+    /// <summary>The reason a setting may not point at this secret (missing, unreadable, managed, owned by a plugin), or null.</summary>
+    string? Check(string name);
+}
+
+/// <summary>A provider that keeps its <c>secret</c> settings in the vault when given the resolver of it.</summary>
+public interface ICliConfigSecretResolvable
+{
+    /// <summary>Gives the provider the resolver (null: it keeps the literals it is written with); the references already stored are applied again.</summary>
+    void SetSecretResolver(ICliConfigSecretResolver? resolver);
 }
 
 /// <summary>A group of settings of a provider, changed together (one version).</summary>
@@ -482,6 +512,11 @@ public sealed class CliConfigEntryView
     [JsonPropertyName("editor")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Editor { get; init; }
+
+    /// <summary>A secret setting that points at a shared secret of the vault: its name.</summary>
+    [JsonPropertyName("secretRef")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SecretRef { get; init; }
 }
 
 /// <summary>A section as the API returns it.</summary>

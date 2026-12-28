@@ -130,7 +130,7 @@ public interface ICliConfigStoreAttachable
 /// }));
 /// </code>
 /// </summary>
-public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICliConfigStoreAttachable, ICliReloadableConfigProvider
+public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICliConfigStoreAttachable, ICliReloadableConfigProvider, ICliConfigSecretResolvable
 {
     private readonly List<CliConfigSectionDefinition> _sections;
     private readonly Dictionary<string, CliConfigStoredSection> _cache = new();
@@ -139,6 +139,7 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
     private ICliConfigStore? _attached;
     private ICliConfigStore? _fallback;
     private Task _loading = Task.CompletedTask;
+    private ICliConfigSecretResolver? _secretResolver;
 
     /// <summary>Reloads and saves of one section run one at a time (contract 36).</summary>
     private readonly CliSectionQueue _queue = new();
@@ -240,9 +241,74 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
             foreach (var setting in section.Settings)
             {
                 if (setting.Mutable && stored.Values.TryGetValue(setting.Key, out var value))
-                    setting.Apply?.Invoke(value?.DeepClone());
+                    setting.Apply?.Invoke(setting.Type == CliConfigEntryTypes.Secret ? ReadSecret(value) : value?.DeepClone());
             }
         }
+    }
+
+    /// <summary>
+    /// Keeps this provider's <c>secret</c> settings in the secrets vault: the store holds <c>secret://&lt;name&gt;</c> for each, a literal written is moved into the
+    /// vault and a reference is resolved on every read. The server sets it once the vault exists (providers registered earlier get it then); the references already
+    /// stored are applied again. Without one a secret setting is kept as the literal it was written with.
+    /// </summary>
+    public void SetSecretResolver(ICliConfigSecretResolver? resolver)
+    {
+        Task loading;
+        lock (_lock)
+        {
+            _secretResolver = resolver;
+            loading = _loading;
+        }
+        if (resolver == null) return;
+        _ = loading.ContinueWith(_ => ApplyReferencesAgain(), CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+    }
+
+    private void ApplyReferencesAgain()
+    {
+        foreach (var section in _sections)
+        {
+            IReadOnlyDictionary<string, JsonNode?>? values;
+            lock (_lock) values = _cache.TryGetValue(section.Id, out var c) ? c.Values : null;
+            if (values == null) continue;
+            foreach (var setting in section.Settings)
+            {
+                if (setting.Type != CliConfigEntryTypes.Secret || !setting.Mutable || !values.TryGetValue(setting.Key, out var stored) || !IsReference(stored)) continue;
+                try { setting.Apply?.Invoke(ReadSecret(stored)); }
+                catch { /* a setting that cannot take the resolved value keeps what it had */ }
+            }
+        }
+    }
+
+    private static bool IsReference(JsonNode? stored) =>
+        stored is JsonValue v && v.TryGetValue<string>(out var text) && Qodalis.Cli.Abstractions.Secrets.CliSecretReferences.IsReference(text);
+
+    /// <summary>What a stored value of a secret setting stands for: a reference gives the secret's value, or null when it is missing or unreadable (or there is no vault yet).</summary>
+    private JsonNode? ReadSecret(JsonNode? stored)
+    {
+        if (!IsReference(stored)) return stored?.DeepClone();
+        ICliConfigSecretResolver? resolver;
+        lock (_lock) resolver = _secretResolver;
+        var value = resolver?.Resolve(stored!.GetValue<string>());
+        return value == null ? null : JsonValue.Create(value);
+    }
+
+    /// <summary>The secret settings that hold a string in the store (a reference or a literal), for the vault's usage list and its plain-text scan.</summary>
+    public IReadOnlyList<(string Section, string Key, string Stored)> StoredSecrets()
+    {
+        var found = new List<(string, string, string)>();
+        foreach (var section in _sections)
+        {
+            IReadOnlyDictionary<string, JsonNode?>? values;
+            lock (_lock) values = _cache.TryGetValue(section.Id, out var c) ? c.Values : null;
+            if (values == null) continue;
+            foreach (var setting in section.Settings)
+            {
+                if (setting.Type == CliConfigEntryTypes.Secret && setting.Mutable && values.TryGetValue(setting.Key, out var stored)
+                    && stored is JsonValue v && v.TryGetValue<string>(out var text) && text != "")
+                    found.Add((section.Id, setting.Key, text));
+            }
+        }
+        return found;
     }
 
     /// <summary>Completes once the stored values are loaded and applied.</summary>
@@ -283,7 +349,7 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
         if (setting != null)
         {
             if (!setting.Mutable) return setting.Value != null ? setting.Value() : setting.Default?.DeepClone();
-            if (stored != null && stored.TryGetValue(key, out var v)) return v?.DeepClone();
+            if (stored != null && stored.TryGetValue(key, out var v)) return setting.Type == CliConfigEntryTypes.Secret ? ReadSecret(v) : v?.DeepClone();
             return setting.Default?.DeepClone();
         }
         if (section?.AllowCustomKeys == true && stored != null && stored.TryGetValue(key, out var custom)) return custom?.DeepClone();
@@ -316,10 +382,11 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
         lock (_lock) old = _cache.GetValueOrDefault(sectionId);
         // A snapshot with another version than the one this copy holds is applied, not only a greater one: a store that lost a section counts again from 1 (contract 38)
         if (old != null && fresh.Version == old.Version) return false;
-        static string Effective(CliConfigStoredSection? stored, CliConfigSettingDefinition setting) =>
-            (stored != null && stored.Values.TryGetValue(setting.Key, out var v) ? v : setting.Default)?.ToJsonString() ?? "null";
-        static JsonNode? Value(CliConfigStoredSection? stored, CliConfigSettingDefinition setting) =>
-            (stored != null && stored.Values.TryGetValue(setting.Key, out var v) ? v : setting.Default)?.DeepClone();
+        string Effective(CliConfigStoredSection? stored, CliConfigSettingDefinition setting) => Value(stored, setting)?.ToJsonString() ?? "null";
+        JsonNode? Value(CliConfigStoredSection? stored, CliConfigSettingDefinition setting) =>
+            stored != null && stored.Values.TryGetValue(setting.Key, out var v)
+                ? setting.Type == CliConfigEntryTypes.Secret ? ReadSecret(v) : v?.DeepClone()
+                : setting.Default?.DeepClone();
         var changed = section.Settings.Where(s => s.Mutable && Effective(old, s) != Effective(fresh, s)).ToList();
         static string All(CliConfigStoredSection? stored) => new JsonObject((stored?.Values ?? new Dictionary<string, JsonNode?>())
             .OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => KeyValuePair.Create(kv.Key, kv.Value?.DeepClone()))).ToJsonString();
@@ -382,6 +449,8 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
                 var value = !setting.Mutable && setting.Value != null ? setting.Value()
                     : overridden ? stored.Values[setting.Key] : setting.Default;
                 var sensitive = setting.Sensitive || setting.Type == CliConfigEntryTypes.Secret;
+                // A secret setting kept in the vault: set when its reference resolves; a shared secret's name is shown, a managed one's is not
+                var reference = setting.Type == CliConfigEntryTypes.Secret && IsReference(value) ? Qodalis.Cli.Abstractions.Secrets.CliSecretReferences.NameOf(value!.GetValue<string>()) : null;
                 entries.Add(new CliConfigEntry
                 {
                     Key = setting.Key,
@@ -390,7 +459,7 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
                     Type = setting.Type,
                     Value = sensitive ? null : value?.DeepClone(),
                     Default = sensitive ? null : setting.Default?.DeepClone(),
-                    IsSet = sensitive ? !CliConfigValues.IsEmpty(value) : null,
+                    IsSet = sensitive ? reference != null ? ReadSecret(value) != null : !CliConfigValues.IsEmpty(value) : null,
                     Source = overridden ? source : setting.Source ?? CliConfigSources.Default,
                     Origin = overridden ? CliConfigOrigins.Setting : CliConfigOrigins.Of(setting.Source),
                     Mutable = setting.Mutable,
@@ -399,6 +468,7 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
                     Required = setting.Required || setting.Validation?.Required == true,
                     Validation = setting.Validation?.Clone(),
                     Editor = setting.Editor,
+                    SecretRef = reference != null && !reference.StartsWith("config:", StringComparison.Ordinal) ? reference : null,
                 });
             }
             if (section.AllowCustomKeys)
@@ -452,6 +522,15 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
                 errors[key] = "read-only";
                 continue;
             }
+            if (CliConfigValues.IsSecretRef(value))
+            {
+                ICliConfigSecretResolver? resolver;
+                lock (_lock) resolver = _secretResolver;
+                if (setting.Type != CliConfigEntryTypes.Secret) errors[key] = "must not be a secret reference";
+                else if (resolver == null) errors[key] = "the secrets vault is not available";
+                else if (resolver.Check(value!["secretRef"]!.GetValue<string>()) is { } problem) errors[key] = problem;
+                continue;
+            }
             if (value != null && setting.Validate?.Invoke(value) is { } error) errors[key] = error;
         }
         return Task.FromResult<IReadOnlyDictionary<string, string>>(errors);
@@ -476,7 +555,28 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
                 throw new CliConfigConflictException((await StoredAsync(sectionId, cancellationToken)).Version.ToString(CultureInfo.InvariantCulture));
             expected = parsed;
         }
-        var stored = await Store.WriteAsync(Id, sectionId, changes, expected, cancellationToken);
+        // A secret goes to the vault first and the store keeps its reference; a stale version is found before the vault is touched
+        ICliConfigSecretResolver? resolver;
+        lock (_lock) resolver = _secretResolver;
+        var secretKeys = resolver == null ? [] : changes.Keys.Where(k => section.Settings.FirstOrDefault(s => s.Key == k)?.Type == CliConfigEntryTypes.Secret).ToList();
+        IReadOnlyDictionary<string, JsonNode?> toStore = changes;
+        if (secretKeys.Count > 0)
+        {
+            if (expected != null)
+            {
+                var fresh = await Store.ReadAsync(Id, sectionId, cancellationToken);
+                if (fresh.Version != expected) throw new CliConfigConflictException(fresh.Version.ToString(CultureInfo.InvariantCulture));
+            }
+            var copy = new Dictionary<string, JsonNode?>(changes);
+            foreach (var key in secretKeys)
+            {
+                var value = changes[key];
+                if (value != null && !(value is JsonValue v && v.TryGetValue<string>(out _)) && !CliConfigValues.IsSecretRef(value)) continue;
+                copy[key] = await resolver!.StoreAsync(Id, sectionId, key, value);
+            }
+            toStore = copy;
+        }
+        var stored = await Store.WriteAsync(Id, sectionId, toStore, expected, cancellationToken);
         lock (_lock) _cache[sectionId] = stored;
         var applied = changes.Keys.ToList();
         var requiresRestart = false;

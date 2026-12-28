@@ -33,6 +33,7 @@ public static class CliConfigViews
             IsSet = sensitive ? entry.IsSet ?? !CliConfigValues.IsEmpty(entry.Value) : null,
             Validation = entry.Validation?.Clone(),
             Editor = string.IsNullOrEmpty(entry.Editor) ? null : entry.Editor,
+            SecretRef = sensitive && !string.IsNullOrEmpty(entry.SecretRef) ? entry.SecretRef : null,
         };
     }
 

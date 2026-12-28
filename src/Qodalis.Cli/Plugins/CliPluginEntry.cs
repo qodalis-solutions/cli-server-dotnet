@@ -301,6 +301,8 @@ public sealed class CliPluginContext
         {
             Id = options?.Id, Title = options?.Title, Description = options?.Description, Settings = options?.Settings, Sections = options?.Sections, Store = store,
         });
+        // A secret setting kept in the vault as a reference (a database connection) is read now, before the vault started
+        if (Builder.SecretsRuntime is { } vault) provider.SetSecretResolver(new Qodalis.Cli.Secrets.CliBootSecretResolver(vault));
         provider.AttachStoreAsync(store).GetAwaiter().GetResult();
         return provider;
     }
