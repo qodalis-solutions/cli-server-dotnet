@@ -140,6 +140,8 @@ public sealed class PluginSocketsReviewTests
         // An unprotected server with a sign-in still wants a ticket on the events socket
         var root = await h.RootTokenAsync();
         await using var socket = await WsSession.OpenAsync(h.Host, $"/ws/v1/qcli/events?ticket={await h.TicketAsync(root)}");
+        // The upgrade is answered before the server registers the connection: an event published in between is not for this socket, so wait for the greeting (sent once it is registered)
+        await socket.UntilAsync(m => WsSession.Type(m) == "connected");
         var bus = h.Host.Services.GetRequiredService<ICliEventBus>();
         await bus.PublishAsync("test:secret", new { log = "top secret" });
         await bus.PublishAsync("test:public", new { });
