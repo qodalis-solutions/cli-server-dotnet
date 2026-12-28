@@ -351,7 +351,12 @@ public static class MvcBuilderExtensions
         services.TryAddSingleton<Qodalis.Cli.Abstractions.Secrets.ICliSecrets>(secrets.Vault);
         services.TryAddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowSecretService>(_ => new CliVaultFlowSecretService(() => secrets.Ready ? secrets.Vault : null));
         services.AddSingleton(sp => new CliSecretsApi(secrets, () => sp.GetService<Qodalis.Cli.Abstractions.Audit.IAuditStore>(),
-            () => sp.GetService<IHttpContextAccessor>().GetCliPrincipal(), serverOptions));
+            () => sp.GetService<IHttpContextAccessor>().GetCliPrincipal(), serverOptions)
+        {
+            UsedBy = name => secrets.Vault.Usages(name),
+            PlainTextSettings = () => CliSecretSettings.FindPlainTextSettingsAsync(sp.GetRequiredService<CliConfigRegistry>()),
+            Migrate = () => CliSecretSettings.MigratePlainTextSettingsAsync(sp.GetRequiredService<CliConfigRegistry>(), secrets.Vault),
+        });
         services.AddHostedService(sp => new CliSecretsStartup(secrets, cliBuilder.PluginServices, sp));
         services.AddHostedService<CliConfigStartup>();
         services.AddMcpToolProvider<ConfigMcpToolProvider>();

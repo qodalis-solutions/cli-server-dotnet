@@ -86,7 +86,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
         o["unreadable"] = status.Unreadable;
         o["needsRekey"] = status.NeedsRekey;
         o["writable"] = status.Writable;
-        o["plainTextSettings"] = plain.Count;
+        o["plainTextSettings"] = new JsonArray([.. plain.Select(p => (JsonNode?)new JsonObject { ["provider"] = p.Provider, ["section"] = p.Section, ["key"] = p.Key })]);
         return Content(o.ToJsonString(), "application/json");
     }
 
@@ -224,7 +224,15 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
         if (info == null) return Error(404, $"no secret {name}", "not_found");
         var value = vault.Get(name);
         if (value == null) return Error(409, $"{name} cannot be read with this server's keys (it needs {info.Kid})", "unreadable");
-        api.AuditQuietly("secrets.reveal", $"{name}: {reason}");
+        // The value leaves only when the reveal is on record
+        try
+        {
+            await api.AuditAsync("secrets.reveal", $"{name}: {reason}");
+        }
+        catch (Exception)
+        {
+            return Error(500, "the reveal could not be audited, so the value is not returned", "audit_failed");
+        }
         return Content(new JsonObject { ["value"] = value }.ToJsonString(), "application/json");
     }
 }

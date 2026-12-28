@@ -97,8 +97,53 @@ internal sealed class CliSecretsRuntime
 
     public Action<string, CliSecretChange>? PublishHook { get; set; }
 
+    private CliSecrets? _boot;
+    private bool _bootTried;
+
+    /// <summary>
+    /// The value a stored string stands for while the server registers its plugins, before the vault started: a plugin reads its settings (a database connection) then. A
+    /// reference is resolved through a read-only copy of the vault over the records file (the store plugin settings are written to while the settings are kept in
+    /// memory); a shared store cannot be read this early: the reference stays unresolved (null).
+    /// </summary>
+    public string? BootResolve(string stored)
+    {
+        if (!CliSecretReferences.IsReference(stored)) return stored;
+        lock (this)
+        {
+            if (!_bootTried)
+            {
+                _bootTried = true;
+                try
+                {
+                    var store = Options.Store ?? new JsonFileSecretStore(Options.File ?? (Environment.GetEnvironmentVariable("QCLI_SECRETS_FILE") is { Length: > 0 } env ? env : Path.Combine(DataDir, "secrets.json")));
+                    if (!store.Shared)
+                    {
+                        var boot = new CliSecrets(new CliSecretsOptions { Store = store, Keys = Keys, Logger = Logger });
+                        boot.StartAsync().GetAwaiter().GetResult();
+                        _boot = boot;
+                    }
+                }
+                catch
+                {
+                    _boot = null;
+                }
+            }
+            return _boot?.Resolve(stored);
+        }
+    }
+
     /// <summary>The views plugins hold (listeners they asked for before the vault started are attached when it does).</summary>
     public System.Collections.Concurrent.ConcurrentBag<CliLazyPluginSecrets> Views { get; } = [];
+}
+
+/// <summary>What a plugin's boot-time settings read secret references with, before the vault started (<see cref="CliSecretsRuntime.BootResolve"/>); writing waits for the vault.</summary>
+internal sealed class CliBootSecretResolver(CliSecretsRuntime runtime) : ICliConfigSecretResolver
+{
+    public string? Resolve(string stored) => runtime.BootResolve(stored);
+
+    public Task<JsonNode?> StoreAsync(string provider, string section, string key, JsonNode? value) => Task.FromResult(value?.DeepClone());
+
+    public string? Check(string name) => "the secrets vault is not started yet";
 }
 
 /// <summary>The vault of a plugin: scoped to it, and usable from the moment it registers (reads answer nothing until the vault started).</summary>
@@ -194,6 +239,9 @@ internal sealed class CliSecretsStartup(CliSecretsRuntime runtime, CliPluginServ
             return;
         }
         runtime.Ready = true;
+        // Secret settings: stored providers keep them in the vault as references (those registered before the vault get the resolver now)
+        registry.SetSecretResolver(new CliConfigSecretResolver(runtime.Vault));
+        runtime.Vault.AddUsageProvider(name => CliSecretSettings.SettingsUsing(registry, name));
         pluginServices.Set(CliSecretConstants.ServiceId, runtime.Vault);
         foreach (var view in runtime.Views.ToArray()) view.Attach();
         var instance = services.GetService<CliServerInstance>()?.InstanceId;

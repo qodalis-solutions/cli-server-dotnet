@@ -1,0 +1,118 @@
+using System.Text.Json.Nodes;
+using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Cli.Abstractions.Secrets;
+using Qodalis.Cli.Config;
+
+namespace Qodalis.Cli.Secrets;
+
+/// <summary>
+/// Keeps secret settings in the vault: a literal becomes the managed secret of its setting (owner none, managed), the config store keeps the reference;
+/// <c>{ "secretRef": "name" }</c> points at a shared secret. Settings resolve through the unscoped service. Where the vault cannot take a value (a shared
+/// settings store without a master key) the literal is stored as it always was.
+/// </summary>
+public sealed class CliConfigSecretResolver(CliSecrets secrets) : ICliConfigSecretResolver
+{
+    public string? Resolve(string stored) => secrets.Resolve(stored);
+
+    public string? Check(string name)
+    {
+        var info = secrets.DescribeSync(name);
+        if (info == null) return $"there is no secret {name}";
+        if (info.Managed) return $"{name} is managed by the server and cannot be used by another setting";
+        if (info.Owner != null) return $"{name} belongs to the plugin {info.Owner}";
+        if (!info.Readable) return $"{name} cannot be read with this server's keys (it needs {info.Kid})";
+        return null;
+    }
+
+    public async Task<JsonNode?> StoreAsync(string provider, string section, string key, JsonNode? value)
+    {
+        var managed = CliSecretSettings.ManagedName(provider, section, key);
+
+        async Task DropManagedAsync()
+        {
+            if (secrets.DescribeSync(managed) != null) await secrets.DeleteAsync(managed);
+        }
+
+        if (value == null || value is JsonValue empty && empty.TryGetValue<string>(out var text) && text == "")
+        {
+            await DropManagedAsync();
+            return value?.DeepClone();
+        }
+        if (CliConfigValues.IsSecretRef(value))
+        {
+            await DropManagedAsync();
+            return JsonValue.Create(CliSecretReferences.Of(value["secretRef"]!.GetValue<string>()));
+        }
+        if (!secrets.Status().Writable) return value.DeepClone();
+        try
+        {
+            await secrets.SetAsync(managed, value.GetValue<string>(),
+                CliSecretSetOptions.OwnedBy(null, $"Setting {provider}.{section}.{key}", managed: true));
+        }
+        catch (CliSecretException e) when (e.Code == "invalid")
+        {
+            throw new CliConfigException(400, "validation failed", new Dictionary<string, string> { [key] = e.Message });
+        }
+        return JsonValue.Create(CliSecretReferences.Of(managed));
+    }
+}
+
+/// <summary>The settings that refer to secrets: where a secret is used, which secret settings still hold plain text, moving them into the vault.</summary>
+public static class CliSecretSettings
+{
+    /// <summary>The managed secret that holds the value of a secret setting: <c>config:&lt;provider&gt;:&lt;section&gt;:&lt;key&gt;</c>.</summary>
+    public static string ManagedName(string provider, string section, string key) => $"config:{provider}:{section}:{key}";
+
+    private static List<(CliStoredConfigProvider Provider, string Section, string Key, string Stored)> Stored(CliConfigRegistry registry)
+    {
+        var all = new List<(CliStoredConfigProvider, string, string, string)>();
+        foreach (var provider in registry.Providers.OfType<CliStoredConfigProvider>())
+            foreach (var (section, key, stored) in provider.StoredSecrets())
+                all.Add((provider, section, key, stored));
+        return all;
+    }
+
+    /// <summary>The settings whose store holds a reference to the secret.</summary>
+    public static IReadOnlyList<CliSecretUse> SettingsUsing(CliConfigRegistry registry, string name)
+    {
+        var reference = CliSecretReferences.Of(name);
+        return [.. Stored(registry).Where(s => s.Stored == reference).Select(s => new CliSecretUse("setting", s.Provider.Id, s.Section, s.Key))];
+    }
+
+    /// <summary>The secret settings that hold a literal (not a reference) in their store.</summary>
+    public static async Task<IReadOnlyList<CliPlainTextSetting>> FindPlainTextSettingsAsync(CliConfigRegistry registry)
+    {
+        await ReadyQuietly(registry);
+        return [.. Stored(registry).Where(s => !CliSecretReferences.IsReference(s.Stored)).Select(s => new CliPlainTextSetting(s.Provider.Id, s.Section, s.Key))];
+    }
+
+    /// <summary>Writes each plain-text secret setting again, which moves it into the vault (the rule of a new write); one that fails is counted and left as it is.</summary>
+    public static async Task<(int Moved, int Failed)> MigratePlainTextSettingsAsync(CliConfigRegistry registry, CliSecrets secrets)
+    {
+        await ReadyQuietly(registry);
+        var plain = Stored(registry).Where(s => !CliSecretReferences.IsReference(s.Stored)).ToList();
+        if (plain.Count == 0) return (0, 0);
+        if (!secrets.Status().Writable) return (0, plain.Count);
+        int moved = 0, failed = 0;
+        var context = new CliConfigContext(null, _ => true, "migrate");
+        foreach (var s in plain)
+        {
+            try
+            {
+                await s.Provider.UpdateAsync(s.Section, new Dictionary<string, JsonNode?> { [s.Key] = JsonValue.Create(s.Stored) }, null, context);
+                moved++;
+            }
+            catch
+            {
+                failed++;
+            }
+        }
+        return (moved, failed);
+    }
+
+    private static async Task ReadyQuietly(CliConfigRegistry registry)
+    {
+        try { await registry.ReadyAsync(); }
+        catch { /* a store that cannot be read has nothing to list */ }
+    }
+}

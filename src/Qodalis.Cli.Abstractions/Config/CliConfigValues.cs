@@ -67,6 +67,10 @@ public static class CliConfigValues
     /// <summary>A duration of a <see cref="TimeSpan"/> (<see cref="FormatDuration(double)"/>).</summary>
     public static string FormatDuration(TimeSpan span) => FormatDuration(span.TotalMilliseconds);
 
+    /// <summary>True for <c>{ "secretRef": "&lt;name&gt;" }</c>, the value that points a secret setting at a shared secret.</summary>
+    public static bool IsSecretRef(JsonNode? value) =>
+        value is JsonObject o && o.Count == 1 && o["secretRef"] is JsonValue v && v.TryGetValue<string>(out _);
+
     /// <summary>True for null, <c>''</c> and <c>[]</c>.</summary>
     public static bool IsEmpty(JsonNode? value) =>
         value == null
@@ -206,6 +210,12 @@ public static class CliConfigValues
             case CliConfigEntryTypes.String:
             case CliConfigEntryTypes.Secret:
             {
+                // A secret setting may point at a shared secret of the vault: { "secretRef": "<name>" }
+                if (type == CliConfigEntryTypes.Secret && value is JsonObject)
+                {
+                    if (!IsSecretRef(value)) return "must be a string or { \"secretRef\": \"<name>\" }";
+                    return Qodalis.Cli.Abstractions.Secrets.CliSecretConstants.IsValidName(value["secretRef"]!.GetValue<string>()) ? null : "secretRef must be the name of a secret";
+                }
                 if (AsString(value) is not { } text) return "must be a string";
                 var error = LengthRules(text);
                 if (error != null) return error;

@@ -145,12 +145,31 @@ public sealed class SecretsApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AReveal_WhoseAuditWriteFails_Answers500WithoutTheValue()
+    {
+        await _h.Put("token", new { value = Secret });
+        _h.Audit.Fail = true;
+        var res = await _h.Post("/token/reveal", new { reason = "support case 2" }, _h.Revealer);
+        Assert.Equal(500, (int)res.StatusCode);
+        var text = await res.Content.ReadAsStringAsync();
+        Assert.Equal("audit_failed", JsonDocument.Parse(text).RootElement.GetProperty("code").GetString());
+        Assert.DoesNotContain(Secret, text);
+        _h.Audit.Fail = false;
+        Assert.Equal(200, (int)(await _h.Post("/token/reveal", new { reason = "support case 2" }, _h.Revealer)).StatusCode);
+    }
+
+    [Fact]
     public async Task EveryChangeAndTheRevealProduceAnAuditEntryWithTheNameAndTheActor_NeverTheValue()
     {
+        // each entry is written without waiting: wait for it before the next call, so their order is the order of the calls
         await _h.Put("a", new { value = Secret });
+        await _h.AuditAsync(1);
         await _h.Put("a", new { value = Secret + "!" });
+        await _h.AuditAsync(2);
         await _h.Put("a", new { description = "d" });
+        await _h.AuditAsync(3);
         await _h.Post("/a/reveal", new { reason = "because" }, _h.Revealer);
+        await _h.AuditAsync(4);
         await _h.Delete("a");
         var ours = await _h.AuditAsync(5);
         Assert.Equal(["secrets.create", "secrets.set", "secrets.update", "secrets.reveal", "secrets.delete"], ours.Select(e => e.Event));
@@ -191,7 +210,8 @@ public sealed class SecretsApiTests : IAsyncLifetime
         Assert.True(before.GetProperty("writable").GetBoolean());
         Assert.Equal(0, before.GetProperty("unreadable").GetInt32());
         Assert.Equal(0, before.GetProperty("needsRekey").GetInt32());
-        Assert.Equal(0, before.GetProperty("plainTextSettings").GetInt32());
+        Assert.Equal(JsonValueKind.Array, before.GetProperty("plainTextSettings").ValueKind);
+        Assert.Equal(0, before.GetProperty("plainTextSettings").GetArrayLength());
         Assert.Equal(0, before.GetProperty("previousKids").GetArrayLength());
         Assert.False(before.TryGetProperty("kid", out _));
         Assert.False(File.Exists(_h.Dir.File("secrets.key")));
