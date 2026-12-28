@@ -376,6 +376,8 @@ public static class MvcBuilderExtensions
         services.AddSingleton(sp => new Qodalis.Cli.Connections.CliConnectionsApi(() => cliBuilder.Connections, sp.GetRequiredService<CliSecretsApi>(),
             new Qodalis.Cli.Connections.CliActorRateLimit(cliBuilder.ConnectionsOptions.RateLimitMax, cliBuilder.ConnectionsOptions.RateLimitWindow)));
         services.AddHostedService<CliConfigStartup>();
+        // After the settings providers attached their stores: each plugin's old connection settings become connections, once
+        services.AddHostedService(sp => new Qodalis.Cli.Connections.CliConnectionsUpgradeStartup(cliBuilder, sp));
         services.AddMcpToolProvider<ConfigMcpToolProvider>();
     }
 

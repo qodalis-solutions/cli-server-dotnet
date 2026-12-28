@@ -1071,6 +1071,10 @@ public sealed partial class CliServerPlugins
                 if (provider.OwnStore == null) _ownStoreless.Add(provider.Id);
             }
             candidate.State.Settings = providers.FirstOrDefault()?.Id;
+            // A version that declares an old form to convert (a connection string, a dialect) has it converted into a connection once the services started
+            foreach (var provider in providers)
+                if (Qodalis.Cli.Connections.CliConnectionUpgrade.LegacySettings(provider.Definitions).Count > 0)
+                    builder.AddPendingUpgrade(new Qodalis.Cli.Extensions.CliPendingUpgrade(candidate.Name, provider, candidate.Options ?? [], dataDir, logger));
             if (context.Needs.Count > 0)
             {
                 _needs[candidate.State] = [.. context.Needs];

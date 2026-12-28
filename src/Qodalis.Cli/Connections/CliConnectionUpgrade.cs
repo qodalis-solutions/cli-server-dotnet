@@ -1,0 +1,261 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Cli.Abstractions.Connections;
+using Qodalis.Cli.Abstractions.Secrets;
+using Qodalis.Cli.Secrets;
+
+namespace Qodalis.Cli.Connections;
+
+/// <summary>What <see cref="CliConnectionUpgrade.RunAsync"/> needs.</summary>
+public sealed class CliUpgradeArgs
+{
+    public required string PluginId { get; init; }
+    public required CliStoredConfigProvider Provider { get; init; }
+    public required IReadOnlyList<CliConfigSectionDefinition> Sections { get; init; }
+
+    /// <summary>The options the host passed in code under the old keys (they were the old settings' defaults).</summary>
+    public JsonObject CodeOptions { get; init; } = [];
+
+    public required CliConnections Connections { get; init; }
+
+    /// <summary>The vault (the unscoped service): a shared secret the old setting referenced stays a reference, a managed one is moved.</summary>
+    public CliSecrets? Secrets { get; init; }
+
+    /// <summary>The plugin's data folder: a relative SQLite file of the old settings was kept under it.</summary>
+    public required string DataDir { get; init; }
+
+    public required ILogger Logger { get; init; }
+}
+
+/// <summary>
+/// The per-plugin upgrade: converts the settings an older version of the plugin kept (a connection string, a dialect, a name) into a connection and a <c>connection</c>
+/// setting, once. A failure leaves the old settings as they were (the plugin keeps using them for this run, it is not recorded and the next start tries again). Code
+/// options under the old keys become a code connection with a deprecation warning and are not recorded. Moves no data: afterwards the plugin resolves the storage it used before.
+/// </summary>
+public static class CliConnectionUpgrade
+{
+    private sealed record Item(string Section, string Key, CliConnectionLegacy Legacy, string Mode, List<string> OldKeys);
+
+    /// <summary>The <c>connection</c> settings of the sections that declare <c>legacy</c>.</summary>
+    public static List<(string Section, CliConfigSettingDefinition Setting, CliConnectionLegacy Legacy)> LegacySettings(IEnumerable<CliConfigSectionDefinition> sections) =>
+        [.. sections.SelectMany(s => s.Settings.Where(x => x.Type == CliConfigEntryTypes.Connection && x.Connection?.Legacy != null).Select(x => (s.Id, x, x.Connection!.Legacy!)))];
+
+    private static string Str(JsonNode? value) => value is JsonValue v ? (v.TryGetValue<string>(out var s) ? s.Trim() : v.ToJsonString().Trim('"')) : "";
+
+    private static JsonNode? Raw(IReadOnlyDictionary<string, JsonNode?> values, string? key) => key != null && values.TryGetValue(key, out var v) ? v : null;
+
+    /// <summary>Runs the step for one plugin (see the type's summary).</summary>
+    public static async Task RunAsync(CliUpgradeArgs args)
+    {
+        var (pluginId, provider, sections, connections, logger) = (args.PluginId, args.Provider, args.Sections, args.Connections, args.Logger);
+        var decls = LegacySettings(sections);
+        if (decls.Count == 0) return;
+        if (connections.Upgraded().Contains(pluginId))
+        {
+            provider.SetLegacyValues(new Dictionary<string, JsonNode?>());
+            return;
+        }
+        var undo = new List<Func<Task>>();
+        try
+        {
+            var raw = new Dictionary<string, IReadOnlyDictionary<string, JsonNode?>>();
+            foreach (var section in sections) raw[section.Id] = (await provider.ReadStoredAsync(section.Id)).Values;
+            var nothingStored = raw.Values.All(v => v.Count == 0);
+            string Stored(string section, string? key) => Str(Raw(raw[section], key));
+
+            var items = new List<Item>();
+            foreach (var (section, setting, legacy) in decls)
+            {
+                var extras = legacy.Extra?.Keys.ToList() ?? [];
+                var oldKeys = new[] { legacy.From, legacy.TypeFrom, legacy.NameFrom }.Concat(extras).Where(k => !string.IsNullOrEmpty(k)).Select(k => k!).ToList();
+                var current = Raw(raw[section], setting.Key);
+                bool AnyOf(Func<string?, string> get) => get(legacy.From).Length > 0 || (legacy.From == null && extras.Any(k => get(k).Length > 0));
+                string mode;
+                if (current is JsonValue cv && cv.TryGetValue<string>(out var currentName) && currentName != "") mode = "keep";
+                else if (AnyOf(k => Stored(section, k))) mode = "stored";
+                else if (AnyOf(k => k == null ? "" : Str(args.CodeOptions[k]))) mode = "code";
+                // The old plugin filled the value in itself (a SQLite file in its data folder) and something else of it is stored: that is its storage
+                else if (legacy.FieldDefaults != null && !nothingStored) mode = "stored";
+                else mode = "empty";
+                items.Add(new Item(section, setting.Key, legacy, mode, oldKeys));
+            }
+
+            // What is still stored under the old keys, for the plugin's own fallback when the step fails
+            var legacyValues = new Dictionary<string, JsonNode?>();
+            foreach (var item in items)
+                foreach (var key in item.OldKeys)
+                {
+                    var value = Raw(raw[item.Section], key);
+                    if (value == null || Str(value).Length == 0 && value is JsonValue) continue;
+                    legacyValues[key] = value is JsonValue sv && sv.TryGetValue<string>(out var text) && CliSecretReferences.IsReference(text)
+                        ? (args.Secrets?.Resolve(text) is { } plain ? JsonValue.Create(plain) : null)
+                        : value.DeepClone();
+                }
+            provider.SetLegacyValues(legacyValues);
+
+            if (nothingStored && !items.Any(i => i.Mode == "code"))
+            {
+                await connections.MarkUpgradedAsync(pluginId);
+                return;
+            }
+
+            var dropSecrets = new List<string>();
+            var usedCode = false;
+            foreach (var item in items)
+            {
+                if (item.Mode == "keep") continue;
+                var updateOf = async (string section, Dictionary<string, JsonNode?> changes) =>
+                    await provider.UpdateAsync(section, changes, null, CliConfigContext.For(null, "upgrade"));
+                if (item.Mode == "empty")
+                {
+                    var means = item.Legacy.EmptyMeans;
+                    var value = means == "none" ? "none" : means != null && means != "default" && connections.Get(means) != null ? means : null;
+                    if (value == null) continue;
+                    await updateOf(item.Section, new() { [item.Key] = value });
+                    undo.Add(() => updateOf(item.Section, new() { [item.Key] = null }));
+                    logger.LogInformation("connections: {Plugin}: {Key} was empty, now {Value}", pluginId, item.Key, value);
+                    continue;
+                }
+                var fromCode = item.Mode == "code";
+                string Get(string? key) => fromCode ? (key == null ? "" : Str(args.CodeOptions[key])) : Stored(item.Section, key);
+                var typeId = item.Legacy.Type ?? FirstNonEmpty(Get(item.Legacy.TypeFrom), item.Legacy.TypeDefault) ?? "";
+                var descriptor = connections.Types().FirstOrDefault(t => t.Id == typeId) ?? throw new InvalidOperationException($"{item.Key}: unknown connection type \"{typeId}\"");
+
+                var settings = new JsonObject();
+                var field = ValueField(descriptor);
+                var primary = Get(item.Legacy.From);
+                string? literal = null;
+                if (primary.Length > 0)
+                {
+                    var resolved = ResolveOld(primary, args.Secrets, item.Key);
+                    if (resolved.Drop != null) dropSecrets.Add(resolved.Drop);
+                    literal = resolved.Value;
+                    settings[field] = resolved.Ref != null ? new JsonObject { ["secretRef"] = resolved.Ref }
+                        : JsonValue.Create(field == "file" && literal != null ? AbsoluteFile(literal, args.DataDir) : literal);
+                }
+                foreach (var (oldKey, target) in item.Legacy.Extra ?? [])
+                    if (Get(oldKey) is { Length: > 0 } v) settings[target] = target == "file" ? AbsoluteFile(v, args.DataDir) : v;
+                if (!fromCode)
+                    foreach (var (target, value) in item.Legacy.FieldDefaults ?? [])
+                        if (settings[target] == null && descriptor.Fields.Any(f => f.Key == target)) settings[target] = target == "file" ? AbsoluteFile(value, args.DataDir) : value;
+
+                var nameValue = FirstNonEmpty(Get(item.Legacy.NameFrom), item.Legacy.NameDefault) ?? "";
+                if (fromCode)
+                {
+                    usedCode = true;
+                    var codeName = FreeName(connections, nameValue, pluginId);
+                    connections.RegisterExternal(codeName, descriptor.Id, descriptor.Kind, CliConnectionOrigins.Code, settings: settings, description: $"From the {pluginId} plugin's code options");
+                    provider.SetRuntimeDefault(item.Section, item.Key, codeName);
+                    logger.LogWarning("the option {Option} of {Plugin} is deprecated: declare a connection instead (builder.AddConnection), it is used as the connection {Name} for now",
+                        item.Legacy.From ?? item.Legacy.Extra?.Keys.FirstOrDefault(), pluginId, codeName);
+                    continue;
+                }
+
+                var name = Reuse(connections, descriptor, settings, literal);
+                if (name == null)
+                {
+                    name = FreeName(connections, nameValue, pluginId);
+                    await connections.CreateAsync(new CliConnectionInput { Name = name, Type = descriptor.Id, Settings = settings });
+                    var created = name;
+                    undo.Add(() => connections.DeleteAsync(created, force: true));
+                }
+                await updateOf(item.Section, new() { [item.Key] = name });
+                undo.Add(() => updateOf(item.Section, new() { [item.Key] = null }));
+                logger.LogInformation("connections: {Plugin}: {Key} now uses the {Type} connection {Name}", pluginId, item.Key, descriptor.Id, name);
+            }
+
+            // Last: the old keys go (restored when the next write fails)
+            foreach (var group in items.Where(i => i.Mode != "keep").GroupBy(i => i.Section))
+            {
+                var defined = sections.First(s => s.Id == group.Key).Settings.Select(s => s.Key).ToHashSet();
+                var keys = group.SelectMany(i => i.OldKeys).Distinct().Where(k => raw[group.Key].ContainsKey(k) && !defined.Contains(k)).ToList();
+                if (keys.Count == 0) continue;
+                var before = keys.ToDictionary(k => k, k => raw[group.Key][k]?.DeepClone());
+                await provider.UpdateAsync(group.Key, keys.ToDictionary(k => k, _ => (JsonNode?)null), null, CliConfigContext.For(null, "upgrade"));
+                var section = group.Key;
+                undo.Add(() => provider.UpdateAsync(section, before, null, CliConfigContext.For(null, "upgrade")));
+            }
+            provider.SetLegacyValues(new Dictionary<string, JsonNode?>());
+            if (!usedCode) await connections.MarkUpgradedAsync(pluginId);
+
+            foreach (var name in dropSecrets)
+            {
+                try { if (args.Secrets != null) await args.Secrets.DeleteAsync(name); }
+                catch (Exception e) { logger.LogWarning("connections: {Plugin}: the old secret {Name} was not removed: {Error}", pluginId, name, CliLogSafe.Message(e)); }
+            }
+        }
+        catch (Exception e)
+        {
+            foreach (var step in Enumerable.Reverse(undo))
+            {
+                try { await step(); }
+                catch { /* the old settings are what counts; a record left behind is found by the next start */ }
+            }
+            logger.LogWarning("connections: the settings of {Plugin} were not upgraded, the old ones stay in use: {Error}", pluginId, CliLogSafe.Message(e));
+        }
+    }
+
+    private static string? FirstNonEmpty(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrEmpty(v));
+
+    /// <summary>The field of a type that takes the old value (a connection string, a file, a node).</summary>
+    private static string ValueField(CliConnectionTypeDescriptor descriptor)
+    {
+        if (descriptor.Id == "sqlite") return "file";
+        foreach (var key in new[] { "connectionString", "file", "node" })
+            if (descriptor.Fields.Any(f => f.Key == key)) return key;
+        throw new InvalidOperationException($"the type {descriptor.Id} has no field for the old value");
+    }
+
+    private static string AbsoluteFile(string file, string dataDir) => Path.IsPathRooted(file) || file == ":memory:" ? file : Path.Combine(dataDir, file);
+
+    /// <summary>What an old stored value stands for: itself, or the value of the secret it referenced (a shared secret stays a reference).</summary>
+    private static (string? Value, string? Ref, string? Drop) ResolveOld(string value, CliSecrets? secrets, string key)
+    {
+        if (!CliSecretReferences.IsReference(value)) return (value, null, null);
+        var name = CliSecretReferences.NameOf(value);
+        var info = secrets?.DescribeSync(name);
+        if (secrets == null || info == null) throw new InvalidOperationException($"{key}: the secret {name} does not exist");
+        var resolved = secrets.Get(name);
+        if (info.Managed)
+        {
+            if (resolved == null) throw new InvalidOperationException($"{key}: the secret {name} cannot be read with this server's keys");
+            return (resolved, null, name);
+        }
+        return (resolved, name, null);
+    }
+
+    /// <summary>A stored connection of the type that already holds this value (and the same extra fields): shared instead of a second copy.</summary>
+    private static string? Reuse(CliConnections connections, CliConnectionTypeDescriptor descriptor, JsonObject settings, string? literal)
+    {
+        var field = ValueField(descriptor);
+        // A URL that holds credentials is stored without them: compare what would be stored
+        var normalized = descriptor.Normalize != null ? descriptor.Normalize(settings) : settings;
+        if (normalized[field] is not { } wanted) return null;
+        var wantedValue = CliConnectionConstants.IsSecretRef(wanted) ? literal : Str(wanted);
+        if (wantedValue == null) return null;
+        foreach (var rec in connections.List(type: descriptor.Id).Items)
+        {
+            if (rec.Origin != CliConnectionOrigins.Stored) continue;
+            var resolved = connections.Resolve(rec.Name);
+            if (resolved == null || Str(resolved.Settings[field]) != wantedValue) continue;
+            if (normalized.Where(kv => kv.Key != field && !CliConnectionConstants.IsSecretRef(kv.Value)).All(kv => Str(resolved.Settings[kv.Key]) == Str(kv.Value))) return rec.Name;
+        }
+        return null;
+    }
+
+    /// <summary>The name for a new connection: the old name when it is one, else the plugin id; <c>-2</c>, <c>-3</c> when it is taken.</summary>
+    private static string FreeName(CliConnections connections, string wanted, string pluginId)
+    {
+        var baseName = wanted.Length > 0 && CliConnections.NameProblem(wanted) == null ? wanted : pluginId;
+        if (CliConnections.NameProblem(baseName) != null)
+        {
+            baseName = Regex.Replace(Regex.Replace(baseName, "[^A-Za-z0-9_.-]", "-"), "^[^A-Za-z0-9]+", "");
+            baseName = baseName.Length == 0 ? "connection" : baseName[..Math.Min(baseName.Length, 60)];
+        }
+        var name = baseName;
+        for (var n = 2; connections.Get(name) != null; n++) name = $"{baseName}-{n}";
+        return name;
+    }
+}
