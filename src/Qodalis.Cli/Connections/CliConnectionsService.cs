@@ -1,0 +1,887 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Cli.Abstractions.Connections;
+using Qodalis.Cli.Abstractions.Secrets;
+using Qodalis.Cli.Secrets;
+
+namespace Qodalis.Cli.Connections;
+
+/// <summary>What <see cref="CliConnections"/> is built from.</summary>
+public sealed class CliConnectionsOptions
+{
+    public required ICliConnectionStore Store { get; init; }
+
+    /// <summary>The vault: secret fields are its managed secrets <c>connection:&lt;name&gt;:&lt;key&gt;</c> (the unscoped service).</summary>
+    public required CliSecrets Secrets { get; init; }
+
+    public required ILogger Logger { get; init; }
+
+    /// <summary>The data folder (a relative sqlite file resolves under <c>&lt;dataDir&gt;/connections/</c>).</summary>
+    public string? DataDir { get; init; }
+
+    /// <summary>Tells the other copies (the <c>connections:changed</c> event); called after every write of this service.</summary>
+    public Action<string, string>? Publish { get; init; }
+
+    /// <summary>How often a shared store is read again for the writes of other copies.</summary>
+    public TimeSpan RefreshInterval { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>The time limit of a test.</summary>
+    public TimeSpan TestTimeout { get; init; } = TimeSpan.FromSeconds(10);
+}
+
+/// <summary>
+/// The connections service: stored records plus the ones code and plugins declare, held in memory so consumers resolve them synchronously. Secret fields live in the
+/// vault; a record holds only references. A shared store is read again every <see cref="CliConnectionsOptions.RefreshInterval"/> for the writes of other copies.
+/// </summary>
+public sealed class CliConnections : ICliConnections, IDisposable
+{
+    /// <summary>A connection declared in code or by a plugin: in memory only.</summary>
+    private sealed class External
+    {
+        public required string Name { get; init; }
+        public required string Type { get; init; }
+        public required string Kind { get; init; }
+        public required string Origin { get; init; }
+        public bool Opaque { get; init; }
+        public string? Description { get; init; }
+        public JsonObject Settings { get; init; } = [];
+
+        /// <summary>Secret fields: a literal (kept in memory, never shown) or a reference to a shared secret.</summary>
+        public Dictionary<string, JsonNode> Secrets { get; init; } = [];
+
+        public required string CreatedAt { get; init; }
+        public CliConnectionLastTest? LastTest { get; set; }
+    }
+
+    private abstract record SecretOp(string Key);
+    private sealed record SetOp(string Key, string Value) : SecretOp(Key);
+    private sealed record RefOp(string Key, string Reference) : SecretOp(Key);
+    private sealed record ClearOp(string Key) : SecretOp(Key);
+    private sealed record Plan(JsonObject Settings, Dictionary<string, string?> Secrets, List<SecretOp> Ops);
+
+    private static readonly HashSet<string> ReservedNames = new(StringComparer.Ordinal) { "none", "default" };
+
+    private readonly CliConnectionsOptions _options;
+    private readonly object _gate = new();
+    private Dictionary<string, CliStoredConnection> _stored = [];
+    private Dictionary<string, string> _defaults = [];
+    private List<string> _upgraded = [];
+    private readonly Dictionary<string, External> _externals = [];
+    private readonly Dictionary<string, string> _codeDefaults = [];
+    private readonly Dictionary<string, CliConnectionTypeDescriptor> _types = [];
+    private readonly Dictionary<string, CliConnectionTester> _testers = [];
+    private readonly List<Func<string, IReadOnlyList<CliConnectionUse>>> _usageProviders = [];
+    private readonly List<Action<string, string>> _listeners = [];
+    private readonly SemaphoreSlim _writes = new(1, 1);
+    private Timer? _timer;
+    private long _lastStamp;
+
+    public CliConnections(CliConnectionsOptions options)
+    {
+        _options = options;
+        foreach (var type in CliConnectionTypes.Builtin) _types[type.Id] = type;
+    }
+
+    // Lifecycle
+
+    /// <summary>Loads the store; a shared one is then read again every refresh interval.</summary>
+    public async Task StartAsync()
+    {
+        await LoadAsync(false);
+        Stop();
+        if (_options.Store.Shared)
+            _timer = new Timer(_ => _ = RefreshQuietlyAsync(), null, _options.RefreshInterval, _options.RefreshInterval);
+    }
+
+    private async Task RefreshQuietlyAsync()
+    {
+        try { await RefreshAsync(); }
+        catch (Exception e) { _options.Logger.LogWarning("connections: refresh failed: {Error}", e.Message); }
+    }
+
+    /// <summary>Reads the store again (writes of other copies) and announces what differs.</summary>
+    public Task RefreshAsync() => LoadAsync(true);
+
+    public void Stop()
+    {
+        _timer?.Dispose();
+        _timer = null;
+    }
+
+    public void Dispose() => Stop();
+
+    private async Task LoadAsync(bool notify)
+    {
+        var doc = await _options.Store.LoadAsync();
+        Dictionary<string, CliStoredConnection> before;
+        Dictionary<string, string> beforeDefaults;
+        lock (_gate)
+        {
+            before = _stored;
+            beforeDefaults = _defaults;
+            _stored = doc.Items.ToDictionary(r => r.Name, StringComparer.Ordinal);
+            _defaults = doc.Defaults;
+            _upgraded = doc.Upgraded;
+        }
+        if (!notify) return;
+        foreach (var (name, record) in _stored)
+        {
+            if (!before.TryGetValue(name, out var old)) Emit(name, CliConnectionChanges.Created);
+            else if (old.Version != record.Version || old.UpdatedAt != record.UpdatedAt) Emit(name, CliConnectionChanges.Updated);
+        }
+        foreach (var name in before.Keys) if (!_stored.ContainsKey(name)) Emit(name, CliConnectionChanges.Deleted);
+        foreach (var (kind, name) in _defaults)
+            if ((!beforeDefaults.TryGetValue(kind, out var was) || was != name) && _stored.ContainsKey(name)) Emit(name, CliConnectionChanges.Default);
+    }
+
+    private void Emit(string name, string change)
+    {
+        Action<string, string>[] listeners;
+        lock (_gate) listeners = [.. _listeners];
+        foreach (var listener in listeners)
+        {
+            try { listener(name, change); }
+            catch (Exception e) { _options.Logger.LogWarning("connections: a change listener failed: {Error}", e.Message); }
+        }
+    }
+
+    private void Changed(string name, string change)
+    {
+        Emit(name, change);
+        _options.Publish?.Invoke(name, change);
+    }
+
+    public IDisposable OnChange(Action<string, string> listener)
+    {
+        lock (_gate) _listeners.Add(listener);
+        return new Handle(() => { lock (_gate) _listeners.Remove(listener); });
+    }
+
+    private sealed class Handle(Action remove) : IDisposable
+    {
+        public void Dispose() => remove();
+    }
+
+    /// <summary>Writes of this service run one after the other.</summary>
+    private async Task<T> WriteAsync<T>(Func<Task<T>> body)
+    {
+        await _writes.WaitAsync();
+        try { return await body(); }
+        finally { _writes.Release(); }
+    }
+
+    /// <summary>A timestamp that grows with every call, so "oldest" is well defined within one copy.</summary>
+    private string Stamp()
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var next = Math.Max(now, Interlocked.Read(ref _lastStamp) + 1);
+        Interlocked.Exchange(ref _lastStamp, next);
+        return DateTimeOffset.FromUnixTimeMilliseconds(next).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
+    }
+
+    // Types and testers
+
+    public IReadOnlyList<CliConnectionTypeDescriptor> Types()
+    {
+        lock (_gate) return [.. _types.Values];
+    }
+
+    /// <summary>Adds a type (a plugin's: any kind). Throws when the id is taken.</summary>
+    public void AddType(CliConnectionTypeDescriptor descriptor)
+    {
+        if (descriptor == null || string.IsNullOrEmpty(descriptor.Id) || !System.Text.RegularExpressions.Regex.IsMatch(descriptor.Id, "^[a-z0-9][a-z0-9_.-]{0,63}$"))
+            throw new ArgumentException($"invalid connection type id: {descriptor?.Id}");
+        if (string.IsNullOrEmpty(descriptor.Kind)) throw new ArgumentException($"connection type {descriptor.Id} needs a kind");
+        lock (_gate)
+        {
+            if (_types.ContainsKey(descriptor.Id)) throw new InvalidOperationException($"connection type already registered: {descriptor.Id}");
+            _types[descriptor.Id] = descriptor;
+        }
+    }
+
+    /// <summary>Registers what tries a connection of the type (a driver plugin's). Throws when the type already has one.</summary>
+    public void AddTester(string type, CliConnectionTester tester)
+    {
+        lock (_gate)
+        {
+            if (_testers.ContainsKey(type)) throw new InvalidOperationException($"a connection tester is already registered for {type}");
+            _testers[type] = tester;
+        }
+    }
+
+    /// <summary>True when a plugin registered a tester for the type (else a test only checks that the host answers).</summary>
+    public bool Testable(string type)
+    {
+        lock (_gate) return _testers.ContainsKey(type);
+    }
+
+    private CliConnectionTypeDescriptor? Descriptor(string type)
+    {
+        lock (_gate) return _types.GetValueOrDefault(type);
+    }
+
+    // Reads
+
+    private static IEnumerable<string> SecretKeys(CliConnectionTypeDescriptor? descriptor, IEnumerable<string>? fallback = null) =>
+        descriptor != null ? descriptor.Fields.Where(f => f.Type == CliConfigEntryTypes.Secret).Select(f => f.Key) : fallback ?? [];
+
+    private static IEnumerable<CliConfigSettingDefinition> PlainFields(CliConnectionTypeDescriptor d) => d.Fields.Where(f => f.Type != CliConfigEntryTypes.Secret);
+
+    private bool Described(string secret) => _options.Secrets.DescribeSync(secret) != null;
+
+    private CliConnectionRecord RecordOf(CliStoredConnection rec)
+    {
+        var d = Descriptor(rec.Type);
+        var secrets = new Dictionary<string, (bool, string?)>();
+        foreach (var key in SecretKeys(d, rec.Secrets.Keys))
+        {
+            if (!rec.Secrets.TryGetValue(key, out var reference)) secrets[key] = (false, null);
+            else if (reference != null) secrets[key] = (Described(reference), reference);
+            else secrets[key] = (Described(CliConnectionConstants.SecretName(rec.Name, key)), null);
+        }
+        return new CliConnectionRecord
+        {
+            Name = rec.Name,
+            Type = rec.Type,
+            Kind = rec.Kind,
+            Description = string.IsNullOrEmpty(rec.Description) ? null : rec.Description,
+            Settings = d != null ? CliConnectionTypes.WithFieldDefaults(PlainFields(d), rec.Settings) : (JsonObject)rec.Settings.DeepClone(),
+            Secrets = secrets,
+            IsDefault = DefaultName(rec.Kind) == rec.Name,
+            Origin = CliConnectionOrigins.Stored,
+            Version = rec.Version,
+            CreatedAt = rec.CreatedAt,
+            UpdatedAt = rec.UpdatedAt,
+            LastTest = rec.LastTest,
+        };
+    }
+
+    private CliConnectionRecord ExternalRecord(External e)
+    {
+        var d = Descriptor(e.Type);
+        var secrets = new Dictionary<string, (bool, string?)>();
+        foreach (var key in SecretKeys(d, e.Secrets.Keys))
+        {
+            if (!e.Secrets.TryGetValue(key, out var value)) secrets[key] = (false, null);
+            else if (value is JsonObject o) secrets[key] = (Described(o["secretRef"]!.GetValue<string>()), o["secretRef"]!.GetValue<string>());
+            else secrets[key] = (true, null);
+        }
+        return new CliConnectionRecord
+        {
+            Name = e.Name,
+            Type = e.Type,
+            Kind = e.Kind,
+            Description = string.IsNullOrEmpty(e.Description) ? null : e.Description,
+            Settings = e.Opaque || d == null ? (JsonObject)e.Settings.DeepClone() : CliConnectionTypes.WithFieldDefaults(PlainFields(d), e.Settings),
+            Secrets = e.Opaque ? new Dictionary<string, (bool, string?)>() : secrets,
+            IsDefault = DefaultName(e.Kind) == e.Name,
+            Origin = e.Origin,
+            Opaque = e.Opaque,
+            Version = 1,
+            CreatedAt = e.CreatedAt,
+            UpdatedAt = e.CreatedAt,
+            LastTest = e.LastTest,
+        };
+    }
+
+    /// <summary>The name of a kind's default: the one code fixed, else the stored one, if it still exists.</summary>
+    private string? DefaultName(string kind)
+    {
+        lock (_gate)
+        {
+            if (_codeDefaults.TryGetValue(kind, out var code) && Has(code)) return code;
+            return _defaults.TryGetValue(kind, out var name) && Has(name) ? name : null;
+        }
+    }
+
+    /// <summary>True when the default of the kind is fixed by code (<c>default: true</c> of a code or plugin connection that exists).</summary>
+    public bool DefaultInCode(string kind)
+    {
+        lock (_gate) return _codeDefaults.TryGetValue(kind, out var code) && _externals.ContainsKey(code);
+    }
+
+    private bool Has(string name)
+    {
+        lock (_gate) return _stored.ContainsKey(name) || _externals.ContainsKey(name);
+    }
+
+    public CliConnectionRecord? Get(string name)
+    {
+        lock (_gate)
+        {
+            if (_stored.TryGetValue(name, out var rec)) return RecordOf(rec);
+            return _externals.TryGetValue(name, out var ext) ? ExternalRecord(ext) : null;
+        }
+    }
+
+    private List<CliConnectionRecord> All()
+    {
+        lock (_gate)
+            return [.. _stored.Values.Select(RecordOf).Concat(_externals.Values.Select(ExternalRecord)).OrderBy(r => r.Name, StringComparer.Ordinal)];
+    }
+
+    public (IReadOnlyList<CliConnectionRecord> Items, int Total) List(int? page = null, int? size = null, string? q = null, string? kind = null, string? type = null)
+    {
+        var all = All()
+            .Where(r => string.IsNullOrEmpty(kind) || r.Kind == kind)
+            .Where(r => string.IsNullOrEmpty(type) || r.Type == type)
+            .Where(r => string.IsNullOrEmpty(q)
+                || new[] { r.Name, r.Description, r.Type }.Any(t => t != null && t.Contains(q.Trim(), StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        if (page == null && size == null) return (all, all.Count);
+        var s = Math.Max(1, size ?? 20);
+        var p = Math.Max(1, page ?? 1);
+        return ([.. all.Skip((p - 1) * s).Take(s)], all.Count);
+    }
+
+    public CliConnectionRecord? DefaultOf(string kind) => DefaultName(kind) is { } name ? Get(name) : null;
+
+    /// <summary>The kind a lookup by <paramref name="types"/> stands for (the first known type's).</summary>
+    public string? KindOfTypes(IReadOnlyList<string>? types)
+    {
+        foreach (var t in types ?? []) if (Descriptor(t) is { } d) return d.Kind;
+        return null;
+    }
+
+    public CliResolvedConnection? Resolve(string? name, string? kind = null, IReadOnlyList<string>? types = null)
+    {
+        if (name == "none") return null;
+        var target = name;
+        if (string.IsNullOrEmpty(target))
+        {
+            var k = kind ?? KindOfTypes(types);
+            if (k == null) return null;
+            target = DefaultName(k);
+        }
+        if (string.IsNullOrEmpty(target)) return null;
+        var rec = Get(target);
+        if (rec == null) return null;
+        if (!string.IsNullOrEmpty(kind) && rec.Kind != kind) return null;
+        if (types is { Count: > 0 } && !types.Contains(rec.Type)) return null;
+        return ResolveRecord(target);
+    }
+
+    /// <summary>What a <c>connection</c> setting with this declaration and stored value stands for: <c>""</c> the default of its kind, <c>none</c> nothing.</summary>
+    public CliResolvedConnection? ResolveDeclared(CliConfigConnectionDeclaration declaration, string value)
+    {
+        if (value == "none") return null;
+        var kind = declaration.Kind ?? KindOfTypes(declaration.Types);
+        return Resolve(value, kind, declaration.Types);
+    }
+
+    /// <summary>The value of a secret field of a stored or external connection: the vault's (empty when it cannot be read), a literal, or null when unset.</summary>
+    private string? SecretValue(string name, string key)
+    {
+        lock (_gate)
+        {
+            if (_stored.TryGetValue(name, out var rec))
+            {
+                if (!rec.Secrets.TryGetValue(key, out var reference)) return null;
+                return _options.Secrets.Get(reference ?? CliConnectionConstants.SecretName(name, key)) ?? "";
+            }
+            if (!_externals.TryGetValue(name, out var ext) || !ext.Secrets.TryGetValue(key, out var value)) return null;
+            return value is JsonObject o ? _options.Secrets.Get(o["secretRef"]!.GetValue<string>()) ?? "" : value.GetValue<string>();
+        }
+    }
+
+    private CliResolvedConnection? ResolveRecord(string name)
+    {
+        string type, kind;
+        JsonObject plain;
+        IEnumerable<string> secretKeys;
+        lock (_gate)
+        {
+            if (_externals.TryGetValue(name, out var ext) && ext.Opaque) return new CliResolvedConnection { Name = name, Type = ext.Type, Kind = ext.Kind, Opaque = true };
+            if (_externals.TryGetValue(name, out ext))
+            {
+                (type, kind, plain, secretKeys) = (ext.Type, ext.Kind, ext.Settings, ext.Secrets.Keys.ToList());
+            }
+            else if (_stored.TryGetValue(name, out var rec))
+            {
+                (type, kind, plain, secretKeys) = (rec.Type, rec.Kind, rec.Settings, rec.Secrets.Keys.ToList());
+            }
+            else return null;
+        }
+        var d = Descriptor(type);
+        var secretValues = new Dictionary<string, string>();
+        foreach (var key in SecretKeys(d, secretKeys))
+            if (SecretValue(name, key) is { } value) secretValues[key] = value;
+        return BuildResolved(name, type, kind, plain, secretValues);
+    }
+
+    private CliResolvedConnection BuildResolved(string name, string type, string kind, JsonObject plain, Dictionary<string, string> secretValues)
+    {
+        var d = Descriptor(type);
+        var settings = d != null ? CliConnectionTypes.WithFieldDefaults(d.Fields, plain) : (JsonObject)plain.DeepClone();
+        foreach (var (key, value) in secretValues) settings[key] = value;
+        var connectionString = d != null ? CliConnectionTypes.Compose(d, settings, _options.DataDir) : null;
+        EnsureFolder(type, settings);
+        return new CliResolvedConnection { Name = name, Type = type, Kind = kind, Settings = settings, ConnectionString = connectionString };
+    }
+
+    /// <summary>A relative sqlite file lives under <c>&lt;dataDir&gt;/connections/</c>: its folder (0700) exists before anything opens the file.</summary>
+    private void EnsureFolder(string type, JsonObject settings)
+    {
+        if (type != "sqlite" || string.IsNullOrEmpty(_options.DataDir)) return;
+        var file = settings["file"] is JsonValue v && v.TryGetValue<string>(out var f) ? f : "";
+        if (file.Length == 0 || Path.IsPathRooted(file)) return;
+        var folder = Path.GetDirectoryName(CliConnectionTypes.SqliteFile(settings, _options.DataDir)!)!;
+        try
+        {
+            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(folder);
+            else Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        catch (Exception e) { _options.Logger.LogWarning("connections: could not create {Folder}: {Error}", folder, e.Message); }
+    }
+
+    // Usage
+
+    public IDisposable AddUsageProvider(Func<string, IReadOnlyList<CliConnectionUse>> provider)
+    {
+        lock (_gate) _usageProviders.Add(provider);
+        return new Handle(() => { lock (_gate) _usageProviders.Remove(provider); });
+    }
+
+    public IReadOnlyList<CliConnectionUse> UsedBy(string name)
+    {
+        Func<string, IReadOnlyList<CliConnectionUse>>[] providers;
+        lock (_gate) providers = [.. _usageProviders];
+        return [.. providers.SelectMany(p => p(name))];
+    }
+
+    /// <summary>The connections that point at a shared secret or hold the managed secret <c>connection:&lt;name&gt;:&lt;key&gt;</c>: the vault's usage of that secret.</summary>
+    public IReadOnlyList<CliSecretUse> SecretUsage(string secretName)
+    {
+        lock (_gate)
+            return [.. _stored.Values
+                .Where(rec => rec.Secrets.Any(kv => (kv.Value ?? CliConnectionConstants.SecretName(rec.Name, kv.Key)) == secretName))
+                .Select(rec => new CliSecretUse("connection", Connection: rec.Name))];
+    }
+
+    // Upgrade bookkeeping (the per-plugin step of a later task)
+
+    public IReadOnlyList<string> Upgraded()
+    {
+        lock (_gate) return [.. _upgraded];
+    }
+
+    public Task MarkUpgradedAsync(string id) => WriteAsync(async () =>
+    {
+        List<string> next;
+        lock (_gate)
+        {
+            if (_upgraded.Contains(id)) return 0;
+            next = [.. _upgraded, id];
+        }
+        await _options.Store.PutUpgradedAsync(next);
+        lock (_gate) _upgraded = next;
+        return 0;
+    });
+
+    // Writes
+
+    private static CliConnectionException Invalid(IReadOnlyDictionary<string, string> fields) =>
+        new("invalid", fields.Count == 0 ? "invalid connection" : string.Join("; ", fields.Select(kv => $"{kv.Key} {kv.Value}")), fields);
+
+    /// <summary>Why a connection name is refused, or null.</summary>
+    public static string? NameProblem(string? name)
+    {
+        if (name == null || !CliConnectionConstants.NamePattern.IsMatch(name)) return "a name starts with a letter or digit and holds letters, digits, _ . and - (at most 64 characters)";
+        return ReservedNames.Contains(name.ToLowerInvariant()) ? $"{name} is reserved" : null;
+    }
+
+    private static bool IsEmptyValue(JsonNode? v) =>
+        v == null || (v is JsonValue jv && jv.TryGetValue<string>(out var s) && s.Length == 0) || (v is JsonArray a && a.Count == 0);
+
+    /// <summary>Applies a patch to the fields of a connection (nothing stored yet) and checks the result: the new settings, the new secret references and what to do in the vault.</summary>
+    private Plan MakePlan(CliConnectionTypeDescriptor d, CliStoredConnection? existing, JsonObject patch)
+    {
+        var errors = new Dictionary<string, string>();
+        var settings = existing != null ? (JsonObject)existing.Settings.DeepClone() : [];
+        var secrets = existing != null ? new Dictionary<string, string?>(existing.Secrets) : [];
+        var ops = new List<SecretOp>();
+        foreach (var (key, raw) in d.Normalize != null ? d.Normalize(patch) : patch)
+        {
+            var f = d.Fields.FirstOrDefault(x => x.Key == key);
+            if (f == null)
+            {
+                errors[key] = "unknown field";
+                continue;
+            }
+            if (f.Type == CliConfigEntryTypes.Secret)
+            {
+                if (raw == null || (raw is JsonValue empty && empty.TryGetValue<string>(out var es) && es.Length == 0))
+                {
+                    secrets.Remove(key);
+                    ops.Add(new ClearOp(key));
+                }
+                else if (raw is JsonValue sv && sv.TryGetValue<string>(out var text))
+                {
+                    if (Check(f, raw) is { } problem) errors[key] = problem;
+                    else
+                    {
+                        secrets[key] = null;
+                        ops.Add(new SetOp(key, text));
+                    }
+                }
+                else if (CliConnectionConstants.IsSecretRef(raw))
+                {
+                    var reference = raw!["secretRef"]!.GetValue<string>();
+                    if (RefProblem(reference) is { } problem) errors[key] = problem;
+                    else
+                    {
+                        secrets[key] = reference;
+                        ops.Add(new RefOp(key, reference));
+                    }
+                }
+                else errors[key] = "must be text or { \"secretRef\": \"<name>\" }";
+                continue;
+            }
+            if (IsEmptyValue(raw) && !(raw is JsonValue bv && bv.GetValueKind() is JsonValueKind.True or JsonValueKind.False))
+            {
+                settings.Remove(key);
+                continue;
+            }
+            if (CliConnectionConstants.IsSecretRef(raw))
+            {
+                errors[key] = "is not a secret field";
+                continue;
+            }
+            if (Check(f, raw) is { } fieldProblem) errors[key] = fieldProblem;
+            else settings[key] = raw!.DeepClone();
+        }
+        bool IsSet(CliConfigSettingDefinition f) => f.Type == CliConfigEntryTypes.Secret ? secrets.ContainsKey(f.Key) : !IsEmptyValue(settings[f.Key]) || !IsEmptyValue(f.Default);
+        var connectionString = d.Fields.FirstOrDefault(f => f.Key == "connectionString");
+        var overridden = connectionString != null && connectionString.Validation?.Required != true && IsSet(connectionString);
+        foreach (var f in d.Fields)
+        {
+            if (errors.ContainsKey(f.Key) || f.Validation?.Required != true) continue;
+            if (overridden && f.Key != "connectionString") continue;
+            if (!IsSet(f)) errors[f.Key] = "is required";
+        }
+        if (errors.Count > 0) throw Invalid(errors);
+        return new Plan(settings, secrets, ops);
+    }
+
+    private static string? Check(CliConfigSettingDefinition f, JsonNode? value) => CliConfigValues.Validate(f.Type, f.Validation, f.Default, value, f.Connection, f.Items);
+
+    /// <summary>Why a shared secret cannot be pointed at (it must exist, be shared and readable), or null.</summary>
+    private string? RefProblem(string name)
+    {
+        var info = _options.Secrets.DescribeSync(name);
+        if (info == null) return $"there is no secret {name}";
+        if (info.Managed) return $"{name} is managed by the server and cannot be used by a connection";
+        if (info.Owner != null) return $"{name} belongs to the plugin {info.Owner}";
+        if (!info.Readable) return $"{name} cannot be read with this server's keys (it needs {info.Kid})";
+        return null;
+    }
+
+    /// <summary>Runs the vault side of a plan; returns an undo for the writes it made.</summary>
+    private async Task<Func<Task>> ApplyOpsAsync(string name, IEnumerable<SecretOp> ops)
+    {
+        var vault = _options.Secrets;
+        var written = new List<string>();
+        try
+        {
+            foreach (var op in ops)
+            {
+                var secret = CliConnectionConstants.SecretName(name, op.Key);
+                if (op is SetOp set)
+                {
+                    await vault.SetAsync(secret, set.Value, CliSecretSetOptions.OwnedBy(null, $"Connection {name}: {op.Key}", managed: true));
+                    written.Add(secret);
+                }
+                else if (vault.DescribeSync(secret) != null) await vault.DeleteAsync(secret);
+            }
+        }
+        catch
+        {
+            await UndoAsync(written);
+            throw;
+        }
+        return () => UndoAsync(written);
+    }
+
+    private async Task UndoAsync(List<string> written)
+    {
+        foreach (var secret in written)
+        {
+            try { await _options.Secrets.DeleteAsync(secret); }
+            catch { /* the record is gone or the vault is down: nothing more to undo */ }
+        }
+    }
+
+    public Task<CliConnectionRecord> CreateAsync(CliConnectionInput input) => WriteAsync(async () =>
+    {
+        if (NameProblem(input?.Name) is { } nameProblem) throw Invalid(new Dictionary<string, string> { ["name"] = nameProblem });
+        var d = Descriptor(input!.Type) ?? throw Invalid(new Dictionary<string, string> { ["type"] = $"unknown connection type {input.Type}" });
+        if (Has(input.Name)) throw new CliConnectionException("exists", $"there is already a connection {input.Name}");
+        if (input.Default == true && DefaultInCode(d.Kind)) throw new CliConnectionException("default_in_code", $"the default {d.Kind} connection is set in code");
+        var plan = MakePlan(d, null, input.Settings);
+        var now = Stamp();
+        var record = new CliStoredConnection
+        {
+            Name = input.Name,
+            Type = d.Id,
+            Kind = d.Kind,
+            Description = string.IsNullOrEmpty(input.Description) ? null : input.Description,
+            Settings = plan.Settings,
+            Secrets = plan.Secrets,
+            Version = 1,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+        var undo = await ApplyOpsAsync(input.Name, plan.Ops);
+        try
+        {
+            await _options.Store.PutItemAsync(record, 0);
+        }
+        catch (Exception e)
+        {
+            await undo();
+            if (e is CliConnectionException { Code: "version_conflict" }) throw new CliConnectionException("exists", $"there is already a connection {input.Name}");
+            throw;
+        }
+        lock (_gate) _stored[record.Name] = record;
+        // resolving makes the folder of a relative sqlite file
+        ResolveRecord(record.Name);
+        var defaultChange = await DefaultAfterCreateAsync(record, input.Default == true);
+        Changed(record.Name, CliConnectionChanges.Created);
+        if (defaultChange) Changed(record.Name, CliConnectionChanges.Default);
+        return RecordOf(record);
+    });
+
+    /// <summary>The first stored connection of a kind becomes its default (unless code fixed it); <c>default: true</c> moves it. True when the default changed.</summary>
+    private async Task<bool> DefaultAfterCreateAsync(CliStoredConnection record, bool asked)
+    {
+        var current = DefaultName(record.Kind);
+        if (current == record.Name) return false;
+        if (!asked && current != null) return false;
+        lock (_gate) if (!asked && _codeDefaults.ContainsKey(record.Kind)) return false;
+        Dictionary<string, string> next;
+        lock (_gate) next = new Dictionary<string, string>(_defaults) { [record.Kind] = record.Name };
+        await _options.Store.PutDefaultsAsync(next);
+        lock (_gate) _defaults = next;
+        return true;
+    }
+
+    public Task<(CliConnectionRecord Record, IReadOnlyList<CliConnectionUse> RestartNeeded)> UpdateAsync(string name, string? description, JsonObject settings, long expectedVersion) => WriteAsync(async () =>
+    {
+        CliStoredConnection existing;
+        lock (_gate)
+        {
+            if (_externals.ContainsKey(name)) throw new CliConnectionException("read_only_origin", $"{name} is declared in code or by a plugin and cannot be changed here");
+            existing = _stored.TryGetValue(name, out var found) ? found : throw new CliConnectionException("not_found", $"there is no connection {name}");
+        }
+        if (existing.Version != expectedVersion) throw new CliConnectionException("version_conflict", $"the connection {name} was changed meanwhile");
+        var d = Descriptor(existing.Type) ?? throw Invalid(new Dictionary<string, string> { ["type"] = $"the connection type {existing.Type} is not installed" });
+        var plan = MakePlan(d, existing, settings);
+        var next = existing.Clone();
+        next.Settings = plan.Settings;
+        next.Secrets = plan.Secrets;
+        next.Version = existing.Version + 1;
+        next.UpdatedAt = Stamp();
+        if (description != null) next.Description = description.Length > 0 ? description : null;
+        await ApplyOpsAsync(name, plan.Ops);
+        await _options.Store.PutItemAsync(next, existing.Version);
+        lock (_gate) _stored[name] = next;
+        ResolveRecord(name);
+        Changed(name, CliConnectionChanges.Updated);
+        IReadOnlyList<CliConnectionUse> restart = settings.Count > 0 ? [.. UsedBy(name).Where(u => u.RequiresRestart)] : [];
+        return (RecordOf(next), restart);
+    });
+
+    public Task<bool> DeleteAsync(string name, bool force = false) => WriteAsync(async () =>
+    {
+        CliStoredConnection? existing;
+        lock (_gate)
+        {
+            if (_externals.ContainsKey(name)) throw new CliConnectionException("read_only_origin", $"{name} is declared in code or by a plugin and cannot be deleted here");
+            existing = _stored.GetValueOrDefault(name);
+        }
+        if (existing == null) return false;
+        // A setting that is empty and only falls back to the default does not name the connection: deleting it leaves that setting as it was before the connection existed
+        var uses = UsedBy(name).Where(u => !u.Implicit).ToList();
+        if (uses.Count > 0 && !force) throw new CliConnectionException("in_use", $"{name} is used by {uses.Count} setting(s) or source(s)", usedBy: uses);
+        var vault = _options.Secrets;
+        foreach (var (key, reference) in existing.Secrets)
+        {
+            var secret = CliConnectionConstants.SecretName(name, key);
+            if (reference == null && vault.DescribeSync(secret) != null) await vault.DeleteAsync(secret);
+        }
+        await _options.Store.DeleteItemAsync(name);
+        string? promoted = null;
+        Dictionary<string, string>? nextDefaults = null;
+        lock (_gate)
+        {
+            _stored.Remove(name);
+            if (_defaults.TryGetValue(existing.Kind, out var current) && current == name)
+            {
+                nextDefaults = new Dictionary<string, string>(_defaults);
+                var oldest = _stored.Values.Where(r => r.Kind == existing.Kind)
+                    .OrderBy(r => r.CreatedAt, StringComparer.Ordinal).ThenBy(r => r.Name, StringComparer.Ordinal).FirstOrDefault();
+                if (oldest != null)
+                {
+                    nextDefaults[existing.Kind] = oldest.Name;
+                    promoted = oldest.Name;
+                }
+                else nextDefaults.Remove(existing.Kind);
+            }
+        }
+        if (nextDefaults != null)
+        {
+            await _options.Store.PutDefaultsAsync(nextDefaults);
+            lock (_gate) _defaults = nextDefaults;
+        }
+        Changed(name, CliConnectionChanges.Deleted);
+        if (promoted != null) Changed(promoted, CliConnectionChanges.Default);
+        return true;
+    });
+
+    public Task SetDefaultAsync(string name) => WriteAsync(async () =>
+    {
+        var rec = Get(name) ?? throw new CliConnectionException("not_found", $"there is no connection {name}");
+        if (DefaultInCode(rec.Kind)) throw new CliConnectionException("default_in_code", $"the default {rec.Kind} connection is set in code");
+        if (DefaultName(rec.Kind) == name) return 0;
+        Dictionary<string, string> next;
+        lock (_gate) next = new Dictionary<string, string>(_defaults) { [rec.Kind] = name };
+        await _options.Store.PutDefaultsAsync(next);
+        lock (_gate) _defaults = next;
+        Changed(name, CliConnectionChanges.Default);
+        return 0;
+    });
+
+    public void RegisterExternal(string name, string type, string kind, string origin, bool opaque = false, JsonObject? settings = null, bool isDefault = false, string? description = null)
+    {
+        if (NameProblem(name) is { } nameProblem) throw Invalid(new Dictionary<string, string> { ["name"] = nameProblem });
+        var d = Descriptor(type);
+        var secretKeys = SecretKeys(d).ToHashSet(StringComparer.Ordinal);
+        var plain = new JsonObject();
+        var secrets = new Dictionary<string, JsonNode>();
+        if (!opaque)
+        {
+            var source = settings ?? [];
+            foreach (var (key, value) in d?.Normalize != null ? d.Normalize(source) : source)
+            {
+                if (IsEmptyValue(value)) continue;
+                if (secretKeys.Contains(key) || CliConnectionConstants.IsSecretRef(value))
+                    secrets[key] = CliConnectionConstants.IsSecretRef(value) ? new JsonObject { ["secretRef"] = value!["secretRef"]!.GetValue<string>() } : JsonValue.Create(value is JsonValue v && v.TryGetValue<string>(out var s) ? s : value!.ToJsonString())!;
+                else plain[key] = value!.DeepClone();
+            }
+        }
+        bool replaced;
+        lock (_gate)
+        {
+            if (_stored.ContainsKey(name)) throw new CliConnectionException("exists", $"there is already a connection {name}");
+            replaced = _externals.TryGetValue(name, out var previous);
+            _externals[name] = new External
+            {
+                Name = name, Type = type, Kind = kind, Origin = origin, Opaque = opaque, Description = string.IsNullOrEmpty(description) ? null : description,
+                Settings = plain, Secrets = secrets, CreatedAt = previous?.CreatedAt ?? Stamp(),
+            };
+            if (isDefault) _codeDefaults[kind] = name;
+        }
+        Emit(name, replaced ? CliConnectionChanges.Updated : CliConnectionChanges.Created);
+    }
+
+    // Testing
+
+    public Task<CliConnectionTestResult> TestAsync(string name)
+    {
+        if (!Has(name)) throw new CliConnectionException("not_found", $"there is no connection {name}");
+        return RunTestAsync(ResolveRecord(name), name);
+    }
+
+    public Task<CliConnectionTestResult> TestAsync(string type, JsonObject settings, string? name = null)
+    {
+        var d = Descriptor(type) ?? throw Invalid(new Dictionary<string, string> { ["type"] = $"unknown connection type {type}" });
+        CliStoredConnection? existing;
+        lock (_gate) existing = !string.IsNullOrEmpty(name) ? _stored.GetValueOrDefault(name) : null;
+        var usable = existing != null && existing.Type == d.Id ? existing : null;
+        var plan = MakePlan(d, usable, settings);
+        var values = new Dictionary<string, string>();
+        foreach (var key in SecretKeys(d))
+        {
+            var op = plan.Ops.LastOrDefault(o => o.Key == key);
+            if (op is SetOp set) values[key] = set.Value;
+            else if (op is RefOp reference) values[key] = _options.Secrets.Get(reference.Reference) ?? "";
+            else if (op is not ClearOp && usable != null && usable.Secrets.ContainsKey(key)) values[key] = SecretValue(usable.Name, key) ?? "";
+        }
+        return RunTestAsync(BuildResolved(name ?? "", d.Id, d.Kind, plan.Settings, values), null);
+    }
+
+    private async Task<CliConnectionTestResult> RunTestAsync(CliResolvedConnection? resolved, string? named)
+    {
+        if (resolved == null) throw new CliConnectionException("not_found", "there is no such connection");
+        var secretValues = SecretsOf(resolved);
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var limit = _options.TestTimeout;
+        CliConnectionTester? tester;
+        lock (_gate) tester = _testers.GetValueOrDefault(resolved.Type);
+        CliConnectionTestOutcome outcome;
+        try
+        {
+            var run = tester != null
+                ? tester(resolved)
+                : resolved.Opaque
+                    ? Task.FromResult(new CliConnectionTestOutcome(false, "This connection was registered as a live object and cannot be tested: no installed plugin has a tester for its type"))
+                    : CliConnectionTesting.TestReachableAsync(resolved, Descriptor(resolved.Type), (int)limit.TotalMilliseconds);
+            var finished = await Task.WhenAny(run, Task.Delay(limit));
+            outcome = finished == run ? await run : new CliConnectionTestOutcome(false, $"timed out after {(long)limit.TotalMilliseconds} ms");
+        }
+        catch (Exception e)
+        {
+            outcome = new CliConnectionTestOutcome(false, string.IsNullOrEmpty(e.Message) ? "the test failed" : e.Message);
+        }
+        var result = new CliConnectionTestResult(
+            outcome.Ok,
+            outcome.Level,
+            string.IsNullOrEmpty(outcome.Message) ? null : CliConnectionTesting.ScrubMessage(outcome.Message, secretValues),
+            string.IsNullOrEmpty(outcome.ServerVersion) ? null : CliConnectionTesting.ScrubMessage(outcome.ServerVersion, secretValues),
+            outcome.LatencyMs ?? started.ElapsedMilliseconds);
+        if (named != null) await KeepLastTestAsync(named, result);
+        return result;
+    }
+
+    /// <summary>Every secret value the connection holds, for scrubbing messages.</summary>
+    private List<string> SecretsOf(CliResolvedConnection resolved)
+    {
+        var d = Descriptor(resolved.Type);
+        var values = SecretKeys(d).Select(k => resolved.Text(k)).ToList();
+        if (!string.IsNullOrEmpty(resolved.ConnectionString)) values.Add(resolved.ConnectionString);
+        return [.. values.Where(v => v.Length > 0)];
+    }
+
+    private async Task KeepLastTestAsync(string name, CliConnectionTestResult result)
+    {
+        var last = new CliConnectionLastTest(result.Ok, DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'"), result.Message);
+        lock (_gate)
+        {
+            if (_externals.TryGetValue(name, out var ext))
+            {
+                ext.LastTest = last;
+                return;
+            }
+        }
+        await WriteAsync(async () =>
+        {
+            CliStoredConnection? rec;
+            lock (_gate) rec = _stored.GetValueOrDefault(name);
+            if (rec == null) return 0;
+            var next = rec.Clone();
+            next.LastTest = last;
+            try
+            {
+                await _options.Store.PutItemAsync(next, rec.Version);
+                lock (_gate) _stored[name] = next;
+            }
+            catch (CliConnectionException)
+            {
+                // The record changed meanwhile: the next test keeps its result
+            }
+            return 0;
+        });
+    }
+}

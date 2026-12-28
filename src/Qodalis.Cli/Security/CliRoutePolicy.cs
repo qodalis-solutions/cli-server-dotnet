@@ -88,6 +88,12 @@ public static class CliRoutePolicy
     public const string CacheRead = "cache:read";
     /// <summary>Read an entry's value and clear entries (<c>GET /cache/entry</c>, <c>POST /cache/clear</c>, <c>cache get</c>, <c>cache clear</c>).</summary>
     public const string CacheManage = "cache:manage";
+    /// <summary>See the connections to databases and other systems: types, fields and where each is used, never secret values (<c>GET /api/v1/qcli/connections</c>, <c>connections list</c>).</summary>
+    public const string ConnectionsRead = "connections:read";
+    /// <summary>Create, change, delete, test and set the default of connections.</summary>
+    public const string ConnectionsWrite = "connections:write";
+    /// <summary>Besides <see cref="ConnectionsRead"/> and config:read, reads the names of the connections for a picker.</summary>
+    public const string DataAdmin = "data:admin";
     /// <summary>See the secrets vault: names, owners, versions and where each secret is used, never a value (<c>/api/v1/qcli/secrets</c>, <c>secrets list</c>, <c>secrets status</c>).</summary>
     public const string SecretsRead = "secrets:read";
     /// <summary>Create, change and delete secrets.</summary>

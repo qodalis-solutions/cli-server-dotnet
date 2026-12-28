@@ -64,6 +64,7 @@ public partial class CliBuilder
             if (!zones.Contains("UTC")) zones.Insert(0, "UTC");
             return zones.Select(id => new CliConfigChoice { Value = id }).ToList();
         });
+        RegisterConnectionChoices();
         // Shared secrets to point a secret setting at; the names are secrets:read business
         Choices.Add("secrets", async request =>
         {
