@@ -22,6 +22,7 @@ using Qodalis.Cli.Models;
 using Qodalis.Cli.Notifications;
 using Qodalis.Cli.Plugin.FileSystem;
 using Qodalis.Cli.Plugins;
+using Qodalis.Cli.Secrets;
 using Qodalis.Cli.Security;
 using Qodalis.Cli.Services;
 
@@ -44,6 +45,8 @@ public static class MvcBuilderExtensions
         // The bus attaches to its transport before every other hosted service of the plugins starts (contract 4.3)
         builder.Services.AddHostedService(sp => new CliEventBusStartup(sp));
         configure?.Invoke(cliBuilder);
+        // The secrets vault: its master key is read now (a malformed one stops the server here, naming the variable); its records are loaded once the settings store settled
+        cliBuilder.SecretsRuntime = new CliSecretsRuntime(cliBuilder.SecretsOptions, cliBuilder.ServerPlugins.DataDir, new CliPluginLogger("Qodalis.Cli.Secrets"));
         // Notifications: their file is known now (the data directory), before the plugins publish
         ConfigureNotifications(cliBuilder);
 
@@ -116,6 +119,11 @@ public static class MvcBuilderExtensions
             if (cliBuilder.ServerOptions.CliRoutes && registry.FindProcessor("cache") == null)
             {
                 registry.Register(new CliCacheCommandProcessor(() => sp.GetService<Qodalis.Cli.Cache.CliCacheApi>(), () => sp.GetService<IHttpContextAccessor>().GetCliPrincipal()));
+            }
+            // The secrets command (unless the host registered its own)
+            if (cliBuilder.ServerOptions.CliRoutes && registry.FindProcessor("secrets") == null)
+            {
+                registry.Register(new CliSecretsCommandProcessor(() => sp.GetRequiredService<CliSecretsApi>()));
             }
             return registry;
         });
@@ -336,6 +344,15 @@ public static class MvcBuilderExtensions
         // The settings store that cannot be reached fails the `config` entry and is pinged until it answers (contract 40)
         services.TryAddSingleton(sp => new CliConfigStoreHealth(sp.GetRequiredService<CliConfigRegistry>(), sp.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>(),
             cliBuilder.ConfigOptions.CatchUp.TimeProvider));
+        // The vault starts before the settings that refer to it are read (it picks its store once the settings store settled)
+        var secrets = cliBuilder.SecretsRuntime!;
+        services.AddSingleton(secrets);
+        services.AddSingleton(secrets.Vault);
+        services.TryAddSingleton<Qodalis.Cli.Abstractions.Secrets.ICliSecrets>(secrets.Vault);
+        services.TryAddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowSecretService>(_ => new CliVaultFlowSecretService(() => secrets.Ready ? secrets.Vault : null));
+        services.AddSingleton(sp => new CliSecretsApi(secrets, () => sp.GetService<Qodalis.Cli.Abstractions.Audit.IAuditStore>(),
+            () => sp.GetService<IHttpContextAccessor>().GetCliPrincipal(), serverOptions));
+        services.AddHostedService(sp => new CliSecretsStartup(secrets, cliBuilder.PluginServices, sp));
         services.AddHostedService<CliConfigStartup>();
         services.AddMcpToolProvider<ConfigMcpToolProvider>();
     }

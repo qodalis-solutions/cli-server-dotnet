@@ -1,0 +1,67 @@
+using Qodalis.Cli.Abstractions.Audit;
+using Qodalis.Cli.Abstractions.Secrets;
+using Qodalis.Cli.Extensions;
+using Qodalis.Cli.Secrets;
+using Qodalis.Cli.Tests.Helpers;
+
+namespace Qodalis.Cli.Tests.Secrets;
+
+/// <summary>A protected server (the users plugin) with a temporary data folder and accounts that hold different secrets permissions.</summary>
+internal sealed class SecretsApiHost : IAsyncDisposable
+{
+    public const string V1 = "/api/v1/qcli";
+
+    public SecretsTempDir Dir { get; }
+    public UsersTestHost Host { get; private set; } = null!;
+    public string Root { get; private set; } = "";
+    public string Reader { get; private set; } = "";
+    public string Writer { get; private set; } = "";
+    public string Revealer { get; private set; } = "";
+    public string Nobody { get; private set; } = "";
+
+    public CliSecrets Vault => Host.Service<CliSecrets>();
+
+    public static async Task<SecretsApiHost> StartAsync(Action<CliBuilder>? configure = null, SecretsTempDir? dir = null, bool accounts = true)
+    {
+        var h = new SecretsApiHost(dir ?? new SecretsTempDir());
+        h.Host = await UsersTestHost.StartAsync(configureCli: cli =>
+        {
+            cli.ConfigureServerPlugins(o => o.DataDir = h.Dir.Path);
+            configure?.Invoke(cli);
+        });
+        h.Root = await h.Host.RootTokenAsync();
+        if (!accounts) return h;
+        h.Reader = await h.Host.UserWithPermissionsAsync(h.Root, "reader", "secrets:read", "commands:execute");
+        h.Writer = await h.Host.UserWithPermissionsAsync(h.Root, "writer", "secrets:read", "secrets:write", "commands:execute");
+        h.Revealer = await h.Host.UserWithPermissionsAsync(h.Root, "revealer", "secrets:read", "secrets:write", "secrets:reveal", "commands:execute");
+        h.Nobody = await h.Host.UserWithPermissionsAsync(h.Root, "nobody", "commands:execute", "admin:access");
+        return h;
+    }
+
+    private SecretsApiHost(SecretsTempDir dir) => Dir = dir;
+
+    public async ValueTask DisposeAsync()
+    {
+        Host.Service<CliSecrets>().Stop();
+        await Host.DisposeAsync();
+        Dir.Dispose();
+    }
+
+    /// <summary>The audit entries of the secrets (written without waiting, so they are polled for).</summary>
+    public async Task<List<AuditEntry>> AuditAsync(int expected)
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            var entries = (await Host.Service<IAuditStore>().GetEntriesAsync(new AuditQueryOptions { Limit = 500 }))
+                .Where(e => e.Event.StartsWith("secrets.", StringComparison.Ordinal)).OrderBy(e => e.Timestamp).ThenBy(e => e.Id).ToList();
+            if (entries.Count >= expected) return entries;
+            await Task.Delay(20);
+        }
+        return (await Host.Service<IAuditStore>().GetEntriesAsync(new AuditQueryOptions { Limit = 500 })).Where(e => e.Event.StartsWith("secrets.", StringComparison.Ordinal)).ToList();
+    }
+
+    public Task<HttpResponseMessage> Put(string name, object body, string? token = null) => Host.PutAsync($"secrets/{name}", token ?? Writer, body);
+    public Task<HttpResponseMessage> Get(string path, string? token = null) => Host.GetAsync($"secrets{path}", token ?? Writer);
+    public Task<HttpResponseMessage> Delete(string name, string query = "", string? token = null) => Host.DeleteAsync($"secrets/{name}{query}", token ?? Writer);
+    public Task<HttpResponseMessage> Post(string path, object? body = null, string? token = null) => Host.PostAsync($"secrets{path}", token ?? Writer, body);
+}

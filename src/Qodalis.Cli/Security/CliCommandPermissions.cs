@@ -44,6 +44,10 @@ public static class CliCommandPermissions
         Qodalis.Cli.Abstractions.Config.CliConfigPermissions.Write,
         // Pausing stops every flow and job, purging and discarding lose events (contract 30)
         CliRoutePolicy.EventsOperate,
+        // The vault: writing, revealing a value and moving the keys (reading its names stays open)
+        CliRoutePolicy.SecretsWrite,
+        CliRoutePolicy.SecretsReveal,
+        CliRoutePolicy.SecretsAdmin,
     ];
 
     /// <summary>
