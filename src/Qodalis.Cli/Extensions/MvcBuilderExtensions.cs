@@ -335,8 +335,15 @@ public static class MvcBuilderExtensions
             registry.Start();
             return registry;
         });
-        services.AddSingleton(sp => new CliConfigService(sp.GetRequiredService<CliConfigRegistry>(), sp,
-            sp.GetService<ILogger<CliConfigService>>()));
+        services.AddSingleton(sp =>
+        {
+            cliBuilder.RuntimeServices = sp;
+            return new CliConfigService(sp.GetRequiredService<CliConfigRegistry>(), sp, sp.GetService<ILogger<CliConfigService>>())
+            {
+                ChoiceProviders = () => cliBuilder.Choices,
+                Connections = () => cliBuilder.ConnectionHook,
+            };
+        });
         services.AddSingleton<ICliConfigService>(sp => sp.GetRequiredService<CliConfigService>());
         // Settings saved on another copy are read again here (contract 35.2); the admin plugin does the same for the Console plugins' settings
         services.TryAddSingleton(sp => new CliConfigReloader(sp.GetRequiredService<CliConfigRegistry>(), sp.GetRequiredService<CliServerInstance>().InstanceId,
@@ -347,6 +354,7 @@ public static class MvcBuilderExtensions
         // The vault starts before the settings that refer to it are read (it picks its store once the settings store settled)
         var secrets = cliBuilder.SecretsRuntime!;
         services.AddSingleton(secrets);
+        services.AddSingleton(cliBuilder.Choices);
         services.AddSingleton(secrets.Vault);
         services.TryAddSingleton<Qodalis.Cli.Abstractions.Secrets.ICliSecrets>(secrets.Vault);
         services.TryAddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowSecretService>(_ => new CliVaultFlowSecretService(() => secrets.Ready ? secrets.Vault : null));

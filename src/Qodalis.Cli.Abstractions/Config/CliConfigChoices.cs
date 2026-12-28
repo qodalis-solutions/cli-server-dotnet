@@ -1,0 +1,189 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace Qodalis.Cli.Abstractions.Config;
+
+// Choice providers, the connection setting type and the hints a form takes (spec 2026-12-28-connections-and-secrets-design.md, 2.5 and 3b). The same JSON on
+// the Node, .NET and Python servers.
+
+/// <summary>One option a choice provider offers for a setting (the Console shows <c>label</c>, <c>description</c> and <c>badge</c>, stores <c>value</c>).</summary>
+public sealed class CliConfigChoice
+{
+    [JsonPropertyName("value")] public required string Value { get; init; }
+
+    [JsonPropertyName("label")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Label { get; init; }
+
+    [JsonPropertyName("description")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Description { get; init; }
+
+    [JsonPropertyName("group")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Group { get; init; }
+
+    [JsonPropertyName("badge")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Badge { get; init; }
+
+    [JsonPropertyName("disabled")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Disabled { get; init; }
+}
+
+/// <summary>A setting whose value is picked from a provider's list: <c>string</c> (one) or <c>string[]</c> (several).</summary>
+public sealed class CliConfigChoicesDeclaration
+{
+    /// <summary>The id the provider was registered with (<c>AddChoiceProvider(id, ...)</c>): <c>connections</c>, <c>permissions</c>, <c>docker.hosts</c>.</summary>
+    [JsonPropertyName("provider")] public required string Provider { get; init; }
+
+    /// <summary>Passed to the provider as <c>params</c> (as text).</summary>
+    [JsonPropertyName("params")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, JsonNode?>? Params { get; init; }
+
+    /// <summary>The list is a suggestion: a value that is not in it is accepted (patterns and names that do not exist yet).</summary>
+    [JsonPropertyName("allowCustom")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AllowCustom { get; init; }
+
+    /// <summary>For a flow step input, a job input or a parameter: takes a provider parameter from another input of the same form. The client resolves it; the server only carries it.</summary>
+    [JsonPropertyName("paramsFrom")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? ParamsFrom { get; init; }
+}
+
+/// <summary>How a provider is registered.</summary>
+public sealed class CliChoiceProviderOptions
+{
+    /// <summary>The caller must hold any one of these permissions; without it the answer is an empty list (not an error), so a form degrades to free text.</summary>
+    public IReadOnlyList<string>? Permission { get; init; }
+
+    /// <summary>Replaces a provider of the same id (a plugin that starts again).</summary>
+    public bool Replace { get; init; }
+}
+
+/// <summary>What a choice provider is asked.</summary>
+public sealed class CliConfigChoiceRequest
+{
+    /// <summary>The text the person typed; the registry filters the answer by it on <c>value</c> and <c>label</c>.</summary>
+    public string? Q { get; init; }
+
+    public IReadOnlyDictionary<string, string> Params { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>Who asks: a list never shows what the caller may not see or grant.</summary>
+    public CliConfigContext? Caller { get; init; }
+}
+
+/// <summary>A choice provider: the options, for the caller.</summary>
+public delegate Task<IReadOnlyList<CliConfigChoice>> CliConfigChoiceProvider(CliConfigChoiceRequest request);
+
+/// <summary>A setting that is shown only while another setting of the same section has a value (a hidden setting is not required and keeps its stored value).</summary>
+public sealed class CliConfigVisibleWhen
+{
+    /// <summary>A setting of the same section.</summary>
+    [JsonPropertyName("key")] public required string Key { get; init; }
+
+    [JsonPropertyName("equals")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonNode? EqualsValue { get; init; }
+
+    [JsonPropertyName("in")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<JsonNode?>? In { get; init; }
+
+    [JsonPropertyName("notEmpty")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? NotEmpty { get; init; }
+
+    /// <summary>The text starts with one of these (<c>tcp://</c>, <c>https://</c>). A Console that does not know it shows the setting whenever the other conditions hold.</summary>
+    [JsonPropertyName("startsWith")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? StartsWith { get; init; }
+
+    /// <summary>Holds when any one of these holds (each on its own setting): for a setting several others switch on. A Console that does not know it shows the setting.</summary>
+    [JsonPropertyName("anyOf")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<CliConfigVisibleWhen>? AnyOf { get; init; }
+
+    /// <summary>Whether the condition holds, given the value of a setting of the section.</summary>
+    public bool Holds(Func<string, JsonNode?> valueOf)
+    {
+        var value = valueOf(Key);
+        if (EqualsValue != null && !JsonNode.DeepEquals(value, EqualsValue)) return false;
+        if (In != null && !In.Any(v => JsonNode.DeepEquals(v, value))) return false;
+        if (NotEmpty == true && CliConfigValues.IsEmpty(value)) return false;
+        if (StartsWith != null && !(CliConfigValues.AsString(value) is { } text && StartsWith.Any(prefix => text.StartsWith(prefix, StringComparison.Ordinal)))) return false;
+        if (AnyOf != null && !AnyOf.Any(c => c.Holds(valueOf))) return false;
+        return true;
+    }
+}
+
+/// <summary>A <c>json</c> setting edited as rows: one input per field; the stored value stays the same JSON (an array, or with <see cref="KeyField"/> an object keyed by that field).</summary>
+public sealed class CliConfigItems
+{
+    public required List<CliConfigSettingDefinition> Fields { get; init; }
+
+    public string? KeyField { get; init; }
+
+    /// <summary>The declaration as the API and the manifest carry it: the fields as data (their functions left out).</summary>
+    public JsonObject ToJson()
+    {
+        var fields = new JsonArray();
+        foreach (var field in Fields) fields.Add(field.ToData());
+        var o = new JsonObject { ["fields"] = fields };
+        if (KeyField != null) o["keyField"] = KeyField;
+        return o;
+    }
+}
+
+/// <summary>A <c>connection</c> setting: which connection it takes (resolution, existence and kind checks come with the connections service).</summary>
+public sealed class CliConfigConnectionDeclaration
+{
+    /// <summary>The kind of connection (<c>sql</c>, <c>redis</c>, ...).</summary>
+    [JsonPropertyName("kind")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Kind { get; init; }
+
+    /// <summary>The connection types it accepts.</summary>
+    [JsonPropertyName("types")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Types { get; init; }
+
+    /// <summary><c>none</c> (no connection) is a valid value.</summary>
+    [JsonPropertyName("optional")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Optional { get; init; }
+}
+
+/// <summary>What a stored <c>connection</c> value stands for now (<c>resolved</c> of the config API entry).</summary>
+public sealed record CliConfigResolvedConnection(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("type")] string Type,
+    [property: JsonPropertyName("isDefault")] bool IsDefault);
+
+/// <summary>What the connections service adds to the config API (set by the core once it exists; until then a <c>connection</c> setting is checked for syntax only).</summary>
+public interface ICliConfigConnectionHook
+{
+    /// <summary>The reason a name is not accepted by the declaration (it does not exist, wrong kind), or null.</summary>
+    Task<string?> CheckAsync(CliConfigConnectionDeclaration declaration, string value);
+
+    /// <summary>What the stored value stands for (<c>''</c> is the default of the kind, <c>none</c> nothing); null for nothing.</summary>
+    CliConfigResolvedConnection? Resolve(CliConfigConnectionDeclaration declaration, string value);
+}
+
+/// <summary>Constants of the choice providers and of the <c>connection</c> setting type.</summary>
+public static class CliConfigChoiceConstants
+{
+    /// <summary>The most options one answer carries.</summary>
+    public const int MaxChoices = 50;
+
+    /// <summary>The id of a choice provider: lower-case letters, digits, <c>_</c>, <c>-</c> and <c>.</c> (<c>docker.hosts</c>).</summary>
+    public static readonly Regex ProviderId = new("^[a-z0-9][a-z0-9_.-]{0,63}$", RegexOptions.CultureInvariant);
+
+    /// <summary>A connection name: letters, digits, <c>_</c>, <c>.</c> and <c>-</c> (never <c>none</c> or <c>default</c>).</summary>
+    public static readonly Regex ConnectionName = new("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$", RegexOptions.CultureInvariant);
+}

@@ -97,7 +97,7 @@ public class ConfigValidationTests
 
     [Fact]
     public void CoversEveryEntryType() =>
-        Assert.Equal(["string", "number", "boolean", "string[]", "enum", "secret", "json", "duration", "url"], CliConfigEntryTypes.All);
+        Assert.Equal(["string", "number", "boolean", "string[]", "enum", "secret", "json", "duration", "url", "connection"], CliConfigEntryTypes.All);
 
     [Fact]
     public void MinMax_StringLength()

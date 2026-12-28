@@ -37,6 +37,30 @@ public sealed class CliConfigSettingDefinition
     public CliConfigValidation? Validation { get; init; }
     public string? Editor { get; init; }
 
+    /// <summary>The value is picked from a choice provider's list (<c>string</c> and <c>string[]</c>): the server refuses a value outside it unless <see cref="CliConfigChoicesDeclaration.AllowCustom"/>.</summary>
+    public CliConfigChoicesDeclaration? Choices { get; init; }
+
+    /// <summary>The setting takes a connection by name (<c>Type = "connection"</c>).</summary>
+    public CliConfigConnectionDeclaration? Connection { get; init; }
+
+    /// <summary>An example shown in the empty input.</summary>
+    public string? Placeholder { get; init; }
+
+    /// <summary>Shown after a number (<c>ms</c>, <c>days</c>).</summary>
+    public string? Unit { get; init; }
+
+    /// <summary>A sub-heading inside the section.</summary>
+    public string? Group { get; init; }
+
+    /// <summary>Shown under a collapsed "Advanced" at the end.</summary>
+    public bool Advanced { get; init; }
+
+    /// <summary>Shown only while a setting of the same section has a value; a hidden setting is not required and keeps its stored value.</summary>
+    public CliConfigVisibleWhen? VisibleWhen { get; init; }
+
+    /// <summary>A <c>json</c> setting edited as rows.</summary>
+    public CliConfigItems? Items { get; init; }
+
     /// <summary>The live value of a read-only setting (read on every listing).</summary>
     public Func<JsonNode?>? Value { get; init; }
 
@@ -48,6 +72,32 @@ public sealed class CliConfigSettingDefinition
     /// stored value when the store is attached, and after every change.
     /// </summary>
     public Action<JsonNode?>? Apply { get; init; }
+
+    /// <summary>The definition as data (its functions left out), as the API and the plugin manifest carry it; a property that is not set is left out.</summary>
+    public JsonObject ToData()
+    {
+        var o = new JsonObject { ["key"] = Key };
+        if (Label != null) o["label"] = Label;
+        if (Description != null) o["description"] = Description;
+        o["type"] = Type;
+        if (Default != null) o["default"] = Default.DeepClone();
+        if (Source != null) o["source"] = Source;
+        if (!Mutable) o["mutable"] = false;
+        if (RequiresRestart) o["requiresRestart"] = true;
+        if (Sensitive) o["sensitive"] = true;
+        if (Required) o["required"] = true;
+        if (Validation != null) o["validation"] = System.Text.Json.JsonSerializer.SerializeToNode(Validation);
+        if (Editor != null) o["editor"] = Editor;
+        if (Choices != null) o["choices"] = System.Text.Json.JsonSerializer.SerializeToNode(Choices);
+        if (Connection != null) o["connection"] = System.Text.Json.JsonSerializer.SerializeToNode(Connection);
+        if (Placeholder != null) o["placeholder"] = Placeholder;
+        if (Unit != null) o["unit"] = Unit;
+        if (Group != null) o["group"] = Group;
+        if (Advanced) o["advanced"] = true;
+        if (VisibleWhen != null) o["visibleWhen"] = System.Text.Json.JsonSerializer.SerializeToNode(VisibleWhen);
+        if (Items != null) o["items"] = Items.ToJson();
+        return o;
+    }
 }
 
 /// <summary>A section of a <see cref="CliStoredConfigProvider"/>.</summary>
@@ -425,6 +475,7 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
             foreach (var setting in section.Settings)
             {
                 if (!setting.Required && setting.Validation?.Required != true) continue;
+                if (setting.VisibleWhen != null && !setting.VisibleWhen.Holds(key => GetValue(section.Id, key))) continue;
                 if (CliConfigValues.IsEmpty(GetValue(section.Id, setting.Key))) missing.Add($"{section.Id}.{setting.Key}");
             }
         }
@@ -469,6 +520,14 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
                     Validation = setting.Validation?.Clone(),
                     Editor = setting.Editor,
                     SecretRef = reference != null && !reference.StartsWith("config:", StringComparison.Ordinal) ? reference : null,
+                    Choices = setting.Choices,
+                    Connection = setting.Connection,
+                    Placeholder = setting.Placeholder,
+                    Unit = setting.Unit,
+                    Group = setting.Group,
+                    Advanced = setting.Advanced,
+                    VisibleWhen = setting.VisibleWhen,
+                    Items = setting.Items,
                 });
             }
             if (section.AllowCustomKeys)

@@ -149,7 +149,7 @@ public static class CliRoutePolicy
     [
         "execute", "fs", "data-explorer", "mcp", "jobs", "audit", "config", "users", "admin", "auth", "sessions", "version", "versions", "capabilities", "commands",
         "health", "status", "attention", "plugins", "logs", "console", "dashboard", "server", "link", "tokens", "notifications", "updates", "events", "shell", "ws", "databases",
-        "docker", "portal", "docs", "public-api", "filesystem", "marketplace", "cache", "secrets",
+        "docker", "portal", "docs", "public-api", "filesystem", "marketplace", "cache", "secrets", "choices",
     ];
 
     /// <summary>

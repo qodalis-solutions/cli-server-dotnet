@@ -190,7 +190,8 @@ public static class CliConfigValues
     /// <item><c>json</c>: any JSON value. <c>required</c>: not <c>''</c>, not <c>[]</c>.</item>
     /// </list>
     /// </summary>
-    public static string? Validate(string type, CliConfigValidation? validation, JsonNode? defaultValue, JsonNode? value)
+    public static string? Validate(string type, CliConfigValidation? validation, JsonNode? defaultValue, JsonNode? value,
+        CliConfigConnectionDeclaration? connection = null, CliConfigItems? rows = null)
     {
         var rules = validation ?? new CliConfigValidation();
         if (value == null)
@@ -266,15 +267,72 @@ public static class CliConfigValues
                 return null;
             }
             case CliConfigEntryTypes.Json:
-                return IsJson(value) ? null : "must be a JSON value";
+                if (!IsJson(value)) return "must be a JSON value";
+                return rows != null ? ValidateItems(rows, value) : null;
+            case CliConfigEntryTypes.Connection:
+            {
+                if (AsString(value) is not { } name) return "must be a connection name";
+                if (name == "") return null;
+                if (name == "none") return connection?.Optional == true ? null : "a connection is required";
+                if (name == "default") return "must be a connection name, or empty for the default one";
+                return CliConfigChoiceConstants.ConnectionName.IsMatch(name) ? null : "must be a connection name: letters, digits, _, . and - (at most 64 characters)";
+            }
             default:
                 return $"unknown type {type}";
         }
     }
 
-    /// <summary>Validates a value against an entry (<see cref="Validate(string, CliConfigValidation?, JsonNode?, JsonNode?)"/>).</summary>
+    /// <summary>
+    /// Checks the rows of a <c>json</c> setting declared with <c>items</c>: an array of objects (with <c>keyField</c>: an object of objects keyed by that field, a row's own
+    /// <c>keyField</c> value, when present, equal to its key). Every field is checked with its type and rules; a missing <c>required</c> field and a field the declaration
+    /// does not know are errors. The message names the row and the field: <c>[2].name: is required</c> (the index counts from 0; with <c>keyField</c> the row's key stands
+    /// in its place: <c>[main].endpoint: ...</c>).
+    /// </summary>
+    public static string? ValidateItems(CliConfigItems items, JsonNode? value)
+    {
+        var rows = new List<(string Id, JsonNode? Row)>();
+        if (items.KeyField != null)
+        {
+            if (value is not JsonObject keyed) return $"must be an object keyed by {items.KeyField}";
+            foreach (var (k, row) in keyed) rows.Add((k, row));
+        }
+        else
+        {
+            if (value is not JsonArray array) return "must be a list of rows";
+            for (var i = 0; i < array.Count; i++) rows.Add((i.ToString(CultureInfo.InvariantCulture), array[i]));
+        }
+        var known = items.Fields.Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var (id, node) in rows)
+        {
+            var at = $"[{id}]";
+            if (node is not JsonObject row) return $"{at}: must be an object";
+            if (items.KeyField != null)
+            {
+                if (row.TryGetPropertyValue(items.KeyField, out var own) && own != null && AsString(own) != id)
+                    return $"{at}.{items.KeyField}: must equal the key '{id}'";
+                var keyDefinition = items.Fields.FirstOrDefault(f => f.Key == items.KeyField);
+                if (keyDefinition != null && ValidateField(keyDefinition, JsonValue.Create(id)) is { } keyError) return $"{at}.{items.KeyField}: {keyError}";
+            }
+            foreach (var key in row.Select(p => p.Key)) if (!known.Contains(key)) return $"{at}.{key}: unknown field";
+            foreach (var field in items.Fields)
+            {
+                var has = row.TryGetPropertyValue(field.Key, out var present);
+                if (field.Key == items.KeyField && !has) continue;
+                if ((!has || present == null || AsString(present) == "") && (field.Required || field.Validation?.Required == true) && IsEmpty(field.Default))
+                    return $"{at}.{field.Key}: is required";
+                if (!has) continue;
+                if (ValidateField(field, present) is { } error) return $"{at}.{field.Key}: {error}";
+            }
+        }
+        return null;
+    }
+
+    private static string? ValidateField(CliConfigSettingDefinition field, JsonNode? value) =>
+        Validate(field.Type, field.Validation, field.Default, value, field.Connection, field.Items);
+
+    /// <summary>Validates a value against an entry (<see cref="Validate(string, CliConfigValidation?, JsonNode?, JsonNode?, CliConfigConnectionDeclaration?, CliConfigItems?)"/>).</summary>
     public static string? Validate(CliConfigEntry entry, JsonNode? value) =>
-        Validate(entry.Type, entry.Validation, entry.Default, value);
+        Validate(entry.Type, entry.Validation, entry.Default, value, entry.Connection, entry.Items);
 
     /// <summary>
     /// A value typed in the terminal (<c>config set cors.cors.allowedOrigins a,b</c>) as the entry's type:

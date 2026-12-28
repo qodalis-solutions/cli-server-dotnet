@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -21,8 +22,11 @@ public static class CliConfigEntryTypes
     public const string Duration = "duration";
     public const string Url = "url";
 
+    /// <summary>A connection by name (<c>''</c>: the default one of its kind, <c>none</c>: no connection).</summary>
+    public const string Connection = "connection";
+
     /// <summary>Every entry type.</summary>
-    public static readonly IReadOnlyList<string> All = [String, Number, Boolean, StringList, Enum, Secret, Json, Duration, Url];
+    public static readonly IReadOnlyList<string> All = [String, Number, Boolean, StringList, Enum, Secret, Json, Duration, Url, Connection];
 }
 
 /// <summary>
@@ -180,6 +184,17 @@ public sealed class CliConfigEntry
 
     /// <summary>A secret setting that points at a shared secret of the vault (<c>secret://&lt;name&gt;</c>): its name. Never set for a managed one.</summary>
     public string? SecretRef { get; init; }
+
+    /// <summary>Form hints, carried as declared (a setting that declares none returns none of these keys).</summary>
+    public CliConfigChoicesDeclaration? Choices { get; init; }
+
+    public CliConfigConnectionDeclaration? Connection { get; init; }
+    public string? Placeholder { get; init; }
+    public string? Unit { get; init; }
+    public string? Group { get; init; }
+    public bool Advanced { get; init; }
+    public CliConfigVisibleWhen? VisibleWhen { get; init; }
+    public CliConfigItems? Items { get; init; }
 }
 
 /// <summary>
@@ -517,6 +532,69 @@ public sealed class CliConfigEntryView
     [JsonPropertyName("secretRef")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SecretRef { get; init; }
+
+    /// <summary>Form hints, carried as declared (a setting that declares none returns none of these keys).</summary>
+    [JsonPropertyName("choices")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CliConfigChoicesDeclaration? Choices { get; init; }
+
+    [JsonPropertyName("connection")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CliConfigConnectionDeclaration? Connection { get; init; }
+
+    [JsonPropertyName("placeholder")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Placeholder { get; init; }
+
+    [JsonPropertyName("unit")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Unit { get; init; }
+
+    [JsonPropertyName("group")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Group { get; init; }
+
+    /// <summary>True only when the setting is advanced (the key is left out otherwise).</summary>
+    [JsonPropertyName("advanced")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Advanced { get; init; }
+
+    [JsonPropertyName("visibleWhen")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CliConfigVisibleWhen? VisibleWhen { get; init; }
+
+    /// <summary>The rows declaration with its fields as data.</summary>
+    [JsonPropertyName("items")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonNode? Items { get; init; }
+
+    /// <summary>A <c>connection</c> entry: what its value stands for now. Present (null for nothing) once the connections service exists; left out before.</summary>
+    [JsonPropertyName("resolved")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CliConfigResolvedView? Resolved { get; set; }
+}
+
+/// <summary>The <c>resolved</c> of an entry: a connection, or <see cref="Nothing"/> (written as <c>null</c>).</summary>
+[JsonConverter(typeof(CliConfigResolvedViewConverter))]
+public sealed class CliConfigResolvedView
+{
+    public static readonly CliConfigResolvedView Nothing = new(null);
+
+    public CliConfigResolvedView(CliConfigResolvedConnection? connection) => Connection = connection;
+
+    public CliConfigResolvedConnection? Connection { get; }
+}
+
+internal sealed class CliConfigResolvedViewConverter : JsonConverter<CliConfigResolvedView>
+{
+    public override CliConfigResolvedView Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        reader.TokenType == JsonTokenType.Null ? CliConfigResolvedView.Nothing : new CliConfigResolvedView(JsonSerializer.Deserialize<CliConfigResolvedConnection>(ref reader, options));
+
+    public override void Write(Utf8JsonWriter writer, CliConfigResolvedView value, JsonSerializerOptions options)
+    {
+        if (value.Connection == null) writer.WriteNullValue();
+        else JsonSerializer.Serialize(writer, value.Connection, options);
+    }
 }
 
 /// <summary>A section as the API returns it.</summary>
@@ -626,4 +704,18 @@ public interface ICliConfigService
     /// <summary>Changes a section. Throws <see cref="CliConfigException"/> 400 / 403 / 404 / 409.</summary>
     Task<CliConfigUpdateResponse> UpdateAsync(string providerId, string sectionId, CliConfigUpdateRequest request,
         CliConfigContext context, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The options of a choice provider for the caller (<c>config:read</c>): at most 50, filtered by <c>q</c>, with how many matched. Throws
+    /// <see cref="CliConfigException"/> 403 / 404 <c>unknown_choice_provider</c> (the default: a service without choice providers).
+    /// </summary>
+    Task<CliConfigChoicePage> ChoicesAsync(string providerId, CliConfigChoiceRequest request, CliConfigContext context, CancellationToken cancellationToken = default) =>
+        throw new CliConfigException(404, "choice providers are not available on this server", code: "unknown_choice_provider");
+}
+
+/// <summary>An answer of a choice provider: the options (at most 50) and how many matched.</summary>
+public sealed class CliConfigChoicePage
+{
+    [JsonPropertyName("items")] public IReadOnlyList<CliConfigChoice> Items { get; init; } = [];
+    [JsonPropertyName("total")] public int Total { get; init; }
 }
