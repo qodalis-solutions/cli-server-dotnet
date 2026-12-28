@@ -34,6 +34,14 @@ public static class CliConfigViews
             Validation = entry.Validation?.Clone(),
             Editor = string.IsNullOrEmpty(entry.Editor) ? null : entry.Editor,
             SecretRef = sensitive && !string.IsNullOrEmpty(entry.SecretRef) ? entry.SecretRef : null,
+            Choices = entry.Choices,
+            Connection = entry.Connection,
+            Placeholder = entry.Placeholder,
+            Unit = entry.Unit,
+            Group = entry.Group,
+            Advanced = entry.Advanced ? true : null,
+            VisibleWhen = entry.VisibleWhen,
+            Items = entry.Items?.ToJson(),
         };
     }
 
@@ -107,6 +115,12 @@ public sealed class CliConfigService : ICliConfigService
     /// </summary>
     public Func<ICliServerRestart?>? Restart { get; set; }
 
+    /// <summary>The choice providers (<c>CliBuilder.Choices</c>): a setting with <c>Choices</c> is checked against its provider on write, <see cref="ChoicesAsync"/> serves the lists.</summary>
+    public Func<CliConfigChoices?>? ChoiceProviders { get; set; }
+
+    /// <summary>The connections service's part of the <c>connection</c> setting type (existence, kind, <c>resolved</c>); null until it exists: then the type is checked for syntax only.</summary>
+    public Func<ICliConfigConnectionHook?>? Connections { get; set; }
+
     private IAuditStore? Audit => AuditStore != null ? AuditStore() : _services?.GetService<IAuditStore>();
     private ICliServerRestart? RestartService => Restart != null ? Restart() : _services?.GetService<ICliServerRestart>();
     private ICliEventBus? Bus => EventBus != null ? EventBus() : _services?.GetService<ICliEventBus>();
@@ -146,8 +160,52 @@ public sealed class CliConfigService : ICliConfigService
             Writable = writer && context.HasPermission(CliConfigPermissions.Write),
             Storage = CliConfigViews.Storage(provider),
             Store = DescribeProviderStore(provider),
-            Sections = (sections ?? []).Select(s => CliConfigViews.Section(s, writer)).ToList(),
+            Sections = (sections ?? []).Select(s => WithResolved(CliConfigViews.Section(s, writer))).ToList(),
         };
+    }
+
+    /// <summary>A <c>connection</c> entry gains <c>resolved</c> once the connections service exists (until then the entry is returned as stored).</summary>
+    private CliConfigSectionView WithResolved(CliConfigSectionView section)
+    {
+        var hook = Connections?.Invoke();
+        if (hook == null) return section;
+        foreach (var entry in section.Entries)
+        {
+            if (entry.Type != CliConfigEntryTypes.Connection) continue;
+            var resolved = hook.Resolve(entry.Connection ?? new CliConfigConnectionDeclaration(), CliConfigValues.AsString(entry.Value) ?? "");
+            entry.Resolved = resolved == null ? CliConfigResolvedView.Nothing : new CliConfigResolvedView(resolved);
+        }
+        return section;
+    }
+
+    /// <inheritdoc />
+    public async Task<CliConfigChoicePage> ChoicesAsync(string providerId, CliConfigChoiceRequest request, CliConfigContext context,
+        CancellationToken cancellationToken = default)
+    {
+        RequirePermission(context, CliConfigPermissions.Read);
+        var choices = ChoiceProviders?.Invoke();
+        if (choices == null || !choices.Has(providerId))
+            throw new CliConfigException(404, $"unknown choice provider: {providerId}", code: "unknown_choice_provider");
+        return await choices.ListAsync(providerId, new CliConfigChoiceRequest { Q = string.IsNullOrEmpty(request.Q) ? null : request.Q, Params = request.Params, Caller = context });
+    }
+
+    /// <summary>The value(s) of a setting with <c>Choices</c> that its provider does not offer (unless <c>AllowCustom</c>): the message, or null. An unknown provider is not checked.</summary>
+    private async Task<string?> CheckChoicesAsync(CliConfigEntryView entry, JsonNode value, CliConfigContext context)
+    {
+        var declaration = entry.Choices;
+        var choices = ChoiceProviders?.Invoke();
+        if (declaration == null || declaration.AllowCustom == true || choices == null || !choices.Has(declaration.Provider)) return null;
+        if (entry.Type != CliConfigEntryTypes.String && entry.Type != CliConfigEntryTypes.StringList) return null;
+        var parameters = (declaration.Params ?? []).ToDictionary(p => p.Key, p => CliConfigValues.AsString(p.Value) ?? p.Value?.ToJsonString() ?? "");
+        IEnumerable<string> items = CliConfigValues.AsString(value) is { } one ? [one] : CliConfigValues.AsStringList(value) ?? [];
+        foreach (var item in items)
+        {
+            if (item == "") continue;
+            // The list is not cut to 50 here: the stored value may be anywhere in it
+            var offered = await choices.MatchingAsync(declaration.Provider, new CliConfigChoiceRequest { Q = item, Params = parameters, Caller = context });
+            if (!offered.Any(c => c.Value == item && c.Disabled != true)) return $"'{item}' is not one of the options of {declaration.Provider}";
+        }
+        return null;
     }
 
     /// <summary>The store providers use unless they have their own: its own description (<c>custom</c> when it has none).</summary>
@@ -244,6 +302,14 @@ public sealed class CliConfigService : ICliConfigService
                 continue;
             }
             if (CliConfigValues.Validate(entry, value) is { } error) errors[key] = error;
+            else if (value != null)
+            {
+                var view = before.Entries.First(e => e.Key == key);
+                if (await CheckChoicesAsync(view, value, context) is { } choiceError) errors[key] = choiceError;
+                else if (entry.Type == CliConfigEntryTypes.Connection && CliConfigValues.AsString(value) is { } name
+                    && Connections?.Invoke() is { } hook && await hook.CheckAsync(entry.Connection ?? new CliConfigConnectionDeclaration(), name) is { } connectionError)
+                    errors[key] = connectionError;
+            }
         }
         if (errors.Count == 0)
         {

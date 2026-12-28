@@ -14,6 +14,7 @@ namespace Qodalis.Cli.Plugin.Admin.Controllers;
 /// The config API over the server's config providers (<see cref="ICliConfigService"/>):
 /// <list type="bullet">
 /// <item><c>GET /</c>: <c>{ defaultStore, providers: [...] }</c>: the store providers use unless they have their own, and the providers the caller may see (<c>config:read</c>), each stored one with its <c>store</c></item>
+/// <item><c>GET /choices/{provider}?q=&amp;&lt;params&gt;</c>: <c>{ items, total }</c>, the options a choice provider offers the caller (at most 50 in <c>items</c>, <c>total</c> the matches); 404 <c>unknown_choice_provider</c></item>
 /// <item><c>GET /{provider}</c>: one provider</item>
 /// <item><c>PATCH /{provider}/{section}</c>: <c>{ changes, version? }</c> (<c>config:write</c>): 200 with the section, 400
 /// <c>{ error, errors }</c> per key, 403, 404, 409 <c>{ error, version }</c> when the version is stale</item>
@@ -66,6 +67,28 @@ public class ConfigController : ControllerBase
             Response.Headers.CacheControl = "no-store";
             var providers = await _service.ListAsync(ContextOf(HttpContext, _serverOptions), cancellationToken);
             return Ok(new CliConfigListView { DefaultStore = _service.DescribeDefaultStore(), Providers = providers.ToList() });
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return Error(ex);
+        }
+    }
+
+    /// <summary>The options of a choice provider for the caller: <c>?q=</c> filters, every other query parameter is a parameter of the provider.</summary>
+    [HttpGet("choices/{provider}")]
+    public async Task<IActionResult> Choices(string provider, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Response.Headers.CacheControl = "no-store";
+            var parameters = new Dictionary<string, string>(StringComparer.Ordinal);
+            string? q = null;
+            foreach (var (key, values) in Request.Query)
+            {
+                if (key == "q") q = values.FirstOrDefault();
+                else parameters[key] = values.FirstOrDefault() ?? "";
+            }
+            return Ok(await _service.ChoicesAsync(provider, new CliConfigChoiceRequest { Q = q, Params = parameters }, ContextOf(HttpContext, _serverOptions), cancellationToken));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

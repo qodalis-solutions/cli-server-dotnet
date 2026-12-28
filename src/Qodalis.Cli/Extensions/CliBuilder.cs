@@ -218,6 +218,7 @@ public partial class CliBuilder
         AddEventsOnce(Events.CliCoreEvents.Source, Events.CliCoreEvents.Declare);
         Services.AddSingleton<ICliPermissionCatalog>(_ => _permissions.Freeze());
         Services.AddSingleton(_processorModules);
+        RegisterCoreChoices();
     }
 
     /// <summary>
