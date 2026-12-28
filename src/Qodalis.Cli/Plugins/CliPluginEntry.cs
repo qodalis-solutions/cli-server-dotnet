@@ -222,6 +222,12 @@ public sealed class CliPluginContext
     /// <summary>The server's data directory (<c>qcli-data</c> in the working directory by default).</summary>
     public string ServerDataDir { get; }
 
+    /// <summary>
+    /// The secrets vault as this plugin sees it: its own secrets (owner = the plugin's id) and the shared ones, never another plugin's. Usable from the moment the plugin
+    /// registers; reads answer nothing, and writing throws, until the server started and the vault loaded its records. Null for a context made without a vault.
+    /// </summary>
+    public Qodalis.Cli.Abstractions.Secrets.ICliSecrets? Secrets { get; internal set; }
+
     /// <summary>The server's restart service (usable once the server started; a setting that needs a restart marks it).</summary>
     public ICliServerRestart Restart { get; }
 

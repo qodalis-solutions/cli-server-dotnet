@@ -47,6 +47,10 @@ internal static class CliCoreEvents
         .Add("cache:invalidated", "Entries of the cache were deleted or replaced: the other copies drop them (a store that is not shared announces its explicit deletes, the Redis hybrid its memory in front)", "Cache", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
             schema: F("origin", "namespace", "keys", "tags", "prefixes", "all", "pending"),
             sample: JsonNode.Parse("""{"origin":"instance-1","namespace":"users","keys":["users:principal:s1"]}""")!.AsObject())
+        // Another copy changed a secret: this copy reads the vault again (the name and what happened, never a value); never shown to a socket, never kept
+        .Add("secrets:changed", "A secret was set or deleted: the other copies read the vault again (the name, never the value)", "Secrets", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
+            schema: F("name", "change", "origin"),
+            sample: JsonNode.Parse("""{"name":"db:password","change":"set","origin":"instance-1"}""")!.AsObject())
         .Add("server:restarting", "The server accepted a restart and is shutting down", "Server", audience: P("admin:access"),
             schema: F("by", "pending", "mode"),
             sample: JsonNode.Parse("""{"by":"root","pending":[],"mode":"supervisor"}""")!.AsObject());

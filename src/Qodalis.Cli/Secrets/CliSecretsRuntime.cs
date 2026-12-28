@@ -1,0 +1,247 @@
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Cli.Abstractions.Secrets;
+using Qodalis.Cli.Config;
+using Qodalis.Cli.Events;
+using Qodalis.Cli.Plugins;
+using Qodalis.Cli.Services;
+
+namespace Qodalis.Cli.Secrets;
+
+/// <summary>
+/// What the host sets about the secrets vault (<see cref="Extensions.CliBuilder.ConfigureSecrets"/>): the master key and the previous ones (hex, base64 or raw bytes, as
+/// <c>QCLI_SECRETS_KEY</c> is), the store of the records and the file of the default store. The environment wins over code for the key.
+/// </summary>
+public sealed class CliSecretsHostOptions
+{
+    /// <summary>The master key as text: 64 hex characters or base64 of 32 bytes (the environment variable <c>QCLI_SECRETS_KEY</c> wins).</summary>
+    public string? Key { get; set; }
+
+    /// <summary>The master key as 32 bytes.</summary>
+    public byte[]? KeyBytes { get; set; }
+
+    /// <summary>Earlier master keys the records may still sit under (text).</summary>
+    public List<string> PreviousKeys { get; set; } = [];
+
+    /// <summary>Earlier master keys as bytes.</summary>
+    public List<byte[]> PreviousKeyBytes { get; set; } = [];
+
+    /// <summary>Where the records are kept; default: the settings store when it is shared (a database), else <see cref="File"/>.</summary>
+    public ICliSecretStore? Store { get; set; }
+
+    /// <summary>The records file of the default store (default <c>QCLI_SECRETS_FILE</c>, else <c>&lt;data dir&gt;/secrets.json</c>).</summary>
+    public string? File { get; set; }
+}
+
+/// <summary>A store chosen when the server starts (the settings store settles then): the vault is built with the master key at registration time.</summary>
+internal sealed class CliDeferredSecretStore : ICliSecretStore
+{
+    private volatile ICliSecretStore? _inner;
+
+    public ICliSecretStore Inner
+    {
+        get => _inner ?? throw new InvalidOperationException("the secrets vault is not started yet");
+        set => _inner = value;
+    }
+
+    public bool Shared => _inner?.Shared ?? false;
+
+    public Task<IReadOnlyList<CliSecretRecord>> ListAsync(CancellationToken cancellationToken = default) => Inner.ListAsync(cancellationToken);
+
+    public Task<CliSecretRecord?> GetAsync(string name, CancellationToken cancellationToken = default) => Inner.GetAsync(name, cancellationToken);
+
+    public Task PutAsync(CliSecretRecord record, long? expectedVersion = null, CancellationToken cancellationToken = default) => Inner.PutAsync(record, expectedVersion, cancellationToken);
+
+    public Task<bool> DeleteAsync(string name, CancellationToken cancellationToken = default) => Inner.DeleteAsync(name, cancellationToken);
+}
+
+/// <summary>The vault and what the server knows about it: whether it started and where its records are kept.</summary>
+internal sealed class CliSecretsRuntime
+{
+    public CliSecretsRuntime(CliSecretsHostOptions options, string dataDir, CliPluginLogger logger)
+    {
+        Options = options;
+        DataDir = dataDir;
+        Logger = logger;
+        Keys = CliSecretKeyLoader.Load(CliSecretKeyLoader.ProcessEnvironment(), dataDir, new CliSecretKeyOptions
+        {
+            Key = options.Key, KeyBytes = options.KeyBytes, PreviousKeys = options.PreviousKeys, PreviousKeyBytes = options.PreviousKeyBytes,
+        }, allowGenerated: false);
+        Vault = new CliSecrets(new CliSecretsOptions
+        {
+            Store = Store,
+            Keys = Keys,
+            Logger = logger,
+            Publish = (name, change) => PublishHook?.Invoke(name, change),
+            Redact = CliSecretRedaction.Register,
+            GenerateKey = () => CliSecretKeyLoader.Generate(dataDir),
+        });
+    }
+
+    public CliSecretsHostOptions Options { get; }
+    public string DataDir { get; }
+    public CliPluginLogger Logger { get; }
+    public CliSecretKeys Keys { get; }
+    public CliDeferredSecretStore Store { get; } = new();
+    public CliSecrets Vault { get; }
+
+    /// <summary>True once the store is chosen and the records are loaded.</summary>
+    public volatile bool Ready;
+
+    /// <summary>Where the records are kept, as <c>status</c> says it: <c>file</c>, <c>settings-store</c> or <c>custom</c>.</summary>
+    public string Backend { get; set; } = "file";
+
+    public Action<string, CliSecretChange>? PublishHook { get; set; }
+
+    /// <summary>The views plugins hold (listeners they asked for before the vault started are attached when it does).</summary>
+    public System.Collections.Concurrent.ConcurrentBag<CliLazyPluginSecrets> Views { get; } = [];
+}
+
+/// <summary>The vault of a plugin: scoped to it, and usable from the moment it registers (reads answer nothing until the vault started).</summary>
+internal sealed class CliLazyPluginSecrets(Func<CliSecrets?> vault, string pluginId) : ICliSecrets
+{
+    private readonly object _gate = new();
+    private readonly List<(Action<string, CliSecretChange> Listener, Disposable Handle)> _pending = [];
+
+    private sealed class Disposable : IDisposable
+    {
+        public IDisposable? Inner;
+        public bool Disposed;
+
+        public void Dispose()
+        {
+            Disposed = true;
+            Inner?.Dispose();
+        }
+    }
+
+    private ICliSecrets? View => vault()?.Scoped(pluginId);
+
+    private ICliSecrets Started => View ?? throw new InvalidOperationException("the secrets vault is not started yet");
+
+    public Task<string?> GetAsync(string name) => Task.FromResult(Get(name));
+
+    public string? Get(string name) => View?.Get(name);
+
+    public Task<string?> ResolveAsync(string valueOrReference) => Task.FromResult(Resolve(valueOrReference));
+
+    public string? Resolve(string valueOrReference) => View is { } v ? v.Resolve(valueOrReference) : CliSecretReferences.IsReference(valueOrReference) ? null : valueOrReference;
+
+    public Task<CliSecretInfo?> DescribeAsync(string name) => View is { } v ? v.DescribeAsync(name) : Task.FromResult<CliSecretInfo?>(null);
+
+    public Task<CliSecretPage> ListAsync(CliSecretFilter? filter = null) => View is { } v ? v.ListAsync(filter) : Task.FromResult(new CliSecretPage([], 0));
+
+    public Task<CliSecretInfo> SetAsync(string name, string value, CliSecretSetOptions? options = null) => Started.SetAsync(name, value, options);
+
+    public Task<bool> DeleteAsync(string name) => Started.DeleteAsync(name);
+
+    public IDisposable OnChange(Action<string, CliSecretChange> listener)
+    {
+        lock (_gate)
+        {
+            var handle = new Disposable();
+            if (View is { } v)
+            {
+                handle.Inner = v.OnChange(listener);
+                return handle;
+            }
+            _pending.Add((listener, handle));
+            return handle;
+        }
+    }
+
+    /// <summary>Attaches what listeners asked for before the vault started.</summary>
+    public void Attach()
+    {
+        lock (_gate)
+        {
+            if (View is not { } v) return;
+            foreach (var (listener, handle) in _pending)
+                if (!handle.Disposed) handle.Inner = v.OnChange(listener);
+            _pending.Clear();
+        }
+    }
+}
+
+/// <summary>The default <see cref="IFlowSecretService"/>: the flows read <c>secrets.&lt;name&gt;</c> from the vault (a host or plugin that registered its own keeps it).</summary>
+internal sealed class CliVaultFlowSecretService(Func<CliSecrets?> vault) : IFlowSecretService
+{
+    public string? Get(string name) => vault()?.Get(name);
+}
+
+/// <summary>Starts the vault once the settings store settled: picks the store, loads the records, shares the service, listens for the other copies' changes.</summary>
+internal sealed class CliSecretsStartup(CliSecretsRuntime runtime, CliPluginServices pluginServices, IServiceProvider services) : IHostedService
+{
+    private IDisposable? _subscription;
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        var logger = services.GetService<ILoggerFactory>();
+        if (logger != null) runtime.Logger.Attach(logger);
+        var registry = services.GetRequiredService<CliConfigRegistry>();
+        try
+        {
+            runtime.Store.Inner = await ChooseStoreAsync(registry, cancellationToken);
+            await runtime.Vault.StartAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A settings store that cannot be reached is reported by the config entry of the health list; the vault stays down (503 not_ready) and the server starts all the same
+            services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Secrets").LogError("The secrets vault could not start: {Error}", ex.GetBaseException().Message);
+            return;
+        }
+        runtime.Ready = true;
+        pluginServices.Set(CliSecretConstants.ServiceId, runtime.Vault);
+        foreach (var view in runtime.Views.ToArray()) view.Attach();
+        var instance = services.GetService<CliServerInstance>()?.InstanceId;
+        var bus = services.GetService<CliEventBus>()?.SystemView("core");
+        if (bus == null) return;
+        runtime.PublishHook = (name, change) =>
+        {
+            var data = new Dictionary<string, object?> { ["name"] = name, ["change"] = change == CliSecretChange.Deleted ? "deleted" : "set", ["origin"] = instance };
+            _ = PublishQuietly(bus, data);
+        };
+        _subscription = bus.Subscribe(CliSecretConstants.ChangedEvent, async (e, ct) =>
+        {
+            // another copy changed a secret: read the vault again (the event holds the name, never the value)
+            if (e.Data.TryGetValue("origin", out var origin) && string.Equals(origin?.ToString(), instance, StringComparison.Ordinal)) return;
+            try { await runtime.Vault.RefreshAsync(); }
+            catch (Exception ex) { services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Secrets").LogWarning("secrets: refresh failed: {Error}", ex.Message); }
+        });
+    }
+
+    private static async Task PublishQuietly(Qodalis.Cli.Abstractions.Events.ICliEventBus bus, Dictionary<string, object?> data)
+    {
+        try { await bus.PublishAsync(CliSecretConstants.ChangedEvent, data); }
+        catch { /* a lost event is repaired by the periodic refresh of a shared store */ }
+    }
+
+    private async Task<ICliSecretStore> ChooseStoreAsync(CliConfigRegistry registry, CancellationToken cancellationToken)
+    {
+        if (runtime.Options.Store != null)
+        {
+            runtime.Backend = "custom";
+            return runtime.Options.Store;
+        }
+        if (registry.HasDefaultStore && string.Equals(registry.DefaultStore.Source, "database", StringComparison.Ordinal))
+        {
+            await registry.DefaultStore.ReadyAsync(cancellationToken);
+            runtime.Backend = "settings-store";
+            return new ConfigStoreSecretStore(registry.DefaultStore);
+        }
+        var file = runtime.Options.File
+            ?? (Environment.GetEnvironmentVariable("QCLI_SECRETS_FILE") is { Length: > 0 } env ? env : Path.Combine(runtime.DataDir, "secrets.json"));
+        runtime.Backend = "file";
+        return new JsonFileSecretStore(file, services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Secrets"));
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        _subscription?.Dispose();
+        runtime.Vault.Stop();
+        return Task.CompletedTask;
+    }
+}

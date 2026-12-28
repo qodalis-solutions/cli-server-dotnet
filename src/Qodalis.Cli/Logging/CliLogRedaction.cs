@@ -11,6 +11,10 @@ public static partial class CliLogRedaction
     [GeneratedRegex("""\b((?:password|passwd|secret|token)\b(?:\s+for\s+user\s+"[^"]*")?\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SecretPattern();
 
-    /// <summary>The line with every secret value replaced by <c>[REDACTED]</c>.</summary>
-    public static string Redact(string message) => string.IsNullOrEmpty(message) ? message : SecretPattern().Replace(message, "$1[REDACTED]");
+    /// <summary>
+    /// The line with every secret value replaced by <c>[REDACTED]</c>, and every value the secrets vault holds (8 or more characters) by <c>••••</c>
+    /// (<see cref="Qodalis.Cli.Abstractions.Secrets.CliSecretRedaction"/>).
+    /// </summary>
+    public static string Redact(string message) =>
+        string.IsNullOrEmpty(message) ? message : Qodalis.Cli.Abstractions.Secrets.CliSecretRedaction.Redact(SecretPattern().Replace(message, "$1[REDACTED]"));
 }

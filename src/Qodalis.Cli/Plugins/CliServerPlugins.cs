@@ -338,7 +338,21 @@ internal sealed class CliPluginLogger(string category) : ILogger
             buffered = [.. _buffer];
             _buffer.Clear();
         }
-        foreach (var (level, message, error) in buffered) _target.Log(level, error, "{Message}", message);
+        foreach (var (level, message, error) in buffered) _target.Log(level, Redacted(error), "{Message}", Qodalis.Cli.Abstractions.Secrets.CliSecretRedaction.Redact(message));
+    }
+
+    /// <summary>The error with the secret values the vault holds masked in its message and trace (the same error when none occurs in it).</summary>
+    private static Exception? Redacted(Exception? error)
+    {
+        if (error == null) return null;
+        var text = error.ToString();
+        var masked = Qodalis.Cli.Abstractions.Secrets.CliSecretRedaction.Redact(text);
+        return ReferenceEquals(masked, text) || masked == text ? error : new CliRedactedException(Qodalis.Cli.Abstractions.Secrets.CliSecretRedaction.Redact(error.Message), masked);
+    }
+
+    private sealed class CliRedactedException(string message, string text) : Exception(message)
+    {
+        public override string ToString() => text;
     }
 
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => _target?.BeginScope(state);
@@ -355,7 +369,7 @@ internal sealed class CliPluginLogger(string category) : ILogger
                 return;
             }
         }
-        _target.Log(logLevel, eventId, state, exception, formatter);
+        _target.Log(logLevel, eventId, Qodalis.Cli.Abstractions.Secrets.CliSecretRedaction.Redact(formatter(state, exception)), Redacted(exception), static (message, _) => message);
     }
 }
 
@@ -1008,6 +1022,12 @@ public sealed partial class CliServerPlugins
             if (previous != null && previous != candidate.Name) logger.LogWarning("replaces the service {Name} provided by {Previous}", name, previous);
             builder.PluginServices.Set(name, value);
         }, PluginInfo);
+        if (builder.SecretsRuntime is { } vaultRuntime)
+        {
+            var view = new Qodalis.Cli.Secrets.CliLazyPluginSecrets(() => vaultRuntime.Ready ? vaultRuntime.Vault : null, candidate.Name);
+            vaultRuntime.Views.Add(view);
+            context.Secrets = view;
+        }
         try
         {
             candidate.Entry.Register(context);

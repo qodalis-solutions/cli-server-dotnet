@@ -88,6 +88,14 @@ public static class CliRoutePolicy
     public const string CacheRead = "cache:read";
     /// <summary>Read an entry's value and clear entries (<c>GET /cache/entry</c>, <c>POST /cache/clear</c>, <c>cache get</c>, <c>cache clear</c>).</summary>
     public const string CacheManage = "cache:manage";
+    /// <summary>See the secrets vault: names, owners, versions and where each secret is used, never a value (<c>/api/v1/qcli/secrets</c>, <c>secrets list</c>, <c>secrets status</c>).</summary>
+    public const string SecretsRead = "secrets:read";
+    /// <summary>Create, change and delete secrets.</summary>
+    public const string SecretsWrite = "secrets:write";
+    /// <summary>Read the value of a secret (<c>POST /secrets/{name}/reveal</c>, <c>secrets reveal</c>): asks for a reason, audited.</summary>
+    public const string SecretsReveal = "secrets:reveal";
+    /// <summary>Move plain-text settings into the vault and re-wrap the vault under a new master key.</summary>
+    public const string SecretsAdmin = "secrets:admin";
     public const string ShellExecute = "shell:execute";
     public const string AdminAccess = "admin:access";
     /// <summary>Install, update and remove Console plugins from the marketplace (the admin plugin).</summary>
@@ -141,7 +149,7 @@ public static class CliRoutePolicy
     [
         "execute", "fs", "data-explorer", "mcp", "jobs", "audit", "config", "users", "admin", "auth", "sessions", "version", "versions", "capabilities", "commands",
         "health", "status", "attention", "plugins", "logs", "console", "dashboard", "server", "link", "tokens", "notifications", "updates", "events", "shell", "ws", "databases",
-        "docker", "portal", "docs", "public-api", "filesystem", "marketplace", "cache",
+        "docker", "portal", "docs", "public-api", "filesystem", "marketplace", "cache", "secrets",
     ];
 
     /// <summary>
@@ -236,6 +244,8 @@ public static class CliRoutePolicy
             var rest = path.Length > "/api/v1/qcli/cache/".Length ? path["/api/v1/qcli/cache/".Length..].Split('/')[0] : "";
             return new(true, false, isGet && rest is "stats" or "keys" ? CacheRead : CacheManage, false);
         }
+        // The secrets vault: every route needs secrets:read at the gate, each route then asks for its own permission (write, reveal, admin)
+        if (IsUnder(path, "/api/v1/qcli/secrets")) return new(true, false, SecretsRead, false);
         if (IsUnder(path, "/api/v1/qcli/audit")) return new(true, false, isGet ? AuditRead : AuditClear, false);
         // Config providers: config:read to see, config:write to change (the admin plugin's auth also applies)
         if (IsUnder(path, "/api/v1/qcli/config"))
