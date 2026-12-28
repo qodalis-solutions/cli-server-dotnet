@@ -326,7 +326,7 @@ public partial class ReportsPdfTests(ITestOutputHelper output)
             await Task.Delay(300);
             return (await page.TitleAsync(), await page.Locator("#p").TextContentAsync());
         });
-        listener.Stop();
+        // Closed once, by the using: Stop followed by Dispose makes the listener bind its port again to drop the prefix, and that fails when anything took the port in between
         Assert.Equal("hi", text);
         Assert.NotEqual("ran", title);
         Assert.Equal(0, Volatile.Read(ref hits));
