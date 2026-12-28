@@ -18,6 +18,22 @@ public partial class CliBuilder
     /// </summary>
     public CliConnections? Connections => _connections;
 
+    private readonly List<CliPendingUpgrade> _pendingUpgrades = [];
+
+    /// <summary>The plugins whose settings declare an old form to convert (<c>connection</c> settings with <c>legacy</c>): the upgrade step runs for each once the services started.</summary>
+    internal IReadOnlyList<CliPendingUpgrade> PendingUpgrades
+    {
+        get
+        {
+            lock (_pendingUpgrades) return [.. _pendingUpgrades];
+        }
+    }
+
+    internal void AddPendingUpgrade(CliPendingUpgrade upgrade)
+    {
+        lock (_pendingUpgrades) _pendingUpgrades.Add(upgrade);
+    }
+
     /// <summary>What the host sets about the connections store (<see cref="ConfigureConnections"/>).</summary>
     internal CliConnectionsHostOptions ConnectionsOptions { get; } = new();
 
@@ -111,6 +127,9 @@ public partial class CliBuilder
         });
     }
 }
+
+/// <summary>A plugin's settings provider with old forms to convert, and what the step needs of the plugin.</summary>
+internal sealed record CliPendingUpgrade(string PluginId, CliStoredConfigProvider Provider, JsonObject CodeOptions, string DataDir, ILogger Logger);
 
 /// <summary>What the host sets about the connections store.</summary>
 public sealed class CliConnectionsHostOptions

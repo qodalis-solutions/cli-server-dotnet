@@ -160,6 +160,42 @@ public sealed class CliConfigConnectionDeclaration
     [JsonPropertyName("optional")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Optional { get; init; }
+
+    /// <summary>The old settings this one replaces: the per-plugin upgrade step converts them once.</summary>
+    [JsonPropertyName("legacy")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CliConnectionLegacy? Legacy { get; init; }
+}
+
+/// <summary>How an old plugin version's settings become a connection (the per-plugin upgrade step; the old keys are no longer settings, their stored values are read raw).</summary>
+public sealed class CliConnectionLegacy
+{
+    /// <summary>The old key that held the URL, connection string or file.</summary>
+    [JsonPropertyName("from")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? From { get; init; }
+
+    /// <summary>A fixed connection type.</summary>
+    [JsonPropertyName("type")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Type { get; init; }
+
+    /// <summary>The old key that held the dialect (the connection type).</summary>
+    [JsonPropertyName("typeFrom")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? TypeFrom { get; init; }
+
+    /// <summary>The type when the old key holds nothing (the old setting's default).</summary>
+    [JsonPropertyName("typeDefault")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? TypeDefault { get; init; }
+
+    /// <summary>The old key that held the connection's name; the plugin id when it is absent or not a valid name.</summary>
+    [JsonPropertyName("nameFrom")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? NameFrom { get; init; }
+
+    /// <summary>The name when the old key holds nothing (the old setting's default).</summary>
+    [JsonPropertyName("nameDefault")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? NameDefault { get; init; }
+
+    /// <summary>Old key to connection field (a MongoDB database, an Elasticsearch node).</summary>
+    [JsonPropertyName("extra")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? Extra { get; init; }
+
+    /// <summary>Connection fields the old plugin filled in itself when its settings held nothing for them (SQLite's file in its data folder): used when the plugin had other settings stored.</summary>
+    [JsonPropertyName("fieldDefaults")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? FieldDefaults { get; init; }
+
+    /// <summary>What an empty old value resolved to: <c>none</c>, <c>default</c>, or a fixed connection name (written only when that connection exists).</summary>
+    [JsonPropertyName("emptyMeans")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? EmptyMeans { get; init; }
 }
 
 /// <summary>What a stored <c>connection</c> value stands for now (<c>resolved</c> of the config API entry).</summary>

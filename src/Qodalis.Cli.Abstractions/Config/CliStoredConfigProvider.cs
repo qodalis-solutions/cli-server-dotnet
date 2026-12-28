@@ -396,6 +396,39 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
         return found;
     }
 
+    private Dictionary<string, JsonNode?> _legacy = [];
+    private readonly Dictionary<string, JsonNode> _runtimeDefaults = [];
+
+    /// <summary>
+    /// What a setting this version no longer has held under its old key and the upgrade step could not convert (yet): a plugin falls back to it for the run.
+    /// Null once converted or when there was none.
+    /// </summary>
+    public JsonNode? LegacyValue(string key)
+    {
+        lock (_lock) return _legacy.TryGetValue(key, out var v) ? v?.DeepClone() : null;
+    }
+
+    /// <summary>Set by the server's upgrade step (and by a plugin reading its own old keys): the old values still stored (empty once converted).</summary>
+    public CliStoredConfigProvider SetLegacyValues(IReadOnlyDictionary<string, JsonNode?> values)
+    {
+        lock (_lock) _legacy = values.ToDictionary(kv => kv.Key, kv => kv.Value?.DeepClone());
+        return this;
+    }
+
+    /// <summary>The default of a setting for this run only (nothing is stored): the old code options a plugin turned into a code connection.</summary>
+    public CliStoredConfigProvider SetRuntimeDefault(string sectionId, string key, JsonNode value)
+    {
+        if (Section(sectionId)?.Settings.Any(s => s.Key == key) == true) lock (_lock) _runtimeDefaults[$"{sectionId}\n{key}"] = value.DeepClone();
+        return this;
+    }
+
+    /// <summary>The section as the store holds it, with every key (also those no definition knows any more: the old keys of an older plugin version).</summary>
+    public async Task<CliConfigStoredSection> ReadStoredAsync(string sectionId, CancellationToken cancellationToken = default)
+    {
+        await ReadyAsync();
+        return await Store.ReadAsync(Id, sectionId, cancellationToken);
+    }
+
     /// <summary>
     /// A setting's effective value: the stored one, else its default (or the live value of a read-only setting).
     /// Secrets included: for the host's own code, never for clients. Null for an unknown key.
@@ -410,6 +443,7 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
         {
             if (!setting.Mutable) return setting.Value != null ? setting.Value() : setting.Default?.DeepClone();
             if (stored != null && stored.TryGetValue(key, out var v)) return setting.Type == CliConfigEntryTypes.Secret ? ReadSecret(v) : v?.DeepClone();
+            lock (_lock) if (_runtimeDefaults.TryGetValue($"{sectionId}\n{key}", out var runtime)) return runtime.DeepClone();
             return setting.Default?.DeepClone();
         }
         if (section?.AllowCustomKeys == true && stored != null && stored.TryGetValue(key, out var custom)) return custom?.DeepClone();

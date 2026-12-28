@@ -92,3 +92,37 @@ internal sealed class CliConnectionsStartup(CliBuilder builder, CliSecretsRuntim
         return Task.CompletedTask;
     }
 }
+
+/// <summary>
+/// Runs the per-plugin upgrade step (<see cref="CliConnectionUpgrade"/>) for every plugin that declares an old form to convert, after the settings providers attached their
+/// stores and the connections service started. A plugin registers while the server is built and reads its settings then (before this service exists), so for that first run it
+/// uses the old settings it finds under their old keys; this step turns them into a connection and a <c>connection</c> setting, and the next start reads those.
+/// </summary>
+internal sealed class CliConnectionsUpgradeStartup(CliBuilder builder, IServiceProvider services) : IHostedService
+{
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        var connections = builder.Connections;
+        if (connections == null) return;
+        var vault = services.GetService<CliSecretsRuntime>() ?? builder.SecretsRuntime;
+        // Driver plugins first (they register at their order): the default of the sql kind is the first connection created
+        foreach (var pending in builder.PendingUpgrades)
+        {
+            try
+            {
+                await pending.Provider.ReadyAsync();
+                await CliConnectionUpgrade.RunAsync(new CliUpgradeArgs
+                {
+                    PluginId = pending.PluginId, Provider = pending.Provider, Sections = pending.Provider.Definitions, CodeOptions = pending.CodeOptions,
+                    Connections = connections, Secrets = vault?.Vault, DataDir = pending.DataDir, Logger = pending.Logger,
+                });
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                pending.Logger.LogWarning("connections: the settings of {Plugin} were not upgraded: {Error}", pending.PluginId, CliLogSafe.Message(ex));
+            }
+        }
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
