@@ -20,12 +20,18 @@ public class SeqLogsPluginTests
     /// <summary>Answers requests from a function and records them.</summary>
     private sealed class FakeSeq(Func<HttpRequestMessage, string, HttpResponseMessage> answer) : HttpMessageHandler
     {
-        public List<(HttpRequestMessage Request, string Body)> Requests { get; } = [];
+        private readonly List<(HttpRequestMessage Request, string Body)> _requests = [];
+
+        /// <summary>A snapshot: the logger's background sender appends while the test reads.</summary>
+        public IReadOnlyList<(HttpRequestMessage Request, string Body)> Requests
+        {
+            get { lock (_requests) return _requests.ToArray(); }
+        }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
-            lock (Requests) Requests.Add((request, body));
+            lock (_requests) _requests.Add((request, body));
             return answer(request, body);
         }
 

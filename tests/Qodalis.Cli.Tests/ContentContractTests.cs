@@ -296,7 +296,7 @@ public abstract partial class ContentTests
         Assert.Equal(["https://moved.example.com/old.xml", RssUrl], h.Feeds.Requests.Select(r => r.RequestUri!.ToString()).ToList());
 
         // a hop to a private address is refused, and nothing is requested there
-        h.Feeds.Requests.Clear();
+        h.Feeds.ClearRequests();
         h.Feeds.Answers["https://evil.example.com/a.xml"] = new(HttpStatusCode.Found, "", Location: "http://169.254.169.254/latest/meta-data");
         var (_, evil) = await h.PostAsync($"{Admin}/sources", new { name = "Evil", feedUrl = "https://evil.example.com/a.xml" });
         Assert.Equal("the feed host is not allowed", Str(await FetchAsync(h, Str(evil, "id")), "error"));

@@ -25,14 +25,23 @@ public sealed class FakeFeedHandler : HttpMessageHandler
 {
     public sealed record Answer(HttpStatusCode Status, string Body, string ContentType = "application/xml", string? Location = null);
 
-    public Dictionary<string, Answer> Answers { get; } = [];
-    public List<HttpRequestMessage> Requests { get; } = [];
+    // The content plugin's background loop can fetch while the test reads and sets up answers
+    public System.Collections.Concurrent.ConcurrentDictionary<string, Answer> Answers { get; } = [];
+    private readonly List<HttpRequestMessage> _requests = [];
+
+    /// <summary>A snapshot of the requests made so far.</summary>
+    public IReadOnlyList<HttpRequestMessage> Requests
+    {
+        get { lock (_requests) return _requests.ToArray(); }
+    }
+
+    public void ClearRequests() { lock (_requests) _requests.Clear(); }
 
     public static string Fixture(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "content-fixtures", name));
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        Requests.Add(request);
+        lock (_requests) _requests.Add(request);
         var url = request.RequestUri!.ToString();
         if (!Answers.TryGetValue(url, out var answer)) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         var response = new HttpResponseMessage(answer.Status) { Content = new StringContent(answer.Body, Encoding.UTF8, answer.ContentType) };
