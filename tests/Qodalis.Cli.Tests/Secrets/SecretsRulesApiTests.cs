@@ -53,7 +53,6 @@ public sealed class SecretsRulesApiTests : IAsyncLifetime
         foreach (var (method, url, body) in new (HttpMethod, string, object?)[]
         {
             (HttpMethod.Get, "/prod/db", null),
-            (HttpMethod.Put, "/prod/db", new { value = "x-value-123456" }),
             (HttpMethod.Delete, "/prod/db", null),
             (HttpMethod.Post, "/prod/db/-/reveal", new { reason = "testing" }),
             (HttpMethod.Get, "/prod/db/-/versions", null),
@@ -63,6 +62,10 @@ public sealed class SecretsRulesApiTests : IAsyncLifetime
             (HttpMethod.Put, "/prod/db/-/rules", new { rules = Array.Empty<object>() }),
         })
             Assert.Equal(404, Status(await Send(method, url, _outsider, body)));
+        // writing a name only the folders above can judge answers as a name that is not there does (re-review finding 2)
+        var hiddenPut = await Send(HttpMethod.Put, "/prod/db", _outsider, new { value = "x-value-123456" });
+        var missingPut = await Send(HttpMethod.Put, "/prod/not-there", _outsider, new { value = "x-value-123456" });
+        Assert.Equal((Status(missingPut), (await Json(missingPut)).GetProperty("code").GetString()), (Status(hiddenPut), (await Json(hiddenPut)).GetProperty("code").GetString()));
         var reader = await Json(await _h.Get("", _h.Reader));
         Assert.Equal(["prod/api", "prod/db", "public/info"], reader.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("name").GetString()));
         Assert.Equal(200, Status(await _h.Get("/prod/db", _h.Reader)));

@@ -59,14 +59,16 @@ public sealed partial class CliSecrets
     }
 
     /// <summary>The levels of a folder: itself and the folders above it.</summary>
-    private List<CliSecretLevel> FolderLevels(string path)
+    private List<CliSecretLevel> FolderLevels(string path, bool asNew = false)
     {
         var levels = new List<CliSecretLevel>();
         var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
         for (var i = parts.Length; i >= 1; i--)
         {
             var p = string.Join('/', parts.Take(i));
-            _folderRecs.TryGetValue(p, out var folder);
+            // `asNew`: the folder itself as if it had no record (only the folders above it speak)
+            CliSecretFolderRecord? folder = null;
+            if (!(asNew && i == parts.Length)) _folderRecs.TryGetValue(p, out folder);
             levels.Add(new(p, folder?.Rules ?? [], folder?.Inherit != false));
         }
         if (_folderRecs.TryGetValue(CliSecretRuleKinds.RootFolder, out var root) && path != CliSecretRuleKinds.RootFolder) levels.Add(new(CliSecretRuleKinds.RootFolder, root.Rules, root.Inherit));
@@ -95,17 +97,17 @@ public sealed partial class CliSecrets
     }
 
     /// <summary>The same decision for a folder (rules of the folder and the ones above it).</summary>
-    public CliSecretAccessDecision PermitFolder(string path, CliSecretSubject subject, string action)
+    public CliSecretAccessDecision PermitFolder(string path, CliSecretSubject subject, string action, bool asNew = false)
     {
         if (!_ruled && subject is not CliSecretPerson { Admin: true }) return new(true, subject is CliSecretPerson ? "no_person_rules" : "baseline", []);
-        return CliSecretAccess.Evaluate(FolderLevels(path), subject, action);
+        return CliSecretAccess.Evaluate(FolderLevels(path, asNew), subject, action);
     }
 
     /// <summary>True when a rule of this chain names the person and gives the action (the fallback of "no rule for people here" does not count): who may edit rules.</summary>
-    public bool ExplicitlyGranted(string path, CliSecretPerson person, string action, bool isFolder)
+    public bool ExplicitlyGranted(string path, CliSecretPerson person, string action, bool isFolder, bool asNew = false)
     {
         if (person.Admin) return true;
-        var levels = isFolder ? FolderLevels(path) : LevelsOf(CliSecretRuleKinds.SplitKey(path).Name);
+        var levels = isFolder ? FolderLevels(path, asNew) : LevelsOf(CliSecretRuleKinds.SplitKey(path).Name);
         return CliSecretAccess.Evaluate(levels, person with { Admin = false }, action).Reason == "rule";
     }
 

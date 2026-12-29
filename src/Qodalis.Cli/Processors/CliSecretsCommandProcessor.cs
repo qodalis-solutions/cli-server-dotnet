@@ -216,7 +216,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
         {
-            var s = vault.Status();
+            // What the route tells: the unreadable secrets this person may see
+            var s = api.View().Status();
             var plain = await api.PlainTextSettings();
             if (Flag(command, "json"))
             {
@@ -728,9 +729,9 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
         protected override Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
         {
             var managed = vault.ManagedCounts();
-            var items = api.View().Folders().Select(f => (f.Path, f.Count, f.Description, f.Explicit)).ToList();
-            items.Add(("$settings", managed.Settings, null, false));
-            items.Add(("$connections", managed.Connections, null, false));
+            var items = api.View().Folders().Select(f => (f.Path, f.Count, f.Description, f.Explicit, f.Mount)).ToList();
+            items.Add(("$settings", managed.Settings, null, false, null));
+            items.Add(("$connections", managed.Connections, null, false, null));
             if (Flag(command, "json"))
             {
                 output.Text(new JsonArray([.. items.Select(f =>
@@ -738,6 +739,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
                     var o = new JsonObject { ["path"] = f.Path, ["count"] = f.Count };
                     if (f.Description != null) o["description"] = f.Description;
                     if (f.Explicit) o["explicit"] = true;
+                    if (f.Mount != null) o["mount"] = f.Mount;
                     if (f.Path == "$settings") o["builtin"] = "settings";
                     if (f.Path == "$connections") o["builtin"] = "connections";
                     return (JsonNode?)o;
@@ -796,9 +798,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
                 }
                 return 0;
             }
-            if (vault.FolderRecords().Any(f => f.Path == path) && !vault.PermitFolder(path, person, CliSecretRuleKinds.Read).Allowed) return Fail(output, $"no folder {Printable(path)}");
-            var allowed = changesRules ? vault.ExplicitlyGranted(path, person, CliSecretRuleKinds.Admin, true) : vault.PermitFolder(path, person, CliSecretRuleKinds.Write).Allowed;
-            if (!allowed) return Fail(output, changesRules ? "changing the rules of a folder needs secrets:admin or the admin right on it" : $"you may not change the folder {Printable(path)}");
+            if (api.View().FolderChangeRefusal(path, changesRules) is var (refusedStatus, refusedMessage))
+                return Fail(output, refusedStatus == 404 ? $"no folder {Printable(path)}" : refusedMessage.Replace(path, Printable(path)));
             await vault.PutFolderAsync(path, new CliSecretFolderPut
             {
                 Description = description == "none" ? "" : description,
@@ -893,7 +894,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
                 await vault.SetRulesAsync(name, rules ?? [], Flag(command, "no-inherit") ? false : Flag(command, "inherit") ? true : null);
                 api.AuditQuietly("secrets.rules", $"{name}: {(rules ?? []).Count} rule(s){(Flag(command, "no-inherit") ? ", not inherited" : "")}");
             }
-            var access = vault.ExplainAccess(name);
+            // What the route tells: only the folders this person may read
+            var access = api.View().ReadableAccess(name, vault.ExplainAccess(name));
             if (Flag(command, "json")) output.Text(AccessJson(access).ToJsonString());
             else RulesText(output, access.Inherit, access.Rules);
             return 0;
@@ -915,13 +917,13 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
         {
             var name = NameOf(command, output, "secrets access <name> [--check <kind:id>] [--action <action>]");
             if (name == null) return 1;
-            if (vault.DescribeSync(name) != null && await api.View().DescribeAsync(name) == null) return Fail(output, $"no secret {Printable(name)}");
             var check = Text(command, "check");
             if (check != null)
             {
                 var action = Text(command, "action") ?? "read";
                 if (!CliSecretRuleKinds.Actions.Contains(action)) return Fail(output, $"action is one of {string.Join(", ", CliSecretRuleKinds.Actions)}");
-                var (decision, kind, id) = vault.CheckSubject(name, check, action);
+                // The route's decision: not found for a secret that is hidden or not there (an administrator may check a name that is not there yet)
+                if (api.View().CheckAccess(name, check, action) is not var (decision, kind, id)) return Fail(output, $"no secret {Printable(name)}");
                 if (Flag(command, "json"))
                 {
                     output.Text(new JsonObject
@@ -934,7 +936,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
                 else output.Info($"{check} {(decision.Allowed ? "may" : "may not")} {action} {Printable(name)} ({decision.Reason})");
                 return 0;
             }
-            var access = vault.ExplainAccess(name);
+            var access = await api.View().ExplainAccessAsync(name);
+            if (access == null) return Fail(output, $"no secret {Printable(name)}");
             if (Flag(command, "json")) output.Text(AccessJson(access).ToJsonString());
             else RulesText(output, access.Inherit, access.Rules);
             return 0;
@@ -1164,19 +1167,23 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
     {
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParameter];
 
-        protected override Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
         {
-            if (MountsOf(api, output) is not { } mounts) return Task.FromResult(1);
-            var (items, total) = mounts.List();
+            if (MountsOf(api, output) is not { } mounts) return 1;
+            // What the route tells: the mounts under folders this person may read, without their addresses and credentials
+            var items = new List<CliSecretMountInfo>();
+            foreach (var info in mounts.List().Items)
+                if (await api.View().MountSeenAsync(info) is { } mine) items.Add(mine);
+            var total = items.Count;
             if (Flag(command, "json"))
             {
                 output.Text(new JsonObject { ["items"] = new JsonArray([.. items.Select(i => (JsonNode?)i.Json.DeepClone())]), ["total"] = total }.ToJsonString());
-                return Task.FromResult(0);
+                return 0;
             }
             output.Table(
                 items.Select(m => new object?[] { Printable(m.Id), Printable(m.Path), Printable(m.Backend), m.State, m.Count, m.ReadOnly || !m.Writable ? "read-only" : "read-write", Printable(m.LastRefreshAt ?? ""), Printable(m.LastError ?? "") }),
                 [Col.Code("Mount"), Col.Code("Path"), Col.Text("Backend"), Col.Text("State"), Col.Number("Secrets"), Col.Text("Access"), Col.Text("Last read"), Col.Text("Last error")]);
-            return Task.FromResult(0);
+            return 0;
         }
     }
 
