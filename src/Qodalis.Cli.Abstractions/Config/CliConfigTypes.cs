@@ -219,8 +219,11 @@ public interface ICliConfigSecretResolver
     /// </summary>
     Task<JsonNode?> StoreAsync(string provider, string section, string key, JsonNode? value);
 
-    /// <summary>The reason a setting may not point at this secret (missing, unreadable, managed, owned by a plugin), or null.</summary>
-    string? Check(string name);
+    /// <summary>
+    /// The reason a setting may not point at this secret (missing, unreadable, managed, owned by a plugin), or null. With the context of the person who saves it, they must also be
+    /// allowed to use the secret, and anyone who is not an administrator is told one message for every refusal.
+    /// </summary>
+    string? Check(string name, CliConfigContext? context = null);
 }
 
 /// <summary>A provider that keeps its <c>secret</c> settings in the vault when given the resolver of it.</summary>

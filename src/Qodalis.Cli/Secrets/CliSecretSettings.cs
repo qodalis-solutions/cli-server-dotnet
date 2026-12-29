@@ -18,16 +18,27 @@ public sealed class CliConfigSecretResolver(CliSecrets secrets) : ICliConfigSecr
         return secrets.Use(setting != null ? $"setting:{setting.Provider}/{setting.Section}/{setting.Key}" : "setting").Resolve(stored);
     }
 
-    public string? Check(string reference)
+    public string? Check(string reference, CliConfigContext? context = null)
     {
         // A setting may point at one field of a typed secret: `prod/db#password`
         var name = reference.Contains('#') ? reference[..reference.IndexOf('#')] : reference;
-        var info = secrets.DescribeSync(name);
-        if (info == null) return $"there is no secret {name}";
-        if (info.Managed) return $"{name} is managed by the server and cannot be used by another setting";
-        if (info.Owner != null) return $"{name} belongs to the plugin {info.Owner}";
-        if (!info.Readable) return $"{name} cannot be read with this server's keys (it needs {info.Kid})";
-        return null;
+        var caller = context != null ? PersonOf(context) : null;
+        return CliSecretReferenceRules.Problem(secrets, name, caller, n =>
+        {
+            var info = secrets.DescribeSync(n);
+            if (info == null) return $"there is no secret {n}";
+            if (info.Managed) return $"{n} is managed by the server and cannot be used by another setting";
+            if (info.Owner != null) return $"{n} belongs to the plugin {info.Owner}";
+            if (!info.Readable) return $"{n} cannot be read with this server's keys (it needs {info.Kid})";
+            return null;
+        });
+    }
+
+    /// <summary>The person who saves a setting, as the rules of the vault judge them (an administrator when they hold <c>secrets:admin</c>).</summary>
+    private static CliSecretPerson PersonOf(CliConfigContext context)
+    {
+        var c = context.Caller;
+        return new CliSecretPerson { UserId = c?.UserId, UserName = c?.UserName, Groups = c?.Groups, TokenId = c?.TokenId, Admin = context.HasPermission("secrets:admin") };
     }
 
     public async Task<JsonNode?> StoreAsync(string provider, string section, string key, JsonNode? value)

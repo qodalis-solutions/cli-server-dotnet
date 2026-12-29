@@ -285,6 +285,7 @@ public static class CliBuilderJobExtensions
                     Http = jobsOptions.HttpAction,
                 },
                 EventBus = sp.GetService<ICliEventBus>(),
+                SecretUse = (caller, name) => sp.GetService<Qodalis.Cli.Abstractions.Secrets.ICliSecretUseCheck>()?.MayUse(caller, name) ?? true,
                 Catalog = () => sp.GetService<ICliEventCatalog>(),
                 Audit = audit == null ? null : (entry, _) => audit.LogAsync(entry),
                 Logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugin.Jobs"),

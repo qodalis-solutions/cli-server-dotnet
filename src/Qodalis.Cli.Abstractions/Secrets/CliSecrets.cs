@@ -114,6 +114,9 @@ public static class CliSecretOnExpiry
 /// <summary>Helpers for <c>secret://name</c> references.</summary>
 public static class CliSecretReferences
 {
+    /// <summary>What a reference to a secret that is missing, hidden, not for the caller, not shareable or an environment record (<c>name@env</c>) answers to anyone who is not an administrator: one message, so a reference tells nothing.</summary>
+    public const string Refusal = "that secret does not exist or you may not use it";
+
     /// <summary>True for a string that starts with <c>secret://</c>.</summary>
     public static bool IsReference(string? value) => value != null && value.StartsWith(CliSecretConstants.ReferencePrefix, StringComparison.Ordinal);
 

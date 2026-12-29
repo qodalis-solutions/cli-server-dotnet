@@ -73,14 +73,14 @@ public sealed class CliSecretRotate
 public sealed record CliSecretsOverview(int Total, IReadOnlyDictionary<string, int> ByType, IReadOnlyDictionary<string, int> ByStatus, int Unreadable, int NeverUsed, string KeySource, string? Kid, int NeedsRekey);
 
 /// <summary>A view of the vault for one consumer: reads like the vault and counts each successful read as that consumer's use.</summary>
-public sealed class CliSecretConsumerView(CliSecrets vault, string consumer)
+public sealed class CliSecretConsumerView(CliSecrets vault, string consumer, bool record = true)
 {
     private readonly CliSecretMachine _subject = CliSecretAccess.SubjectOfConsumer(consumer);
 
-    public string? Get(string name, string? field = null) => vault.Counted(name, field, consumer, _subject);
+    public string? Get(string name, string? field = null) => vault.Counted(name, field, consumer, _subject, record);
 
     public string? Resolve(string valueOrReference) =>
-        CliSecretReferences.Parse(valueOrReference) is { } reference ? vault.Counted(reference.Name, reference.Field, consumer, _subject) : valueOrReference;
+        CliSecretReferences.Parse(valueOrReference) is { } reference ? vault.Counted(reference.Name, reference.Field, consumer, _subject, record) : valueOrReference;
 }
 
 /// <summary>What <see cref="CliSecrets.RekeyAsync"/> did.</summary>
@@ -328,6 +328,8 @@ public sealed partial class CliSecrets : ICliSecrets
     /// <summary><c>exact</c>: the record named (a secret or its value of one environment), not what this server's environment resolves it to.</summary>
     public string? Get(string name, string? field, bool exact)
     {
+        // A reference never names an environment record (`db@prod`): that is unresolved, like a secret that is not there. Only an exact read (a route that asked for the record) takes one
+        if (!exact && name.Contains('@')) return null;
         var key = exact ? name : ResolveKey(name);
         if (!_values.TryGetValue(key, out var sealedText) || Blocked(key) || !Served(key)) return null;
         var type = _records.TryGetValue(key, out var r) ? r.Type ?? CliSecretTypes.Text : CliSecretTypes.Text;
@@ -359,13 +361,13 @@ public sealed partial class CliSecrets : ICliSecrets
     public CliSecretInfo? DescribeSync(string name) => _records.TryGetValue(name, out var r) ? Info(r) : null;
 
     /// <summary>A view for one consumer (<c>flow:&lt;id&gt;</c>, <c>setting:...</c>, <c>connection:&lt;name&gt;</c>, <c>plugin:&lt;id&gt;</c>): reads like the service and counts each use.</summary>
-    public CliSecretConsumerView Use(string consumer) => new(this, consumer);
+    public CliSecretConsumerView Use(string consumer, bool record = true) => new(this, consumer, record);
 
-    internal string? Counted(string name, string? field, string consumer, CliSecretSubject? subject = null)
+    internal string? Counted(string name, string? field, string consumer, CliSecretSubject? subject = null, bool record = true)
     {
         if (subject != null && !Permit(name, subject, CliSecretRuleKinds.Use).Allowed) return null;
         var value = Get(name, field);
-        if (value != null) _options.Usage?.Record(CliSecretRuleKinds.SplitKey(name).Name, consumer);
+        if (value != null && record) _options.Usage?.Record(CliSecretRuleKinds.SplitKey(name).Name, consumer);
         return value;
     }
 
@@ -1023,8 +1025,9 @@ public sealed partial class CliSecrets : ICliSecrets
         private void MustOwn(string name)
         {
             if (vault._records.TryGetValue(name, out var existing) && (existing.Owner != pluginId || existing.Managed)) throw new CliSecretScopeException(name);
-            // A new name is not inside a mount (that writes to an outside backend)
-            if (existing == null && vault._mountHost?.MountAt(name) != null) throw new CliSecretScopeException(name);
+            if (existing != null) return;
+            // A new name: not inside a mount (that writes to an outside backend), and not where the rules of the folders above do not let this plugin write
+            if (vault._mountHost?.MountAt(name) != null || !vault.Permit(name, _subject, CliSecretRuleKinds.Write).Allowed) throw new CliSecretScopeException(name);
         }
 
         public Task<string?> GetAsync(string name, string? field = null) => Task.FromResult(Get(name, field));

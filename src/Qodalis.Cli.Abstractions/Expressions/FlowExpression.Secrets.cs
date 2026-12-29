@@ -40,6 +40,9 @@ public static partial class FlowExpression
         }
     }
 
+    /// <summary>The name of the secret a bare reference reads (<c>secrets.NAME</c>, <c>secrets["NAME"]</c> or one field of it), or null for any other expression.</summary>
+    public static string? SecretNameRead(FlowExpressionNode node) => SecretNameOf(node) ?? SecretFieldOf(node)?.Name;
+
     /// <summary>Whether a bare reference is the indexed form (<c>secrets["NAME"]</c>).</summary>
     public static bool IsIndexedSecret(FlowExpressionNode node) => node is Index;
 

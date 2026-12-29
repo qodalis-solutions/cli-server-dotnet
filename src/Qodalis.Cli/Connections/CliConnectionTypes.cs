@@ -22,7 +22,7 @@ public static class CliConnectionTypes
         configure?.Invoke(b);
         return new CliConfigSettingDefinition
         {
-            Key = key, Label = label, Type = type, Description = b.Description, Default = b.Default, Validation = b.Validation, Placeholder = b.Placeholder, Advanced = b.Advanced,
+            Key = key, Label = label, Type = type, Description = b.Description, Default = b.Default, Validation = b.Validation, Placeholder = b.Placeholder, Advanced = b.Advanced, Endpoint = b.Endpoint,
         };
     }
 
@@ -33,6 +33,7 @@ public static class CliConnectionTypes
         public CliConfigValidation? Validation;
         public string? Placeholder;
         public bool Advanced;
+        public bool Endpoint;
     }
 
     private static readonly CliConfigValidation Required = new() { Required = true };
@@ -41,6 +42,7 @@ public static class CliConnectionTypes
     {
         b.Default = value;
         b.Validation = new CliConfigValidation { Min = 1, Max = 65535 };
+        b.Endpoint = true;
     });
 
     private static CliConfigSettingDefinition Override(string placeholder) => Field("connectionString", "Connection string", CliConfigEntryTypes.Secret, b =>
@@ -99,12 +101,12 @@ public static class CliConnectionTypes
             Id = "postgres", Title = "PostgreSQL", Kind = "sql", Dialect = "postgres", DefaultPort = 5432,
             Fields =
             [
-                Field("host", "Host", CliConfigEntryTypes.String, b => { b.Validation = Required; b.Placeholder = "db.example.com"; }),
+                Field("host", "Host", CliConfigEntryTypes.String, b => { b.Validation = Required; b.Placeholder = "db.example.com"; b.Endpoint = true; }),
                 Port(5432),
                 Field("database", "Database", CliConfigEntryTypes.String, b => b.Validation = Required),
                 Field("username", "User name", CliConfigEntryTypes.String),
                 Field("password", "Password", CliConfigEntryTypes.Secret),
-                Field("ssl", "SSL", CliConfigEntryTypes.Enum, b => { b.Default = "off"; b.Validation = new CliConfigValidation { Options = ["off", "require", "verify-full"] }; }),
+                Field("ssl", "SSL", CliConfigEntryTypes.Enum, b => { b.Default = "off"; b.Validation = new CliConfigValidation { Options = ["off", "require", "verify-full"] }; b.Endpoint = true; }),
                 Override("Host=host;Port=5432;Database=database;Username=user;Password=password;Application Name=qcli"),
             ],
             // Npgsql: Host=…;Port=…;Database=…;Username=…;Password=…;SSL Mode=…
@@ -119,12 +121,12 @@ public static class CliConnectionTypes
             Id = "mysql", Title = "MySQL", Kind = "sql", Dialect = "mysql", DefaultPort = 3306,
             Fields =
             [
-                Field("host", "Host", CliConfigEntryTypes.String, b => { b.Validation = Required; b.Placeholder = "db.example.com"; }),
+                Field("host", "Host", CliConfigEntryTypes.String, b => { b.Validation = Required; b.Placeholder = "db.example.com"; b.Endpoint = true; }),
                 Port(3306),
                 Field("database", "Database", CliConfigEntryTypes.String, b => b.Validation = Required),
                 Field("username", "User name", CliConfigEntryTypes.String),
                 Field("password", "Password", CliConfigEntryTypes.Secret),
-                Field("ssl", "SSL", CliConfigEntryTypes.Enum, b => { b.Default = "off"; b.Validation = new CliConfigValidation { Options = ["off", "require"] }; }),
+                Field("ssl", "SSL", CliConfigEntryTypes.Enum, b => { b.Default = "off"; b.Validation = new CliConfigValidation { Options = ["off", "require"] }; b.Endpoint = true; }),
                 Override("Server=host;Port=3306;Database=database;User ID=user;Password=password"),
             ],
             // MySqlConnector: Server=…;Port=…;Database=…;User ID=…;Password=…;SSL Mode=…
@@ -139,13 +141,13 @@ public static class CliConnectionTypes
             Id = "mssql", Title = "SQL Server", Kind = "sql", Dialect = "mssql", DefaultPort = 1433,
             Fields =
             [
-                Field("host", "Host", CliConfigEntryTypes.String, b => { b.Validation = Required; b.Placeholder = "sql.example.com"; }),
+                Field("host", "Host", CliConfigEntryTypes.String, b => { b.Validation = Required; b.Placeholder = "sql.example.com"; b.Endpoint = true; }),
                 Port(1433),
                 Field("database", "Database", CliConfigEntryTypes.String, b => b.Validation = Required),
                 Field("username", "User name", CliConfigEntryTypes.String),
                 Field("password", "Password", CliConfigEntryTypes.Secret),
-                Field("encrypt", "Encrypt", CliConfigEntryTypes.Boolean, b => b.Default = true),
-                Field("trustServerCertificate", "Trust the server certificate", CliConfigEntryTypes.Boolean, b => b.Default = false),
+                Field("encrypt", "Encrypt", CliConfigEntryTypes.Boolean, b => { b.Default = true; b.Endpoint = true; }),
+                Field("trustServerCertificate", "Trust the server certificate", CliConfigEntryTypes.Boolean, b => { b.Default = false; b.Endpoint = true; }),
                 Override("Server=host,1433;Database=database;User Id=user;Password=password"),
             ],
             // SqlClient: the same as Node's
@@ -185,12 +187,12 @@ public static class CliConnectionTypes
             Id = "redis", Title = "Redis", Kind = "redis", DefaultPort = 6379,
             Fields =
             [
-                Field("host", "Host", CliConfigEntryTypes.String, b => { b.Validation = Required; b.Placeholder = "cache.example.com"; }),
+                Field("host", "Host", CliConfigEntryTypes.String, b => { b.Validation = Required; b.Placeholder = "cache.example.com"; b.Endpoint = true; }),
                 Port(6379),
                 Field("username", "User name", CliConfigEntryTypes.String),
                 Field("password", "Password", CliConfigEntryTypes.Secret),
                 Field("database", "Database", CliConfigEntryTypes.Number, b => { b.Default = 0; b.Validation = new CliConfigValidation { Min = 0 }; }),
-                Field("tls", "TLS", CliConfigEntryTypes.Boolean, b => b.Default = false),
+                Field("tls", "TLS", CliConfigEntryTypes.Boolean, b => { b.Default = false; b.Endpoint = true; }),
                 Override("host:6379,user=user,password=password,defaultDatabase=0"),
             ],
             // StackExchange.Redis: host:port,user=…,password=…,ssl=…,defaultDatabase=…. The library splits the string on commas, so a user name or password with one cannot be written in it:
@@ -208,7 +210,7 @@ public static class CliConnectionTypes
             Id = "elasticsearch", Title = "Elasticsearch", Kind = "elasticsearch", DefaultPort = 9200,
             Fields =
             [
-                Field("node", "Node", CliConfigEntryTypes.Url, b => { b.Validation = Required; b.Placeholder = "https://es.example.com:9200"; }),
+                Field("node", "Node", CliConfigEntryTypes.Url, b => { b.Validation = Required; b.Placeholder = "https://es.example.com:9200"; b.Endpoint = true; }),
                 Field("username", "User name", CliConfigEntryTypes.String),
                 Field("password", "Password", CliConfigEntryTypes.Secret),
                 Field("apiKey", "API key", CliConfigEntryTypes.Secret),
@@ -233,12 +235,12 @@ public static class CliConnectionTypes
             Id = "rabbitmq", Title = "RabbitMQ", Kind = "rabbitmq", DefaultPort = 5672,
             Fields =
             [
-                Field("host", "Host", CliConfigEntryTypes.String, b => { b.Validation = Required; b.Placeholder = "mq.example.com"; }),
+                Field("host", "Host", CliConfigEntryTypes.String, b => { b.Validation = Required; b.Placeholder = "mq.example.com"; b.Endpoint = true; }),
                 Port(5672),
                 Field("vhost", "Virtual host", CliConfigEntryTypes.String, b => b.Default = "/"),
                 Field("username", "User name", CliConfigEntryTypes.String),
                 Field("password", "Password", CliConfigEntryTypes.Secret),
-                Field("tls", "TLS", CliConfigEntryTypes.Boolean, b => b.Default = false),
+                Field("tls", "TLS", CliConfigEntryTypes.Boolean, b => { b.Default = false; b.Endpoint = true; }),
                 Override("amqp://user:password@host:5672/%2F"),
             ],
             Compose = (s, _) =>

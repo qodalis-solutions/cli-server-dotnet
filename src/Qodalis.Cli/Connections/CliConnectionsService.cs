@@ -693,7 +693,7 @@ public sealed class CliConnections : ICliConnections, IDisposable
         v == null || (v is JsonValue jv && jv.TryGetValue<string>(out var s) && s.Length == 0) || (v is JsonArray a && a.Count == 0);
 
     /// <summary>Applies a patch to the fields of a connection (nothing stored yet) and checks the result: the new settings, the new secret references and what to do in the vault.</summary>
-    private Plan MakePlan(CliConnectionTypeDescriptor d, CliStoredConnection? existing, JsonObject patch)
+    private Plan MakePlan(CliConnectionTypeDescriptor d, CliStoredConnection? existing, JsonObject patch, CliSecretPerson? caller = null)
     {
         var errors = new Dictionary<string, string>();
         var settings = existing != null ? (JsonObject)existing.Settings.DeepClone() : [];
@@ -726,7 +726,7 @@ public sealed class CliConnections : ICliConnections, IDisposable
                 else if (CliConnectionConstants.IsSecretRef(raw))
                 {
                     var reference = raw!["secretRef"]!.GetValue<string>();
-                    if (RefProblem(reference) is { } problem) errors[key] = problem;
+                    if (RefProblem(reference, caller) is { } problem) errors[key] = problem;
                     else
                     {
                         secrets[key] = reference;
@@ -749,6 +749,10 @@ public sealed class CliConnections : ICliConnections, IDisposable
             if (Check(f, raw) is { } fieldProblem) errors[key] = fieldProblem;
             else settings[key] = raw!.DeepClone();
         }
+        // Credentials go where the address says: a changed address does not take the stored credentials along
+        if (existing != null)
+            foreach (var key in CliSecretReferenceRules.SecretsToEnterAgain(d.Fields, existing.Settings, [.. existing.Secrets.Keys], settings, d.Normalize != null ? d.Normalize(patch) : patch))
+                errors[key] = CliSecretReferenceRules.EndpointChanged;
         bool IsSet(CliConfigSettingDefinition f) => f.Type == CliConfigEntryTypes.Secret ? secrets.ContainsKey(f.Key) : !IsEmptyValue(settings[f.Key]) || !IsEmptyValue(f.Default);
         var connectionString = d.Fields.FirstOrDefault(f => f.Key == "connectionString");
         var overridden = connectionString != null && connectionString.Validation?.Required != true && IsSet(connectionString);
@@ -764,16 +768,19 @@ public sealed class CliConnections : ICliConnections, IDisposable
 
     private static string? Check(CliConfigSettingDefinition f, JsonNode? value) => CliConfigValues.Validate(f.Type, f.Validation, f.Default, value, f.Connection, f.Items);
 
-    /// <summary>Why a shared secret cannot be pointed at (it must exist, be shared and readable), or null.</summary>
-    private string? RefProblem(string name)
+    /// <summary>
+    /// Why a shared secret cannot be pointed at, or null. For a person (not an administrator) the answer is one message whether the secret is missing, hidden, not theirs to use or
+    /// not shareable: they must be allowed to <c>use</c> it in their own view. An administrator and the server's own code get the reason.
+    /// </summary>
+    private string? RefProblem(string name, CliSecretPerson? caller = null) => CliSecretReferenceRules.Problem(_options.Secrets, name, caller, n =>
     {
-        var info = _options.Secrets.DescribeSync(name);
-        if (info == null) return $"there is no secret {name}";
-        if (info.Managed) return $"{name} is managed by the server and cannot be used by a connection";
-        if (info.Owner != null) return $"{name} belongs to the plugin {info.Owner}";
-        if (!info.Readable) return $"{name} cannot be read with this server's keys (it needs {info.Kid})";
+        var info = _options.Secrets.DescribeSync(n);
+        if (info == null) return $"there is no secret {n}";
+        if (info.Managed) return $"{n} is managed by the server and cannot be used by a connection";
+        if (info.Owner != null) return $"{n} belongs to the plugin {info.Owner}";
+        if (!info.Readable) return $"{n} cannot be read with this server's keys (it needs {info.Kid})";
         return null;
-    }
+    });
 
     /// <summary>Runs the vault side of a plan; returns an undo for the writes it made.</summary>
     private async Task<Func<Task>> ApplyOpsAsync(string name, IEnumerable<SecretOp> ops)
@@ -810,13 +817,16 @@ public sealed class CliConnections : ICliConnections, IDisposable
         }
     }
 
-    public Task<CliConnectionRecord> CreateAsync(CliConnectionInput input) => WriteAsync(async () =>
+    public Task<CliConnectionRecord> CreateAsync(CliConnectionInput input) => CreateAsync(input, null);
+
+    /// <summary>Creates a connection; a <paramref name="caller"/> (a person) may only point it at a secret they may use.</summary>
+    public Task<CliConnectionRecord> CreateAsync(CliConnectionInput input, CliSecretPerson? caller) => WriteAsync(async () =>
     {
         if (NameProblem(input?.Name) is { } nameProblem) throw Invalid(new Dictionary<string, string> { ["name"] = nameProblem });
         var d = Descriptor(input!.Type) ?? throw Invalid(new Dictionary<string, string> { ["type"] = $"unknown connection type {input.Type}" });
         if (Has(input.Name)) throw new CliConnectionException("exists", $"there is already a connection {input.Name}");
         if (input.Default == true && DefaultInCode(d.Kind)) throw new CliConnectionException("default_in_code", $"the default {d.Kind} connection is set in code");
-        var plan = MakePlan(d, null, input.Settings);
+        var plan = MakePlan(d, null, input.Settings, caller);
         var now = Stamp();
         var record = new CliStoredConnection
         {
@@ -870,7 +880,10 @@ public sealed class CliConnections : ICliConnections, IDisposable
         return true;
     }
 
-    public Task<(CliConnectionRecord Record, IReadOnlyList<CliConnectionUse> RestartNeeded)> UpdateAsync(string name, string? description, JsonObject settings, long expectedVersion) => WriteAsync(async () =>
+    public Task<(CliConnectionRecord Record, IReadOnlyList<CliConnectionUse> RestartNeeded)> UpdateAsync(string name, string? description, JsonObject settings, long expectedVersion) => UpdateAsync(name, description, settings, expectedVersion, null);
+
+    /// <summary>Updates a connection; a <paramref name="caller"/> (a person) may only point it at a secret they may use.</summary>
+    public Task<(CliConnectionRecord Record, IReadOnlyList<CliConnectionUse> RestartNeeded)> UpdateAsync(string name, string? description, JsonObject settings, long expectedVersion, CliSecretPerson? caller) => WriteAsync(async () =>
     {
         CliStoredConnection existing;
         lock (_gate)
@@ -880,7 +893,7 @@ public sealed class CliConnections : ICliConnections, IDisposable
         }
         if (existing.Version != expectedVersion) throw new CliConnectionException("version_conflict", $"the connection {name} was changed meanwhile");
         var d = Descriptor(existing.Type) ?? throw Invalid(new Dictionary<string, string> { ["type"] = $"the connection type {existing.Type} is not installed" });
-        var plan = MakePlan(d, existing, settings);
+        var plan = MakePlan(d, existing, settings, caller);
         var next = existing.Clone();
         next.Settings = plan.Settings;
         next.Secrets = plan.Secrets;
@@ -997,19 +1010,28 @@ public sealed class CliConnections : ICliConnections, IDisposable
         return RunTestAsync(ResolveRecord(name), name);
     }
 
-    public Task<CliConnectionTestResult> TestAsync(string type, JsonObject settings, string? name = null)
+    public Task<CliConnectionTestResult> TestAsync(string type, JsonObject settings, string? name = null) => TestAsync(type, settings, name, null);
+
+    /// <summary>Tests unsaved settings; a <paramref name="caller"/> (a person) may only use a secret they may use.</summary>
+    public Task<CliConnectionTestResult> TestAsync(string type, JsonObject settings, string? name, CliSecretPerson? caller)
     {
         var d = Descriptor(type) ?? throw Invalid(new Dictionary<string, string> { ["type"] = $"unknown connection type {type}" });
         CliStoredConnection? existing;
         lock (_gate) existing = !string.IsNullOrEmpty(name) ? _stored.GetValueOrDefault(name) : null;
         var usable = existing != null && existing.Type == d.Id ? existing : null;
-        var plan = MakePlan(d, usable, settings);
+        var plan = MakePlan(d, usable, settings, caller);
         var values = new Dictionary<string, string>();
         foreach (var key in SecretKeys(d))
         {
             var op = plan.Ops.LastOrDefault(o => o.Key == key);
             if (op is SetOp set) values[key] = set.Value;
-            else if (op is RefOp reference) values[key] = _options.Secrets.Get(reference.Reference) ?? "";
+            else if (op is RefOp reference)
+            {
+                // Read as the connection would read it, not as the vault: the rules of the vault judge the reference
+                var value = _options.Secrets.Use($"connection:{(string.IsNullOrEmpty(name) ? "(test)" : name)}", record: false).Get(reference.Reference);
+                if (value == null) throw Invalid(new Dictionary<string, string> { [key] = CliSecretReferenceRules.Refusal });
+                values[key] = value;
+            }
             else if (op is not ClearOp && usable != null && usable.Secrets.ContainsKey(key)) values[key] = SecretValue(usable.Name, key) ?? "";
         }
         return RunTestAsync(BuildResolved(name ?? "", d.Id, d.Kind, plan.Settings, values), null);

@@ -136,7 +136,7 @@ public sealed class CliConnectionsController(CliConnectionsApi api) : Controller
         var name = body["name"]?.GetValue<string>();
         try
         {
-            var result = await api.Connections!.TestAsync(type, (JsonObject?)body["settings"]?.DeepClone() ?? [], name);
+            var result = await api.Connections!.TestAsync(type, (JsonObject?)body["settings"]?.DeepClone() ?? [], name, api.Person());
             api.Audit("connections.test", name ?? $"(unsaved {type})");
             return Json(result.ToJson());
         }
@@ -180,7 +180,7 @@ public sealed class CliConnectionsController(CliConnectionsApi api) : Controller
                 Description = body["description"]?.GetValue<string>(),
                 Settings = (JsonObject?)body["settings"]?.DeepClone() ?? [],
                 Default = body["default"] is JsonValue d && d.TryGetValue<bool>(out var flag) && flag ? true : null,
-            });
+            }, caller: api.Person());
             api.Audit("connections.create", record.Name);
             return Json(record.ToJson(), 201);
         }
@@ -224,7 +224,8 @@ public sealed class CliConnectionsController(CliConnectionsApi api) : Controller
                 name,
                 body["description"]?.GetValue<string>(),
                 (JsonObject?)body["settings"]?.DeepClone() ?? [],
-                body["expectedVersion"] is { } v ? (long)v.GetValue<double>() : current.Version);
+                body["expectedVersion"] is { } v ? (long)v.GetValue<double>() : current.Version,
+                api.Person());
             api.Audit("connections.update", name);
             var o = record.ToJson();
             o["restartNeeded"] = new JsonArray([.. restartNeeded.Select(u => (JsonNode?)u.ToJson())]);

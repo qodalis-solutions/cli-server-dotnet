@@ -60,6 +60,31 @@ public static class FlowSecretRules
         return output;
     }
 
+    /// <summary>The names of the secrets the settings of a step read (<c>secrets.NAME</c>, <c>secrets["NAME"]</c>, one field of it), without repeats.</summary>
+    public static List<string> NamesOf(JsonObject? schema, JsonObject? config)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        void Walk(JsonNode? value, JsonObject? at)
+        {
+            if (FlowExpression.IsString(value, out var text))
+            {
+                foreach (var node in ExpressionsOf(text, at))
+                    if (FlowExpression.ReadsSecrets(node) && FlowExpression.SecretNameRead(node) is { } name) names.Add(name);
+            }
+            else if (value is JsonArray array)
+            {
+                foreach (var item in array) Walk(item, at?["items"] as JsonObject);
+            }
+            else if (value is JsonObject obj)
+            {
+                var properties = at?["properties"] as JsonObject;
+                foreach (var (key, item) in obj) Walk(item, properties?[key] as JsonObject);
+            }
+        }
+        Walk(config, schema);
+        return [.. names];
+    }
+
     /// <summary>A webhook's <c>secret</c>: empty, or exactly one <c>{{ secrets.NAME }}</c> (<c>secret_literal</c> otherwise).</summary>
     public static FlowIssue? WebhookSecretIssue(JsonNode? secret)
     {

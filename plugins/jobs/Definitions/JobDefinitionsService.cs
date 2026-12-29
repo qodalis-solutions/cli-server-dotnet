@@ -28,6 +28,9 @@ public sealed class JobDefinitionsOptions
     public Func<AuditEntry, CancellationToken, Task>? Audit { get; init; }
     public ILogger? Logger { get; init; }
     public TimeProvider? TimeProvider { get; init; }
+
+    /// <summary>Whether the caller may use the named secret (the rules of the vault, in their own view): a job that newly reads one they may not use is refused.</summary>
+    public Func<CliPrincipal, string, bool>? SecretUse { get; init; }
 }
 
 /// <summary>The query of a list: strings as they came in the URL (the service says what is wrong with them).</summary>
@@ -183,9 +186,46 @@ public sealed class JobDefinitionsService : IDisposable
 
     private static List<string> PermissionsOf(JsonObject definition) => definition["permissions"] is JsonArray a ? [.. a.Select(p => FlowExpression.IsString(p, out var s) ? s : "")] : [];
 
-    /// <summary>A user may not save a job that can do more than they can (files and code are trusted).</summary>
-    private async Task CheckEscalationAsync(CliPrincipal caller, JsonObject definition, CancellationToken ct)
+    /// <summary>The secrets the templates of a job's <c>run</c> read.</summary>
+    private static HashSet<string> SecretsRead(JsonObject definition)
     {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        void Walk(JsonNode? value)
+        {
+            if (FlowExpression.IsString(value, out var text))
+            {
+                if (!text.Contains("{{", StringComparison.Ordinal)) return;
+                try
+                {
+                    foreach (var part in FlowExpression.ParseTemplate(text).Parts)
+                        if (part.Node != null && FlowExpression.SecretNameRead(part.Node) is { } name) names.Add(name);
+                }
+                catch (FlowExpressionException)
+                {
+                    // an unparseable text is reported by validation
+                }
+            }
+            else if (value is JsonArray array) foreach (var item in array) Walk(item);
+            else if (value is JsonObject obj) foreach (var (_, item) in obj) Walk(item);
+        }
+        Walk(definition["run"]);
+        return names;
+    }
+
+    /// <summary>A person who saves a job may only add a read of a secret they may use themselves (the rules of the vault); existing reads stay. One message for every refusal.</summary>
+    private void CheckSecretUse(CliPrincipal caller, JsonObject definition, JsonObject? before)
+    {
+        var may = _options.SecretUse;
+        if (may == null || ReferenceEquals(caller, SystemCaller)) return;
+        var known = before != null ? SecretsRead(before) : [];
+        foreach (var name in SecretsRead(definition))
+            if (!known.Contains(name) && !may(caller, name)) throw JobDefinitionException.InvalidField("definition", $"{Qodalis.Cli.Abstractions.Secrets.CliSecretReferences.Refusal}: {name}");
+    }
+
+    /// <summary>A user may not save a job that can do more than they can (files and code are trusted).</summary>
+    private async Task CheckEscalationAsync(CliPrincipal caller, JsonObject definition, CancellationToken ct, JsonObject? before = null)
+    {
+        CheckSecretUse(caller, definition, before);
         var lacking = PermissionsOf(definition).Where(p => !caller.Can(p)).ToList();
         if (lacking.Count > 0) throw JobDefinitionException.PermissionEscalation(lacking);
         // A job of kind flow starts its flow without checking the flow's runners at run time: the saver must be one of them
@@ -545,7 +585,7 @@ public sealed class JobDefinitionsService : IDisposable
         if (Text(definition["name"]) != record.Name) throw JobDefinitionException.InvalidField("name", "a job cannot be renamed: duplicate it under the new name");
         if (record.Revision != (int)expected) throw JobDefinitionException.Conflict(record.Revision);
         Check(definition);
-        await CheckEscalationAsync(caller, definition, ct);
+        await CheckEscalationAsync(caller, definition, ct, record.Definition);
         var saved = await SaveAsync(caller, definition, record, null, ct);
         await AuditAsync("jobs.definition.update", caller, saved.Name, $"Updated job {saved.Name} (version {saved.Version})", new() { ["version"] = saved.Version }, ct);
         await PublishAsync("job:updated", new() { ["jobId"] = view.Id, ["name"] = saved.Name, ["version"] = saved.Version }, ct);

@@ -92,7 +92,7 @@ public sealed class SecretsTransferCommandTests : IAsyncLifetime
         Assert.Null(_b.Vault.DescribeSync("api-key"));
         var done = JsonDocument.Parse((await Run(_b, "secrets restore-file --file in.qcli --passphrase-file pass.txt --apply --json", _b.Admin)).Text).RootElement;
         Assert.Equal(2, done.GetProperty("created").GetInt32());
-        Assert.Equal("api-key-prod-1", _b.Vault.Get("api-key@prod"));
+        Assert.Equal("api-key-prod-1", _b.Vault.Get("api-key@prod", null, true));
         File.WriteAllText(Input(_b, "bad.txt"), "wrong passphrase 123");
         Assert.Contains("passphrase is wrong or the file is damaged", (await Run(_b, "secrets restore-file --file in.qcli --passphrase-file bad.txt", _b.Admin)).Text);
         // without a passphrase file a terminal that cannot ask stops

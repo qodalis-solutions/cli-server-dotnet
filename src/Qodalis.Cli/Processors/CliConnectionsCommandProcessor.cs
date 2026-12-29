@@ -241,7 +241,7 @@ public sealed partial class CliConnectionsCommandProcessor : CliCommandProcessor
             var record = await connections.CreateAsync(new CliConnectionInput
             {
                 Name = name, Type = type, Description = Text(command, "description"), Settings = settings, Default = CliEventsCommandProcessor.Arg(command, "default") == "true" ? true : null,
-            });
+            }, api.Person());
             api.Audit("connections.create", record.Name);
             output.Success($"Created {Printable(record.Name)}{(record.IsDefault ? $" (the default {record.Kind} connection)" : "")}.");
             return 0;
@@ -263,7 +263,7 @@ public sealed partial class CliConnectionsCommandProcessor : CliCommandProcessor
             if (settings == null) return 1;
             var description = CliEventsCommandProcessor.Arg(command, "description");
             if (settings.Count == 0 && description == null) return Fail(output, "nothing to change: give --set key=value");
-            var (_, restartNeeded) = await connections.UpdateAsync(name, description, settings, current.Version);
+            var (_, restartNeeded) = await connections.UpdateAsync(name, description, settings, current.Version, api.Person());
             api.Audit("connections.update", name);
             output.Success($"Updated {Printable(name)}.");
             if (restartNeeded.Count > 0) output.Warning($"{restartNeeded.Count} setting(s) that use it need a restart to take it.");

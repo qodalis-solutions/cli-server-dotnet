@@ -191,7 +191,7 @@ internal sealed class CliBootSecretResolver(CliSecretsRuntime runtime) : ICliCon
 
     public Task<JsonNode?> StoreAsync(string provider, string section, string key, JsonNode? value) => Task.FromResult(value?.DeepClone());
 
-    public string? Check(string name) => "the secrets vault is not started yet";
+    public string? Check(string name, CliConfigContext? context = null) => "the secrets vault is not started yet";
 }
 
 /// <summary>The vault of a plugin: scoped to it, and usable from the moment it registers (reads answer nothing until the vault started).</summary>
@@ -267,6 +267,21 @@ internal sealed class CliLazyPluginSecrets(Func<CliSecrets?> vault, string plugi
                 if (!handle.Disposed) handle.Inner = v.OnChange(listener);
             _pending.Clear();
         }
+    }
+}
+
+/// <summary>The default <see cref="ICliSecretUseCheck"/>: the rules of the vault, in the caller's own view.</summary>
+internal sealed class CliVaultSecretUseCheck(Func<CliSecrets?> vault) : ICliSecretUseCheck
+{
+    public bool MayUse(Qodalis.Cli.Security.CliPrincipal caller, string name)
+    {
+        var secrets = vault();
+        if (secrets == null) return true;
+        var baseName = name.Split('#')[0];
+        // A name that is not in the vault (or names an environment record, which never resolves) is judged like a missing one
+        if (baseName.Contains('@') || secrets.DescribeSync(baseName) == null) return true;
+        var person = new CliSecretPerson { UserId = caller.UserId, UserName = caller.UserName, Groups = caller.Groups, TokenId = caller.TokenId, Admin = caller.Can("secrets:admin") };
+        return secrets.Permit(baseName, person, CliSecretRuleKinds.Use).Allowed;
     }
 }
 

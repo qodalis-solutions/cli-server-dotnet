@@ -35,6 +35,9 @@ public sealed class CliConnectionsApi
     /// <summary>Whether the caller holds <paramref name="permission"/> (every one on a server without sign-in, except the administrator ones for an anonymous caller).</summary>
     public bool Can(string permission) => _secrets.Can(permission);
 
+    /// <summary>Who the rules of the vault judge for this caller (a reference in a connection needs the right to use the secret): the signed-in person, an administrator when they hold <c>secrets:admin</c>.</summary>
+    public CliSecretPerson Person() => _secrets.Person();
+
     /// <summary>Writes an audit entry without waiting; never a value.</summary>
     public void Audit(string eventName, string details) => _secrets.AuditQuietly(eventName, details);
 

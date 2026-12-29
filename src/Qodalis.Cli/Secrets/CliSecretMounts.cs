@@ -809,6 +809,7 @@ public sealed partial class CliSecretMounts : ICliSecretMountHost
 
     private string? RefProblem(string name)
     {
+        if (name.Contains('@')) return $"there is no secret {name}";
         var info = _options.Secrets.DescribeSync(name);
         if (info == null) return $"there is no secret {name}";
         if (info.Managed) return $"{name} is managed by the server and cannot be used by a mount";
@@ -870,6 +871,10 @@ public sealed partial class CliSecretMounts : ICliSecretMountHost
             if (p != null) errors[key] = p;
             else settings[key] = raw.DeepClone();
         }
+        // Credentials go where the address says: a changed address does not take the stored credentials along
+        if (existing != null)
+            foreach (var key in CliSecretReferenceRules.SecretsToEnterAgain(backend.Settings, existing.Settings, [.. existing.Secrets.Select(p => p.Key)], settings, patch ?? []))
+                errors[key] = CliSecretReferenceRules.EndpointChanged;
         foreach (var f in backend.Settings)
         {
             if (errors.ContainsKey(f.Key) || f.Validation?.Required != true) continue;
