@@ -741,27 +741,44 @@ public sealed partial class FlowsService
         return view with { CanRun = await CanRunAsync(caller, flow.Runners, ct) };
     }
 
-    /// <summary>The secrets a definition reads, by the settings of its steps.</summary>
-    private HashSet<string> SecretsRead(JsonObject definition)
+    /// <summary>The names of the secrets one step reads, by its settings.</summary>
+    private List<string> SecretsOf(JsonObject node)
     {
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        if (definition["nodes"] is not JsonArray nodes) return names;
-        foreach (var node in nodes.OfType<JsonObject>())
-        {
-            if (node["type"] is not JsonValue t || !t.TryGetValue<string>(out var type) || !_options.Registry.IsAvailable(type)) continue;
-            foreach (var name in FlowSecretRules.NamesOf(_options.Registry.Get(type)?.ConfigSchema, node["config"] as JsonObject ?? [])) names.Add(name);
-        }
-        return names;
+        if (node["type"] is not JsonValue t || !t.TryGetValue<string>(out var type) || !_options.Registry.IsAvailable(type)) return [];
+        return FlowSecretRules.NamesOf(_options.Registry.Get(type)?.ConfigSchema, node["config"] as JsonObject ?? []);
     }
 
-    /// <summary>A person who saves a definition may only add a read of a secret they may use themselves (their own view, rules for people included); one message for every refusal.</summary>
+    /// <summary>The inputs of a step: its type, settings and policy (the name, place and lane of the step are not inputs); keys in order, so equal content is equal text.</summary>
+    private static string InputsOf(JsonObject node) => StableText(new JsonObject { ["type"] = node["type"]?.DeepClone(), ["config"] = node["config"]?.DeepClone(), ["policy"] = node["policy"]?.DeepClone() });
+
+    private static string StableText(JsonNode? value) => value switch
+    {
+        JsonArray array => $"[{string.Join(',', array.Select(StableText))}]",
+        JsonObject obj => $"{{{string.Join(',', obj.Where(p => p.Value != null).OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{System.Text.Json.JsonSerializer.Serialize(p.Key)}:{StableText(p.Value)}"))}}}",
+        null => "null",
+        _ => value.ToJsonString(),
+    };
+
+    /// <summary>
+    /// A person who saves a definition may only keep a read of a secret they may not use themselves (their own view, rules for people included) where it was: the same step (id and
+    /// type) with every input of it unchanged. A read in a new step, a step edited in any way, a moved or copied one is judged like a new read. Judged by the rules whether or not the
+    /// secret exists; one message for every refusal.
+    /// </summary>
     private void CheckSecretUse(CliPrincipal caller, JsonObject definition, JsonObject? before = null)
     {
         var may = _options.SecretUse;
         if (may == null || ReferenceEquals(caller, SystemCaller)) return;
-        var known = before != null ? SecretsRead(before) : [];
-        foreach (var name in SecretsRead(definition))
-            if (!known.Contains(name) && !may(caller, name)) throw FlowsException.InvalidField("definition", $"{Qodalis.Cli.Abstractions.Secrets.CliSecretReferences.Refusal}: {name}");
+        var prior = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var n in (before?["nodes"] as JsonArray)?.OfType<JsonObject>() ?? [])
+            if (n["id"] is JsonValue idv && idv.TryGetValue<string>(out var oldId)) prior[oldId] = n;
+        foreach (var node in (definition["nodes"] as JsonArray)?.OfType<JsonObject>() ?? [])
+        {
+            var refused = SecretsOf(node).Where(name => !may(caller, name)).ToList();
+            if (refused.Count == 0) continue;
+            if (node["id"] is JsonValue idv && idv.TryGetValue<string>(out var id) && prior.TryGetValue(id, out var old)
+                && old["type"]?.ToJsonString() == node["type"]?.ToJsonString() && InputsOf(old) == InputsOf(node)) continue;
+            throw FlowsException.InvalidField("definition", $"{Qodalis.Cli.Abstractions.Secrets.CliSecretReferences.Refusal}: {refused[0]}");
+        }
     }
 
     /// <param name="audit">False when the caller writes its own audit entry (an import).</param>
@@ -865,6 +882,8 @@ public sealed partial class FlowsService
         Require(caller, FlowsPermissions.Edit);
         var name = CheckName(body.Name);
         var source = await LoadAsync(idOrName, ct);
+        // A copy is a new flow: every read in it is judged like a new one
+        CheckSecretUse(caller, source.Draft);
         var title = CheckText(body.Title, "title", 200) ?? source.Title;
         var now = Now();
         var flow = source with
@@ -960,6 +979,7 @@ public sealed partial class FlowsService
         if (IsCode(flow)) throw FlowsException.CodeFlow();
         var found = await _store.GetVersionAsync(flow.Id, version, ct) ?? throw FlowsException.NotFound("version");
         var draft = (JsonObject)found.Definition.DeepClone();
+        CheckSecretUse(caller, draft, flow.Draft);
         var next = flow with
         {
             Draft = draft,

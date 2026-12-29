@@ -265,11 +265,11 @@ public sealed class SecretsReviewReferencesTests : IAsyncLifetime
         var loaded = await ConnectionsApiHost.Json(await h.Host.GetAsync($"flows/{id}", editor));
         var keep = await h.Host.PutAsync($"flows/{id}", editor, new { title = "x", definition = Def("prod/db"), expectedRevision = loaded.GetProperty("draftRevision").GetInt32() });
         Assert.Equal(200, S(keep));
-        // a name that is not in the vault is judged like a missing one: nobody learns whether it exists
-        var added = await h.Host.PutAsync($"flows/{id}", editor, new { definition = Def("prod/other-hidden-1"), expectedRevision = (await ConnectionsApiHost.Json(keep)).GetProperty("draftRevision").GetInt32() });
-        Assert.Equal(200, S(added));
+        // a name that is not in the vault yet is judged by the folders above it, like the secret it may become (re-review finding 3)
+        var planted = await h.Host.PutAsync($"flows/{id}", editor, new { definition = Def("prod/other-hidden-1"), expectedRevision = (await ConnectionsApiHost.Json(keep)).GetProperty("draftRevision").GetInt32() });
+        Assert.Equal(400, S(planted));
         Assert.Equal(201, S(await Put("prod/other-hidden-2", "x-value-12345")));
-        var bad = await h.Host.PutAsync($"flows/{id}", editor, new { definition = Def("prod/other-hidden-2"), expectedRevision = (await ConnectionsApiHost.Json(added)).GetProperty("draftRevision").GetInt32() });
+        var bad = await h.Host.PutAsync($"flows/{id}", editor, new { definition = Def("prod/other-hidden-2"), expectedRevision = (await ConnectionsApiHost.Json(keep)).GetProperty("draftRevision").GetInt32() });
         Assert.Equal(400, S(bad));
     }
 
