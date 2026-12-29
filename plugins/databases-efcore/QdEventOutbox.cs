@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Qodalis.Server.Abstractions.Events;
+using Qodalis.Server.Abstractions.Helpers;
 using Qodalis.Server.Services;
 
 namespace Qodalis.Server.Plugin.Databases.EfCore;
@@ -40,6 +41,12 @@ public sealed class QdEventOutboxOptions
 
     /// <summary>Creates the outbox table when it does not exist (turn off when the host's migrations create it).</summary>
     public bool EnsureCreated { get; set; } = true;
+
+    /// <summary>
+    /// The host's own migrations own the schema: the <c>QcliEventOutbox</c> table of 3.0.0 is not renamed to <c>QdEventOutbox</c> here (the host renames it in its
+    /// migration). Not needed with <see cref="EnsureCreated"/> off, which does the same.
+    /// </summary>
+    public bool OwnsSchema { get; set; }
 
     /// <summary>The table's name (default <c>QdEventOutbox</c>); give <c>ApplyQdEventOutbox</c> the same.</summary>
     public string Table { get; set; } = "QdEventOutbox";
@@ -215,6 +222,9 @@ public sealed class QdEventOutboxRelay<TContext>(IServiceProvider services, QdEv
             var schema = entity.GetSchema();
             await WithSessionAsync(db, ct, async s =>
             {
+                // The outbox of 3.0.0 (QcliEventOutbox), when this process creates the table; a host whose migrations create it renames it there
+                if (table.StartsWith(QdTableNames.DefaultPrefix, StringComparison.Ordinal) && !options.OwnsSchema)
+                    await RenamePreviousAsync(s, QdPreviousNames.Table(table[QdTableNames.DefaultPrefix.Length..]), table, schema);
                 if (await Qodalis.Server.Plugin.Databases.QdSqlSchema.TableExistsAsync(s, table, schema)) return;
                 var d = s.Dialect;
                 string Q(string n) => Qodalis.Server.Plugin.Databases.QdSqlSchema.QuoteIdent(d, n);
@@ -232,6 +242,45 @@ public sealed class QdEventOutboxRelay<TContext>(IServiceProvider services, QdEv
             });
         }
         _ready = true;
+    }
+
+    /// <summary>Renames the outbox table of 3.0.0 with its index; both tables existing is an error naming both.</summary>
+    private static async Task RenamePreviousAsync(Qodalis.Server.Plugin.Databases.QdSqlSession s, string previous, string table, string? schema)
+    {
+        if (!await Qodalis.Server.Plugin.Databases.QdSqlSchema.TableExistsAsync(s, previous, schema)) return;
+        if (await Qodalis.Server.Plugin.Databases.QdSqlSchema.TableExistsAsync(s, table, schema))
+            throw new Qodalis.Server.Upgrade.QdUpgradeException($"both {previous} (3.0.0) and {table} exist: the server will not merge them. Drop or rename one of them and start again");
+        await Qodalis.Server.Plugin.Databases.QdSqlSchema.AdoptLegacyTableAsync(s, previous, table, null, schema);
+        var d = s.Dialect;
+        string Q(string n) => Qodalis.Server.Plugin.Databases.QdSqlSchema.QuoteIdent(d, n);
+        var (oldIndex, newIndex) = ("IX_" + previous + "_CreatedAt", "IX_" + table + "_CreatedAt");
+        try
+        {
+            switch (d)
+            {
+                case Qodalis.Server.Plugin.Databases.QdSqlDialects.Postgres:
+                    await s.ExecuteAsync($"ALTER INDEX IF EXISTS {Qodalis.Server.Plugin.Databases.QdSqlSchema.QuoteTable(d, oldIndex, schema)} RENAME TO {Q(newIndex)}");
+                    await s.ExecuteAsync($"ALTER TABLE {Qodalis.Server.Plugin.Databases.QdSqlSchema.QuoteTable(d, table, schema)} RENAME CONSTRAINT {Q("PK_" + previous)} TO {Q("PK_" + table)}");
+                    break;
+                case Qodalis.Server.Plugin.Databases.QdSqlDialects.SqlServer:
+                    var prefix = schema != null ? schema + "." : "";
+                    await s.ExecuteAsync("EXEC sp_rename ?, ?, 'INDEX'", $"{prefix}{table}.{oldIndex}", newIndex);
+                    await s.ExecuteAsync("EXEC sp_rename ?, ?, 'OBJECT'", prefix + "PK_" + previous, "PK_" + table);
+                    break;
+                case Qodalis.Server.Plugin.Databases.QdSqlDialects.MySql:
+                    await s.ExecuteAsync($"ALTER TABLE {Q(table)} RENAME INDEX {Q(oldIndex)} TO {Q(newIndex)}");
+                    break;
+                default:
+                    // SQLite cannot rename an index: made again under the new name
+                    await s.ExecuteAsync($"DROP INDEX IF EXISTS {Q(oldIndex)}");
+                    await s.ExecuteAsync($"CREATE INDEX IF NOT EXISTS {Q(newIndex)} ON {Qodalis.Server.Plugin.Databases.QdSqlSchema.QuoteTable(d, table, schema)} ({Q("CreatedAt")})");
+                    break;
+            }
+        }
+        catch (System.Data.Common.DbException)
+        {
+            // A name the old table did not have: nothing to rename
+        }
     }
 
     private static async Task WithSessionAsync(TContext db, CancellationToken ct, Func<Qodalis.Server.Plugin.Databases.QdSqlSession, Task> work)

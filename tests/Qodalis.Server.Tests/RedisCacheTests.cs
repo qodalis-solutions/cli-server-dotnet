@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using Qodalis.Server.Abstractions.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Qodalis.Server.Abstractions.Cache;
@@ -207,7 +208,7 @@ public sealed class RedisCacheTests : IAsyncLifetime
         else
         {
             var services = new ServiceCollection();
-            var tables = QdEfTables.Resolve(new Qodalis.Server.Abstractions.Helpers.QdTableNameOptions(), EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => "qcli_" + n));
+            var tables = QdEfTables.Resolve(new Qodalis.Server.Abstractions.Helpers.QdTableNameOptions(), EventsModelBuilderExtensions.TableBaseNames.ToDictionary(n => n, n => QdPreviousNames.FirstGenerationTable(n)));
             services.AddDbContextFactory<EventsDbContext>(o =>
             {
                 o.UseSqlite($"Data Source={bridge};Pooling=False");

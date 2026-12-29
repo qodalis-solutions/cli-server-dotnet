@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Qodalis.Server.Abstractions.Helpers;
 
 namespace Qodalis.Server.Plugin.Databases;
@@ -132,6 +133,72 @@ public static class QdSqlSchema
     }
 
     internal sealed record HistoryTables(string Migrations, string Runs);
+
+    /// <summary>
+    /// The upgrade of the history from 3.0.0 (spec 2026-12-29-qd-rename-design), before anything reads it: <c>QcliMigrations</c> and
+    /// <c>QcliMigrationRuns</c> become <c>QdMigrations</c> and <c>QdMigrationRuns</c> (with the primary key; not when the host owns the schema),
+    /// then the source ids in the history rows are rewritten from <c>qcli-&lt;x&gt;</c> to <c>qd-&lt;x&gt;</c>, so no migration runs again. Idempotent: an
+    /// interrupted run resumes at the next start (the old table present and the new one absent, or sources still under the old prefix); the old and the
+    /// new table both present is an error naming both.
+    /// </summary>
+    /// <returns>True when it changed anything.</returns>
+    internal static async Task<bool> UpgradePreviousHistoryAsync(QdSqlSession db, HistoryTables tables, string? schema, bool ownsSchema)
+    {
+        var changed = false;
+        if (!ownsSchema)
+        {
+            foreach (var current in new[] { tables.Migrations, tables.Runs })
+            {
+                if (!current.StartsWith(QdTableNames.DefaultPrefix, StringComparison.Ordinal) || current.Length == QdTableNames.DefaultPrefix.Length) continue;
+                var previous = QdPreviousNames.Table(current[QdTableNames.DefaultPrefix.Length..]);
+                if (!await TableExistsAsync(db, previous, schema)) continue;
+                if (await TableExistsAsync(db, current, schema))
+                    throw new Qodalis.Server.Upgrade.QdUpgradeException(
+                        $"both {previous} (3.0.0) and {current} exist: the server will not merge them. Drop or rename one of them and start again");
+                await RenameTableAsync(db, previous, current, schema);
+                await RenameKeyAsync(db, current, "PK_" + previous, "PK_" + current, schema);
+                changed = true;
+            }
+        }
+        if (!await TableExistsAsync(db, tables.Migrations, schema)) return changed;
+        var rows = await db.QueryAsync($"SELECT {QuoteIdent(db.Dialect, "Source")} AS s, {QuoteIdent(db.Dialect, "Id")} AS i FROM {QuoteTable(db.Dialect, tables.Migrations, schema)} WHERE {QuoteIdent(db.Dialect, "Source")} LIKE ?",
+            QdPreviousNames.SourcePrefix + "%");
+        foreach (var row in rows)
+        {
+            var source = (string)row["s"]!;
+            var id = (string)row["i"]!;
+            var renamed = "qd-" + source[QdPreviousNames.SourcePrefix.Length..];
+            var table = QuoteTable(db.Dialect, tables.Migrations, schema);
+            var (cs, ci) = (QuoteIdent(db.Dialect, "Source"), QuoteIdent(db.Dialect, "Id"));
+            // Both rows (a run that was interrupted, then the migration ran under the new id): the one under the new id wins
+            var existing = await db.QueryAsync($"SELECT 1 AS x FROM {table} WHERE {cs} = ? AND {ci} = ?", renamed, id);
+            if (existing.Count > 0) await db.ExecuteAsync($"DELETE FROM {table} WHERE {cs} = ? AND {ci} = ?", source, id);
+            else await db.ExecuteAsync($"UPDATE {table} SET {cs} = ? WHERE {cs} = ? AND {ci} = ?", renamed, source, id);
+            changed = true;
+        }
+        return changed;
+    }
+
+    /// <summary>Renames a constraint (the primary key EF or the history created under the old table's name); a name the database does not have, or cannot rename (SQLite, MySQL), stays.</summary>
+    private static async Task RenameKeyAsync(QdSqlSession db, string table, string from, string to, string? schema)
+    {
+        try
+        {
+            switch (db.Dialect)
+            {
+                case QdSqlDialects.Postgres:
+                    await db.ExecuteAsync($"ALTER TABLE {QuoteTable(db.Dialect, table, schema)} RENAME CONSTRAINT {QuoteIdent(db.Dialect, from)} TO {QuoteIdent(db.Dialect, to)}");
+                    break;
+                case QdSqlDialects.SqlServer:
+                    await db.ExecuteAsync("IF OBJECT_ID(?) IS NOT NULL EXEC sp_rename ?, ?, 'OBJECT'", (schema != null ? schema + "." : "") + from, (schema != null ? schema + "." : "") + from, to);
+                    break;
+            }
+        }
+        catch (DbException)
+        {
+            // A key under another name: nothing to rename
+        }
+    }
 
     private sealed record Types(string Key, string Text, string Long, string Time, string Int);
 

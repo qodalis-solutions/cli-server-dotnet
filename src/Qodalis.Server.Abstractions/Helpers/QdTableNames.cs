@@ -22,6 +22,12 @@ public class QdTableNameOptions
     /// renaming them on upgrade. Off by default: an upgrade renames them, keeping the data.
     /// </summary>
     public bool LegacyTableNames { get; set; }
+
+    /// <summary>
+    /// The host's own EF migrations own the schema (RateBell): the plugin's automatic rename of the <c>Qcli*</c> tables of 3.0.0 to <c>Qd*</c> does
+    /// not run for this store, and the host renames them in its own migration. Off by default.
+    /// </summary>
+    public bool OwnsSchema { get; set; }
 }
 
 /// <summary>Resolves the plugins' table names (<see cref="QdTableNameOptions"/>).</summary>

@@ -37,10 +37,15 @@ public sealed class QdServerPluginsOptions
         ResolveDataDir(dataDir, Environment.GetEnvironmentVariable(DataDirEnvironmentVariable));
 
     /// <summary>The server's data directory from <paramref name="dataDir"/>, else <paramref name="environmentValue"/> (the value of <c>QD_DATA_DIR</c>), else <c>qd-data</c> in the working directory (absolute).</summary>
-    public static string ResolveDataDir(string? dataDir, string? environmentValue) =>
-        Path.GetFullPath(!string.IsNullOrEmpty(dataDir) ? dataDir
-            : !string.IsNullOrEmpty(environmentValue) ? environmentValue
-            : Path.Combine(Directory.GetCurrentDirectory(), DefaultDataDir));
+    public static string ResolveDataDir(string? dataDir, string? environmentValue)
+    {
+        if (!string.IsNullOrEmpty(dataDir)) return Path.GetFullPath(dataDir);
+        if (!string.IsNullOrEmpty(environmentValue)) return Path.GetFullPath(environmentValue);
+        // The default: where a 3.0.0 server kept qcli-data, the folder is renamed once (never when a folder is configured)
+        var resolved = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), DefaultDataDir));
+        Qodalis.Server.Upgrade.QdUpgrade.MoveDataFolder(resolved);
+        return resolved;
+    }
 
     /// <summary>False: installed plugins are not loaded, and the server marketplace cannot install any.</summary>
     public bool Enabled { get; set; } = true;
@@ -439,6 +444,9 @@ public sealed partial class QdServerPlugins
     /// <summary>The server's data directory.</summary>
     public string DataDir { get; }
 
+    /// <summary>The official plugins of 3.0.0 waiting for their reinstall under the new package names (read by the admin plugin at start).</summary>
+    public IReadOnlyList<Qodalis.Server.Upgrade.QdPendingPluginUpgrade> PendingUpgrades { get; private set; } = [];
+
     /// <summary><c>&lt;data dir&gt;/server-plugins</c>.</summary>
     public string Dir { get; }
 
@@ -712,6 +720,8 @@ public sealed partial class QdServerPlugins
         }
         // Before anything is loaded: the folders of versions updated or removed while the last run had them loaded
         if (Enabled) RemoveStaleVersions();
+        // The official plugins installed by 3.0.0 are reinstalled under their new names (the admin plugin does it); they are not loaded now
+        if (Enabled && Directory.Exists(Dir)) PendingUpgrades = Qodalis.Server.Upgrade.QdPluginUpgrade.Prepare(Dir);
         var records = Enabled ? Records() : [];
         // Installed packages that cannot be prepared are still installed: a plugin requiring one is not-loaded
         var unprepared = new List<QdPluginGraphNode>();
@@ -721,6 +731,9 @@ public sealed partial class QdServerPlugins
             lock (_lock) _states.Add(state);
             try
             {
+                // Built for server 3.0 (it references Qodalis.Cli): left on disk, not loaded, named once by the "failed to load" notification
+                if (Qodalis.Server.Upgrade.QdPluginUpgrade.BuiltForPreviousVersion(VersionDir(record.Package, record.Version)))
+                    throw new InvalidOperationException("built for server 3.0; ask its author for a 3.1 version");
                 var (entry, order) = Prepare(builder, record);
                 var dependencies = QdPluginDependencyResolver.Normalize(record.Declaration(), DeclarationOf(entry));
                 candidates.Add(new Candidate(record, state, entry, order, index++, record.Name, record.Package, record.Version, record.Title,
