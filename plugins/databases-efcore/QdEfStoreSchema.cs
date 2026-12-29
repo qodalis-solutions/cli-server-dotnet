@@ -250,54 +250,60 @@ public static class QdEfStoreSchema
     private static async Task<bool> AdoptLegacyTablesAsync(DbContext db, IReadOnlyDictionary<string, string> previous, IReadOnlyDictionary<string, string> renames, IReadOnlyCollection<string> emptyWhenRenamed, CancellationToken ct)
     {
         var renamedAny = false;
-        var transaction = db.Database.CurrentTransaction == null && !db.Database.ProviderName!.Contains("MySql", StringComparison.OrdinalIgnoreCase)
-            ? await db.Database.BeginTransactionAsync(ct) : null;
-        try
+        // One copy of the server at a time: the others wait for the lock (PostgreSQL advisory lock, SQL Server applock, MySQL GET_LOCK; SQLite has one writer),
+        // then find the tables renamed and do nothing. The lock is taken before the transaction starts and released after it ends.
+        await WithSessionAsync(db, ct, async lockSession =>
         {
-            await WithSessionAsync(db, ct, async session =>
+            const string LockKey = "qd:store-upgrade:rename-tables";
+            await QdSqlSchema.AcquireLockAsync(lockSession, LockKey, wait: true);
+            try
             {
-                foreach (var entity in db.Model.GetEntityTypes())
+                var transaction = db.Database.CurrentTransaction == null && !db.Database.ProviderName!.Contains("MySql", StringComparison.OrdinalIgnoreCase)
+                    ? await db.Database.BeginTransactionAsync(ct) : null;
+                try
                 {
-                    var table = entity.GetTableName();
-                    if (table == null) continue;
-                    var schema = entity.GetSchema();
-                    var olds = new List<string>();
-                    if (previous.TryGetValue(table, out var before)) olds.Add(before);
-                    olds.AddRange(renames.Where(r => r.Value == table).Select(r => r.Key));
-                    foreach (var legacy in olds)
+                    await WithSessionAsync(db, ct, async session =>
                     {
-                        try
+                        foreach (var entity in db.Model.GetEntityTypes())
                         {
-                            if (previous.ContainsKey(table) && legacy == previous[table] && await QdSqlSchema.TableExistsAsync(session, legacy, schema)
-                                && await QdSqlSchema.TableExistsAsync(session, table, schema))
-                                throw new Qodalis.Server.Upgrade.QdUpgradeException(
-                                    $"both {legacy} (3.0.0) and {table} exist: the server will not merge them. Drop or rename one of them and start again");
-                            // Rows that must not outlive the release that wrote them go first, in the transaction of the rename: a crash between the two
-                            // (MySQL has no transaction for DDL) leaves an empty table that the next start renames
-                            if (emptyWhenRenamed.Contains(table) && previous.TryGetValue(table, out var from30) && legacy == from30 && await QdSqlSchema.TableExistsAsync(session, legacy, schema)
-                                && !await QdSqlSchema.TableExistsAsync(session, table, schema))
-                                await session.ExecuteAsync($"DELETE FROM {QdSqlSchema.QuoteTable(session.Dialect, legacy, schema)}");
-                            if (!await QdSqlSchema.AdoptLegacyTableAsync(session, legacy, table, null, schema)) continue;
+                            var table = entity.GetTableName();
+                            if (table == null) continue;
+                            var schema = entity.GetSchema();
+                            var olds = new List<string>();
+                            if (previous.TryGetValue(table, out var before)) olds.Add(before);
+                            olds.AddRange(renames.Where(r => r.Value == table).Select(r => r.Key));
+                            foreach (var legacy in olds)
+                            {
+                                if (previous.ContainsKey(table) && legacy == previous[table] && await QdSqlSchema.TableExistsAsync(session, legacy, schema)
+                                    && await QdSqlSchema.TableExistsAsync(session, table, schema))
+                                    throw new Qodalis.Server.Upgrade.QdUpgradeException(
+                                        $"both {legacy} (3.0.0) and {table} exist: the server will not merge them. Drop or rename one of them and start again");
+                                // Rows that must not outlive the release that wrote them go first, in the transaction of the rename: a crash between the two
+                                // (MySQL has no transaction for DDL) leaves an empty table that the next start renames
+                                if (emptyWhenRenamed.Contains(table) && previous.TryGetValue(table, out var from30) && legacy == from30
+                                    && await QdSqlSchema.TableExistsAsync(session, legacy, schema) && !await QdSqlSchema.TableExistsAsync(session, table, schema))
+                                    await session.ExecuteAsync($"DELETE FROM {QdSqlSchema.QuoteTable(session.Dialect, legacy, schema)}");
+                                // Checks that the old table exists and the new one does not before it renames, so no error is expected and none is swallowed
+                                if (!await QdSqlSchema.AdoptLegacyTableAsync(session, legacy, table, null, schema)) continue;
+                                renamedAny = true;
+                                await RenameIndexesAsync(session, entity, legacy, table, schema);
+                            }
                         }
-                        catch (DbException)
-                        {
-                            // Another instance of the server renamed it meanwhile
-                            if (!await QdSqlSchema.TableExistsAsync(session, table, schema)) throw;
-                            continue;
-                        }
-                        renamedAny = true;
-                        await RenameIndexesAsync(session, entity, legacy, table, schema);
-                    }
+                        if (renamedAny && session.Dialect == QdSqlDialects.Sqlite) await DropOldIndexesOfSqliteAsync(session, db);
+                    });
+                    if (transaction != null) await transaction.CommitAsync(ct);
                 }
-                if (renamedAny && session.Dialect == QdSqlDialects.Sqlite) await DropOldIndexesOfSqliteAsync(session, db);
-            });
-            if (transaction != null) await transaction.CommitAsync(ct);
-            return renamedAny;
-        }
-        finally
-        {
-            if (transaction != null) await transaction.DisposeAsync();
-        }
+                finally
+                {
+                    if (transaction != null) await transaction.DisposeAsync();
+                }
+            }
+            finally
+            {
+                await QdSqlSchema.ReleaseLockAsync(lockSession, LockKey);
+            }
+        });
+        return renamedAny;
     }
 
     /// <summary>

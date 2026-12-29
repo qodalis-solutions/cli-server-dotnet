@@ -217,3 +217,42 @@ public class RealDatabaseTests
     [RealDbFact("QD_TEST_MSSQL")]
     public Task Reports_OnSqlServer() => ReportsAsync("mssql", "QD_TEST_MSSQL");
 }
+
+/// <summary>The rename of 3.0.0's tables when several copies of the server start together, on the real databases.</summary>
+public class RealUpgradeStartsTests
+{
+    [RealDbFact("QD_TEST_PG")]
+    public async Task SeveralStartsAtOnce_AllSucceed_OnPostgres()
+    {
+        var connection = Environment.GetEnvironmentVariable("QD_TEST_PG")!;
+        await using var admin = new Npgsql.NpgsqlConnection(connection);
+        await admin.OpenAsync();
+        async Task Sql(string statement)
+        {
+            await using var command = admin.CreateCommand();
+            command.CommandText = statement;
+            await command.ExecuteNonQueryAsync();
+        }
+        async Task<long> Count(string table)
+        {
+            await using var command = admin.CreateCommand();
+            command.CommandText = $"SELECT COUNT(*) FROM \"{table}\"";
+            return (long)(await command.ExecuteScalarAsync())!;
+        }
+        async Task<IReadOnlyList<string>> Old()
+        {
+            await using var command = admin.CreateCommand();
+            command.CommandText = "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name LIKE 'Qcli%'";
+            var names = new List<string>();
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) names.Add(reader.GetString(0));
+            return names;
+        }
+        await Sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+
+        var (errors, oldTables) = await Qodalis.Server.Tests.Upgrade.UpgradeTwoStartsTests.RunAsync(
+            () => new DbContextOptionsBuilder<Qodalis.Server.Plugin.Events.EfCore.EventsDbContext>().UseNpgsql(connection), Sql, Count, Old, 4);
+        Assert.Empty(errors);
+        Assert.Empty(oldTables);
+    }
+}
