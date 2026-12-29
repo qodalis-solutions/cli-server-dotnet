@@ -29,6 +29,18 @@ public static class QdPreviousNames
     public static string OfficialPackage(string name) =>
         name == Package || name.StartsWith(Package + ".", StringComparison.Ordinal) ? "Qodalis.Server" + name[Package.Length..] : name;
 
+    /// <summary>
+    /// A permission of 3.0.0 under its new name: the resource <c>dashboard</c> is <c>console</c> now (<c>dashboard:install</c> → <c>console:install</c>, <c>dashboard:*</c> →
+    /// <c>console:*</c>); any other permission as it is. The upgrade rewrites the grants it stores (API token scopes) with it, once.
+    /// </summary>
+    public static string Permission(string permission)
+    {
+        var trimmed = permission.Trim();
+        var colon = trimmed.IndexOf(':');
+        var resource = colon < 0 ? trimmed : trimmed[..colon];
+        return string.Equals(resource, "dashboard", StringComparison.OrdinalIgnoreCase) ? "console" + trimmed[resource.Length..] : permission;
+    }
+
     /// <summary>The first generation of table names (<c>qcli_events</c>), kept with <see cref="QdTableNameOptions.LegacyTableNames"/>.</summary>
     public const string FirstGenerationTablePrefix = "qcli_";
 
