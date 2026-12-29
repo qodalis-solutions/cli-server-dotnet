@@ -17,14 +17,12 @@ public sealed class SecretsReviewFixesTests
 {
     private static int S(HttpResponseMessage r) => (int)r.StatusCode;
 
+    /// <summary>The answer Node gives too: <c>{ error: "the key K is given twice", code: "invalid", fields: { K: "given twice" } }</c>.</summary>
     private static async Task RefusedDuplicate(HttpResponseMessage res, string key, string what)
     {
         Assert.True(S(res) == 400, $"{what}: status {S(res)}");
         var body = await UsersTestHost.ReadJsonAsync(res);
-        Assert.Equal("invalid", body.GetProperty("code").GetString());
-        Assert.Contains($"\"{key}\"", body.GetProperty("error").GetString());
-        Assert.Contains("twice", body.GetProperty("error").GetString());
-        Assert.Equal("given twice", body.GetProperty("fields").GetProperty(key).GetString());
+        Assert.Equal($$$"""{"error":"the key {{{key}}} is given twice","code":"invalid","fields":{"{{{key}}}":"given twice"}}""", body.GetRawText());
     }
 
     // ---- 1. duplicate keys
@@ -36,7 +34,9 @@ public sealed class SecretsReviewFixesTests
         await RefusedDuplicate(await h.Put("dup", """{"value":"first-value-123","value":"second-value-123"}"""), "value", "secret put");
         Assert.Null(await h.Vault.DescribeAsync("dup"));
         await RefusedDuplicate(await h.Post("/-/mounts", """{"path":"ext","path":"ext2","backend":"hashicorp-vault","settings":{}}""", h.Admin), "path", "mount post");
-        await RefusedDuplicate(await h.Put("dup", """{"fields":{"a":"1","a":"2"},"type":"keyvalue"}"""), "a", "one level down");
+        await RefusedDuplicate(await h.Put("dup", """{"fields":{"a":"1","a":"2"},"type":"keyvalue"}"""), "fields.a", "one level down");
+        await RefusedDuplicate(await h.Post("/-/mounts", """{"path":"p/v","backend":"fake","settings":{"address":"a","address":"b"}}""", h.Admin), "settings.address", "mount settings");
+        await RefusedDuplicate(await h.Post("/-/mounts", """{"path":"p/v","backend":"fake","settings":{"a":{"b":1,"b":2}}}""", h.Admin), "settings.a.b", "deeper");
         Assert.Equal(201, S(await h.Put("dup", new { value = "first-value-123" })));
     }
 
@@ -56,7 +56,9 @@ public sealed class SecretsReviewFixesTests
         await h.Db("app");
         var res = await h.Post("/admin/sources", h.Admin, """{"name":"s","name":"t","connection":"app","type":"fake"}""");
         Assert.Equal(400, S(res));
-        Assert.Contains("\"name\"", (await UsersTestHost.ReadJsonAsync(res)).GetProperty("error").GetString());
+        var body = await UsersTestHost.ReadJsonAsync(res);
+        Assert.Equal("invalid", body.GetProperty("code").GetString());
+        Assert.Equal("given twice", body.GetProperty("fields").GetProperty("name").GetString());
     }
 
     // ---- 2. an empty environment is no environment
@@ -142,5 +144,28 @@ public sealed class SecretsReviewFixesTests
         var imported = await h.Post("/import", new { format = "env", content = "A=some-value-1234", folder = "Export" }, h.Admin);
         Assert.NotEqual(200, S(imported));
         Assert.Equal(201, S(await h.Put("statuses", new { value = "some-value-1234" })));
+    }
+
+    [Fact]
+    public async Task TheRefusalsUseTheWordsOfNode_AFolderCannotBeCreatedUnderARouteWord_AnExistingSecretStaysReadable()
+    {
+        await using var h = await SecretsApiHost.StartAsync();
+        var one = await UsersTestHost.ReadJsonAsync(await h.Put("STATUS", new { value = "some-value-1234" }));
+        Assert.Equal("STATUS is the name of a route of the API: choose another name", one.GetProperty("error").GetString());
+        var first = await UsersTestHost.ReadJsonAsync(await h.Put("Overview/x", new { value = "some-value-1234" }));
+        Assert.Equal("Overview is the name of a route of the API: a secret's name cannot start with it, choose another name", first.GetProperty("error").GetString());
+        var view = h.Vault.ForCaller(new CliSecretPerson { Admin = true });
+        var folder = await Assert.ThrowsAsync<CliSecretValueException>(() => h.Vault.PutFolderAsync("Export/a", new CliSecretFolderPut { Description = "d" }));
+        Assert.Equal("Export is the name of a route of the API: a folder's path cannot start with it", folder.Message);
+        var put = await h.Host.PutAsync("secrets/-/folders/Export", h.Admin, new { });
+        Assert.Equal(400, S(put));
+        await h.Put("a/b", new { value = "some-value-1234" });
+        var rename = await h.Host.PostAsync("secrets/-/folders/a/rename", h.Admin, new { to = "Export" });
+        Assert.Equal(400, S(rename));
+        Assert.Equal("Export is the name of a route of the API: a folder cannot be moved to a path that starts with it", (await UsersTestHost.ReadJsonAsync(rename)).GetProperty("error").GetString());
+        Assert.NotNull(await h.Vault.DescribeAsync("a/b"));
+        // The root folder and an existing folder are no creation
+        await h.Vault.PutFolderAsync("fine", new CliSecretFolderPut { Description = "d" });
+        Assert.NotNull(view);
     }
 }
