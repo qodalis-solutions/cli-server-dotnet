@@ -2180,9 +2180,12 @@ M Qodalis.Server.Abstractions.Helpers.QdPreviousNames::FirstGenerationTablePrefi
 M Qodalis.Server.Abstractions.Helpers.QdPreviousNames::OfficialPackage
 M Qodalis.Server.Abstractions.Helpers.QdPreviousNames::OriginSource
 M Qodalis.Server.Abstractions.Helpers.QdPreviousNames::Package
+M Qodalis.Server.Abstractions.Helpers.QdPreviousNames::PackagePrefixes
 M Qodalis.Server.Abstractions.Helpers.QdPreviousNames::Permission
 M Qodalis.Server.Abstractions.Helpers.QdPreviousNames::RedisConfigPrefix
 M Qodalis.Server.Abstractions.Helpers.QdPreviousNames::RewriteDocument
+M Qodalis.Server.Abstractions.Helpers.QdPreviousNames::Source
+M Qodalis.Server.Abstractions.Helpers.QdPreviousNames::SourcePathPrefix
 M Qodalis.Server.Abstractions.Helpers.QdPreviousNames::SourcePrefix
 M Qodalis.Server.Abstractions.Helpers.QdPreviousNames::Table
 M Qodalis.Server.Abstractions.Helpers.QdPreviousNames::TablePrefix
@@ -5380,6 +5383,8 @@ M Qodalis.Server.Plugin.Admin.Services.AdminConfig::JwtSecret
 M Qodalis.Server.Plugin.Admin.Services.AdminConfig::LogsConfigStore
 M Qodalis.Server.Plugin.Admin.Services.AdminConfig::Marketplace
 M Qodalis.Server.Plugin.Admin.Services.AdminConfig::Password
+M Qodalis.Server.Plugin.Admin.Services.AdminConfig::RedirectRoot
+M Qodalis.Server.Plugin.Admin.Services.AdminConfig::RedirectRootByDefault
 M Qodalis.Server.Plugin.Admin.Services.AdminConfig::SignInUrl
 M Qodalis.Server.Plugin.Admin.Services.AdminConfig::Theme
 M Qodalis.Server.Plugin.Admin.Services.AdminConfig::UpdateChecks
@@ -5387,6 +5392,7 @@ M Qodalis.Server.Plugin.Admin.Services.AdminConfig::Username
 M Qodalis.Server.Plugin.Admin.Services.AdminConfig::UsesDefaultCredentials
 M Qodalis.Server.Plugin.Admin.Services.AdminConfig::ValidateCredentials
 M Qodalis.Server.Plugin.Admin.Services.AdminConfigProviders.ConsoleConfigProvider::HiddenPages
+M Qodalis.Server.Plugin.Admin.Services.AdminConfigProviders.ConsoleConfigProvider::RedirectRoot
 M Qodalis.Server.Plugin.Admin.Services.AdminConfigProviders::Auth
 M Qodalis.Server.Plugin.Admin.Services.AdminConfigProviders::Console
 M Qodalis.Server.Plugin.Admin.Services.AdminConfigProviders::ConsoleHiddenPagesMax
