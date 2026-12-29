@@ -108,6 +108,8 @@ internal sealed class CliConnectionsUpgradeStartup(CliBuilder builder, IServiceP
         if (connections == null) return;
         var vault = services.GetService<CliSecretsRuntime>() ?? builder.SecretsRuntime;
         // Driver plugins first (they register at their order): a driver's connection is what an EF store with an empty connection string of its dialect resolves to
+        // Decided once for the whole server: before the feature (every plugin of this start keeps what it used) or fresh / a plugin installed later
+        var existed = connections.DecideEra(builder.ServerPlugins.ServerExisted);
         var failed = false;
         foreach (var pending in builder.PendingUpgrades)
         {
@@ -119,7 +121,7 @@ internal sealed class CliConnectionsUpgradeStartup(CliBuilder builder, IServiceP
                     PluginId = pending.PluginId, Provider = pending.Provider, Sections = pending.Provider.Definitions, CodeOptions = pending.CodeOptions,
                     Connections = connections, Secrets = vault?.Vault, DataDir = pending.DataDir, Logger = pending.Logger,
                     DriverConnection = id => services.GetService<CliConfigRegistry>()?.Find(id) is CliStoredConfigProvider driver ? driver.Text("connection") : null,
-                    Existed = pending.Existed,
+                    Existed = existed,
                 })) failed = true;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

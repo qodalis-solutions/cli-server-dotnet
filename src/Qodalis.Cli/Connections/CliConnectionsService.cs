@@ -78,7 +78,16 @@ public sealed class CliConnections : ICliConnections, IDisposable
     /// <summary>Recorded once the defaults were chosen after the upgrade of every plugin of a start (a start that stopped before it chooses them again).</summary>
     private const string UpgradeSettled = "settled";
 
+    /// <summary><c>era:&lt;ISO time&gt;</c>: the connections era began (the one global marker, written once). From then on a plugin without an upgrade record is new.</summary>
+    private const string UpgradeEra = "era:";
+
+    /// <summary>What the connections and secrets features write into the data folder: it does not tell that the server existed before them.</summary>
+    private static readonly HashSet<string> FeatureFiles = new(StringComparer.Ordinal) { "connections.json", "secrets.json", "secrets.key", "secrets-usage.json" };
+
     private bool _settled;
+    private string? _eraSince;
+    private bool _eraPersisted;
+    private bool? _eraDecided;
 
     /// <summary>Something to record is not written yet (a server with no connections creates no file): the first connection or upgraded plugin writes it.</summary>
     private bool _recordPending;
@@ -147,8 +156,14 @@ public sealed class CliConnections : ICliConnections, IDisposable
             _stored = doc.Items.ToDictionary(r => r.Name, StringComparer.Ordinal);
             _defaults = doc.Defaults;
             var formatted = doc.Upgraded.Contains(UpgradeFormat);
-            _upgraded = formatted ? [.. doc.Upgraded.Where(id => id != UpgradeFormat && id != UpgradeSettled)] : [];
+            _upgraded = formatted ? [.. doc.Upgraded.Where(id => id != UpgradeFormat && id != UpgradeSettled && !id.StartsWith(UpgradeEra, StringComparison.Ordinal))] : [];
             _settled = formatted && doc.Upgraded.Contains(UpgradeSettled);
+            var era = formatted ? doc.Upgraded.FirstOrDefault(id => id.StartsWith(UpgradeEra, StringComparison.Ordinal)) : null;
+            if (era != null)
+            {
+                _eraSince = era[UpgradeEra.Length..];
+                _eraPersisted = true;
+            }
         }
         if (!notify) return;
         foreach (var (name, record) in _stored)
@@ -512,9 +527,47 @@ public sealed class CliConnections : ICliConnections, IDisposable
     }
 
     /// <summary>
+    /// Whether the server existed before the connections feature: its data folder holds a file or folder other than what the feature itself writes. A folder that does not exist or is empty is a
+    /// fresh server. Taken before the start writes anything.
+    /// </summary>
+    public static bool ServerExistedBefore(string dataDir)
+    {
+        try { return Directory.EnumerateFileSystemEntries(dataDir).Any(path => !FeatureFiles.Contains(Path.GetFileName(path))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>
+    /// Whether the plugins loading in this start predate connections, decided once for the whole server. <paramref name="serverExisted"/> is the snapshot of the data folder taken before the start wrote
+    /// anything. With the era marker recorded, a plugin without an upgrade record was installed after the feature (new). Without it: a fresh server begins its era now (the marker goes out with the first
+    /// write; every plugin is new), a server that existed before the feature is in its first start with the feature: every plugin of it keeps what it used, and the marker is written after
+    /// <see cref="SettleUpgradeAsync"/>.
+    /// </summary>
+    public bool DecideEra(bool serverExisted)
+    {
+        lock (_gate)
+        {
+            if (_eraDecided is { } decided) return decided;
+            if (_eraSince != null) _eraDecided = false;
+            else if (!serverExisted)
+            {
+                _eraSince = DateTime.UtcNow.ToString("o");
+                _eraDecided = false;
+            }
+            else _eraDecided = true;
+            return _eraDecided.Value;
+        }
+    }
+
+    /// <summary>The time the connections era began, once recorded or decided.</summary>
+    public string? Era()
+    {
+        lock (_gate) return _eraSince;
+    }
+
+    /// <summary>
     /// The end of the upgrade of every plugin of a start: every kind that has stored connections and no default gets the first created one as its default. The upgrade made its connections
     /// without promoting them (<see cref="CliConnectionInput.NoDefault"/>), so no plugin that was still waiting for its upgrade could resolve to one; every plugin that existed holds an
-    /// explicit value by now, the default only serves plugins installed later. Recorded: it runs once.
+    /// explicit value by now, the default only serves plugins installed later. Recorded: it runs once. On a server that existed before the feature this is also where the era marker is written.
     /// </summary>
     public Task SettleUpgradeAsync() => WriteAsync(async () =>
     {
@@ -522,8 +575,8 @@ public sealed class CliConnections : ICliConnections, IDisposable
         Dictionary<string, string>? next = null;
         lock (_gate)
         {
-            if (_settled) return 0;
-            if (_stored.Count > 0)
+            if (_settled && _eraPersisted && !_recordPending) return 0;
+            if (!_settled && _stored.Count > 0)
             {
                 next = new Dictionary<string, string>(_defaults);
                 var first = new Dictionary<string, CliStoredConnection>();
@@ -538,31 +591,36 @@ public sealed class CliConnections : ICliConnections, IDisposable
             }
         }
         if (promoted.Count > 0) await _options.Store.PutDefaultsAsync(next!);
+        bool mustWrite;
+        List<string> ids;
         lock (_gate)
         {
             if (promoted.Count > 0) _defaults = next!;
             _settled = true;
+            if (_eraDecided == true && _eraSince == null) _eraSince = DateTime.UtcNow.ToString("o");
+            ids = [.. _upgraded];
+            // A server with nothing to record writes no file (a data folder that does not exist stays missing), unless the server existed before the feature
+            mustWrite = _eraDecided == true || _stored.Count > 0 || (_eraSince != null && !_eraPersisted && !string.IsNullOrEmpty(_options.DataDir) && Directory.Exists(_options.DataDir));
         }
-        // A server that has no connections and upgraded nothing writes no file for it: the first connection or upgraded plugin writes the record
-        List<string> ids;
-        lock (_gate) ids = [.. _upgraded];
-        if (ids.Count > 0 || _stored.Count > 0) await WriteRecordAsync(ids);
+        if (mustWrite) await WriteRecordAsync(ids);
         else _recordPending = true;
         foreach (var name in promoted) Changed(name, CliConnectionChanges.Default);
         return 0;
     });
 
-    /// <summary>What the store keeps of the upgrade: the format, whether the defaults were chosen, the upgraded plugins.</summary>
+    /// <summary>What the store keeps of the upgrade: the format, the era marker, whether the defaults were chosen, the upgraded plugins.</summary>
     private IReadOnlyList<string> UpgradeRecord(IEnumerable<string> ids)
     {
         bool settled;
-        lock (_gate) settled = _settled;
-        return [UpgradeFormat, .. settled ? [UpgradeSettled] : Array.Empty<string>(), .. ids];
+        string? era;
+        lock (_gate) (settled, era) = (_settled, _eraSince);
+        return [UpgradeFormat, .. era != null ? [UpgradeEra + era] : Array.Empty<string>(), .. settled ? [UpgradeSettled] : Array.Empty<string>(), .. ids];
     }
 
     private async Task WriteRecordAsync(IEnumerable<string> ids)
     {
         await _options.Store.PutUpgradedAsync(UpgradeRecord(ids));
+        lock (_gate) _eraPersisted = _eraSince != null;
         _recordPending = false;
     }
 

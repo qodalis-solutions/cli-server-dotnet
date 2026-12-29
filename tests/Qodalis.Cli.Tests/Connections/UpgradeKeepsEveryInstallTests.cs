@@ -180,12 +180,14 @@ public sealed class UpgradeKeepsEveryInstallTests
         }
     }
 
-    /// <summary>The state of the server before the first start: a plugin that existed has its data folder (commit-level rule: the plugin's own folder says it ran before); a new one has nothing.</summary>
+    /// <summary>
+    /// The state of the server before the first start. A server that existed before the feature has a file of its own in the data folder (here the settings of some other plugin): every plugin of its
+    /// first start existed, whether or not it has a folder or settings of its own. A fresh server has nothing: every plugin is new.
+    /// </summary>
     private static void SeedExisting(string dir, Row row)
     {
         if (row.Fresh) return;
-        Directory.CreateDirectory(Path.Combine(dir, "plugin-data", PluginIdOf(row.Kind)));
-        if (row.TwoPlugins) Directory.CreateDirectory(Path.Combine(dir, "plugin-data", "tasks-efcore"));
+        File.WriteAllText(Path.Combine(dir, "plugin-settings.json"), new JsonObject { ["unrelated"] = new JsonObject { ["settings"] = new JsonObject { ["version"] = 1, ["values"] = new JsonObject { ["x"] = 1 } } } }.ToJsonString());
     }
 
     private static void SeedMarkerDatabase(string dir)
@@ -249,6 +251,8 @@ public sealed class UpgradeKeepsEveryInstallTests
             var values = File.Exists(Path.Combine(dir.Path, "plugin-settings.json")) ? StoredValues(dir.Path, id) : [];
             // The upgrade made its connection without promoting it; after the last plugin the first created one is the default of its kind
             Assert.Equal(row.ConvertedTo != null && !row.CodeConnection ? row.ConvertedTo : null, connections.DefaultOf(KindOfConnection(row.Kind))?.Name);
+            // The era marker is recorded: from the first start on a plugin without an upgrade record is new
+            Assert.Contains("\"era:", File.ReadAllText(Path.Combine(dir.Path, "connections.json")));
             if (row.ConvertedTo != null && !row.CodeConnection)
             {
                 Assert.Equal(row.ConvertedTo, values["connection"]?.GetValue<string>());
