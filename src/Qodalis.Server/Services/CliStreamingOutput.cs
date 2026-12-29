@@ -11,12 +11,12 @@ namespace Qodalis.Server.Services;
 public sealed class CliStreamingOutput : CliOutputBase, IDisposable
 {
     private readonly Func<string, object, Task> _send;
-    private readonly QdPromptBroker? _broker;
+    private readonly CliPromptBroker? _broker;
     private readonly string? _ownerId;
     private readonly TimeSpan _promptTimeout;
     private readonly object _gate = new();
     private Task _tail = Task.CompletedTask;
-    private QdPromptStream? _stream;
+    private CliPromptStream? _stream;
 
     /// <param name="send">Writes one SSE event (name, data).</param>
     /// <param name="version">The output version the client renders.</param>
@@ -29,7 +29,7 @@ public sealed class CliStreamingOutput : CliOutputBase, IDisposable
     /// <param name="cancellationToken">The request's token.</param>
     /// <param name="sessions">Whether the client can open interactive sessions.</param>
     public CliStreamingOutput(Func<string, object, Task> send, int version, bool interactive, CliProcessCommand? command,
-        int maxTableRows, QdPromptBroker? broker, string? ownerId, TimeSpan promptTimeout, CancellationToken cancellationToken, bool sessions = false)
+        int maxTableRows, CliPromptBroker? broker, string? ownerId, TimeSpan promptTimeout, CancellationToken cancellationToken, bool sessions = false)
         : base(version, interactive && broker != null, command, maxTableRows, cancellationToken, sessions)
     {
         _send = send;
@@ -51,7 +51,7 @@ public sealed class CliStreamingOutput : CliOutputBase, IDisposable
     protected override void Write(CliServerOutput block) => Enqueue(() => _send("output", block));
 
     /// <inheritdoc />
-    protected override async Task<QdPromptAnswer> AskAsync(QdPromptRequest prompt)
+    protected override async Task<CliPromptAnswer> AskAsync(CliPromptRequest prompt)
     {
         _stream ??= _broker!.Open(_ownerId);
         var data = new Dictionary<string, object?>

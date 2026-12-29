@@ -94,7 +94,7 @@ internal sealed class FlowsActionsCommand : FlowActionsProcessor
             output.Table(
                 result.Items.Select(a => new object?[] { a.Name, a.Title, a.Group, a.Origin, a.Revision }).ToList(),
                 [Col.Code("Name"), Col.Text("Title"), Col.Text("Group"), Col.Text("Origin"), Col.Number("Revision")],
-                new QdTableOptions { RowCommand = row => $"flows actions show {((object?[])row)[0]}" });
+                new CliTableOptions { RowCommand = row => $"flows actions show {((object?[])row)[0]}" });
             return 0;
         }
     }

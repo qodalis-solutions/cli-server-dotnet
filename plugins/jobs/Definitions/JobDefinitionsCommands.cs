@@ -36,7 +36,7 @@ public abstract class JobsProcessor : CliCommandProcessor, ICliOutputCommandProc
 {
     protected static readonly Dictionary<string, string> RunTones = new()
     {
-        ["completed"] = QdTones.Success, ["failed"] = QdTones.Error, ["timed_out"] = QdTones.Error, ["cancelled"] = QdTones.Muted, ["running"] = QdTones.Info,
+        ["completed"] = CliTones.Success, ["failed"] = CliTones.Error, ["timed_out"] = CliTones.Error, ["cancelled"] = CliTones.Muted, ["running"] = CliTones.Info,
     };
 
     protected JobsProcessor(IServiceProvider services, string command, string description)
@@ -238,8 +238,8 @@ internal sealed class DefinitionsList : JobsProcessor
         }
         output.Table(
             items.Select(j => new object?[] { (string?)j!["name"], (string?)j["title"] ?? "", (string?)j["kind"], (string?)j["origin"], (bool)j["enabled"]! ? "enabled" : "disabled" }).ToList(),
-            [Col.Code("Name"), Col.Text("Title"), Col.Text("Kind"), Col.Text("Origin"), Col.Status("State", new() { ["enabled"] = QdTones.Success, ["disabled"] = QdTones.Muted })],
-            new QdTableOptions { Page = page, Total = (int)result["total"]!, RowCommand = row => $"jobs definitions show {((object?[])row)[0]}" });
+            [Col.Code("Name"), Col.Text("Title"), Col.Text("Kind"), Col.Text("Origin"), Col.Status("State", new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted })],
+            new CliTableOptions { Page = page, Total = (int)result["total"]!, RowCommand = row => $"jobs definitions show {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -392,7 +392,7 @@ internal sealed class DefinitionsVersions : JobsProcessor
         output.Table(
             result["items"]!.AsArray().Select(v => new object?[] { (int)v!["version"]!, (string?)v["savedAt"], (string?)v["savedBy"] ?? "", (string?)v["note"] ?? "" }).ToList(),
             [Col.Number("Version"), Col.DateTime("Saved"), Col.Text("By"), Col.Text("Note")],
-            new QdTableOptions { Page = page, Total = (int)result["total"]! });
+            new CliTableOptions { Page = page, Total = (int)result["total"]! });
         return 0;
     }
 }

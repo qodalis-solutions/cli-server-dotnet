@@ -32,7 +32,7 @@ public class QdController : ControllerBase
     private readonly QdServerOptions _serverOptions;
     private readonly CliCommandUsage? _usage;
     private readonly IQdEventBus? _events;
-    private readonly QdPromptBroker? _prompts;
+    private readonly CliPromptBroker? _prompts;
 
     /// <summary>
     /// Initializes a new instance of <see cref="QdController"/>.
@@ -53,7 +53,7 @@ public class QdController : ControllerBase
         QdServerOptions? serverOptions = null,
         CliCommandUsage? usage = null,
         IQdEventBus? eventBus = null,
-        QdPromptBroker? prompts = null)
+        CliPromptBroker? prompts = null)
     {
         _prompts = prompts;
         _usage = usage;
@@ -237,7 +237,7 @@ public class QdController : ControllerBase
                 {
                     exitCode = await outputProcessor.HandleOutputAsync(command, output, cancellationToken);
                 }
-                catch (Exception ex) when (ex is QdPromptUnavailableException or QdSessionUnavailableException)
+                catch (Exception ex) when (ex is CliPromptUnavailableException or CliSessionUnavailableException)
                 {
                     output.Error(ex.Message);
                     exitCode = 1;
@@ -325,11 +325,11 @@ public class QdController : ControllerBase
     /// </summary>
     /// <param name="request"><c>{ streamId, id, value }</c> or <c>{ streamId, id, cancelled: true }</c>.</param>
     [HttpPost("execute/stream/answer")]
-    public IActionResult AnswerPrompt([FromBody] QdPromptAnswerRequest request)
+    public IActionResult AnswerPrompt([FromBody] CliPromptAnswerRequest request)
     {
         var answer = request.Cancelled == true || request.Value is not { } value
-            ? Abstractions.Output.QdPromptAnswer.Cancel
-            : new Abstractions.Output.QdPromptAnswer(false, value);
+            ? Abstractions.Output.CliPromptAnswer.Cancel
+            : new Abstractions.Output.CliPromptAnswer(false, value);
         var answered = _prompts?.TryAnswer(request.StreamId, request.Id, HttpContext?.GetQdPrincipal()?.UserId, answer) == true;
         return answered ? NoContent() : NotFound(new { error = "Unknown or finished prompt" });
     }

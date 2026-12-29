@@ -21,7 +21,7 @@ public sealed partial class CliAdminCommandProcessor
             output.Text("No changes are waiting for a restart.");
             return;
         }
-        output.Heading($"{status.Pending.Count} change(s) take effect after a restart", level: 2, icon: QdIcons.Refresh);
+        output.Heading($"{status.Pending.Count} change(s) take effect after a restart", level: 2, icon: CliIcons.Refresh);
         output.Table(status.Pending.Select(p => new object?[] { p.Description, p.Source, p.Since }),
             [Col.Text("Change"), Col.Text("Source"), Col.DateTime("Since")]);
     }
@@ -61,13 +61,13 @@ public sealed partial class CliAdminCommandProcessor
             }
             output.KeyValue(
             [
-                Entry("Running since", new QdTyped(status.StartedAt, QdColumnTypes.DateTime)),
+                Entry("Running since", new CliTyped(status.StartedAt, CliColumnTypes.DateTime)),
                 Entry("Mode", ModeText(status)),
-                Entry("Supported", QdTyped.Bool(status.Supported)),
+                Entry("Supported", CliTyped.Bool(status.Supported)),
             ]);
             WritePending(status, output);
             if (status.Supported && status.Pending.Count > 0)
-                output.Actions([new QdAction { Label = "Restart", Command = "admin restart" }]);
+                output.Actions([new CliAction { Label = "Restart", Command = "admin restart" }]);
             return Task.FromResult(0);
         }
     }

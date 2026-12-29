@@ -30,7 +30,7 @@ public class CliResponseBuilder : ICliResponseBuilder
         {
             Headers = headers,
             Rows = rows,
-            Page = new QdTablePage
+            Page = new CliTablePage
             {
                 Skip = page.Skip,
                 Take = page.Take,
@@ -65,7 +65,7 @@ public class CliResponseBuilder : ICliResponseBuilder
     public void SetExitCode(int code) => _exitCode = code;
 
     /// <inheritdoc />
-    public QdServerResponse Build() => new()
+    public CliServerResponse Build() => new()
     {
         ExitCode = _exitCode,
         Outputs = [.. _outputs]

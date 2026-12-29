@@ -157,7 +157,7 @@ internal class EcsServicesProcessor : CliCommandProcessor, ICliOutputCommandProc
                     s.PendingCount.ToString(CultureInfo.InvariantCulture),
                 }).ToList());
             if (AwsOutput.Format(command) == "table")
-                output.Actions([new QdAction { Label = "Tasks", Command = $"aws ecs tasks {cluster}" }]);
+                output.Actions([new CliAction { Label = "Tasks", Command = $"aws ecs tasks {cluster}" }]);
             return 0;
         }
         catch (Exception ex)

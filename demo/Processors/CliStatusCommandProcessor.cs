@@ -35,8 +35,8 @@ public class CliStatusCommandProcessor : CliCommandProcessor, ICliOutputCommandP
     {
         output.KeyValue(new List<KeyValuePair<string, object?>>
         {
-            new("Server", QdTyped.Status("Running", new() { ["Running"] = QdTones.Success })),
-            new("Uptime", QdTyped.Duration(ProcessUptimeMs())),
+            new("Server", CliTyped.Status("Running", new() { ["Running"] = CliTones.Success })),
+            new("Uptime", CliTyped.Duration(ProcessUptimeMs())),
             new("OS", Environment.OSVersion.ToString()),
             new(".NET", Environment.Version.ToString()),
         });

@@ -23,7 +23,7 @@ public static class CliOutputDowngrade
                     var rows = table.Rows.Select(row =>
                         (object?[])(row ?? []).Select((cell, i) =>
                             (object?)CliOutputFormat.FormatCell(
-                                columns != null && i < columns.Length ? columns[i].Type : QdColumnTypes.Text, cell))
+                                columns != null && i < columns.Length ? columns[i].Type : CliColumnTypes.Text, cell))
                         .ToArray()).ToArray();
                     return
                     [
@@ -50,7 +50,7 @@ public static class CliOutputDowngrade
                         Entries = [.. kv.Entries.Select(e => new KeyValueEntry
                         {
                             Key = e.Key,
-                            Value = CliOutputFormat.FormatCell(e.Type ?? QdColumnTypes.Text, e.Value),
+                            Value = CliOutputFormat.FormatCell(e.Type ?? CliColumnTypes.Text, e.Value),
                         })],
                     },
                 ];
@@ -72,7 +72,7 @@ public static class CliOutputDowngrade
             case TreeOutput tree:
                 {
                     var lines = new List<string>();
-                    void Walk(IEnumerable<QdTreeNode>? nodes, int depth)
+                    void Walk(IEnumerable<CliTreeNode>? nodes, int depth)
                     {
                         foreach (var node in nodes ?? [])
                         {
@@ -91,7 +91,7 @@ public static class CliOutputDowngrade
                     new TextOutput
                     {
                         Value = progress.Label,
-                        Style = progress.Tone == QdTones.Error ? "error" : "success",
+                        Style = progress.Tone == CliTones.Error ? "error" : "success",
                     },
                 ];
 
@@ -169,7 +169,7 @@ public static class CliOutputDowngrade
                     {
                         var v1 = table.Columns != null ? (TableOutput)DowngradeOutput(table)[0] : table;
                         var lines = new List<string> { string.Join(" | ", v1.Headers ?? []) };
-                        lines.AddRange((v1.Rows ?? []).Select(r => string.Join(" | ", (r ?? []).Select(c => CliOutputFormat.FormatCell(QdColumnTypes.Text, c)))));
+                        lines.AddRange((v1.Rows ?? []).Select(r => string.Join(" | ", (r ?? []).Select(c => CliOutputFormat.FormatCell(CliColumnTypes.Text, c)))));
                         if (v1.Page is { } page) lines.Add(DescribePage(page, v1.Rows?.Length ?? 0));
                         blocks.Add(string.Join('\n', lines));
                         break;
@@ -181,7 +181,7 @@ public static class CliOutputDowngrade
                     blocks.Add(System.Text.Json.JsonSerializer.Serialize(json.Value, PrettyJson));
                     break;
                 case KeyValueOutput kv:
-                    blocks.Add(string.Join('\n', (kv.Entries ?? []).Select(e => $"{e.Key}: {CliOutputFormat.FormatCell(e.Type ?? QdColumnTypes.Text, e.Value)}")));
+                    blocks.Add(string.Join('\n', (kv.Entries ?? []).Select(e => $"{e.Key}: {CliOutputFormat.FormatCell(e.Type ?? CliColumnTypes.Text, e.Value)}")));
                     break;
             }
         }
@@ -195,7 +195,7 @@ public static class CliOutputDowngrade
     };
 
     /// <summary>The line under a paged table: which rows these are, and how to get the next ones.</summary>
-    public static string DescribePage(QdTablePage page, int rowCount)
+    public static string DescribePage(CliTablePage page, int rowCount)
     {
         var total = page.Total is { } t ? $" of {t}" : "";
         if (page.Truncated == true)
@@ -243,7 +243,7 @@ public static class CliOutputDowngrade
             Columns = table.Columns,
             RowCommands = table.RowCommands is { } commands ? commands[..Math.Min(maxRows, commands.Length)] : null,
             Interactive = table.Interactive,
-            Page = new QdTablePage
+            Page = new CliTablePage
             {
                 Skip = 0,
                 Take = maxRows,

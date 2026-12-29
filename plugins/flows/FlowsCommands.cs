@@ -42,8 +42,8 @@ public abstract class FlowsProcessor : CliCommandProcessor, ICliOutputCommandPro
 {
     protected static readonly Dictionary<string, string> RunTones = new()
     {
-        ["queued"] = QdTones.Info, ["running"] = QdTones.Info, ["waiting"] = QdTones.Warning, ["completed"] = QdTones.Success, ["failed"] = QdTones.Error,
-        ["timed_out"] = QdTones.Error, ["cancelled"] = QdTones.Muted, ["skipped"] = QdTones.Muted,
+        ["queued"] = CliTones.Info, ["running"] = CliTones.Info, ["waiting"] = CliTones.Warning, ["completed"] = CliTones.Success, ["failed"] = CliTones.Error,
+        ["timed_out"] = CliTones.Error, ["cancelled"] = CliTones.Muted, ["skipped"] = CliTones.Muted,
     };
 
     protected FlowsProcessor(IServiceProvider services, string command, string description)
@@ -218,8 +218,8 @@ internal sealed class FlowsList : FlowsProcessor
                 f.Name, f.Title, f.Enabled ? "enabled" : "disabled", f.PublishedVersion == null ? "" : $"v{f.PublishedVersion}{(f.HasDraftChanges ? "*" : "")}", f.Trigger.Type,
                 f.LastRun?.Status ?? "", f.LastRun?.StartedAt ?? "",
             }).ToList(),
-            [Col.Code("Name"), Col.Text("Title"), Col.Status("State", new() { ["enabled"] = QdTones.Success, ["disabled"] = QdTones.Muted }), Col.Text("Version"), Col.Text("Trigger"), Col.Status("Last run", RunTones), Col.DateTime("Last started")],
-            new QdTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows show {((object?[])row)[0]}" });
+            [Col.Code("Name"), Col.Text("Title"), Col.Status("State", new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted }), Col.Text("Version"), Col.Text("Trigger"), Col.Status("Last run", RunTones), Col.DateTime("Last started")],
+            new CliTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows show {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -287,7 +287,7 @@ internal sealed class FlowsValidate : FlowsProcessor
         {
             output.Table(
                 result.Issues.Select(i => new object?[] { i.Severity, i.Code, i.Field ?? "", i.Message }).ToList(),
-                [Col.Status("Severity", new() { ["error"] = QdTones.Error, ["warning"] = QdTones.Warning }), Col.Code("Code"), Col.Text("Field"), Col.Text("Message")]);
+                [Col.Status("Severity", new() { ["error"] = CliTones.Error, ["warning"] = CliTones.Warning }), Col.Code("Code"), Col.Text("Field"), Col.Text("Message")]);
             if (result.Valid) output.Success("The draft is valid (warnings only).");
         }
         return result.Valid ? 0 : 1;
@@ -693,7 +693,7 @@ internal sealed class FlowsRunsList : FlowsProcessor
         output.Table(
             result.Items.Select(r => new object?[] { r.Id, r.FlowName + (r.Debug ? " (debug)" : ""), r.Status, r.WaitingFor != null ? WaitingText(r.WaitingFor) : "", r.StartedBy?.UserName ?? "", r.CreatedAt, r.CompletedAt ?? "" }).ToList(),
             [Col.Code("Run"), Col.Text("Flow"), Col.Status("Status", RunTones), Col.Text("Waiting for"), Col.Text("Started by"), Col.DateTime("Created"), Col.DateTime("Completed")],
-            new QdTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows runs show {((object?[])row)[0]}" });
+            new CliTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows runs show {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -794,7 +794,7 @@ internal sealed class FlowsSourcesCommand : FlowsProcessor
         output.Table(
             sources.Select(s => new object?[] { s.Id, s.Title, s.Kind, s.Mode, s.Flows, s.LastLoadedAt ?? "", s.Error ?? "" }).ToList(),
             [Col.Code("Id"), Col.Text("Title"), Col.Text("Kind"), Col.Text("Mode"), Col.Number("Flows"), Col.Text("Loaded"), Col.Text("Error")],
-            new QdTableOptions { RowCommand = row => sources.First(s => s.Id == (string)((object?[])row)[0]!) is { Reloadable: true } s ? $"flows sources reload {s.Id}" : "flows sources" });
+            new CliTableOptions { RowCommand = row => sources.First(s => s.Id == (string)((object?[])row)[0]!) is { Reloadable: true } s ? $"flows sources reload {s.Id}" : "flows sources" });
         return Task.FromResult(0);
     }
 }

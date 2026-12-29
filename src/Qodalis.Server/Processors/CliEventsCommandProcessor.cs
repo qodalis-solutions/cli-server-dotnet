@@ -52,7 +52,7 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                 if (Flag(c, "json")) { o.Json(new { items, total }); return Task.FromResult(0); }
                 if (items.Count == 0) { o.Info("No events."); return Task.FromResult(0); }
                 Tbl(o, items.Select(e => new object?[] { e.Timestamp, e.Type, e.Source, e.Hops, e.CorrelationId ?? "" }), [Col.Text("Time"), Col.Code("Type"), Col.Text("Source"), Col.Text("Hops"), Col.Code("Correlation")],
-                    new QdTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = total });
+                    new CliTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = total });
                 return Task.FromResult(0);
             }));
             list.Add(new Sub("tail", "Prints the events as they happen until the time is up (events tail [--seconds <n>] [--type <pattern>])", [ReadPermission], [P("seconds", "How long to listen (1 to 300, default 30)", CommandParameterType.Number), P("type", "A type or pattern such as shop:*")], async (c, o, ct) =>
@@ -122,7 +122,7 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                 if (items.Count == 0) o.Info("No subscribers.");
                 else
                     Tbl(o, items.Select(s => new object?[] { s.Kind, s.Pattern, s.Title ?? s.Id ?? s.Group ?? "", s.Source, s.Count?.ToString() ?? "" }), [Col.Text("Kind"), Col.Code("Pattern"), Col.Text("Title"), Col.Text("Source"), Col.Text("Count")],
-                        new QdTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = total });
+                        new CliTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = total });
                 if (incomplete) o.Warning("Incomplete: a plugin did not answer in time or failed.");
                 return 0;
             }));
@@ -181,7 +181,7 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                     if (Flag(c, "json")) { o.Json(new { items, total }); return 0; }
                     if (items.Count == 0) { o.Info("No dead letters."); return 0; }
                     Tbl(o, items.Select(d => new object?[] { d.Id, d.Event.Type, d.Attempts, d.FailedAt, d.Error }), [Col.Code("Id"), Col.Code("Type"), Col.Text("Attempts"), Col.Text("Failed"), Col.Text("Error")],
-                        new QdTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = total });
+                        new CliTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = total });
                     return 0;
                 }
                 catch (Events.QdEventsApiException e) { o.Error($"Error: {e.Message}"); return 1; }
@@ -208,7 +208,7 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                 if (items.Count == 0) { o.Info("No groups."); return 0; }
                 Tbl(o, items.Select(g => new object?[] { g.Group, g.Pattern, g.State + (g.State == "paused" && !g.Durable ? " (this copy only)" : ""), g.Pending, g.InFlight, g.Dead, g.RatePerSecond?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", g.Parallel, g.System == true ? "system" : "" }),
                     [Col.Code("Group"), Col.Code("Pattern"), Col.Text("State"), Col.Number("Pending"), Col.Number("In flight"), Col.Number("Dead"), Col.Number("Rate /s"), Col.Number("Parallel"), Col.Text("")],
-                    new QdTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = all.Count });
+                    new CliTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = all.Count });
                 return 0;
             }));
             list.Add(new GroupProcessor(Api, who));
@@ -222,7 +222,7 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
                 if (Flag(c, "json")) { o.Json(new { items, total }); return 0; }
                 if (items.Count == 0) { o.Info("Nothing is scheduled."); return 0; }
                 Tbl(o, items.Select(e => new object?[] { (string?)e["id"], (string?)e["type"], (string?)e["notBefore"], (string?)e["requestedAt"], (string?)e["source"] }),
-                    [Col.Code("Id"), Col.Code("Type"), Col.Text("Due"), Col.Text("Asked"), Col.Text("Source")], new QdTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = total });
+                    [Col.Code("Id"), Col.Code("Type"), Col.Text("Due"), Col.Text("Asked"), Col.Text("Source")], new CliTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = total });
                 return 0;
             }));
             list.Add(new CancelProcessor(Api, who));
@@ -275,7 +275,7 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
     }
 
     /// <summary>A table whose text cells are cleaned like titles are (contract 30): an event type, a source, a pattern or a key can carry what a person's terminal would act on.</summary>
-    private static void Tbl(ICliOutput o, System.Collections.IEnumerable rows, IReadOnlyList<Qodalis.Server.Models.QdColumn> columns, QdTableOptions? options = null) =>
+    private static void Tbl(ICliOutput o, System.Collections.IEnumerable rows, IReadOnlyList<Qodalis.Server.Models.CliColumn> columns, CliTableOptions? options = null) =>
         o.Table(rows.Cast<object?>().Select(r => r is object?[] cells ? (object)cells.Select(c => c is string text ? Events.QdEventsApi.Printable(text) : c).ToArray() : r), columns, options);
 
     internal static bool Flag(CliProcessCommand command, string name) => Arg(command, name) is "true" or "True" or "";
@@ -430,7 +430,7 @@ public sealed class CliEventsCommandProcessor : CliCommandProcessor, ICliOutputC
             }
             Tbl(output, items.Select(e => new object?[] { e.Type, e.Group, e.Source, e.Audience.ToJson().ToJsonString(), e.Description }),
                 [Col.Code("Type"), Col.Text("Group"), Col.Text("Source"), Col.Code("Permission"), Col.Text("Description")],
-                new QdTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = all.Count });
+                new CliTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = all.Count });
             return Task.FromResult(0);
         }
     }

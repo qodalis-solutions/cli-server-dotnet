@@ -55,7 +55,7 @@ public class TextOutput : CliServerOutput
 
     /// <summary>Output v2: the text as rich-text spans.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public List<QdSpan>? Spans { get; set; }
+    public List<CliSpan>? Spans { get; set; }
 }
 
 /// <summary>
@@ -75,11 +75,11 @@ public class TableOutput : CliServerOutput
     /// the terminal shows it under the table with the command for the next rows.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public QdTablePage? Page { get; set; }
+    public CliTablePage? Page { get; set; }
 
     /// <summary>Output v2: the typed columns.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public QdColumn[]? Columns { get; set; }
+    public CliColumn[]? Columns { get; set; }
 
     /// <summary>Output v2: the command that opens each row (<c>null</c> for a row without one).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -94,7 +94,7 @@ public class TableOutput : CliServerOutput
 /// The rows of a <see cref="TableOutput"/> within a longer result:
 /// <c>{ "skip": 50, "take": 50, "total": 1987, "hasMore": true }</c>.
 /// </summary>
-public class QdTablePage
+public class CliTablePage
 {
     /// <summary>Rows skipped before these.</summary>
     public required int Skip { get; set; }
@@ -118,7 +118,7 @@ public class QdTablePage
 }
 
 /// <summary>A typed table column (output v2).</summary>
-public class QdColumn
+public class CliColumn
 {
     /// <summary>The key a row object's cell is read by (also sent to the client).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -127,7 +127,7 @@ public class QdColumn
     /// <summary>The column title.</summary>
     public required string Title { get; set; }
 
-    /// <summary>The cell type: one of <see cref="QdColumnTypes"/>.</summary>
+    /// <summary>The cell type: one of <see cref="CliColumnTypes"/>.</summary>
     public required string Type { get; set; }
 
     /// <summary><c>left</c> or <c>right</c>; default right for number, bytes, duration, left otherwise.</summary>
@@ -182,7 +182,7 @@ public class KeyValueEntry
     /// <summary>Gets or sets the entry value: a string, or a raw value when <see cref="Type"/> is set.</summary>
     public required object? Value { get; set; }
 
-    /// <summary>Output v2: the value's type (one of <see cref="QdColumnTypes"/>).</summary>
+    /// <summary>Output v2: the value's type (one of <see cref="CliColumnTypes"/>).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Type { get; set; }
 
@@ -201,7 +201,7 @@ public class HeadingOutput : CliServerOutput
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? Level { get; set; }
 
-    /// <summary>An icon name (<see cref="QdIcons"/>).</summary>
+    /// <summary>An icon name (<see cref="CliIcons"/>).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Icon { get; set; }
 }
@@ -213,7 +213,7 @@ public class PanelOutput : CliServerOutput
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Title { get; set; }
 
-    /// <summary>A tone (<see cref="QdTones"/>).</summary>
+    /// <summary>A tone (<see cref="CliTones"/>).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Tone { get; set; }
 
@@ -225,20 +225,20 @@ public class PanelOutput : CliServerOutput
 public class BadgesOutput : CliServerOutput
 {
     /// <summary>The badges.</summary>
-    public required List<QdBadge> Items { get; set; }
+    public required List<CliBadge> Items { get; set; }
 }
 
 /// <summary>A badge of a <see cref="BadgesOutput"/>.</summary>
-public class QdBadge
+public class CliBadge
 {
     /// <summary>The label.</summary>
     public required string Label { get; set; }
 
-    /// <summary>A tone (<see cref="QdTones"/>).</summary>
+    /// <summary>A tone (<see cref="CliTones"/>).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Tone { get; set; }
 
-    /// <summary>An icon name (<see cref="QdIcons"/>).</summary>
+    /// <summary>An icon name (<see cref="CliIcons"/>).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Icon { get; set; }
 }
@@ -247,26 +247,26 @@ public class QdBadge
 public class TreeOutput : CliServerOutput
 {
     /// <summary>The root nodes.</summary>
-    public required List<QdTreeNode> Nodes { get; set; }
+    public required List<CliTreeNode> Nodes { get; set; }
 }
 
 /// <summary>A node of a <see cref="TreeOutput"/>.</summary>
-public class QdTreeNode
+public class CliTreeNode
 {
     /// <summary>The plain label.</summary>
     public required string Label { get; set; }
 
     /// <summary>The label as rich text.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public List<QdSpan>? Spans { get; set; }
+    public List<CliSpan>? Spans { get; set; }
 
-    /// <summary>An icon name (<see cref="QdIcons"/>).</summary>
+    /// <summary>An icon name (<see cref="CliIcons"/>).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Icon { get; set; }
 
     /// <summary>The child nodes.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public List<QdTreeNode>? Children { get; set; }
+    public List<CliTreeNode>? Children { get; set; }
 }
 
 /// <summary>
@@ -291,7 +291,7 @@ public class ProgressOutput : CliServerOutput
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Done { get; set; }
 
-    /// <summary>A tone (<see cref="QdTones"/>); <c>error</c> for a failure.</summary>
+    /// <summary>A tone (<see cref="CliTones"/>); <c>error</c> for a failure.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Tone { get; set; }
 }
@@ -342,11 +342,11 @@ public class ChartOutput : CliServerOutput
 
     /// <summary>Bar items.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public List<QdChartItem>? Items { get; set; }
+    public List<CliChartItem>? Items { get; set; }
 }
 
 /// <summary>A bar of a bar <see cref="ChartOutput"/>.</summary>
-public class QdChartItem
+public class CliChartItem
 {
     /// <summary>The label.</summary>
     public required string Label { get; set; }
@@ -354,7 +354,7 @@ public class QdChartItem
     /// <summary>The value.</summary>
     public required double Value { get; set; }
 
-    /// <summary>A tone (<see cref="QdTones"/>).</summary>
+    /// <summary>A tone (<see cref="CliTones"/>).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Tone { get; set; }
 }
@@ -374,7 +374,7 @@ public class CalloutOutput : CliServerOutput
 
     /// <summary>The text as rich text.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public List<QdSpan>? Spans { get; set; }
+    public List<CliSpan>? Spans { get; set; }
 }
 
 /// <summary>A link (output v2).</summary>
@@ -392,7 +392,7 @@ public class LinkOutput : CliServerOutput
 public class ActionsOutput : CliServerOutput
 {
     /// <summary>The actions.</summary>
-    public required List<QdAction> Items { get; set; }
+    public required List<CliAction> Items { get; set; }
 }
 
 /// <summary>
@@ -416,7 +416,7 @@ public class SessionOutput : CliServerOutput
 }
 
 /// <summary>An action of an <see cref="ActionsOutput"/>.</summary>
-public class QdAction
+public class CliAction
 {
     /// <summary>The label.</summary>
     public required string Label { get; set; }
@@ -424,18 +424,18 @@ public class QdAction
     /// <summary>The command line it runs.</summary>
     public required string Command { get; set; }
 
-    /// <summary>A tone (<see cref="QdTones"/>).</summary>
+    /// <summary>A tone (<see cref="CliTones"/>).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Tone { get; set; }
 }
 
 /// <summary>Inline rich text (output v2). Raw ANSI in any string stays escaped by the client.</summary>
-public class QdSpan
+public class CliSpan
 {
     /// <summary>The text.</summary>
     public required string Text { get; set; }
 
-    /// <summary>A tone (<see cref="QdTones"/>).</summary>
+    /// <summary>A tone (<see cref="CliTones"/>).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Tone { get; set; }
 
@@ -467,13 +467,13 @@ public class QdSpan
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Command { get; set; }
 
-    /// <summary>An icon drawn before the text (<see cref="QdIcons"/>).</summary>
+    /// <summary>An icon drawn before the text (<see cref="CliIcons"/>).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Icon { get; set; }
 }
 
 /// <summary>The tones of output v2.</summary>
-public static class QdTones
+public static class CliTones
 {
     public const string Success = "success";
     public const string Error = "error";
@@ -484,7 +484,7 @@ public static class QdTones
 }
 
 /// <summary>The column (and typed key-value) types of output v2.</summary>
-public static class QdColumnTypes
+public static class CliColumnTypes
 {
     public const string Text = "text";
     public const string Status = "status";
@@ -499,7 +499,7 @@ public static class QdColumnTypes
 }
 
 /// <summary>The icon names of output v2.</summary>
-public static class QdIcons
+public static class CliIcons
 {
     public const string Check = "check";
     public const string Cross = "cross";

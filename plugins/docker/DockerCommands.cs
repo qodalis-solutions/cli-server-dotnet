@@ -77,7 +77,7 @@ public sealed class DockerCommands : DockerProcessor
                 {
                     new("Engine", info.Version),
                     new("Containers", $"{info.Containers.Running} running of {info.Containers.Total}"),
-                    new("Images", QdTyped.Number(info.Images)),
+                    new("Images", CliTyped.Number(info.Images)),
                     new("Mode", hosts.ReadOnly ? "read only" : "read-write"),
                 });
             }
@@ -93,7 +93,7 @@ public sealed class DockerCommands : DockerProcessor
         output.Heading(description, icon: "server");
         output.Table(list.Select(p => new object?[] { p.Command, p.Description }).ToList(),
             [Col.Code("Command"), Col.Text("Description")],
-            new QdTableOptions { RowCommand = row => list.First(p => p.Command == (string)((object?[])row)[0]!).ValueRequired == true ? null : $"{path} {((object?[])row)[0]}" });
+            new CliTableOptions { RowCommand = row => list.First(p => p.Command == (string)((object?[])row)[0]!).ValueRequired == true ? null : $"{path} {((object?[])row)[0]}" });
     }
 }
 
@@ -136,7 +136,7 @@ public abstract class DockerProcessor : CliCommandProcessor, ICliOutputCommandPr
         {
             return await body();
         }
-        catch (Exception ex) when (ex is QdPromptUnavailableException or QdSessionUnavailableException)
+        catch (Exception ex) when (ex is CliPromptUnavailableException or CliSessionUnavailableException)
         {
             throw;
         }
@@ -211,10 +211,10 @@ internal sealed class SystemInfoProcessor(DockerService service) : DockerProcess
         output.KeyValue(new List<KeyValuePair<string, object?>>
         {
             new("Host", i.Host), new("Engine", i.Version), new("API version", i.ApiVersion), new("OS", i.Os), new("Kernel", i.Kernel),
-            new("Architecture", i.Arch), new("CPUs", QdTyped.Number(i.Cpus)), new("Memory", new QdTyped(i.MemoryBytes, QdColumnTypes.Bytes)),
+            new("Architecture", i.Arch), new("CPUs", CliTyped.Number(i.Cpus)), new("Memory", new CliTyped(i.MemoryBytes, CliColumnTypes.Bytes)),
             new("Name", i.Name), new("Storage driver", i.StorageDriver), new("Root directory", i.RootDir),
             new("Containers", $"{i.Containers.Running} running, {i.Containers.Paused} paused, {i.Containers.Stopped} stopped"),
-            new("Images", QdTyped.Number(i.Images)),
+            new("Images", CliTyped.Number(i.Images)),
         });
         return 0;
     }
@@ -247,7 +247,7 @@ internal sealed class SystemEventsProcessor : DockerProcessor
         ];
     }
 
-    private static readonly QdColumn[] Columns = [Col.DateTime("Time"), Col.Text("Type"), Col.Text("Action"), Col.Text("Name")];
+    private static readonly CliColumn[] Columns = [Col.DateTime("Time"), Col.Text("Type"), Col.Text("Action"), Col.Text("Name")];
 
     private static List<object?[]> Rows(IEnumerable<DockerEvent> events) =>
         events.Select(e => new object?[] { e.Time, e.Type, e.Action, e.Name.Length > 0 ? e.Name : e.Id[..Math.Min(12, e.Id.Length)] }).ToList();

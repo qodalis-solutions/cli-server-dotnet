@@ -84,7 +84,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
     private static KeyValuePair<string, object?> Entry(string key, object? value) => new(key, value);
 
     /// <summary>Status tones of the command modules.</summary>
-    private static readonly Dictionary<string, string> ModuleTones = new() { ["enabled"] = QdTones.Success, ["disabled"] = QdTones.Muted };
+    private static readonly Dictionary<string, string> ModuleTones = new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted };
 
     /// <summary>A whole number flag from 1 to <paramref name="max"/>: <paramref name="fallback"/> when absent, an error text when invalid.</summary>
     private static (int Value, string? Error) IntArg(CliProcessCommand command, string[] names, int fallback, int max, string label)
@@ -163,26 +163,26 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
             if (status.App.Name != null || status.App.Version != null)
             {
                 entries.Add(Entry("App", $"{status.App.Name ?? "app"}{(status.App.Version != null ? $" {status.App.Version}" : "")}"));
-                if (status.App.BuiltAt != null) entries.Add(Entry("Built", new QdTyped(status.App.BuiltAt, QdColumnTypes.DateTime)));
+                if (status.App.BuiltAt != null) entries.Add(Entry("Built", new CliTyped(status.App.BuiltAt, CliColumnTypes.DateTime)));
             }
             entries.AddRange(
             [
                 Entry("Server", server == null ? "unknown" : $"{server.Id}{(server.Version != null ? $" {server.Version}" : "")}"),
                 Entry("Platform", $"{status.Platform} {status.PlatformVersion} ({status.Os})"),
-                Entry("Uptime", QdTyped.Duration(Math.Max(0, status.UptimeSeconds) * 1000d)),
-                Entry("Started", new QdTyped(status.StartedAt, QdColumnTypes.DateTime)),
+                Entry("Uptime", CliTyped.Duration(Math.Max(0, status.UptimeSeconds) * 1000d)),
+                Entry("Started", new CliTyped(status.StartedAt, CliColumnTypes.DateTime)),
                 Entry("Memory", AdminFormat.MemoryLine(status)),
                 Entry("CPU", status.CpuUsagePercent is { } cpu ? $"{Number(cpu)}%" : "n/a"),
                 Entry("Connections", $"{status.ActiveWsConnections} WebSocket, {status.ActiveShellSessions} shell"),
-                Entry("Commands", QdTyped.Number(status.RegisteredCommands)),
-                Entry("Jobs", QdTyped.Number(status.RegisteredJobs)),
-                Entry("Features", QdTyped.Tags(status.EnabledFeatures)),
+                Entry("Commands", CliTyped.Number(status.RegisteredCommands)),
+                Entry("Jobs", CliTyped.Number(status.RegisteredJobs)),
+                Entry("Features", CliTyped.Tags(status.EnabledFeatures)),
             ]);
             output.KeyValue(entries);
             output.Actions(
             [
-                new QdAction { Label = "History", Command = "admin status --history" },
-                new QdAction { Label = "Logs", Command = "admin logs" },
+                new CliAction { Label = "History", Command = "admin status --history" },
+                new CliAction { Label = "Logs", Command = "admin logs" },
             ]);
             return 0;
         }
@@ -213,13 +213,13 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
             }
             static string Range(StatusRange r, string unit) =>
                 $"min {Number(r.Min)}{unit}  avg {Number(r.Avg)}{unit}  max {Number(r.Max)}{unit}";
-            output.Heading($"Last {minutes} min", level: 2, icon: QdIcons.Clock);
+            output.Heading($"Last {minutes} min", level: 2, icon: CliIcons.Clock);
             output.KeyValue(
             [
-                Entry("Samples", QdTyped.Number(summary.Count)),
-                Entry("Interval", QdTyped.Duration(interval * 1000d)),
-                Entry("From", new QdTyped(summary.From, QdColumnTypes.DateTime)),
-                Entry("To", new QdTyped(summary.To, QdColumnTypes.DateTime)),
+                Entry("Samples", CliTyped.Number(summary.Count)),
+                Entry("Interval", CliTyped.Duration(interval * 1000d)),
+                Entry("From", new CliTyped(summary.From, CliColumnTypes.DateTime)),
+                Entry("To", new CliTyped(summary.To, CliColumnTypes.DateTime)),
                 Entry("Memory", Range(summary.MemoryMb!, " MB")),
                 Entry("CPU", summary.CpuPercent is { } cpu ? Range(cpu, "%") : "n/a"),
                 Entry("Peak", $"{summary.MaxWsConnections} WebSocket, {summary.MaxShellSessions} shell"),
@@ -278,7 +278,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
                 {
                     m.Id, m.Name, string.IsNullOrEmpty(m.Version) ? "-" : m.Version, m.Enabled ? "enabled" : "disabled", m.ProcessorCount,
                 }), [Col.Text("ID"), Col.Text("Name"), Col.Text("Version"), Col.Status("Status", ModuleTones), Col.Number("Commands")],
-                new QdTableOptions { RowCommand = row => $"admin plugins show {((object?[])row)[0]}" });
+                new CliTableOptions { RowCommand = row => $"admin plugins show {((object?[])row)[0]}" });
             }
             return Task.FromResult(0);
         }
@@ -382,7 +382,7 @@ public sealed partial class CliAdminCommandProcessor : CliCommandProcessor, ICli
         /// <summary>Tones of the log levels.</summary>
         private static readonly Dictionary<string, string> LevelTones = new()
         {
-            ["DEBUG"] = QdTones.Muted, ["INFO"] = QdTones.Info, ["WARN"] = QdTones.Warning, ["ERROR"] = QdTones.Error,
+            ["DEBUG"] = CliTones.Muted, ["INFO"] = CliTones.Info, ["WARN"] = CliTones.Warning, ["ERROR"] = CliTones.Error,
         };
 
         private const int MaxLines = 1000;

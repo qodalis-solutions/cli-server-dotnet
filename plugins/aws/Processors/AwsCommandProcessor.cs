@@ -109,7 +109,7 @@ internal class AwsConfigureSetProcessor : CliCommandProcessor, ICliOutputCommand
         }
 
         output.Success("AWS configuration updated.");
-        output.Actions([new QdAction { Label = "Test the connection", Command = "aws status" }]);
+        output.Actions([new CliAction { Label = "Test the connection", Command = "aws status" }]);
         return Task.FromResult(0);
     }
 }

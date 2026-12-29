@@ -139,31 +139,31 @@ internal class Ec2DescribeProcessor : CliCommandProcessor, ICliOutputCommandProc
                 ? string.Join(", ", inst.SecurityGroups.Select(sg => $"{sg.GroupId} ({sg.GroupName})"))
                 : "(none)";
 
-            output.Heading(name ?? inst.InstanceId ?? instanceId, icon: QdIcons.Server);
+            output.Heading(name ?? inst.InstanceId ?? instanceId, icon: CliIcons.Server);
             output.KeyValue(
             [
                 new KeyValuePair<string, object?>("Instance ID", inst.InstanceId ?? "(unknown)"),
                 new KeyValuePair<string, object?>("Name", name ?? "(none)"),
-                new KeyValuePair<string, object?>("State", QdTyped.Status(state, AwsOutput.Ec2StateTones)),
+                new KeyValuePair<string, object?>("State", CliTyped.Status(state, AwsOutput.Ec2StateTones)),
                 new KeyValuePair<string, object?>("Type", inst.InstanceType?.Value ?? "(unknown)"),
                 new KeyValuePair<string, object?>("Availability Zone", inst.Placement?.AvailabilityZone ?? "(unknown)"),
                 new KeyValuePair<string, object?>("Public IP", inst.PublicIpAddress ?? "(none)"),
                 new KeyValuePair<string, object?>("Private IP", inst.PrivateIpAddress ?? "(none)"),
-                new KeyValuePair<string, object?>("Launch Time", QdTyped.DateTime(AwsOutput.Date(inst.LaunchTime))),
+                new KeyValuePair<string, object?>("Launch Time", CliTyped.DateTime(AwsOutput.Date(inst.LaunchTime))),
                 new KeyValuePair<string, object?>("Security Groups", sgList),
             ]);
 
             var id = inst.InstanceId ?? instanceId;
             if (state == "stopped")
             {
-                output.Actions([new QdAction { Label = "Start", Command = $"aws ec2 start {id}" }]);
+                output.Actions([new CliAction { Label = "Start", Command = $"aws ec2 start {id}" }]);
             }
             else if (state == "running")
             {
                 output.Actions(
                 [
-                    new QdAction { Label = "Stop", Command = $"aws ec2 stop {id}", Tone = QdTones.Error },
-                    new QdAction { Label = "Reboot", Command = $"aws ec2 reboot {id}" },
+                    new CliAction { Label = "Stop", Command = $"aws ec2 stop {id}", Tone = CliTones.Error },
+                    new CliAction { Label = "Reboot", Command = $"aws ec2 reboot {id}" },
                 ]);
             }
             return 0;

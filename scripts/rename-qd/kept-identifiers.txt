@@ -2,11 +2,17 @@
 # Module, Output, ResponseBuilder or StructuredResponse in it (not Console modules), plus the assembly-metadata keys
 # QodalisCli* (the .NET counterpart of the manifest key `qodalis`) and the member `Cli` (the value "cli" of a token
 # audience and of a permission surface). Rule: scripts/rename-qd/rename.py kept().
+# Output and prompt types (a command processor receives, returns or writes them): the explicit set KEEP_OUTPUT_TYPES in rename.py.
 Cli
+CliAction
 CliAdminCommandProcessor
 CliApiCommandProcessor
+CliBadge
 CliCacheCommandProcessor
+CliChartItem
 CliCollectingOutput
+CliColumn
+CliColumnTypes
 CliCommandAuthor
 CliCommandExample
 CliCommandExampleDto
@@ -27,6 +33,8 @@ CliEventsCommandProcessor
 CliHttpCommandProcessor
 CliHttpGetProcessor
 CliHttpPostProcessor
+CliIcons
+CliLinkValue
 CliModule
 CliModulePermission
 CliNotificationsCommandProcessor
@@ -41,12 +49,27 @@ CliPortalCommandProcessor
 CliProcessCommand
 CliProcessorMetadata
 CliProcessorModules
+CliPromptAnswer
+CliPromptAnswerRequest
+CliPromptBroker
+CliPromptOption
+CliPromptRequest
+CliPromptStream
+CliPromptUnavailableException
 CliResponseBuilder
 CliSecretsCommandProcessor
 CliServerCommandDescriptor
 CliServerOutput
+CliServerResponse
 CliServerRestartCommand
+CliSessionUnavailableException
+CliSpan
 CliStreamingOutput
+CliTableOptions
+CliTablePage
+CliTones
+CliTreeNode
+CliTyped
 CliWeatherCommandProcessor
 ICliCommandAuthor
 ICliCommandExecutorService
@@ -58,6 +81,7 @@ ICliOutput
 ICliOutputCommandProcessor
 ICliPluginCommandExecutor
 ICliProcessorFilter
+ICliProgress
 ICliResponseBuilder
 ICliStreamCommandProcessor
 ICliStructuredResponse

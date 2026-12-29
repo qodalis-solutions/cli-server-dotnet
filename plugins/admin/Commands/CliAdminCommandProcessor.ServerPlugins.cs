@@ -37,7 +37,7 @@ public sealed partial class CliAdminCommandProcessor
     };
 
     /// <summary>After a change: the restart callout and action, or the line saying none is needed.</summary>
-    private static void WriteRestart(ICliOutput output, InstalledServerPlugin r, List<QdAction> actions, bool canRestart)
+    private static void WriteRestart(ICliOutput output, InstalledServerPlugin r, List<CliAction> actions, bool canRestart)
     {
         if (r.RestartRequired == true)
         {
@@ -74,14 +74,14 @@ public sealed partial class CliAdminCommandProcessor
     /// <summary>Tones of the plan's actions.</summary>
     private static readonly Dictionary<string, string> PlanActionTones = new()
     {
-        ["install"] = QdTones.Info,
-        ["update"] = QdTones.Info,
-        ["remove"] = QdTones.Warning,
-        ["keep"] = QdTones.Success,
-        ["capability"] = QdTones.Muted,
-        ["optional"] = QdTones.Muted,
-        ["requires it"] = QdTones.Warning,
-        ["conflict"] = QdTones.Error,
+        ["install"] = CliTones.Info,
+        ["update"] = CliTones.Info,
+        ["remove"] = CliTones.Warning,
+        ["keep"] = CliTones.Success,
+        ["capability"] = CliTones.Muted,
+        ["optional"] = CliTones.Muted,
+        ["requires it"] = CliTones.Warning,
+        ["conflict"] = CliTones.Error,
     };
 
     /// <summary>The plan as a table Plugin, Action (status), Version, From, Detail: the plugin first, then what comes with it.</summary>
@@ -213,7 +213,7 @@ public sealed partial class CliAdminCommandProcessor
             [
                 Col.Text("Plugin"), Col.Text("Package"), Col.Text("Version"), Col.Tags("Platforms"), Col.Text("Publisher"), Col.Bool("Verified"),
                 Col.Status("Status", StoreStatusTones), Col.Text("Detail"),
-            ], new QdTableOptions { RowCommand = row => $"admin plugins info {((object?[])row)[0]}" });
+            ], new CliTableOptions { RowCommand = row => $"admin plugins info {((object?[])row)[0]}" });
             var total = result["total"] is JsonValue t && t.TryGetValue<int>(out var n) ? n : items.Count;
             if (total > items.Count) output.Info($"{items.Count} of {total} shown");
             return 0;
@@ -255,7 +255,7 @@ public sealed partial class CliAdminCommandProcessor
             var platformInfo = p["platform"] as JsonObject;
             var publisher = p["publisher"] as JsonObject;
             var installed = p["installed"] as JsonObject;
-            output.Heading(Str(p, "title") ?? name, icon: QdIcons.Plug);
+            output.Heading(Str(p, "title") ?? name, icon: CliIcons.Plug);
             var entries = new List<KeyValuePair<string, object?>>
             {
                 Entry("Plugin", name),
@@ -264,12 +264,12 @@ public sealed partial class CliAdminCommandProcessor
                 Entry("Installed", installed != null
                     ? $"{Str(installed, "version") ?? "unknown version"}{(Str(installed, "source") == "code" ? " (added in code)" : "")}"
                     : "no"),
-                Entry("Status", QdTyped.Status(status, StoreStatusTones)),
+                Entry("Status", CliTyped.Status(status, StoreStatusTones)),
             };
             if (detail.Length > 0) entries.Add(Entry("Detail", detail));
             entries.Add(Entry("Publisher", Str(publisher, "name") ?? "-"));
-            entries.Add(Entry("Verified", QdTyped.Bool(BoolOf(publisher?["verified"]))));
-            entries.Add(Entry("Platforms", QdTyped.Tags(PlatformsOf(p))));
+            entries.Add(Entry("Verified", CliTyped.Bool(BoolOf(publisher?["verified"]))));
+            entries.Add(Entry("Platforms", CliTyped.Tags(PlatformsOf(p))));
             if (Str(p, "description") is { Length: > 0 } description) entries.Add(Entry("Description", description));
             output.KeyValue(entries);
             var versions = (p["versions"] as JsonArray)?.OfType<JsonObject>()
@@ -287,13 +287,13 @@ public sealed partial class CliAdminCommandProcessor
                     Str(v, "blockedReason") ?? "",
                 }), [Col.Text("Version"), Col.DateTime("Published"), Col.Code("Server"), Col.Text("Requires"), Col.Bool("Allowed"), Col.Text("Reason")]);
             }
-            var actions = new List<QdAction>();
-            if (installed == null && BoolOf(p["allowed"])) actions.Add(new QdAction { Label = "Install", Command = $"admin plugins install {name}" });
+            var actions = new List<CliAction>();
+            if (installed == null && BoolOf(p["allowed"])) actions.Add(new CliAction { Label = "Install", Command = $"admin plugins install {name}" });
             if (installed != null && Str(installed, "source") == "marketplace")
             {
-                if (BoolOf(p["updateAvailable"])) actions.Add(new QdAction { Label = "Update", Command = $"admin plugins update {name}" });
-                actions.Add(new QdAction { Label = "Show", Command = $"admin plugins show {name}" });
-                actions.Add(new QdAction { Label = "Remove", Command = $"admin plugins remove {name}", Tone = QdTones.Error });
+                if (BoolOf(p["updateAvailable"])) actions.Add(new CliAction { Label = "Update", Command = $"admin plugins update {name}" });
+                actions.Add(new CliAction { Label = "Show", Command = $"admin plugins show {name}" });
+                actions.Add(new CliAction { Label = "Remove", Command = $"admin plugins remove {name}", Tone = CliTones.Error });
             }
             WriteActions(output, actions);
             return 0;
@@ -337,13 +337,13 @@ public sealed partial class CliAdminCommandProcessor
             [
                 Col.Text("Plugin"), Col.Text("Package"), Col.Text("Version"), Col.Bool("Update"),
                 Col.Status("Status", PluginStatusTones), Col.Text("Error"), Col.DateTime("Installed"), Col.Text("By"),
-            ], new QdTableOptions { RowCommand = row => $"admin plugins show {((object?[])row)[0]}" });
+            ], new CliTableOptions { RowCommand = row => $"admin plugins show {((object?[])row)[0]}" });
             var actions = plugins.Where(p => p.UpdateAvailable == true)
-                .Select(p => new QdAction { Label = $"Update {p.Name}", Command = $"admin plugins update {p.Name}" }).ToList();
+                .Select(p => new CliAction { Label = $"Update {p.Name}", Command = $"admin plugins update {p.Name}" }).ToList();
             foreach (var p in plugins.Where(x => x.Status == "needs-configuration"))
             {
                 output.Callout("warning", NeedsConfigurationText(p.Name, p.Settings, p.Missing), title: $"{p.Name} needs configuration");
-                if (p.Settings != null) actions.Add(new QdAction { Label = $"Configure {p.Name}", Command = $"config get {p.Settings}" });
+                if (p.Settings != null) actions.Add(new CliAction { Label = $"Configure {p.Name}", Command = $"config get {p.Settings}" });
             }
             var waiting = plugins.Where(p => p.Status is "pending" or "removed").ToList();
             if (waiting.Count > 0)
@@ -432,7 +432,7 @@ public sealed partial class CliAdminCommandProcessor
             }
             WriteWithIt(output, r!);
             if (noDeps && r!.Requires is { Count: > 0 }) output.Info($"Not installed with it (--no-deps): {string.Join(", ", r.Requires.Keys)}.");
-            var actions = new List<QdAction>();
+            var actions = new List<CliAction>();
             WriteRestart(output, r!, actions, CanRestart(services));
             WriteActions(output, actions);
             return 0;
@@ -495,7 +495,7 @@ public sealed partial class CliAdminCommandProcessor
             }
             if (r!.Changed == false) return 0;
             WriteWithIt(output, r);
-            var actions = new List<QdAction>();
+            var actions = new List<CliAction>();
             WriteRestart(output, r, actions, CanRestart(services));
             WriteActions(output, actions);
             return 0;
@@ -555,7 +555,7 @@ public sealed partial class CliAdminCommandProcessor
                     return 0;
                 }
                 output.Success($"Removed {r.Name} ({r.Package}@{r.Version}).");
-                var actions = new List<QdAction>();
+                var actions = new List<CliAction>();
                 WriteRestart(output, r, actions, CanRestart(services));
                 WriteActions(output, actions);
                 return 0;

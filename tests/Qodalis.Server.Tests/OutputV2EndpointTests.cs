@@ -287,7 +287,7 @@ public class OutputV2EndpointTests
         // The stream is finished: a late answer is refused
         var late = await AnswerAsync(h.Client, new { streamId = prompt.Value.GetProperty("streamId").GetString(), id = "p1", value = true });
         Assert.Equal(HttpStatusCode.NotFound, late.StatusCode);
-        Assert.Equal(0, h.Host.Services.GetRequiredService<QdPromptBroker>().OpenStreams);
+        Assert.Equal(0, h.Host.Services.GetRequiredService<CliPromptBroker>().OpenStreams);
     }
 
     [Fact]
@@ -351,7 +351,7 @@ public class OutputV2EndpointTests
     public async Task AbortedRequest_CancelsTheWaitingPrompt_AndClosesTheStream()
     {
         await using var h = await StartAsync();
-        var broker = h.Host.Services.GetRequiredService<QdPromptBroker>();
+        var broker = h.Host.Services.GetRequiredService<CliPromptBroker>();
         using var abort = new CancellationTokenSource();
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/qd/execute/stream")
         {

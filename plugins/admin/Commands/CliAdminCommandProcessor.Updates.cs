@@ -45,10 +45,10 @@ public sealed partial class CliAdminCommandProcessor
             .Concat(result.Server?.UpdateAvailable == true ? [result.Server] : []).ToList();
         var entries = new List<KeyValuePair<string, object?>>
         {
-            Entry("Last checked", result.CheckedAt != null ? new QdTyped(IsoTime(result.CheckedAt), QdColumnTypes.DateTime) : "never"),
-            Entry("Updates", QdTyped.Number(result.Count)),
+            Entry("Last checked", result.CheckedAt != null ? new CliTyped(IsoTime(result.CheckedAt), CliColumnTypes.DateTime) : "never"),
+            Entry("Updates", CliTyped.Number(result.Count)),
         };
-        if (result.Checking) entries.Add(Entry("Checking", QdTyped.Bool(true)));
+        if (result.Checking) entries.Add(Entry("Checking", CliTyped.Bool(true)));
         output.KeyValue(entries);
         if (!string.IsNullOrEmpty(result.Error)) output.Callout("warning", result.Error, title: "The last check failed");
         if (items.Count > 0)
@@ -56,11 +56,11 @@ public sealed partial class CliAdminCommandProcessor
             var rows = items.Select(i => new object?[] { KindText(i), i.Name, i.Package, i.Current, i.Latest, HowText(i) }).ToList();
             output.Table(rows,
                 [Col.Text("Kind"), Col.Text("Name"), Col.Text("Package"), Col.Text("Current"), Col.Text("Latest"), Col.Code("Update with")],
-                new QdTableOptions { RowCommand = row => UpdateCommand(items[rows.IndexOf((object?[])row)]) });
+                new CliTableOptions { RowCommand = row => UpdateCommand(items[rows.IndexOf((object?[])row)]) });
         }
         else if (result.CheckedAt != null) output.Success("Everything is up to date.");
         else output.Info("Not checked yet: admin updates check asks the plugin store now.");
-        output.Actions([new QdAction { Label = "Check now", Command = "admin updates check" }]);
+        output.Actions([new CliAction { Label = "Check now", Command = "admin updates check" }]);
     }
 
     /// <summary>

@@ -116,17 +116,17 @@ public sealed partial class CliPluginCommandExecutor(ICliCommandRegistry registr
     public IReadOnlyList<string> RequiredPermissions(string rawCommand) => Required(Parse(registry, rawCommand));
 
     /// <inheritdoc />
-    public string Text(QdServerResponse response) => QdMcpServer.RenderText(response.Outputs ?? []);
+    public string Text(CliServerResponse response) => QdMcpServer.RenderText(response.Outputs ?? []);
 
     /// <inheritdoc />
-    public async Task<QdServerResponse> ExecuteAsync(string rawCommand, QdPrincipal caller, CancellationToken cancellationToken = default)
+    public async Task<CliServerResponse> ExecuteAsync(string rawCommand, QdPrincipal caller, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(caller);
         var command = Parse(registry, rawCommand);
         var missing = CliPluginCommandAccess.MissingPermissions(Required(command), caller.Permissions);
         if (missing.Count > 0)
         {
-            return new QdServerResponse
+            return new CliServerResponse
             {
                 ExitCode = 1,
                 Outputs = [new TextOutput { Value = $"permission_denied: {string.Join(", ", missing)}", Style = "error" }],

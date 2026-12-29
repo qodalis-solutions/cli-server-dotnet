@@ -171,7 +171,7 @@ internal sealed class ListReports : ReportsProcessor
         }
         output.Table(items.Select(r => new object?[] { r.Id, r.Title, r.Category ?? "", r.Origin, r.Favorite ? "★" : "" }).ToList(),
             [Col.Code("Id"), Col.Text("Title"), Col.Text("Category"), Col.Text("Origin"), Col.Text("Fav")],
-            new QdTableOptions { Total = total, Page = page, RowCommand = row => $"reports show {((object?[])row)[0]}" });
+            new CliTableOptions { Total = total, Page = page, RowCommand = row => $"reports show {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -202,7 +202,7 @@ internal sealed class ShowReport : ReportsProcessor
             [Col.Code("Id"), Col.Text("Provider"), Col.Text("Source"), Col.Text("Kind")]);
         output.Heading("Blocks", level: 2);
         output.Table(def.Blocks.Select(b => new object?[] { b.Id, b.Type, b.Dataset ?? "", b.Title ?? "" }).ToList(), [Col.Code("Id"), Col.Text("Type"), Col.Text("Dataset"), Col.Text("Title")]);
-        output.Actions([new QdAction { Label = "Run it", Command = $"reports run {def.Id}" }]);
+        output.Actions([new CliAction { Label = "Run it", Command = $"reports run {def.Id}" }]);
         return 0;
     }
 }
@@ -281,7 +281,7 @@ internal sealed class RunReport : ReportsProcessor
             return;
         }
         string Label(object c) => data.XType == "date" ? Convert.ToString(c)![..Math.Min(10, Convert.ToString(c)!.Length)] : Convert.ToString(c) ?? "";
-        output.Bar(data.Categories.Select((c, i) => new QdChartItem { Label = Label(c), Value = first.Values.ElementAtOrDefault(i) ?? 0 }), title ?? first.Label);
+        output.Bar(data.Categories.Select((c, i) => new CliChartItem { Label = Label(c), Value = first.Values.ElementAtOrDefault(i) ?? 0 }), title ?? first.Label);
     }
 }
 
@@ -374,7 +374,7 @@ internal sealed class ListRuns : ReportsProcessor
             return 0;
         }
         output.Table(items.Select(r => new object?[] { r.Id, r.StartedAt, r.Status, r.Trigger, r.User ?? "", r.Duration }).ToList(),
-            [Col.Code("Id"), Col.DateTime("Started"), Col.Text("Status"), Col.Text("Trigger"), Col.Text("User"), Col.Number("ms")], new QdTableOptions { Page = page, Total = total });
+            [Col.Code("Id"), Col.DateTime("Started"), Col.Text("Status"), Col.Text("Trigger"), Col.Text("User"), Col.Number("ms")], new CliTableOptions { Page = page, Total = total });
         return 0;
     }
 }

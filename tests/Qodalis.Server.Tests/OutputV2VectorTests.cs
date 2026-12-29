@@ -85,7 +85,7 @@ public class OutputV2VectorTests
     [InlineData(123456789012345680000.0, "123456789012345680000")]
     [InlineData(-2.5, "-2.5")]
     public void Numbers_AreWrittenLikeJson(double value, string plain) =>
-        Assert.Equal(plain, CliOutputFormat.FormatCell(QdColumnTypes.Number, value));
+        Assert.Equal(plain, CliOutputFormat.FormatCell(CliColumnTypes.Number, value));
 
     [Fact]
     public void Numbers_OfEveryClrType_AreWrittenLikeJson()
@@ -107,7 +107,7 @@ public class OutputV2VectorTests
         var output = new CliCollectingOutput();
         output.Table(new object?[][] { [42, 42.0, 42.0m, 1.5, TimeSpan.FromSeconds(2)] },
             [Col.Number("A"), Col.Number("B"), Col.Number("C"), Col.Number("D"), Col.Duration("E")]);
-        output.KeyValue([new KeyValuePair<string, object?>("Size", QdTyped.Bytes(1024)), new KeyValuePair<string, object?>("N", QdTyped.Number(7.0))]);
+        output.KeyValue([new KeyValuePair<string, object?>("Size", CliTyped.Bytes(1024)), new KeyValuePair<string, object?>("N", CliTyped.Number(7.0))]);
 
         var json = Serialize(output.Blocks);
         Assert.Contains("\"rows\":[[42,42,42,1.5,2000]]", json);
@@ -175,7 +175,7 @@ public class OutputV2VectorTests
         output.Table(
             new[] { new { Name = "backup", LastRun = (DateTime?)started, On = true }, new { Name = "prune", LastRun = (DateTime?)null, On = false } },
             [Col.Text("Name"), Col.DateTime("Last run"), Col.Bool("On")],
-            new QdTableOptions { RowCommand = row => "jobs show " + row.GetType().GetProperty("Name")!.GetValue(row) });
+            new CliTableOptions { RowCommand = row => "jobs show " + row.GetType().GetProperty("Name")!.GetValue(row) });
 
         var table = Assert.IsType<TableOutput>(Assert.Single(output.Blocks));
         Assert.Equal(["Name", "Last run", "On"], table.Headers);
@@ -212,13 +212,13 @@ public class OutputV2VectorTests
 
         var withDefault = new CliCollectingOutput(2, new CliProcessCommand());
         Assert.False(await withDefault.ConfirmAsync("Delete?", @default: false));
-        Assert.Equal("stg", await withDefault.SelectAsync("Where?", [new QdPromptOption("Staging", "stg")], "stg"));
+        Assert.Equal("stg", await withDefault.SelectAsync("Where?", [new CliPromptOption("Staging", "stg")], "stg"));
 
-        var none = await Assert.ThrowsAsync<QdPromptUnavailableException>(() => withDefault.ConfirmAsync("Delete 14 runs?"));
+        var none = await Assert.ThrowsAsync<CliPromptUnavailableException>(() => withDefault.ConfirmAsync("Delete 14 runs?"));
         Assert.Equal("This command needs an answer (Delete 14 runs?). Run it in an interactive terminal, or pass --yes", none.Message);
-        var input = await Assert.ThrowsAsync<QdPromptUnavailableException>(() => withDefault.InputAsync("Name?"));
+        var input = await Assert.ThrowsAsync<CliPromptUnavailableException>(() => withDefault.InputAsync("Name?"));
         Assert.Equal("This command needs an answer (Name?). Run it in an interactive terminal", input.Message);
-        await Assert.ThrowsAsync<QdPromptUnavailableException>(() => withDefault.PasswordAsync("Password?"));
+        await Assert.ThrowsAsync<CliPromptUnavailableException>(() => withDefault.PasswordAsync("Password?"));
     }
 
     [Fact]
@@ -226,7 +226,7 @@ public class OutputV2VectorTests
     {
         var output = new CliCollectingOutput(1, maxTableRows: 2);
         output.Table(new object?[][] { [1024], [2048], [4096] }, [Col.Bytes("Size")],
-            new QdTableOptions { RowCommand = _ => "x" });
+            new CliTableOptions { RowCommand = _ => "x" });
 
         var table = Assert.IsType<TableOutput>(Assert.Single(output.Blocks));
         Assert.Equal(2, table.Rows.Length);

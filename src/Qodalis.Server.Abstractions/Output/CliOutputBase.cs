@@ -7,7 +7,7 @@ using Qodalis.Server.Models;
 namespace Qodalis.Server.Abstractions.Output;
 
 /// <summary>A prompt sent to the client (<c>event: prompt</c>; the stream adds <c>streamId</c>).</summary>
-public sealed class QdPromptRequest
+public sealed class CliPromptRequest
 {
     /// <summary><c>p1</c>, <c>p2</c>, ... within one request.</summary>
     public required string Id { get; init; }
@@ -22,7 +22,7 @@ public sealed class QdPromptRequest
     public object? Default { get; init; }
 
     /// <summary>The options of a select.</summary>
-    public IReadOnlyList<QdPromptOption>? Options { get; init; }
+    public IReadOnlyList<CliPromptOption>? Options { get; init; }
 
     /// <summary>The placeholder of an input.</summary>
     public string? Placeholder { get; init; }
@@ -31,10 +31,10 @@ public sealed class QdPromptRequest
 /// <summary>The answer to a prompt: the value, or cancelled (Esc, Ctrl+C, timeout, abort).</summary>
 /// <param name="Cancelled">Whether the prompt was cancelled.</param>
 /// <param name="Value">The answer's JSON value.</param>
-public readonly record struct QdPromptAnswer(bool Cancelled, JsonElement Value)
+public readonly record struct CliPromptAnswer(bool Cancelled, JsonElement Value)
 {
     /// <summary>A cancelled prompt.</summary>
-    public static QdPromptAnswer Cancel => new(true, default);
+    public static CliPromptAnswer Cancel => new(true, default);
 }
 
 /// <summary>
@@ -83,8 +83,8 @@ public abstract class CliOutputBase : ICliOutput
     protected abstract void Write(CliServerOutput block);
 
     /// <summary>Asks the client (only called when <see cref="Interactive"/>).</summary>
-    protected virtual Task<QdPromptAnswer> AskAsync(QdPromptRequest prompt) =>
-        throw new QdPromptUnavailableException(prompt.Message);
+    protected virtual Task<CliPromptAnswer> AskAsync(CliPromptRequest prompt) =>
+        throw new CliPromptUnavailableException(prompt.Message);
 
     /// <inheritdoc />
     public void Emit(CliServerOutput block)
@@ -111,7 +111,7 @@ public abstract class CliOutputBase : ICliOutput
     public void Text(string value, string? style = null) => Emit(new TextOutput { Value = value, Style = style });
 
     /// <inheritdoc />
-    public void Rich(IEnumerable<QdSpan> spans)
+    public void Rich(IEnumerable<CliSpan> spans)
     {
         var list = spans.ToList();
         Emit(new TextOutput { Value = string.Concat(list.Select(s => s.Text)), Spans = list });
@@ -134,7 +134,7 @@ public abstract class CliOutputBase : ICliOutput
         Emit(new HeadingOutput { Text = text, Level = level, Icon = icon });
 
     /// <inheritdoc />
-    public void Table(IEnumerable rows, IReadOnlyList<QdColumn> columns, QdTableOptions? options = null)
+    public void Table(IEnumerable rows, IReadOnlyList<CliColumn> columns, CliTableOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentNullException.ThrowIfNull(columns);
@@ -151,7 +151,7 @@ public abstract class CliOutputBase : ICliOutput
             table.RowCommands = [.. source.Select(row => row == null ? null : rowCommand(row))];
         if (options?.Page is { } page)
         {
-            table.Page = new QdTablePage
+            table.Page = new CliTablePage
             {
                 Skip = page.Skip,
                 Take = page.Take,
@@ -184,7 +184,7 @@ public abstract class CliOutputBase : ICliOutput
 
     /// <inheritdoc />
     public void KeyValue(IEnumerable<KeyValuePair<string, object?>> entries) =>
-        KeyValue(entries.Select(e => e.Value is QdTyped typed
+        KeyValue(entries.Select(e => e.Value is CliTyped typed
             ? new KeyValueEntry { Key = e.Key, Value = typed.Value, Type = typed.Type, Tones = typed.Tones }
             : new KeyValueEntry { Key = e.Key, Value = e.Value }));
 
@@ -212,10 +212,10 @@ public abstract class CliOutputBase : ICliOutput
     }
 
     /// <inheritdoc />
-    public void Badges(IEnumerable<QdBadge> items) => Emit(new BadgesOutput { Items = [.. items] });
+    public void Badges(IEnumerable<CliBadge> items) => Emit(new BadgesOutput { Items = [.. items] });
 
     /// <inheritdoc />
-    public void Tree(IEnumerable<QdTreeNode> nodes) => Emit(new TreeOutput { Nodes = [.. nodes] });
+    public void Tree(IEnumerable<CliTreeNode> nodes) => Emit(new TreeOutput { Nodes = [.. nodes] });
 
     /// <inheritdoc />
     public void Code(string value, string? language = null, string? title = null) =>
@@ -229,7 +229,7 @@ public abstract class CliOutputBase : ICliOutput
         Emit(new ChartOutput { Kind = "sparkline", Title = title, Unit = unit, Values = [.. values] });
 
     /// <inheritdoc />
-    public void Bar(IEnumerable<QdChartItem> items, string? title = null, string? unit = null) =>
+    public void Bar(IEnumerable<CliChartItem> items, string? title = null, string? unit = null) =>
         Emit(new ChartOutput { Kind = "bar", Title = title, Unit = unit, Items = [.. items] });
 
     /// <inheritdoc />
@@ -242,7 +242,7 @@ public abstract class CliOutputBase : ICliOutput
     /// <inheritdoc />
     public void Session(string path, IReadOnlyDictionary<string, string>? parameters = null, string? title = null)
     {
-        if (!Sessions) throw new QdSessionUnavailableException(title);
+        if (!Sessions) throw new CliSessionUnavailableException(title);
         Emit(new SessionOutput
         {
             Path = path,
@@ -252,10 +252,10 @@ public abstract class CliOutputBase : ICliOutput
     }
 
     /// <inheritdoc />
-    public void Actions(IEnumerable<QdAction> items) => Emit(new ActionsOutput { Items = [.. items] });
+    public void Actions(IEnumerable<CliAction> items) => Emit(new ActionsOutput { Items = [.. items] });
 
     /// <inheritdoc />
-    public IQdProgress Progress(string? label = null, double? total = null, string? id = null, double? value = null)
+    public ICliProgress Progress(string? label = null, double? total = null, string? id = null, double? value = null)
     {
         var progress = new ProgressHandle(this, id ?? $"progress-{Interlocked.Increment(ref _progressCount)}", label, total, value);
         Emit(new ProgressOutput { Id = progress.Id, Label = label, Value = value, Total = total });
@@ -267,17 +267,17 @@ public abstract class CliOutputBase : ICliOutput
     {
         if (!string.IsNullOrEmpty(flag) && HasFlag(flag)) return true;
         if (!Interactive)
-            return @default ?? throw new QdPromptUnavailableException(message, flag);
-        var answer = await AskAsync(new QdPromptRequest { Id = NextPromptId(), Kind = "confirm", Message = message, Default = @default });
+            return @default ?? throw new CliPromptUnavailableException(message, flag);
+        var answer = await AskAsync(new CliPromptRequest { Id = NextPromptId(), Kind = "confirm", Message = message, Default = @default });
         return !answer.Cancelled && answer.Value.ValueKind == JsonValueKind.True;
     }
 
     /// <inheritdoc />
-    public async Task<string?> SelectAsync(string message, IReadOnlyList<QdPromptOption> options, string? @default = null)
+    public async Task<string?> SelectAsync(string message, IReadOnlyList<CliPromptOption> options, string? @default = null)
     {
         if (!Interactive)
-            return @default ?? throw new QdPromptUnavailableException(message);
-        var answer = await AskAsync(new QdPromptRequest
+            return @default ?? throw new CliPromptUnavailableException(message);
+        var answer = await AskAsync(new CliPromptRequest
         {
             Id = NextPromptId(), Kind = "select", Message = message, Default = @default, Options = options,
         });
@@ -285,11 +285,11 @@ public abstract class CliOutputBase : ICliOutput
     }
 
     /// <inheritdoc />
-    public async Task<string[]?> MultiSelectAsync(string message, IReadOnlyList<QdPromptOption> options, IReadOnlyList<string>? @default = null)
+    public async Task<string[]?> MultiSelectAsync(string message, IReadOnlyList<CliPromptOption> options, IReadOnlyList<string>? @default = null)
     {
         if (!Interactive)
-            return @default?.ToArray() ?? throw new QdPromptUnavailableException(message);
-        var answer = await AskAsync(new QdPromptRequest
+            return @default?.ToArray() ?? throw new CliPromptUnavailableException(message);
+        var answer = await AskAsync(new CliPromptRequest
         {
             Id = NextPromptId(), Kind = "multiselect", Message = message, Default = @default, Options = options,
         });
@@ -301,8 +301,8 @@ public abstract class CliOutputBase : ICliOutput
     public async Task<string?> InputAsync(string message, string? @default = null, string? placeholder = null)
     {
         if (!Interactive)
-            return @default ?? throw new QdPromptUnavailableException(message);
-        var answer = await AskAsync(new QdPromptRequest
+            return @default ?? throw new CliPromptUnavailableException(message);
+        var answer = await AskAsync(new CliPromptRequest
         {
             Id = NextPromptId(), Kind = "input", Message = message, Default = @default, Placeholder = placeholder,
         });
@@ -312,8 +312,8 @@ public abstract class CliOutputBase : ICliOutput
     /// <inheritdoc />
     public async Task<string?> PasswordAsync(string message)
     {
-        if (!Interactive) throw new QdPromptUnavailableException(message);
-        var answer = await AskAsync(new QdPromptRequest { Id = NextPromptId(), Kind = "password", Message = message });
+        if (!Interactive) throw new CliPromptUnavailableException(message);
+        var answer = await AskAsync(new CliPromptRequest { Id = NextPromptId(), Kind = "password", Message = message });
         return !answer.Cancelled && answer.Value.ValueKind == JsonValueKind.String ? answer.Value.GetString() : null;
     }
 
@@ -333,7 +333,7 @@ public abstract class CliOutputBase : ICliOutput
         };
     }
 
-    private static object?[] ReadRow(object? row, IReadOnlyList<QdColumn> columns)
+    private static object?[] ReadRow(object? row, IReadOnlyList<CliColumn> columns)
     {
         var cells = new object?[columns.Count];
         switch (row)
@@ -392,14 +392,14 @@ public abstract class CliOutputBase : ICliOutput
         JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined } => null,
         DateTime dt => Insights.TimeBuckets.Format(dt),
         DateTimeOffset dto => Insights.TimeBuckets.Format(dto),
-        TimeSpan ts => type == QdColumnTypes.Duration ? ts.TotalMilliseconds : ts.ToString("c", CultureInfo.InvariantCulture),
+        TimeSpan ts => type == CliColumnTypes.Duration ? ts.TotalMilliseconds : ts.ToString("c", CultureInfo.InvariantCulture),
         decimal d => CliOutputFormat.NormalizeDecimal(d),
         Enum e => e.ToString(),
         Guid g => g.ToString(),
         _ => value,
     };
 
-    private sealed class ProgressHandle(CliOutputBase output, string id, string? label, double? total, double? value) : IQdProgress
+    private sealed class ProgressHandle(CliOutputBase output, string id, string? label, double? total, double? value) : ICliProgress
     {
         private string? _label = label;
         private double? _value = value;
@@ -422,7 +422,7 @@ public abstract class CliOutputBase : ICliOutput
         public void Fail(string? label = null)
         {
             if (label != null) _label = label;
-            output.Emit(new ProgressOutput { Id = Id, Label = _label, Value = _value, Total = total, Done = true, Tone = QdTones.Error });
+            output.Emit(new ProgressOutput { Id = Id, Label = _label, Value = _value, Total = total, Done = true, Tone = CliTones.Error });
         }
     }
 }

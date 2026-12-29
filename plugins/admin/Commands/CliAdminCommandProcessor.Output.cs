@@ -130,7 +130,7 @@ public sealed partial class CliAdminCommandProcessor
     /// <summary>The callout of a change that runs after a restart.</summary>
     private const string RestartTitle = "Restart required";
     private const string RestartText = "Restart the server to apply it: admin restart (or the Console).";
-    private static QdAction RestartAction => new() { Label = "Restart", Command = "admin restart" };
+    private static CliAction RestartAction => new() { Label = "Restart", Command = "admin restart" };
 
     /// <summary>Whether the server can restart itself (the <c>admin restart</c> command exists).</summary>
     private static bool CanRestart(IServiceProvider services) =>
@@ -143,15 +143,15 @@ public sealed partial class CliAdminCommandProcessor
     /// <summary>Tones of the status of a plugin in the plugin store (search, info).</summary>
     private static readonly Dictionary<string, string> StoreStatusTones = new()
     {
-        ["installed"] = QdTones.Success,
-        ["update available"] = QdTones.Warning,
-        ["installable"] = QdTones.Info,
-        ["blocked"] = QdTones.Error,
-        ["in code"] = QdTones.Muted,
+        ["installed"] = CliTones.Success,
+        ["update available"] = CliTones.Warning,
+        ["installable"] = CliTones.Info,
+        ["blocked"] = CliTones.Error,
+        ["in code"] = CliTones.Muted,
     };
 
     /// <summary>Writes the actions when there are some.</summary>
-    private static void WriteActions(ICliOutput output, List<QdAction> actions)
+    private static void WriteActions(ICliOutput output, List<CliAction> actions)
     {
         if (actions.Count > 0) output.Actions(actions);
     }

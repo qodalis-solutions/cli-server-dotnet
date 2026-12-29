@@ -140,8 +140,8 @@ public sealed class CliPortalCommandProcessor : CliCommandProcessor, ICliOutputC
             new() { Key = "Portal", Value = (string?)site["path"] },
             new()
             {
-                Key = "Site", Value = found ? "found" : "not found", Type = QdColumnTypes.Status,
-                Tones = new() { ["found"] = QdTones.Success, ["not found"] = QdTones.Error },
+                Key = "Site", Value = found ? "found" : "not found", Type = CliColumnTypes.Status,
+                Tones = new() { ["found"] = CliTones.Success, ["not found"] = CliTones.Error },
             },
         };
         if (found)
@@ -177,7 +177,7 @@ public sealed class CliPortalCommandProcessor : CliCommandProcessor, ICliOutputC
             new() { Key = "footerLinks", Value = DescribeLinks(status["footerLinks"]!.AsArray()) },
         });
         output.Callout("info", BrandingHint);
-        output.Actions([new QdAction { Label = "Branding", Command = "config get portal.branding" }]);
+        output.Actions([new CliAction { Label = "Branding", Command = "config get portal.branding" }]);
     }
 
     /// <summary><c>portal</c> alone: the status.</summary>

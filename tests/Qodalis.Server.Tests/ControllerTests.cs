@@ -57,7 +57,7 @@ public class ControllerTests
             CancellationToken.None) as OkObjectResult;
 
         Assert.NotNull(result);
-        var response = result.Value as Qodalis.Server.Models.QdServerResponse;
+        var response = result.Value as Qodalis.Server.Models.CliServerResponse;
         Assert.NotNull(response);
         Assert.Equal(0, response.ExitCode);
     }
@@ -71,7 +71,7 @@ public class ControllerTests
             CancellationToken.None) as OkObjectResult;
 
         Assert.NotNull(result);
-        var response = result.Value as Qodalis.Server.Models.QdServerResponse;
+        var response = result.Value as Qodalis.Server.Models.CliServerResponse;
         Assert.NotNull(response);
         Assert.Equal(1, response.ExitCode);
     }

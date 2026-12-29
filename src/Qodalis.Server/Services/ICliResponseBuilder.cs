@@ -1,7 +1,7 @@
 namespace Qodalis.Server.Services;
 
 /// <summary>
-/// Builder for constructing a <see cref="Models.QdServerResponse"/> with multiple output blocks.
+/// Builder for constructing a <see cref="Models.CliServerResponse"/> with multiple output blocks.
 /// </summary>
 public interface ICliResponseBuilder
 {
@@ -47,5 +47,5 @@ public interface ICliResponseBuilder
 
     /// <summary>Builds and returns the final response.</summary>
     /// <returns>The constructed response.</returns>
-    Models.QdServerResponse Build();
+    Models.CliServerResponse Build();
 }

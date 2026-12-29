@@ -27,15 +27,15 @@ public static class CliOutputFormat
 
         switch (type)
         {
-            case QdColumnTypes.Number:
+            case CliColumnTypes.Number:
                 return IsNumber(value) ? JsNumber(ToDouble(value), value) : JsString(value);
-            case QdColumnTypes.Bytes:
+            case CliColumnTypes.Bytes:
                 return IsNumber(value) ? Bytes(ToDouble(value), value) : JsString(value);
-            case QdColumnTypes.Duration:
+            case CliColumnTypes.Duration:
                 return IsNumber(value) ? Duration(ToDouble(value)) : JsString(value);
-            case QdColumnTypes.Bool:
+            case CliColumnTypes.Bool:
                 return value is bool b ? (b ? "yes" : "no") : JsString(value);
-            case QdColumnTypes.Link:
+            case CliColumnTypes.Link:
                 if (value is IDictionary<string, object?> link
                     && link.TryGetValue("url", out var url) && url is string u)
                 {
@@ -44,7 +44,7 @@ public static class CliOutputFormat
                         : u;
                 }
                 return JsString(value);
-            case QdColumnTypes.Tags:
+            case CliColumnTypes.Tags:
                 return value is IList<object?> tags
                     ? string.Join(", ", tags.Select(JsString))
                     : JsString(value);
@@ -200,7 +200,7 @@ public static class CliOutputFormat
                 }
             case IEnumerable enumerable:
                 return enumerable.Cast<object?>().Select(Normalize).ToList();
-            case QdLinkValue link:
+            case CliLinkValue link:
                 return new Dictionary<string, object?> { ["text"] = link.Text, ["url"] = link.Url };
             default:
                 return value;
@@ -216,6 +216,6 @@ public static class CliOutputFormat
 /// <summary>A link cell or entry value with a text: <c>{ "text": "Docs", "url": "https://..." }</c>.</summary>
 /// <param name="Text">The text shown.</param>
 /// <param name="Url">The URL.</param>
-public sealed record QdLinkValue(
+public sealed record CliLinkValue(
     [property: System.Text.Json.Serialization.JsonPropertyName("text")] string Text,
     [property: System.Text.Json.Serialization.JsonPropertyName("url")] string Url);

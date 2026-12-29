@@ -44,13 +44,13 @@ public sealed class CliNotificationsCommandProcessor : CliCommandProcessor, ICli
 
     private static string ShortTime(string iso) => iso.Replace('T', ' ')[..Math.Min(16, iso.Length)];
 
-    private static readonly Dictionary<string, string> StateTones = new() { ["unread"] = QdTones.Accent, ["read"] = QdTones.Muted };
+    private static readonly Dictionary<string, string> StateTones = new() { ["unread"] = CliTones.Accent, ["read"] = CliTones.Muted };
 
     private static readonly Dictionary<string, string> SeverityTones = new()
     {
-        [QdNotificationSeverities.Info] = QdTones.Info,
-        [QdNotificationSeverities.Warning] = QdTones.Warning,
-        [QdNotificationSeverities.Error] = QdTones.Error,
+        [QdNotificationSeverities.Info] = CliTones.Info,
+        [QdNotificationSeverities.Warning] = CliTones.Warning,
+        [QdNotificationSeverities.Error] = CliTones.Error,
     };
 
     /// <summary>An error text, exit code 1.</summary>
@@ -114,8 +114,8 @@ public sealed class CliNotificationsCommandProcessor : CliCommandProcessor, ICli
                 Col.Text("Title"),
                 Col.Text("Message"),
                 Col.Code("ID"),
-            ], new QdTableOptions { RowCommand = row => $"notifications read {((object?[])row)[5]}" });
-            if (list.UnreadCount > 0) output.Actions([new QdAction { Label = "Mark all read", Command = "notifications read --all" }]);
+            ], new CliTableOptions { RowCommand = row => $"notifications read {((object?[])row)[5]}" });
+            if (list.UnreadCount > 0) output.Actions([new CliAction { Label = "Mark all read", Command = "notifications read --all" }]);
             return Task.FromResult(0);
         }
     }
