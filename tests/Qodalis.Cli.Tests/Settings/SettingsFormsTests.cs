@@ -165,7 +165,8 @@ public sealed class SettingsFormsTests
         var r = await MakeAsync(TasksPluginEntry.Settings, new() { ["time-zones"] = ["Europe/Chisinau", "UTC"] });
         Assert.NotEmpty((await r.Errors("""{"timeZone":"Mars/Phobos"}""")) ["timeZone"]);
         await r.Update("""{"timeZone":"Europe/Chisinau"}""");
-        await r.Update("""{"timeZone":"Asia/Calcutta"}""");
+        // an alias, where the system's zone data has the old names (some Linux images ship them in a separate package)
+        if (TimeZoneInfo.TryFindSystemTimeZoneById("Asia/Calcutta", out _)) await r.Update("""{"timeZone":"Asia/Calcutta"}""");
         await r.Update("""{"timeZone":null}""");
     }
 
