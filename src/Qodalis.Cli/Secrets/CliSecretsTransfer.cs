@@ -56,7 +56,8 @@ public sealed class CliSecretExportItem
         return new CliSecretExportItem
         {
             Name = n,
-            Environment = Text("environment"),
+            // An empty environment is no environment (a base record), as in Node
+            Environment = Text("environment") is { Length: > 0 } environment ? environment : null,
             Type = Text("type") ?? CliSecretTypes.Text,
             Fields = o["fields"] as JsonObject ?? [],
             Description = Text("description"),

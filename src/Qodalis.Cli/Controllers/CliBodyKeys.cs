@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 
 namespace Qodalis.Cli.Controllers;
 
@@ -16,5 +18,65 @@ internal static class CliBodyKeys
     {
         var key = body.Select(p => p.Key).FirstOrDefault(k => !allowed.Contains(k, StringComparer.Ordinal));
         return key == null ? null : (key, $"{JsonSerializer.Serialize(key)} is not a field of this request: it takes {string.Join(", ", allowed)}");
+    }
+
+    /// <summary>The first key that an object of <paramref name="text"/> holds twice (at any depth); null when there is none or the text is not JSON.</summary>
+    public static string? DuplicateKey(string text)
+    {
+        try
+        {
+            var reader = new Utf8JsonReader(System.Text.Encoding.UTF8.GetBytes(text), new JsonReaderOptions { CommentHandling = JsonCommentHandling.Disallow });
+            var objects = new Stack<HashSet<string>?>();
+            while (reader.Read())
+            {
+                switch (reader.TokenType)
+                {
+                    case JsonTokenType.StartObject: objects.Push(new HashSet<string>(StringComparer.Ordinal)); break;
+                    case JsonTokenType.StartArray: objects.Push(null); break;
+                    case JsonTokenType.EndObject:
+                    case JsonTokenType.EndArray: objects.Pop(); break;
+                    case JsonTokenType.PropertyName:
+                        var key = reader.GetString()!;
+                        if (objects.Peek() is { } seen && !seen.Add(key)) return key;
+                        break;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Not JSON: the parser that follows says so
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// The JSON object of a request body: empty text is an empty object, anything that is not an object is null; a key held twice is
+    /// refused with <see cref="CliDuplicateKeyException"/> (parsing would otherwise throw on the first access, or keep one of the two values).
+    /// </summary>
+    public static JsonObject? ParseObject(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return [];
+        if (DuplicateKey(text) is { } key) throw new CliDuplicateKeyException(key);
+        try { return JsonNode.Parse(text) as JsonObject; }
+        catch (JsonException) { return null; }
+    }
+}
+
+/// <summary>A request body holds a key twice.</summary>
+public sealed class CliDuplicateKeyException(string key) : Exception($"{JsonSerializer.Serialize(key)} is given twice in the request body: a key can appear only once")
+{
+    public string Key { get; } = key;
+}
+
+/// <summary>Answers a <see cref="CliDuplicateKeyException"/> with 400 <c>invalid</c> that names the key.</summary>
+[AttributeUsage(AttributeTargets.Class)]
+internal sealed class CliDuplicateKeyFilterAttribute : ExceptionFilterAttribute
+{
+    public override void OnException(ExceptionContext context)
+    {
+        if (context.Exception is not CliDuplicateKeyException e) return;
+        var body = new JsonObject { ["error"] = e.Message, ["code"] = "invalid", ["fields"] = new JsonObject { [e.Key] = "is given twice" } };
+        context.Result = new ContentResult { StatusCode = 400, ContentType = "application/json", Content = body.ToJsonString() };
+        context.ExceptionHandled = true;
     }
 }

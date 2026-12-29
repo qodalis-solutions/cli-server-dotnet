@@ -258,7 +258,7 @@ public sealed partial class CliSecrets
         foreach (var p in new[] { from, to })
             if (CliSecretConstants.FolderPathProblem(p) is { } problem) throw new CliSecretValueException(problem);
         if (to == from || to.StartsWith($"{from}/", StringComparison.Ordinal)) throw new CliSecretValueException("the new path cannot be the folder itself or inside it");
-        if (CliSecretConstants.ReservedFirstSegments.Contains(to.Split('/')[0])) throw new CliSecretValueException($"{to.Split('/')[0]} is the name of a route of the API: a folder cannot be moved to a path that starts with it");
+        if (CliSecretConstants.ReservedFirstSegments.Contains(to.Split('/')[0], StringComparer.OrdinalIgnoreCase)) throw new CliSecretValueException($"{to.Split('/')[0]} is the name of a route of the API: a folder cannot be moved to a path that starts with it");
         var crossing = (_mountHost?.Overlapping(from) ?? []).Concat(_mountHost?.Overlapping(to) ?? []).ToList();
         if (crossing.Count > 0) throw new CliSecretException("mounted", $"the folder {from} or {to} holds or is inside the mount {crossing[0]}: a mount's folder cannot be renamed or moved");
         bool Inside(string name) => name.StartsWith($"{from}/", StringComparison.Ordinal);
