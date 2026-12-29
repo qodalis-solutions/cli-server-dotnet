@@ -94,4 +94,24 @@ public sealed class OfficialPluginsUpgradeTests : IDisposable
         await RunAsync(Start(), third, notifications);
         Assert.Empty(third.Asked);
     }
+
+    [Fact]
+    public void ABrokenInstalledFile_IsLoggedAndLeftAsItIs_AndAGoodOneIsRewrittenThroughATemporaryFile()
+    {
+        var dir = Path.Combine(_dir, "server-plugins");
+        Directory.CreateDirectory(dir);
+        var installed = Path.Combine(dir, "installed.json");
+        File.WriteAllText(installed, "{\"plugins\": [{\"name\": \"weather\", \"pack");
+        var lines = new List<string>();
+        var pending = QdPluginUpgrade.Prepare(dir, lines.Add);
+        Assert.Empty(pending);
+        Assert.Contains(lines, l => l.Contains("installed.json") && l.Contains("could not be read"));
+        Assert.Equal("{\"plugins\": [{\"name\": \"weather\", \"pack", File.ReadAllText(installed));
+
+        WriteInstalled30();
+        var moved = QdPluginUpgrade.Prepare(dir, _ => { });
+        Assert.Equal(3, moved.Count);
+        Assert.Empty(JsonNode.Parse(File.ReadAllText(installed))!["plugins"]!.AsArray());
+        Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
+    }
 }

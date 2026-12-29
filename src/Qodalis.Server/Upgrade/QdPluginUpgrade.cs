@@ -32,6 +32,7 @@ public static class QdPluginUpgrade
     public static IReadOnlyList<QdPendingPluginUpgrade> Prepare(string pluginsDir, Action<string>? log = null)
     {
         var installed = Path.Combine(pluginsDir, "installed.json");
+        log ??= line => Console.Error.WriteLine(line);
         var pending = ReadPending(pluginsDir).ToList();
         if (File.Exists(installed))
         {
@@ -42,6 +43,8 @@ public static class QdPluginUpgrade
             }
             catch (Exception ex) when (ex is JsonException or IOException)
             {
+                // Not read: the file and the plugins in it stay as they are, and the next start tries again
+                log($"[qd-upgrade] {installed} could not be read ({ex.Message}); the installed plugins are left as they are and the upgrade of them waits for a start that can read it");
                 return pending;
             }
             if (root?["plugins"] is JsonArray plugins)
@@ -68,12 +71,12 @@ public static class QdPluginUpgrade
                             // left for the sweep of stale folders at the next start
                         }
                     }
-                    (log ?? (line => Console.Error.WriteLine(line)))($"[qd-upgrade] the official plugin {name} ({package} {version}) is reinstalled as {renamed} (3.1.0)");
+                    log($"[qd-upgrade] the official plugin {name} ({package} {version}) is reinstalled as {renamed} (3.1.0)");
                 }
                 if (moved)
                 {
                     WritePending(pluginsDir, pending);
-                    File.WriteAllText(installed, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n", new UTF8Encoding(false));
+                    WriteAtomically(installed, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
                 }
             }
         }
@@ -111,7 +114,22 @@ public static class QdPluginUpgrade
         {
             ["name"] = p.Name, ["oldPackage"] = p.OldPackage, ["oldVersion"] = p.OldVersion, ["newPackage"] = p.NewPackage,
         }).ToArray());
-        File.WriteAllText(file, new JsonObject { ["plugins"] = plugins }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n", new UTF8Encoding(false));
+        WriteAtomically(file, new JsonObject { ["plugins"] = plugins }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+    }
+
+    /// <summary>Writes <paramref name="text"/> to a temporary file in the same folder and moves it over <paramref name="file"/>: a crash leaves the old file or the new one, never half of one.</summary>
+    private static void WriteAtomically(string file, string text)
+    {
+        var temp = $"{file}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temp, text, new UTF8Encoding(false));
+            File.Move(temp, file, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
     }
 
     /// <summary>
