@@ -171,4 +171,13 @@ public sealed class SecretsReviewVisibilityTests : IAsyncLifetime
         Assert.Equal(404, Status(await _h.Get("/prod/locked/-/activity", _outsider)));
         foreach (var e in await _h.AuditAsync(4)) if (e.Event == "secrets.create") Assert.NotNull(e.Properties?["secret"]);
     }
+
+    [Fact]
+    public async Task AFolderBodyWithRulesNull_ChangesNoRules_AWriterMayChangeTheDescriptionAndTheRulesStay()
+    {
+        var put = await _h.Host.PutAsync("secrets/-/folders/prod", _writer, new { description = "Production", rules = (object?)null });
+        Assert.Equal(200, Status(put));
+        Assert.Equal(3, _h.Vault.FolderRecords().First(f => f.Path == "prod").Rules.Count);
+        Assert.Equal(403, Status(await _h.Host.PutAsync("secrets/-/folders/prod", _writer, new { rules = Array.Empty<object>() })));
+    }
 }

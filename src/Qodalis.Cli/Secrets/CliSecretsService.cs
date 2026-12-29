@@ -924,6 +924,8 @@ public sealed partial class CliSecrets : ICliSecrets
         next.History = history.Count > 0 ? history : null;
         await _options.Store.PutAsync(next, record.Version);
         _records[name] = next;
+        Emit(name, CliSecretChange.Set, next.Owner, next.Managed);
+        _options.PublishKind?.Invoke(name, CliSecretChange.Set, "metadata");
         return true;
     });
 

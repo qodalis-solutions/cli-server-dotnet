@@ -190,6 +190,11 @@ public static class CliSecretsTransferPlans
         foreach (var item in ordered)
         {
             var key = CliSecretRuleKinds.KeyOf(item.Name, item.Environment);
+            if (item.Problem != null)
+            {
+                plan.Rows.Add(new CliSecretTransferRow(item.Name, item.Environment, "invalid", item.Problem, CliSecretTypes.Text, []));
+                continue;
+            }
             var type = item.Type;
             var fields = item.Fields;
             var input = new CliSecretPut
