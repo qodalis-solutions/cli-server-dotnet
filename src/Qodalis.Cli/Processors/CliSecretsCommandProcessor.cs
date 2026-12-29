@@ -97,7 +97,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
         return [.. list.Select(entry => entry.IndexOf("=@", StringComparison.Ordinal) is var at and >= 0 ? (entry[..at], (string?)entry[(at + 2)..]) : (entry, null))];
     }
 
-    private static string? NameOf(CliProcessCommand command, ICliOutput output, string usage)
+    private static string? NameOf(CliProcessCommand command, ICliOutput output, string usage, bool allowEnv = true)
     {
         var name = Text(command, "name") ?? CliValueHelpers.GetPositionals(command).FirstOrDefault();
         if (string.IsNullOrEmpty(name))
@@ -111,7 +111,13 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             return null;
         }
         var (env, bad) = EnvArg(command, output);
-        return bad ? null : CliSecretRuleKinds.KeyOf(name, env);
+        if (bad) return null;
+        if (env != null && !allowEnv)
+        {
+            Fail(output, "rules belong to the secret, not to one of its environments");
+            return null;
+        }
+        return CliSecretRuleKinds.KeyOf(name, env);
     }
 
     /// <summary><c>--env &lt;name&gt;</c>: none without it, an error line (and Bad) when it is not an environment name.</summary>
@@ -396,9 +402,14 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             var view = api.View();
             var info = await view.DescribeAsync(name);
             if (info == null) return Fail(output, $"no secret {Printable(name)}");
+            if (!view.Can(name, CliSecretRuleKinds.Reveal)) return Fail(output, $"you may not reveal {Printable(CliSecretRuleKinds.SplitKey(name).Name)}");
+            // The slot of the limit the routes share
+            if (api.Reveals.Reserve(api.Actor) == null) return Fail(output, "too many reveals: wait a moment");
             var value = await view.GetAsync(name, field, exact: true);
             if (value == null) return Fail(output, info.Readable ? $"{Printable(name)} has no field {Printable(field)}" : $"{Printable(name)} cannot be read with this server's keys (it needs {info.Kid})");
-            api.AuditQuietly("secrets.reveal", $"{name}{(field != null ? $"#{field}" : "")}: {reason}");
+            // The value leaves only when the reveal is on record
+            try { await api.AuditAsync("secrets.reveal", $"{name}{(field != null ? $"#{field}" : "")}: {reason}"); }
+            catch (Exception) { return Fail(output, "the reveal could not be audited, so the value is not returned"); }
             output.Text(Flag(command, "json") ? new JsonObject { ["value"] = value }.ToJsonString() : value);
             return 0;
         }
@@ -866,7 +877,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
 
         protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
         {
-            var name = NameOf(command, output, "secrets rules <name> [--rule kind:id=actions] [--clear] [--no-inherit]");
+            var name = NameOf(command, output, "secrets rules <name> [--rule kind:id=actions] [--clear] [--no-inherit]", allowEnv: false);
             if (name == null) return 1;
             var (rules, bad) = ParseRules(command, output);
             if (bad) return 1;
@@ -893,6 +904,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
     {
         public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
         [
+            EnvParameter,
             NameParameter,
             P("check", "Ask for one subject: user:ann, group:dev, token:<id>, plugin:<id>, flow:<id>"),
             P("action", $"The action asked about: {string.Join(", ", CliSecretRuleKinds.Actions)} (default read)"),
@@ -1067,6 +1079,9 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             if (items.Count == 0) return Fail(output, "there is nothing to export");
             var plain = new JsonObject { ["format"] = 1, ["exportedAt"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture), ["items"] = new JsonArray([.. items.Select(i => (JsonNode?)i.ToJson())]) };
             var file = await CliSecretTransfer.SealExportFileAsync(plain.ToJsonString(), passphrase);
+            var details = $"{items.Count} secret(s){(skipped > 0 ? $", {skipped} unreadable left out" : "")}{(paths is { Count: > 0 } ? $", paths {string.Join(' ', paths)}" : "")}{(history ? ", with history" : "")}";
+            try { await api.AuditAsync("secrets.export", details); }
+            catch (Exception) { return Fail(output, "the export could not be audited, so the file is not written"); }
             Directory.CreateDirectory(dir);
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var day = DateTime.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
@@ -1075,7 +1090,6 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
             if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
             await using (var stream = new FileStream(Path.Combine(dir, name), options)) await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(file));
-            api.AuditQuietly("secrets.export", $"{items.Count} secret(s){(skipped > 0 ? $", {skipped} unreadable left out" : "")}{(paths is { Count: > 0 } ? $", paths {string.Join(' ', paths)}" : "")}{(history ? ", with history" : "")}");
             if (Flag(command, "json")) output.Text(new JsonObject { ["count"] = items.Count, ["skipped"] = skipped, ["file"] = name }.ToJsonString());
             else output.Success($"Exported {items.Count} secret(s) to {name} in the secrets-input folder. Keep the passphrase: without it the file cannot be opened.");
             return 0;
