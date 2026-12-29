@@ -95,10 +95,19 @@ public sealed class CliConnections : ICliConnections, IDisposable
             _timer = new Timer(_ => _ = RefreshQuietlyAsync(), null, _options.RefreshInterval, _options.RefreshInterval);
     }
 
+    /// <summary>What a log call may say about a failure: the message without the vault's values, the literals of the code connections and any password or connection string in it.</summary>
+    private string Safe(Exception e)
+    {
+        string?[] literals;
+        lock (_gate)
+            literals = [.. _externals.Values.SelectMany(x => x.Secrets.Values).Select(v => v is JsonValue jv && jv.TryGetValue<string>(out var s) ? s : null)];
+        return CliLogSafe.MessageWith(e, _options.Secrets, literals);
+    }
+
     private async Task RefreshQuietlyAsync()
     {
         try { await RefreshAsync(); }
-        catch (Exception e) { _options.Logger.LogWarning("connections: refresh failed: {Error}", e.Message); }
+        catch (Exception e) { _options.Logger.LogWarning("connections: refresh failed: {Error}", Safe(e)); }
     }
 
     /// <summary>Reads the store again (writes of other copies) and announces what differs.</summary>
@@ -143,7 +152,7 @@ public sealed class CliConnections : ICliConnections, IDisposable
         foreach (var listener in listeners)
         {
             try { listener(name, change); }
-            catch (Exception e) { _options.Logger.LogWarning("connections: a change listener failed: {Error}", e.Message); }
+            catch (Exception e) { _options.Logger.LogWarning("connections: a change listener failed: {Error}", Safe(e)); }
         }
     }
 
@@ -433,7 +442,7 @@ public sealed class CliConnections : ICliConnections, IDisposable
             if (OperatingSystem.IsWindows()) Directory.CreateDirectory(folder);
             else Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
-        catch (Exception e) { _options.Logger.LogWarning("connections: could not create {Folder}: {Error}", folder, e.Message); }
+        catch (Exception e) { _options.Logger.LogWarning("connections: could not create {Folder}: {Error}", folder, Safe(e)); }
     }
 
     // Usage

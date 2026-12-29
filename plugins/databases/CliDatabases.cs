@@ -231,7 +231,7 @@ public sealed class CliDatabases : IDisposable
             catch (Exception ex)
             {
                 // The entry carries the failure (a connection that did not open); a probe that was cancelled says nothing
-                _logger?.LogDebug(ex, "databases: the start-up probe of {Database} did not open a session", runner.Name);
+                _logger?.LogDebug("databases: the start-up probe of {Database} did not open a session: {Type}: {Error}", runner.Name, ex.GetType().Name, CliLogSafe.Message(ex));
             }
         }));
     }
@@ -466,7 +466,7 @@ public sealed class CliDatabases : IDisposable
             }
             catch (Exception ex)
             {
-                _logger?.LogWarning(ex, "Could not write the audit entry of migration run {Run}", run.Id);
+                _logger?.LogWarning("Could not write the audit entry of migration run {Run}: {Type}: {Error}", run.Id, ex.GetType().Name, CliLogSafe.Message(ex));
             }
         }
         return run;

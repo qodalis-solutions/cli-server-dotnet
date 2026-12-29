@@ -176,6 +176,11 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
     private string MarkerQueue(string group) => $"{Exchange}.paused.{group}";
     private string InstanceQueue => $"{Exchange}.instance.{_host!.InstanceId}";
 
+    /// <summary>What a log call may say about a failure: the message cut, without credentials (the broker URL, connection strings, keys). The exception itself is never passed to the log.</summary>
+    private string Safe(Exception e) => Qodalis.Cli.Secrets.CliLogSafe.Scrub(Cut(e), [_o.Url]);
+
+    private string Safe(string text) => Qodalis.Cli.Secrets.CliLogSafe.Scrub(text, [_o.Url]);
+
     private static string Cut(Exception e) => e.Message.Length > MaxErrorChars ? e.Message[..MaxErrorChars] : e.Message;
 
     // ------------------------------------------------------------------ connection
@@ -235,8 +240,8 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         }
         catch (Exception ex)
         {
-            var message = $"the events broker is not reachable: {Cut(ex)}";
-            _host?.LogWarning(message, ex);
+            var message = $"the events broker is not reachable: {Safe(ex)}";
+            _host?.LogWarning(message);
             _host?.HealthFailing(message);
             await TeardownAsync(connection);
             ScheduleReconnect();
@@ -343,7 +348,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             }
             catch (Exception ex)
             {
-                _host?.LogWarning($"opening the channel of {what} again failed: {ex.Message}", ex);
+                _host?.LogWarning($"opening the channel of {what} again failed: {Safe(ex)}");
                 RestoreLater(what, restore);
             }
         });
@@ -540,7 +545,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
                             // one bad message never ends the loop
-                            _host?.LogWarning($"a broadcast message could not be processed: {Cut(ex)}", ex);
+                            _host?.LogWarning($"a broadcast message could not be processed: {Safe(ex)}");
                         }
                         finally
                         {
@@ -583,7 +588,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         }
         catch (Exception ex)
         {
-            _host.LogWarning($"a broadcast subscriber failed for {e.Type}: {Cut(ex)}", ex);
+            _host.LogWarning($"a broadcast subscriber failed for {e.Type}: {Safe(ex)}");
         }
     }
 
@@ -735,7 +740,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         }
         catch (Exception ex)
         {
-            _host?.LogWarning($"a message of {runtime.Group.Name} could not be processed: {Cut(ex)}", ex);
+            _host?.LogWarning($"a message of {runtime.Group.Name} could not be processed: {Safe(ex)}");
             Track(DeadRawAsync(runtime, channel, ea, "unprocessable message"));
         }
     }
@@ -968,7 +973,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             if (attempts >= group.MaxAttempts)
             {
                 await ToQueueAsync(DeadQueue(group.Name), ea.Body, ea.BasicProperties, headers);
-                _host?.LogError($"event {e.Type} ({e.Id}) is a dead letter of {group.Name}: {text}", error);
+                _host?.LogError($"event {e.Type} ({e.Id}) is a dead letter of {group.Name}: {Safe(text)}");
             }
             else
             {
@@ -979,7 +984,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         catch (Exception ex)
         {
             // The broker did not take it: it stays with the broker and is delivered again
-            _host?.LogWarning($"could not move the failed delivery of {e.Type} to its retry queue: {ex.Message}", ex);
+            _host?.LogWarning($"could not move the failed delivery of {e.Type} to its retry queue: {Safe(ex)}");
             // Not at once: a broker that refuses the republish would hand the message back in a hot loop
             await Task.Delay(_o.RequeueDelay, _o.Time);
             await NackAsync(channel, ea);
@@ -998,7 +1003,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         {
             await ToQueueAsync(DeadQueue(runtime.Group.Name), ea.Body, ea.BasicProperties, headers);
             await AckAsync(channel, ea);
-            _host?.LogWarning($"a message for {runtime.Group.Name} went to its dead queue: {error}");
+            _host?.LogWarning($"a message for {runtime.Group.Name} went to its dead queue: {Safe(error)}");
         }
         catch (Exception)
         {
@@ -1030,7 +1035,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _host?.LogWarning($"reading the queues of {r.Group.Name} failed: {ex.Message}", ex);
+                    _host?.LogWarning($"reading the queues of {r.Group.Name} failed: {Safe(ex)}");
                 }
             }
             groups.Add(new CliEventGroupStats
@@ -1145,7 +1150,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // the queue does not exist: nothing to purge (a failed purge closes the channel; the watch reopens everything)
-                _host?.LogWarning($"purging {queue} failed: {ex.Message}", ex);
+                _host?.LogWarning($"purging {queue} failed: {Safe(ex)}");
             }
         }
         return purged;
@@ -1191,7 +1196,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _host?.LogWarning($"announcing the group change failed: {ex.Message}", ex);
+            _host?.LogWarning($"announcing the group change failed: {Safe(ex)}");
         }
         return true;
     }
@@ -1205,7 +1210,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _host?.LogWarning($"applying a group change failed: {ex.Message}", ex);
+            _host?.LogWarning($"applying a group change failed: {Safe(ex)}");
         }
     }
 
@@ -1233,7 +1238,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _host?.LogWarning($"reading the paused state of {name} failed: {ex.Message}", ex);
+            _host?.LogWarning($"reading the paused state of {name} failed: {Safe(ex)}");
             return false;
         }
         lock (_lock)
@@ -1263,7 +1268,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _host?.LogWarning($"applying the state of {runtime.Group.Name} failed: {ex.Message}", ex);
+                _host?.LogWarning($"applying the state of {runtime.Group.Name} failed: {Safe(ex)}");
             }
         }
     }
@@ -1348,7 +1353,7 @@ public sealed class RabbitEventTransport : ICliEventTransport, ICliEventIdle, IA
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _host?.LogWarning($"could not settle a dead letter of {group}: {ex.Message}", ex);
+                    _host?.LogWarning($"could not settle a dead letter of {group}: {Safe(ex)}");
                 }
             }
         }

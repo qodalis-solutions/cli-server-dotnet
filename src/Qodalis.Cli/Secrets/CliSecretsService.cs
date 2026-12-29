@@ -91,7 +91,10 @@ public sealed class CliSecrets : ICliSecrets
         finally { Interlocked.Exchange(ref _refreshing, 0); }
     }
 
-    private void Warn(string text) => Log.LogWarning("{Text}", text);
+    private void Warn(string text) => Log.LogWarning("{Text}", CliLogSafe.ScrubWith(text, this, null));
+
+    /// <summary>The values the vault holds in memory (what a log call must not carry).</summary>
+    internal string[] ValueSnapshot() => [.. _values.Values];
 
     private void WarnGenerated() => Warn(_options.Store.Shared
         ? "secrets: the master key was generated and sits in the data folder, which copies sharing this settings store do not share: set QCLI_SECRETS_KEY; the vault is read-only until then"

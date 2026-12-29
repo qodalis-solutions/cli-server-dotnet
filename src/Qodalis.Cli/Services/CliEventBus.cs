@@ -910,8 +910,10 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
     {
         public string InstanceId => bus.InstanceId;
         public Task DeliverBroadcastAsync(CliEvent e, CancellationToken ct = default) => bus.DeliverFromOtherCopyAsync(e, ct);
-        public void LogWarning(string message, Exception? error = null) => bus._logger.LogWarning(error, "{Message}", message);
-        public void LogError(string message, Exception? error = null) => bus._logger.LogError(error, "{Message}", message);
+        public void LogWarning(string message, Exception? error = null) => bus._logger.LogWarning("{Message}", Safe(message, error));
+        public void LogError(string message, Exception? error = null) => bus._logger.LogError("{Message}", Safe(message, error));
+        /// <summary>A transport reports with a message and the exception its driver threw, whose text can quote a broker URL or a connection string: the log gets the scrubbed message and the exception's type and scrubbed message, never the object.</summary>
+        private static string Safe(string message, Exception? error) => Qodalis.Cli.Secrets.CliLogSafe.Scrub(message) + (error == null ? "" : $" ({error.GetType().Name}: {Qodalis.Cli.Secrets.CliLogSafe.Message(error)})");
         public void HealthOk() => bus.EventsOk();
         public void HealthFailing(string message) => bus.EventsFailed(message);
         public void Observe(string group, CliEventDelivery outcome, CliEvent e, string? error = null) => bus.Observe(group, outcome, e, error);

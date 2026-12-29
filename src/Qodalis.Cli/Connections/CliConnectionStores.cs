@@ -61,7 +61,7 @@ public sealed class JsonFileConnectionStore(string file, ILogger? logger = null)
                 var aside = $"{File}.corrupt-{DateTime.UtcNow:yyyy-MM-ddTHH-mm-ss-fffZ}";
                 System.IO.File.Move(File, aside);
                 doc = (new OrderedDictionary<string, CliStoredConnection>(), new Dictionary<string, string>(), new List<string>());
-                logger?.LogWarning("{Text}", $"connections file {File} is corrupt ({e.Message}); moved to {Path.GetFileName(aside)}, starting empty");
+                logger?.LogWarning("{Text}", $"connections file {File} is corrupt ({Qodalis.Cli.Secrets.CliLogSafe.Scrub(e.Message)}); moved to {Path.GetFileName(aside)}, starting empty");
             }
         }
         _doc = doc;
