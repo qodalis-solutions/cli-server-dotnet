@@ -31,7 +31,7 @@ public sealed record CliPluginVersion(long Major, long Minor, long Patch, IReadO
 public sealed record CliPluginVersionBound(string Op, CliPluginVersion Version);
 
 /// <summary>A parsed range: every bound must hold (<see cref="Any"/>: every version).</summary>
-public sealed record CliPluginVersionRange(bool Any, IReadOnlyList<CliPluginVersionBound> Bounds);
+public sealed record CliPluginVersionRange(bool Any, IReadOnlyList<CliPluginVersionBound> Bounds, IReadOnlyList<CliPluginVersionRange>? Or = null);
 
 /// <summary>The four fields as a package or an entry declares them; null: not declared (an earlier source's value stays).</summary>
 public sealed class CliPluginDependencyDeclaration
@@ -306,11 +306,26 @@ public static partial class CliPluginDependencyResolver
     /// <summary>
     /// A range: <c>*</c> or empty (anything), else comparators separated by spaces (all must hold): <c>&gt;=1.2</c>,
     /// <c>&lt;2</c>, <c>^1.2</c>, <c>~1.2</c>, <c>1.2.3</c> (exact), <c>1.2</c> (a prefix: <c>&gt;=1.2.0 &lt;1.3.0</c>).
-    /// Null when it cannot be read (<c>&gt;=1.x</c>, <c>1 || 2</c>).
+    /// Alternatives are separated by <c>||</c> (any one may hold: <c>^1.0.0-beta.30 || ^3.0.0</c>; an empty alternative is
+    /// not a range). Null when it cannot be read (<c>&gt;=1.x</c>, <c>&gt;=1.0 ||</c>).
     /// </summary>
     public static CliPluginVersionRange? ParseRange(string? range)
     {
         if (range == null) return null;
+        if (!range.Contains("||", StringComparison.Ordinal)) return ParseAlternative(range);
+        var parts = new List<CliPluginVersionRange>();
+        foreach (var part in range.Split("||"))
+        {
+            if (part.Trim().Length == 0) return null;
+            var parsed = ParseAlternative(part);
+            if (parsed == null) return null;
+            parts.Add(parsed);
+        }
+        return new CliPluginVersionRange(parts.Any(p => p.Any), parts[0].Bounds, parts.Skip(1).ToList());
+    }
+
+    private static CliPluginVersionRange? ParseAlternative(string range)
+    {
         var text = range.Trim();
         if (text.Length == 0 || text == "*") return new CliPluginVersionRange(true, []);
         var bounds = new List<CliPluginVersionBound>();
@@ -383,7 +398,8 @@ public static partial class CliPluginDependencyResolver
         if (range == null) return false;
         if (range.Any) return true;
         var v = ParseVersion(version);
-        return v != null && range.Bounds.All(b => Holds(b, v));
+        if (v == null) return false;
+        return range.Bounds.All(b => Holds(b, v)) || (range.Or ?? []).Any(alternative => Satisfies(version, alternative));
     }
 
     // ------------------------------------------------------------------------ declarations

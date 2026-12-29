@@ -784,7 +784,7 @@ public sealed class StorePluginEntry : ICliPluginEntry
 
 **Ranges.** `*` or empty (anything); comparators separated by spaces, all of which must hold: `>=1.2`, `>1.0`, `<2`,
 `<=1.2.3`, `=1.2.3`, `^1.2` (`>=1.2.0 <2.0.0`; `^0.3` = `>=0.3.0 <0.4.0`), `~1.2` (`>=1.2.0 <1.3.0`), `1.2.3` (exact),
-`1.2` (a prefix: `>=1.2.0 <1.3.0`). No `||`, no `x`. A comparator without a prerelease tag compares the release only, so
+`1.2` (a prefix: `>=1.2.0 <1.3.0`). Alternatives with `||` (`^1.0.0-beta.30 || ^3.0.0`; an empty alternative is invalid); no `x`. A comparator without a prerelease tag compares the release only, so
 `1.0.0-beta.35` satisfies `>=1.0`; one with a tag uses semver precedence (`>=1.0.0-beta.36` refuses `1.0.0-beta.35`).
 Versions are normalized first (Python's `1.0.0b35` is `1.0.0-beta.35`, a leading `v` and `+build` dropped); a version
 that cannot be read satisfies only `*`. `CliPluginDependencyResolver.Satisfies(version, range)` in
