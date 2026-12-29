@@ -597,7 +597,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
                 foreach (var e in await api.AuditEntriesAsync(name))
                 {
                     var details = e.Details ?? "";
-                    if (details != name && !details.StartsWith(name + " ", StringComparison.Ordinal) && !details.StartsWith(name + "#", StringComparison.Ordinal) && !details.StartsWith(name + ":", StringComparison.Ordinal)) continue;
+                    if (CliSecretsApi.SecretOfAudit(e) != name) continue;
                     var at = CliSecretExpiry.Iso(e.Timestamp);
                     items.Add((at, new JsonObject { ["kind"] = "audit", ["at"] = at, ["event"] = e.Event, ["actor"] = e.Actor ?? e.Username, ["details"] = details }));
                 }

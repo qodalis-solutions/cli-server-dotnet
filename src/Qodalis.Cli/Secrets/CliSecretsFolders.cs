@@ -86,6 +86,14 @@ public sealed partial class CliSecrets
         return CliSecretAccess.Evaluate(exists ? levels : levels.Skip(1), subject, action, record?.Owner, record?.Managed == true);
     }
 
+    /// <summary>The decision for a name as if it were not there yet: only the folders above it speak (what a person may create, whether or not a hidden secret has the name).</summary>
+    public CliSecretAccessDecision PermitNew(string name, CliSecretSubject subject, string action)
+    {
+        var baseName = CliSecretRuleKinds.SplitKey(name).Name;
+        if (!_ruled && subject is not CliSecretPerson { Admin: true }) return new(true, subject is CliSecretPerson ? "no_person_rules" : "baseline", []);
+        return CliSecretAccess.Evaluate(LevelsOf(baseName).Skip(1), subject, action);
+    }
+
     /// <summary>The same decision for a folder (rules of the folder and the ones above it).</summary>
     public CliSecretAccessDecision PermitFolder(string path, CliSecretSubject subject, string action)
     {

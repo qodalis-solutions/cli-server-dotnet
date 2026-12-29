@@ -28,6 +28,20 @@ public sealed class CliSecretsView(CliSecrets vault, CliSecretPerson person)
         }
     }
 
+    /// <summary>
+    /// The owner of a secret decides which plugin may use it whatever the rules say, so changing it is a change of the rules: it needs what editing the rules needs
+    /// (<c>secrets:admin</c> or the admin right on it). Where no rule applies there is nothing to get around.
+    /// </summary>
+    private void RequireOwnerChange(string name, CliSecretSetOptions input)
+    {
+        if (!input.OwnerSet) return;
+        var baseName = CliSecretRuleKinds.SplitKey(name).Name;
+        var current = vault.DescribeSync(baseName);
+        if (current?.Owner == input.Owner) return;
+        if (vault.ExplainAccess(baseName).Rules.Count == 0) return;
+        if (!vault.ExplicitlyGranted(baseName, Person, CliSecretRuleKinds.Admin, false)) throw new CliSecretForbiddenException("changing the owner of a secret needs secrets:admin or the admin right on it");
+    }
+
     /// <summary>May the caller do the action (for the routes that decide before they act).</summary>
     public bool Can(string name, string action) => vault.Permit(name, Person, action).Allowed;
 
@@ -52,6 +66,7 @@ public sealed class CliSecretsView(CliSecrets vault, CliSecretPerson person)
     public Task<CliSecretInfo> PutAsync(string name, CliSecretPut input)
     {
         Require(name, CliSecretRuleKinds.Write);
+        RequireOwnerChange(name, input);
         return vault.PutAsync(name, input);
     }
 
@@ -59,12 +74,14 @@ public sealed class CliSecretsView(CliSecrets vault, CliSecretPerson person)
     public Task<(CliSecretInfo Info, CliSecretPutChange Change)> PutWithChangeAsync(string name, CliSecretPut input)
     {
         Require(name, CliSecretRuleKinds.Write);
+        RequireOwnerChange(name, input);
         return vault.PutWithChangeAsync(name, input);
     }
 
     public Task<CliSecretInfo> SetAsync(string name, string value, CliSecretSetOptions? options = null)
     {
         Require(name, CliSecretRuleKinds.Write);
+        if (options != null) RequireOwnerChange(name, options);
         return vault.SetAsync(name, value, options);
     }
 
@@ -109,14 +126,26 @@ public sealed class CliSecretsView(CliSecrets vault, CliSecretPerson person)
     /// <summary>What a write would do (the caller needs the right to write there; the answer holds no value).</summary>
     public Task<CliSecretPutPreview> PreviewPutAsync(string name, CliSecretPut input)
     {
+        var baseName = CliSecretRuleKinds.SplitKey(name).Name;
+        // A secret the caller cannot see is judged like a name that is not there, so the preview does not tell the two apart
+        if (vault.DescribeSync(baseName) != null && !Sees(baseName))
+        {
+            if (!vault.PermitNew(baseName, Person, CliSecretRuleKinds.Write).Allowed) throw new CliSecretForbiddenException($"you may not change {baseName}");
+            return Task.FromResult(new CliSecretPutPreview("create", input.Type ?? CliSecretTypes.Text, [.. input.Fields?.Select(f => f.Key) ?? []]));
+        }
         Require(name, CliSecretRuleKinds.Write);
+        RequireOwnerChange(name, input);
         return vault.PreviewPutAsync(name, input);
     }
 
     /// <summary>Several writes as one (all or nothing); every one needs the right to write there, checked before the first is written.</summary>
     public Task<IReadOnlyList<CliSecretInfo>> PutManyAsync(IReadOnlyList<(string Key, CliSecretPut Input)> items)
     {
-        foreach (var item in items) Require(item.Key, CliSecretRuleKinds.Write);
+        foreach (var item in items)
+        {
+            Require(item.Key, CliSecretRuleKinds.Write);
+            RequireOwnerChange(item.Key, item.Input);
+        }
         return vault.PutManyAsync(items);
     }
 

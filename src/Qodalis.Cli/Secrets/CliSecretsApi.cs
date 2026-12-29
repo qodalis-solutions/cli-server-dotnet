@@ -102,9 +102,12 @@ public sealed class CliSecretsApi
         if (store == null) return;
         var actor = Actor;
         var userId = _caller()?.UserId;
+        // The secret an entry is about is a field of its own, so the activity of a secret never has to guess it from the text
+        var secret = SecretOfDetails(eventName, details);
         await store.LogAsync(new AuditEntry
         {
             Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Event = eventName, Username = actor, UserId = userId, Actor = actor, ActorId = userId, Details = details,
+            Properties = secret == null ? null : new Dictionary<string, object?> { ["secret"] = secret },
         });
     }
 
@@ -121,6 +124,31 @@ public sealed class CliSecretsApi
             if (chunk.Count < 200) break;
         }
         return found;
+    }
+
+    /// <summary>Events whose details start with the name of the secret they are about (<c>name</c>, <c>name v3</c>, <c>name#field: reason</c>, <c>name: 2 rule(s)</c>).</summary>
+    private static readonly HashSet<string> SecretEvents = ["secrets.create", "secrets.set", "secrets.update", "secrets.delete", "secrets.rotate", "secrets.rules", "secrets.restore", "secrets.version.delete", "secrets.reveal"];
+
+    /// <summary>The name at the start of the details of an event of <see cref="SecretEvents"/>: up to the first space, without a <c>#field</c> or a closing <c>:</c>.</summary>
+    private static string? SecretOfDetails(string eventName, string details)
+    {
+        if (!SecretEvents.Contains(eventName)) return null;
+        var first = details.Split((char[]?)null, 2, StringSplitOptions.None)[0];
+        var token = first.EndsWith(':') ? first[..^1] : first;
+        var hash = token.IndexOf('#');
+        if (hash >= 0) token = token[..hash];
+        return CliSecretConstants.IsValidName(CliSecretRuleKinds.SplitKey(token).Name) ? token : null;
+    }
+
+    /// <summary>The secret an audit entry is about: its field, or for an entry written before the field existed the strict reading of its details; never a prefix match.</summary>
+    public static string? SecretOfAudit(AuditEntry entry)
+    {
+        if (entry.Properties != null && entry.Properties.TryGetValue("secret", out var field) && field is not null)
+        {
+            var text = field is System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String } je ? je.GetString() : field as string;
+            if (text != null) return text;
+        }
+        return SecretOfDetails(entry.Event, entry.Details ?? "");
     }
 
     /// <summary>Writes an audit entry without waiting; a failure is dropped.</summary>
