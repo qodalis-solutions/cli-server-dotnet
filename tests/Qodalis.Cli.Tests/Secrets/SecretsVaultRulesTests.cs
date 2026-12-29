@@ -74,7 +74,8 @@ public sealed class SecretsVaultRulesTests : IDisposable
     {
         var s = await Seeded();
         var forBob = s.ForCaller(Bob);
-        Assert.Equal("not_found", (await Assert.ThrowsAnyAsync<CliSecretException>(() => forBob.PutAsync("prod/db", new CliSecretPut { Value = "changed-by-bob-1" }))).Code);
+        // a secret that bob may not read is judged like a name that is not there: the folders above it refuse him, as they refuse a new name (re-review finding 2)
+        Assert.Equal("forbidden", (await Assert.ThrowsAnyAsync<CliSecretException>(() => forBob.PutAsync("prod/db", new CliSecretPut { Value = "changed-by-bob-1" }))).Code);
         var forAnn = s.ForCaller(Ann);
         Assert.Equal("forbidden", (await Assert.ThrowsAnyAsync<CliSecretException>(() => forAnn.PutAsync("prod/db", new CliSecretPut { Value = "changed-by-ann-1" }))).Code);
         Assert.Equal("forbidden", (await Assert.ThrowsAnyAsync<CliSecretException>(() => forAnn.DeleteAsync("prod/db"))).Code);

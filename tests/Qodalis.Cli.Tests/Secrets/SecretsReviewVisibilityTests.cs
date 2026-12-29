@@ -84,7 +84,7 @@ public sealed class SecretsReviewVisibilityTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ImportPreview_ANameTheCallerMayCreateReadsCreateWhetherOrNotAHiddenSecretHasIt()
+    public async Task ImportPreview_ANameTheCallerMayCreateReadsCreate_AHiddenSecretThatHasTheNameReadsWhatTheApplyStepDoes()
     {
         Task<HttpResponseMessage> Preview(string token, object content) => _h.Post("/import/preview", new { format = "json", content = JsonSerializer.Serialize(content), folder = "prod", keepNames = true }, token);
         async Task<(string?, string?)> Row(string name)
@@ -92,7 +92,9 @@ public sealed class SecretsReviewVisibilityTests : IAsyncLifetime
             var item = (await Json(await Preview(_writer, new Dictionary<string, string> { [name] = "imported-value-12" }))).GetProperty("items")[0];
             return (item.GetProperty("action").GetString(), item.TryGetProperty("reason", out var r) ? r.GetString() : null);
         }
-        Assert.Equal(await Row("fresh"), await Row("locked"));
+        // The preview and the apply step use one decision: a row the apply step refuses is not previewed as `create` (a holder of `write` on the folder learns the name is taken; accepted)
+        Assert.Equal(("create", null), await Row("fresh"));
+        Assert.Equal(("invalid", "you may not write here"), await Row("locked"));
         // What the person cannot write stays a refusal, for a visible secret and a missing one alike
         var rows = (await Json(await Preview(_reader, new Dictionary<string, string> { ["db"] = "imported-value-12", ["fresh"] = "imported-value-13" }))).GetProperty("items").EnumerateArray()
             .Select(r => (r.GetProperty("action").GetString(), r.GetProperty("reason").GetString())).ToArray();

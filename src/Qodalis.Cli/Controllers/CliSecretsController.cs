@@ -639,41 +639,9 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
 
     private async Task<JsonArray> RulesJsonAsync(IReadOnlyList<RuleShown> rules) => RulesJson(rules, await LabelsAsync(rules.Select(r => (r.Kind, r.Id))));
 
-    /// <summary>An explanation of access without the folders the person may not read: their names are not theirs to learn (an administrator sees all).</summary>
-    private CliSecretAccessExplanation ReadableAccess(string name, CliSecretAccessExplanation access)
-    {
-        var person = api.Person();
-        if (person.Admin) return access;
-        var baseName = CliSecretRuleKinds.SplitKey(name).Name;
-        bool Ok(string path) => path == "" || path == baseName || path == CliSecretRuleKinds.RootFolder || api.Vault!.PermitFolder(path, person, CliSecretRuleKinds.Read).Allowed;
-        return new CliSecretAccessExplanation(access.Inherit, [.. access.Rules.Where(r => Ok(r.Origin.Path))], [.. access.Effective.Where(Ok)], access.CutAt != null && Ok(access.CutAt) ? access.CutAt : null);
-    }
+    private CliSecretAccessExplanation ReadableAccess(string name, CliSecretAccessExplanation access) => View.ReadableAccess(name, access);
 
-    /// <summary>A mount as the caller may see it: none under a folder they may not read; what they may read is counted from their own view, and the address and credential names and the last error stay with <c>secrets:admin</c>.</summary>
-    private CliSecretMountInfo? MountAs(CliSecretMountInfo info)
-    {
-        var person = api.Person();
-        if (person.Admin) return info;
-        if (!api.Vault!.PermitFolder(info.Path, person, CliSecretRuleKinds.Read).Allowed) return null;
-        var o = new JsonObject();
-        foreach (var (k, v) in info.Json)
-        {
-            switch (k)
-            {
-                case "lastError" or "settings": break;
-                case "secrets" when v is JsonObject credentials:
-                    o[k] = new JsonObject(credentials.Select(c => KeyValuePair.Create<string, JsonNode?>(c.Key, new JsonObject { ["isSet"] = (c.Value as JsonObject)?["isSet"]?.DeepClone() ?? false })));
-                    break;
-                case "lastTest" when v is JsonObject test:
-                    o[k] = new JsonObject { ["ok"] = test["ok"]?.DeepClone(), ["at"] = test["at"]?.DeepClone() };
-                    break;
-                default: o[k] = v?.DeepClone(); break;
-            }
-        }
-        o["settings"] = new JsonObject();
-        o["count"] = View.ListAsync(new CliSecretFilter { Folder = info.Path, Size = 1 }).GetAwaiter().GetResult().Total;
-        return new CliSecretMountInfo(o);
-    }
+    private CliSecretMountInfo? MountAs(CliSecretMountInfo info) => View.MountSeenAsync(info).GetAwaiter().GetResult();
 
     private async Task<JsonObject> AccessJsonAsync(CliSecretAccessExplanation access)
     {
@@ -743,18 +711,16 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             if (!CliSecretConstants.IsValidName(name)) return Bad("name is the name of a secret", "invalid", 400, FieldsOf("name", "must be a secret name"));
             var action = Request.Query.TryGetValue("action", out var av) ? av.ToString() : "read";
             if (!CliSecretRuleKinds.Actions.Contains(action)) return Bad($"action is one of {string.Join(", ", CliSecretRuleKinds.Actions)}", "invalid", 400, FieldsOf("action", $"must be one of {string.Join(", ", CliSecretRuleKinds.Actions)}"));
-            // A secret that is hidden and one that is not there answer alike (an administrator may check a name that is not there yet)
-            if (!api.Person().Admin && (vault.DescribeSync(name) == null || !View.Sees(name))) return Bad($"no secret {name}", "not_found", 404);
             var subject = Request.Query.TryGetValue("subject", out var sv) ? sv.ToString() : "";
             try
             {
-                var (decision, kind, id) = vault.CheckSubject(name, subject, action);
+                // A secret that is hidden and one that is not there answer alike (an administrator may check a name that is not there yet)
+                if (View.CheckAccess(name, subject, action) is not var (decision, kind, id)) return Bad($"no secret {name}", "not_found", 404);
                 var labels = await LabelsAsync([(kind, id)]);
-                var effective = ReadableAccess(name, new CliSecretAccessExplanation(true, [], decision.Effective, null)).Effective;
                 return Json(new JsonObject
                 {
                     ["name"] = name, ["action"] = action, ["allowed"] = decision.Allowed, ["reason"] = decision.Reason,
-                    ["effective"] = new JsonArray([.. effective.Select(e => (JsonNode?)JsonValue.Create(e))]),
+                    ["effective"] = new JsonArray([.. decision.Effective.Select(e => (JsonNode?)JsonValue.Create(e))]),
                     ["subject"] = SubjectJson(kind, id, labels),
                 });
             }
@@ -804,11 +770,9 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                     if (Gate(CliRoutePolicy.SecretsWrite) is { } r4) return r4;
                     var person = api.Person();
                     var body = bodyGiven ?? await BodyAsync() ?? [];
-                    if (vault.FolderRecords().Any(f => f.Path == path) && !vault.PermitFolder(path, person, CliSecretRuleKinds.Read).Allowed) return Bad($"no folder {path}", "not_found", 404);
                     // `rules: null` is no change, here and in what is written below
                     var rulesChange = body["rules"] != null || body.ContainsKey("inherit");
-                    var allowed = rulesChange ? vault.ExplicitlyGranted(path, person, CliSecretRuleKinds.Admin, true) : vault.PermitFolder(path, person, CliSecretRuleKinds.Write).Allowed;
-                    if (!allowed) return Bad(rulesChange ? "changing the rules of a folder needs secrets:admin or the admin right on it" : $"you may not change the folder {path}", "forbidden", 403);
+                    if (View.FolderChangeRefusal(path, rulesChange) is var (refusedStatus, refusedMessage)) return Bad(refusedMessage, refusedStatus == 404 ? "not_found" : "forbidden", refusedStatus);
                     var known = View.Folders().Any(f => f.Path == path);
                     var put = FolderPutOf(path, body);
                     await vault.PutFolderAsync(path, put);
@@ -1174,8 +1138,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             if (verb == "access" && action.Length == 1 && method == "GET")
             {
                 if (Gate(CliRoutePolicy.SecretsRead) is { } r10) return r10;
-                if (await view.DescribeAsync(name) == null) return Bad($"no secret {name}", "not_found", 404);
-                return Json(await AccessJsonAsync(ReadableAccess(name, api.Vault!.ExplainAccess(name))));
+                return await view.ExplainAccessAsync(name) is { } explained ? Json(await AccessJsonAsync(explained)) : Bad($"no secret {name}", "not_found", 404);
             }
             if (verb == "versions")
             {
