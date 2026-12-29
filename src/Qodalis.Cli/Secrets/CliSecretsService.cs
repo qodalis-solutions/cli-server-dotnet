@@ -34,6 +34,9 @@ public sealed class CliSecretsOptions
     /// <summary>The window of <c>due_soon</c> in days (the setting <c>secrets.dueSoonDays</c>; default 14).</summary>
     public Func<double>? DueSoonDays { get; set; }
 
+    /// <summary>The name of this copy of the server on a shared store (default: a new id): a rename journal says whose it is.</summary>
+    public string? InstanceId { get; set; }
+
     /// <summary>The clock (ms since the epoch); tests move it.</summary>
     public Func<long>? Clock { get; set; }
 
@@ -122,10 +125,28 @@ public sealed partial class CliSecrets : ICliSecrets
     private Timer? _timer;
     private int _refreshing;
 
+    /// <summary>The folder record that holds the journal of a folder rename that is under way.</summary>
+    internal const string RenameJournal = "$rename-journal";
+
+    /// <summary>A rename journal of another copy that has not been refreshed for this long belongs to a copy that is gone: any copy may recover it.</summary>
+    internal const long RenameJournalStaleMs = 120_000;
+
+    /// <summary>How often the copy that renames refreshes its journal while it writes.</summary>
+    private const long RenameHeartbeatMs = 20_000;
+
+    private readonly string _instance;
+
+    /// <summary>True while this copy renames a folder (its own journal is not recovered meanwhile).</summary>
+    private volatile bool _renaming;
+
+    /// <summary>The renames of a rename that was completed for a dead copy: the rewriters registered next rewrite their references (for a minute).</summary>
+    private volatile IReadOnlyDictionary<string, string>? _pendingRenames;
+
     public CliSecrets(CliSecretsOptions options)
     {
         _options = options;
         _keys = options.Keys;
+        _instance = options.InstanceId ?? Guid.NewGuid().ToString();
         Environment = options.Environment;
     }
 
@@ -160,6 +181,8 @@ public sealed partial class CliSecrets : ICliSecrets
         if (_keys.Source == "generated") WarnGenerated();
         else if (_keys.Source == "none" && _options.Store.Shared)
             Warn("secrets: no master key (QCLI_SECRETS_KEY): the vault holds nothing and writes to it are refused");
+        try { await RecoverRenameAsync(); }
+        catch (Exception e) { Warn($"secrets: could not recover an interrupted rename: {e.Message}"); }
         await LoadAsync(false);
         Stop();
         if (_options.Store.Shared)
@@ -184,7 +207,60 @@ public sealed partial class CliSecrets : ICliSecrets
         : "secrets: the master key was generated and is kept in secrets.key next to the data it protects (it guards a leaked settings file, not a leaked data folder): set QCLI_SECRETS_KEY to keep it elsewhere");
 
     /// <summary>Reads the store again (writes of other copies) and fires <see cref="OnChange"/> for what differs.</summary>
-    public Task RefreshAsync() => LoadAsync(true);
+    public async Task RefreshAsync()
+    {
+        // The journal of a rename whose copy is gone is recovered by whichever copy sees it first (not while this copy renames)
+        if (_options.Store.Shared && !_renaming)
+        {
+            try { await RecoverRenameAsync(); }
+            catch (Exception e) { Warn($"secrets: could not recover an interrupted rename: {e.Message}"); }
+        }
+        await LoadAsync(true);
+    }
+
+    /// <summary>
+    /// A folder rename writes its journal first (a folder record at <see cref="RenameJournal"/>): while it says <c>writing</c> the new names are not all there and the old ones are
+    /// untouched, so a restart removes the new ones; once it says <c>deleting</c> the new names are complete and a restart removes the old ones. Either way the folder ends under
+    /// one name only.
+    /// </summary>
+    private async Task RecoverRenameAsync()
+    {
+        var store = _options.Store;
+        if (!store.SupportsFolders) return;
+        var entry = (await store.ListFoldersAsync()).FirstOrDefault(f => f.Path == RenameJournal);
+        if (entry == null) return;
+        JsonObject data = [];
+        try { data = JsonNode.Parse(entry.Description ?? "{}") as JsonObject ?? []; }
+        catch { /* An unreadable journal says nothing to undo */ }
+        // Several copies share a shared store: a journal that another copy keeps fresh is that copy's rename in progress and is left alone. Only the journal of this copy, or one
+        // nobody has refreshed for a while (its copy is gone), is recovered. A store of one copy has nobody else.
+        if (store.Shared && data["instance"]?.GetValue<string>() != _instance && data["heartbeat"] is JsonValue beat && beat.TryGetValue<long>(out var at) && NowMs() - at <= RenameJournalStaleMs) return;
+        var phase = data["phase"]?.GetValue<string>();
+        var forward = phase == "deleting";
+        static List<string> Strings(JsonNode? n) => n is JsonArray a ? [.. a.Select(x => x?.GetValue<string>() ?? "")] : [];
+        if (phase == "writing" || forward)
+        {
+            foreach (var key in Strings(data[forward ? "olds" : "news"]))
+            {
+                try { await store.DeleteAsync(key); }
+                catch (Exception e) { Warn($"secrets: could not clean up {key} after an interrupted rename: {e.Message}"); }
+            }
+            foreach (var path in Strings(data[forward ? "oldFolders" : "newFolders"]))
+            {
+                try { await store.DeleteFolderAsync(path); } catch { /* best effort */ }
+            }
+            Warn($"secrets: a folder rename was interrupted and has been {(forward ? "completed" : "undone")}");
+            // Completed: the references name the new folder now, as the rename would have left them
+            if (forward && data["renames"] is JsonArray pairs && pairs.Count > 0)
+            {
+                var map = new Dictionary<string, string>();
+                foreach (var pair in pairs.OfType<JsonArray>().Where(p => p.Count == 2)) map[pair[0]!.GetValue<string>()] = pair[1]!.GetValue<string>();
+                var pending = _pendingRenames = map;
+                _ = Task.Delay(TimeSpan.FromSeconds(60)).ContinueWith(_ => { if (ReferenceEquals(_pendingRenames, pending)) _pendingRenames = null; });
+            }
+        }
+        await store.DeleteFolderAsync(RenameJournal);
+    }
 
     /// <summary>Stops the refresh timer.</summary>
     public void Stop()
@@ -196,7 +272,7 @@ public sealed partial class CliSecrets : ICliSecrets
     private async Task LoadAsync(bool notify)
     {
         var stored = await _options.Store.ListAsync();
-        var folders = new ConcurrentDictionary<string, CliSecretFolderRecord>((await _options.Store.ListFoldersAsync()).Select(f => KeyValuePair.Create(f.Path, f)));
+        var folders = new ConcurrentDictionary<string, CliSecretFolderRecord>((await _options.Store.ListFoldersAsync()).Where(f => f.Path != RenameJournal).Select(f => KeyValuePair.Create(f.Path, f)));
         var records = new ConcurrentDictionary<string, CliSecretRecord>();
         var values = new ConcurrentDictionary<string, string>();
         var before = _records;
