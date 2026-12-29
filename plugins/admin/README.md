@@ -281,6 +281,19 @@ qd.AddAdmin(o =>
 Anything left unset keeps the Qodalis default. The terminal's copyright line, docs link and `version` stay Qodalis
 CLI's. The values are served with the color scheme at `/qd/admin/theme.json` and validated at startup.
 
+## The Console at the server's address
+
+For an app that serves only the Console, the root address can open it. The setting `redirectRoot` (section `address` of the `console` config provider, "Open the Console at the
+server's address" in the Console's Settings) is off by default. When it is on, `GET` and `HEAD` of exactly `/` (with or without a query string) answer `302` to
+`/qd/admin/` (behind the path base, `/app/qd/admin/` under `UsePathBase("/app")`); every other path and method is left to the host, and when it is off the plugin does
+not handle `/` at all. A change applies at once, without a restart. `RedirectRoot()` sets the default for a host that wants it on from the start; a value saved in the
+Console wins over it, and resetting the setting returns to it:
+
+```csharp
+qd.AddAdmin(o => o.RedirectRoot());          // on by default
+app.UseQodalisAdmin();                       // before your own endpoints, so they never see "/"
+```
+
 ## Console plugins from the plugin store
 
 A *Console plugin* is an npm package whose bundle is a Console extension (`extension.js`, optional

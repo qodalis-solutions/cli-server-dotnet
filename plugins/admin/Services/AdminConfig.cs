@@ -32,6 +32,23 @@ public class AdminConfig
     /// </summary>
     public AdminUpdateCheckOptions UpdateChecks { get; set; } = new();
 
+    /// <summary>
+    /// Whether the server's root address redirects to the Console when nothing is stored in the setting <c>address.redirectRoot</c> of the <c>console</c> config provider
+    /// (a stored value wins). Set it with <see cref="RedirectRoot"/>.
+    /// </summary>
+    public bool RedirectRootByDefault { get; private set; }
+
+    /// <summary>
+    /// For an app that serves only the Console: <c>GET</c> and <c>HEAD</c> of exactly <c>/</c> answer 302 to the Console (<c>/qd/admin/</c>, behind the path base). This is the default of the
+    /// setting <c>address.redirectRoot</c> (editable in the Console); a stored setting wins. Off unless called.
+    /// </summary>
+    /// <param name="value">Whether the redirect is on by default.</param>
+    public AdminConfig RedirectRoot(bool value = true)
+    {
+        RedirectRootByDefault = value;
+        return this;
+    }
+
     private readonly ILogger<AdminConfig> _logger;
 
     /// <summary>

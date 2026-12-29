@@ -97,7 +97,7 @@ public static class QdBuilderAdminExtensions
         // The pages of the Console's menu, by id with their title: what hiddenPages picks from
         builder.AddChoiceProvider("console-pages", request => Task.FromResult<IReadOnlyList<QdConfigChoice>>([.. builder.ConsoleExtensions
             .Select(e => new QdConfigChoice { Value = e.Id, Label = e.Title, Group = e.Group })]), new QdChoiceProviderOptions { Replace = true });
-        builder.Services.AddSingleton(sp => (AdminConfigProviders.ConsoleConfigProvider)AdminConfigProviders.Console().SetStore(sp.GetRequiredService<AdminConfig>().LogsConfigStore));
+        builder.Services.AddSingleton(sp => (AdminConfigProviders.ConsoleConfigProvider)AdminConfigProviders.Console(sp.GetRequiredService<AdminConfig>().RedirectRootByDefault).SetStore(sp.GetRequiredService<AdminConfig>().LogsConfigStore));
         builder.AddConfigProvider(sp => sp.GetRequiredService<AdminConfigProviders.ConsoleConfigProvider>());
         builder.AddRoutePermission("/api/v1/qd/config", QdConfigPermissions.Read, QdConfigPermissions.Write);
 
@@ -225,6 +225,20 @@ public static class QdBuilderAdminExtensions
         app.UseMiddleware<AdminAuthMiddleware>(jwtService);
 
         var config = app.ApplicationServices.GetRequiredService<AdminConfig>();
+
+        // For a server that only serves the Console (setting address.redirectRoot of the console provider, read on every request so a change applies at once):
+        // GET and HEAD of exactly "/" go to the Console, behind the path base; nothing else is touched, and when it is off the request falls through to the host
+        var console = app.ApplicationServices.GetRequiredService<AdminConfigProviders.ConsoleConfigProvider>();
+        app.Use(async (context, next) =>
+        {
+            var request = context.Request;
+            if ((HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)) && request.Path.Value == "/" && console.RedirectRoot())
+            {
+                context.Response.Redirect($"{request.PathBase}/qd/admin/", permanent: false);
+                return;
+            }
+            await next();
+        });
 
         // R10: the Console's pages and assets are framed only by its own origin (and the AllowFraming origins)
         var framing = config.AllowFraming.Select(o => o?.Trim()).Where(o => !string.IsNullOrEmpty(o) && !o.Any(c => char.IsWhiteSpace(c) || c is ';' or ',' or '\'' or '"')).ToList();

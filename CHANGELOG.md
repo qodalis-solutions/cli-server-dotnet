@@ -40,6 +40,10 @@ Each step is idempotent, logs one line and runs before anything reads the store 
 
 Frozen on purpose, never to change: the vault's additional authenticated data (`qcli-secret-key:<name>`, `qcli-secret:<name>:<version>`) and the messaging key's HKDF info (`qcli-messaging`): renaming them would make every stored secret unreadable. A vault, a connection set and an export written by 3.0.0 are read by 3.1.0 (`tests/.../connections-and-secrets-fixtures/3.0.0/`).
 
+### Added
+
+- **The Console at the server's address.** For a server that only serves the Console, the admin plugin can redirect its root address to the Console: `GET` and `HEAD` of exactly `/` (with or without a query string) answer `302` to `/qd/admin/` (behind a configured path base); nothing else is touched, and when it is off the request falls through to your app. It is the setting `redirectRoot` in the new section `address` of the `console` config provider ("Open the Console at the server's address"), editable in the Console, applied at once without a restart. Default off; `qd.AddAdmin(o => o.RedirectRoot())` turns it on by default, and a stored setting wins over it.
+
 ## 3.0.0
 
 The version line follows Qodalis CLI 3 and the Qodalis Console: the servers, the Console and the CLI share one major version, so every package of this repository (`Qodalis.Cli`, `Qodalis.Cli.Abstractions` and every `Qodalis.Cli.Plugin.*`) goes from 1.0.0-beta.59 to 3.0.0 together. Nothing is removed by the new number. Plugins that declare the host range `[1.0.0-beta.N, )` (or a bare minimum) still load; an npm-style `^1.0.0-beta.N` range does not include 3.0.0, as in npm. This release carries the work of the branch `feature/connections-and-secrets`:
