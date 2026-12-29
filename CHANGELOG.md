@@ -3,6 +3,15 @@
 Notable changes to the .NET CLI server packages (`Qodalis.Cli`, `Qodalis.Cli.Abstractions`, `Qodalis.Cli.Plugin.*`).
 Every package shares one version with the Node and Python servers.
 
+## 3.0.0
+
+The version line follows Qodalis CLI 3 and the Qodalis Console: the servers, the Console and the CLI share one major version, so every package of this repository (`Qodalis.Cli`, `Qodalis.Cli.Abstractions` and every `Qodalis.Cli.Plugin.*`) goes from 1.0.0-beta.59 to 3.0.0 together. Nothing is removed by the new number. Plugins that declare the host range `[1.0.0-beta.N, )` (or a bare minimum) still load; an npm-style `^1.0.0-beta.N` range does not include 3.0.0, as in npm. This release carries the work of the branch `feature/connections-and-secrets`:
+
+- **Connections**: named connections of every kind (types, stores, the service, a default, testing, API, permissions, audit and the `connections` command); the Redis, RabbitMQ, SQL and database plugins pick a connection; upgrade of old connection settings and code options.
+- **Secrets**: the vault (envelope crypto, master keys, stores, folders with access rules and environments, typed secrets with fields, versions and restore, expiry and rotation, generator, usage and activity, import, encrypted export and restore, the `secrets` command); secret settings are kept as references; external backends through mounts with the plugins `Qodalis.Cli.Plugin.Secrets.HashiCorp`, `.Secrets.Aws` and `.Secrets.Azure`.
+- **Data explorer**: source types, stored sources, a live registry and the sources admin API.
+- **Choices**: choice providers, form hints on settings, choices for flow step inputs, parameters and page filters.
+
 ## 1.0.0-beta.59
 
 Flows, tasks, events and cache arrive on the .NET server: the new packages `Qodalis.Cli.Plugin.Flows`, `.Flows.EfCore`, `.Tasks`, `.Tasks.EfCore`, `.Events.EfCore`, `.Events.RabbitMq` and `.Cache.Redis`, with the Console pages of flows and tasks embedded (Console 1.0.0-beta.49), and the data commands that refuse unknown options like the other two servers. Plain summary first, then the changes that need action from whoever runs a server, then the details by change.
