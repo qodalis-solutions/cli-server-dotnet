@@ -359,7 +359,8 @@ public static class MvcBuilderExtensions
         // The vault starts before the settings that refer to it are read (it picks its store once the settings store settled)
         var secrets = cliBuilder.SecretsRuntime!;
         services.AddSingleton(secrets);
-        services.AddSingleton(cliBuilder.Choices);
+        // The providers read the server's services at request time; set when the choices are first resolved (the config service sets it too)
+        services.AddSingleton(sp => { cliBuilder.RuntimeServices ??= sp; return cliBuilder.Choices; });
         services.AddSingleton(secrets.Vault);
         services.TryAddSingleton<Qodalis.Cli.Abstractions.Secrets.ICliSecrets>(secrets.Vault);
         services.TryAddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowSecretService>(_ => new CliVaultFlowSecretService(() => secrets.Ready ? secrets.Vault : null));

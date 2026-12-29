@@ -153,6 +153,7 @@ public static class AdminConfigProviders
                             Key = "hiddenPages", Label = "Pages hidden from the menu",
                             Description = "Console pages (plugin ids) left out of the left menu for every user; they stay reachable from the Plugins page and by their address",
                             Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
+                            Choices = new CliConfigChoicesDeclaration { Provider = "console-pages", AllowCustom = true },
                             Validation = new CliConfigValidation { Max = ConsoleHiddenPagesMax, Pattern = "^[A-Za-z0-9._-]+$" },
                             Validate = value =>
                             {

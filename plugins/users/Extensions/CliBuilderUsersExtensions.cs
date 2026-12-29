@@ -1,3 +1,4 @@
+using Qodalis.Cli.Abstractions.Config;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -97,6 +98,23 @@ public static class CliBuilderUsersExtensions
 
         // Once per builder: AddUsers may run twice, while a host entry with one of these names must still collide.
         builder.AddPermissionsOnce(typeof(UsersModuleOptions).FullName!, AddCatalogEntries, CliPermissionSurface.Cli);
+        // The lists the settings forms pick from: groups (users:read, or config:read for a setting form) and accounts (users:read)
+        builder.AddChoiceProvider("groups", async request =>
+        {
+            var store = builder.RuntimeServices?.GetService<IGroupStore>();
+            if (store == null) return [];
+            var groups = await store.GetGroupsAsync();
+            return groups.OrderBy(g => g.Name, StringComparer.Ordinal)
+                .Select(g => new CliConfigChoice { Value = g.Name, Description = string.IsNullOrEmpty(g.Description) ? null : g.Description, Badge = g.BuiltIn ? "built-in" : null }).ToList();
+        }, new CliChoiceProviderOptions { Permission = [UsersPermissions.UsersRead, "config:read"], Replace = true });
+        builder.AddChoiceProvider("users", async request =>
+        {
+            var store = builder.RuntimeServices?.GetService<IUserStore>();
+            if (store == null) return [];
+            var users = await store.GetUsersAsync();
+            return users.Where(u => !u.Disabled).OrderBy(u => u.Name, StringComparer.Ordinal)
+                .Select(u => new CliConfigChoice { Value = u.Id, Label = u.Name, Description = string.IsNullOrEmpty(u.Email) ? null : u.Email }).ToList();
+        }, new CliChoiceProviderOptions { Permission = [UsersPermissions.UsersRead], Replace = true });
         // The users config provider (sessions, lockout, passwords at runtime), once per builder
         if (services.All(d => d.ServiceType != typeof(UsersConfigProviderRegistered)))
         {

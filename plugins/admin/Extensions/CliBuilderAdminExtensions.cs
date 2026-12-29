@@ -94,6 +94,9 @@ public static class CliBuilderAdminExtensions
         }));
         builder.AddConfigProvider(sp => AdminConfigProviders.Logs(logBuffer).SetStore(sp.GetRequiredService<AdminConfig>().LogsConfigStore));
         // The console provider (settings of the Console for every user): navigation.hiddenPages marks pages menu: false
+        // The pages of the Console's menu, by id with their title: what hiddenPages picks from
+        builder.AddChoiceProvider("console-pages", request => Task.FromResult<IReadOnlyList<CliConfigChoice>>([.. builder.ConsoleExtensions
+            .Select(e => new CliConfigChoice { Value = e.Id, Label = e.Title, Group = e.Group })]), new CliChoiceProviderOptions { Replace = true });
         builder.Services.AddSingleton(sp => (AdminConfigProviders.ConsoleConfigProvider)AdminConfigProviders.Console().SetStore(sp.GetRequiredService<AdminConfig>().LogsConfigStore));
         builder.AddConfigProvider(sp => sp.GetRequiredService<AdminConfigProviders.ConsoleConfigProvider>());
         builder.AddRoutePermission("/api/v1/qcli/config", CliConfigPermissions.Read, CliConfigPermissions.Write);

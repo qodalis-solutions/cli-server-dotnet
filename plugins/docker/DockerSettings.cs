@@ -72,84 +72,97 @@ public static class DockerSettingsReader
     [
         new()
         {
-            Key = "endpoint", Label = "Endpoint", Type = CliConfigEntryTypes.String, Required = true,
+            Key = "endpoint", Group = "Engine", Placeholder = "unix:///var/run/docker.sock", Label = "Endpoint", Type = CliConfigEntryTypes.String, Required = true,
             Description = "The default host: unix:///var/run/docker.sock, tcp://host:2375, tcp://host:2376 (TLS) or https://host:2376. The socket is root-equivalent, so there is no default.",
             Validation = new CliConfigValidation { Max = 500 },
         },
-        new() { Key = "tlsCa", Label = "TLS CA file", Description = "Path of the PEM file of the CA of the default host", Type = CliConfigEntryTypes.String, Validation = new CliConfigValidation { Max = 500 } },
-        new() { Key = "tlsCert", Label = "TLS certificate file", Description = "Path of the PEM client certificate of the default host", Type = CliConfigEntryTypes.String, Validation = new CliConfigValidation { Max = 500 } },
-        new() { Key = "tlsKey", Label = "TLS key file", Description = "Path of the PEM client key of the default host", Type = CliConfigEntryTypes.String, Validation = new CliConfigValidation { Max = 500 } },
-        new() { Key = "tlsVerify", Label = "Verify the certificate", Description = "Verify the certificate of the engine", Type = CliConfigEntryTypes.Boolean, Default = true },
+        new() { Key = "tlsCa", Group = "TLS", VisibleWhen = new CliConfigVisibleWhen { Key = "endpoint", NotEmpty = true, StartsWith = ["tcp://", "https://"] }, Placeholder = "/etc/docker/certs/ca.pem", Label = "TLS CA file", Description = "Path of the PEM file of the CA of the default host", Type = CliConfigEntryTypes.String, Validation = new CliConfigValidation { Max = 500 } },
+        new() { Key = "tlsCert", Group = "TLS", VisibleWhen = new CliConfigVisibleWhen { Key = "endpoint", NotEmpty = true, StartsWith = ["tcp://", "https://"] }, Placeholder = "/etc/docker/certs/cert.pem", Label = "TLS certificate file", Description = "Path of the PEM client certificate of the default host", Type = CliConfigEntryTypes.String, Validation = new CliConfigValidation { Max = 500 } },
+        new() { Key = "tlsKey", Group = "TLS", VisibleWhen = new CliConfigVisibleWhen { Key = "endpoint", NotEmpty = true, StartsWith = ["tcp://", "https://"] }, Placeholder = "/etc/docker/certs/key.pem", Label = "TLS key file", Description = "Path of the PEM client key of the default host", Type = CliConfigEntryTypes.String, Validation = new CliConfigValidation { Max = 500 } },
+        new() { Key = "tlsVerify", Group = "TLS", VisibleWhen = new CliConfigVisibleWhen { Key = "endpoint", NotEmpty = true, StartsWith = ["tcp://", "https://"] }, Label = "Verify the certificate", Description = "Verify the certificate of the engine", Type = CliConfigEntryTypes.Boolean, Default = true },
         new()
         {
-            Key = "hosts", Label = "More hosts", Type = CliConfigEntryTypes.Json, Default = new JsonObject(),
+            Key = "hosts", Group = "Engine",
+            Items = new CliConfigItems
+            {
+                KeyField = "name",
+                Fields =
+                [
+                    new() { Key = "name", Label = "Name", Type = CliConfigEntryTypes.String, Required = true, Validation = new CliConfigValidation { Pattern = "^[a-z0-9][a-z0-9-]{0,31}$" }, Placeholder = "staging" },
+                    new() { Key = "endpoint", Label = "Endpoint", Type = CliConfigEntryTypes.String, Required = true, Validation = new CliConfigValidation { Max = 500 }, Placeholder = "tcp://10.0.0.5:2376" },
+                    new() { Key = "tlsCa", Label = "TLS CA file", Type = CliConfigEntryTypes.String, Validation = new CliConfigValidation { Max = 500 }, Placeholder = "/etc/docker/certs/ca.pem" },
+                    new() { Key = "tlsCert", Label = "TLS certificate file", Type = CliConfigEntryTypes.String, Validation = new CliConfigValidation { Max = 500 }, Placeholder = "/etc/docker/certs/cert.pem" },
+                    new() { Key = "tlsKey", Label = "TLS key file", Type = CliConfigEntryTypes.String, Validation = new CliConfigValidation { Max = 500 }, Placeholder = "/etc/docker/certs/key.pem" },
+                    new() { Key = "tlsVerify", Label = "Verify the certificate", Type = CliConfigEntryTypes.Boolean, Default = JsonValue.Create(true) },
+                ],
+            }, Label = "More hosts", Type = CliConfigEntryTypes.Json, Default = new JsonObject(),
             Description = "Other hosts as JSON: { \"<name>\": { \"endpoint\": \"...\", \"tlsCa\": \"...\", \"tlsCert\": \"...\", \"tlsKey\": \"...\", \"tlsVerify\": true } }; names are a-z, 0-9 and -, up to 32 characters, and local is the default host",
         },
-        new() { Key = "readOnly", Label = "Read only", Description = "Refuse every change (actions, pulls, exec, removals)", Type = CliConfigEntryTypes.Boolean, Default = false },
+        new() { Key = "readOnly", Group = "Safety", Label = "Read only", Description = "Refuse every change (actions, pulls, exec, removals)", Type = CliConfigEntryTypes.Boolean, Default = false },
         new()
         {
-            Key = "hide", Label = "Hidden containers", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
+            Key = "hide", Group = "Safety", Choices = new CliConfigChoicesDeclaration { Provider = "docker.containers", AllowCustom = true }, Placeholder = "postgres*", Label = "Hidden containers", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
             Description = "Containers nobody sees: names with * wildcards (postgres*) or label:<key>[=<value>]",
         },
         new()
         {
-            Key = "protect", Label = "Protected containers", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
+            Key = "protect", Group = "Safety", Choices = new CliConfigChoicesDeclaration { Provider = "docker.containers", AllowCustom = true }, Placeholder = "label:protected", Label = "Protected containers", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
             Description = "Containers that can be read but not changed: names with * wildcards or label:<key>[=<value>]",
         },
         new()
         {
-            Key = "composeRoots", Label = "Compose folders", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
+            Key = "composeRoots", Group = "Compose", Placeholder = "/srv/stacks", Label = "Compose folders", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
             Description = "Folders whose compose files may be shown on the stack pages (absolute paths); empty: no compose file is ever read",
         },
         new()
         {
-            Key = "allowUnprotected", Label = "Serve unprotected callers", Type = CliConfigEntryTypes.Boolean, Default = false,
+            Key = "allowUnprotected", Group = "Safety", Label = "Serve unprotected callers", Type = CliConfigEntryTypes.Boolean, Default = false,
             Description = "Serve callers that are not signed in (a server without the users plugin's protection). The Docker socket is root-equivalent: leave it off unless the server is otherwise protected",
         },
         new()
         {
-            Key = "bindMounts", Label = "Bind-mountable folders", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
+            Key = "bindMounts", Group = "Safety", Placeholder = "/srv/data", Label = "Bind-mountable folders", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
             Description = "Host folders a created or edited container may bind-mount (absolute paths); a bind source must be one of them or lie under one. The folders are on the engine's machine, so list only folders whose content the admins control. Empty: bind mounts are refused",
         },
         new()
         {
-            Key = "allowPrivileged", Label = "Allow privileged containers", Type = CliConfigEntryTypes.Boolean, Default = false,
+            Key = "allowPrivileged", Group = "Safety", Label = "Allow privileged containers", Type = CliConfigEntryTypes.Boolean, Default = false,
             Description = "Allow a created or edited container to ask for power over the host: privileged, capAdd, devices, securityOpt and the host network, pid, ipc, userns and cgroupns modes. An edit keeps what the container already has",
         },
         new()
         {
-            Key = "composeCommand", Label = "Compose command", Type = CliConfigEntryTypes.String, Default = "docker compose",
+            Key = "composeCommand", Group = "Compose", Placeholder = "docker compose", Label = "Compose command", Type = CliConfigEntryTypes.String, Default = "docker compose",
             Description = "The compose CLI, words split like a shell line and run without a shell: docker compose (default) or docker-compose. It must be installed on the machine the server runs on",
             Validation = new CliConfigValidation { Max = 500 },
         },
         new()
         {
-            Key = "composeHosts", Label = "Compose hosts", Type = CliConfigEntryTypes.StringList, Default = new JsonArray("local"),
+            Key = "composeHosts", Group = "Compose", Choices = new CliConfigChoicesDeclaration { Provider = "docker.hosts" }, Label = "Compose hosts", Type = CliConfigEntryTypes.StringList, Default = new JsonArray("local"),
             Description = "The hosts compose may change (default: local only). Compose reads env_file, build contexts, file secrets and includes from the server's disk and sends them to the engine, so other hosts are off unless listed",
         },
         new()
         {
-            Key = "composeEnv", Label = "Compose environment", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
+            Key = "composeEnv", Group = "Compose", Placeholder = "TZ", Label = "Compose environment", Type = CliConfigEntryTypes.StringList, Default = new JsonArray(),
             Description = "Names of the server's environment variables the compose CLI may see (for ${VAR} in compose files); nothing else of the server's environment is passed, and names starting with DOCKER_ or COMPOSE_ are ignored",
         },
         new()
         {
-            Key = "composeTimeoutSeconds", Label = "Compose time limit (seconds)", Type = CliConfigEntryTypes.Number, Default = 900,
+            Key = "composeTimeoutSeconds", Group = "Compose", Unit = "seconds", Label = "Compose time limit (seconds)", Type = CliConfigEntryTypes.Number, Default = 900,
             Description = "Time limit of one compose up (down has 120 s)", Validation = new CliConfigValidation { Min = 10, Max = 3600 },
         },
         new()
         {
-            Key = "statsIntervalSeconds", Label = "Stats sampling interval (seconds)", Type = CliConfigEntryTypes.Number, Default = 30,
+            Key = "statsIntervalSeconds", Group = "Stats", Advanced = true, Unit = "seconds", Label = "Stats sampling interval (seconds)", Type = CliConfigEntryTypes.Number, Default = 30,
             Description = "Seconds between two samples of the running containers (the Overview charts); 0 turns the sampler off, 1-4 are used as 5", Validation = new CliConfigValidation { Min = 0, Max = 3600 },
         },
         new()
         {
-            Key = "statsHistoryHours", Label = "Stats history (hours)", Type = CliConfigEntryTypes.Number, Default = 24,
+            Key = "statsHistoryHours", Group = "Stats", Advanced = true, Unit = "hours", Label = "Stats history (hours)", Type = CliConfigEntryTypes.Number, Default = 24,
             Description = "How long samples and event counts are kept in memory", Validation = new CliConfigValidation { Min = 1, Max = 168 },
         },
         new()
         {
-            Key = "timeoutSeconds", Label = "Timeout (seconds)", Type = CliConfigEntryTypes.Number, Default = 15,
+            Key = "timeoutSeconds", Group = "Engine", Unit = "seconds", Label = "Timeout (seconds)", Type = CliConfigEntryTypes.Number, Default = 15,
             Description = "Timeout of one Engine API call (not of streams, pulls or exec)", Validation = new CliConfigValidation { Min = 1, Max = 120 },
         },
     ];

@@ -23,33 +23,33 @@ public sealed class MessagingPluginEntry : ICliPluginEntry
         new()
         {
             Key = "secret", Label = "Secret", Description = "Encrypts stored provider secrets and signs unsubscribe links; keep it the same across restarts",
-            Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 200 },
+            Type = CliConfigEntryTypes.Secret, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 200 },
         },
         new()
         {
-            Key = "publicUrl", Label = "Public URL", Description = "https://api.example.com: the unsubscribe links of marketing email start with it",
+            Key = "publicUrl", Placeholder = "https://api.example.com", Label = "Public URL", Description = "https://api.example.com: the unsubscribe links of marketing email start with it",
             Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 500 },
         },
         new()
         {
-            Key = "perRecipientPerHour", Label = "Messages per recipient per hour", Description = "Per channel and address; transactional high-priority messages are exempt; 0 turns the limit off",
+            Key = "perRecipientPerHour", Unit = "messages", Label = "Messages per recipient per hour", Description = "Per channel and address; transactional high-priority messages are exempt; 0 turns the limit off",
             Type = CliConfigEntryTypes.Number, Default = 20, RequiresRestart = true, Validation = new CliConfigValidation { Min = 0, Max = 100000 },
         },
         new()
         {
-            Key = "retentionDays", Label = "Retention (days)", Description = "Delivered, sent and failed messages older than this are deleted daily",
+            Key = "retentionDays", Unit = "days", Label = "Retention (days)", Description = "Delivered, sent and failed messages older than this are deleted daily",
             Type = CliConfigEntryTypes.Number, Default = 90, RequiresRestart = true, Validation = new CliConfigValidation { Min = 1, Max = 3650 },
         },
         new()
         {
-            Key = "maxAttachmentBytes", Label = "Largest attachments (bytes)",
+            Key = "maxAttachmentBytes", Unit = "bytes", Label = "Largest attachments (bytes)",
             Description = "The most decoded bytes of attachments one message takes (10485760 = 10 MB); a send over it is refused with attachments_too_large",
             Type = CliConfigEntryTypes.Number, Default = 10485760, RequiresRestart = true, Validation = new CliConfigValidation { Min = 1, Max = 104857600 },
         },
         new()
         {
             Key = "devProvider", Label = "Development provider", Description = "console: log every message; capture: keep it in the capture inbox; empty: none (add providers in the Console or code)",
-            Type = CliConfigEntryTypes.String, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Max = 20 },
+            Type = CliConfigEntryTypes.Enum, Default = "", RequiresRestart = true, Validation = new CliConfigValidation { Options = ["", "console", "capture"] },
         },
     ];
 

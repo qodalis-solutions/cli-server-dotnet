@@ -28,13 +28,13 @@ public sealed class IdentitySettings
     public static List<CliConfigSettingDefinition> Definitions(IdentityOptions defaults) =>
     [
         new() { Key = "signUp", Label = "Sign-up", Description = "A person who signs in with a provider and has no account gets one", Type = CliConfigEntryTypes.Boolean, Default = defaults.SignUp },
-        new() { Key = "signUpGroups", Label = "Sign-up groups", Description = "The groups of an account created by a sign-up (each must exist)", Type = CliConfigEntryTypes.StringList, Default = ToArray(defaults.SignUpGroups) },
+        new() { Key = "signUpGroups", Choices = new CliConfigChoicesDeclaration { Provider = "groups" }, Label = "Sign-up groups", Description = "The groups of an account created by a sign-up (each must exist)", Type = CliConfigEntryTypes.StringList, Default = ToArray(defaults.SignUpGroups) },
         new()
         {
             Key = "linkByEmail", Label = "Link by email", Type = CliConfigEntryTypes.Boolean, Default = defaults.LinkByEmail,
             Description = "Sign in as the one user whose email equals the provider's verified email. Off by default: whoever controls that email at the provider gets the account",
         },
-        new() { Key = "allowedEmailDomains", Label = "Allowed email domains", Description = "Sign-up only for these email domains (example.com); empty: any", Type = CliConfigEntryTypes.StringList, Default = ToArray(defaults.AllowedEmailDomains) },
+        new() { Key = "allowedEmailDomains", Placeholder = "example.com", Label = "Allowed email domains", Description = "Sign-up only for these email domains (example.com); empty: any", Type = CliConfigEntryTypes.StringList, Default = ToArray(defaults.AllowedEmailDomains) },
         new()
         {
             Key = "passwordSignIn", Label = "Password sign-in", Type = CliConfigEntryTypes.Boolean, Default = defaults.PasswordSignIn,
