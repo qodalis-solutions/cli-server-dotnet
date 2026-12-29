@@ -130,12 +130,13 @@ public sealed class EfStoreConnectionsTests
 
     [Theory]
     [MemberData(nameof(Stores))]
-    public async Task AFreshInstall_WithoutAnyConnection_UsesItsOwnSqliteFile(EfStoreProbe probe)
+    public async Task AFreshInstall_WithoutAnyConnection_NeedsConfiguration_AndCreatesNoDatabase(EfStoreProbe probe)
     {
         using var dir = new SecretsTempDir();
         await using var run = await StartAsync(dir.Path, probe);
-        Assert.Equal(CliServerPluginStatuses.Loaded, run.State.Status);
-        Assert.Equal($"Data Source={PluginFile(dir.Path, probe.Id, probe.File)}", run.Opened.ConnectionString);
+        Assert.Equal(CliServerPluginStatuses.NeedsConfiguration, run.State.Status);
+        Assert.Equal(["settings.connection"], run.State.Missing);
+        Assert.False(File.Exists(PluginFile(dir.Path, probe.Id, probe.File)));
         Assert.Equal(0, run.Builder.Connections!.List().Total);
     }
 
@@ -320,12 +321,13 @@ public sealed class EfStoreConnectionsTests
     }
 
     [Fact]
-    public async Task WithASharedConnectionsStoreAndNoDefault_AFreshInstallFallsBackToItsFileWhenTheContextIsBuilt()
+    public async Task WithASharedConnectionsStoreAndNoDefault_AFreshInstallHasNoDatabase_TheContextIsNotBuilt_AndNoFileIsCreated()
     {
         var probe = EfStoreProbe.Stores().Select(s => (EfStoreProbe)s[0]).Single(p => p.Id == "tasks-efcore");
         using var dir = new SecretsTempDir();
         await using var run = await StartAsync(dir.Path, probe, null, cli => cli.ConfigureConnections(o => o.Store = new SharedStore(new JsonFileConnectionStore(Path.Combine(dir.Path, "connections.json")))));
-        Assert.Equal($"Data Source={PluginFile(dir.Path, probe.Id, probe.File)}", run.Opened.ConnectionString);
+        Assert.Throws<InvalidOperationException>(() => run.Opened);
+        Assert.False(File.Exists(PluginFile(dir.Path, probe.Id, probe.File)));
     }
 
     public static IEnumerable<object[]> AllTwelve() =>

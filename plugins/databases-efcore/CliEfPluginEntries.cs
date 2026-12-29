@@ -55,7 +55,7 @@ public static class CliEfDialects
 public static class CliEfPluginEntries
 {
     /// <summary>
-    /// <c>connection</c> (a SQL connection: postgres, mssql or sqlite; empty: the plugin's own SQLite file when it exists, else the default SQL connection, else the file; <c>none</c>:
+    /// <c>connection</c> (a SQL connection: postgres, mssql or sqlite; empty: the plugin's own SQLite file when it exists, else the default SQL connection, else the plugin needs configuration; <c>none</c>:
     /// the plugin's own SQLite file) and <c>tablePrefix</c>. The old <c>dialect</c> and <c>connectionString</c> (a secret; for SQLite a file, relative to the plugin's data
     /// directory; empty: the dialect's driver plugin's connection) are the <c>legacy</c> form of <c>connection</c>: the upgrade step turns them into a connection.
     /// </summary>
@@ -126,7 +126,7 @@ public static class CliEfPluginEntries
     /// <item><c>none</c>: the plugin's own SQLite file (<paramref name="sqliteFile"/> in its data folder);</item>
     /// <item>that file when it already exists (an install keeps the storage it has, whatever the default connection is);</item>
     /// <item>the default SQL connection;</item>
-    /// <item>that file, created.</item>
+    /// <item>otherwise the plugin needs configuration (<c>settings.connection</c>): the server has no database of its own.</item>
     /// </list>
     /// When the connections cannot be read while the plugin registers (a shared settings store), the connection is resolved when the context is first built.
     /// </summary>
@@ -170,21 +170,22 @@ public static class CliEfPluginEntries
             // Its own connection, else the one of the dialect's driver plugin (installed before it: CliPluginOrder.Driver)
             var connection = oldConnection.Length > 0 ? oldConnection : context.Builder.DatabaseDrivers.ConnectionString(dialect) ?? "";
             if (connection.Length == 0)
-                return dialect == "sqlite" ? OwnFile() : Missing(CliDatabaseDrivers.MissingConnection(dialect));
+                return dialect == "sqlite" && File.Exists(Path.Combine(context.DataDir, sqliteFile)) ? OwnFile() : Missing(CliDatabaseDrivers.MissingConnection(dialect));
             // A missing provider fails this plugin now, not the server's start when the store is first resolved
             CliEfDialects.EnsureInstalled(dialect);
             if (dialect == "sqlite") connection = SqliteConnectionString(context, connection);
             return (settings, o => CliEfDialects.Use(o, dialect, connection), tables);
         }
 
-        // 3. none, 4. the file it has, 6. a fresh install without a connection
+        // 3. none, 4. the file it has
         if (named == "none" || File.Exists(Path.Combine(context.DataDir, sqliteFile))) return OwnFile();
 
         // 5. The default SQL connection
         if (!context.Connections.CanRead)
-            return (settings, o => UseConnection(context, o, "", () => ownFile), tables);
+            return (settings, o => UseConnection(context, o, ""), tables);
         var fallback = context.Connections.ForSetting("connection");
-        if (fallback == null) return OwnFile();
+        // 6. Nothing is configured: the plugin needs configuration (the server has no database of its own)
+        if (fallback == null) return Missing("settings.connection");
         var described = Describe(context, fallback.Name);
         if (described.Problem != null) return Missing(described.Problem);
         CliEfDialects.EnsureInstalled(described.Dialect!);
@@ -207,15 +208,10 @@ public static class CliEfPluginEntries
     }
 
     /// <summary>Points the context at the connection when it is first built (after the services started): <paramref name="name"/>, or the default SQL one (empty), else <paramref name="fallback"/>.</summary>
-    private static void UseConnection(CliPluginContext context, DbContextOptionsBuilder options, string name, Func<string>? fallback = null)
+    private static void UseConnection(CliPluginContext context, DbContextOptionsBuilder options, string name)
     {
-        var target = name.Length > 0 ? name : context.Connections.ForSetting("connection")?.Name;
-        if (target == null)
-        {
-            if (fallback == null) throw new InvalidOperationException("the connection setting names no connection");
-            CliEfDialects.Use(options, "sqlite", fallback());
-            return;
-        }
+        var target = name.Length > 0 ? name : context.Connections.ForSetting("connection")?.Name
+            ?? throw new InvalidOperationException("settings.connection: no connection is chosen and there is no default SQL connection");
         var described = Describe(context, target);
         if (described.Problem != null) throw new InvalidOperationException(described.Problem);
         CliEfDialects.EnsureInstalled(described.Dialect!);

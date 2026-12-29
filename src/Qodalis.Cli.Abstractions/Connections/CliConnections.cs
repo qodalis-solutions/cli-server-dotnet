@@ -169,6 +169,9 @@ public sealed class CliConnectionInput
     public string? Description { get; init; }
     public JsonObject Settings { get; init; } = [];
     public bool? Default { get; init; }
+
+    /// <summary>The connection never becomes the default of its kind on its own (the upgrade of old settings creates connections this way). Wins over <see cref="Default"/>.</summary>
+    public bool NoDefault { get; init; }
 }
 
 /// <summary>Where a connection is used.</summary>

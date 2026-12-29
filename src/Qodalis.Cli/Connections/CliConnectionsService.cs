@@ -656,7 +656,7 @@ public sealed class CliConnections : ICliConnections, IDisposable
         lock (_gate) _stored[record.Name] = record;
         // resolving makes the folder of a relative sqlite file
         ResolveRecord(record.Name);
-        var defaultChange = await DefaultAfterCreateAsync(record, input.Default == true);
+        var defaultChange = !input.NoDefault && await DefaultAfterCreateAsync(record, input.Default == true);
         Changed(record.Name, CliConnectionChanges.Created);
         if (defaultChange) Changed(record.Name, CliConnectionChanges.Default);
         return RecordOf(record);
