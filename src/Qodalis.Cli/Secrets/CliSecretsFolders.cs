@@ -177,6 +177,9 @@ public sealed partial class CliSecrets
         if (problems.Count > 0) throw new CliSecretFieldsException(problems);
         var store = FolderStore();
         _folderRecs.TryGetValue(path, out var existing);
+        // A new folder cannot start with a word of the routes of the API (routing ignores case); one that exists stays
+        if (existing == null && path != CliSecretRuleKinds.RootFolder && CliSecretConstants.ReservedFirstSegments.Contains(path.Split('/')[0], StringComparer.OrdinalIgnoreCase))
+            throw new CliSecretValueException($"{path.Split('/')[0]} is the name of a route of the API: a folder's path cannot start with it");
         var now = Now();
         var description = input.Description != null ? (input.Description == "" ? null : input.Description) : existing?.Description;
         var folder = new CliSecretFolderRecord

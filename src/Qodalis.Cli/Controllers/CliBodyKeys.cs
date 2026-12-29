@@ -20,29 +20,32 @@ internal static class CliBodyKeys
         return key == null ? null : (key, $"{JsonSerializer.Serialize(key)} is not a field of this request: it takes {string.Join(", ", allowed)}");
     }
 
-    /// <summary>The first key that an object of <paramref name="text"/> holds twice (at any depth); null when there is none or the text is not JSON.</summary>
+    /// <summary>
+    /// The first key that an object of <paramref name="text"/> holds twice, named by its path (<c>value</c>, <c>settings.host</c>); null when there is none or the
+    /// text is not JSON. Node checks the top level and one level inside <c>settings</c> and <c>fields</c>; objects deeper are checked here too, named the same way.
+    /// </summary>
     public static string? DuplicateKey(string text)
     {
         try
         {
             var reader = new Utf8JsonReader(System.Text.Encoding.UTF8.GetBytes(text), new JsonReaderOptions { CommentHandling = JsonCommentHandling.Disallow });
-            // Checked: the top level and one level down inside settings or fields (the servers answer alike)
-            var objects = new Stack<HashSet<string>?>();
-            string? lastName = null;
+            // One entry per open object (its keys and its path prefix) or array (null)
+            var open = new Stack<(HashSet<string> Seen, string Prefix)?>();
+            string name = "";
             while (reader.Read())
             {
                 switch (reader.TokenType)
                 {
                     case JsonTokenType.StartObject:
-                        objects.Push(objects.Count == 0 || (objects.Count == 1 && objects.Peek() != null && lastName is "settings" or "fields") ? new HashSet<string>(StringComparer.Ordinal) : null);
+                        var parent = open.Count > 0 ? open.Peek() : null;
+                        open.Push((new HashSet<string>(StringComparer.Ordinal), open.Count == 0 ? "" : parent is { } p ? $"{p.Prefix}{name}." : ""));
                         break;
-                    case JsonTokenType.StartArray: objects.Push(null); break;
+                    case JsonTokenType.StartArray: open.Push(null); break;
                     case JsonTokenType.EndObject:
-                    case JsonTokenType.EndArray: objects.Pop(); break;
+                    case JsonTokenType.EndArray: open.Pop(); break;
                     case JsonTokenType.PropertyName:
-                        var key = reader.GetString()!;
-                        lastName = key;
-                        if (objects.Peek() is { } seen && !seen.Add(key)) return key;
+                        name = reader.GetString()!;
+                        if (open.Peek() is { } current && !current.Seen.Add(name)) return current.Prefix + name;
                         break;
                 }
             }
@@ -68,7 +71,7 @@ internal static class CliBodyKeys
 }
 
 /// <summary>A request body holds a key twice.</summary>
-public sealed class CliDuplicateKeyException(string key) : Exception($"{JsonSerializer.Serialize(key)} is given twice in the request body: a key can appear only once")
+public sealed class CliDuplicateKeyException(string key) : Exception($"the key {key} is given twice")
 {
     public string Key { get; } = key;
 }
