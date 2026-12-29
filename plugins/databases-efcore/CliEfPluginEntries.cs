@@ -154,7 +154,7 @@ public static class CliEfPluginEntries
         // 1. The connection the setting names
         if (named.Length > 0 && named != "none")
         {
-            if (!context.Connections.CanRead) return (settings, o => UseConnection(context, o, named), tables);
+            if (!context.Connections.CanRead) return (settings, UseOnce(context, named), tables);
             var chosen = Describe(context, named);
             if (chosen.Problem != null) return Missing(chosen.Problem);
             CliEfDialects.EnsureInstalled(chosen.Dialect!);
@@ -182,7 +182,7 @@ public static class CliEfPluginEntries
 
         // 5. The default SQL connection
         if (!context.Connections.CanRead)
-            return (settings, o => UseConnection(context, o, ""), tables);
+            return (settings, UseOnce(context, ""), tables);
         var fallback = context.Connections.ForSetting("connection");
         // 6. Nothing is configured: the plugin needs configuration (the server has no database of its own)
         if (fallback == null) return Missing("settings.connection");
@@ -207,15 +207,27 @@ public static class CliEfPluginEntries
         return (record.Type, connectionString, null);
     }
 
-    /// <summary>Points the context at the connection when it is first built (after the services started): <paramref name="name"/>, or the default SQL one (empty), else <paramref name="fallback"/>.</summary>
-    private static void UseConnection(CliPluginContext context, DbContextOptionsBuilder options, string name)
+    /// <summary>
+    /// How to point a context at the connection once the server started: <paramref name="name"/>, or the default SQL one (empty). Chosen the first time a context is built and
+    /// kept until the next start (the setting needs a restart; a store that builds its options on every use, the migrations, must not move to another database while it runs).
+    /// A build that finds no connection yet is not remembered.
+    /// </summary>
+    private static Action<DbContextOptionsBuilder> UseOnce(CliPluginContext context, string name)
     {
-        var target = name.Length > 0 ? name : context.Connections.ForSetting("connection")?.Name
-            ?? throw new InvalidOperationException("settings.connection: no connection is chosen and there is no default SQL connection");
-        var described = Describe(context, target);
-        if (described.Problem != null) throw new InvalidOperationException(described.Problem);
-        CliEfDialects.EnsureInstalled(described.Dialect!);
-        CliEfDialects.Use(options, described.Dialect!, described.ConnectionString!);
+        var chosen = new Lazy<(string Dialect, string ConnectionString)>(() =>
+        {
+            var target = name.Length > 0 ? name : context.Connections.ForSetting("connection")?.Name
+                ?? throw new InvalidOperationException("settings.connection: no connection is chosen and there is no default SQL connection");
+            var described = Describe(context, target);
+            if (described.Problem != null) throw new InvalidOperationException(described.Problem);
+            CliEfDialects.EnsureInstalled(described.Dialect!);
+            return (described.Dialect!, described.ConnectionString!);
+        }, LazyThreadSafetyMode.PublicationOnly);
+        return options =>
+        {
+            var (dialect, connectionString) = chosen.Value;
+            CliEfDialects.Use(options, dialect, connectionString);
+        };
     }
 
     /// <summary>

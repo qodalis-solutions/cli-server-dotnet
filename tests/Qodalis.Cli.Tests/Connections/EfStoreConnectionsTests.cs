@@ -9,6 +9,7 @@ using Qodalis.Cli.Plugin.Audit.EfCore;
 using Qodalis.Cli.Plugin.Config.EfCore;
 using Qodalis.Cli.Plugin.Content.EfCore;
 using Qodalis.Cli.Plugin.DataExplorer.EfCore;
+using Qodalis.Cli.Plugin.Databases.EfCore;
 using Qodalis.Cli.Plugin.Events.EfCore;
 using Qodalis.Cli.Plugin.FileSystem.EfCore;
 using Qodalis.Cli.Plugin.Flows.EfCore;
@@ -318,6 +319,76 @@ public sealed class EfStoreConnectionsTests
         await using var run = await StartAsync(dir.Path, probe, null, cli => cli.ConfigureConnections(o => o.Store = new SharedStore(new JsonFileConnectionStore(Path.Combine(dir.Path, "connections.json")))));
         Assert.Equal(CliServerPluginStatuses.Loaded, run.State.Status);
         Assert.Equal($"Data Source={dir.File(expectedFile)}", run.Opened.ConnectionString);
+    }
+
+    /// <summary>A plugin entry that keeps what <c>EfStore</c> hands back, to build context options the way the stores that build them on every use do (the filesystem, the migrations).</summary>
+    private sealed class CaptureEntry : ICliPluginEntry
+    {
+        public static Action<DbContextOptionsBuilder>? Configure;
+
+        public void Register(CliPluginContext context) => Configure = context.EfStore("Capture", "Keeps its Configure", "cap.db").Configure;
+    }
+
+    private static string? OpenedBy(Action<DbContextOptionsBuilder> configure)
+    {
+        var options = new DbContextOptionsBuilder<DbContext>();
+        configure(options);
+        using var db = new DbContext(options.Options);
+        return db.Database.GetConnectionString();
+    }
+
+    private static async Task<Run> StartCaptureAsync(string dir, JsonObject? settings = null)
+    {
+        CaptureEntry.Configure = null;
+        if (settings != null) SeedSettings(dir, "capture-efcore", settings);
+        CliBuilder builder = null!;
+        var host = await UsersTestHost.StartAsync(configureCli: cli =>
+        {
+            builder = cli;
+            cli.ConfigureServerPlugins(o => o.DataDir = dir);
+            cli.ConfigureConnections(o => o.Store = new SharedStore(new JsonFileConnectionStore(Path.Combine(dir, "connections.json"))));
+            cli.AddPlugin(new CaptureEntry(), null, "capture-efcore");
+        });
+        await host.Service<CliServerPlugins>().CheckSettingsAsync();
+        return new Run(host, builder, EfStoreProbe.Stores().Select(x => (EfStoreProbe)x[0]).First());
+    }
+
+    [Fact]
+    public async Task WithASharedConnectionsStore_TheDefaultIsResolvedOncePerRun_AChangedDefaultAppliesAfterARestart()
+    {
+        using var dir = new SecretsTempDir();
+        SeedConnections(dir.Path, "a", SqliteItem("a", dir.File("a.db")), SqliteItem("b", dir.File("b.db")));
+        await using (var run = await StartCaptureAsync(dir.Path))
+        {
+            Assert.Equal($"Data Source={dir.File("a.db")}", OpenedBy(CaptureEntry.Configure!));
+            await run.Builder.Connections!.SetDefaultAsync("b");
+            // The plugin keeps the database it opened: the setting needs a restart
+            Assert.Equal($"Data Source={dir.File("a.db")}", OpenedBy(CaptureEntry.Configure!));
+        }
+        await using var again = await StartCaptureAsync(dir.Path);
+        Assert.Equal($"Data Source={dir.File("b.db")}", OpenedBy(CaptureEntry.Configure!));
+    }
+
+    [Fact]
+    public async Task WithASharedConnectionsStore_ANamedConnectionDeletedWhileRunning_StillOpensTheDatabaseItOpened()
+    {
+        using var dir = new SecretsTempDir();
+        SeedConnections(dir.Path, "a", SqliteItem("a", dir.File("a.db")), SqliteItem("b", dir.File("b.db")));
+        await using var run = await StartCaptureAsync(dir.Path, new JsonObject { ["connection"] = "b" });
+        Assert.Equal($"Data Source={dir.File("b.db")}", OpenedBy(CaptureEntry.Configure!));
+        await run.Builder.Connections!.DeleteAsync("b", force: true);
+        Assert.Equal($"Data Source={dir.File("b.db")}", OpenedBy(CaptureEntry.Configure!));
+    }
+
+    [Fact]
+    public async Task WithASharedConnectionsStore_ABuildThatFindsNoConnection_IsNotRemembered_TheNextOneFindsTheDefaultThatWasCreatedMeanwhile()
+    {
+        using var dir = new SecretsTempDir();
+        await using var run = await StartCaptureAsync(dir.Path);
+        Assert.Throws<InvalidOperationException>(() => OpenedBy(CaptureEntry.Configure!));
+        Assert.False(File.Exists(PluginFile(dir.Path, "capture-efcore", "cap.db")));
+        await run.Builder.Connections!.CreateAsync(new CliConnectionInput { Name = "a", Type = "sqlite", Settings = new JsonObject { ["file"] = dir.File("a.db") } });
+        Assert.Equal($"Data Source={dir.File("a.db")}", OpenedBy(CaptureEntry.Configure!));
     }
 
     [Fact]
