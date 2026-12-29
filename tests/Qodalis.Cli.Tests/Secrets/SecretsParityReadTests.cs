@@ -7,15 +7,30 @@ using Qodalis.Cli.Secrets;
 namespace Qodalis.Cli.Tests.Secrets;
 
 /// <summary>
-/// Files written by the Node server (<c>connections-and-secrets-fixtures/node-written/</c>, see its README) are read here: a secrets store, an export file, the
-/// journals of a folder rename cut in each phase, a connections file with its managed secret and the counters of use. <c>manifest.json</c> holds what Node itself
-/// read back from them.
+/// Files written by another server are read here with this server's real code: a secrets store, an export file, the journals of a folder rename cut in each phase,
+/// a connections file with its managed secret and the counters of use. <c>manifest.json</c> holds what the writer itself read back from them. Layout and manifest:
+/// Node's <c>fixtures/README-parity.md</c>. One reader for every writer: <c>node-written</c> and <c>dotnet-written</c> are kept in
+/// <c>connections-and-secrets-fixtures/</c>, <c>python-written</c> is read when that folder is there (a sibling set copied in) and skipped, visibly, when it is not.
 /// </summary>
-public sealed class SecretsNodeWrittenTests : IDisposable
+public abstract class SecretsParityReadTests : IDisposable
 {
-    private static readonly string Fixtures = Path.Combine(AppContext.BaseDirectory, "connections-and-secrets-fixtures", "node-written");
-    private static readonly JsonObject Manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(Fixtures, "manifest.json")))!.AsObject();
+    private readonly string _writer;
+    private JsonObject? _manifest;
     private static readonly long NowMs = DateTimeOffset.Parse("2026-12-29T10:00:00.000Z").ToUnixTimeMilliseconds();
+
+    protected SecretsParityReadTests(string writer) => _writer = writer;
+
+    private string Fixtures
+    {
+        get
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "connections-and-secrets-fixtures", _writer);
+            Skip.IfNot(File.Exists(Path.Combine(root, "manifest.json")), $"{_writer}: not there yet (tests/Qodalis.Cli.Tests/connections-and-secrets-fixtures/{_writer}/manifest.json; see Node's fixtures/README-parity.md)");
+            return root;
+        }
+    }
+
+    private JsonObject Manifest => _manifest ??= JsonNode.Parse(File.ReadAllText(Path.Combine(Fixtures, "manifest.json")))!.AsObject();
 
     private readonly SecretsTempDir _tmp = new();
     private readonly List<CliSecrets> _started = [];
@@ -35,7 +50,7 @@ public sealed class SecretsNodeWrittenTests : IDisposable
         return target;
     }
 
-    private static CliSecretKeys Keys() => CliSecretKeyLoader.Load(SecretsFixtures.Env(("QCLI_SECRETS_KEY", Manifest["masterKeyHex"]!.GetValue<string>())), Path.GetTempPath(), null, false);
+    private CliSecretKeys Keys() => CliSecretKeyLoader.Load(SecretsFixtures.Env(("QCLI_SECRETS_KEY", Manifest["masterKeyHex"]!.GetValue<string>())), Path.GetTempPath(), null, false);
 
     private async Task<CliSecrets> Vault(string folder, Action<CliSecretsOptions>? configure = null)
     {
@@ -51,8 +66,8 @@ public sealed class SecretsNodeWrittenTests : IDisposable
 
     // ---- a store
 
-    [Fact]
-    public async Task AStoreWrittenByNode_TheValuesTheVersionsTheEnvironmentRecordAndTheFolderRulesAreRead()
+    [SkippableFact]
+    public async Task AStoreWrittenByTheOtherServer_TheValuesTheVersionsTheEnvironmentRecordAndTheFolderRulesAreRead()
     {
         var expected = Manifest["store"]!.AsObject();
         var s = await Vault(CopyOf("store"));
@@ -75,9 +90,22 @@ public sealed class SecretsNodeWrittenTests : IDisposable
         Assert.Equal(want["subject"]!["id"]!.GetValue<string>(), rule.Subject.Id);
         Assert.Equal(Names(want["actions"]), rule.Actions);
         Assert.Equal("The demo API key", (await s.DescribeAsync("demo/api-key"))!.Description);
+        // optional key: the type of each secret, by name
+        if (expected["types"] is JsonObject types)
+            foreach (var (name, type) in types) Assert.Equal(type!.GetValue<string>(), (await s.DescribeAsync(name))!.Type);
     }
 
-    [Fact]
+    [SkippableFact]
+    public async Task TheMountsFile_WhenTheManifestNamesOne_HoldsTheMountsItSays()
+    {
+        _ = Fixtures;
+        Skip.If(Manifest["mounts"] is not JsonObject, $"{_writer}: the manifest names no mounts file (optional key)");
+        var mounts = Manifest["mounts"]!.AsObject();
+        var doc = await new JsonFileSecretMountStore(Path.Combine(Fixtures, mounts["file"]!.GetValue<string>())).LoadAsync();
+        Assert.Equal(Names(mounts["ids"]).Order(StringComparer.Ordinal), doc.Items.Select(i => i.Id).Order(StringComparer.Ordinal));
+    }
+
+    [SkippableFact]
     public async Task AValueWrittenHereNextToThem_IsReadBack_AndTheRecordsOfNodeStayReadable()
     {
         var folder = CopyOf("store");
@@ -94,11 +122,11 @@ public sealed class SecretsNodeWrittenTests : IDisposable
 
     // ---- an export
 
-    private static async Task<string> OpenExport(string passphrase) =>
+    private async Task<string> OpenExport(string passphrase) =>
         await CliSecretTransfer.OpenExportFileAsync(await File.ReadAllTextAsync(Path.Combine(Fixtures, "export", "secrets-export.qcli")), passphrase);
 
-    [Fact]
-    public async Task AnExportWrittenByNode_OpensWithItsPassphrase_AndHoldsTheSecretsTheEnvironmentRecordAndTheHistory()
+    [SkippableFact]
+    public async Task AnExportWrittenByTheOtherServer_OpensWithItsPassphrase_AndHoldsTheSecretsTheEnvironmentRecordAndTheHistory()
     {
         var plain = await OpenExport(Manifest["passphrase"]!.GetValue<string>());
         var doc = JsonNode.Parse(plain)!.AsObject();
@@ -110,8 +138,8 @@ public sealed class SecretsNodeWrittenTests : IDisposable
         Assert.Contains("pw-demo-1", db["history"]!.AsArray().Select(h => h!.ToJsonString()).ToList().Single(h => h.Contains("pw-demo-1")), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task AnExportWrittenByNode_RestoresIntoAnEmptyVaultHere_WithTheCurrentValuesAndTheEnvironmentRecord()
+    [SkippableFact]
+    public async Task AnExportWrittenByTheOtherServer_RestoresIntoAnEmptyVaultHere_WithTheCurrentValuesAndTheEnvironmentRecord()
     {
         var items = CliSecretsTransferPlans.ItemsOfExport(await OpenExport(Manifest["passphrase"]!.GetValue<string>())).Items;
         var folder = Path.Combine(_tmp.Path, "target");
@@ -120,7 +148,7 @@ public sealed class SecretsNodeWrittenTests : IDisposable
         var view = s.ForCaller(new CliSecretPerson { Admin = true });
         var plan = await CliSecretsTransferPlans.BuildRestoreAsync(view, items, "dotnet");
         var result = await CliSecretsTransferPlans.ApplyAsync(view, plan, null);
-        Assert.Equal((3, 0), (result.Created, result.Updated));
+        Assert.Equal((Manifest["export"]!["count"]!.GetValue<int>(), 0), (result.Created, result.Updated));
         Assert.Equal("pw-demo-2", s.Get("demo/db", "password"));
         Assert.Equal("api-demo-1", s.Get("demo/api-key"));
         Assert.Equal("pw-prod-1", await s.RevealVersionAsync("demo/db@prod", 1, "password"));
@@ -128,7 +156,7 @@ public sealed class SecretsNodeWrittenTests : IDisposable
         Assert.Equal(1, (await s.DescribeAsync("demo/db"))!.Version);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task AWrongPassphraseIsRefused()
     {
         await Assert.ThrowsAnyAsync<Exception>(() => OpenExport("not-the-demo-passphrase"));
@@ -136,7 +164,7 @@ public sealed class SecretsNodeWrittenTests : IDisposable
 
     // ---- the rename journals
 
-    [Theory]
+    [SkippableTheory]
     [InlineData("journal-writing", "writing")]
     [InlineData("journal-deleting", "deleting")]
     public void TheJournalFilesAreWhatTheManifestSaysBeforeTheyAreOpened(string name, string phase)
@@ -148,14 +176,14 @@ public sealed class SecretsNodeWrittenTests : IDisposable
         Assert.Equal(Names(Manifest[name]!["names"]), raw["items"]!.AsArray().Select(i => i!["name"]!.GetValue<string>()).Order(StringComparer.Ordinal));
     }
 
-    [Fact]
-    public async Task StartingOnAJournalCutInThePhaseWriting_RecoversToTheEndStateNodeRecoversTo()
+    [SkippableFact]
+    public async Task StartingOnAJournalCutInThePhaseWriting_RecoversToTheEndStateTheWriterRecoversTo()
     {
         await RecoversLikeNode("journal-writing");
     }
 
-    [Fact]
-    public async Task StartingOnAJournalCutInThePhaseDeleting_RecoversToTheEndStateNodeRecoversTo()
+    [SkippableFact]
+    public async Task StartingOnAJournalCutInThePhaseDeleting_RecoversToTheEndStateTheWriterRecoversTo()
     {
         await RecoversLikeNode("journal-deleting");
     }
@@ -177,8 +205,8 @@ public sealed class SecretsNodeWrittenTests : IDisposable
 
     // ---- a connection
 
-    [Fact]
-    public async Task AConnectionWrittenByNode_ResolvesWithThePasswordOfItsManagedSecret()
+    [SkippableFact]
+    public async Task AConnectionWrittenByTheOtherServer_ResolvesWithThePasswordOfItsManagedSecret()
     {
         var expected = Manifest["connections"]!.AsObject();
         var folder = CopyOf("connections");
@@ -198,6 +226,8 @@ public sealed class SecretsNodeWrittenTests : IDisposable
             // The string is composed in this platform's own form (the fixture's `connectionStrings` carries the ADO.NET forms of dotnet; Node's is the URL
             // `expected.connectionString`): the same host, port, database, user and the password of the managed secret
             Assert.Equal("postgres://app_user:pw-demo-conn-1@db.demo.local:5432/app", expected["connectionString"]!.GetValue<string>());
+            // a writer that is a .NET server also names the string it composed itself
+            if (expected["connectionStrings"]?["dotnet"] is JsonValue own) Assert.Equal(own.GetValue<string>(), resolved.ConnectionString);
             foreach (var part in new[] { "Host=db.demo.local", "Port=5432", "Database=app", "Username=app_user", "Password=pw-demo-conn-1" })
                 Assert.Contains(part, resolved.ConnectionString);
             Assert.True(JsonNode.DeepEquals(expected["settings"], resolved.Settings));
@@ -213,8 +243,8 @@ public sealed class SecretsNodeWrittenTests : IDisposable
 
     // ---- the counters of use
 
-    [Fact]
-    public void UsageCountersWrittenByNode_AreLoadedWithTheirConsumersAndCounts()
+    [SkippableFact]
+    public void UsageCountersWrittenByTheOtherServer_AreLoadedWithTheirConsumersAndCounts()
     {
         var usage = new CliSecretUsageStore(Path.Combine(Fixtures, "secrets-usage.json"), () => NowMs);
         try
@@ -229,3 +259,10 @@ public sealed class SecretsNodeWrittenTests : IDisposable
         finally { usage.Dispose(); }
     }
 }
+
+public sealed class SecretsNodeWrittenTests() : SecretsParityReadTests("node-written");
+
+public sealed class SecretsDotnetWrittenTests() : SecretsParityReadTests("dotnet-written");
+
+/// <summary>Skipped, visibly, until a <c>python-written/</c> set is copied next to the others.</summary>
+public sealed class SecretsPythonWrittenTests() : SecretsParityReadTests("python-written");
