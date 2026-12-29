@@ -6,9 +6,9 @@ namespace Qodalis.Cli.Secrets;
 internal static class CliSecretFiles
 {
     /// <summary>Options to create a file only its owner can read and write (mode 0600 on Unix).</summary>
-    public static FileStreamOptions Private(FileMode mode)
+    public static FileStreamOptions Private(FileMode mode, FileShare share = FileShare.None)
     {
-        var options = new FileStreamOptions { Mode = mode, Access = FileAccess.Write, Share = FileShare.None };
+        var options = new FileStreamOptions { Mode = mode, Access = FileAccess.Write, Share = share };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         return options;
     }
@@ -91,6 +91,31 @@ public static partial class CliSecretKeyLoader
     }
 
     /// <summary>
+    /// Reads a generated key file. The file is created before its bytes are written, so a host that starts at the same time may find it
+    /// empty or still locked by the writer: that is waited out (at most about two seconds) before the content is judged.
+    /// </summary>
+    private static byte[] ReadKeyFile(string file)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            string text;
+            try { text = File.ReadAllText(file); }
+            catch (IOException) when (attempt < 100)
+            {
+                Thread.Sleep(20);
+                continue;
+            }
+            // A generated key is 44 characters (32 bytes in base64): less is a file the writer has not finished, judged by what was read, not by a second look at the file
+            if (text.Trim().Length < 44 && attempt < 100)
+            {
+                Thread.Sleep(20);
+                continue;
+            }
+            return Parse(text);
+        }
+    }
+
+    /// <summary>
     /// Creates <c>&lt;dataDir&gt;/secrets.key</c> with a new key (create-new, mode 0600), or reads it when another process created it first.
     /// Called on the first write of a vault that has no key.
     /// </summary>
@@ -101,7 +126,8 @@ public static partial class CliSecretKeyLoader
         var key = RandomNumberGenerator.GetBytes(32);
         try
         {
-            using (var stream = new FileStream(file, CliSecretFiles.Private(FileMode.CreateNew)))
+            // Not FileShare.None: on Unix that is a lock taken after the file exists, and a host reading in between made this open fail, leaving an empty key file for good
+            using (var stream = new FileStream(file, CliSecretFiles.Private(FileMode.CreateNew, FileShare.ReadWrite)))
             {
                 var bytes = System.Text.Encoding.UTF8.GetBytes(Convert.ToBase64String(key) + "\n");
                 stream.Write(bytes);
@@ -110,7 +136,7 @@ public static partial class CliSecretKeyLoader
         }
         catch (IOException) when (File.Exists(file))
         {
-            key = Parse(File.ReadAllText(file));
+            key = ReadKeyFile(file);
         }
         return new CliSecretKeys { Current = key, Source = "generated", Keys = new() { [CliSecretCrypto.Kid(key)] = key } };
     }
@@ -149,7 +175,7 @@ public static partial class CliSecretKeyLoader
         }
         else if (File.Exists(generatedFile))
         {
-            try { current = Parse(File.ReadAllText(generatedFile)); }
+            try { current = ReadKeyFile(generatedFile); }
             catch (ArgumentException e) { throw new ArgumentException($"{generatedFile}: {e.Message}"); }
             source = "generated";
         }

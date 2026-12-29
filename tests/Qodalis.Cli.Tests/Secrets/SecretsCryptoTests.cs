@@ -197,6 +197,26 @@ public sealed class SecretKeyTests
     }
 
     [Fact]
+    public void HostsStartingTogetherInOneDataDirAllGetTheSameGeneratedKey_NeverAHalfWrittenFile()
+    {
+        for (var round = 0; round < 150; round++)
+        {
+            using var d = new SecretsTempDir();
+            using var gate = new ManualResetEventSlim(false);
+            var loads = Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
+            {
+                gate.Wait();
+                return CliSecretKeyLoader.Load(Env(), d.Path, null, true).Current!;
+            })).ToArray();
+            gate.Set();
+            var keys = Task.WhenAll(loads).GetAwaiter().GetResult();
+            Assert.All(keys, k => Assert.Equal(keys[0], k));
+            Assert.Equal(keys[0], CliSecretKeyLoader.Parse(File.ReadAllText(d.File("secrets.key"))));
+            Assert.Single(Directory.GetFiles(d.Path), f => Path.GetFileName(f) == "secrets.key");
+        }
+    }
+
+    [Fact]
     public void AMalformedKeyStopsTheLoadAndPreviousKeysAreListedByKid()
     {
         using var d = new SecretsTempDir();
@@ -213,4 +233,33 @@ public sealed class SecretKeyTests
     }
 
     private static IReadOnlyDictionary<string, string?> Env(params (string, string)[] pairs) => SecretsFixtures.Env(pairs);
+}
+
+/// <summary>Two stores of one file (two hosts of one process, as in the test host) save at the same moment: neither fails on the other's temp file.</summary>
+public sealed class SecretStoreConcurrentSaveTests
+{
+    [Fact]
+    public async Task TwoStoresSavingTheSameFileTogetherNeverCollideOnATempFile()
+    {
+        using var d = new SecretsTempDir();
+        var file = d.File("secrets.json");
+        var a = new JsonFileSecretStore(file);
+        var b = new JsonFileSecretStore(file);
+        var failures = new List<Exception>();
+        for (var round = 0; round < 100; round++)
+        {
+            using var gate = new ManualResetEventSlim(false);
+            Task Save(JsonFileSecretStore store, string name) => Task.Run(async () =>
+            {
+                gate.Wait();
+                try { await store.PutAsync(new CliSecretRecord { Name = name + round, Version = 1, CreatedAt = "a", UpdatedAt = "b", RotatedAt = "c", Kid = "k", WrappedKey = "w", Value = "v" }); }
+                catch (Exception e) { lock (failures) failures.Add(e); }
+            });
+            var saves = new[] { Save(a, "a"), Save(b, "b") };
+            gate.Set();
+            await Task.WhenAll(saves);
+        }
+        Assert.Empty(failures.Select(e => e.Message));
+        Assert.Empty(Directory.GetFiles(d.Path, "*.tmp"));
+    }
 }

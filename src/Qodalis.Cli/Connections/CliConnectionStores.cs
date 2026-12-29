@@ -95,7 +95,8 @@ public sealed class JsonFileConnectionStore(string file, ILogger? logger = null,
             ["defaults"] = defaults,
             ["upgraded"] = new JsonArray(doc.Upgraded.Select(u => (JsonNode?)JsonValue.Create(u)).ToArray()),
         };
-        var temp = $"{File}.{Environment.ProcessId}.tmp";
+        // A name of its own per save: two stores of one file (two hosts of one process) never share a temp file
+        var temp = $"{File}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
         using (var stream = new FileStream(temp, CliSecretFiles.Private(FileMode.Create)))
         {
             stream.Write(System.Text.Encoding.UTF8.GetBytes(root.ToJsonString(Indented) + "\n"));

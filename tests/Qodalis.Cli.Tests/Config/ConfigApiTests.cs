@@ -179,7 +179,8 @@ public sealed class ConfigApiOpenServerTests : IAsyncLifetime
     [Fact]
     public async Task Secrets_SetAndReplaced_NeverReturned_ClearedWithNull()
     {
-        Assert.Equal(200, (int)(await PatchAsync("billing/invoices", "{\"changes\":{\"apiKey\":\"sk_live_top_secret\"}}")).StatusCode);
+        var first = await PatchAsync("billing/invoices", "{\"changes\":{\"apiKey\":\"sk_live_top_secret\"}}");
+        Assert.True(first.StatusCode == System.Net.HttpStatusCode.OK, await first.Content.ReadAsStringAsync());
         var text = await Client.GetStringAsync($"{ConfigApi.V1}/config");
         Assert.DoesNotContain("sk_live_top_secret", text);
         var billing = ConfigApi.Find(JsonDocument.Parse(text).RootElement.GetProperty("providers"), "id", "billing");

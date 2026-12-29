@@ -209,7 +209,8 @@ public sealed class JsonFileSecretStore(string file, ILogger? logger = null, boo
         var full = Path.GetFullPath(File);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         var root = new JsonObject { ["format"] = 1, ["items"] = new JsonArray(items.Values.Select(r => (JsonNode?)CliSecretRecordJson.ToJson(r)).ToArray()) };
-        var temp = $"{File}.{Environment.ProcessId}.tmp";
+        // A name of its own per save: two stores of one file (two hosts of one process) never share a temp file
+        var temp = $"{File}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
         using (var stream = new FileStream(temp, CliSecretFiles.Private(FileMode.Create)))
         {
             stream.Write(System.Text.Encoding.UTF8.GetBytes(root.ToJsonString(Indented) + "\n"));
