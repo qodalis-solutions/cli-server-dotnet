@@ -243,7 +243,7 @@ public static class MvcBuilderExtensions
         // Register DataExplorer services (always register so the controller can resolve)
         builder.Services.AddSingleton<DataExplorerRegistry>(sp =>
         {
-            var registry = new DataExplorerRegistry();
+            var registry = new DataExplorerRegistry { DropSchema = name => _ = sp.GetRequiredService<DataExplorerSchemaCache>().DropAsync(name) };
             var registrations = sp.GetServices<DataExplorerProviderRegistration>().ToList();
             var policies = sp.GetServices<DataExplorerSourcePolicy>().ToList();
 
@@ -272,7 +272,7 @@ public static class MvcBuilderExtensions
                 }
 
                 foreach (var policy in policies.Where(p => p.After <= index)) policy.Apply(options);
-                registry.Register(provider, options);
+                registry.Register(provider, options, new DataExplorerRegistryMeta(registration.Origin ?? DataExplorerSourceConstants.Code));
             }
 
             return registry;
@@ -376,8 +376,13 @@ public static class MvcBuilderExtensions
         services.AddSingleton(sp => new Qodalis.Cli.Connections.CliConnectionsApi(() => cliBuilder.Connections, sp.GetRequiredService<CliSecretsApi>(),
             new Qodalis.Cli.Connections.CliActorRateLimit(cliBuilder.ConnectionsOptions.RateLimitMax, cliBuilder.ConnectionsOptions.RateLimitWindow)));
         services.AddHostedService<CliConfigStartup>();
+        // The stored data explorer sources: the manager exists before the upgrade (which stores a provider plugin's old source through it), the sources open after it
+        services.AddSingleton(sp => new Qodalis.Cli.DataSources.DataExplorerSourcesApi(
+            () => cliBuilder.PluginServices.Get<Qodalis.Cli.DataSources.DataExplorerSourceManager>(Qodalis.Cli.Abstractions.DataExplorer.DataExplorerSourceConstants.ServiceId), sp.GetRequiredService<CliSecretsApi>()));
+        services.AddHostedService(sp => new Qodalis.Cli.DataSources.DataExplorerSourcesCreateStartup(cliBuilder, secrets, sp));
         // After the settings providers attached their stores: each plugin's old connection settings become connections, once
         services.AddHostedService(sp => new Qodalis.Cli.Connections.CliConnectionsUpgradeStartup(cliBuilder, sp));
+        services.AddHostedService(sp => new Qodalis.Cli.DataSources.DataExplorerSourcesOpenStartup(cliBuilder, sp));
         services.AddMcpToolProvider<ConfigMcpToolProvider>();
     }
 

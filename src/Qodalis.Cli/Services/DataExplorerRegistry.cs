@@ -16,6 +16,9 @@ public class DataExplorerProviderRegistration
     /// <summary>Gets or sets the provider configuration options.</summary>
     public required DataExplorerProviderOptions Options { get; set; }
 
+    /// <summary>Where the source comes from: <c>code</c> (default) or <c>plugin</c> (added by a plugin from its own settings).</summary>
+    public string? Origin { get; set; }
+
     /// <summary>
     /// A source built from settings that load after the services are registered (a plugin's): called when the data
     /// explorer is first used; null leaves the source out (its settings missing). Its options replace <see cref="Options"/>.
@@ -49,47 +52,115 @@ public sealed class DataExplorerSourcePolicy
     }
 }
 
-/// <summary>
-/// Internal container pairing a resolved provider with its options.
-/// </summary>
-internal class RegisteredProvider
+/// <summary>What a registry entry says besides its provider and options.</summary>
+/// <param name="Origin"><c>stored</c>, <c>code</c> (default) or <c>plugin</c>.</param>
+/// <param name="Type">The source type that opens it, for a stored source or one of a provider plugin.</param>
+/// <param name="Connection">The connection it reads, for a stored source.</param>
+public sealed record DataExplorerRegistryMeta(string? Origin = null, string? Type = null, string? Connection = null);
+
+/// <summary>A registered provider paired with its options and where it comes from.</summary>
+public sealed class DataExplorerRegistryEntry
 {
-    public required IDataExplorerProvider Provider { get; set; }
-    public required DataExplorerProviderOptions Options { get; set; }
+    public required IDataExplorerProvider Provider { get; init; }
+    public required DataExplorerProviderOptions Options { get; init; }
+    public string? Origin { get; set; }
+    public string? Type { get; init; }
+    public string? Connection { get; init; }
 }
 
 /// <summary>
-/// Registry for data explorer providers, supporting lookup by source name.
+/// Registry for data explorer providers, supporting lookup by source name. It is live: a source can be added, replaced and removed while the server runs
+/// (the stored sources of the data explorer are).
 /// </summary>
 public class DataExplorerRegistry : IDataExplorerRegistry
 {
-    private readonly Dictionary<string, RegisteredProvider> _providers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DataExplorerRegistryEntry> _providers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _lock = new();
 
-    /// <summary>
-    /// Registers a data explorer provider with its options.
-    /// </summary>
-    /// <param name="provider">The provider instance.</param>
-    /// <param name="options">The provider options containing the source name.</param>
-    internal void Register(IDataExplorerProvider provider, DataExplorerProviderOptions options)
+    /// <summary>Called with the name of a source whose kept schema is stale (it was replaced or removed); the server sets it to drop the cached schema.</summary>
+    public Action<string>? DropSchema { get; set; }
+
+    private static void Check(DataExplorerProviderOptions options)
     {
         // A mode that is none of the three is a configuration error (it would silently run as something else)
         if (!Enum.IsDefined(options.Masking))
         {
             throw new ArgumentException($"Data explorer source '{options.Name}': masking must be one of off, results, strict (got {(int)options.Masking})", nameof(options));
         }
-        _providers[options.Name] = new RegisteredProvider
+    }
+
+    /// <summary>
+    /// Registers a data explorer provider with its options.
+    /// </summary>
+    /// <param name="provider">The provider instance.</param>
+    /// <param name="options">The provider options containing the source name.</param>
+    internal void Register(IDataExplorerProvider provider, DataExplorerProviderOptions options) => Register(provider, options, null);
+
+    internal void Register(IDataExplorerProvider provider, DataExplorerProviderOptions options, DataExplorerRegistryMeta? meta)
+    {
+        Check(options);
+        var entry = new DataExplorerRegistryEntry { Provider = provider, Options = options, Origin = meta?.Origin, Type = meta?.Type, Connection = meta?.Connection };
+        lock (_lock) _providers[options.Name] = entry;
+    }
+
+    /// <summary>Adds a source at run time; throws when the name is taken.</summary>
+    public void Add(IDataExplorerProvider provider, DataExplorerProviderOptions options, DataExplorerRegistryMeta? meta = null)
+    {
+        Check(options);
+        lock (_lock)
         {
-            Provider = provider,
-            Options = options
-        };
+            if (_providers.ContainsKey(options.Name)) throw new InvalidOperationException($"Data explorer source '{options.Name}' exists already");
+            _providers[options.Name] = new DataExplorerRegistryEntry { Provider = provider, Options = options, Origin = meta?.Origin, Type = meta?.Type, Connection = meta?.Connection };
+        }
+    }
+
+    /// <summary>Swaps the source of that name for a new provider and options (added when absent); the old entry is returned and the schema kept for the name is dropped.</summary>
+    public DataExplorerRegistryEntry? Replace(IDataExplorerProvider provider, DataExplorerProviderOptions options, DataExplorerRegistryMeta? meta = null)
+    {
+        Check(options);
+        DataExplorerRegistryEntry? previous;
+        lock (_lock)
+        {
+            _providers.TryGetValue(options.Name, out previous);
+            _providers[options.Name] = new DataExplorerRegistryEntry { Provider = provider, Options = options, Origin = meta?.Origin, Type = meta?.Type, Connection = meta?.Connection };
+        }
+        if (previous != null) DropSchema?.Invoke(options.Name);
+        return previous;
+    }
+
+    /// <summary>Removes a source; returns its entry (the caller disposes the provider) or null. The schema kept for the name is dropped.</summary>
+    public DataExplorerRegistryEntry? Remove(string name)
+    {
+        DataExplorerRegistryEntry? previous;
+        lock (_lock)
+        {
+            if (!_providers.Remove(name, out previous)) return null;
+        }
+        DropSchema?.Invoke(name);
+        return previous;
+    }
+
+    /// <summary>Says where a registered source comes from (a plugin that registered it from its own settings).</summary>
+    public void SetOrigin(string name, string origin)
+    {
+        lock (_lock)
+        {
+            if (_providers.TryGetValue(name, out var entry)) entry.Origin = origin;
+        }
+    }
+
+    /// <summary>Every entry, in registration order.</summary>
+    public IReadOnlyList<DataExplorerRegistryEntry> Entries()
+    {
+        lock (_lock) return [.. _providers.Values];
     }
 
     /// <inheritdoc />
     public (IDataExplorerProvider Provider, DataExplorerProviderOptions Options)? Get(string name)
     {
-        if (_providers.TryGetValue(name, out var entry))
+        lock (_lock)
         {
-            return (entry.Provider, entry.Options);
+            if (_providers.TryGetValue(name, out var entry)) return (entry.Provider, entry.Options);
         }
 
         return null;
@@ -104,7 +175,7 @@ public class DataExplorerRegistry : IDataExplorerRegistry
     /// <inheritdoc />
     public List<DataExplorerSourceInfo> GetSources(DataExplorerCaller? caller, DataExplorerCapabilityExtras extras)
     {
-        return _providers.Values.Where(e => DataExplorerPolicy.CanUseSource(e.Options, caller)).Select(e => new DataExplorerSourceInfo
+        return Entries().Where(e => DataExplorerPolicy.CanUseSource(e.Options, caller)).Select(e => new DataExplorerSourceInfo
         {
             Name = e.Options.Name,
             Description = e.Options.Description,
@@ -120,9 +191,11 @@ public class DataExplorerRegistry : IDataExplorerRegistry
             Capabilities = DataExplorerCapabilityRules.CapabilitiesOf(e.Provider, e.Options, caller, extras),
             MaxRows = DataExplorerSets.RowLimitOf(e.Options),
             Masking = e.Options.MaskColumns.Count > 0 || e.Options.DropColumns.Count > 0 ? DataExplorerPolicy.MaskingModeOf(e.Options) : null,
+            Type = e.Type,
+            Origin = e.Origin ?? DataExplorerSourceConstants.Code,
         }).ToList();
     }
 
     /// <inheritdoc />
-    public IReadOnlyList<string> Names() => _providers.Values.Select(e => e.Options.Name).ToList();
+    public IReadOnlyList<string> Names() => Entries().Select(e => e.Options.Name).ToList();
 }

@@ -193,6 +193,12 @@ public class DataExplorerProviderOptions
     public bool Access { get; set; } = true;
 
     /// <summary>A shallow copy (the lists are shared): used to tighten the options of a single run.</summary>
+    /// <summary>
+    /// Set to <c>code</c> by a plugin that registers the source its host's code options described: the server then keeps it <c>code</c> instead of marking it <c>plugin</c>.
+    /// </summary>
+    [JsonIgnore]
+    public string? Origin { get; set; }
+
     public DataExplorerProviderOptions Clone() => (DataExplorerProviderOptions)MemberwiseClone();
 }
 
@@ -498,6 +504,14 @@ public class DataExplorerSourceInfo
     /// <summary>Gets or sets the masking mode in effect (<c>off</c>, <c>results</c>, <c>strict</c>); only present for a source that has mask or drop rules.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DataExplorerMaskingMode? Masking { get; set; }
+
+    /// <summary>Gets or sets the source type that opens it (<c>postgres</c>), when it has one: stored sources and those of a provider plugin.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Type { get; set; }
+
+    /// <summary>Gets or sets where the source comes from: <c>stored</c> (made at run time), <c>code</c> (the host declared it), <c>plugin</c> (a plugin's own settings).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Origin { get; set; }
 }
 
 /// <summary>

@@ -177,6 +177,21 @@ public class DataExplorerController : ControllerBase
     }
 
     /// <summary>
+    /// The source types the provider plugins installed (what a stored source can be opened with): <c>type</c>, <c>title</c>, <c>connectionTypes</c>, <c>language</c>, <c>dialect</c>,
+    /// <c>kind</c> and the type's own <c>settings</c> when it has any.
+    /// </summary>
+    [HttpGet("source-types")]
+    public IActionResult GetSourceTypes()
+    {
+        var types = HttpContext.RequestServices.GetService<Qodalis.Cli.DataSources.DataExplorerSourcesApi>()?.Manager?.Types() ?? [];
+        return new ContentResult
+        {
+            ContentType = "application/json",
+            Content = new JsonArray([.. types.Select(t => (JsonNode?)Qodalis.Cli.DataSources.DataExplorerSourcesApi.TypeData(t))]).ToJsonString(),
+        };
+    }
+
+    /// <summary>
     /// A page of a source's objects (tables, collections, keys, indices) the caller may see: <c>page</c> and <c>size</c>, or
     /// the <c>cursor</c> of the previous page.
     /// </summary>
