@@ -13,6 +13,7 @@ using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Restart;
 using Qodalis.Cli.Security;
 using Qodalis.Cli.Services;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Restart;
 
@@ -134,7 +135,7 @@ public sealed class CliServerProcessRuntime(IHostApplicationLifetime? lifetime, 
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "The restart's last step failed");
+                    _logger.LogError("The restart's last step failed: {Failure}", CliLogSafe.Failure(ex));
                 }
             });
         }
@@ -368,12 +369,12 @@ public sealed partial class CliServerRestart : ICliServerRestart
         try
         {
             bus.PublishAsync(type, data, CliEventAudience.WithPermission(CliRoutePolicy.AdminAccess))
-                .ContinueWith(t => _logger.LogError(t.Exception?.GetBaseException(), "Publishing {Type} failed", type),
+                .ContinueWith(t => _logger.LogError("Publishing {Type} failed: {Failure}", type, CliLogSafe.Failure(t.Exception?.GetBaseException())),
                     CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Publishing {Type} failed", type);
+            _logger.LogError("Publishing {Type} failed: {Failure}", type, CliLogSafe.Failure(ex));
         }
     }
 
@@ -414,7 +415,7 @@ public sealed partial class CliServerRestart : ICliServerRestart
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Publishing {Type} failed", CliServerRestartConstants.RestartingEvent);
+                _logger.LogError("Publishing {Type} failed: {Failure}", CliServerRestartConstants.RestartingEvent, CliLogSafe.Failure(ex));
             }
         }
         // In the background, after the caller answered (its response is an in-flight request the host waits for)
@@ -428,7 +429,7 @@ public sealed partial class CliServerRestart : ICliServerRestart
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Restart failed");
+                _logger.LogError("Restart failed: {Failure}", CliLogSafe.Failure(ex));
             }
         });
         return new CliServerRestartResult { Restarting = true, Pending = pending };
@@ -462,7 +463,7 @@ public sealed partial class CliServerRestart : ICliServerRestart
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Auditing the restart failed");
+            _logger.LogError("Auditing the restart failed: {Failure}", CliLogSafe.Failure(ex));
         }
     }
 
@@ -487,7 +488,7 @@ public sealed partial class CliServerRestart : ICliServerRestart
                     }
                     catch (Exception ex)
                     {
-                        _logger.LogError(ex, "Starting the server again failed");
+                        _logger.LogError("Starting the server again failed: {Failure}", CliLogSafe.Failure(ex));
                         _runtime.SetExitCode(1);
                     }
                     return Task.CompletedTask;
@@ -533,7 +534,7 @@ public sealed partial class CliServerRestart : ICliServerRestart
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Closing the WebSockets failed");
+            _logger.LogError("Closing the WebSockets failed: {Failure}", CliLogSafe.Failure(ex));
         }
         List<(string Name, Func<Task> Run)> hooks;
         lock (_lock) hooks = [.. _hooks];
@@ -545,7 +546,7 @@ public sealed partial class CliServerRestart : ICliServerRestart
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Shutdown step {Name} failed", name);
+                _logger.LogError("Shutdown step {Name} failed: {Failure}", name, CliLogSafe.Failure(ex));
             }
         }
     }

@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Services;
 
@@ -329,7 +330,7 @@ public class ShellSessionManager : IShellSessionManager
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Shell session error");
+            _logger.LogError("Shell session error: {Failure}", CliLogSafe.Failure(ex));
             state.Failed = true;
             try
             {
@@ -339,7 +340,7 @@ public class ShellSessionManager : IShellSessionManager
                     message = ex.Message,
                 }, CancellationToken.None);
             }
-            catch (Exception sendEx) { _logger.LogDebug(sendEx, "Failed to send error message to client"); }
+            catch (Exception sendEx) { _logger.LogDebug("Failed to send error message to client: {Failure}", CliLogSafe.Failure(sendEx)); }
         }
         finally
         {
@@ -360,7 +361,7 @@ public class ShellSessionManager : IShellSessionManager
                     else if (!state.Terminated)
                         exitCode = process.ExitCode;
                 }
-                catch (Exception killEx) { _logger.LogDebug(killEx, "Failed to kill shell process"); }
+                catch (Exception killEx) { _logger.LogDebug("Failed to kill shell process: {Failure}", CliLogSafe.Failure(killEx)); }
                 process.Dispose();
             }
 
@@ -390,7 +391,7 @@ public class ShellSessionManager : IShellSessionManager
                         "Shell session ended",
                         CancellationToken.None);
                 }
-                catch (Exception closeEx) { _logger.LogDebug(closeEx, "Failed to close WebSocket gracefully"); }
+                catch (Exception closeEx) { _logger.LogDebug("Failed to close WebSocket gracefully: {Failure}", CliLogSafe.Failure(closeEx)); }
             }
         }
     }
@@ -403,7 +404,7 @@ public class ShellSessionManager : IShellSessionManager
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to audit {Event}", auditEvent.Event);
+            _logger.LogWarning("Failed to audit {Event}: {Failure}", auditEvent.Event, CliLogSafe.Failure(ex));
         }
     }
 
@@ -479,7 +480,7 @@ public class ShellSessionManager : IShellSessionManager
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Shell session re-validation failed; closing the shell");
+            _logger.LogWarning("Shell session re-validation failed; closing the shell: {Failure}", CliLogSafe.Failure(ex));
             current = null;
         }
 

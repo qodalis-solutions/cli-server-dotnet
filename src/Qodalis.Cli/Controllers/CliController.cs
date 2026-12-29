@@ -7,6 +7,7 @@ using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Models;
 using Qodalis.Cli.Security;
 using Qodalis.Cli.Services;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Controllers;
 
@@ -281,7 +282,7 @@ public class CliController : ControllerBase
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Stream execution failed: {Command}", command.Command);
+            _logger.LogError("Stream execution failed: {Command}: {Failure}", command.Command, CliLogSafe.Failure(ex));
             await SettleAsync(output);
             await WriteEvent("error", new { message = $"Error executing command: {ex.Message}" });
         }

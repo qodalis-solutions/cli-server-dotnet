@@ -14,6 +14,7 @@ using Qodalis.Cli.Abstractions.Restart;
 using Qodalis.Cli.Models;
 using Qodalis.Cli.Plugins;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Admin.Services;
 
@@ -743,7 +744,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && PluginsFolder.ErrorFor(ex, _plugins.Dir, FolderHint) != null)
         {
-            _logger.LogError(ex, "[qcli-admin] server plugin store: the plugins folder cannot be written");
+            _logger.LogError("[qcli-admin] server plugin store: the plugins folder cannot be written: {Failure}", CliLogSafe.Failure(ex));
             throw new ConsoleMarketplaceException(500, PluginsFolder.ErrorFor(ex, _plugins.Dir, FolderHint)!);
         }
         finally
@@ -1326,7 +1327,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "[qcli-admin] audit of a server plugin change failed");
+                _logger.LogError("[qcli-admin] audit of a server plugin change failed: {Failure}", CliLogSafe.Failure(ex));
             }
         }
         if (_bus() is { } bus)
@@ -1339,7 +1340,7 @@ public sealed partial class ServerPluginMarketplace : IDisposable
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "[qcli-admin] publishing a server plugin change failed");
+                _logger.LogError("[qcli-admin] publishing a server plugin change failed: {Failure}", CliLogSafe.Failure(ex));
             }
         }
     }

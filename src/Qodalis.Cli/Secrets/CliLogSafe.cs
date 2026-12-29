@@ -36,6 +36,31 @@ public static partial class CliLogSafe
     /// <summary>The message of an exception, scrubbed, with the secrets the caller names.</summary>
     public static string Message(Exception? error, IEnumerable<string?>? extra) => ScrubWith(error?.GetBaseException().Message, null, extra);
 
+    /// <summary>
+    /// What a log call carries about a failure instead of the exception object: for the exception and each exception inside it (inner exceptions, the members of an
+    /// <see cref="AggregateException"/>) its type name, its message and its stack trace, all scrubbed. Pass this as a template argument
+    /// (<c>_logger.LogWarning("… failed: {Failure}", CliLogSafe.Failure(ex))</c>); never pass the exception object itself, because the logger providers of the host print its
+    /// <c>ToString()</c>, and a driver's exception can quote the connection string it was given.
+    /// </summary>
+    public static string Failure(Exception? error)
+    {
+        if (error == null) return string.Empty;
+        var text = new System.Text.StringBuilder();
+        Append(text, error, 0, new HashSet<Exception>(ReferenceEqualityComparer.Instance));
+        return text.ToString().TrimEnd();
+    }
+
+    private static void Append(System.Text.StringBuilder text, Exception error, int depth, HashSet<Exception> seen)
+    {
+        if (!seen.Add(error) || depth > 8) return;
+        if (depth > 0) text.Append(new string(' ', Math.Min(depth, 4) * 2)).Append("---> ");
+        text.Append(error.GetType().FullName).Append(": ").AppendLine(Scrub(error.Message));
+        if (!string.IsNullOrEmpty(error.StackTrace)) text.AppendLine(Scrub(error.StackTrace));
+        if (error is AggregateException aggregate)
+            foreach (var inner in aggregate.InnerExceptions) Append(text, inner, depth + 1, seen);
+        else if (error.InnerException != null) Append(text, error.InnerException, depth + 1, seen);
+    }
+
     internal static string MessageWith(Exception? error, CliSecrets? vault, IEnumerable<string?>? extra = null) => ScrubWith(error?.GetBaseException().Message, vault, extra);
 
     internal static string ScrubWith(string? text, CliSecrets? vault, IEnumerable<string?>? extra)

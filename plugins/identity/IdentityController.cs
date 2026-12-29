@@ -10,6 +10,7 @@ using Qodalis.Cli.Plugin.Users.Extensions;
 using Qodalis.Cli.Plugin.Users.Models;
 using Qodalis.Cli.Plugin.Users.Services;
 using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Identity;
 
@@ -45,7 +46,7 @@ public sealed class IdentityController(IdentityService service, IUserStore userS
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "[identity] unhandled error");
+            logger.LogError("[identity] unhandled error: {Failure}", CliLogSafe.Failure(ex));
             return Error(500, "internal_error", "internal server error");
         }
     }
@@ -209,7 +210,7 @@ public sealed class IdentityController(IdentityService service, IUserStore userS
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "[identity] the callback failed");
+            logger.LogError("[identity] the callback failed: {Failure}", CliLogSafe.Failure(ex));
             result = new IdentityCallbackResult(IdentityReturnTo.WithQuery(IdentityReturnTo.Default, ("identityError", IdentityErrorCodes.ProviderError)), service.ClearCookieHeader(HttpContext));
         }
         NoStore();
@@ -230,7 +231,7 @@ public sealed class IdentityController(IdentityService service, IUserStore userS
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "[identity] the redirect address was refused");
+            logger.LogError("[identity] the redirect address was refused: {Failure}", CliLogSafe.Failure(ex));
             Response.Headers.Location = IdentityReturnTo.WithQuery(IdentityReturnTo.Default, ("identityError", IdentityErrorCodes.ProviderError));
         }
         return new EmptyResult();

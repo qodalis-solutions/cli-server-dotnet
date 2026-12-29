@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Audit;
 using Qodalis.Cli.Abstractions.DataExplorer;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Services;
 
@@ -299,7 +300,7 @@ public sealed class DataExplorerSavedQueryService
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "Could not write the saved query audit entry");
+            _logger?.LogWarning("Could not write the saved query audit entry: {Failure}", CliLogSafe.Failure(ex));
         }
     }
 }

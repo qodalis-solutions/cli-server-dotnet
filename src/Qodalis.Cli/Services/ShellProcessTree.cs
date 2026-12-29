@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Services;
 
@@ -319,7 +320,7 @@ internal static class ShellProcessTree
             }
             catch (Exception ex)
             {
-                logger?.LogDebug(ex, "Could not send signal {Signal} to the shell process tree", signal);
+                logger?.LogDebug("Could not send signal {Signal} to the shell process tree: {Failure}", signal, CliLogSafe.Failure(ex));
                 return;
             }
         }
@@ -335,7 +336,7 @@ internal static class ShellProcessTree
         }
         catch (Exception ex)
         {
-            logger?.LogDebug(ex, "Failed to kill shell process tree");
+            logger?.LogDebug("Failed to kill shell process tree: {Failure}", CliLogSafe.Failure(ex));
         }
     }
 

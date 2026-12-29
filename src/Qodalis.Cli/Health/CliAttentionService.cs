@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Cache;
 using Qodalis.Cli.Abstractions.Health;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Health;
 
@@ -104,7 +105,7 @@ public sealed class CliAttentionService(
         }
         catch (Exception ex)
         {
-            logger?.LogWarning(ex, "The attention provider {Source} failed", source);
+            logger?.LogWarning("The attention provider {Source} failed: {Failure}", source, CliLogSafe.Failure(ex));
             return [CouldNotCheck(source)];
         }
     }

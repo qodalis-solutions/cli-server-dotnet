@@ -3,6 +3,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Flows;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Flows;
 
@@ -118,7 +119,7 @@ internal sealed class FlowPluginStepsStarter(FlowPluginSteps steps, ICliEventBus
             }
             catch (Exception ex)
             {
-                logger?.LogWarning(ex, "flows: collecting the plugin steps failed");
+                logger?.LogWarning("flows: collecting the plugin steps failed: {Failure}", CliLogSafe.Failure(ex));
             }
             return Task.CompletedTask;
         }, new CliEventSubscribeOptions { Title = "Collects the steps and definition sources other plugins share", System = true });

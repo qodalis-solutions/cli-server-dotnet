@@ -3,6 +3,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Plugin.Users.Models;
 using Qodalis.Cli.Plugin.Users.Stores;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Users.Services;
 
@@ -161,7 +162,7 @@ public class UsersBootstrapService : IHostedService, IDisposable
         _serverAccessTimer = new Timer(async _ =>
         {
             try { await _authService.CloseSocketsWithoutServerAccessAsync(); }
-            catch (Exception ex) { _logger.LogError(ex, "Error during the server-access socket check"); }
+            catch (Exception ex) { _logger.LogError("Error during the server-access socket check: {Failure}", CliLogSafe.Failure(ex)); }
         }, null, accessInterval, accessInterval);
 
         // Sessions are the plugin's own only without an external adapter; link requests exist in both modes.
@@ -177,7 +178,7 @@ public class UsersBootstrapService : IHostedService, IDisposable
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error during session cleanup");
+                _logger.LogError("Error during session cleanup: {Failure}", CliLogSafe.Failure(ex));
             }
         }, null, interval, interval);
     }
@@ -211,7 +212,7 @@ public class UsersBootstrapService : IHostedService, IDisposable
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error during the external-auth socket check");
+                _logger.LogError("Error during the external-auth socket check: {Failure}", CliLogSafe.Failure(ex));
             }
             finally
             {

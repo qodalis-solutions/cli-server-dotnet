@@ -10,6 +10,7 @@ using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Health;
 using Qodalis.Cli.Events;
 using Qodalis.Cli.Health;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Services;
 
@@ -313,7 +314,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Sampling the event numbers failed");
+            _logger.LogDebug("Sampling the event numbers failed: {Failure}", CliLogSafe.Failure(ex));
         }
     }
 
@@ -649,7 +650,7 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
                     stats.FailedFor(stats.Subscriber(subscription.StatKey, subscription.StatMeta), _time.GetUtcNow().ToUnixTimeMilliseconds(), ex.Message);
                 // A captured log line is an event too: failures while handling log events are not logged again
                 if (!cliEvent.Type.StartsWith("log:", StringComparison.Ordinal))
-                    _logger.LogWarning(ex, "Event handler ({Pattern}) failed on {Type}", subscription.Pattern, cliEvent.Type);
+                    _logger.LogWarning("Event handler ({Pattern}) failed on {Type}: {Failure}", subscription.Pattern, cliEvent.Type, CliLogSafe.Failure(ex));
             }
             finally
             {
@@ -788,10 +789,10 @@ public sealed partial class CliEventBus : ICliEventBus, ICliEventIdle, IAsyncDis
                     if (!_groups.TryGetValue(group.Name, out var current) || current != group || _stopped) return;
                 if (attempt >= 5)
                 {
-                    _logger.LogError(ex, "Adding the event group {Group} failed after {Attempts} attempts", group.Name, attempt);
+                    _logger.LogError("Adding the event group {Group} failed after {Attempts} attempts: {Failure}", group.Name, attempt, CliLogSafe.Failure(ex));
                     return;
                 }
-                _logger.LogWarning(ex, "Adding the event group {Group} failed (attempt {Attempt}); trying again", group.Name, attempt);
+                _logger.LogWarning("Adding the event group {Group} failed (attempt {Attempt}); trying again: {Failure}", group.Name, attempt, CliLogSafe.Failure(ex));
                 await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(5000, 250 * attempt * attempt)), _time);
             }
         }

@@ -17,6 +17,7 @@ using Qodalis.Cli.Abstractions.Restart;
 using Qodalis.Cli.Config;
 using Qodalis.Cli.Extensions;
 using Qodalis.Cli.Models;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugins;
 
@@ -1180,7 +1181,7 @@ public sealed partial class CliServerPlugins
                 }
                 catch (Exception ex)
                 {
-                    services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugins").LogError(ex, "Checking the plugins after start failed");
+                    services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Plugins").LogError("Checking the plugins after start failed: {Failure}", CliLogSafe.Failure(ex));
                 }
                 finally
                 {

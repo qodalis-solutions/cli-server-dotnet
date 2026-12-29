@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Notifications;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Notifications;
 
@@ -463,12 +464,12 @@ public sealed class CliNotificationService : ICliNotifications
             try
             {
                 bus.PublishAsync(CliNotificationConstants.ChangedEvent, data, to)
-                    .ContinueWith(t => Logger.LogError(t.Exception?.GetBaseException(), "Publishing {Type} failed", CliNotificationConstants.ChangedEvent),
+                    .ContinueWith(t => Logger.LogError("Publishing {Type} failed: {Failure}", CliNotificationConstants.ChangedEvent, CliLogSafe.Failure(t.Exception?.GetBaseException())),
                         CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
             }
             catch (Exception ex)
             {
-                Logger.LogError(ex, "Publishing {Type} failed", CliNotificationConstants.ChangedEvent);
+                Logger.LogError("Publishing {Type} failed: {Failure}", CliNotificationConstants.ChangedEvent, CliLogSafe.Failure(ex));
             }
         }
     }

@@ -14,6 +14,7 @@ using Qodalis.Cli.Abstractions.Config;
 using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Models;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Admin.Services;
 
@@ -1090,7 +1091,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "[qcli-admin] publishing a Console plugin's settings change failed");
+            _logger.LogError("[qcli-admin] publishing a Console plugin's settings change failed: {Failure}", CliLogSafe.Failure(ex));
         }
     }
 
@@ -1110,7 +1111,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && PluginsFolder.ErrorFor(ex, Dir, FolderHint) != null)
         {
-            _logger.LogError(ex, "[qcli-admin] Console plugin store: the plugins folder cannot be written");
+            _logger.LogError("[qcli-admin] Console plugin store: the plugins folder cannot be written: {Failure}", CliLogSafe.Failure(ex));
             throw new ConsoleMarketplaceException(500, PluginsFolder.ErrorFor(ex, Dir, FolderHint)!);
         }
         finally
@@ -1347,7 +1348,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "[qcli-admin] audit of a Console plugin change failed");
+                _logger.LogError("[qcli-admin] audit of a Console plugin change failed: {Failure}", CliLogSafe.Failure(ex));
             }
         }
         if (_bus() is { } bus)
@@ -1361,7 +1362,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "[qcli-admin] publishing a Console plugin change failed");
+                _logger.LogError("[qcli-admin] publishing a Console plugin change failed: {Failure}", CliLogSafe.Failure(ex));
             }
         }
     }

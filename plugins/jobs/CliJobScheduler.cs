@@ -7,6 +7,7 @@ using Qodalis.Cli.Abstractions.Events;
 using Qodalis.Cli.Abstractions.Jobs;
 using Qodalis.Cli.Services;
 using ParameterList = Qodalis.Cli.Parameters.Parameters;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Jobs;
 
@@ -408,7 +409,7 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogError(ex, "Finishing the interrupted runs of job {JobId} failed", id);
+                _logger.LogError("Finishing the interrupted runs of job {JobId} failed: {Failure}", id, CliLogSafe.Failure(ex));
             }
         }
     }
@@ -822,7 +823,7 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
         catch (Exception ex)
         {
             // A job's cancellation callback threw; the run is cancelled all the same
-            _logger.LogWarning(ex, "Cancelling run {ExecutionId} raised an error", run.ExecutionId);
+            _logger.LogWarning("Cancelling run {ExecutionId} raised an error: {Failure}", run.ExecutionId, CliLogSafe.Failure(ex));
         }
     }
 
@@ -879,7 +880,7 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Running job {JobId} failed", reg.Id);
+            _logger.LogError("Running job {JobId} failed: {Failure}", reg.Id, CliLogSafe.Failure(ex));
         }
         finally
         {
@@ -899,7 +900,7 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Finishing job {JobId} failed", reg.Id);
+                _logger.LogError("Finishing job {JobId} failed: {Failure}", reg.Id, CliLogSafe.Failure(ex));
             }
         }
     }
@@ -1009,8 +1010,8 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
         }
         catch (Exception ex) when (execution.Properties is { Count: > 0 })
         {
-            _logger.LogError(ex, "Saving execution {ExecutionId} of job {JobId} failed; saving it without its properties",
-                execution.Id, execution.JobId);
+            _logger.LogError("Saving execution {ExecutionId} of job {JobId} failed; saving it without its properties: {Failure}",
+                execution.Id, execution.JobId, CliLogSafe.Failure(ex));
             execution.Properties = [];
             execution.Logs.Add(new JobLogEntry
             {
@@ -1029,7 +1030,7 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Saving the state of job {JobId} failed", reg.Id);
+            _logger.LogError("Saving the state of job {JobId} failed: {Failure}", reg.Id, CliLogSafe.Failure(ex));
         }
     }
 
@@ -1059,7 +1060,7 @@ public class CliJobScheduler : ICliJobScheduler, ICliJobRegistry, IHostedService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to publish job event {Type}", type);
+            _logger.LogWarning("Failed to publish job event {Type}: {Failure}", type, CliLogSafe.Failure(ex));
         }
     }
 

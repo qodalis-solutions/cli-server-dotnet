@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Notifications;
 using Qodalis.Cli.Security;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Plugin.Content;
 
@@ -254,7 +255,7 @@ public sealed partial class ContentService
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "content: the author avatars hook failed");
+            _logger?.LogWarning("content: the author avatars hook failed: {Failure}", CliLogSafe.Failure(ex));
         }
         return found;
     }
@@ -393,7 +394,7 @@ public sealed partial class ContentService
         }
         catch (Exception ex)
         {
-            _logger?.LogError(ex, "content: the commenter hook failed");
+            _logger?.LogError("content: the commenter hook failed: {Failure}", CliLogSafe.Failure(ex));
             throw new ContentException(500, "the commenter could not be identified", null, "internal_error");
         }
         if (commenter == null) return null;

@@ -12,6 +12,7 @@ using Qodalis.Cli.Abstractions.Helpers;
 using Qodalis.Cli.Models;
 using Qodalis.Cli.Security;
 using Qodalis.Cli.Services;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Mcp;
 
@@ -123,7 +124,7 @@ public sealed partial class CliMcpServer
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogError(ex, "MCP tool provider {Provider} failed", provider.GetType().Name);
+                _logger.LogError("MCP tool provider {Provider} failed: {Failure}", provider.GetType().Name, CliLogSafe.Failure(ex));
                 continue;
             }
 
@@ -232,7 +233,7 @@ public sealed partial class CliMcpServer
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "MCP request failed");
+            _logger.LogError("MCP request failed: {Failure}", CliLogSafe.Failure(ex));
             return Error(id, InternalError, "Internal error");
         }
     }
@@ -321,7 +322,7 @@ public sealed partial class CliMcpServer
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "MCP tool {Tool} failed", name);
+            _logger.LogDebug("MCP tool {Tool} failed: {Failure}", name, CliLogSafe.Failure(ex));
             return McpToolResult.Error($"Error executing command: {ex.Message}").ToJson();
         }
     }
