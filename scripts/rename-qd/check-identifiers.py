@@ -19,6 +19,7 @@ def read(name):
 
 old, new = read('identifiers-3.0.0.txt'), set(read('identifiers-3.1.0.txt'))
 removed = set(read('removed-identifiers.txt'))
+added = set(read('added-identifiers.txt'))
 kept = set(read('kept-identifiers.txt'))
 
 def map_name(line):
@@ -46,7 +47,7 @@ for line in old:
     expected.add(m)
     if m not in new:
         bad.append(f'missing in 3.1.0: {line} -> {m}')
-for n in sorted(new - expected):
+for n in sorted(new - expected - added):
     bad.append(f'unmapped in 3.1.0: {n}')
 # a rename inside a longer word (Client, Clip, ...): the count of such `Cli` stays the same through the rules
 for line in old:

@@ -28,7 +28,7 @@ public sealed class AttentionCommandProcessor(IServiceProvider services) : CliCo
             return 0;
         }
         var rows = result.Items
-            .Select(i => new object?[] { i.Level, i.Title, i.Detail, i.Count is { } c ? QdTyped.Number(c) : null })
+            .Select(i => new object?[] { i.Level, i.Title, i.Detail, i.Count is { } c ? CliTyped.Number(c) : null })
             .ToList();
         output.Table(rows, [Col.Text("Level"), Col.Text("Title"), Col.Text("Detail"), Col.Text("Count")]);
         return 0;

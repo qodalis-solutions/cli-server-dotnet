@@ -75,14 +75,14 @@ public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputComma
     /// <summary>Tones of a migration's status.</summary>
     private static readonly Dictionary<string, string> MigrationTones = new()
     {
-        ["applied"] = QdTones.Success, ["pending"] = QdTones.Warning, ["changed"] = QdTones.Error,
-        ["missing"] = QdTones.Error, ["failed"] = QdTones.Error,
+        ["applied"] = CliTones.Success, ["pending"] = CliTones.Warning, ["changed"] = CliTones.Error,
+        ["missing"] = CliTones.Error, ["failed"] = CliTones.Error,
     };
 
     /// <summary>Tones of a run's status.</summary>
     private static readonly Dictionary<string, string> RunTones = new()
     {
-        ["succeeded"] = QdTones.Success, ["running"] = QdTones.Info, ["failed"] = QdTones.Error,
+        ["succeeded"] = CliTones.Success, ["running"] = CliTones.Info, ["failed"] = CliTones.Error,
     };
 
     /// <summary>An error as one error text (exit code 1).</summary>
@@ -110,10 +110,10 @@ public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputComma
                 d.Error != null ? null : d.Applied, d.Error != null ? null : d.Pending, d.Error != null ? null : d.Problems, d.Error ?? "",
             }),
             [Col.Text("Name"), Col.Text("Dialect"), Col.Bytes("Size"), Col.Number("Applied"), Col.Number("Pending"), Col.Number("Problems"), Col.Text("Error")],
-            new QdTableOptions { RowCommand = row => $"databases stats {((object?[])row)[0]}" });
+            new CliTableOptions { RowCommand = row => $"databases stats {((object?[])row)[0]}" });
         var pending = databases.Where(d => d.Error == null && d.Pending > 0).ToList();
         if (pending.Count > 0)
-            output.Actions(pending.Select(d => new QdAction { Label = $"Apply {d.Name}", Command = $"databases up {d.Name}" }));
+            output.Actions(pending.Select(d => new CliAction { Label = $"Apply {d.Name}", Command = $"databases up {d.Name}" }));
         return 0;
     }
 
@@ -135,13 +135,13 @@ public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputComma
         {
             return Fail(output, $"Error: {ex.Message}");
         }
-        output.Heading($"{s.Name} ({s.Dialect}){(s.Server?.Version != null ? $"  {s.Server.Version}" : "")}", icon: QdIcons.Db);
+        output.Heading($"{s.Name} ({s.Dialect}){(s.Server?.Version != null ? $"  {s.Server.Version}" : "")}", icon: CliIcons.Db);
         var entries = new List<KeyValuePair<string, object?>>();
-        if (s.Server?.UptimeSeconds is { } uptime) entries.Add(new("Uptime", QdTyped.Duration(Math.Floor((double)uptime) * 1000)));
-        if (s.Size?.Bytes is { } size) entries.Add(new("Size", QdTyped.Bytes(size)));
-        if (s.Size?.DataBytes is { } data) entries.Add(new("Data", QdTyped.Bytes(data)));
-        if (s.Size?.IndexBytes is { } index) entries.Add(new("Indexes", QdTyped.Bytes(index)));
-        if (s.Size?.LogBytes is { } log) entries.Add(new("Log", QdTyped.Bytes(log)));
+        if (s.Server?.UptimeSeconds is { } uptime) entries.Add(new("Uptime", CliTyped.Duration(Math.Floor((double)uptime) * 1000)));
+        if (s.Size?.Bytes is { } size) entries.Add(new("Size", CliTyped.Bytes(size)));
+        if (s.Size?.DataBytes is { } data) entries.Add(new("Data", CliTyped.Bytes(data)));
+        if (s.Size?.IndexBytes is { } index) entries.Add(new("Indexes", CliTyped.Bytes(index)));
+        if (s.Size?.LogBytes is { } log) entries.Add(new("Log", CliTyped.Bytes(log)));
         if (s.Connections is { } c)
         {
             entries.Add(new("Connections",
@@ -205,11 +205,11 @@ public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputComma
                 output.Info($"{db.Name}: no migrations");
                 return 0;
             }
-            output.Heading($"{db.Name} ({db.Dialect})", icon: QdIcons.Db);
+            output.Heading($"{db.Name} ({db.Dialect})", icon: CliIcons.Db);
             output.Table(states.Select(m => new object?[] { m.Status, $"{m.Source}:{m.Id}", m.Name, m.AppliedAt }),
                 [Col.Status("Status", MigrationTones), Col.Code("Migration"), Col.Text("Name"), Col.DateTime("Applied")]);
             if (states.Any(m => m.Status == "pending"))
-                output.Actions([new QdAction { Label = "Apply", Command = $"databases up {db.Name}" }]);
+                output.Actions([new CliAction { Label = "Apply", Command = $"databases up {db.Name}" }]);
             return 0;
         }
         catch (QdMigrationException ex)
@@ -292,7 +292,7 @@ public class CliDatabasesCommandProcessor : CliCommandProcessor, ICliOutputComma
                 output.Info($"{db.Name}: no migration runs yet");
                 return 0;
             }
-            output.Heading($"{db.Name} ({db.Dialect}): {page.Items.Count} of {page.Total} run(s)", icon: QdIcons.Db);
+            output.Heading($"{db.Name} ({db.Dialect}): {page.Items.Count} of {page.Total} run(s)", icon: CliIcons.Db);
             output.Table(page.Items.Select(r => new object?[]
                 {
                     r.StartedAt, r.Direction, r.Status, r.Applied.Count, r.Actor != null ? $"{r.Trigger} ({r.Actor})" : r.Trigger, r.Target ?? "", r.Error ?? "",

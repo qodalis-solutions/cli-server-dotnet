@@ -410,7 +410,7 @@ public sealed partial class QdMcpServer
     /// <c>tools/call</c> result: the outputs as plain text, <c>isError</c> = <c>exitCode != 0</c>, and
     /// <c>structuredContent</c> when the outputs are exactly one json output whose value is an object.
     /// </summary>
-    public static McpToolResult CallResult(QdServerResponse response)
+    public static McpToolResult CallResult(CliServerResponse response)
     {
         var outputs = response.Outputs ?? [];
         JsonObject? structured = null;
@@ -424,7 +424,7 @@ public sealed partial class QdMcpServer
     /// item per line; json pretty-printed; key-value as <c>key: value</c>. Blocks are separated by new lines.
     /// </summary>
     /// <summary>The line under a paged table: which rows these are, and how to get the next ones.</summary>
-    internal static string DescribePage(QdTablePage page, int rowCount)
+    internal static string DescribePage(CliTablePage page, int rowCount)
     {
         var total = page.Total is { } t ? $" of {t}" : "";
         if (page.Truncated == true)

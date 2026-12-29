@@ -15,7 +15,7 @@ public static class CliOutputLimits
         Qodalis.Server.Abstractions.Output.CliOutputDowngrade.ApplyTableLimit(output, maxRows);
 
     /// <summary><paramref name="response"/> with <see cref="Apply"/> applied to every output.</summary>
-    public static QdServerResponse Apply(QdServerResponse response, int maxRows)
+    public static CliServerResponse Apply(CliServerResponse response, int maxRows)
     {
         if (maxRows <= 0) return response;
         response.Outputs = [.. response.Outputs.Select(o => Apply(o, maxRows))];

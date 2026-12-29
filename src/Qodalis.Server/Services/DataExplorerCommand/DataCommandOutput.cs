@@ -49,7 +49,7 @@ internal static partial class DataCommandOutput
     /// <summary>Writes rows as a table: a column whose cells are all numbers is a number column, the rest text.</summary>
     public static void WriteTable(ICliOutput output, IReadOnlyList<string> titles, IReadOnlyList<object?[]> rows, IReadOnlyList<string?>? types = null)
     {
-        var columns = new List<QdColumn>();
+        var columns = new List<CliColumn>();
         for (var i = 0; i < titles.Count; i++)
         {
             var type = types?[i];
@@ -58,9 +58,9 @@ internal static partial class DataCommandOutput
                 var numeric = rows.Count > 0
                     && rows.All(r => r[i] == null || r[i] is long or double)
                     && rows.Any(r => r[i] is long or double);
-                type = numeric ? QdColumnTypes.Number : QdColumnTypes.Text;
+                type = numeric ? CliColumnTypes.Number : CliColumnTypes.Text;
             }
-            columns.Add(new QdColumn { Key = $"c{i}", Title = DataCommandText.Cell(titles[i]), Type = type });
+            columns.Add(new CliColumn { Key = $"c{i}", Title = DataCommandText.Cell(titles[i]), Type = type });
         }
         output.Table(rows, columns);
     }
@@ -138,7 +138,7 @@ internal static partial class DataCommandOutput
         output.Warning("Not executed: this request changes data. Show it to the person; run it only if they agree, with the token below (single use, valid for 5 minutes, only for exactly this source, text and parameters).");
         WriteTable(output, ["Statement", "Kind", "Object", "Estimated rows"],
             [.. confirmation.Statements.Select(s => new object?[] { DataCommandText.Cell(s.Statement.Trim()), s.Kind, s.Object == null ? null : DataCommandText.Cell(s.Object), s.EstimatedRows })],
-            [QdColumnTypes.Code, QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Number]);
+            [CliColumnTypes.Code, CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Number]);
         output.KeyValue(new Dictionary<string, object?> { ["Token"] = confirmation.Token });
         var raw = ConfirmSuffix().Replace(command.RawCommand ?? string.Empty, string.Empty).Trim();
         if (raw.Length > 0) output.Code($"{raw} --confirm {confirmation.Token}", null, "Run it again with");

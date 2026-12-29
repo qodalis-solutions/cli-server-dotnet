@@ -104,7 +104,7 @@ public sealed class CliCacheCommandProcessor : CliCommandProcessor, ICliOutputCo
         if (Flag(c, "json")) { o.Json(new { items, total }); return 0; }
         if (items.Count == 0) { o.Info("No keys."); return 0; }
         o.Table(items.Select(k => new object?[] { k.Key, k.Bytes, k.ExpiresAt, string.Join(", ", k.Tags) }), [Col.Code("Key"), Col.Text("Bytes"), Col.Text("Expires"), Col.Text("Tags")],
-            new QdTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = total });
+            new CliTableOptions { Page = new QdPageRequest((page - 1) * size, size), Total = total });
         return 0;
     }
 

@@ -315,7 +315,7 @@ internal sealed class StacksProcessor : DockerProcessor
         }
         output.Table(result.Stacks.Select(s => new object?[] { s.Name, s.State, s.Containers, Names(s.Services) }).ToList(),
             [Col.Text("Name"), Col.Status("State", StackStateTones), Col.Number("Containers"), Col.Text("Services")],
-            new QdTableOptions { RowCommand = row => $"docker stacks show {((object?[])row)[0]}" });
+            new CliTableOptions { RowCommand = row => $"docker stacks show {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -336,10 +336,10 @@ internal sealed class VolumesInspectProcessor : DockerProcessor
         output.KeyValue(new List<KeyValuePair<string, object?>>
         {
             new("Name", v.Name), new("Driver", v.Driver), new("Mountpoint", v.Mountpoint),
-            new("Created", new QdTyped(v.CreatedAt, QdColumnTypes.DateTime)),
+            new("Created", new CliTyped(v.CreatedAt, CliColumnTypes.DateTime)),
             new("Stack", v.Stack ?? ""),
-            new("In use", QdTyped.Bool(v.InUse)),
-            new("Labels", QdTyped.Tags(v.Labels.Select(l => $"{l.Key}={l.Value}"))),
+            new("In use", CliTyped.Bool(v.InUse)),
+            new("Labels", CliTyped.Tags(v.Labels.Select(l => $"{l.Key}={l.Value}"))),
         });
         if (result.Containers.Count > 0)
             output.Table(result.Containers.Select(c => new object?[] { c.Name, c.Id[..Math.Min(12, c.Id.Length)] }).ToList(), [Col.Text("Container"), Col.Text("ID")]);
@@ -435,7 +435,7 @@ internal sealed class VolumesProcessor : DockerProcessor
         }
         output.Table(result.Volumes.Select(v => new object?[] { v.Name, v.Driver, v.Stack ?? "", v.InUse, v.CreatedAt }).ToList(),
             [Col.Text("Name"), Col.Text("Driver"), Col.Text("Stack"), Col.Bool("In use"), Col.DateTime("Created")],
-            new QdTableOptions { RowCommand = row => $"docker volumes inspect {((object?[])row)[0]}" });
+            new CliTableOptions { RowCommand = row => $"docker volumes inspect {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -456,11 +456,11 @@ internal sealed class NetworksInspectProcessor : DockerProcessor
         output.KeyValue(new List<KeyValuePair<string, object?>>
         {
             new("Name", n.Name), new("ID", n.ShortId), new("Driver", n.Driver), new("Scope", n.Scope),
-            new("Internal", QdTyped.Bool(n.Internal)),
-            new("Created", new QdTyped(n.CreatedAt, QdColumnTypes.DateTime)),
-            new("Subnets", QdTyped.Tags(n.Subnets)),
+            new("Internal", CliTyped.Bool(n.Internal)),
+            new("Created", new CliTyped(n.CreatedAt, CliColumnTypes.DateTime)),
+            new("Subnets", CliTyped.Tags(n.Subnets)),
             new("Stack", n.Stack ?? ""),
-            new("Built-in", QdTyped.Bool(n.Builtin)),
+            new("Built-in", CliTyped.Bool(n.Builtin)),
         });
         if (result.Containers.Count > 0)
             output.Table(result.Containers.Select(c => new object?[] { c.Name, c.Ip }).ToList(), [Col.Text("Container"), Col.Text("IP")]);
@@ -605,7 +605,7 @@ internal sealed class NetworksProcessor : DockerProcessor
         if (Flag(command, "json")) return PrintJson(output, result);
         output.Table(result.Networks.Select(n => new object?[] { n.Name, n.Driver, n.Scope, n.Subnets, n.Containers, n.Stack ?? "" }).ToList(),
             [Col.Text("Name"), Col.Text("Driver"), Col.Text("Scope"), Col.Tags("Subnets"), Col.Number("Containers"), Col.Text("Stack")],
-            new QdTableOptions { RowCommand = row => $"docker networks inspect {((object?[])row)[0]}" });
+            new CliTableOptions { RowCommand = row => $"docker networks inspect {((object?[])row)[0]}" });
         return 0;
     }
 }

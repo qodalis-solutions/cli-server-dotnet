@@ -25,7 +25,7 @@ public interface ICliOutput
     void Text(string value, string? style = null);
 
     /// <summary>Rich text: the plain value is the spans' texts joined.</summary>
-    void Rich(IEnumerable<QdSpan> spans);
+    void Rich(IEnumerable<CliSpan> spans);
 
     /// <summary>A text block styled <c>success</c>.</summary>
     void Success(string value);
@@ -46,10 +46,10 @@ public interface ICliOutput
 
     /// <summary>
     /// A typed table. <paramref name="rows"/> are arrays (cells by position), dictionaries or objects (cells read by
-    /// the column <see cref="QdColumn.Key"/>, matching a property name case-insensitively). Build columns with
+    /// the column <see cref="CliColumn.Key"/>, matching a property name case-insensitively). Build columns with
     /// <see cref="Col"/>.
     /// </summary>
-    void Table(System.Collections.IEnumerable rows, IReadOnlyList<QdColumn> columns, QdTableOptions? options = null);
+    void Table(System.Collections.IEnumerable rows, IReadOnlyList<CliColumn> columns, CliTableOptions? options = null);
 
     /// <summary>A list.</summary>
     void List(IEnumerable<string> items, bool ordered = false);
@@ -60,17 +60,17 @@ public interface ICliOutput
     /// <summary>Key-value entries; an entry with a <see cref="KeyValueEntry.Type"/> holds a raw value.</summary>
     void KeyValue(IEnumerable<KeyValueEntry> entries);
 
-    /// <summary>Key-value entries; a value may be a <see cref="QdTyped"/> (raw value and type).</summary>
+    /// <summary>Key-value entries; a value may be a <see cref="CliTyped"/> (raw value and type).</summary>
     void KeyValue(IEnumerable<KeyValuePair<string, object?>> entries);
 
     /// <summary>A titled box; <paramref name="build"/> writes the blocks inside (any but a panel).</summary>
     void Panel(string? title, Action<ICliOutput> build, string? tone = null);
 
     /// <summary>One row of badges.</summary>
-    void Badges(IEnumerable<QdBadge> items);
+    void Badges(IEnumerable<CliBadge> items);
 
     /// <summary>A tree.</summary>
-    void Tree(IEnumerable<QdTreeNode> nodes);
+    void Tree(IEnumerable<CliTreeNode> nodes);
 
     /// <summary>Code, highlighted by the client.</summary>
     void Code(string value, string? language = null, string? title = null);
@@ -82,7 +82,7 @@ public interface ICliOutput
     void Sparkline(IEnumerable<double> values, string? title = null, string? unit = null);
 
     /// <summary>A bar chart.</summary>
-    void Bar(IEnumerable<QdChartItem> items, string? title = null, string? unit = null);
+    void Bar(IEnumerable<CliChartItem> items, string? title = null, string? unit = null);
 
     /// <summary>A callout; <paramref name="tone"/>: <c>tip</c>, <c>info</c>, <c>warning</c>, <c>danger</c>, <c>success</c>.</summary>
     void Callout(string tone, string value, string? title = null);
@@ -91,16 +91,16 @@ public interface ICliOutput
     void Link(string url, string? text = null);
 
     /// <summary>Follow-up commands.</summary>
-    void Actions(IEnumerable<QdAction> items);
+    void Actions(IEnumerable<CliAction> items);
 
     /// <summary>
     /// Asks the client to open an interactive session on one of this server's WebSockets (<paramref name="path"/>
     /// starts with <c>/ws/</c>; <paramref name="parameters"/> are added to its query) once the blocks before it are
-    /// shown. Write it last and return 0. Throws <see cref="QdSessionUnavailableException"/> when
+    /// shown. Write it last and return 0. Throws <see cref="CliSessionUnavailableException"/> when
     /// <see cref="Sessions"/> is false.
     /// </summary>
     void Session(string path, IReadOnlyDictionary<string, string>? parameters = null, string? title = null) =>
-        throw new QdSessionUnavailableException(title);
+        throw new CliSessionUnavailableException(title);
 
     // Live
 
@@ -108,7 +108,7 @@ public interface ICliOutput
     /// Starts a progress (a spinner, or a bar with <paramref name="total"/>) and sends it at once. Its id is
     /// <paramref name="id"/>, or <c>progress-1</c>, <c>progress-2</c>, ...
     /// </summary>
-    IQdProgress Progress(string? label = null, double? total = null, string? id = null, double? value = null);
+    ICliProgress Progress(string? label = null, double? total = null, string? id = null, double? value = null);
 
     /// <summary>Sends <paramref name="block"/> under <paramref name="id"/>: it replaces the earlier block of that id.</summary>
     void Update(string id, CliServerOutput block);
@@ -121,15 +121,15 @@ public interface ICliOutput
     /// <summary>
     /// Asks yes or no. <c>true</c> without asking when the command line has <c>--</c><paramref name="flag"/>
     /// set to true (pass <c>null</c> for no flag); when the client cannot answer, <paramref name="default"/>, or
-    /// <see cref="QdPromptUnavailableException"/> without one. Cancelled or timed out: <c>false</c>.
+    /// <see cref="CliPromptUnavailableException"/> without one. Cancelled or timed out: <c>false</c>.
     /// </summary>
     Task<bool> ConfirmAsync(string message, bool? @default = null, string? flag = "yes");
 
     /// <summary>Asks for one option's value; cancelled or timed out: <c>null</c>.</summary>
-    Task<string?> SelectAsync(string message, IReadOnlyList<QdPromptOption> options, string? @default = null);
+    Task<string?> SelectAsync(string message, IReadOnlyList<CliPromptOption> options, string? @default = null);
 
     /// <summary>Asks for option values; cancelled or timed out: <c>null</c>.</summary>
-    Task<string[]?> MultiSelectAsync(string message, IReadOnlyList<QdPromptOption> options, IReadOnlyList<string>? @default = null);
+    Task<string[]?> MultiSelectAsync(string message, IReadOnlyList<CliPromptOption> options, IReadOnlyList<string>? @default = null);
 
     /// <summary>Asks for a line of text; cancelled or timed out: <c>null</c>.</summary>
     Task<string?> InputAsync(string message, string? @default = null, string? placeholder = null);
@@ -139,7 +139,7 @@ public interface ICliOutput
 }
 
 /// <summary>A running progress written by <see cref="ICliOutput.Progress"/>.</summary>
-public interface IQdProgress
+public interface ICliProgress
 {
     /// <summary>The block id.</summary>
     string Id { get; }
@@ -165,7 +165,7 @@ public interface ICliOutputCommandProcessor : ICliCommandProcessor
 }
 
 /// <summary>Options of <see cref="ICliOutput.Table"/>.</summary>
-public sealed class QdTableOptions
+public sealed class CliTableOptions
 {
     /// <summary>The rows asked for (<c>--skip</c>, <c>--take</c>), when the command pages.</summary>
     public Helpers.QdPageRequest? Page { get; init; }
@@ -189,7 +189,7 @@ public sealed class QdTableOptions
 /// <summary>An option of a select prompt.</summary>
 /// <param name="Label">What the user sees.</param>
 /// <param name="Value">What the command gets.</param>
-public sealed record QdPromptOption(
+public sealed record CliPromptOption(
     [property: System.Text.Json.Serialization.JsonPropertyName("label")] string Label,
     [property: System.Text.Json.Serialization.JsonPropertyName("value")] string Value);
 
@@ -198,10 +198,10 @@ public sealed record QdPromptOption(
 /// <c>/execute</c> from a script, MCP, a job). Uncaught, the command ends with exit code 1 and this message as an
 /// error text.
 /// </summary>
-public sealed class QdSessionUnavailableException : Exception
+public sealed class CliSessionUnavailableException : Exception
 {
     /// <summary>Creates the exception for the session's title.</summary>
-    public QdSessionUnavailableException(string? title = null)
+    public CliSessionUnavailableException(string? title = null)
         : base("This command opens an interactive session" + (string.IsNullOrEmpty(title) ? string.Empty : $" ({title})")
                + ". Run it in a web CLI terminal, version 2.12 or newer")
     {
@@ -216,10 +216,10 @@ public sealed class QdSessionUnavailableException : Exception
 /// Thrown by a prompt when the client cannot answer it and it has no default. Uncaught, the command ends with exit
 /// code 1 and this message as an error text.
 /// </summary>
-public sealed class QdPromptUnavailableException : Exception
+public sealed class CliPromptUnavailableException : Exception
 {
     /// <summary>Creates the exception for a prompt's message and flag.</summary>
-    public QdPromptUnavailableException(string promptMessage, string? flag = null)
+    public CliPromptUnavailableException(string promptMessage, string? flag = null)
         : base($"This command needs an answer ({promptMessage}). Run it in an interactive terminal"
                + (string.IsNullOrEmpty(flag) ? string.Empty : $", or pass --{flag}"))
     {
@@ -236,84 +236,84 @@ public sealed class QdPromptUnavailableException : Exception
 
 /// <summary>A raw value with its type, for a key-value entry (<see cref="ICliOutput.KeyValue(IEnumerable{KeyValuePair{string, object?}})"/>).</summary>
 /// <param name="Value">The raw value.</param>
-/// <param name="Type">One of <see cref="QdColumnTypes"/>.</param>
+/// <param name="Type">One of <see cref="CliColumnTypes"/>.</param>
 /// <param name="Tones">Status values: value to tone.</param>
-public sealed record QdTyped(object? Value, string Type, Dictionary<string, string>? Tones = null)
+public sealed record CliTyped(object? Value, string Type, Dictionary<string, string>? Tones = null)
 {
     /// <summary>A status value.</summary>
-    public static QdTyped Status(string? value, Dictionary<string, string>? tones = null) => new(value, QdColumnTypes.Status, tones);
+    public static CliTyped Status(string? value, Dictionary<string, string>? tones = null) => new(value, CliColumnTypes.Status, tones);
 
     /// <summary>A number.</summary>
-    public static QdTyped Number(double? value) => new(value, QdColumnTypes.Number);
+    public static CliTyped Number(double? value) => new(value, CliColumnTypes.Number);
 
     /// <summary>A number of bytes.</summary>
-    public static QdTyped Bytes(long? value) => new(value, QdColumnTypes.Bytes);
+    public static CliTyped Bytes(long? value) => new(value, CliColumnTypes.Bytes);
 
     /// <summary>A duration in milliseconds.</summary>
-    public static QdTyped Duration(double? milliseconds) => new(milliseconds, QdColumnTypes.Duration);
+    public static CliTyped Duration(double? milliseconds) => new(milliseconds, CliColumnTypes.Duration);
 
     /// <summary>A duration.</summary>
-    public static QdTyped Duration(TimeSpan? value) => new(value, QdColumnTypes.Duration);
+    public static CliTyped Duration(TimeSpan? value) => new(value, CliColumnTypes.Duration);
 
     /// <summary>A date and time (sent as ISO 8601 UTC).</summary>
-    public static QdTyped DateTime(System.DateTime? value) => new(value, QdColumnTypes.DateTime);
+    public static CliTyped DateTime(System.DateTime? value) => new(value, CliColumnTypes.DateTime);
 
     /// <summary>A date and time (sent as ISO 8601 UTC).</summary>
-    public static QdTyped DateTime(DateTimeOffset? value) => new(value, QdColumnTypes.DateTime);
+    public static CliTyped DateTime(DateTimeOffset? value) => new(value, CliColumnTypes.DateTime);
 
     /// <summary>A boolean.</summary>
-    public static QdTyped Bool(bool? value) => new(value, QdColumnTypes.Bool);
+    public static CliTyped Bool(bool? value) => new(value, CliColumnTypes.Bool);
 
     /// <summary>A link.</summary>
-    public static QdTyped Link(string url, string? text = null) =>
-        new(text != null ? new Output.QdLinkValue(text, url) : url, QdColumnTypes.Link);
+    public static CliTyped Link(string url, string? text = null) =>
+        new(text != null ? new Output.CliLinkValue(text, url) : url, CliColumnTypes.Link);
 
     /// <summary>Inline code.</summary>
-    public static QdTyped Code(string? value) => new(value, QdColumnTypes.Code);
+    public static CliTyped Code(string? value) => new(value, CliColumnTypes.Code);
 
     /// <summary>Tags.</summary>
-    public static QdTyped Tags(IEnumerable<string>? value) => new(value?.ToArray(), QdColumnTypes.Tags);
+    public static CliTyped Tags(IEnumerable<string>? value) => new(value?.ToArray(), CliColumnTypes.Tags);
 }
 
 /// <summary>Typed table columns. Without a key, the key is the title in camelCase (<c>Last run</c> -> <c>lastRun</c>).</summary>
 public static class Col
 {
     /// <summary>A text column.</summary>
-    public static QdColumn Text(string title, string? key = null) => Make(title, QdColumnTypes.Text, key);
+    public static CliColumn Text(string title, string? key = null) => Make(title, CliColumnTypes.Text, key);
 
     /// <summary>A status column: a dot in the value's tone, then the value.</summary>
-    public static QdColumn Status(string title, Dictionary<string, string>? tones = null, string? key = null)
+    public static CliColumn Status(string title, Dictionary<string, string>? tones = null, string? key = null)
     {
-        var column = Make(title, QdColumnTypes.Status, key);
+        var column = Make(title, CliColumnTypes.Status, key);
         column.Tones = tones;
         return column;
     }
 
     /// <summary>A number column.</summary>
-    public static QdColumn Number(string title, string? key = null) => Make(title, QdColumnTypes.Number, key);
+    public static CliColumn Number(string title, string? key = null) => Make(title, CliColumnTypes.Number, key);
 
     /// <summary>A bytes column (a number of bytes).</summary>
-    public static QdColumn Bytes(string title, string? key = null) => Make(title, QdColumnTypes.Bytes, key);
+    public static CliColumn Bytes(string title, string? key = null) => Make(title, CliColumnTypes.Bytes, key);
 
     /// <summary>A duration column (milliseconds, or a <see cref="TimeSpan"/>).</summary>
-    public static QdColumn Duration(string title, string? key = null) => Make(title, QdColumnTypes.Duration, key);
+    public static CliColumn Duration(string title, string? key = null) => Make(title, CliColumnTypes.Duration, key);
 
     /// <summary>A date-time column (an ISO 8601 string, or a <see cref="DateTime"/> / <see cref="DateTimeOffset"/>).</summary>
-    public static QdColumn DateTime(string title, string? key = null) => Make(title, QdColumnTypes.DateTime, key);
+    public static CliColumn DateTime(string title, string? key = null) => Make(title, CliColumnTypes.DateTime, key);
 
     /// <summary>A boolean column.</summary>
-    public static QdColumn Bool(string title, string? key = null) => Make(title, QdColumnTypes.Bool, key);
+    public static CliColumn Bool(string title, string? key = null) => Make(title, CliColumnTypes.Bool, key);
 
-    /// <summary>A link column (a URL, or a <see cref="Output.QdLinkValue"/>).</summary>
-    public static QdColumn Link(string title, string? key = null) => Make(title, QdColumnTypes.Link, key);
+    /// <summary>A link column (a URL, or a <see cref="Output.CliLinkValue"/>).</summary>
+    public static CliColumn Link(string title, string? key = null) => Make(title, CliColumnTypes.Link, key);
 
     /// <summary>A code column.</summary>
-    public static QdColumn Code(string title, string? key = null) => Make(title, QdColumnTypes.Code, key);
+    public static CliColumn Code(string title, string? key = null) => Make(title, CliColumnTypes.Code, key);
 
     /// <summary>A tags column (string arrays).</summary>
-    public static QdColumn Tags(string title, string? key = null) => Make(title, QdColumnTypes.Tags, key);
+    public static CliColumn Tags(string title, string? key = null) => Make(title, CliColumnTypes.Tags, key);
 
-    private static QdColumn Make(string title, string type, string? key) =>
+    private static CliColumn Make(string title, string type, string? key) =>
         new() { Key = key ?? CamelCase(title), Title = title, Type = type };
 
     /// <summary><c>Last run</c> -> <c>lastRun</c>, <c>ID</c> -> <c>id</c>, <c>CPU usage</c> -> <c>cpuUsage</c>.</summary>
@@ -337,7 +337,7 @@ public static class Col
 public static class Span
 {
     /// <summary>A span of text with optional formatting.</summary>
-    public static QdSpan Of(string text, string? tone = null, bool? bold = null, bool? dim = null, bool? italic = null,
+    public static CliSpan Of(string text, string? tone = null, bool? bold = null, bool? dim = null, bool? italic = null,
         bool? underline = null, bool? code = null, string? link = null, string? command = null, string? icon = null) =>
         new()
         {
@@ -354,9 +354,9 @@ public static class Span
         };
 }
 
-/// <summary>Icons (names in <see cref="QdIcons"/>).</summary>
+/// <summary>Icons (names in <see cref="CliIcons"/>).</summary>
 public static class Icon
 {
     /// <summary>A span holding only an icon (or the icon before <paramref name="text"/>).</summary>
-    public static QdSpan Of(string name, string text = "") => new() { Text = text, Icon = name };
+    public static CliSpan Of(string name, string text = "") => new() { Text = text, Icon = name };
 }

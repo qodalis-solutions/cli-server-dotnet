@@ -84,10 +84,10 @@ public sealed partial class CliAdminCommandProcessor
                 }.ToJsonString(Json));
                 return true;
             }
-            output.Heading($"{node.Id}{(node.Version != null ? $" {node.Version}" : "")}", icon: QdIcons.Plug);
+            output.Heading($"{node.Id}{(node.Version != null ? $" {node.Version}" : "")}", icon: CliIcons.Plug);
             output.KeyValue(
             [
-                Entry("Status", QdTyped.Status(node.Status, PluginStatusTones)),
+                Entry("Status", CliTyped.Status(node.Status, PluginStatusTones)),
                 Entry("Source", SourceText(node.Source)),
                 Entry("Required by", dependents.Count > 0 ? string.Join(", ", dependents) : "none"),
             ]);
@@ -136,7 +136,7 @@ public sealed partial class CliAdminCommandProcessor
             }).ToList();
             output.Table(rows,
                 [Col.Text("Plugin"), Col.Text("Version"), Col.Status("Status", PluginStatusTones), Col.Text("Requires"), Col.Text("Required by")],
-                new QdTableOptions { RowCommand = row => $"admin plugins deps {((object?[])row)[0]}" });
+                new CliTableOptions { RowCommand = row => $"admin plugins deps {((object?[])row)[0]}" });
             var problems = involved.Where(n => n.Status == "needs-dependencies").ToList();
             if (problems.Count == 0)
             {
@@ -154,24 +154,24 @@ public sealed partial class CliAdminCommandProcessor
     /// <summary>Tones of a plugin's status (<c>loaded</c>, <c>needs-dependencies</c>, ...).</summary>
     internal static readonly Dictionary<string, string> PluginStatusTones = new()
     {
-        ["loaded"] = QdTones.Success,
-        ["pending"] = QdTones.Warning,
-        ["needs-configuration"] = QdTones.Warning,
-        ["needs-dependencies"] = QdTones.Warning,
-        ["failed"] = QdTones.Error,
-        ["skipped"] = QdTones.Muted,
-        ["removed"] = QdTones.Muted,
-        ["disabled"] = QdTones.Muted,
+        ["loaded"] = CliTones.Success,
+        ["pending"] = CliTones.Warning,
+        ["needs-configuration"] = CliTones.Warning,
+        ["needs-dependencies"] = CliTones.Warning,
+        ["failed"] = CliTones.Error,
+        ["skipped"] = CliTones.Muted,
+        ["removed"] = CliTones.Muted,
+        ["disabled"] = CliTones.Muted,
     };
 
     /// <summary>Tones of a dependency's status.</summary>
     internal static readonly Dictionary<string, string> DependencyStatusTones = new()
     {
-        ["ok"] = QdTones.Success,
-        ["missing"] = QdTones.Error,
-        ["incompatible"] = QdTones.Error,
-        ["not-loaded"] = QdTones.Warning,
-        ["cycle"] = QdTones.Error,
-        ["invalid"] = QdTones.Error,
+        ["ok"] = CliTones.Success,
+        ["missing"] = CliTones.Error,
+        ["incompatible"] = CliTones.Error,
+        ["not-loaded"] = CliTones.Warning,
+        ["cycle"] = CliTones.Error,
+        ["invalid"] = CliTones.Error,
     };
 }

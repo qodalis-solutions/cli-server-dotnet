@@ -38,7 +38,7 @@ public sealed class MessagingCommands : MessagingProcessor
         var list = processors.ToList();
         output.Heading(title, icon: "mail");
         output.Table(list.Select(p => new object?[] { p.Command, p.Description }).ToList(), [Col.Code("Command"), Col.Text("Description")],
-            new QdTableOptions { RowCommand = row => list.First(p => p.Command == (string)((object?[])row)[0]!).ValueRequired == true ? null : $"{path} {((object?[])row)[0]}" });
+            new CliTableOptions { RowCommand = row => list.First(p => p.Command == (string)((object?[])row)[0]!).ValueRequired == true ? null : $"{path} {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -48,9 +48,9 @@ public abstract class MessagingProcessor : CliCommandProcessor, ICliOutputComman
 {
     protected static readonly Dictionary<string, string> StatusTones = new()
     {
-        [MessageStatuses.Queued] = QdTones.Info, [MessageStatuses.Sending] = QdTones.Info, [MessageStatuses.Sent] = QdTones.Success, [MessageStatuses.Delivered] = QdTones.Success,
-        [MessageStatuses.Bounced] = QdTones.Error, [MessageStatuses.Complained] = QdTones.Error, [MessageStatuses.Failed] = QdTones.Error,
-        [MessageStatuses.Suppressed] = QdTones.Warning, [MessageStatuses.RateLimited] = QdTones.Warning, [MessageStatuses.Cancelled] = QdTones.Muted,
+        [MessageStatuses.Queued] = CliTones.Info, [MessageStatuses.Sending] = CliTones.Info, [MessageStatuses.Sent] = CliTones.Success, [MessageStatuses.Delivered] = CliTones.Success,
+        [MessageStatuses.Bounced] = CliTones.Error, [MessageStatuses.Complained] = CliTones.Error, [MessageStatuses.Failed] = CliTones.Error,
+        [MessageStatuses.Suppressed] = CliTones.Warning, [MessageStatuses.RateLimited] = CliTones.Warning, [MessageStatuses.Cancelled] = CliTones.Muted,
     };
 
     private readonly IServiceProvider _services;
@@ -173,7 +173,7 @@ internal sealed class LogProcessor : MessagingProcessor
         }
         output.Table(result.Items.Select(m => new object?[] { m.Id, m.Channel, string.Join(", ", m.To), m.Template ?? "", m.Status, m.Provider ?? "", m.CreatedAt }).ToList(),
             [Col.Code("Id"), Col.Text("Channel"), Col.Text("To"), Col.Text("Template"), Col.Status("Status", StatusTones), Col.Text("Provider"), Col.DateTime("Created")],
-            new QdTableOptions { Total = result.Total, Page = page, RowCommand = row => $"messaging show {((object?[])row)[0]}" });
+            new CliTableOptions { Total = result.Total, Page = page, RowCommand = row => $"messaging show {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -244,8 +244,8 @@ internal sealed class ListProviders : MessagingProcessor
         var list = await Service.ListProvidersAsync(caller, page.Skip, Math.Min(page.Take, 100), ct);
         if (Flag(command, "json")) return Json(output, list);
         output.Table(list.Items.Select(p => new object?[] { p.Id, p.Type ?? "", string.Join(", ", p.Channels ?? []), p.Priority, p.Enabled ? "enabled" : "disabled", p.ReadOnly ? "code" : "stored", (p.CertificateVerified == false ? "(certificate not verified) " : "") + (p.Error ?? "") }).ToList(),
-            [Col.Code("Id"), Col.Text("Type"), Col.Text("Channels"), Col.Number("Priority"), Col.Status("State", new() { ["enabled"] = QdTones.Success, ["disabled"] = QdTones.Muted }), Col.Text("Source"), Col.Text("Error")],
-            new QdTableOptions { Total = list.Total, Page = page });
+            [Col.Code("Id"), Col.Text("Type"), Col.Text("Channels"), Col.Number("Priority"), Col.Status("State", new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted }), Col.Text("Source"), Col.Text("Error")],
+            new CliTableOptions { Total = list.Total, Page = page });
         return 0;
     }
 }
@@ -298,8 +298,8 @@ internal sealed class ListTemplates : MessagingProcessor
         var items = result.Items;
         if (Flag(command, "json")) return Json(output, result);
         output.Table(items.Select(t => new object?[] { t.Key, t.Channel, t.Language, t.Version, t.IsDefault ? "default" : "override" }).ToList(),
-            [Col.Code("Key"), Col.Text("Channel"), Col.Text("Language"), Col.Number("Version"), Col.Status("Source", new() { ["default"] = QdTones.Muted, ["override"] = QdTones.Info })],
-            new QdTableOptions { Total = result.Total, Page = page });
+            [Col.Code("Key"), Col.Text("Channel"), Col.Text("Language"), Col.Number("Version"), Col.Status("Source", new() { ["default"] = CliTones.Muted, ["override"] = CliTones.Info })],
+            new CliTableOptions { Total = result.Total, Page = page });
         return 0;
     }
 }
@@ -351,7 +351,7 @@ internal sealed class ListSuppressions : MessagingProcessor
         var result = await Service.ListSuppressionsAsync(caller, Text(command, "channel"), Text(command, "q"), page.Skip, Math.Min(page.Take, 100), ct);
         if (Flag(command, "json")) return Json(output, result);
         output.Table(result.Items.Select(s => new object?[] { s.Channel, s.Address, s.Reason, s.CreatedAt, s.Detail ?? "" }).ToList(),
-            [Col.Text("Channel"), Col.Code("Address"), Col.Text("Reason"), Col.DateTime("Since"), Col.Text("Detail")], new QdTableOptions { Total = result.Total, Page = page });
+            [Col.Text("Channel"), Col.Code("Address"), Col.Text("Reason"), Col.DateTime("Since"), Col.Text("Detail")], new CliTableOptions { Total = result.Total, Page = page });
         return 0;
     }
 }

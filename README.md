@@ -255,15 +255,15 @@ public class CliJobsListProcessor : CliCommandProcessor, ICliOutputCommandProces
     public async Task<int> HandleOutputAsync(CliProcessCommand command, ICliOutput output, CancellationToken ct)
     {
         var jobs = await store.ListAsync(ct);
-        output.Heading("Jobs", icon: QdIcons.Clock);
+        output.Heading("Jobs", icon: CliIcons.Clock);
         output.Table(jobs,                                   // objects: cells read by key (Last run -> lastRun)
             [
                 Col.Text("Name"),
-                Col.Status("State", new() { ["running"] = QdTones.Success, ["failed"] = QdTones.Error }),
+                Col.Status("State", new() { ["running"] = CliTones.Success, ["failed"] = CliTones.Error }),
                 Col.Duration("Took"),                        // milliseconds or a TimeSpan: "1.5 s", "5m 3s"
                 Col.DateTime("Last run"),                    // a DateTime: ISO 8601, shown "3 min ago"
             ],
-            new QdTableOptions { RowCommand = j => $"jobs show {((Job)j).Name}" });
+            new CliTableOptions { RowCommand = j => $"jobs show {((Job)j).Name}" });
         if (jobs.Any(j => j.State == "failed")) output.Callout("warning", "Some jobs failed", title: "Heads up");
 
         if (await output.ConfirmAsync("Prune the history?", @default: false))   // --yes answers it
@@ -272,7 +272,7 @@ public class CliJobsListProcessor : CliCommandProcessor, ICliOutputCommandProces
             // ... progress.Update(n); ...
             progress.Done("Pruned");
         }
-        output.Actions([new QdAction { Label = "Logs", Command = "admin logs" }]);
+        output.Actions([new CliAction { Label = "Logs", Command = "admin logs" }]);
         return 0;
     }
 }
@@ -283,13 +283,13 @@ public class CliJobsListProcessor : CliCommandProcessor, ICliOutputCommandProces
   answers with `POST /api/v1/qd/execute/stream/answer` (`{ streamId, id, value }` or `{ streamId, id, cancelled:
   true }`; 204, or 404 for an unknown, finished or someone else's prompt). A confirm is answered `true` by its flag
   (`--yes` by default). Without a client that can answer, a prompt returns its default, or throws
-  `QdPromptUnavailableException`: uncaught, the command ends with exit code 1 and `This command needs an answer (...)`.
+  `CliPromptUnavailableException`: uncaught, the command ends with exit code 1 and `This command needs an answer (...)`.
   A prompt waits `QdServerOptions.PromptTimeoutSeconds` (default 300) and is cancelled when the request ends.
   Prompts live in the server's memory: behind a load balancer, use sticky sessions.
 - **Live updates**: a block written again with the same id (`output.Update(id, block)`, a progress handle) replaces
   the earlier one; `/execute` keeps the last version of each id.
-- `Col.*`, `QdTyped.*` (typed key-value entries), `Span.Of` / `Icon.Of` (rich text), `QdTones`, `QdIcons` and
-  `QdColumnTypes` are in `Qodalis.Server.Abstractions` / `Qodalis.Server.Models`. `CliCollectingOutput` collects the
+- `Col.*`, `CliTyped.*` (typed key-value entries), `Span.Of` / `Icon.Of` (rich text), `CliTones`, `CliIcons` and
+  `CliColumnTypes` are in `Qodalis.Server.Abstractions` / `Qodalis.Server.Models`. `CliCollectingOutput` collects the
   blocks for tests. `CliOutputFormat.FormatCell` and `CliOutputDowngrade.DowngradeOutput` are the shared rules
   (the same in the Node and Python servers). The demo's `demo output [--prompt]` writes one of every block.
 - `GET /capabilities` reports `outputVersion: 2` and `prompts: true`.

@@ -58,7 +58,7 @@ internal sealed class FlowsTasksCommand : FlowTasksProcessor
             output.Table(
                 result.Items.Select(t => new object?[] { t.Id, t.Title, t.FlowName, t.Status, t.ClaimedBy?.Name ?? "", t.DueAt ?? "" }).ToList(),
                 [Col.Code("Id"), Col.Text("Title"), Col.Text("Flow"), Col.Text("Status"), Col.Text("Claimed by"), Col.DateTime("Due")],
-                new QdTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows tasks show {((object?[])row)[0]}" });
+                new CliTableOptions { Page = page, Total = result.Total, RowCommand = row => $"flows tasks show {((object?[])row)[0]}" });
             return 0;
         }
     }

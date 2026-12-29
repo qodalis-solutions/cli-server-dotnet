@@ -108,7 +108,7 @@ internal static class DataSourcesAdminLeaves
                     var items = (data["items"] as JsonArray ?? []).OfType<JsonObject>().ToList();
                     if (items.Count == 0) { env.Output.Info("No data sources."); return; }
                     WriteTable(env.Output, ["Name", "Type", "Origin", "State", "Connection", "Read-only", "Row cap", "Message"], [.. items.Select(StateRow)],
-                        [QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Bool, QdColumnTypes.Number, QdColumnTypes.Text]);
+                        [CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Bool, CliColumnTypes.Number, CliColumnTypes.Text]);
                 }))
         {
             Parameters = [Param("q", "Only sources whose name, description, type or connection contains this text"), Param("page", "The page, from 1", CommandParameterType.Number), Param("size", "Sources per page", CommandParameterType.Number)],
@@ -129,7 +129,7 @@ internal static class DataSourcesAdminLeaves
                             (t["connectionTypes"] as JsonArray)?.Select(x => x?.ToString() ?? "").ToArray() ?? [],
                             t["dialect"] != null ? $"{t["language"]} ({t["dialect"]})" : CellOf(t["language"]),
                         })],
-                        [QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Tags, QdColumnTypes.Text]);
+                        [CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Tags, CliColumnTypes.Text]);
                 }))
         {
             Examples = [new("data sources types", "The types and the connection types they read")],

@@ -344,7 +344,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
                         (s["capabilities"] as JsonObject)?.Where(c => Truthy(c.Value)).Select(c => c.Key).ToArray() ?? [],
                         CellOf(s["description"]),
                     })],
-                    [QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Bool, QdColumnTypes.Number, QdColumnTypes.Tags, QdColumnTypes.Text]);
+                    [CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Bool, CliColumnTypes.Number, CliColumnTypes.Tags, CliColumnTypes.Text]);
             }))
         {
             Examples = [new("data sources", "The sources, their language, kind, capabilities and row cap"), new("data sources --json", "The same as the GET /sources JSON")],
@@ -365,7 +365,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
                         (t["columns"] as JsonArray ?? []).OfType<JsonObject>().Select(c =>
                             DataCommandText.Cell($"{S(c["name"])} {S(c["type"])}{(Is(c["primaryKey"]) ? " PK" : "")}{(c["nullable"] is JsonValue n && n.TryGetValue<bool>(out var nullable) && !nullable ? " NOT NULL" : "")}")).ToArray(),
                     })],
-                    [QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Tags]);
+                    [CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Tags]);
             });
         })
         {
@@ -391,7 +391,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
                         S(o["subtype"]) is { Length: > 0 } subtype ? DataCommandText.Cell($"{S(o["type"])} ({subtype})") : CellOf(o["type"]),
                         CellOf(o["rows"]),
                     })],
-                    [QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Number]);
+                    [CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Number]);
                 var total = data["total"] != null ? $" of {data["total"]}" : "";
                 var next = S(data["nextCursor"]) is { Length: > 0 } cursor ? $" | next: --cursor {DataCommandText.Cell(cursor)}" : "";
                 env.Output.Info($"{items.Count} object{(items.Count == 1 ? "" : "s")}{total}{next}");
@@ -429,14 +429,14 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
                         f["references"] is JsonObject r ? DataCommandText.Cell($"{S(r["object"])}.{S(r["field"])}") : null,
                         Is(f["masked"]),
                     })],
-                    [QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Bool, QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Bool]);
+                    [CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Bool, CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Bool]);
                 var indexes = (data["indexes"] as JsonArray ?? []).OfType<JsonObject>().ToList();
                 if (indexes.Count > 0)
                 {
                     env.Output.Heading("Indexes", 2);
                     WriteTable(env.Output, ["Name", "Fields", "Unique", "Primary"],
                         [.. indexes.Select(i => new object?[] { CellOf(i["name"]), TagsOf(i["fields"]), Is(i["unique"]), Is(i["primary"]) })],
-                        [QdColumnTypes.Text, QdColumnTypes.Tags, QdColumnTypes.Bool, QdColumnTypes.Bool]);
+                        [CliColumnTypes.Text, CliColumnTypes.Tags, CliColumnTypes.Bool, CliColumnTypes.Bool]);
                 }
                 var references = (data["references"] as JsonArray ?? []).OfType<JsonObject>().ToList();
                 if (references.Count > 0)
@@ -444,7 +444,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
                     env.Output.Heading("References", 2);
                     WriteTable(env.Output, ["Name", "Fields", "Object", "Its fields"],
                         [.. references.Select(r => new object?[] { CellOf(r["name"]), TagsOf(r["fields"]), CellOf(r["object"]), TagsOf(r["referencedFields"]) })],
-                        [QdColumnTypes.Text, QdColumnTypes.Tags, QdColumnTypes.Text, QdColumnTypes.Tags]);
+                        [CliColumnTypes.Text, CliColumnTypes.Tags, CliColumnTypes.Text, CliColumnTypes.Tags]);
                 }
                 var properties = (data["properties"] as JsonArray ?? []).OfType<JsonObject>().ToList();
                 if (properties.Count > 0)
@@ -467,8 +467,8 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
                 env.Output.KeyValue(new Dictionary<string, object?>
                 {
                     ["Object"] = DataCommandText.Cell(S(data["object"]) ?? string.Empty),
-                    ["Count"] = new QdTyped(Long(data["count"]), QdColumnTypes.Number),
-                    ["Estimated"] = QdTyped.Bool(Is(data["estimated"])),
+                    ["Count"] = new CliTyped(Long(data["count"]), CliColumnTypes.Number),
+                    ["Estimated"] = CliTyped.Bool(Is(data["estimated"])),
                 }));
         })
         {
@@ -641,7 +641,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
                             fields.ToArray(),
                         };
                     })],
-                    [QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Tags]);
+                    [CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Tags]);
                 var list = (data["relations"] as JsonArray ?? []).OfType<JsonObject>().ToList();
                 if (list.Count > 0)
                 {
@@ -678,7 +678,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
                 var entries = new Dictionary<string, object?> { ["Account"] = DataCommandText.Cell(S(account["name"]) ?? string.Empty) };
                 if (S(account["host"]) is { Length: > 0 } host) entries["Host"] = DataCommandText.Cell(host);
                 if (S(account["database"]) is { Length: > 0 } database) entries["Database"] = DataCommandText.Cell(database);
-                if (account["superuser"] != null) entries["Superuser"] = QdTyped.Bool(Is(account["superuser"]));
+                if (account["superuser"] != null) entries["Superuser"] = CliTyped.Bool(Is(account["superuser"]));
                 entries["Server"] = DataCommandText.Cell($"{S(server["product"])} {S(server["version"])}".Trim());
                 entries["Read"] = S(summary["read"]) ?? string.Empty;
                 entries["Write"] = S(summary["write"]) ?? string.Empty;
@@ -694,7 +694,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
                         S(o["namespace"]) is { Length: > 0 } ns ? DataCommandText.Cell($"{ns}.{S(o["object"])}") : CellOf(o["object"]),
                         TagsOf(o["privileges"]),
                     })],
-                    [QdColumnTypes.Text, QdColumnTypes.Tags]);
+                    [CliColumnTypes.Text, CliColumnTypes.Tags]);
                 if (data["grants"] is JsonArray { Count: > 0 } grants) env.Output.Code(DataCommandText.Safe(string.Join('\n', grants.Select(g => S(g)))), null, "Grants");
                 foreach (var note in data["notes"] as JsonArray ?? []) env.Output.Info(DataCommandText.Safe(DataExplorerSecrets.Scrub(S(note) ?? string.Empty)));
             });
@@ -719,12 +719,12 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
                 new("Id", DataCommandText.Cell(S(q["id"]) ?? string.Empty)),
                 new("Name", DataCommandText.Cell(S(q["name"]) ?? string.Empty)),
                 new("Source", DataCommandText.Cell(S(q["source"]) ?? $"any ({S(q["language"])})")),
-                new("Shared", QdTyped.Bool(Is(q["shared"]))),
+                new("Shared", CliTyped.Bool(Is(q["shared"]))),
                 new("Owner", DataCommandText.Cell(S(q["ownerName"]) ?? string.Empty)),
-                new("Version", new QdTyped(Long(q["version"]), QdColumnTypes.Number)),
+                new("Version", new CliTyped(Long(q["version"]), CliColumnTypes.Number)),
             };
             if (S(q["description"]) is { Length: > 0 } description) entries.Add(new("Description", DataCommandText.Cell(description)));
-            entries.Add(new("Updated", new QdTyped(S(q["updatedAt"]), QdColumnTypes.DateTime)));
+            entries.Add(new("Updated", new CliTyped(S(q["updatedAt"]), CliColumnTypes.DateTime)));
             output.KeyValue(entries);
             output.Code(DataCommandText.Safe(S(q["query"]) ?? string.Empty), S(q["language"]) ?? "sql", "Query");
             if (q["parameters"] is JsonObject { Count: > 0 } parameters) output.Json(parameters.DeepClone());
@@ -753,7 +753,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
                         CellOf(q["id"]), CellOf(q["name"]), DataCommandText.Cell(S(q["source"]) ?? $"any ({S(q["language"])})"), Is(q["shared"]),
                         CellOf(q["ownerName"]), CellOf(q["updatedAt"]), CellOf(q["version"]),
                     })],
-                    [QdColumnTypes.Code, QdColumnTypes.Text, QdColumnTypes.Text, QdColumnTypes.Bool, QdColumnTypes.Text, QdColumnTypes.DateTime, QdColumnTypes.Number]);
+                    [CliColumnTypes.Code, CliColumnTypes.Text, CliColumnTypes.Text, CliColumnTypes.Bool, CliColumnTypes.Text, CliColumnTypes.DateTime, CliColumnTypes.Number]);
                 var total = Long(data["total"]) ?? items.Count;
                 env.Output.Info($"{items.Count} of {total} saved quer{(total == 1 ? "y" : "ies")}");
             });
@@ -892,7 +892,7 @@ public sealed class DataCommandProcessor : CliCommandProcessor, ICliOutputComman
         _ => true,
     };
 
-    private static QdTreeNode PlanNode(JsonObject n) => new()
+    private static CliTreeNode PlanNode(JsonObject n) => new()
     {
         Label = DataCommandText.Cell($"{S(n["label"])}{(S(n["detail"]) is { Length: > 0 } detail ? $" {detail}" : "")}{(n["cost"] != null ? $" (cost {n["cost"]})" : "")}{(n["rows"] != null ? $" (rows {n["rows"]})" : "")}"),
         Children = [.. (n["children"] as JsonArray ?? []).OfType<JsonObject>().Select(PlanNode)],

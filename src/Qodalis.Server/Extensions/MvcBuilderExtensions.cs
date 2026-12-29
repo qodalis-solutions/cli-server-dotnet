@@ -164,7 +164,7 @@ public static class MvcBuilderExtensions
         builder.Services.TryAddSingleton<CliCommandUsage>();
         builder.Services.AddSingleton<ICliCommandExecutorService, CliCommandExecutorService>();
         builder.Services.AddSingleton<Qodalis.Server.Abstractions.Commands.ICliPluginCommandExecutor, CliPluginCommandExecutor>();
-        builder.Services.TryAddSingleton<QdPromptBroker>();
+        builder.Services.TryAddSingleton<CliPromptBroker>();
         builder.Services.AddSingleton<IQdServerInfoService, QdServerInfoService>();
         builder.Services.AddSingleton<QdMcpServer>();
         // One event bus per server; the events WebSocket subscribes to it (a host may register its own bus first)

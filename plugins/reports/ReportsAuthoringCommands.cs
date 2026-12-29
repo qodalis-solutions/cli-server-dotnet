@@ -103,7 +103,7 @@ internal abstract class ReportsAuthoringProcessor : ReportsProcessor
     protected static void Saved(ICliOutput output, string verb, ReportDefinition saved)
     {
         output.Success($"{verb} the report {saved.Id} (version {saved.Version}).");
-        output.Actions([new QdAction { Label = "Run it", Command = $"reports run {saved.Id}" }]);
+        output.Actions([new CliAction { Label = "Run it", Command = $"reports run {saved.Id}" }]);
     }
 }
 
@@ -277,7 +277,7 @@ internal sealed class EditReport : ReportsAuthoringProcessor
         Documentation = "A menu in the web terminal (every change opens the same steps as reports create); the changes are saved together when you choose Save. It needs a terminal that can answer prompts: in scripts use reports set, params, datasets and blocks.";
     }
 
-    private static readonly List<QdPromptOption> Menu =
+    private static readonly List<CliPromptOption> Menu =
     [
         new("Details: title, category, description, permission", "details"), new("Parameters", "parameters"), new("Datasets", "datasets"), new("Blocks", "blocks"),
         new("Layout: width and order of the blocks", "layout"), new("Save the changes", "save"), new("Discard the changes", "discard"),
@@ -387,7 +387,7 @@ internal sealed class EditReport : ReportsAuthoringProcessor
                 if (action == "width") which.Width = int.Parse((await w.Out.SelectAsync("Width on the 12 column grid", [new("Full width (12)", "12"), new("Two thirds (8)", "8"), new("Half (6)", "6"), new("A third (4)", "4"), new("A quarter (3)", "3")], which.Width?.ToString() ?? "12")) ?? throw new WizardCancelled());
                 else if (action == "move")
                 {
-                    var to = int.Parse((await w.Out.SelectAsync("Move it to position", Enumerable.Range(1, def.Blocks.Count).Select(n => new QdPromptOption(n.ToString(), n.ToString())).ToList(), (def.Blocks.IndexOf(which) + 1).ToString())) ?? throw new WizardCancelled());
+                    var to = int.Parse((await w.Out.SelectAsync("Move it to position", Enumerable.Range(1, def.Blocks.Count).Select(n => new CliPromptOption(n.ToString(), n.ToString())).ToList(), (def.Blocks.IndexOf(which) + 1).ToString())) ?? throw new WizardCancelled());
                     def.Blocks.Remove(which);
                     def.Blocks.Insert(to - 1, which);
                 }
@@ -397,11 +397,11 @@ internal sealed class EditReport : ReportsAuthoringProcessor
         return false;
     }
 
-    private static async Task<string?> Pick(Wizard w, string message, List<QdPromptOption> options) =>
+    private static async Task<string?> Pick(Wizard w, string message, List<CliPromptOption> options) =>
         await w.Out.SelectAsync(message, [.. options, new("Back", "back")], "back") is { } a and not "back" ? a : null;
 
     private static async Task<string> PickItem(Wizard w, string message, IEnumerable<string> items) =>
-        await w.Out.SelectAsync(message, items.Select(i => new QdPromptOption(i, i)).ToList()) ?? throw new WizardCancelled();
+        await w.Out.SelectAsync(message, items.Select(i => new CliPromptOption(i, i)).ToList()) ?? throw new WizardCancelled();
 }
 
 internal sealed class SetReport : ReportsAuthoringProcessor

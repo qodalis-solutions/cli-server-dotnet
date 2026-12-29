@@ -107,7 +107,7 @@ public sealed class CliDocsCommandProcessor : CliCommandProcessor, ICliOutputCom
             }
             output.Table(list.GroupBy(p => p.Group).SelectMany(g => g).Select(p => new object?[] { p.Group, p.Slug, p.Title }),
                 [Col.Text("Group"), Col.Code("Slug"), Col.Text("Title")],
-                new QdTableOptions { RowCommand = row => $"docs read {((object?[])row)[1]}" });
+                new CliTableOptions { RowCommand = row => $"docs read {((object?[])row)[1]}" });
             return Task.FromResult(0);
         }
 

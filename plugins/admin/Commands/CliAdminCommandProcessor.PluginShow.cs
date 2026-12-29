@@ -95,17 +95,17 @@ public sealed partial class CliAdminCommandProcessor
                 ?? (graph != null ? graph.Edges.Where(e => e.To == name && e.Kind != "optional").Select(e => e.From).Distinct().ToList() : []);
             var requires = RequiresText(installed?.Requires ?? state?.Requires);
 
-            output.Heading($"{name}{(version != null ? $" {version}" : "")}", icon: QdIcons.Plug);
+            output.Heading($"{name}{(version != null ? $" {version}" : "")}", icon: CliIcons.Plug);
             var entries = new List<KeyValuePair<string, object?>>();
             if (installed != null && !string.IsNullOrEmpty(installed.Title) && installed.Title != name) entries.Add(Entry("Title", installed.Title));
             else if (module != null && module.Name != name) entries.Add(Entry("Name", module.Name));
-            if (status != null) entries.Add(Entry("Status", QdTyped.Status(status, PluginStatusTones)));
+            if (status != null) entries.Add(Entry("Status", CliTyped.Status(status, PluginStatusTones)));
             entries.Add(Entry("Source", SourceText(installed != null ? "marketplace" : state?.Source ?? node?.Source ?? "code")));
             if ((installed?.Package ?? state?.Package) is { Length: > 0 } package) entries.Add(Entry("Package", package));
             if (module != null)
             {
-                entries.Add(Entry("Module", QdTyped.Status(module.Enabled ? "enabled" : "disabled", ModuleTones)));
-                entries.Add(Entry("Commands", QdTyped.Tags(module.Processors)));
+                entries.Add(Entry("Module", CliTyped.Status(module.Enabled ? "enabled" : "disabled", ModuleTones)));
+                entries.Add(Entry("Commands", CliTyped.Tags(module.Processors)));
                 if (!string.IsNullOrEmpty(module.Author)) entries.Add(Entry("Author", module.Author));
             }
             var description = installed?.Description ?? module?.Description;
@@ -115,7 +115,7 @@ public sealed partial class CliAdminCommandProcessor
             entries.Add(Entry("Required by", dependents.Count > 0 ? string.Join(", ", dependents) : "none"));
             if (installed != null)
             {
-                entries.Add(Entry("Installed", new QdTyped(IsoTime(installed.InstalledAt), QdColumnTypes.DateTime)));
+                entries.Add(Entry("Installed", new CliTyped(IsoTime(installed.InstalledAt), CliColumnTypes.DateTime)));
                 entries.Add(Entry("By", string.IsNullOrEmpty(installed.InstalledBy) ? "-" : installed.InstalledBy));
                 if (!string.IsNullOrEmpty(installed.LoadedVersion) && installed.LoadedVersion != installed.Version)
                     entries.Add(Entry("Running", installed.LoadedVersion));
@@ -123,8 +123,8 @@ public sealed partial class CliAdminCommandProcessor
             if (!string.IsNullOrEmpty(error)) entries.Add(Entry("Error", error));
             output.KeyValue(entries);
 
-            var actions = new List<QdAction>();
-            if (settings != null) actions.Add(new QdAction { Label = "Configure", Command = $"config get {settings}" });
+            var actions = new List<CliAction>();
+            if (settings != null) actions.Add(new CliAction { Label = "Configure", Command = $"config get {settings}" });
             var needsRestart = false;
             switch (status)
             {
@@ -151,14 +151,14 @@ public sealed partial class CliAdminCommandProcessor
             if (module != null && !string.Equals(module.Id, ModuleName, StringComparison.OrdinalIgnoreCase))
             {
                 actions.Add(module.Enabled
-                    ? new QdAction { Label = "Disable", Command = $"admin plugins disable {module.Id}", Tone = QdTones.Warning }
-                    : new QdAction { Label = "Enable", Command = $"admin plugins enable {module.Id}" });
+                    ? new CliAction { Label = "Disable", Command = $"admin plugins disable {module.Id}", Tone = CliTones.Warning }
+                    : new CliAction { Label = "Enable", Command = $"admin plugins enable {module.Id}" });
             }
             if (node != null || requires.Length > 0 || dependents.Count > 0)
-                actions.Add(new QdAction { Label = "Dependencies", Command = $"admin plugins deps {name}" });
+                actions.Add(new CliAction { Label = "Dependencies", Command = $"admin plugins deps {name}" });
             if (needsRestart && CanRestart(services)) actions.Add(RestartAction);
             if (installed != null && installed.Status != "removed")
-                actions.Add(new QdAction { Label = "Remove", Command = $"admin plugins remove {installed.Name}", Tone = QdTones.Error });
+                actions.Add(new CliAction { Label = "Remove", Command = $"admin plugins remove {installed.Name}", Tone = CliTones.Error });
             WriteActions(output, actions);
             return Task.FromResult(0);
         }

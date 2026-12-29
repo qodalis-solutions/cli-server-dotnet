@@ -182,9 +182,9 @@ public sealed partial class CliAdminCommandProcessor
             {
                 p.Id, p.Name, p.Version, p.UpdateAvailable == true, IsoTime(p.InstalledAt), string.IsNullOrEmpty(p.InstalledBy) ? "-" : p.InstalledBy,
             }), [Col.Text("ID"), Col.Text("Package"), Col.Text("Version"), Col.Bool("Update"), Col.DateTime("Installed"), Col.Text("By")],
-                new QdTableOptions { RowCommand = row => $"admin console info {((object?[])row)[1]}" });
+                new CliTableOptions { RowCommand = row => $"admin console info {((object?[])row)[1]}" });
             WriteActions(output, plugins.Where(p => p.UpdateAvailable == true)
-                .Select(p => new QdAction { Label = $"Update {p.Name}", Command = $"admin console update {p.Name}" }).ToList());
+                .Select(p => new CliAction { Label = $"Update {p.Name}", Command = $"admin console update {p.Name}" }).ToList());
             return 0;
         });
     }
@@ -225,7 +225,7 @@ public sealed partial class CliAdminCommandProcessor
                     Text(p["name"]), Text(p["version"]) ?? Text(p["latest"]), Text(p["publisher"]?["name"]), BoolOf(p["publisher"]?["verified"]), status, detail,
                 };
             }), [Col.Text("Package"), Col.Text("Version"), Col.Text("Publisher"), Col.Bool("Verified"), Col.Status("Status", StoreStatusTones), Col.Text("Detail")],
-                new QdTableOptions { RowCommand = row => $"admin console info {((object?[])row)[0]} --store" });
+                new CliTableOptions { RowCommand = row => $"admin console info {((object?[])row)[0]} --store" });
             var total = result["total"] is JsonValue t && t.TryGetValue<double>(out var n) ? n : items.Count;
             if (total > items.Count) output.Info($"{items.Count} of {total.ToString(CultureInfo.InvariantCulture)} shown");
             return 0;
@@ -276,9 +276,9 @@ public sealed partial class CliAdminCommandProcessor
                 return 0;
             }
             WriteWarnings(output, plugin!.Warnings);
-            var actions = new List<QdAction>();
-            if (plugin.HasConfig) actions.Add(new QdAction { Label = "Settings", Command = $"admin console config {plugin.Name}" });
-            actions.Add(new QdAction { Label = "Info", Command = $"admin console info {plugin.Name}" });
+            var actions = new List<CliAction>();
+            if (plugin.HasConfig) actions.Add(new CliAction { Label = "Settings", Command = $"admin console config {plugin.Name}" });
+            actions.Add(new CliAction { Label = "Info", Command = $"admin console info {plugin.Name}" });
             WriteActions(output, actions);
             return 0;
         });
@@ -331,7 +331,7 @@ public sealed partial class CliAdminCommandProcessor
             if (result.ConfigDropped.Count > 0)
                 output.Callout("warning", $"Settings dropped (the new version no longer accepts them): {string.Join(", ", result.ConfigDropped)}");
             WriteWarnings(output, result.Plugin.Warnings);
-            if (result.Plugin.HasConfig) output.Actions([new QdAction { Label = "Settings", Command = $"admin console config {result.Plugin.Name}" }]);
+            if (result.Plugin.HasConfig) output.Actions([new CliAction { Label = "Settings", Command = $"admin console config {result.Plugin.Name}" }]);
             return 0;
         });
     }
@@ -423,13 +423,13 @@ public sealed partial class CliAdminCommandProcessor
                 return 0;
             }
             var p = info.Plugin;
-            output.Heading($"{p.Name}@{p.Version}", icon: QdIcons.Plug);
+            output.Heading($"{p.Name}@{p.Version}", icon: CliIcons.Plug);
             var entries = new List<KeyValuePair<string, object?>>
             {
                 Entry("Page", $"{p.Title} (/x/{p.Id})"),
-                Entry("Installed", new QdTyped(IsoTime(p.InstalledAt), QdColumnTypes.DateTime)),
+                Entry("Installed", new CliTyped(IsoTime(p.InstalledAt), CliColumnTypes.DateTime)),
                 Entry("By", string.IsNullOrEmpty(p.InstalledBy) ? "-" : p.InstalledBy),
-                Entry("Files", QdTyped.Tags(info.Files.Select(f => $"{f.File} ({f.Size} bytes)"))),
+                Entry("Files", CliTyped.Tags(info.Files.Select(f => $"{f.File} ({f.Size} bytes)"))),
             };
             if (info.Settings.Count == 0) entries.Add(Entry("Settings", "none"));
             output.KeyValue(entries);
@@ -439,10 +439,10 @@ public sealed partial class CliAdminCommandProcessor
                 WriteSettings(output, info);
                 output.Info($"Change one: config set {ConsolePluginConfigs.ProviderId}.{p.Id}.<key> <value>");
             }
-            var actions = new List<QdAction>();
-            if (info.Settings.Count > 0) actions.Add(new QdAction { Label = "Settings", Command = $"admin console config {p.Name}" });
-            actions.Add(new QdAction { Label = "Update", Command = $"admin console update {p.Name}" });
-            actions.Add(new QdAction { Label = "Remove", Command = $"admin console remove {p.Name}", Tone = QdTones.Error });
+            var actions = new List<CliAction>();
+            if (info.Settings.Count > 0) actions.Add(new CliAction { Label = "Settings", Command = $"admin console config {p.Name}" });
+            actions.Add(new CliAction { Label = "Update", Command = $"admin console update {p.Name}" });
+            actions.Add(new CliAction { Label = "Remove", Command = $"admin console remove {p.Name}", Tone = CliTones.Error });
             output.Actions(actions);
             return 0;
         });
@@ -462,17 +462,17 @@ public sealed partial class CliAdminCommandProcessor
             }
             var (status, detail) = ConsoleStoreStatus(p);
             var package = Text(p["name"]) ?? name;
-            output.Heading(Text(p["title"]) ?? package, icon: QdIcons.Plug);
+            output.Heading(Text(p["title"]) ?? package, icon: CliIcons.Plug);
             var entries = new List<KeyValuePair<string, object?>>
             {
                 Entry("Package", package),
                 Entry("Latest", Text(p["latest"]) ?? "-"),
                 Entry("Installed", InstalledText(p["installed"] as JsonObject)),
-                Entry("Status", QdTyped.Status(status, StoreStatusTones)),
+                Entry("Status", CliTyped.Status(status, StoreStatusTones)),
             };
             if (detail.Length > 0) entries.Add(Entry("Detail", detail));
             entries.Add(Entry("Publisher", Text(p["publisher"]?["name"]) ?? "-"));
-            entries.Add(Entry("Verified", QdTyped.Bool(BoolOf(p["publisher"]?["verified"]))));
+            entries.Add(Entry("Verified", CliTyped.Bool(BoolOf(p["publisher"]?["verified"]))));
             output.KeyValue(entries);
             var versions = (p["versions"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
             if (versions.Count > 0)
@@ -487,7 +487,7 @@ public sealed partial class CliAdminCommandProcessor
                 }), [Col.Text("Version"), Col.DateTime("Published"), Col.Bool("Allowed"), Col.Text("Reason")]);
             }
             if (p["installed"] is not JsonObject && BoolOf(p["allowed"]))
-                output.Actions([new QdAction { Label = "Install", Command = $"admin console install {package}" }]);
+                output.Actions([new CliAction { Label = "Install", Command = $"admin console install {package}" }]);
             return 0;
         }
     }
@@ -530,15 +530,15 @@ public sealed partial class CliAdminCommandProcessor
             }
             var provider = ConsolePluginConfigs.ProviderId;
             var section = $"{provider}.{p.Id}";
-            output.Heading($"{p.Name} settings", icon: QdIcons.Key);
+            output.Heading($"{p.Name} settings", icon: CliIcons.Key);
             WriteSettings(output, info);
             output.Callout("info",
                 $"They live in the config provider {provider}, section {p.Id} (version {info.ConfigVersion}): config set {section}.<key> <value> changes one, config reset {section}.<key> restores its default.",
                 title: "Changing them");
             output.Actions(
             [
-                new QdAction { Label = "Show in config", Command = $"config get {section}" },
-                new QdAction { Label = "Change", Command = $"config set {section}.{info.Settings[0].Key} <value>" },
+                new CliAction { Label = "Show in config", Command = $"config get {section}" },
+                new CliAction { Label = "Change", Command = $"config set {section}.{info.Settings[0].Key} <value>" },
             ]);
             return 0;
         });

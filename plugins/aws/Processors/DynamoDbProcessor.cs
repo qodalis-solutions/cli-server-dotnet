@@ -119,17 +119,17 @@ internal class DynamoDbDescribeProcessor : CliCommandProcessor, ICliOutputComman
                 ? string.Join(", ", table.KeySchema.Select(k => $"{k.AttributeName} ({k.KeyType?.Value})"))
                 : "(unknown)";
 
-            output.Heading(table.TableName ?? tableName, icon: QdIcons.Db);
+            output.Heading(table.TableName ?? tableName, icon: CliIcons.Db);
             output.KeyValue(
             [
                 new KeyValuePair<string, object?>("TableName", table.TableName ?? "(unknown)"),
-                new KeyValuePair<string, object?>("TableStatus", QdTyped.Status(table.TableStatus?.Value, AwsOutput.DynamoDbTableTones)),
-                new KeyValuePair<string, object?>("ItemCount", QdTyped.Number(table.ItemCount)),
-                new KeyValuePair<string, object?>("TableSizeBytes", QdTyped.Bytes(table.TableSizeBytes)),
+                new KeyValuePair<string, object?>("TableStatus", CliTyped.Status(table.TableStatus?.Value, AwsOutput.DynamoDbTableTones)),
+                new KeyValuePair<string, object?>("ItemCount", CliTyped.Number(table.ItemCount)),
+                new KeyValuePair<string, object?>("TableSizeBytes", CliTyped.Bytes(table.TableSizeBytes)),
                 new KeyValuePair<string, object?>("KeySchema", keySchema),
-                new KeyValuePair<string, object?>("CreationDateTime", QdTyped.DateTime(AwsOutput.Date(table.CreationDateTime))),
+                new KeyValuePair<string, object?>("CreationDateTime", CliTyped.DateTime(AwsOutput.Date(table.CreationDateTime))),
             ]);
-            output.Actions([new QdAction { Label = "Scan", Command = $"aws dynamodb scan {tableName}" }]);
+            output.Actions([new CliAction { Label = "Scan", Command = $"aws dynamodb scan {tableName}" }]);
             return 0;
         }
         catch (Exception ex)

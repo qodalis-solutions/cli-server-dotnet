@@ -109,13 +109,13 @@ public class CliWeatherCommandProcessor : Server.CliCommandProcessor, ICliOutput
             var entries = new List<KeyValuePair<string, object?>>
             {
                 new("Condition", weather.Condition),
-                new("Temperature (°C)", QdTyped.Number(weather.TemperatureC)),
-                new("Feels like (°C)", QdTyped.Number(weather.FeelsLikeC)),
-                new("Humidity (%)", QdTyped.Number(weather.Humidity)),
-                new("Wind (km/h)", QdTyped.Number(weather.WindKmh)),
+                new("Temperature (°C)", CliTyped.Number(weather.TemperatureC)),
+                new("Feels like (°C)", CliTyped.Number(weather.FeelsLikeC)),
+                new("Humidity (%)", CliTyped.Number(weather.Humidity)),
+                new("Wind (km/h)", CliTyped.Number(weather.WindKmh)),
                 new("Wind direction", weather.WindDirection),
-                new("Visibility (km)", QdTyped.Number(weather.VisibilityKm)),
-                new("Pressure (hPa)", QdTyped.Number(weather.PressureHpa)),
+                new("Visibility (km)", CliTyped.Number(weather.VisibilityKm)),
+                new("Pressure (hPa)", CliTyped.Number(weather.PressureHpa)),
             };
             progress.Done();
             output.Heading($"Weather for {weather.Location}", level: 2);

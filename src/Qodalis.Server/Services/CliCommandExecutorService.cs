@@ -57,7 +57,7 @@ public class CliCommandExecutorService : ICliCommandExecutorService
     }
 
     /// <inheritdoc />
-    public async Task<QdServerResponse> ExecuteAsync(
+    public async Task<CliServerResponse> ExecuteAsync(
         CliProcessCommand command,
         CancellationToken cancellationToken = default)
     {
@@ -79,7 +79,7 @@ public class CliCommandExecutorService : ICliCommandExecutorService
         }
     }
 
-    private async Task<QdServerResponse> RunAsync(
+    private async Task<CliServerResponse> RunAsync(
         CliProcessCommand command,
         Action<bool> resolved,
         CancellationToken cancellationToken)
@@ -122,7 +122,7 @@ public class CliCommandExecutorService : ICliCommandExecutorService
                 exitCode = await outputProcessor.HandleOutputAsync(command, output, cancellationToken);
                 _logger.LogInformation("Command completed (output): {Command}", fullCommand);
             }
-            else if (await processor.HandleStructuredAsync(command, cancellationToken) is QdServerResponse structuredResponse)
+            else if (await processor.HandleStructuredAsync(command, cancellationToken) is CliServerResponse structuredResponse)
             {
                 foreach (var block in structuredResponse.Outputs ?? []) output.Emit(block);
                 exitCode = structuredResponse.ExitCode;
@@ -135,7 +135,7 @@ public class CliCommandExecutorService : ICliCommandExecutorService
                 _logger.LogInformation("Command completed: {Command}", fullCommand);
             }
         }
-        catch (Exception ex) when (ex is QdPromptUnavailableException or QdSessionUnavailableException)
+        catch (Exception ex) when (ex is CliPromptUnavailableException or CliSessionUnavailableException)
         {
             _logger.LogInformation("Command needs an answer: {Command}", fullCommand);
             output.Error(ex.Message);
@@ -148,6 +148,6 @@ public class CliCommandExecutorService : ICliCommandExecutorService
             exitCode = 1;
         }
 
-        return new QdServerResponse { ExitCode = exitCode, Outputs = [.. output.Blocks] };
+        return new CliServerResponse { ExitCode = exitCode, Outputs = [.. output.Blocks] };
     }
 }

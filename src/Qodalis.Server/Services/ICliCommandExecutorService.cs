@@ -14,7 +14,7 @@ public interface ICliCommandExecutorService
     /// <param name="command">The parsed command to execute.</param>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>The structured server response containing output blocks and an exit code.</returns>
-    Task<QdServerResponse> ExecuteAsync(CliProcessCommand command, CancellationToken cancellationToken = default);
+    Task<CliServerResponse> ExecuteAsync(CliProcessCommand command, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Returns true if the given processor is blocked by any registered filter.

@@ -33,7 +33,7 @@ public sealed class ContentCommands : ContentProcessor
         var list = processors.ToList();
         output.Heading(title, icon: "file-text");
         output.Table(list.Select(p => new object?[] { p.Command, p.Description }).ToList(), [Col.Code("Command"), Col.Text("Description")],
-            new QdTableOptions { RowCommand = row => list.First(p => p.Command == (string)((object?[])row)[0]!).ValueRequired == true ? null : $"{path} {((object?[])row)[0]}" });
+            new CliTableOptions { RowCommand = row => list.First(p => p.Command == (string)((object?[])row)[0]!).ValueRequired == true ? null : $"{path} {((object?[])row)[0]}" });
         return 0;
     }
 }
@@ -43,10 +43,10 @@ public abstract class ContentProcessor : CliCommandProcessor, ICliOutputCommandP
 {
     protected static readonly Dictionary<string, string> StatusTones = new()
     {
-        [ContentStatuses.Published] = QdTones.Success, [ContentStatuses.Scheduled] = QdTones.Info, [ContentStatuses.Draft] = QdTones.Warning,
-        [ContentStatuses.Hidden] = QdTones.Muted, [ContentStatuses.Archived] = QdTones.Muted,
-        [ContentCommentStatuses.Approved] = QdTones.Success, [ContentCommentStatuses.Pending] = QdTones.Warning, [ContentCommentStatuses.Spam] = QdTones.Error,
-        [ContentCommentStatuses.Deleted] = QdTones.Muted,
+        [ContentStatuses.Published] = CliTones.Success, [ContentStatuses.Scheduled] = CliTones.Info, [ContentStatuses.Draft] = CliTones.Warning,
+        [ContentStatuses.Hidden] = CliTones.Muted, [ContentStatuses.Archived] = CliTones.Muted,
+        [ContentCommentStatuses.Approved] = CliTones.Success, [ContentCommentStatuses.Pending] = CliTones.Warning, [ContentCommentStatuses.Spam] = CliTones.Error,
+        [ContentCommentStatuses.Deleted] = CliTones.Muted,
     };
 
     private readonly IServiceProvider _services;
@@ -139,7 +139,7 @@ internal sealed class ListArticles : ContentProcessor
         if (Flag(command, "json")) return Json(output, new { items = result.Items.Select(a => ContentViews.Summary(a)), total = result.Total });
         output.Table(result.Items.Select(a => new object?[] { a.Id, a.Title, a.Kind, a.Status, a.Language ?? "", a.PublishedAt, a.CommentCount }).ToList(),
             [Col.Code("Id"), Col.Text("Title"), Col.Text("Kind"), Col.Status("Status", StatusTones), Col.Text("Language"), Col.DateTime("Published"), Col.Number("Comments")],
-            new QdTableOptions { Total = result.Total, Page = page });
+            new CliTableOptions { Total = result.Total, Page = page });
         return 0;
     }
 }
@@ -240,8 +240,8 @@ internal sealed class ListSources : ContentProcessor
         var sources = all.Skip(page.Skip).Take(Math.Min(page.Take, 100)).ToList();
         if (Flag(command, "json")) return Json(output, new { items = sources.Select(ContentViews.Source), total = all.Count });
         output.Table(sources.Select(s => new object?[] { s.Id, s.Name, s.Enabled ? "enabled" : "disabled", s.IntervalMinutes, s.LastFetchedAt, s.LastError ?? "" }).ToList(),
-            [Col.Code("Id"), Col.Text("Name"), Col.Status("State", new() { ["enabled"] = QdTones.Success, ["disabled"] = QdTones.Muted }), Col.Number("Every (min)"), Col.DateTime("Last fetch"), Col.Text("Last error")],
-            new QdTableOptions { Total = all.Count, Page = page });
+            [Col.Code("Id"), Col.Text("Name"), Col.Status("State", new() { ["enabled"] = CliTones.Success, ["disabled"] = CliTones.Muted }), Col.Number("Every (min)"), Col.DateTime("Last fetch"), Col.Text("Last error")],
+            new CliTableOptions { Total = all.Count, Page = page });
         return 0;
     }
 }
@@ -298,7 +298,7 @@ internal sealed class CommentQueue : ContentProcessor
         if (Flag(command, "json")) return Json(output, new { items, total });
         output.Table(items.Select(c => new object?[] { c.Id, c.AuthorName, c.ArticleTitle ?? "", c.Body.Length > 80 ? c.Body[..80] + "…" : c.Body, c.ReportCount, c.CreatedAt }).ToList(),
             [Col.Code("Id"), Col.Text("Author"), Col.Text("Article"), Col.Text("Comment"), Col.Number("Reports"), Col.DateTime("Created")],
-            new QdTableOptions { Total = total, Page = page });
+            new CliTableOptions { Total = total, Page = page });
         return 0;
     }
 }

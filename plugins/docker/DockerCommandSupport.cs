@@ -17,23 +17,23 @@ internal static class DockerCommandSupport
 {
     public static readonly Dictionary<string, string> ContainerStateTones = new()
     {
-        ["running"] = QdTones.Success, ["paused"] = QdTones.Warning, ["restarting"] = QdTones.Warning, ["removing"] = QdTones.Warning,
-        ["created"] = QdTones.Muted, ["exited"] = QdTones.Muted, ["dead"] = QdTones.Error,
+        ["running"] = CliTones.Success, ["paused"] = CliTones.Warning, ["restarting"] = CliTones.Warning, ["removing"] = CliTones.Warning,
+        ["created"] = CliTones.Muted, ["exited"] = CliTones.Muted, ["dead"] = CliTones.Error,
     };
 
     public static readonly Dictionary<string, string> HealthTones = new()
     {
-        ["healthy"] = QdTones.Success, ["unhealthy"] = QdTones.Error, ["starting"] = QdTones.Warning,
+        ["healthy"] = CliTones.Success, ["unhealthy"] = CliTones.Error, ["starting"] = CliTones.Warning,
     };
 
     public static readonly Dictionary<string, string> StackStateTones = new()
     {
-        ["running"] = QdTones.Success, ["partial"] = QdTones.Warning, ["stopped"] = QdTones.Muted, ["down"] = QdTones.Muted,
+        ["running"] = CliTones.Success, ["partial"] = CliTones.Warning, ["stopped"] = CliTones.Muted, ["down"] = CliTones.Muted,
     };
 
     public static readonly Dictionary<string, string> HostStateTones = new()
     {
-        ["reachable"] = QdTones.Success, ["unreachable"] = QdTones.Error,
+        ["reachable"] = CliTones.Success, ["unreachable"] = CliTones.Error,
     };
 
     public static CliCommandParameterDescriptor Param(string name, string description, CommandParameterType type, string[]? aliases = null, object? defaultValue = null) =>

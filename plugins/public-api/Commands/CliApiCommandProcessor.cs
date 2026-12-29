@@ -92,7 +92,7 @@ public sealed class CliApiCommandProcessor : CliCommandProcessor, ICliOutputComm
         output.KeyValue(new List<KeyValuePair<string, object?>>
         {
             new("User", name),
-            new("Requests today", QdTyped.Number(usage.Today)),
+            new("Requests today", CliTyped.Number(usage.Today)),
             new("Quota", FormatQuota(usage.Quota)),
         });
         if (usage.Tokens.Count == 0)

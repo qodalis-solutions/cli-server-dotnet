@@ -19,14 +19,14 @@ public sealed class ActionsCommandTests
 
         public IReadOnlyList<string> RequiredPermissions(string rawCommand) => [];
 
-        public string Text(QdServerResponse response) => string.Concat(response.Outputs.OfType<TextOutput>().Select(o => o.Value));
+        public string Text(CliServerResponse response) => string.Concat(response.Outputs.OfType<TextOutput>().Select(o => o.Value));
 
-        public Task<QdServerResponse> ExecuteAsync(string rawCommand, QdPrincipal caller, CancellationToken cancellationToken = default)
+        public Task<CliServerResponse> ExecuteAsync(string rawCommand, QdPrincipal caller, CancellationToken cancellationToken = default)
         {
             Ran.Add(rawCommand);
             var parts = rawCommand.Split(':');
             var fail = parts[0] == "fail";
-            return Task.FromResult(new QdServerResponse { ExitCode = fail ? int.Parse(parts[1]) : 0, Outputs = [new TextOutput { Value = fail ? parts[2] : parts[1] }] });
+            return Task.FromResult(new CliServerResponse { ExitCode = fail ? int.Parse(parts[1]) : 0, Outputs = [new TextOutput { Value = fail ? parts[2] : parts[1] }] });
         }
     }
 

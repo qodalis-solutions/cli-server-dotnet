@@ -98,15 +98,15 @@ public class QdPagingTests
     public void McpText_DescribesTheRows()
     {
         Assert.Equal("(rows 51-100 of 120; next: skip=100)",
-            QdMcpServer.DescribePage(new QdTablePage { Skip = 50, Take = 50, Total = 120, HasMore = true }, 50));
+            QdMcpServer.DescribePage(new CliTablePage { Skip = 50, Take = 50, Total = 120, HasMore = true }, 50));
         Assert.Equal("(rows 51-100; next: skip=100)",
-            QdMcpServer.DescribePage(new QdTablePage { Skip = 50, Take = 50, HasMore = true }, 50));
+            QdMcpServer.DescribePage(new CliTablePage { Skip = 50, Take = 50, HasMore = true }, 50));
         Assert.Equal("(rows 101-120 of 120)",
-            QdMcpServer.DescribePage(new QdTablePage { Skip = 100, Take = 50, Total = 120, HasMore = false }, 20));
+            QdMcpServer.DescribePage(new CliTablePage { Skip = 100, Take = 50, Total = 120, HasMore = false }, 20));
         Assert.Equal("(no rows at skip=200 of 120)",
-            QdMcpServer.DescribePage(new QdTablePage { Skip = 200, Take = 50, Total = 120, HasMore = false }, 0));
+            QdMcpServer.DescribePage(new CliTablePage { Skip = 200, Take = 50, Total = 120, HasMore = false }, 0));
         Assert.Equal("(first 200 of 300 rows; the command does not page, narrow it down to see the rest)",
-            QdMcpServer.DescribePage(new QdTablePage { Skip = 0, Take = 200, Total = 300, HasMore = true, Truncated = true }, 200));
+            QdMcpServer.DescribePage(new CliTablePage { Skip = 0, Take = 200, Total = 300, HasMore = true, Truncated = true }, 200));
     }
 
     private sealed class TableProcessor(string command, Action<CliResponseBuilder> write) : CliCommandProcessor, ICliCommandProcessor

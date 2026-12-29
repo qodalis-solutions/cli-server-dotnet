@@ -21,17 +21,17 @@ public sealed class EchoExecutor : ICliPluginCommandExecutor
 
     public IReadOnlyList<string> RequiredPermissions(string rawCommand) => ["commands:execute"];
 
-    public string Text(QdServerResponse response) => string.Concat(response.Outputs.OfType<TextOutput>().Select(o => o.Value));
+    public string Text(CliServerResponse response) => string.Concat(response.Outputs.OfType<TextOutput>().Select(o => o.Value));
 
-    public Task<QdServerResponse> ExecuteAsync(string rawCommand, QdPrincipal caller, CancellationToken cancellationToken = default)
+    public Task<CliServerResponse> ExecuteAsync(string rawCommand, QdPrincipal caller, CancellationToken cancellationToken = default)
     {
         lock (Ran) Ran.Add(rawCommand);
         var missing = QdPermissionMatcher.Missing(caller.Permissions, ["commands:execute"]);
-        if (missing.Count > 0) return Task.FromResult(new QdServerResponse { ExitCode = 1, Outputs = [new TextOutput { Value = $"permission_denied: {string.Join(",", missing)}" }] });
+        if (missing.Count > 0) return Task.FromResult(new CliServerResponse { ExitCode = 1, Outputs = [new TextOutput { Value = $"permission_denied: {string.Join(",", missing)}" }] });
         var parts = rawCommand.Trim().Split(' ', 2);
-        if (parts[0] != "echo") return Task.FromResult(new QdServerResponse { ExitCode = 1, Outputs = [new TextOutput { Value = $"unknown command {parts[0]}" }] });
+        if (parts[0] != "echo") return Task.FromResult(new CliServerResponse { ExitCode = 1, Outputs = [new TextOutput { Value = $"unknown command {parts[0]}" }] });
         // echo prints its words as a shell would: quotes removed, one space between words
-        return Task.FromResult(new QdServerResponse { ExitCode = 0, Outputs = [new TextOutput { Value = parts.Length > 1 ? string.Join(' ', SplitWords(parts[1])) : "" }] });
+        return Task.FromResult(new CliServerResponse { ExitCode = 0, Outputs = [new TextOutput { Value = parts.Length > 1 ? string.Join(' ', SplitWords(parts[1])) : "" }] });
     }
 
     /// <summary>Splits text into words like a shell: whitespace separates, quotes are removed, a backslash escapes outside quotes, and <c>\"</c> and <c>\\</c> inside double quotes.</summary>

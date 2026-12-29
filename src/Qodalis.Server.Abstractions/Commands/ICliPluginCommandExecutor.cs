@@ -15,13 +15,13 @@ public interface ICliPluginCommandExecutor
     /// comma separated&gt;</c> without running anything when the caller lacks a permission, and exit code 1 for an unknown
     /// or blocked command.
     /// </summary>
-    Task<QdServerResponse> ExecuteAsync(string rawCommand, QdPrincipal caller, CancellationToken cancellationToken = default);
+    Task<CliServerResponse> ExecuteAsync(string rawCommand, QdPrincipal caller, CancellationToken cancellationToken = default);
 
     /// <summary><c>commands:execute</c> and the <see cref="ICliCommandProcessor.RequiredPermissions"/> of the command's processor chain.</summary>
     IReadOnlyList<string> RequiredPermissions(string rawCommand);
 
     /// <summary>The plain text of a response, as the MCP command tools return it.</summary>
-    string Text(QdServerResponse response);
+    string Text(CliServerResponse response);
 }
 
 /// <summary>The permission check of <see cref="ICliPluginCommandExecutor"/>.</summary>

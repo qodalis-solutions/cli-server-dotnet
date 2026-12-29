@@ -372,7 +372,7 @@ internal class S3MbProcessor : CliCommandProcessor, ICliOutputCommandProcessor
             await AwsOutput.WithProgress(output, command, $"Creating bucket {bucketName} ...",
                 () => client.PutBucketAsync(new PutBucketRequest { BucketName = bucketName }, cancellationToken));
             output.Success($"Bucket \"{bucketName}\" created successfully.");
-            output.Actions([new QdAction { Label = "List", Command = $"aws s3 ls s3://{bucketName}" }]);
+            output.Actions([new CliAction { Label = "List", Command = $"aws s3 ls s3://{bucketName}" }]);
             return 0;
         }
         catch (Exception ex)

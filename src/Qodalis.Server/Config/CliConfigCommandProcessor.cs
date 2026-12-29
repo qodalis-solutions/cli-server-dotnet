@@ -122,7 +122,7 @@ public sealed class CliConfigCommandProcessor : CliCommandProcessor, ICliOutputC
             }
             inner.Table(section.Entries.Select(e => new object?[] { e.Key, FormatValue(e), e.Type, e.Source, e.Mutable, e.RequiresRestart }),
                 [Col.Code("Key"), Col.Text("Value"), Col.Text("Type"), Col.Text("Source"), Col.Bool("Mutable"), Col.Bool("Restart")],
-                new QdTableOptions { RowCommand = row => $"config get {provider}.{section.Id}.{((object?[])row)[0]}" });
+                new CliTableOptions { RowCommand = row => $"config get {provider}.{section.Id}.{((object?[])row)[0]}" });
         });
     }
 
@@ -130,7 +130,7 @@ public sealed class CliConfigCommandProcessor : CliCommandProcessor, ICliOutputC
     internal static void WriteEntry(ICliOutput output, string provider, QdConfigSectionView section, QdConfigEntryView e)
     {
         var path = $"{provider}.{section.Id}.{e.Key}";
-        output.Heading(path, icon: e.Sensitive ? QdIcons.Key : null);
+        output.Heading(path, icon: e.Sensitive ? CliIcons.Key : null);
         var rules = new List<string>();
         if (e.Validation is { } v)
         {
@@ -147,13 +147,13 @@ public sealed class CliConfigCommandProcessor : CliCommandProcessor, ICliOutputC
         if (!e.Sensitive) entries.Add(new("Default", FormatValue(e.Default)));
         entries.Add(new("Source", e.Source));
         entries.Add(new("Origin", e.Origin ?? "default"));
-        entries.Add(new("Mutable", QdTyped.Bool(e.Mutable)));
-        entries.Add(new("Restart required", QdTyped.Bool(e.RequiresRestart)));
+        entries.Add(new("Mutable", CliTyped.Bool(e.Mutable)));
+        entries.Add(new("Restart required", CliTyped.Bool(e.RequiresRestart)));
         if (rules.Count > 0) entries.Add(new("Validation", string.Join("; ", rules)));
         if (section.Version != null) entries.Add(new("Version", section.Version));
         output.KeyValue(entries);
         if (e.Mutable && section.Version != null)
-            output.Actions([new QdAction { Label = "Reset", Command = $"config reset {path}" }]);
+            output.Actions([new CliAction { Label = "Reset", Command = $"config reset {path}" }]);
     }
 
     /// <summary>A config error as one error text (exit code 1).</summary>
@@ -220,7 +220,7 @@ internal sealed class ConfigListProcessor(IQdConfigService service, Func<QdConfi
             var index = 0;
             output.Table(rows,
                 [Col.Text("Provider"), Col.Text("Title"), Col.Text("Section"), Col.Number("Settings"), Col.Text("Version"), Col.Bool("Writable"), Col.Text("Store"), Col.Text("From")],
-                new QdTableOptions { RowCommand = _ => commands[index++] });
+                new CliTableOptions { RowCommand = _ => commands[index++] });
             return 0;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

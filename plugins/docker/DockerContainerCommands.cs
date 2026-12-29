@@ -13,7 +13,7 @@ internal static class DockerTables
     /// <summary>The container table of <c>docker ps</c> and <c>docker stacks show</c>.</summary>
     public static void WriteContainers(ICliOutput output, List<DockerContainer> containers, bool withStack)
     {
-        var columns = new List<QdColumn>
+        var columns = new List<CliColumn>
         {
             Col.Text("Name"), Col.Text("Image"), Col.Status("State", ContainerStateTones), Col.Text("Status"), Col.Status("Health", HealthTones), Col.Text("Ports"),
         };
@@ -23,7 +23,7 @@ internal static class DockerTables
                 ? new object?[] { c.Name, c.Image, c.State, c.Status, c.Health ?? "", PortsText(c.Ports), c.Stack ?? "" }
                 : new object?[] { c.Name, c.Image, c.State, c.Status, c.Health ?? "", PortsText(c.Ports) }).ToList(),
             columns,
-            new QdTableOptions { RowCommand = row => $"docker inspect {((object?[])row)[0]}" });
+            new CliTableOptions { RowCommand = row => $"docker inspect {((object?[])row)[0]}" });
     }
 
     /// <summary>One line per item: a success <c>&lt;name&gt;: &lt;verb&gt;</c> or an error <c>Error: &lt;name&gt;: &lt;message&gt;</c>; the exit code.</summary>
@@ -36,7 +36,7 @@ internal static class DockerTables
             {
                 output.Success(await run(reference));
             }
-            catch (Exception ex) when (ex is not (OperationCanceledException or QdPromptUnavailableException or QdSessionUnavailableException))
+            catch (Exception ex) when (ex is not (OperationCanceledException or CliPromptUnavailableException or CliSessionUnavailableException))
             {
                 code = 1;
                 output.Error($"Error: {reference}: {ex.Message}");
@@ -86,20 +86,20 @@ internal sealed class InspectProcessor : DockerProcessor
             new("Name", c.Name),
             new("ID", c.ShortId),
             new("Image", c.Image),
-            new("State", QdTyped.Status(c.State, ContainerStateTones)),
+            new("State", CliTyped.Status(c.State, ContainerStateTones)),
             new("Status", c.Status),
-            new("Health", QdTyped.Status(c.Health ?? "", HealthTones)),
-            new("Created", new QdTyped(c.CreatedAt, QdColumnTypes.DateTime)),
-            new("Started", new QdTyped(c.StartedAt, QdColumnTypes.DateTime)),
-            new("Finished", new QdTyped(c.FinishedAt, QdColumnTypes.DateTime)),
-            new("Exit code", QdTyped.Number(c.ExitCode)),
+            new("Health", CliTyped.Status(c.Health ?? "", HealthTones)),
+            new("Created", new CliTyped(c.CreatedAt, CliColumnTypes.DateTime)),
+            new("Started", new CliTyped(c.StartedAt, CliColumnTypes.DateTime)),
+            new("Finished", new CliTyped(c.FinishedAt, CliColumnTypes.DateTime)),
+            new("Exit code", CliTyped.Number(c.ExitCode)),
             new("Restart policy", c.RestartPolicy),
-            new("Restarts", QdTyped.Number(c.RestartCount)),
+            new("Restarts", CliTyped.Number(c.RestartCount)),
             new("Command", string.Join(' ', c.Command)),
             new("Stack", c.Stack ?? ""),
             new("Service", c.Service ?? ""),
             new("Platform", c.Platform),
-            new("Protected", QdTyped.Bool(c.Protected)),
+            new("Protected", CliTyped.Bool(c.Protected)),
         }));
         output.Panel("Ports", p =>
         {
@@ -210,7 +210,7 @@ internal sealed class StatsProcessor : DockerProcessor
         AcceptsRawInput = true;
     }
 
-    private static readonly QdColumn[] Columns =
+    private static readonly CliColumn[] Columns =
     [
         Col.Text("Name"), Col.Number("CPU (%)", "cpu"), Col.Bytes("Memory"), Col.Bytes("Limit"), Col.Number("Memory (%)", "memoryPercent"),
         Col.Bytes("Net in"), Col.Bytes("Net out"), Col.Bytes("Block read"), Col.Bytes("Block write"), Col.Number("PIDs", "pids"),
@@ -232,7 +232,7 @@ internal sealed class StatsProcessor : DockerProcessor
             return 0;
         }
         var watch = Flag(command, "watch", "w");
-        output.Table(Rows(first.Stats), Columns, watch ? new QdTableOptions { Id = "docker-stats" } : null);
+        output.Table(Rows(first.Stats), Columns, watch ? new CliTableOptions { Id = "docker-stats" } : null);
         if (!watch) return 0;
         if (command.Interactive != true) return Fail(output, "--watch needs a streaming terminal");
         try
@@ -240,7 +240,7 @@ internal sealed class StatsProcessor : DockerProcessor
             while (!ct.IsCancellationRequested)
             {
                 await Task.Delay(2000, ct);
-                output.Table(Rows((await Once()).Stats), Columns, new QdTableOptions { Id = "docker-stats" });
+                output.Table(Rows((await Once()).Stats), Columns, new CliTableOptions { Id = "docker-stats" });
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

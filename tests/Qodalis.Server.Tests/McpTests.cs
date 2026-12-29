@@ -90,7 +90,7 @@ internal sealed class McpRichProcessor : CliCommandProcessor, ICliCommandProcess
 
     Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken cancellationToken)
     {
-        var response = new QdServerResponse
+        var response = new CliServerResponse
         {
             ExitCode = 2,
             Outputs =
@@ -115,7 +115,7 @@ internal sealed class McpInfoStructuredProcessor : CliCommandProcessor, ICliComm
         Task.FromResult("");
 
     Task<ICliStructuredResponse?> ICliCommandProcessor.HandleStructuredAsync(CliProcessCommand command, CancellationToken cancellationToken) =>
-        Task.FromResult<ICliStructuredResponse?>(new QdServerResponse
+        Task.FromResult<ICliStructuredResponse?>(new CliServerResponse
         {
             Outputs = [new JsonOutput { Value = new { name = "demo", count = 2 } }],
         });
