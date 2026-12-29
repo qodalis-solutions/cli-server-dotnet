@@ -215,7 +215,7 @@ public static class CliConfigValues
                 if (type == CliConfigEntryTypes.Secret && value is JsonObject)
                 {
                     if (!IsSecretRef(value)) return "must be a string or { \"secretRef\": \"<name>\" }";
-                    return Qodalis.Cli.Abstractions.Secrets.CliSecretConstants.IsValidName(value["secretRef"]!.GetValue<string>()) ? null : "secretRef must be the name of a secret";
+                    return Qodalis.Cli.Abstractions.Secrets.CliSecretConstants.IsValidName(value["secretRef"]!.GetValue<string>().Split('#')[0]) ? null : "secretRef must be the name of a secret";
                 }
                 if (AsString(value) is not { } text) return "must be a string";
                 var error = LengthRules(text);

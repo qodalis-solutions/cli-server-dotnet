@@ -14,8 +14,10 @@ public sealed class CliConfigSecretResolver(CliSecrets secrets) : ICliConfigSecr
 {
     public string? Resolve(string stored) => secrets.Resolve(stored);
 
-    public string? Check(string name)
+    public string? Check(string reference)
     {
+        // A setting may point at one field of a typed secret: `prod/db#password`
+        var name = reference.Contains('#') ? reference[..reference.IndexOf('#')] : reference;
         var info = secrets.DescribeSync(name);
         if (info == null) return $"there is no secret {name}";
         if (info.Managed) return $"{name} is managed by the server and cannot be used by another setting";
@@ -75,8 +77,7 @@ public static class CliSecretSettings
     /// <summary>The settings whose store holds a reference to the secret.</summary>
     public static IReadOnlyList<CliSecretUse> SettingsUsing(CliConfigRegistry registry, string name)
     {
-        var reference = CliSecretReferences.Of(name);
-        return [.. Stored(registry).Where(s => s.Stored == reference).Select(s => new CliSecretUse("setting", s.Provider.Id, s.Section, s.Key))];
+        return [.. Stored(registry).Where(s => CliSecretReferences.IsReference(s.Stored) && CliSecretReferences.NameOf(s.Stored) == name).Select(s => new CliSecretUse("setting", s.Provider.Id, s.Section, s.Key))];
     }
 
     /// <summary>The secret settings that hold a literal (not a reference) in their store.</summary>

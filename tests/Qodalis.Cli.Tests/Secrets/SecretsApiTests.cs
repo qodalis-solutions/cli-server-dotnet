@@ -34,7 +34,7 @@ public sealed class SecretsApiTests : IAsyncLifetime
         var put = await _h.Put("db:password", new { value = Secret, description = "the db" });
         Assert.Equal(201, (int)put.StatusCode);
         var created = await Json(put);
-        Assert.Equal(["name", "description", "owner", "managed", "version", "createdAt", "updatedAt", "rotatedAt", "kid", "readable"], created.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["name", "owner", "managed", "createdAt", "updatedAt", "type", "description", "version", "rotatedAt", "kid", "fields", "readable", "onExpiry", "status", "usedBy"], created.EnumerateObject().Select(p => p.Name));
         Assert.Equal("db:password", created.GetProperty("name").GetString());
         Assert.Equal(JsonValueKind.Null, created.GetProperty("owner").ValueKind);
         Assert.False(created.GetProperty("managed").GetBoolean());
@@ -88,7 +88,8 @@ public sealed class SecretsApiTests : IAsyncLifetime
         Assert.Equal(200, (int)meta.StatusCode);
         var info = await Json(meta);
         Assert.Equal("now described", info.GetProperty("description").GetString());
-        Assert.Equal(2, info.GetProperty("version").GetInt32());
+        // A change of the metadata makes no version (second round: only a change of the value does)
+        Assert.Equal(1, info.GetProperty("version").GetInt32());
         Assert.Equal(before.GetProperty("rotatedAt").GetString(), info.GetProperty("rotatedAt").GetString());
         Assert.Equal(400, (int)(await _h.Put("new", new { description = "x" })).StatusCode);
         Assert.Equal(400, (int)(await _h.Put("k", new { value = 5 })).StatusCode);
@@ -278,11 +279,11 @@ public sealed class SecretsApiTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AValueOver64KiBIs400Invalid()
+    public async Task AValueOver64KiBIs413TooLarge()
     {
         await _h.Put("x", new { value = "v" });
         var res = await _h.Put("x", "{\"value\":\"" + new string('y', 70000) + "\"}");
-        Assert.Equal(400, (int)res.StatusCode);
-        Assert.Equal("invalid", await Code(res));
+        Assert.Equal(413, (int)res.StatusCode);
+        Assert.Equal("too_large", await Code(res));
     }
 }

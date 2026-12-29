@@ -842,6 +842,11 @@ public static partial class FlowExpression
             case Name name:
                 if (options.SecretResolver != null && name.Key == "secrets") return new JsonObject();
                 return MemberOfName(context, name.Key);
+            case Member or Index when SecretFieldOf(node) is { } secretField:
+                // A field of a secret is read from the secrets view as `name#field`
+                return options.SecretResolver != null
+                    ? SecretOf(options, $"{secretField.Name}#{secretField.Field}")
+                    : MemberOfName(MemberOfName(context, "secrets"), $"{secretField.Name}#{secretField.Field}");
             case Member member:
                 if (options.SecretResolver != null && member.Object is Name { Key: "secrets" }) return SecretOf(options, member.Key);
                 return MemberOfName(Run(member.Object, context, options), member.Key);

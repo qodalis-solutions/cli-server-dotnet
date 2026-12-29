@@ -77,7 +77,8 @@ public sealed class SecretsServiceTests : IDisposable
         var first = await s.SetAsync("k", "value one");
         await Task.Delay(20);
         var same = await s.SetAsync("k", "value one", new CliSecretSetOptions { Description = "d" });
-        Assert.Equal(2, same.Version);
+        // the same value makes no version (second round): only the description changed
+        Assert.Equal(1, same.Version);
         Assert.Equal(first.RotatedAt, same.RotatedAt);
         Assert.Equal("d", same.Description);
         var changed = await s.SetAsync("k", "value two");
@@ -102,8 +103,8 @@ public sealed class SecretsServiceTests : IDisposable
         Assert.Equal(JsonValueKind.Null, item.GetProperty("owner").ValueKind);
         Assert.False(item.GetProperty("managed").GetBoolean());
         Assert.Equal(16, item.GetProperty("kid").GetString()!.Length);
-        // the key order Node writes
-        Assert.Equal(["name", "owner", "managed", "version", "createdAt", "updatedAt", "rotatedAt", "kid", "wrappedKey", "value"], item.EnumerateObject().Select(p => p.Name));
+        // the key order of a new second-round record (a first-round record keeps its own order until it is changed)
+        Assert.Equal(["name", "owner", "managed", "createdAt", "updatedAt", "format", "type", "version", "rotatedAt", "kid", "wrappedKey", "value", "fields"], item.EnumerateObject().Select(p => p.Name));
         s.Stop();
         var next = await Started(Make());
         Assert.Equal("super-secret-value", next.Get("token"));
@@ -452,9 +453,9 @@ public sealed class SecretsServiceTests : IDisposable
     {
         var s = await Started(Make());
         await s.SetAsync("max", new string('x', 65536));
-        await Assert.ThrowsAsync<CliSecretValueException>(() => s.SetAsync("big", new string('x', 65537)));
+        await Assert.ThrowsAnyAsync<CliSecretValueException>(() => s.SetAsync("big", new string('x', 65537)));
         // bytes, not characters
-        await Assert.ThrowsAsync<CliSecretValueException>(() => s.SetAsync("big2", new string('\u00e9', 32769)));
+        await Assert.ThrowsAnyAsync<CliSecretValueException>(() => s.SetAsync("big2", new string('\u00e9', 32769)));
         await Assert.ThrowsAsync<CliSecretValueException>(() => s.SetAsync("bad name", "v"));
         await Assert.ThrowsAsync<CliSecretValueException>(() => s.SetAsync("", "v"));
         Assert.Null(s.Get("big"));

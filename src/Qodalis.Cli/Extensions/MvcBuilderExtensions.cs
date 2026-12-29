@@ -368,6 +368,8 @@ public static class MvcBuilderExtensions
             () => sp.GetService<IHttpContextAccessor>().GetCliPrincipal(), serverOptions)
         {
             UsedBy = name => secrets.Vault.Usages(name),
+            Reveals = new Qodalis.Cli.Connections.CliActorRateLimit(cliBuilder.SecretsOptions.RevealRateLimitMax, cliBuilder.SecretsOptions.RevealRateLimitWindow),
+            InputDir = Path.Combine(cliBuilder.ServerPlugins.DataDir, "secrets-input"),
             PlainTextSettings = () => CliSecretSettings.FindPlainTextSettingsAsync(sp.GetRequiredService<CliConfigRegistry>()),
             Migrate = () => CliSecretSettings.MigratePlainTextSettingsAsync(sp.GetRequiredService<CliConfigRegistry>(), secrets.Vault),
         });

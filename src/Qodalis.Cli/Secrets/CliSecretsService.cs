@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Secrets;
 
@@ -23,6 +24,9 @@ public sealed class CliSecretsOptions
 
     /// <summary>Gets every value of 8+ characters, so the server can mask it in logs and output.</summary>
     public Action<string>? Redact { get; set; }
+
+    /// <summary>How many replaced versions a secret keeps (the setting <c>secrets.keepVersions</c>; default 10, clamped to 0 to 50).</summary>
+    public Func<int>? KeepVersions { get; set; }
 
     /// <summary>Creates the master key on the first write of a vault that has none (file store only); its result replaces <see cref="Keys"/>.</summary>
     public Func<CliSecretKeys>? GenerateKey { get; set; }
@@ -54,6 +58,8 @@ public sealed class CliSecrets : ICliSecrets
     private volatile ConcurrentDictionary<string, CliSecretRecord> _records = new();
     private volatile ConcurrentDictionary<string, string> _values = new();
     private volatile CliSecretKeys _keys;
+    private const int DefaultKeepVersions = 10;
+    private const string NameMessage = "a secret name is a path of 1 to 8 segments of letters, digits and _ . - (at most 64 characters each, 200 in all), or a first-round name with letters, digits and _ . : -";
     private Timer? _timer;
     private int _refreshing;
 
@@ -133,10 +139,10 @@ public sealed class CliSecrets : ICliSecrets
         }
         _records = records;
         _values = values;
-        foreach (var value in values.Values) Redact(value);
+        foreach (var (name, value) in values) RedactSealed(records[name].Type ?? CliSecretTypes.Text, value);
         if (!notify) return;
         static bool Same(CliSecretRecord? a, CliSecretRecord? b) =>
-            a != null && b != null && a.Version == b.Version && a.Kid == b.Kid && a.Value == b.Value && a.WrappedKey == b.WrappedKey;
+            a != null && b != null && a.Version == b.Version && a.Kid == b.Kid && a.Value == b.Value && a.WrappedKey == b.WrappedKey && a.UpdatedAt == b.UpdatedAt;
         foreach (var (name, record) in records)
             if (!Same(before.GetValueOrDefault(name), record)) Emit(name, CliSecretChange.Set, record.Owner, record.Managed);
         foreach (var (name, record) in before)
@@ -164,22 +170,45 @@ public sealed class CliSecrets : ICliSecrets
         }
     }
 
+    /// <summary>Every string a record's text holds must never be printed: the text, or every string inside the fields.</summary>
+    private void RedactSealed(string type, string sealedText)
+    {
+        if (type == CliSecretTypes.Text) { Redact(sealedText); return; }
+        var fields = CliSecretTypeContent.FieldsOfSealed(type, sealedText);
+        void Walk(JsonNode? node)
+        {
+            switch (node)
+            {
+                case JsonValue v when v.TryGetValue<string>(out var text): Redact(text); break;
+                case JsonArray a: foreach (var item in a) Walk(item); break;
+                case JsonObject o: foreach (var (_, item) in o) Walk(item); break;
+            }
+        }
+        Walk(type == CliSecretTypes.Json ? fields?["$"] : fields);
+    }
+
     private CliSecretInfo Info(CliSecretRecord record) => new()
     {
         Name = record.Name, Description = record.Description, Owner = record.Owner, Managed = record.Managed, Version = record.Version,
         CreatedAt = record.CreatedAt, UpdatedAt = record.UpdatedAt, RotatedAt = record.RotatedAt, Kid = record.Kid, Readable = _values.ContainsKey(record.Name),
+        Type = record.Type ?? CliSecretTypes.Text, Fields = [.. record.Fields ?? []], Certificate = record.Certificate, File = record.File,
     };
 
     // ICliSecrets
 
-    public Task<string?> GetAsync(string name) => Task.FromResult(Get(name));
+    public Task<string?> GetAsync(string name, string? field = null) => Task.FromResult(Get(name, field));
 
-    public string? Get(string name) => _values.TryGetValue(name, out var v) ? v : null;
+    public string? Get(string name, string? field = null)
+    {
+        if (!_values.TryGetValue(name, out var sealedText)) return null;
+        var type = _records.TryGetValue(name, out var r) ? r.Type ?? CliSecretTypes.Text : CliSecretTypes.Text;
+        return type == CliSecretTypes.Text ? (field == null ? sealedText : null) : CliSecretTypeContent.Read(type, sealedText, field);
+    }
 
     public Task<string?> ResolveAsync(string valueOrReference) => Task.FromResult(Resolve(valueOrReference));
 
     public string? Resolve(string valueOrReference) =>
-        CliSecretReferences.IsReference(valueOrReference) ? Get(CliSecretReferences.NameOf(valueOrReference)) : valueOrReference;
+        CliSecretReferences.Parse(valueOrReference) is { } reference ? Get(reference.Name, reference.Field) : valueOrReference;
 
     public Task<CliSecretInfo?> DescribeAsync(string name) => Task.FromResult(_records.TryGetValue(name, out var r) ? Info(r) : null);
 
@@ -205,26 +234,113 @@ public sealed class CliSecrets : ICliSecrets
 
     public Task<CliSecretPage> ListAsync(CliSecretFilter? filter = null) => Task.FromResult(ListWhere(filter ?? new CliSecretFilter(), _ => true));
 
+    /// <summary>The key a list is sorted on (a text, so dates sort as they read); null sorts last.</summary>
+    private string? SortKey(CliSecretRecord record, string key) => key switch
+    {
+        "updatedAt" => record.UpdatedAt,
+        "name" => record.Name,
+        _ => null,
+    };
+
+    private string StatusOf(CliSecretRecord record) => CliSecretStatuses.Ok;
+
+    private string? LastUsed(string name) => null;
+
+    private bool InFolder(CliSecretRecord record, string folder, bool direct)
+    {
+        if (folder.StartsWith('$'))
+        {
+            var prefix = folder == "$settings" ? "config:" : folder == "$connections" ? "connection:" : null;
+            return prefix != null && record.Name.StartsWith(prefix, StringComparison.Ordinal);
+        }
+        var own = CliSecretConstants.FolderOf(record.Name);
+        if (direct) return own == folder;
+        return folder == "" || own == folder || own.StartsWith(folder + "/", StringComparison.Ordinal);
+    }
+
     private CliSecretPage ListWhere(CliSecretFilter filter, Func<CliSecretRecord, bool> visible)
     {
         bool Text(CliSecretRecord r) => string.IsNullOrWhiteSpace(filter.Q)
             || r.Name.Contains(filter.Q.Trim(), StringComparison.OrdinalIgnoreCase)
             || (r.Description?.Contains(filter.Q.Trim(), StringComparison.OrdinalIgnoreCase) ?? false);
+        var sort = filter.Sort ?? "name";
+        var sign = filter.Dir == "desc" ? -1 : 1;
         var all = _records.Values
             .Where(visible)
             .Where(Text)
             .Where(r => filter.SharedOnly ? r.Owner == null : filter.Owner == null || r.Owner == filter.Owner)
             .Where(r => filter.Managed == null || r.Managed == filter.Managed)
-            .OrderBy(r => r.Name, StringComparer.Ordinal)
-            .Select(Info)
+            .Where(r => filter.Type == null || (r.Type ?? CliSecretTypes.Text) == filter.Type)
+            .Where(r => filter.Readable == null || _values.ContainsKey(r.Name) == filter.Readable)
+            .Where(r => filter.Folder == null || InFolder(r, filter.Folder, filter.Direct))
+            .Where(r => filter.Status == null || StatusOf(r) == filter.Status)
+            .Where(r => !filter.NeverUsed || LastUsed(r.Name) == null)
             .ToList();
-        if (filter.Page == null && filter.Size == null) return new CliSecretPage(all, all.Count);
+        all.Sort((a, b) =>
+        {
+            var ka = SortKey(a, sort);
+            var kb = SortKey(b, sort);
+            // What has no value sorts last, whichever way; ties by name
+            if (ka == null && kb != null) return 1;
+            if (ka != null && kb == null) return -1;
+            if (ka != null && kb != null && ka != kb) return string.CompareOrdinal(ka, kb) * sign;
+            return string.CompareOrdinal(a.Name, b.Name) * (sort == "name" ? sign : 1);
+        });
+        var infos = all.Select(Info).ToList();
+        if (filter.Page == null && filter.Size == null) return new CliSecretPage(infos, infos.Count);
         var size = filter.Size ?? 20;
         var page = filter.Page ?? 1;
-        return new CliSecretPage([.. all.Skip((page - 1) * size).Take(size)], all.Count);
+        return new CliSecretPage([.. infos.Skip((page - 1) * size).Take(size)], infos.Count);
     }
 
-    public Task<CliSecretInfo> SetAsync(string name, string value, CliSecretSetOptions? options = null) => Write(() => SetNowAsync(name, value, options ?? new CliSecretSetOptions()));
+    /// <summary>The folders the secrets live in (every prefix of a name, with how many secrets are below it), the managed ones left out.</summary>
+    public IReadOnlyList<(string Path, int Count)> Folders()
+    {
+        var counts = new Dictionary<string, int>();
+        foreach (var record in _records.Values)
+        {
+            if (record.Managed) continue;
+            var parts = CliSecretConstants.FolderOf(record.Name).Split('/', StringSplitOptions.RemoveEmptyEntries);
+            for (var i = 1; i <= parts.Length; i++)
+            {
+                var path = string.Join('/', parts.Take(i));
+                counts[path] = counts.GetValueOrDefault(path) + 1;
+            }
+        }
+        return [.. counts.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => (c.Key, c.Value))];
+    }
+
+    /// <summary>How many managed secrets the two built-in folders hold.</summary>
+    public (int Settings, int Connections) ManagedCounts()
+    {
+        int settings = 0, connections = 0;
+        foreach (var record in _records.Values)
+        {
+            if (record.Name.StartsWith("config:", StringComparison.Ordinal)) settings++;
+            else if (record.Name.StartsWith("connection:", StringComparison.Ordinal)) connections++;
+        }
+        return (settings, connections);
+    }
+
+    public Task<CliSecretInfo> SetAsync(string name, string value, CliSecretSetOptions? options = null)
+    {
+        if (value == null) throw new CliSecretValueException("a secret value is a string");
+        return PutAsync(name, AsPut(options, value));
+    }
+
+    /// <summary>The options of a <see cref="CliSecretSetOptions"/> as a put of a text value.</summary>
+    private static CliSecretPut AsPut(CliSecretSetOptions? options, string value, string? owner = null, bool scoped = false) => new()
+    {
+        Value = value, Description = options?.Description, OwnerSet = scoped || (options?.OwnerSet ?? false), Owner = scoped ? owner : options?.Owner,
+        Managed = scoped ? false : options?.Managed, By = options?.By, Comment = options?.Comment,
+    };
+
+    public async Task<CliSecretInfo> PutAsync(string name, CliSecretPut input) => (await Write(() => PutNowAsync(name, input))).Info;
+
+    private async Task<CliSecretInfo> PutInfoAsync(string name, CliSecretPut input) => (await PutNowAsync(name, input)).Info;
+
+    /// <summary><see cref="PutAsync"/>, and what it did (an API decides its audit entry from this, never from timestamps).</summary>
+    public Task<(CliSecretInfo Info, CliSecretPutChange Change)> PutWithChangeAsync(string name, CliSecretPut input) => Write(() => PutNowAsync(name, input));
 
     public Task<bool> DeleteAsync(string name) => Write(() => DeleteNowAsync(name));
 
@@ -236,16 +352,15 @@ public sealed class CliSecrets : ICliSecrets
         finally { _writes.Release(); }
     }
 
-    private async Task<CliSecretInfo> SetNowAsync(string name, string value, CliSecretSetOptions options)
+    private int KeepVersionCount()
     {
-        if (!CliSecretConstants.IsValidName(name))
-            throw new CliSecretValueException("a secret name starts with a letter or digit and holds letters, digits and _ . : - (at most 160 characters)");
-        if (value == null) throw new CliSecretValueException("a secret value is a string");
-        if (Encoding.UTF8.GetByteCount(value) > CliSecretConstants.MaxValueBytes) throw new CliSecretValueException("a secret value is at most 64 KiB");
-        _records.TryGetValue(name, out var existing);
-        var managed = options.Managed ?? existing?.Managed ?? false;
-        if (!managed && CliSecretConstants.ReservedPrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal)))
-            throw new CliSecretValueException($"names starting with {string.Join(" or ", CliSecretConstants.ReservedPrefixes)} are reserved for managed secrets");
+        var n = _options.KeepVersions?.Invoke() ?? DefaultKeepVersions;
+        return Math.Min(50, Math.Max(0, n));
+    }
+
+    /// <summary>A write needs the master key (made now for a file store that has none) and a vault that may write.</summary>
+    private byte[] SealingKey()
+    {
         if (Current == null && !_options.Store.Shared && _options.GenerateKey != null)
         {
             _keys = _options.GenerateKey();
@@ -253,29 +368,104 @@ public sealed class CliSecrets : ICliSecrets
         }
         var key = Current ?? throw new CliSecretNoKeyException();
         if (!Writable) throw new CliSecretNoKeyException("the secrets vault is read-only: the master key was generated on this copy; set QCLI_SECRETS_KEY (the same on every copy)");
-        var now = Now();
-        var version = (existing?.Version ?? 0) + 1;
-        var sealedSecret = CliSecretCrypto.Seal(name, version, value, key);
-        var record = new CliSecretRecord
+        return key;
+    }
+
+    private async Task<(CliSecretInfo Info, CliSecretPutChange Change)> PutNowAsync(string name, CliSecretPut input)
+    {
+        if (!CliSecretConstants.IsValidName(name)) throw new CliSecretValueException(NameMessage);
+        _records.TryGetValue(name, out var existing);
+        var managed = input.Managed ?? existing?.Managed ?? false;
+        if (!managed && CliSecretConstants.ReservedPrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal)))
+            throw new CliSecretValueException($"names starting with {string.Join(" or ", CliSecretConstants.ReservedPrefixes)} are reserved for managed secrets");
+        if (existing == null && CliSecretConstants.ReservedNames.Contains(name)) throw new CliSecretValueException($"{name} is the name of a route of the API: choose another name");
+        if (input.Type != null && !CliSecretTypes.All.Contains(input.Type))
+            throw new CliSecretFieldsException("type", $"must be one of {string.Join(", ", CliSecretTypes.All)}");
+        var existingType = existing == null ? null : existing.Type ?? CliSecretTypes.Text;
+        var writesContent = input.Value != null || input.Fields != null;
+        var type = input.Type ?? existingType ?? CliSecretTypes.Text;
+        if (existing == null && input.Type == null && input.Fields != null && input.Value == null)
+            throw new CliSecretFieldsException("type", "a type is required to create a secret from fields");
+        if (existing != null && existingType != type) throw new CliSecretTypeChangeException(name, existingType!, type);
+        if (existing != null && input.Value != null && type != CliSecretTypes.Text) throw new CliSecretTypeChangeException(name, type, CliSecretTypes.Text);
+        if (input.ExpectedVersion is { } expected && expected != (existing?.Version ?? 0)) throw new CliSecretVersionConflictException(name, expected, existing?.Version ?? 0);
+        if (existing == null && !writesContent) throw new CliSecretValueException("value is required to create a secret");
+        if (existing == null && input.Type is { } t && t != CliSecretTypes.Text && input.Fields == null) throw new CliSecretFieldsException("fields", "fields are required to create a secret of this type");
+        if (type == CliSecretTypes.Text && input.Fields != null) throw new CliSecretFieldsException("fields", "a text secret takes a value, not fields");
+        if (type != CliSecretTypes.Text && input.Value != null) throw new CliSecretFieldsException("value", $"a {type} secret takes fields, not a value");
+
+        SecretContent? content = null;
+        if (writesContent)
         {
-            Name = name,
-            Description = options.Description ?? existing?.Description,
-            Owner = options.OwnerSet ? options.Owner : existing?.Owner,
-            Managed = managed,
-            Version = version,
-            CreatedAt = existing?.CreatedAt ?? now,
-            UpdatedAt = now,
-            RotatedAt = existing != null && _values.TryGetValue(name, out var old) && old == value ? existing.RotatedAt : now,
-            Kid = sealedSecret.Kid, WrappedKey = sealedSecret.WrappedKey, Value = sealedSecret.Value,
-        };
+            JsonObject? current = null;
+            if (type != CliSecretTypes.Text && existing != null)
+            {
+                if (!_values.TryGetValue(name, out var sealedText)) throw new CliSecretUnreadableException("unknown_key", existing.Kid);
+                current = CliSecretTypeContent.FieldsOfSealed(type, sealedText);
+            }
+            content = CliSecretTypeContent.Build(type, type == CliSecretTypes.Text ? new JsonObject { ["value"] = input.Value } : input.Fields!, current);
+        }
+        var changed = content != null && (existing == null || !_values.TryGetValue(name, out var old) || old != content.Sealed);
+        return await CommitAsync(name, existing, type, managed, input, changed ? content : null);
+    }
+
+    /// <summary>Stores the record: a new version when <paramref name="content"/> is given (the replaced envelope goes to the history), else only its metadata, and only when that changed.</summary>
+    private async Task<(CliSecretInfo Info, CliSecretPutChange Change)> CommitAsync(string name, CliSecretRecord? existing, string type, bool managed, CliSecretSetOptions input, SecretContent? content)
+    {
+        var description = input.Description != null ? (input.Description == "" ? null : input.Description) : existing?.Description;
+        var owner = input.OwnerSet ? input.Owner : existing?.Owner;
+        var metadataChanged = existing != null && (description != existing.Description || owner != existing.Owner || managed != existing.Managed);
+        if (existing != null && content == null && !metadataChanged) return (Info(existing), CliSecretPutChange.None);
+        var key = SealingKey();
+        var now = Now();
+        var record = existing?.Clone() ?? new CliSecretRecord { Name = name, Kid = "", WrappedKey = "", Value = "", CreatedAt = "", UpdatedAt = "", RotatedAt = "" };
+        record.Name = name;
+        record.Owner = owner;
+        record.Managed = managed;
+        record.CreatedAt = existing?.CreatedAt ?? now;
+        record.UpdatedAt = now;
+        record.Format = 2;
+        record.Type = type;
+        record.Description = description;
+        if (content != null)
+        {
+            var version = (existing?.Version ?? 0) + 1;
+            var sealedSecret = CliSecretCrypto.Seal(name, version, content.Sealed, key);
+            record.Version = version;
+            record.RotatedAt = now;
+            record.Kid = sealedSecret.Kid;
+            record.WrappedKey = sealedSecret.WrappedKey;
+            record.Value = sealedSecret.Value;
+            record.Fields = content.FieldNames;
+            record.Certificate = content.Certificate;
+            record.File = content.File;
+            record.VersionBy = string.IsNullOrEmpty(input.By) ? null : input.By;
+            record.VersionComment = string.IsNullOrEmpty(input.Comment) ? null : input.Comment;
+            var history = existing == null ? [] : new[] { HistoryEntryOf(existing) }.Concat(existing.History ?? []).Take(KeepVersionCount()).ToList();
+            record.History = history.Count > 0 ? history : null;
+        }
+        else
+        {
+            record.Fields = [.. existing!.Fields ?? []];
+        }
         await _options.Store.PutAsync(record, existing?.Version ?? 0);
         _records[name] = record;
-        _values[name] = value;
-        Redact(value);
+        if (content != null)
+        {
+            _values[name] = content.Sealed;
+            RedactSealed(type, content.Sealed);
+        }
         Emit(name, CliSecretChange.Set, record.Owner, record.Managed);
         _options.Publish?.Invoke(name, CliSecretChange.Set);
-        return Info(record);
+        return (Info(record), existing == null ? CliSecretPutChange.Created : content != null ? (metadataChanged ? CliSecretPutChange.Both : CliSecretPutChange.Value) : CliSecretPutChange.Metadata);
     }
+
+    /// <summary>The envelope of the current version as a history entry.</summary>
+    private static CliSecretHistoryEntry HistoryEntryOf(CliSecretRecord record) => new()
+    {
+        Version = record.Version, Kid = record.Kid, WrappedKey = record.WrappedKey, Value = record.Value, CreatedAt = record.RotatedAt,
+        CreatedBy = record.VersionBy, Comment = record.VersionComment, Fields = [.. record.Fields ?? []],
+    };
 
     private async Task<bool> DeleteNowAsync(string name)
     {
@@ -288,6 +478,116 @@ public sealed class CliSecrets : ICliSecrets
         _options.Publish?.Invoke(name, CliSecretChange.Deleted);
         return true;
     }
+
+    // Versions
+
+    private static CliSecretRecord AsRecord(string name, CliSecretHistoryEntry e) => new()
+    {
+        Name = name, Version = e.Version, Kid = e.Kid, WrappedKey = e.WrappedKey, Value = e.Value, CreatedAt = "", UpdatedAt = "", RotatedAt = "",
+    };
+
+    /// <summary>The sealed text of a version (the current one from memory, an old one opened from the history).</summary>
+    private (CliSecretRecord Record, string Sealed) OpenVersion(string name, long version)
+    {
+        if (!_records.TryGetValue(name, out var record)) throw new CliSecretNotFoundException($"no secret {name}");
+        if (version == record.Version)
+        {
+            if (!_values.TryGetValue(name, out var current)) throw new CliSecretUnreadableException("unknown_key", record.Kid);
+            return (record, current);
+        }
+        var entry = record.History?.FirstOrDefault(h => h.Version == version) ?? throw new CliSecretNotFoundException($"{name} has no version {version}");
+        return (record, CliSecretCrypto.Open(AsRecord(name, entry), _keys.Keys));
+    }
+
+    private string? TryOpen(string name, CliSecretHistoryEntry entry)
+    {
+        try { return CliSecretCrypto.Open(AsRecord(name, entry), _keys.Keys); }
+        catch (CliSecretUnreadableException) { return null; }
+    }
+
+    /// <summary>The fields whose value differs between two sealed texts of a type, in the order of the newer one, the removed ones last.</summary>
+    private static List<string> ChangedBetween(string type, string newer, string older)
+    {
+        if (newer == older) return [];
+        if (type == CliSecretTypes.Text) return ["value"];
+        var a = CliSecretTypeContent.FieldsOfSealed(type, newer);
+        var b = CliSecretTypeContent.FieldsOfSealed(type, older);
+        if (a == null || b == null) return [];
+        if (type == CliSecretTypes.Json)
+        {
+            if (a["$"] is not JsonObject da || b["$"] is not JsonObject db) return ["$"];
+            return ChangedBetween(CliSecretTypes.KeyValue, CliSecretTypeContent.Canonical(da), CliSecretTypeContent.Canonical(db));
+        }
+        var changed = new List<string>();
+        foreach (var (key, value) in a)
+            if (CliSecretTypeContent.Canonical(value) != CliSecretTypeContent.Canonical(b[key])) changed.Add(key);
+        foreach (var (key, _) in b)
+            if (!a.ContainsKey(key)) changed.Add(key);
+        return changed;
+    }
+
+    public Task<CliSecretVersionPage> VersionsAsync(string name, int? page = null, int? size = null)
+    {
+        if (!_records.TryGetValue(name, out var record)) throw new CliSecretNotFoundException($"no secret {name}");
+        var type = record.Type ?? CliSecretTypes.Text;
+        var chain = new List<(CliSecretHistoryEntry Entry, string? Sealed, bool Current)> { (HistoryEntryOf(record), _values.GetValueOrDefault(name), true) };
+        chain.AddRange((record.History ?? []).Select(e => (e, TryOpen(name, e), false)));
+        var all = new List<CliSecretVersionInfo>();
+        for (var i = 0; i < chain.Count; i++)
+        {
+            var c = chain[i];
+            List<string> changed = [];
+            if (i + 1 < chain.Count)
+            {
+                var before = chain[i + 1];
+                if (c.Sealed != null && before.Sealed != null) changed = ChangedBetween(type, c.Sealed, before.Sealed);
+            }
+            else if (c.Entry.Version == 1) changed = type == CliSecretTypes.Text ? ["value"] : [.. c.Entry.Fields];
+            all.Add(new CliSecretVersionInfo(c.Entry.Version, c.Entry.CreatedAt, c.Entry.CreatedBy, c.Entry.Comment, c.Current, [.. c.Entry.Fields], changed, c.Sealed != null));
+        }
+        if (page == null && size == null) return Task.FromResult(new CliSecretVersionPage(all, all.Count));
+        var s = size ?? all.Count;
+        var p = page ?? 1;
+        return Task.FromResult(new CliSecretVersionPage([.. all.Skip((p - 1) * s).Take(s)], all.Count));
+    }
+
+    public Task<string> RevealVersionAsync(string name, long version, string? field = null)
+    {
+        var (record, sealedText) = OpenVersion(name, version);
+        var type = record.Type ?? CliSecretTypes.Text;
+        var value = type == CliSecretTypes.Text ? (field == null ? sealedText : null) : CliSecretTypeContent.Read(type, sealedText, field);
+        return Task.FromResult(value ?? throw new CliSecretNotFoundException($"{name} has no field {field}"));
+    }
+
+    public Task<CliSecretInfo> RestoreAsync(string name, long version, CliSecretSetOptions? options = null) => Write(async () =>
+    {
+        var (record, sealedText) = OpenVersion(name, version);
+        var type = record.Type ?? CliSecretTypes.Text;
+        var fields = CliSecretTypeContent.FieldsOfSealed(type, sealedText)
+            ?? throw new CliSecretValueException($"version {version} of {name} cannot be read as a {type} secret");
+        var content = CliSecretTypeContent.Build(type, fields);
+        if (_values.GetValueOrDefault(name) == content.Sealed) return Info(record);
+        return (await CommitAsync(name, record, type, record.Managed, new CliSecretSetOptions
+        {
+            Description = options?.Description, OwnerSet = options?.OwnerSet ?? false, Owner = options?.Owner, By = options?.By,
+            Comment = string.IsNullOrEmpty(options?.Comment) ? $"restored from v{version}" : options!.Comment,
+        }, content)).Info;
+    });
+
+    public Task DeleteVersionAsync(string name, long version) => Write(async () =>
+    {
+        if (!_records.TryGetValue(name, out var record)) throw new CliSecretNotFoundException($"no secret {name}");
+        if (version == record.Version) throw new CliSecretValueException("the current version cannot be deleted");
+        var before = record.History ?? [];
+        var history = before.Where(h => h.Version != version).ToList();
+        if (history.Count == before.Count) throw new CliSecretNotFoundException($"{name} has no version {version}");
+        var next = record.Clone();
+        next.Format = 2;
+        next.History = history.Count > 0 ? history : null;
+        await _options.Store.PutAsync(next, record.Version);
+        _records[name] = next;
+        return true;
+    });
 
     public IDisposable OnChange(Action<string, CliSecretChange> listener) => Subscribe((n, c, _, _) => listener(n, c));
 
@@ -313,12 +613,12 @@ public sealed class CliSecrets : ICliSecrets
         foreach (var record in _records.Values)
         {
             if (!_values.ContainsKey(record.Name)) unreadable++;
-            else if (kid != null && record.Kid != kid) needsRekey++;
+            else if (kid != null && (record.Kid != kid || (record.History ?? []).Any(h => h.Kid != kid && _keys.Keys.ContainsKey(h.Kid)))) needsRekey++;
         }
         return new CliSecretsStatus(_keys.Source, kid, [.. _keys.Keys.Keys.Where(k => k != kid)], unreadable, needsRekey, Writable);
     }
 
-    /// <summary>Wraps the data key of every readable record that sits under a previous master key under the current one; values are not re-encrypted.</summary>
+    /// <summary>Wraps the data key of every readable record (and of each version in its history) that sits under a previous master key under the current one; values are not re-encrypted.</summary>
     public Task<CliSecretsRekeyResult> RekeyAsync() => Write(async () =>
     {
         var key = Current;
@@ -328,8 +628,30 @@ public sealed class CliSecrets : ICliSecrets
         foreach (var record in _records.Values.ToList())
         {
             if (!_values.ContainsKey(record.Name)) { unreadable++; continue; }
-            if (record.Kid == kid) continue;
-            var next = CliSecretCrypto.Rewrap(record, _keys.Keys, key);
+            var next = record;
+            if (record.Kid != kid) next = CliSecretCrypto.Rewrap(record, _keys.Keys, key);
+            List<CliSecretHistoryEntry>? history = null;
+            var historyChanged = false;
+            if (record.History != null)
+            {
+                history = [];
+                foreach (var h in record.History)
+                {
+                    if (h.Kid == kid || !_keys.Keys.ContainsKey(h.Kid)) { history.Add(h); continue; }
+                    try
+                    {
+                        var wrapped = CliSecretCrypto.Rewrap(AsRecord(record.Name, h), _keys.Keys, key);
+                        var copy = h.Clone();
+                        copy.Kid = wrapped.Kid;
+                        copy.WrappedKey = wrapped.WrappedKey;
+                        history.Add(copy);
+                        historyChanged = true;
+                    }
+                    catch (CliSecretUnreadableException) { history.Add(h); }
+                }
+            }
+            if (ReferenceEquals(next, record) && !historyChanged) continue;
+            if (historyChanged) { next = next.Clone(); next.History = history; }
             await _options.Store.PutAsync(next, record.Version);
             _records[record.Name] = next;
             rewrapped++;
@@ -346,13 +668,24 @@ public sealed class CliSecrets : ICliSecrets
 
         private bool Sees(string name) => vault._records.TryGetValue(name, out var r) && Mine(r);
 
-        public Task<string?> GetAsync(string name) => Task.FromResult(Get(name));
+        private void MustSee(string name)
+        {
+            if (!Sees(name)) throw new CliSecretNotFoundException($"no secret {name}");
+        }
 
-        public string? Get(string name) => Sees(name) ? vault.Get(name) : null;
+        private void MustOwn(string name)
+        {
+            if (vault._records.TryGetValue(name, out var existing) && (existing.Owner != pluginId || existing.Managed)) throw new CliSecretScopeException(name);
+        }
+
+        public Task<string?> GetAsync(string name, string? field = null) => Task.FromResult(Get(name, field));
+
+        public string? Get(string name, string? field = null) => Sees(name) ? vault.Get(name, field) : null;
 
         public Task<string?> ResolveAsync(string valueOrReference) => Task.FromResult(Resolve(valueOrReference));
 
-        public string? Resolve(string valueOrReference) => CliSecretReferences.IsReference(valueOrReference) ? Get(CliSecretReferences.NameOf(valueOrReference)) : valueOrReference;
+        public string? Resolve(string valueOrReference) =>
+            CliSecretReferences.Parse(valueOrReference) is { } reference ? Get(reference.Name, reference.Field) : valueOrReference;
 
         public Task<CliSecretInfo?> DescribeAsync(string name) => Task.FromResult(vault._records.TryGetValue(name, out var r) && Mine(r) ? vault.Info(r) : null);
 
@@ -360,8 +693,18 @@ public sealed class CliSecrets : ICliSecrets
 
         public Task<CliSecretInfo> SetAsync(string name, string value, CliSecretSetOptions? options = null) => vault.Write(() =>
         {
-            if (vault._records.TryGetValue(name, out var existing) && (existing.Owner != pluginId || existing.Managed)) throw new CliSecretScopeException(name);
-            return vault.SetNowAsync(name, value, new CliSecretSetOptions { Description = options?.Description, OwnerSet = true, Owner = pluginId, Managed = false });
+            MustOwn(name);
+            return vault.PutInfoAsync(name, AsPut(options, value, pluginId, true));
+        });
+
+        public Task<CliSecretInfo> PutAsync(string name, CliSecretPut input) => vault.Write(() =>
+        {
+            MustOwn(name);
+            return vault.PutInfoAsync(name, new CliSecretPut
+            {
+                Type = input.Type, Value = input.Value, Fields = input.Fields, ExpectedVersion = input.ExpectedVersion, Description = input.Description,
+                By = input.By, Comment = input.Comment, OwnerSet = true, Owner = pluginId, Managed = false,
+            });
         });
 
         public Task<bool> DeleteAsync(string name) => vault.Write(() =>
@@ -370,6 +713,32 @@ public sealed class CliSecrets : ICliSecrets
             if (existing.Owner != pluginId || existing.Managed) throw new CliSecretScopeException(name);
             return vault.DeleteNowAsync(name);
         });
+
+        public Task<CliSecretVersionPage> VersionsAsync(string name, int? page = null, int? size = null)
+        {
+            MustSee(name);
+            return vault.VersionsAsync(name, page, size);
+        }
+
+        public Task<string> RevealVersionAsync(string name, long version, string? field = null)
+        {
+            MustSee(name);
+            return vault.RevealVersionAsync(name, version, field);
+        }
+
+        public Task<CliSecretInfo> RestoreAsync(string name, long version, CliSecretSetOptions? options = null)
+        {
+            MustSee(name);
+            MustOwn(name);
+            return vault.RestoreAsync(name, version, options);
+        }
+
+        public Task DeleteVersionAsync(string name, long version)
+        {
+            MustSee(name);
+            MustOwn(name);
+            return vault.DeleteVersionAsync(name, version);
+        }
 
         public IDisposable OnChange(Action<string, CliSecretChange> listener) => vault.Subscribe((n, c, owner, managed) =>
         {
