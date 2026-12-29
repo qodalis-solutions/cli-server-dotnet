@@ -282,3 +282,7 @@ Per-person notification preferences (the server has none yet) and translated not
 - The package is `Qodalis.Cli.Plugin.Tasks` (ids `tasks` and, for the database, `tasks-efcore`); the entry is ordered after the users, jobs and databases plugins (order 65).
 - The cache namespace `tasks` is **private**: the Cache page lists its keys and sizes, never the cached lists, which hold titles of private projects.
 - A command or tool names people and labels the same way the routes do; `TasksActions` is the one place that turns what a person types into what the service takes.
+
+## Choices
+
+The providers `tasks.projects`, `tasks.statuses`, `tasks.people`, `tasks.labels` and `tasks.tasks` (`tasks:use` or `tasks:admin`) feed the pickers of the task steps and filters. They answer only what the caller may see (a private project only to its members); `tasks.statuses`, `tasks.people` and `tasks.labels` take the project's key as the param `project`, `tasks.tasks` optionally. A project the caller cannot see, or none, is an empty list.

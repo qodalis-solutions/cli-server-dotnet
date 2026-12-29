@@ -43,13 +43,13 @@ public sealed partial class DatabasesFlowSteps(Func<CliDatabases> databases) : I
             ["type"] = "object",
             ["properties"] = new JsonObject
             {
-                ["connection"] = new JsonObject { ["type"] = "string", ["title"] = "Database", ["description"] = "The database (its name)", ["format"] = "database-connection" },
+                ["connection"] = new JsonObject { ["type"] = "string", ["title"] = "Database", ["description"] = "The database (its name); empty: the default SQL connection", ["format"] = "database-connection", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("connections", @params: new Dictionary<string, string> { ["kind"] = "sql" }) },
                 ["sql"] = new JsonObject { ["type"] = "string", ["title"] = "SQL", ["format"] = "multiline", ["verbatim"] = true, ["description"] = "One statement; @name marks a parameter. Not a template: values go in `parameters`, never into the text" },
                 ["parameters"] = new JsonObject { ["type"] = "object", ["title"] = "Parameters", ["description"] = "Values by name, bound to @name (templates are rendered first)" },
                 ["maxRows"] = new JsonObject { ["type"] = "integer", ["title"] = "Most rows", ["description"] = $"Rows kept (default {DefaultMaxRows}, at most {MaxRows})", ["default"] = DefaultMaxRows },
                 ["write"] = new JsonObject { ["type"] = "boolean", ["title"] = "Allow writing", ["description"] = "Run a statement that changes data; needs databases:migrate", ["default"] = false },
             },
-            ["required"] = new JsonArray("connection", "sql"),
+            ["required"] = new JsonArray("sql"),
         },
         OutputSchema = new JsonObject
         {
@@ -146,8 +146,9 @@ public sealed partial class DatabasesFlowSteps(Func<CliDatabases> databases) : I
     private async Task<FlowStepResult> ExecuteAsync(FlowStepContext ctx, CancellationToken ct)
     {
         var c = ctx.Config;
-        var name = Text(c["connection"]);
-        var db = databases().Database(name) ?? throw new FlowStepException("config_error", $"unknown database: {name}");
+        var name = Text(c["connection"]).Trim();
+        // An empty name is the default SQL connection
+        var db = databases().Database(name.Length == 0 ? null : name) ?? throw new FlowStepException("config_error", name.Length == 0 ? "unknown database: no default SQL connection" : $"unknown database: {name}");
         var write = c["write"] is JsonValue w && w.TryGetValue<bool>(out var on) && on;
         if (write && !ctx.Caller.Can(DatabasesPermissions.Migrate)) throw new FlowStepException("permission_denied", $"writing needs {DatabasesPermissions.Migrate}");
         if (!ctx.Caller.Can(DatabasesPermissions.Query)) throw new FlowStepException("permission_denied", $"querying needs {DatabasesPermissions.Query}");

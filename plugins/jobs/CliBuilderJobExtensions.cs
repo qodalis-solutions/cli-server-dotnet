@@ -244,6 +244,14 @@ public static class CliBuilderJobExtensions
         builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowStepProvider>(sp =>
             new JobsFlowSteps(sp.GetRequiredService<ICliJobScheduler>(), sp.GetRequiredService<ICliJobStorageProvider>(), sp.GetService<TimeProvider>()));
 
+        // The jobs of the server by id (what the jobs.trigger step takes), the name as label; for who may read jobs
+        builder.AddChoiceProvider("jobs", request =>
+        {
+            if (builder.RuntimeServices?.GetService<CliJobScheduler>() is not { } scheduler) return [];
+            return scheduler.Jobs.Values.OrderBy(j => (j.Options.Name ?? j.Id).ToLowerInvariant(), StringComparer.Ordinal)
+                .Select(j => new Qodalis.Cli.Abstractions.Config.CliConfigChoice { Value = j.Id, Label = j.Options.Name ?? j.Id, Description = j.Id }).ToList();
+        }, new Qodalis.Cli.Abstractions.Config.CliChoiceProviderOptions { Permission = [Qodalis.Cli.Security.CliRoutePolicy.JobsRead], Replace = true });
+
         // The reports plugin, when mounted, adds the jobs reports
         builder.Services.AddSingleton<Qodalis.Cli.Abstractions.Reports.ICliReportContributor, JobsReports>();
 

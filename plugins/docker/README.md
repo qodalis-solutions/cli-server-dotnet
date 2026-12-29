@@ -405,3 +405,7 @@ read through `DockerPluginOptions.Environment`), so the tests can run in paralle
 ## Flow step
 
 With the flows plugin mounted, this plugin shares the step `docker.container` (`DockerFlowSteps`): `container`, `action` (`start`, `stop`, `restart`) and an optional `host` -> `{ state }`, run as the flow (it must grant `docker:manage`) through the plugin's own rules (hidden, protected and locked containers, read-only mode) and audit log.
+
+## Choices
+
+`docker.hosts` (the hosts that are set up, `local` first with the badge `default`; the endpoint is the description, never a certificate path; `docker:read` or `config:read`) and `docker.containers` (the containers of the host in the param `host`, stopped ones too, without the hidden ones; an unknown or unreachable host is an empty list; `docker:read`).

@@ -65,6 +65,18 @@ public partial class CliBuilder
             if (!zones.Contains("UTC")) zones.Insert(0, "UTC");
             return zones.Select(id => new CliConfigChoice { Value = id }).ToList();
         });
+        // The event types a trigger, a publish step or a subscriber names: the catalog and the custom types, but not the internal ones; a type only the holders of
+        // its permission receive is left out for the rest
+        Choices.Add("event-types", request => EventCatalog.All()
+            .Where(e => e.Audience.Kind != Abstractions.Events.CliEventAudienceKind.Internal
+                && !(e.Audience.Permission is { Length: > 0 } permission && request.Caller != null && !request.Caller.HasPermission(permission)))
+            .Select(e => new CliConfigChoice
+            {
+                Value = e.Type,
+                Description = string.IsNullOrEmpty(e.Description) ? null : e.Description,
+                Group = e.Source,
+                Badge = e.Source == Events.CliEventCatalog.CustomSource ? "custom" : null,
+            }).ToList());
         RegisterConnectionChoices();
         // The sources a person may pick (for a setting, a flow step or a report): those of the explorer the caller may query or manage
         Choices.Add("data-sources", request =>

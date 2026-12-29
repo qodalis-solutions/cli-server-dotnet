@@ -36,7 +36,7 @@ public sealed class MessagingFlowSteps(ICliMessaging messaging) : IFlowStepProvi
                 ["to"] = new JsonObject { ["type"] = "string", ["title"] = "To", ["description"] = "The address, device token or chat id (a comma separated list for several)" },
                 ["subject"] = new JsonObject { ["type"] = "string", ["title"] = "Subject" },
                 ["body"] = new JsonObject { ["type"] = "string", ["title"] = "Body", ["description"] = "The text of the message", ["format"] = "multiline" },
-                ["template"] = new JsonObject { ["type"] = "string", ["title"] = "Template", ["description"] = "A template key of the messaging plugin (with data)" },
+                ["template"] = new JsonObject { ["type"] = "string", ["title"] = "Template", ["description"] = "A template key of the messaging plugin (with data)", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("messaging.templates", allowCustom: true) },
                 ["data"] = new JsonObject { ["type"] = "object", ["title"] = "Data", ["description"] = "The values of the template" },
             },
             ["required"] = new JsonArray("channel", "to"),

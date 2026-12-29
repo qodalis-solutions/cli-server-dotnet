@@ -180,3 +180,7 @@ The demo loads `demo/reports/orders-by-status.json` through a files source: drop
 ## Flow step
 
 With the flows plugin mounted, this plugin shares the step `reports.generate` (`ReportsFlowSteps`): `report`, `parameters` and an optional `format` (csv, xlsx; a format only a worker makes fails with `format_unavailable`) -> `{ runId, status, fileId?, url? }`, run as the flow (it must grant `reports:run`); with a format the run is exported and a 24 hour download link is made.
+
+## Choices
+
+`reports` (the reports the caller may see, by id with the title) and `reports.formats` (the formats the server makes; those only a worker makes carry the badge `worker`) for `reports:read`.

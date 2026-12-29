@@ -157,6 +157,29 @@ public static class CliBuilderReportsExtensions
         // any signed-in caller with reports:read reaches the API; the service checks run, write, schedule and admin per action
         builder.AddRoutePermission(ReportsController.Prefix, ReportsPermissions.Read, ReportsPermissions.Read);
         builder.AddPublicRoute(ReportsService.FilesPrefix);
+        // reports: the reports the caller may see, by id with the title; reports.formats: the formats the server makes (csv, xlsx, pdf...), those only a worker makes marked
+        builder.AddChoiceProvider("reports", async request =>
+        {
+            if (builder.RuntimeServices?.GetService<ReportsService>() is not { } reports) return [];
+            var who = request.Caller?.Caller;
+            var caller = request.Caller == null ? ReportsCaller.System() : new ReportsCaller { Name = who?.UserName, UserId = who?.UserId, SignedIn = who != null, Can = request.Caller.HasPermission };
+            var (items, _) = await reports.ListReportsAsync(string.IsNullOrWhiteSpace(request.Q) ? null : request.Q.Trim(), null, null, false, 1, 50, caller);
+            return items.Select(r => new Qodalis.Cli.Abstractions.Config.CliConfigChoice
+            {
+                Value = r.Id, Label = string.IsNullOrEmpty(r.Title) ? r.Id : r.Title, Description = r.Id, Group = string.IsNullOrEmpty(r.Category) ? null : r.Category,
+            }).ToList();
+        }, new Qodalis.Cli.Abstractions.Config.CliChoiceProviderOptions { Permission = [ReportsPermissions.Read], Replace = true });
+        builder.AddChoiceProvider("reports.formats", request =>
+        {
+            if (builder.RuntimeServices?.GetService<ReportsService>() is not { } reports) return Task.FromResult<IReadOnlyList<Qodalis.Cli.Abstractions.Config.CliConfigChoice>>([]);
+            var (formats, queued) = reports.FormatChoices();
+            IReadOnlyList<Qodalis.Cli.Abstractions.Config.CliConfigChoice> list =
+            [
+                .. formats.Select(f => new Qodalis.Cli.Abstractions.Config.CliConfigChoice { Value = f.Format, Label = string.IsNullOrEmpty(f.Title) ? f.Format : f.Title }),
+                .. queued.Select(f => new Qodalis.Cli.Abstractions.Config.CliConfigChoice { Value = f, Label = f, Badge = "worker" }),
+            ];
+            return Task.FromResult(list);
+        }, new Qodalis.Cli.Abstractions.Config.CliChoiceProviderOptions { Permission = [ReportsPermissions.Read], Replace = true });
 
         builder.Services.AddSingleton(options);
         builder.Services.TryAddSingleton(TimeProvider.System);

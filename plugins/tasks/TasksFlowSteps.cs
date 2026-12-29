@@ -103,17 +103,23 @@ public static class TasksFlowSteps
     private static string RequireText(JsonObject config, string field) =>
         Trimmed(config[field]) ?? throw new FlowStepException("invalid_field", $"{field} is required", new JsonObject { ["field"] = field });
 
-    private static JsonObject Str(string title, string? description = null, string? format = null)
+    private static JsonObject Str(string title, string? description = null, string? format = null, JsonObject? choices = null)
     {
         var o = new JsonObject { ["type"] = "string", ["title"] = title };
         if (description != null) o["description"] = description;
         if (format != null) o["format"] = format;
+        if (choices != null) o["choices"] = choices;
         return o;
     }
 
-    private static JsonObject Project() => Str("Project", "The key of the project (the flow must be a member of it)", "task-project");
+    private static readonly Dictionary<string, string> OfProject = new() { ["project"] = "project" };
 
-    private static JsonObject Ref() => Str("Task", "The task, such as RB-42 (usually a template like {{ trigger.input.task.ref }})", "task-ref");
+    /// <summary>The picker of a status name of the project the step names (any text is still accepted: a status name is matched loosely).</summary>
+    private static JsonObject StatusChoices() => Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("tasks.statuses", allowCustom: true, paramsFrom: OfProject);
+
+    private static JsonObject Project() => Str("Project", "The key of the project (the flow must be a member of it)", "task-project", Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("tasks.projects"));
+
+    private static JsonObject Ref() => Str("Task", "The task, such as RB-42 (usually a template like {{ trigger.input.task.ref }})", "task-ref", Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("tasks.tasks", allowCustom: true, paramsFrom: OfProject));
 
     private static JsonObject Due() => Str("Due", "A day (2026-12-30) or a word: today, tomorrow, a weekday, +3d, +2w", "task-due");
 
@@ -121,9 +127,9 @@ public static class TasksFlowSteps
 
     private static JsonObject Priority() => new() { ["type"] = "string", ["title"] = "Priority", ["enum"] = new JsonArray([.. TasksKinds.Priorities.Select(p => (JsonNode?)p)]) };
 
-    private static JsonObject People(string title) => new() { ["type"] = "array", ["title"] = title, ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Names or ids of accounts that can see the project", ["format"] = "task-people" };
+    private static JsonObject People(string title) => new() { ["type"] = "array", ["title"] = title, ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Names or ids of accounts that can see the project", ["format"] = "task-people", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("tasks.people", allowCustom: true, paramsFrom: OfProject) };
 
-    private static JsonObject Labels(string title) => new() { ["type"] = "array", ["title"] = title, ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Names of labels of the project", ["format"] = "task-labels" };
+    private static JsonObject Labels(string title) => new() { ["type"] = "array", ["title"] = title, ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Names of labels of the project", ["format"] = "task-labels", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("tasks.labels", allowCustom: true, paramsFrom: OfProject) };
 
     private static JsonObject TaskOutput() => new()
     {
@@ -192,7 +198,7 @@ public static class TasksFlowSteps
                 ["project"] = Project(),
                 ["title"] = Str("Title", "At most 300 characters; a template is rendered"),
                 ["description"] = Str("Description", "Markdown; a template is rendered"),
-                ["status"] = Str("Status", "The name of a status of the project (default: the first todo status)", "task-status"),
+                ["status"] = Str("Status", "The name of a status of the project (default: the first todo status)", "task-status", StatusChoices()),
                 ["priority"] = Priority(),
                 ["assignees"] = People("Assignees"),
                 ["labels"] = Labels("Labels"),
@@ -267,7 +273,7 @@ public static class TasksFlowSteps
             ConfigSchema = Schema(new JsonObject
             {
                 ["ref"] = Ref(),
-                ["status"] = Str("Status", "The name of a status of the task's project, matched ignoring case, spaces, dashes and underscores", "task-status"),
+                ["status"] = Str("Status", "The name of a status of the task's project, matched ignoring case, spaces, dashes and underscores", "task-status", StatusChoices()),
             }, "ref", "status"),
             OutputSchema = TaskOutput(),
             RequiredPermissions = [Permission],
@@ -324,7 +330,7 @@ public static class TasksFlowSteps
             ConfigSchema = Schema(new JsonObject
             {
                 ["ref"] = Ref(),
-                ["status"] = Str("Until the status", "A status name of the task's project; or leave it and choose a category", "task-status"),
+                ["status"] = Str("Until the status", "A status name of the task's project; or leave it and choose a category", "task-status", StatusChoices()),
                 ["category"] = new JsonObject { ["type"] = "string", ["title"] = "Or until the category", ["enum"] = new JsonArray([.. TasksKinds.Categories.Select(k => (JsonNode?)k)]), ["default"] = "done" },
                 ["timeout"] = Str("Give up after", "A duration such as 30m, 2d (at most 30 days, by default 7); then the step leaves by timeout", "duration"),
             }, "ref"),
@@ -436,8 +442,8 @@ public static class TasksFlowSteps
                     ["type"] = "array", ["title"] = "On", ["items"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray([.. FlowRules.TriggerOn.Select(o => (JsonNode?)o)]) },
                     ["description"] = "created, moved (a status change) and commented (a comment was added)",
                 },
-                ["project"] = Str("Project", "The key of the project; the flow must be a member of it", "task-project"),
-                ["toStatus"] = Str("Moved to the status", "For moved: a status name (ignoring case, spaces, dashes and underscores)", "task-status"),
+                ["project"] = Str("Project", "The key of the project; the flow must be a member of it", "task-project", Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("tasks.projects")),
+                ["toStatus"] = Str("Moved to the status", "For moved: a status name (ignoring case, spaces, dashes and underscores)", "task-status", StatusChoices()),
                 ["toCategory"] = new JsonObject { ["type"] = "string", ["title"] = "Or to the category", ["enum"] = new JsonArray([.. TasksKinds.Categories.Select(k => (JsonNode?)k)]) },
             }, "on", "project"),
             OutputSchema = new JsonObject

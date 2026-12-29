@@ -18,7 +18,7 @@ public static class ParameterTypes
 }
 
 /// <summary>A parameter declaration (contract 2026-12-24-flows-and-events-design.md section 7b).</summary>
-public sealed record ParameterDefinition(string Name, string Type, string? Title = null, string? Description = null, bool Required = false, JsonNode? Default = null, IReadOnlyList<string>? Options = null)
+public sealed record ParameterDefinition(string Name, string Type, string? Title = null, string? Description = null, bool Required = false, JsonNode? Default = null, IReadOnlyList<string>? Options = null, JsonObject? Choices = null)
 {
     /// <summary>Reads a declaration from its JSON object, leniently: what is missing or of another type is left out (validate the list first).</summary>
     public static ParameterDefinition FromJson(JsonObject json)
@@ -32,7 +32,8 @@ public sealed record ParameterDefinition(string Name, string Type, string? Title
             Description: Str(json["description"]),
             Required: FlowExpression.IsBool(json["required"], out var required) && required,
             Default: json["default"]?.DeepClone(),
-            Options: options);
+            Options: options,
+            Choices: json["choices"] as JsonObject);
     }
 
     /// <summary>The declarations of a list (what is not an object is skipped).</summary>
@@ -64,6 +65,7 @@ public static class Parameters
     public const int MaxParameters = 30;
     public const string NameHelp = "name must match ^[a-z][a-zA-Z0-9_]{0,39}$";
 
+    private static readonly Regex ProviderPattern = new(@"^[a-z0-9][a-z0-9_.-]{0,63}\z", RegexOptions.CultureInvariant);
     private static readonly Regex NamePattern = new(@"^[a-z][a-zA-Z0-9_]{0,39}\z", RegexOptions.CultureInvariant);
 
     public static bool IsValidName(string name) => NamePattern.IsMatch(name);
@@ -81,7 +83,7 @@ public static class Parameters
     };
 
     /// <summary>Does <paramref name="value"/> fit the type of the declaration? (<c>null</c> always does: that is "no value".)</summary>
-    private static bool Fits(string? type, JsonNode? options, JsonNode? value)
+    private static bool Fits(string? type, JsonNode? options, JsonNode? value, bool hasChoices = false)
     {
         if (value == null) return true;
         switch (type)
@@ -94,7 +96,7 @@ public static class Parameters
             case ParameterTypes.Boolean:
                 return FlowExpression.IsBool(value, out _);
             case ParameterTypes.Select:
-                return FlowExpression.IsString(value, out var s) && OptionsInclude(options, s);
+                return FlowExpression.IsString(value, out var s) && (hasChoices ? s.Length > 0 : OptionsInclude(options, s));
             case ParameterTypes.Json:
                 return value is JsonObject or JsonArray;
             default:
@@ -132,7 +134,14 @@ public static class Parameters
                 continue;
             }
             if (raw.ContainsKey("required") && !FlowExpression.IsBool(raw["required"], out _)) issues.Add(Issue("invalid_field", at("required"), "required must be true or false"));
-            if (type == ParameterTypes.Select)
+            if (type == ParameterTypes.Select && raw.ContainsKey("choices"))
+            {
+                // The options come from a choice provider of the server instead of a fixed list; any text is a value
+                if (raw["choices"] is not JsonObject choices || !FlowExpression.IsString(choices["provider"], out var provider) || !ProviderPattern.IsMatch(provider))
+                    issues.Add(Issue("invalid_field", at("choices"), "choices needs a provider id"));
+                else if (raw.ContainsKey("options")) issues.Add(Issue("invalid_field", at("options"), "a select has options or choices, not both"));
+            }
+            else if (type == ParameterTypes.Select)
             {
                 var options = raw["options"] as JsonArray;
                 var texts = options?.Select(o => FlowExpression.IsString(o, out var s) ? s : null).ToList();
@@ -140,14 +149,15 @@ public static class Parameters
                     issues.Add(Issue("missing_field", at("options"), "a select needs options: a list of distinct, non-empty texts"));
             }
             else if (raw.ContainsKey("options")) issues.Add(Issue("invalid_field", at("options"), "only a select has options"));
+            if (type != ParameterTypes.Select && raw.ContainsKey("choices")) issues.Add(Issue("invalid_field", at("choices"), "only a select has choices"));
             var def = raw["default"];
-            if (!Fits(type, raw["options"], def)) issues.Add(Issue("invalid_field", at("default"), $"the default does not match the type {type}"));
+            if (!Fits(type, raw["options"], def, type == ParameterTypes.Select && raw["choices"] is JsonObject)) issues.Add(Issue("invalid_field", at("default"), $"the default does not match the type {type}"));
             else if ((type is ParameterTypes.String or ParameterTypes.Text) && FlowExpression.IsString(def, out var defaultText) && onDefault != null) issues.AddRange(onDefault(defaultText, at("default")));
         }
         return issues;
     }
 
-    /// <summary>A parameter list in the canonical form: empty members dropped, <c>required</c> only when true. Members are written in the order name, title, description, type, required, default, options.</summary>
+    /// <summary>A parameter list in the canonical form: empty members dropped, <c>required</c> only when true. Members are written in the order name, title, description, type, required, default, options, choices.</summary>
     public static JsonArray Canonicalize(JsonArray list)
     {
         var output = new JsonArray();
@@ -165,6 +175,7 @@ public static class Parameters
             if (FlowExpression.IsTruthy(p["required"])) o["required"] = true;
             if (p["default"] != null) o["default"] = p["default"]!.DeepClone();
             if (FlowExpression.IsString(p["type"], out var type) && type == ParameterTypes.Select && p["options"] is JsonArray options) o["options"] = options.DeepClone();
+            if (FlowExpression.IsString(p["type"], out var kind) && kind == ParameterTypes.Select && p["choices"] is JsonObject choices) o["choices"] = choices.DeepClone();
             output.Add(o);
         }
         return output;
@@ -190,6 +201,7 @@ public static class Parameters
                 case ParameterTypes.Text: properties[p.Name] = Base(new JsonObject { ["type"] = "string", ["format"] = "multiline" }); break;
                 case ParameterTypes.Number: properties[p.Name] = Base(new JsonObject { ["type"] = "number" }); break;
                 case ParameterTypes.Boolean: properties[p.Name] = Base(new JsonObject { ["type"] = "boolean" }); break;
+                case ParameterTypes.Select when p.Choices != null: properties[p.Name] = Base(new JsonObject { ["type"] = "string", ["choices"] = p.Choices.DeepClone() }); break;
                 case ParameterTypes.Select: properties[p.Name] = Base(new JsonObject { ["type"] = "string", ["enum"] = new JsonArray([.. (p.Options ?? []).Select(o => (JsonNode?)JsonValue.Create(o))]) }); break;
                 case ParameterTypes.Json: properties[p.Name] = Base(new JsonObject()); break;
             }
@@ -223,8 +235,8 @@ public static class Parameters
                 continue;
             }
             var options = p.Options == null ? null : new JsonArray([.. p.Options.Select(o => (JsonNode?)JsonValue.Create(o))]);
-            if (!Fits(p.Type, options, value))
-                throw new ParameterValuesException(p.Name, p.Type == ParameterTypes.Select ? $"{p.Name} must be one of {string.Join(", ", p.Options ?? [])}" : $"{p.Name} must be of type {p.Type}");
+            if (!Fits(p.Type, options, value, p.Choices != null))
+                throw new ParameterValuesException(p.Name, p.Type == ParameterTypes.Select && p.Choices == null ? $"{p.Name} must be one of {string.Join(", ", p.Options ?? [])}" : $"{p.Name} must be of type {p.Type}");
             output[p.Name] = value.DeepClone();
         }
         return output;
