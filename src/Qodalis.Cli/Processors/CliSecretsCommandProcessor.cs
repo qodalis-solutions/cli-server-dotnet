@@ -25,6 +25,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
         [
             new ListSub(api), _status, new SetSub(api), new RmSub(api), new RevealSub(api), new VersionsSub(api), new RestoreSub(api), new RotateSub(api), new GenerateSub(api), new ActivitySub(api),
             new FoldersSub(api), new FolderSub(api, false), new FolderSub(api, true), new FolderRmSub(api), new FolderRenameSub(api), new RulesSub(api, false), new RulesSub(api, true), new AccessSub(api), new EnvsSub(api),
+            new MountsSub(api), new MountBackendsSub(api), new MountAddSub(api), new MountTestSub(api), new MountRefreshSub(api), new MountRmSub(api),
             new ImportSub(api), new ExportSub(api), new RestoreFileSub(api),
             new MigrateSub(api), new RekeySub(api),
         ];
@@ -1130,6 +1131,245 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             {
                 return Fail(output, TransferProblem(e));
             }
+        }
+    }
+
+    // Mounts of external backends (spec 1b.8)
+
+    private static CliSecretMounts? MountsOf(CliSecretsApi api, ICliOutput output)
+    {
+        if (api.Mounts is { } mounts) return mounts;
+        Fail(output, "this server has no mounts");
+        return null;
+    }
+
+    private static string FieldProblems(CliSecretMountException e) =>
+        e.Fields is { Count: > 0 } fields ? string.Join("; ", fields.Select(f => $"{Printable(f.Key)} {f.Value}")) : e.Message;
+
+    private sealed class MountsSub(Func<CliSecretsApi> api) : Sub(api, "mounts", "Lists the mounts: folders of the vault that hold the secrets of an external backend, with their state", CliRoutePolicy.SecretsRead)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParameter];
+
+        protected override Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            if (MountsOf(api, output) is not { } mounts) return Task.FromResult(1);
+            var (items, total) = mounts.List();
+            if (Flag(command, "json"))
+            {
+                output.Text(new JsonObject { ["items"] = new JsonArray([.. items.Select(i => (JsonNode?)i.Json.DeepClone())]), ["total"] = total }.ToJsonString());
+                return Task.FromResult(0);
+            }
+            output.Table(
+                items.Select(m => new object?[] { Printable(m.Id), Printable(m.Path), Printable(m.Backend), m.State, m.Count, m.ReadOnly || !m.Writable ? "read-only" : "read-write", Printable(m.LastRefreshAt ?? ""), Printable(m.LastError ?? "") }),
+                [Col.Code("Mount"), Col.Code("Path"), Col.Text("Backend"), Col.Text("State"), Col.Number("Secrets"), Col.Text("Access"), Col.Text("Last read"), Col.Text("Last error")]);
+            return Task.FromResult(0);
+        }
+    }
+
+    private sealed class MountBackendsSub(Func<CliSecretsApi> api) : Sub(api, "mount-backends", "Lists the kinds of external vault this server can mount, with what each takes", CliRoutePolicy.SecretsRead)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [JsonParameter];
+
+        protected override Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            if (MountsOf(api, output) is not { } mounts) return Task.FromResult(1);
+            var items = mounts.Backends();
+            if (Flag(command, "json"))
+            {
+                output.Text(new JsonArray([.. items.Select(b => (JsonNode?)new JsonObject
+                {
+                    ["id"] = b.Id, ["title"] = b.Title, ["capabilities"] = b.Capabilities.ToJson(),
+                    ["fields"] = new JsonArray([.. b.Settings.Select(f => (JsonNode?)new JsonObject { ["key"] = f.Key, ["type"] = f.Type, ["required"] = f.Validation?.Required == true })]),
+                })]).ToJsonString());
+                return Task.FromResult(0);
+            }
+            if (items.Count == 0) output.Info("No backend is installed: add a plugin such as secrets-hashicorp, secrets-aws or secrets-azure.");
+            else
+                output.Table(
+                    items.Select(b => new object?[] { Printable(b.Id), Printable(b.Title), b.Capabilities.Write ? "yes" : "no", b.Capabilities.Versions ? "yes" : "no", Printable(string.Join(", ", b.Settings.Select(f => $"{f.Key}{(f.Validation?.Required == true ? "*" : "")}"))) }),
+                    [Col.Code("Backend"), Col.Text("Title"), Col.Text("Write"), Col.Text("Versions"), Col.Text("Settings")]);
+            return Task.FromResult(0);
+        }
+    }
+
+    private static readonly CliCommandParameterDescriptor[] MountParameters =
+    [
+        P("id", "The name of the mount (default: the path with - for /)"),
+        P("setting", "A setting of the backend as key=value (several with commas): addresses, regions, names; never a credential"),
+        P("secret", "A credential of the backend: its key (asked without echo), key=@file (a file of the secrets-input folder) or key=secret://name (a shared secret)"),
+        P("refresh-seconds", "How often the secrets are read again (30 to 86400, default 300)"),
+        P("max-stale-seconds", "How long the last values are served when the backend cannot be reached (default 86400)"),
+        P("read-only", "Never write to the backend", type: CommandParameterType.Boolean),
+        P("description", "What the mount is for"),
+        JsonParameter,
+    ];
+
+    /// <summary>The repeated or comma-separated entries of an argument.</summary>
+    private static List<string> ListArg(CliProcessCommand command, string name)
+    {
+        var raw = new List<string>();
+        if (command.Args.TryGetValue(name, out var value))
+        {
+            if (value is JsonElement { ValueKind: JsonValueKind.Array } array) raw.AddRange(array.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String ? e.GetString()! : e.GetRawText()));
+            else if (value is System.Collections.IEnumerable list and not string) raw.AddRange(list.Cast<object?>().Select(o => o?.ToString() ?? ""));
+            else if (CliEventsCommandProcessor.Arg(command, name) is { } one) raw.Add(one);
+        }
+        return [.. raw.SelectMany(v => v.Split(',')).Select(v => v.Trim()).Where(v => v.Length > 0)];
+    }
+
+    /// <summary>The settings of a mount from <c>--setting</c> and <c>--secret</c> (a credential is asked for without echo or read from a file, never taken from an argument). Null: an error was printed.</summary>
+    private static async Task<JsonObject?> MountSettings(CliProcessCommand command, ICliOutput output, CliSecretsApi api)
+    {
+        var settings = new JsonObject();
+        foreach (var entry in ListArg(command, "setting"))
+        {
+            var at = entry.IndexOf('=');
+            if (at <= 0)
+            {
+                Fail(output, $"--setting is key=value (got {Printable(entry)})");
+                return null;
+            }
+            var value = entry[(at + 1)..];
+            settings[entry[..at]] = value == "true" ? true : value == "false" ? false : Regex.IsMatch(value, "^-?\\d+$") ? long.Parse(value, System.Globalization.CultureInfo.InvariantCulture) : value;
+        }
+        foreach (var entry in ListArg(command, "secret"))
+        {
+            var at = entry.IndexOf('=');
+            var key = at < 0 ? entry : entry[..at];
+            var source = at < 0 ? null : entry[(at + 1)..];
+            if (source != null && source.StartsWith('@')) settings[key] = Regex.Replace(System.Text.Encoding.UTF8.GetString(ReadInputFile(api, source[1..])), "\r?\n$", "");
+            else if (source != null && source.StartsWith("secret://", StringComparison.Ordinal)) settings[key] = new JsonObject { ["secretRef"] = source["secret://".Length..] };
+            else if (source == null)
+            {
+                if (!output.Interactive)
+                {
+                    Fail(output, $"this terminal cannot ask for {Printable(key)}: pass --secret {Printable(key)}=@<file> (a file of the secrets-input folder)");
+                    return null;
+                }
+                var asked = await output.PasswordAsync(Printable(key));
+                if (string.IsNullOrEmpty(asked))
+                {
+                    Fail(output, $"no value given for {Printable(key)}");
+                    return null;
+                }
+                settings[key] = asked;
+            }
+            else
+            {
+                Fail(output, "--secret is a key (asked without echo), key=@file or key=secret://name: a credential is never taken from an argument");
+                return null;
+            }
+        }
+        return settings;
+    }
+
+    /// <summary>A whole number argument: null when it is not given, -1 when it is not a whole number.</summary>
+    private static long? NumberArg(CliProcessCommand command, string name)
+    {
+        var raw = CliEventsCommandProcessor.Arg(command, name);
+        if (raw == null || raw == "false") return null;
+        return long.TryParse(raw, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : -1;
+    }
+
+    private sealed class MountAddSub(Func<CliSecretsApi> api) : Sub(api, "mount-add", "Mounts an external vault at a folder of the vault: its secrets appear there (read at start and on its interval, kept in memory only)", CliRoutePolicy.SecretsAdmin)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
+            [P("path", "The folder to mount at (vault/prod)", true), P("backend", "The kind of vault (see mount-backends)", true), .. MountParameters];
+
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            if (MountsOf(api, output) is not { } mounts) return 1;
+            var path = (Text(command, "path") ?? CliValueHelpers.GetPositionals(command).FirstOrDefault() ?? "").Trim('/');
+            var backend = Text(command, "backend");
+            if (path.Length == 0 || backend == null) return Fail(output, "usage: secrets mount-add <path> --backend <id> [--setting key=value] [--secret key] [--read-only]");
+            try
+            {
+                if (await MountSettings(command, output, api) is not { } settings) return 1;
+                var input = new JsonObject { ["path"] = path, ["backend"] = backend, ["settings"] = settings };
+                if (Text(command, "id") is { } id) input["id"] = id;
+                if (Text(command, "description") is { } description) input["description"] = description;
+                if (NumberArg(command, "refresh-seconds") is { } refresh) input["refreshSeconds"] = refresh;
+                if (NumberArg(command, "max-stale-seconds") is { } stale) input["maxStaleSeconds"] = stale;
+                if (Flag(command, "read-only")) input["readOnly"] = true;
+                var info = await mounts.CreateAsync(input);
+                api.AuditQuietly("secrets.mount.create", $"{info.Id} ({info.Path})");
+                if (Flag(command, "json")) output.Text(info.Json.ToJsonString());
+                else output.Success($"Mounted {Printable(info.Backend)} at {Printable(info.Path)} as {Printable(info.Id)}: {info.State}, {info.Count} secret(s){(info.LastError != null ? $" ({Printable(info.LastError)})" : "")}.");
+                return 0;
+            }
+            catch (CliSecretMountException e) when (e.Fields is { Count: > 0 })
+            {
+                return Fail(output, FieldProblems(e));
+            }
+        }
+    }
+
+    private sealed class MountTestSub(Func<CliSecretsApi> api) : Sub(api, "mount-test", "Tries a saved mount (its id), or a backend with settings before saving it (--backend); a message never holds a credential", CliRoutePolicy.SecretsAdmin)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
+            [P("mount", "The id of a saved mount"), P("backend", "Without a saved mount: the kind of vault to try"), .. MountParameters];
+
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            if (MountsOf(api, output) is not { } mounts) return 1;
+            var id = Text(command, "mount") ?? CliValueHelpers.GetPositionals(command).FirstOrDefault();
+            var backend = Text(command, "backend");
+            if (id == null && backend == null) return Fail(output, "usage: secrets mount-test <id>  or  secrets mount-test --backend <id> [--setting key=value] [--secret key]");
+            if (api.MountTests.Reserve(api.Actor) == null) return Fail(output, "too many tests: try again in a minute");
+            try
+            {
+                CliSecretMountTestResult result;
+                if (id != null) result = await mounts.TestAsync(id);
+                else
+                {
+                    if (await MountSettings(command, output, api) is not { } settings) return 1;
+                    result = await mounts.TestAsync(new JsonObject { ["backend"] = backend, ["settings"] = settings });
+                }
+                api.AuditQuietly("secrets.mount.test", id ?? $"(unsaved {backend})");
+                if (Flag(command, "json")) output.Text(result.ToJson().ToJsonString());
+                else if (result.Ok) output.Success($"OK{(result.ServerVersion != null ? $", {Printable(result.ServerVersion)}" : "")}{(result.Secrets != null ? $", {result.Secrets} secret(s)" : "")} ({result.LatencyMs} ms).");
+                else output.Error($"Failed: {Printable(result.Message ?? "no answer")}");
+                return result.Ok ? 0 : 1;
+            }
+            catch (CliSecretMountException e) when (e.Fields is { Count: > 0 })
+            {
+                return Fail(output, FieldProblems(e));
+            }
+        }
+    }
+
+    private sealed class MountRefreshSub(Func<CliSecretsApi> api) : Sub(api, "mount-refresh", "Reads a mount's backend now instead of at the next interval", CliRoutePolicy.SecretsAdmin)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [P("mount", "The id of the mount", true), JsonParameter];
+
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            if (MountsOf(api, output) is not { } mounts) return 1;
+            var id = Text(command, "mount") ?? CliValueHelpers.GetPositionals(command).FirstOrDefault();
+            if (id == null) return Fail(output, "usage: secrets mount-refresh <id>");
+            var info = await mounts.RefreshAsync(id);
+            api.AuditQuietly("secrets.mount.refresh", id);
+            if (Flag(command, "json")) output.Text(info.Json.ToJsonString());
+            else if (info.State == CliSecretMountStates.Ok) output.Success($"Read {info.Count} secret(s) from {Printable(info.Backend)}.");
+            else output.Error($"{Printable(info.Id)} is {info.State}: {Printable(info.LastError ?? "the backend did not answer")}");
+            return info.State == CliSecretMountStates.Ok ? 0 : 1;
+        }
+    }
+
+    private sealed class MountRmSub(Func<CliSecretsApi> api) : Sub(api, "mount-rm", "Removes a mount: its secrets leave the vault (the backend is not touched); its credentials are deleted", CliRoutePolicy.SecretsAdmin)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } = [P("mount", "The id of the mount", true)];
+
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            if (MountsOf(api, output) is not { } mounts) return 1;
+            var id = Text(command, "mount") ?? CliValueHelpers.GetPositionals(command).FirstOrDefault();
+            if (id == null) return Fail(output, "usage: secrets mount-rm <id>");
+            var was = mounts.Get(id);
+            if (!await mounts.DeleteAsync(id)) return Fail(output, $"there is no mount {Printable(id)}");
+            api.AuditQuietly("secrets.mount.delete", $"{id} ({was?.Path ?? "?"})");
+            output.Success($"Removed the mount {Printable(id)}.");
+            return 0;
         }
     }
 

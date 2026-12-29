@@ -19,6 +19,9 @@ public sealed class CliSecretsOptions
     /// <summary>Tells the other copies (the <c>secrets:changed</c> event); called after every write of this service.</summary>
     public Action<string, CliSecretChange>? Publish { get; set; }
 
+    /// <summary>The same, for a change that names its kind (<c>mount</c>): another copy then reads the mounts again instead of the vault.</summary>
+    public Action<string, CliSecretChange, string>? PublishKind { get; set; }
+
     /// <summary>How often a shared store is read again for the writes of other copies (default 30 seconds).</summary>
     public TimeSpan RefreshInterval { get; set; } = TimeSpan.FromSeconds(30);
 
@@ -215,6 +218,7 @@ public sealed partial class CliSecrets : ICliSecrets
         }
         _records = records;
         _values = values;
+        PutMountedBack();
         _folderRecs = folders;
         Reindex();
         foreach (var (key, value) in values) RedactSealed(records[key].Type ?? CliSecretTypes.Text, value);
@@ -302,11 +306,12 @@ public sealed partial class CliSecrets : ICliSecrets
         {
             Name = record.Name, Environment = record.Environment, Description = shared != null ? shared.Description : record.Description, Owner = shared != null ? shared.Owner : record.Owner,
             Managed = record.Managed, Version = record.Version,
-            CreatedAt = record.CreatedAt, UpdatedAt = record.UpdatedAt, RotatedAt = record.RotatedAt, Kid = record.Kid, Readable = _values.ContainsKey(KeyOf(record)),
+            CreatedAt = record.CreatedAt, UpdatedAt = record.UpdatedAt, RotatedAt = record.RotatedAt, Kid = record.Kid, Readable = Served(KeyOf(record)),
             Type = record.Type ?? CliSecretTypes.Text, Fields = [.. record.Fields ?? []], Certificate = record.Certificate, File = record.File,
             ExpiresAt = ExpiresOf(record), ExpiresAtOwn = record.ExpiresAt != null, RotateEveryDays = record.RotateEveryDays, RotationDueAt = due, OnExpiry = record.OnExpiry ?? CliSecretOnExpiry.Warn,
             Status = status, LastUsedAt = _options.Usage?.LastUsedAt(record.Name),
             Environments = record.Environment != null ? null : [.. _envIndex.GetValueOrDefault(record.Name) ?? []], Fallback = fallback,
+            Mount = record.Mount, Stale = record.Mount != null && MountFlags(record.Mount).Stale, MountReadOnly = record.Mount != null && MountFlags(record.Mount).ReadOnly, Missing = record.Missing,
         };
     }
 
@@ -324,7 +329,7 @@ public sealed partial class CliSecrets : ICliSecrets
     public string? Get(string name, string? field, bool exact)
     {
         var key = exact ? name : ResolveKey(name);
-        if (!_values.TryGetValue(key, out var sealedText) || Blocked(key)) return null;
+        if (!_values.TryGetValue(key, out var sealedText) || Blocked(key) || !Served(key)) return null;
         var type = _records.TryGetValue(key, out var r) ? r.Type ?? CliSecretTypes.Text : CliSecretTypes.Text;
         return type == CliSecretTypes.Text ? (field == null ? sealedText : null) : CliSecretTypeContent.Read(type, sealedText, field);
     }
@@ -382,7 +387,7 @@ public sealed partial class CliSecrets : ICliSecrets
             total++;
             byType[record.Type ?? CliSecretTypes.Text]++;
             byStatus[Dated(record).Status]++;
-            if (!_values.ContainsKey(KeyOf(record))) unreadable++;
+            if (!Served(KeyOf(record))) unreadable++;
             if (LastUsed(record.Name) == null) neverUsed++;
         }
         var status = Status(visible);
@@ -454,7 +459,7 @@ public sealed partial class CliSecrets : ICliSecrets
             .Where(r => filter.SharedOnly ? r.Owner == null : filter.Owner == null || r.Owner == filter.Owner)
             .Where(r => filter.Managed == null || r.Managed == filter.Managed)
             .Where(r => filter.Type == null || (r.Type ?? CliSecretTypes.Text) == filter.Type)
-            .Where(r => filter.Readable == null || _values.ContainsKey(KeyOf(r)) == filter.Readable)
+            .Where(r => filter.Readable == null || Served(KeyOf(r)) == filter.Readable)
             .Where(r => filter.Folder == null || InFolder(r, filter.Folder, filter.Direct))
             .Where(r => filter.Status == null || StatusOf(r) == filter.Status)
             .Where(r => !filter.NeverUsed || LastUsed(r.Name) == null)
@@ -495,6 +500,18 @@ public sealed partial class CliSecrets : ICliSecrets
         }
         var output = new Dictionary<string, CliSecretFolderInfo>();
         foreach (var (path, count) in counts) output[path] = new CliSecretFolderInfo(path, count);
+        // A mount's folder is there even when the backend holds nothing
+        foreach (var (id, mountPath) in _mountHost?.Paths() ?? [])
+        {
+            if (counts.GetValueOrDefault(mountPath) == 0 && folderVisible != null && !folderVisible(mountPath)) continue;
+            var mp = mountPath.Split('/');
+            for (var i2 = 1; i2 < mp.Length; i2++)
+            {
+                var above = string.Join('/', mp.Take(i2));
+                if (!output.ContainsKey(above)) output[above] = new CliSecretFolderInfo(above, 0);
+            }
+            output[mountPath] = new CliSecretFolderInfo(mountPath, counts.GetValueOrDefault(mountPath), null, false, id);
+        }
         foreach (var folder in _folderRecs.Values)
         {
             if (folder.Path == CliSecretRuleKinds.RootFolder) continue;
@@ -505,7 +522,7 @@ public sealed partial class CliSecrets : ICliSecrets
                 var above = string.Join('/', parts.Take(i2));
                 if (!output.ContainsKey(above)) output[above] = new CliSecretFolderInfo(above, 0);
             }
-            output[folder.Path] = new CliSecretFolderInfo(folder.Path, counts.GetValueOrDefault(folder.Path), string.IsNullOrEmpty(folder.Description) ? null : folder.Description, true);
+            output[folder.Path] = new CliSecretFolderInfo(folder.Path, counts.GetValueOrDefault(folder.Path), string.IsNullOrEmpty(folder.Description) ? null : folder.Description, true, output.GetValueOrDefault(folder.Path)?.Mount);
         }
         return [.. output.Values.OrderBy(f => f.Path, StringComparer.Ordinal)];
     }
@@ -573,6 +590,8 @@ public sealed partial class CliSecrets : ICliSecrets
 
     private async Task<(CliSecretInfo Info, CliSecretPutChange Change)> PutNowAsync(string key, CliSecretPut input)
     {
+        var splitName = CliSecretRuleKinds.SplitKey(key).Name;
+        if (CliSecretConstants.IsValidName(splitName) && _mountHost?.MountAt(splitName) is { } mountId) return await PutMountedAsync(mountId, key, input);
         var plan = PreparePut(key, input);
         return await CommitAsync(key, plan.Existing, plan.Type, plan.Managed, input, plan.Changed ? plan.Content : null, plan.BaseRecord);
     }
@@ -764,6 +783,13 @@ public sealed partial class CliSecrets : ICliSecrets
     private async Task<bool> DeleteNowAsync(string key)
     {
         var (name, environment) = CliSecretRuleKinds.SplitKey(key);
+        if (_mountHost?.MountAt(name) is { } mountId)
+        {
+            if (environment != null || !_records.ContainsKey(name)) return false;
+            var done = await _mountHost.RemoveSecretAsync(mountId, name);
+            if (done) _options.Usage?.Forget(name);
+            return done;
+        }
         // Deleting a secret deletes its values of every environment
         if (environment == null)
             foreach (var env in _envIndex.GetValueOrDefault(name) ?? [])
@@ -835,6 +861,7 @@ public sealed partial class CliSecrets : ICliSecrets
     public Task<CliSecretVersionPage> VersionsAsync(string name, int? page = null, int? size = null)
     {
         if (!_records.TryGetValue(name, out var record)) throw new CliSecretNotFoundException($"no secret {name}");
+        if (record.Mount != null) return MountedVersionsAsync(record, page, size);
         var type = record.Type ?? CliSecretTypes.Text;
         var chain = new List<(CliSecretHistoryEntry Entry, string? Sealed, bool Current)> { (HistoryEntryOf(record), _values.GetValueOrDefault(name), true) };
         chain.AddRange((record.History ?? []).Select(e => (e, TryOpen(name, e), false)));
@@ -859,6 +886,7 @@ public sealed partial class CliSecrets : ICliSecrets
 
     public Task<string> RevealVersionAsync(string name, long version, string? field = null)
     {
+        if (_records.TryGetValue(name, out var mounted) && mounted.Mount != null) return RevealMountedVersionAsync(mounted, version, field);
         var (record, sealedText) = OpenVersion(name, version);
         var type = record.Type ?? CliSecretTypes.Text;
         var value = type == CliSecretTypes.Text ? (field == null ? sealedText : null) : CliSecretTypeContent.Read(type, sealedText, field);
@@ -867,6 +895,7 @@ public sealed partial class CliSecrets : ICliSecrets
 
     public Task<CliSecretInfo> RestoreAsync(string name, long version, CliSecretSetOptions? options = null) => Write(async () =>
     {
+        if (_records.TryGetValue(name, out var mounted) && mounted.Mount != null) return await RestoreMountedAsync(mounted, version, options);
         var (record, sealedText) = OpenVersion(name, version);
         var type = record.Type ?? CliSecretTypes.Text;
         var fields = CliSecretTypeContent.FieldsOfSealed(type, sealedText)
@@ -883,6 +912,7 @@ public sealed partial class CliSecrets : ICliSecrets
     public Task DeleteVersionAsync(string name, long version) => Write(async () =>
     {
         if (!_records.TryGetValue(name, out var record)) throw new CliSecretNotFoundException($"no secret {name}");
+        if (record.Mount != null) throw new CliSecretException("mounted", $"{name} is in the mount {record.Mount}: versions are deleted in the backend");
         if (version == record.Version) throw new CliSecretValueException("the current version cannot be deleted");
         var before = record.History ?? [];
         var history = before.Where(h => h.Version != version).ToList();
@@ -919,6 +949,11 @@ public sealed partial class CliSecrets : ICliSecrets
         foreach (var record in _records.Values)
         {
             if (visible != null && !visible(record)) continue;
+            if (record.Mount != null)
+            {
+                if (!Served(KeyOf(record))) unreadable++;
+                continue;
+            }
             if (!_values.ContainsKey(KeyOf(record))) unreadable++;
             else if (kid != null && (record.Kid != kid || (record.History ?? []).Any(h => h.Kid != kid && _keys.Keys.ContainsKey(h.Kid)))) needsRekey++;
         }
@@ -934,6 +969,7 @@ public sealed partial class CliSecrets : ICliSecrets
         int rewrapped = 0, unreadable = 0;
         foreach (var record in _records.Values.ToList())
         {
+            if (record.Mount != null) continue;
             if (!_values.ContainsKey(KeyOf(record))) { unreadable++; continue; }
             var next = record;
             if (record.Kid != kid) next = CliSecretCrypto.Rewrap(record, _keys.Keys, key);
@@ -987,6 +1023,8 @@ public sealed partial class CliSecrets : ICliSecrets
         private void MustOwn(string name)
         {
             if (vault._records.TryGetValue(name, out var existing) && (existing.Owner != pluginId || existing.Managed)) throw new CliSecretScopeException(name);
+            // A new name is not inside a mount (that writes to an outside backend)
+            if (existing == null && vault._mountHost?.MountAt(name) != null) throw new CliSecretScopeException(name);
         }
 
         public Task<string?> GetAsync(string name, string? field = null) => Task.FromResult(Get(name, field));

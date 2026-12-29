@@ -5,8 +5,8 @@ using Qodalis.Cli.Security;
 
 namespace Qodalis.Cli.Secrets;
 
-/// <summary>Where a secret is used: a setting (<c>provider/section/key</c>) or a connection.</summary>
-public sealed record CliSecretUse(string Kind, string? Provider = null, string? Section = null, string? Key = null, string? Connection = null)
+/// <summary>Where a secret is used: a setting (<c>provider/section/key</c>), a connection or a mount.</summary>
+public sealed record CliSecretUse(string Kind, string? Provider = null, string? Section = null, string? Key = null, string? Connection = null, string? Mount = null)
 {
     public JsonObject ToJson()
     {
@@ -15,6 +15,7 @@ public sealed record CliSecretUse(string Kind, string? Provider = null, string? 
         if (Section != null) o["section"] = Section;
         if (Key != null) o["key"] = Key;
         if (Connection != null) o["connection"] = Connection;
+        if (Mount != null) o["mount"] = Mount;
         return o;
     }
 }
@@ -49,6 +50,12 @@ public sealed class CliSecretsApi
 
     /// <summary>At most 3 exports an hour per person (spec 1b.7); the commands go through the same limit.</summary>
     public Qodalis.Cli.Connections.CliActorRateLimit Exports { get; set; } = new(3, TimeSpan.FromHours(1));
+
+    /// <summary>The mounts of external backends (spec 1b.8); null until the vault started.</summary>
+    public CliSecretMounts? Mounts => _runtime.Mounts;
+
+    /// <summary>The limit of the mount test routes per caller (default 10 a minute), shared with the commands.</summary>
+    public Qodalis.Cli.Connections.CliActorRateLimit MountTests { get; set; } = new(10, TimeSpan.FromMinutes(1));
 
     /// <summary>At most 20 tries an hour at opening an export file (a passphrase cannot be guessed here).</summary>
     public Qodalis.Cli.Connections.CliActorRateLimit Openings { get; set; } = new(20, TimeSpan.FromHours(1));
@@ -128,6 +135,7 @@ public sealed class CliSecretsApi
     /// <summary>A secret as the API shows it (the key order of a second-round record; never a value).</summary>
     public static JsonObject InfoJson(CliSecretInfo info)
     {
+        if (info.Mount != null) return MountedInfoJson(info);
         var o = new JsonObject
         {
             ["name"] = info.Name,
@@ -160,6 +168,41 @@ public sealed class CliSecretsApi
         if (info.RotationDueAt != null) o["rotationDueAt"] = info.RotationDueAt;
         if (info.LastUsedAt != null) o["lastUsedAt"] = info.LastUsedAt;
         if (info.Fallback) o["fallback"] = true;
+        return o;
+    }
+
+    /// <summary>A mounted secret: the order of the record the mount makes (Node: the record is spread over its mount flags).</summary>
+    private static JsonObject MountedInfoJson(CliSecretInfo info)
+    {
+        var o = new JsonObject
+        {
+            ["name"] = info.Name,
+            ["owner"] = info.Owner,
+            ["managed"] = info.Managed,
+            ["version"] = info.Version,
+            ["createdAt"] = info.CreatedAt,
+            ["updatedAt"] = info.UpdatedAt,
+            ["rotatedAt"] = info.RotatedAt,
+            ["kid"] = info.Kid,
+            ["type"] = info.Type,
+            ["fields"] = new JsonArray([.. info.Fields.Select(f => (JsonNode?)JsonValue.Create(f))]),
+            ["mount"] = info.Mount,
+        };
+        if (info.Description != null) o["description"] = info.Description;
+        if (info.Certificate is { } c)
+            o["certificate"] = new JsonObject { ["subject"] = c.Subject, ["issuer"] = c.Issuer, ["notBefore"] = c.NotBefore, ["notAfter"] = c.NotAfter, ["fingerprint256"] = c.Fingerprint256 };
+        if (info.File is { } f) o["file"] = new JsonObject { ["fileName"] = f.FileName, ["contentType"] = f.ContentType, ["size"] = f.Size };
+        if (info.ExpiresAt != null) o["expiresAt"] = info.ExpiresAt;
+        if (info.RotateEveryDays != null) o["rotateEveryDays"] = info.RotateEveryDays;
+        if (info.Missing) o["missing"] = true;
+        o["readable"] = info.Readable;
+        if (info.Stale) o["stale"] = true;
+        if (info.MountReadOnly) o["mountReadOnly"] = true;
+        if (info.Environments != null) o["environments"] = new JsonArray([.. info.Environments.Select(e => (JsonNode?)JsonValue.Create(e))]);
+        o["onExpiry"] = info.OnExpiry;
+        o["status"] = info.Status;
+        if (info.RotationDueAt != null) o["rotationDueAt"] = info.RotationDueAt;
+        if (info.LastUsedAt != null) o["lastUsedAt"] = info.LastUsedAt;
         return o;
     }
 

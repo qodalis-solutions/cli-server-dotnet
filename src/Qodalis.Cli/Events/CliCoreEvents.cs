@@ -48,9 +48,9 @@ internal static class CliCoreEvents
             schema: F("origin", "namespace", "keys", "tags", "prefixes", "all", "pending"),
             sample: JsonNode.Parse("""{"origin":"instance-1","namespace":"users","keys":["users:principal:s1"]}""")!.AsObject())
         // Another copy changed a secret: this copy reads the vault again (the name and what happened, never a value); never shown to a socket, never kept
-        .Add("secrets:changed", "A secret was set or deleted: the other copies read the vault again (the name, never the value)", "Secrets", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
+        .Add("secrets:changed", "A secret was set or deleted, or a mount of an external backend was created, changed or removed (kind mount): the other copies read the vault again (the name, never the value)", "Secrets", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
             schema: F("name", "change", "origin"),
-            sample: JsonNode.Parse("""{"name":"db:password","change":"set","origin":"instance-1"}""")!.AsObject())
+            sample: JsonNode.Parse("""{"name":"db:password","change":"set","kind":"value","origin":"instance-1"}""")!.AsObject())
         // A secret expired, is overdue for rotation or is due soon: once for each change of its state (the name and the state, never the value)
         .Add("secrets:expiring", "A secret expired, is overdue for rotation or is due soon: published once for each change of its state (the name and the state, never the value)", "Secrets", audience: P("secrets:admin"), triggers: false,
             schema: F("name", "status", "at"),

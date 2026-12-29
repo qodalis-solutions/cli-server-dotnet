@@ -52,6 +52,7 @@
         <ProjectReference Include="../plugins/cache-redis/Qodalis.Cli.Plugin.Cache.Redis.csproj" />
         <ProjectReference Include="../plugins/messaging-smtp/Qodalis.Cli.Plugin.Messaging.Smtp.csproj" />
         <ProjectReference Include="../plugins/messaging-resend/Qodalis.Cli.Plugin.Messaging.Resend.csproj" />
+        <ProjectReference Include="../plugins/secrets-hashicorp/Qodalis.Cli.Plugin.Secrets.HashiCorp.csproj" />
         <ProjectReference Include="../plugins/messaging-fcm/Qodalis.Cli.Plugin.Messaging.Fcm.csproj" />
         <ProjectReference Include="../plugins/messaging-telegram/Qodalis.Cli.Plugin.Messaging.Telegram.csproj" />
         <ProjectReference Include="../plugins/config-efcore/Qodalis.Cli.Plugin.Config.EfCore.csproj" />

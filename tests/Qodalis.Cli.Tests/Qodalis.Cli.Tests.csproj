@@ -102,6 +102,7 @@
     <ProjectReference Include="..\..\plugins\reports-xlsx\Qodalis.Cli.Plugin.Reports.Xlsx.csproj" />
     <ProjectReference Include="..\..\plugins\identity\Qodalis.Cli.Plugin.Identity.csproj" />
     <ProjectReference Include="..\..\plugins\identity-github\Qodalis.Cli.Plugin.Identity.GitHub.csproj" />
+    <ProjectReference Include="..\..\plugins\secrets-hashicorp\Qodalis.Cli.Plugin.Secrets.HashiCorp.csproj" />
     <ProjectReference Include="..\..\plugins\reports-pdf\Qodalis.Cli.Plugin.Reports.Pdf.csproj" />
     <ProjectReference Include="..\..\plugins\reports-efcore\Qodalis.Cli.Plugin.Reports.EfCore.csproj" />
     <ProjectReference Include="..\..\plugins\data-explorer-efcore\Qodalis.Cli.Plugin.DataExplorer.EfCore.csproj" />

@@ -55,6 +55,12 @@ public sealed class CliConfigSettingDefinition
     /// <summary>Shown under a collapsed "Advanced" at the end.</summary>
     public bool Advanced { get; init; }
 
+    /// <summary>
+    /// Names where the credentials of a connection or a secret mount are sent (an address, a host, a port, a region, an endpoint). When such a field of a saved record changes,
+    /// the credentials stored with it are not reused: the request must carry them again.
+    /// </summary>
+    public bool Endpoint { get; init; }
+
     /// <summary>Shown only while a setting of the same section has a value; a hidden setting is not required and keeps its stored value.</summary>
     public CliConfigVisibleWhen? VisibleWhen { get; init; }
 
