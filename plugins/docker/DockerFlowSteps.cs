@@ -29,9 +29,9 @@ public sealed class DockerFlowSteps(Func<DockerService> service) : IFlowStepProv
             ["type"] = "object",
             ["properties"] = new JsonObject
             {
-                ["container"] = new JsonObject { ["type"] = "string", ["title"] = "Container", ["description"] = "Its name or id", ["format"] = "docker-container" },
+                ["container"] = new JsonObject { ["type"] = "string", ["title"] = "Container", ["description"] = "Its name or id", ["format"] = "docker-container", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("docker.containers", allowCustom: true, paramsFrom: new Dictionary<string, string> { ["host"] = "host" }) },
                 ["action"] = new JsonObject { ["type"] = "string", ["title"] = "Action", ["enum"] = new JsonArray([.. Actions.Select(a => (JsonNode?)JsonValue.Create(a))]), ["default"] = "restart" },
-                ["host"] = new JsonObject { ["type"] = "string", ["title"] = "Docker host", ["description"] = "A host of the plugin (default: the local one)" },
+                ["host"] = new JsonObject { ["type"] = "string", ["title"] = "Docker host", ["description"] = "A host of the plugin (default: the local one)", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("docker.hosts") },
             },
             ["required"] = new JsonArray("container", "action"),
         },

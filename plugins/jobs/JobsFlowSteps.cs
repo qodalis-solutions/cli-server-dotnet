@@ -38,7 +38,7 @@ public sealed class JobsFlowSteps(ICliJobScheduler scheduler, ICliJobStorageProv
             ["properties"] = new JsonObject
             {
                 // `format: job`: the Console offers the server's jobs (GET /api/v1/qcli/jobs, ids and names), so jobs added at runtime are listed too
-                ["job"] = new JsonObject { ["type"] = "string", ["title"] = "Job", ["description"] = "The job to start (its id or name)", ["format"] = "job" },
+                ["job"] = new JsonObject { ["type"] = "string", ["title"] = "Job", ["description"] = "The job to start (its id or name)", ["format"] = "job", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("jobs") },
                 ["params"] = new JsonObject { ["type"] = "object", ["title"] = "Parameters", ["description"] = "The values of the job's parameters (templates are rendered); the defaults fill the rest" },
                 ["wait"] = new JsonObject { ["type"] = "boolean", ["title"] = "Wait for the run", ["description"] = "End when the job run has finished; fail when it fails", ["default"] = false },
             },

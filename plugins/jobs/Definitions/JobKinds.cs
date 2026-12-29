@@ -7,7 +7,7 @@ namespace Qodalis.Cli.Plugin.Jobs.Definitions;
 /// <param name="Group">The step type's group; null for the built-in kinds.</param>
 /// <param name="RequiredPermissions">What a job of this kind must be allowed to do: the Console adds it to the job's permissions when the kind is chosen.</param>
 /// <param name="ConfigSchema">The JSON Schema subset of the kind's settings; property names are the keys of <c>run</c> (of <c>run.with</c> for a flows step type).</param>
-public sealed record JobKindInfo(string Type, string Title, string? Group, IReadOnlyList<string> RequiredPermissions, JsonObject ConfigSchema, bool Available)
+public sealed record JobKindInfo(string Type, string Title, string? Group, IReadOnlyList<string> RequiredPermissions, JsonObject ConfigSchema, bool Available, bool Secrets = false)
 {
     public JsonObject ToJson()
     {
@@ -16,6 +16,8 @@ public sealed record JobKindInfo(string Type, string Title, string? Group, IRead
         o["requiredPermissions"] = new JsonArray([.. RequiredPermissions.Select(p => (JsonNode?)JsonValue.Create(p))]);
         o["configSchema"] = ConfigSchema.DeepClone();
         o["available"] = Available;
+        // The kind's settings may read {{ secrets.NAME }} (the Console then offers the server's secrets); only with the flows plugin
+        if (Secrets) o["secrets"] = true;
         return o;
     }
 }
@@ -53,12 +55,13 @@ public static class JobKinds
     /// </summary>
     public static List<JobKindInfo> Of(bool flowsInstalled, IReadOnlyList<RunActionCatalogEntry>? steps = null)
     {
-        var kinds = new List<JobKindInfo> { Command, Http, FlowKind(flowsInstalled) };
+        // The two kinds that send a value out of the process read `secrets` once the flows plugin is there
+        var kinds = new List<JobKindInfo> { Command with { Secrets = flowsInstalled }, Http with { Secrets = flowsInstalled }, FlowKind(flowsInstalled) };
         if (flowsInstalled)
             foreach (var step in steps ?? [])
             {
                 if (!step.Available || !JobDefinitionModel.IsActionKind(step.Type, step.Ports)) continue;
-                kinds.Add(new JobKindInfo(step.Type, step.Title, step.Group, step.RequiredPermissions, step.ConfigSchema, true));
+                kinds.Add(new JobKindInfo(step.Type, step.Title, step.Group, step.RequiredPermissions, step.ConfigSchema, true, step.Secrets));
             }
         return kinds;
     }

@@ -13,7 +13,8 @@ public sealed record FlowStepCatalogEntry(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] JsonObject? OutputSchema,
     IReadOnlyList<string> RequiredPermissions, bool Available,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? UnavailableReason, string Plugin,
-    [property: System.Text.Json.Serialization.JsonPropertyName("actionPermissions"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? ActionPermissions = null);
+    [property: System.Text.Json.Serialization.JsonPropertyName("actionPermissions"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? ActionPermissions = null,
+    [property: System.Text.Json.Serialization.JsonPropertyName("secrets"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Secrets = null);
 
 /// <summary>The step types flows can use: the built-in ones, and those plugins and the host add.</summary>
 public sealed class FlowStepRegistry
@@ -114,7 +115,7 @@ public sealed class FlowStepRegistry
             _catalog = all
                 .Select(x => new FlowStepCatalogEntry(
                     x.Step.Type, x.Step.Title, x.Step.Group, x.Step.Icon, x.Step.Description, Ports(x.Step.Type), x.Step.ConfigSchema, x.Step.OutputSchema,
-                    [.. x.Step.RequiredPermissions], x.Step.Available?.Invoke() ?? true, x.Step.UnavailableReason?.Invoke(), x.Plugin, x.Step.ActionPermissions is { } ap ? [.. ap] : null))
+                    [.. x.Step.RequiredPermissions], x.Step.Available?.Invoke() ?? true, x.Step.UnavailableReason?.Invoke(), x.Plugin, x.Step.ActionPermissions is { } ap ? [.. ap] : null, x.Step.Secrets ? true : null))
                 .OrderBy(e => e.Group, StringComparer.Ordinal).ThenBy(e => e.Type, StringComparer.Ordinal)
                 .ToArray();
             _catalogSignature = signature;
@@ -155,6 +156,8 @@ public static class FlowBuiltInSteps
         return o;
     }
 
+    private static JsonObject EventTypes() => FlowSchemaChoices.Of("event-types", allowCustom: true);
+
     private static JsonArray Arr(params string[] items) => new([.. items.Select(i => (JsonNode?)JsonValue.Create(i))]);
 
     /// <summary>The <c>cache</c> option of <c>action.http</c> (GET) and <c>action.command</c> (contract 35.6): the key is a template, the entry lives <c>ttlSeconds</c>.</summary>
@@ -188,12 +191,12 @@ public static class FlowBuiltInSteps
                 ("inputSchema", J(("type", "object"), ("title", "Input schema"), ("description", "The schema (subset) the run input is checked against; not together with parameters"))))));
         Trigger("trigger.event", "Event", "⚡", "Starts when a matching event is published and the filter is true",
             Obj(Props(
-                ("event", Str("Event", J(("format", "event-type"), ("description", "An exact event type, or `ns:*`")))),
+                ("event", Str("Event", J(("format", "event-type"), ("choices", EventTypes()), ("description", "An exact event type, or `ns:*`")))),
                 ("filter", Str("Filter", J(("format", "expression"), ("description", "An expression over { event, data, id, timestamp, source }"))))), "event"));
         Trigger("trigger.schedule", "Schedule", "⏰", "Starts when the time comes (needs the jobs plugin)",
             Obj(Props(
                 ("cron", Str("Cron", J(("format", "cron"), ("description", "5 fields: minute hour day-of-month month day-of-week")))),
-                ("timeZone", Str("Time zone", J(("format", "time-zone"), ("description", "An IANA time zone, UTC by default")))),
+                ("timeZone", Str("Time zone", J(("format", "time-zone"), ("choices", FlowSchemaChoices.Of("time-zones", allowCustom: true)), ("description", "An IANA time zone, UTC by default")))),
                 ("input", J(("type", "object"), ("title", "Input"), ("description", "Fixed values passed to every run as trigger.input (the run also gets scheduledAt)")))), "cron"),
             scheduleAvailable);
 
@@ -242,12 +245,12 @@ public static class FlowBuiltInSteps
             Obj(Props(("status", J(("type", "integer"))), ("headers", J(("type", "object"))), ("body", new JsonObject()), ("truncated", J(("type", "boolean"))), ("cached", CachedOutput()))), permissions: ["http:request"], secrets: true);
         Step("cache.invalidate", "Invalidate the cache", "action", "🧹", "Deletes cache entries of a namespace by tag and by key: `flows.steps` (the results kept by the `cache` option of steps) or a namespace named in the plugin option `cacheNamespaces`. At most 50 tags and 50 keys; the flow must grant flows:cache", ["out"],
             Obj(Props(
-                ("namespace", Str("Namespace", J(("verbatim", true), ("description", "flows.steps, or a namespace of the option cacheNamespaces; written out, not a template")))),
+                ("namespace", Str("Namespace", J(("verbatim", true), ("choices", FlowSchemaChoices.Of("flows.cache-namespaces")), ("description", "flows.steps, or a namespace of the option cacheNamespaces; written out, not a template")))),
                 ("tags", J(("type", "array"), ("title", "Tags"), ("description", "Tags of the namespace; every entry with one is deleted (at most 50)"), ("items", J(("type", "string"))))),
                 ("keys", J(("type", "array"), ("title", "Keys"), ("description", "Keys of the namespace (at most 50)"), ("items", J(("type", "string")))))), "namespace"),
             Obj(Props(("namespace", J(("type", "string"))), ("deleted", J(("type", "integer"))))), permissions: ["flows:cache"]);
         Step("action.publishEvent", "Publish an event", "action", "📣", "Publishes an event on the server's bus (source `flows`)", ["out"],
-            Obj(Props(("event", Str("Event", J(("format", "event-type")))), ("data", J(("type", "object"), ("title", "Data"))),
+            Obj(Props(("event", Str("Event", J(("format", "event-type"), ("choices", EventTypes())))), ("data", J(("type", "object"), ("title", "Data"))),
                 ("delaySeconds", J(("type", "number"), ("title", "Delay (seconds)"), ("description", "Deliver the event after this many seconds, at most 7 days; it waits in the scheduled events store")))), "event"),
             Obj(Props(("id", J(("type", "string"))), ("notBefore", J(("type", "string"))))), permissions: ["events:publish"]);
         Step("action.notify", "Notify", "action", "🔔", "Creates a system notification with the key `flows:<flowId>:<nodeId>`", ["out"],
@@ -256,7 +259,7 @@ public static class FlowBuiltInSteps
                 ("title", Str("Title")),
                 ("message", Str("Message", J(("format", "multiline")))),
                 ("link", Str("Link")),
-                ("requiredPermission", Str("Required permission", J(("format", "permission"))))), "title", "message"),
+                ("requiredPermission", Str("Required permission", J(("format", "permission"), ("choices", FlowSchemaChoices.Of("permissions", allowCustom: true)))))), "title", "message"),
             Obj(Props(("key", J(("type", "string"))))));
 
         Step("action.log", "Write to the log", "action", "📜", "Writes a line to the server log (source flows) and to the run's step row", ["out"],
@@ -266,14 +269,14 @@ public static class FlowBuiltInSteps
                 ("data", J(("type", "object"), ("title", "Data"), ("description", "Values to log with the message; strings are templates")))), "message"),
             Obj(Props(("level", J(("type", "string"))), ("message", J(("type", "string"))), ("data", J(("type", "object"))))), inline: true);
         Step("control.subflow", "Run a flow", "control", "🔁", "Starts another flow with this input. With `wait` (default) the step ends with that run's output, or fails with `subflow_failed`; cancelling this run cancels it. Counts against the depth limit of flows that start flows", ["out"],
-            Obj(Props(("flow", Str("Flow", J(("format", "flow")))), ("input", J(("type", "object"), ("title", "Input"), ("description", "Strings are templates"))), ("wait", J(("type", "boolean"), ("title", "Wait"), ("default", true)))), "flow"),
+            Obj(Props(("flow", Str("Flow", J(("format", "flow"), ("choices", FlowSchemaChoices.Of("flows"))))), ("input", J(("type", "object"), ("title", "Input"), ("description", "Strings are templates"))), ("wait", J(("type", "boolean"), ("title", "Wait"), ("default", true)))), "flow"),
             J(("type", "object")), permissions: ["flows:run"]);
         Step("control.loop", "For each", "control", "🔂", "Goes through a list, one item at a time: leaves by `each` with `vars.<as>` and `vars.<as>_index` set (lead the body back to this step), then by `done` with `{ count }`. At most 1,000 items; every pass counts toward the run's step limit", ["each", "done"],
             Obj(Props(("items", Str("Items", J(("format", "expression"), ("description", "An expression giving a list")))), ("as", Str("Variable", J(("description", "The variable name of the current item (default item)"), ("default", "item"))))), "items"),
             Obj(Props(("index", J(("type", "integer"))), ("count", J(("type", "integer"))))), inline: true);
         Step("control.waitForEvent", "Wait for an event", "control", "📡", "Waits until an event matches (a type or `ns:*`, the `match` values and the filter, an expression over `event`), at most `timeout` (30 days at most); then leaves by `out` with `{ event }`, or by `timeout`", ["out", "timeout"],
             Obj(Props(
-                ("event", Str("Event", J(("format", "event-type"), ("description", "An exact event type, or `ns:*`")))),
+                ("event", Str("Event", J(("format", "event-type"), ("choices", EventTypes()), ("description", "An exact event type, or `ns:*`")))),
                 ("match", J(("type", "object"), ("title", "Match"), ("description", "Event paths and the values they must equal, for example data.jobId: abc; the values are templates rendered when the wait starts, compared by equality when an event arrives"), ("additionalProperties", true))),
                 ("filter", Str("Filter", J(("format", "event-filter"), ("description", "An expression over { event: { type, id, data, timestamp, source }, data }; written without braces")))),
                 ("timeout", Str("Timeout", J(("format", "duration"), ("description", "How long to wait, for example 30m or 2d (at most 30 days)"))))), "event", "timeout"),

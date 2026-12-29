@@ -28,9 +28,9 @@ public sealed class ReportsFlowSteps(Func<ReportsService> service) : IFlowStepPr
             ["type"] = "object",
             ["properties"] = new JsonObject
             {
-                ["report"] = new JsonObject { ["type"] = "string", ["title"] = "Report", ["description"] = "The report id", ["format"] = "report" },
+                ["report"] = new JsonObject { ["type"] = "string", ["title"] = "Report", ["description"] = "The report id", ["format"] = "report", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("reports") },
                 ["parameters"] = new JsonObject { ["type"] = "object", ["title"] = "Parameters", ["description"] = "The report's parameters (a date range as { from, to } or a preset); templates are rendered" },
-                ["format"] = new JsonObject { ["type"] = "string", ["title"] = "Format", ["description"] = "csv, xlsx or pdf, as the server offers; leave empty for the run only" },
+                ["format"] = new JsonObject { ["type"] = "string", ["title"] = "Format", ["description"] = "csv, xlsx or pdf, as the server offers; leave empty for the run only", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("reports.formats") },
                 ["wait"] = new JsonObject
                 {
                     ["type"] = "boolean", ["title"] = "Wait", ["default"] = true,

@@ -29,3 +29,7 @@ The message record and the log keep `attachments: [{ name, contentType, size }]`
 ## Health
 
 Every provider that reaches outside the process (every type but `console` and `capture`) is listed in the server's health list at start as `messaging:<provider id>` (name `Messaging: <id>`, description `<type> provider`): `unknown` until its first send, `ok` after a send the provider accepted, `failing` after a temporary error (a permanent one is about the message, not the provider). The entry leaves the list when the provider is deleted or the plugin stops.
+
+## Choices
+
+`messaging.templates` (template keys with their channels) and `messaging.channels` (email, sms, push, chat with the providers that send on them; a channel without one carries the badge `no provider`) for `messaging:send`, `messaging:manage` or `messaging:admin`.

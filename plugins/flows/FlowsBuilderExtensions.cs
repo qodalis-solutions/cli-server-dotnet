@@ -1,3 +1,4 @@
+using Qodalis.Cli.Abstractions.Config;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -33,6 +34,32 @@ public static class FlowsBuilderExtensions
     /// cli.AddFlows(f =&gt; f.SetSecrets(new Dictionary&lt;string, string&gt; { ["API_KEY"] = "..." }).AddStep(myStep));
     /// </code>
     /// </example>
+    /// <summary>
+    /// The lists forms and flow steps pick from: <c>flows</c> (a flow by name, for <c>flows:read</c>) and <c>flows.cache-namespaces</c> (the namespaces the
+    /// <c>cache.invalidate</c> step may name: <c>flows.steps</c> and the option <c>cacheNamespaces</c>; for who edits flows).
+    /// </summary>
+    private static void AddChoices(CliBuilder builder, FlowsServiceSettings settings)
+    {
+        builder.AddChoiceProvider("flows", async request =>
+        {
+            if (builder.RuntimeServices?.GetService<FlowsService>() is not { } service) return [];
+            var caller = new CliPrincipal(request.Caller?.Caller?.UserId ?? "system", request.Caller?.Caller?.UserName ?? "system", request.Caller == null ? ["*"] : [.. request.Caller.Caller?.Permissions ?? []]);
+            var page = await service.ListAsync(caller, new FlowQuery { Page = "1", Size = "50", Q = string.IsNullOrWhiteSpace(request.Q) ? null : request.Q.Trim() });
+            return page.Items.Select(f => new CliConfigChoice
+            {
+                Value = f.Name,
+                Label = string.IsNullOrEmpty(f.Title) ? f.Name : f.Title,
+                Description = string.IsNullOrEmpty(f.Description) ? f.Name : f.Description,
+                Badge = f.Enabled ? null : "disabled",
+            }).ToList();
+        }, new CliChoiceProviderOptions { Permission = [FlowsPermissions.Read], Replace = true });
+        builder.AddChoiceProvider("flows.cache-namespaces", request =>
+        {
+            IReadOnlyList<CliConfigChoice> list = [.. FlowCacheInvalidateStep.Allowed(settings.CacheNamespaces).Select(value => new CliConfigChoice { Value = value })];
+            return Task.FromResult(list);
+        }, new CliChoiceProviderOptions { Permission = [FlowsPermissions.Edit, FlowsPermissions.Cache, FlowsPermissions.Admin, "config:read"], Replace = true });
+    }
+
     public static CliBuilder AddFlows(this CliBuilder builder, Action<CliFlowsBuilder>? configure = null)
     {
         if (builder.Services.Any(d => d.ServiceType == typeof(FlowsService))) return builder;
@@ -60,6 +87,7 @@ public static class FlowsBuilderExtensions
         if (options.Time != null) builder.Services.Replace(ServiceDescriptor.Singleton(options.Time));
         else builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.AddSingleton(settings);
+        AddChoices(builder, settings);
         if (options.Store != null)
         {
             builder.Services.RemoveAll<IFlowsStore>();

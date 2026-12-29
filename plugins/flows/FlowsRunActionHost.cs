@@ -41,7 +41,7 @@ internal sealed class FlowsRunActionHost(FlowsService flows, FlowStepRegistry re
     public bool Matches(string expression, JsonNode? context) => flows.Matches(expression, context);
 
     public IReadOnlyList<RunActionCatalogEntry> Catalog() =>
-        [.. registry.Catalog().Select(e => new RunActionCatalogEntry(e.Type, e.Title, e.Group, e.Ports, e.Available, e.RequiredPermissions, e.ConfigSchema))];
+        [.. registry.Catalog().Select(e => new RunActionCatalogEntry(e.Type, e.Title, e.Group, e.Ports, e.Available, e.RequiredPermissions, e.ConfigSchema, e.Secrets == true))];
 
     public RunSecretScope? SecretScope()
     {

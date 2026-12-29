@@ -38,9 +38,9 @@ public sealed class UsersFlowSteps(Func<IUserStore> users, Func<IGroupStore> gro
                     ["type"] = "object", ["title"] = "Who", ["description"] = "users (ids or names), groups and permission",
                     ["properties"] = new JsonObject
                     {
-                        ["users"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" } },
-                        ["groups"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" } },
-                        ["permission"] = new JsonObject { ["type"] = "string", ["format"] = "permission" },
+                        ["users"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("users", allowCustom: true) },
+                        ["groups"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("groups") },
+                        ["permission"] = new JsonObject { ["type"] = "string", ["format"] = "permission", ["choices"] = Qodalis.Cli.Abstractions.Flows.FlowSchemaChoices.Of("permissions", allowCustom: true) },
                     },
                 },
                 ["title"] = new JsonObject { ["type"] = "string", ["title"] = "Title" },

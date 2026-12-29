@@ -156,6 +156,25 @@ public sealed class FlowsPluginSteps3dTests
     }
 
     [Fact]
+    public async Task DatabasesQuery_AnEmptyConnectionRunsOnTheDefaultSqlConnection_TheInputPicksFromConnections()
+    {
+        await using var rig = await DatabasesRig.StartAsync();
+        var sp = rig.Services;
+        var entry = Entry(sp, "databases.query");
+        Assert.True(entry.Secrets);
+        var connection = entry.ConfigSchema["properties"]!["connection"]!;
+        Assert.Equal("""{"provider":"connections","params":{"kind":"sql"}}""", connection["choices"]!.ToJsonString());
+        Assert.Equal("""["sql"]""", entry.ConfigSchema["required"]!.ToJsonString());
+        var empty = await RunFlowAsync(sp, "q-default", Single("databases.query", """{"connection":"","sql":"SELECT id FROM orders ORDER BY id"}""", "databases:query"));
+        Assert.Equal(3, (int)empty.Output!["rowCount"]!);
+        var missing = await RunFlowAsync(sp, "q-default2", Single("databases.query", """{"sql":"SELECT id FROM orders ORDER BY id"}""", "databases:query"));
+        Assert.Equal(3, (int)missing.Output!["rowCount"]!);
+        var unknown = await RunFlowAsync(sp, "q-nope", Single("databases.query", """{"connection":"nope","sql":"SELECT 1"}""", "databases:query"));
+        Assert.Equal("config_error", (string?)unknown.Output?["error"]);
+        Assert.Contains("unknown database: nope", unknown.Output!.ToJsonString());
+    }
+
+    [Fact]
     public async Task DatabasesQuery_RefusesWritesAndSecondStatementsUnlessWriteIsOn_UnknownDatabasesMissingParametersAndABadMaxRows()
     {
         await using var rig = await DatabasesRig.StartAsync();

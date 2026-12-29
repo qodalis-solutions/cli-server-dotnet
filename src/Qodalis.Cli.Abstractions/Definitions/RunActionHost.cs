@@ -6,7 +6,7 @@ namespace Qodalis.Cli.Definitions;
 
 /// <summary>A step type of the flows registry as a job (or a custom action) may run it.</summary>
 /// <param name="Group">The step type's group (<c>action</c>, <c>messaging</c>, ...).</param>
-public sealed record RunActionCatalogEntry(string Type, string Title, string Group, IReadOnlyList<string> Ports, bool Available, IReadOnlyList<string> RequiredPermissions, JsonObject ConfigSchema);
+public sealed record RunActionCatalogEntry(string Type, string Title, string Group, IReadOnlyList<string> Ports, bool Available, IReadOnlyList<string> RequiredPermissions, JsonObject ConfigSchema, bool Secrets = false);
 
 /// <summary>The secrets a template may read (<c>{{ secrets.x }}</c>) and the function that masks them in text.</summary>
 public sealed record RunSecretScope(Func<string, string?> Resolve, Func<string, string> Mask);

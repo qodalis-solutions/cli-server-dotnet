@@ -16,6 +16,21 @@ public sealed partial class MessagingService
         UpdatedAt = t.IsDefault ? null : t.UpdatedAt, UpdatedBy = t.UpdatedBy, IsDefault = t.IsDefault,
     };
 
+    /// <summary>The template keys (defaults and stored), one per key with the channels it has: what a form picks from (the caller's permission is checked by the choice provider).</summary>
+    public async Task<IReadOnlyList<(string Key, IReadOnlyList<string> Channels)>> TemplateChoicesAsync(CancellationToken ct = default)
+    {
+        var keys = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+        foreach (var d in _defaults.Values) (keys.TryGetValue(d.Key, out var set) ? set : keys[d.Key] = new SortedSet<string>(StringComparer.Ordinal)).Add(d.Channel);
+        foreach (var o in await Store.ListTemplatesAsync(ct)) (keys.TryGetValue(o.Key, out var set) ? set : keys[o.Key] = new SortedSet<string>(StringComparer.Ordinal)).Add(o.Channel);
+        return [.. keys.Select(k => (k.Key, (IReadOnlyList<string>)[.. k.Value]))];
+    }
+
+    /// <summary>The channels and the providers that send on them (enabled ones only).</summary>
+    public IReadOnlyList<(string Channel, IReadOnlyList<string> Providers)> ChannelChoices() =>
+        [.. MessageChannels.All.Select(channel => (channel, (IReadOnlyList<string>)[.. _providers
+            .Where(p => (p.Value.Record?.Enabled ?? true) && p.Value.Channels.Contains(channel))
+            .Select(p => p.Key).Order(StringComparer.Ordinal)]))];
+
     public async Task<TemplatePage> ListTemplatesAsync(MessagingCaller caller, int skip, int take, CancellationToken ct = default)
     {
         Require(caller, MessagingPermissions.Manage);

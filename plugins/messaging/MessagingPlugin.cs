@@ -122,6 +122,24 @@ public static class CliBuilderMessagingExtensions
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddSingleton<IMessagingStore, InMemoryMessagingStore>();
         builder.Services.AddSingleton<MessagingService>();
+        // The lists forms and flow steps pick from: the template keys and the channels with their providers, for who may send or manage messages
+        var senders = new[] { MessagingPermissions.Send, MessagingPermissions.Manage, MessagingPermissions.Admin };
+        builder.AddChoiceProvider("messaging.templates", async request =>
+        {
+            if (builder.RuntimeServices?.GetService<MessagingService>() is not { } messaging) return [];
+            return (await messaging.TemplateChoicesAsync()).Select(t => new Qodalis.Cli.Abstractions.Config.CliConfigChoice { Value = t.Key, Description = string.Join(", ", t.Channels) }).ToList();
+        }, new Qodalis.Cli.Abstractions.Config.CliChoiceProviderOptions { Permission = senders, Replace = true });
+        builder.AddChoiceProvider("messaging.channels", request =>
+        {
+            if (builder.RuntimeServices?.GetService<MessagingService>() is not { } messaging) return Task.FromResult<IReadOnlyList<Qodalis.Cli.Abstractions.Config.CliConfigChoice>>([]);
+            IReadOnlyList<Qodalis.Cli.Abstractions.Config.CliConfigChoice> list = [.. messaging.ChannelChoices().Select(c => new Qodalis.Cli.Abstractions.Config.CliConfigChoice
+            {
+                Value = c.Channel,
+                Description = c.Providers.Count > 0 ? string.Join(", ", c.Providers) : null,
+                Badge = c.Providers.Count > 0 ? null : "no provider",
+            })];
+            return Task.FromResult(list);
+        }, new Qodalis.Cli.Abstractions.Config.CliChoiceProviderOptions { Permission = senders, Replace = true });
         builder.Services.AddSingleton<ICliMessaging>(sp => sp.GetRequiredService<MessagingService>());
         builder.Services.AddHostedService<MessagingBackground>();
         // The flow step messaging.send, collected by the flows plugin when it is mounted (this plugin does not reference it)

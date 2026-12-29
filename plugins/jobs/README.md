@@ -411,3 +411,7 @@ none of its own: the `jobs` config provider (history retention) is the scheduler
 ## License
 
 MIT
+
+## Choices
+
+The provider `jobs` lists the jobs by id with the name as label (`jobs:read`); the `jobs.trigger` step's `job` input picks from it. The kinds of `GET /definitions/schema` carry `"secrets": true` for `command`, `http` and the steps that read secrets, once the flows plugin is there.

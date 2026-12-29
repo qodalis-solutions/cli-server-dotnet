@@ -582,6 +582,10 @@ public sealed partial class ReportsService : ICliReports, ICliReportsRegistrar
 
     // ------------------------------------------------------------ capabilities
 
+    /// <summary>The formats the server makes (with their titles) and those only a live worker makes: what a form picks from.</summary>
+    public (IReadOnlyList<(string Format, string Title)> Formats, IReadOnlyList<string> Queued) FormatChoices() =>
+        ([.. _exporters.Values.Select(e => (e.Format, e.Title))], [.. _workerFormats.Where(f => !_exporters.ContainsKey(f)).Order(StringComparer.Ordinal)]);
+
     public IReadOnlyDictionary<string, object?> Capabilities()
     {
         var messaging = Messaging();

@@ -339,6 +339,7 @@ namespace Qodalis.Cli.Extensions
             var assembly = typeof(TasksService).Assembly;
 
             builder.AddInstalledPlugin(assembly);
+            TasksChoices.Add(builder);
             builder.AddEventsOnce(TasksEvents.Source, TasksEvents.Declare);
             builder.AddPermissionsOnce("tasks", p => p.Group("Tasks")
                 .Add(TasksNames.Use, "See the projects you are a member of and work on their tasks (what you may do depends on your role in each project)")
