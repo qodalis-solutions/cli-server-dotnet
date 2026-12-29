@@ -303,7 +303,7 @@ public class JsonFileConfigStore : IQdConfigStore
 
     /// <summary>Stored data from parsed JSON: malformed sections and versions are skipped.</summary>
     /// <summary>
-    /// The sections saved under the provider ids of 3.0.0 (<c>qcli.secrets</c>) move to the new ids (<c>qd.secrets</c>) when the file is read; a section the
+    /// The sections saved under the provider ids of 3.0.0 move to the new ids (<c>qd.secrets</c>) when the file is read; a section the
     /// new id already has wins. The file is rewritten at the next save.
     /// </summary>
     private static Dictionary<string, Dictionary<string, QdConfigStoredSection>> RenamePreviousProviders(Dictionary<string, Dictionary<string, QdConfigStoredSection>> data)

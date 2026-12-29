@@ -335,7 +335,7 @@ public sealed partial class ConsoleMarketplace : IDisposable
         };
     }
 
-    /// <summary>The default data folder below the content root; a <c>qcli-data</c> folder of a 3.0.0 server there is renamed first.</summary>
+    /// <summary>The default data folder below the content root; the data folder of a 3.0.0 server there is renamed first.</summary>
     private static string DefaultContentRootDataDir(string contentRoot)
     {
         var dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(contentRoot, "qd-data"));

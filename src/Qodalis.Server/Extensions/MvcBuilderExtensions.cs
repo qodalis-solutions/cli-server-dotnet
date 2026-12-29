@@ -42,7 +42,7 @@ public static class MvcBuilderExtensions
     /// <returns>The MVC builder for chaining.</returns>
     public static IMvcBuilder AddQd(this IMvcBuilder builder, Action<QdBuilder>? configure = null)
     {
-        // First of all: a server started on a 3.0.0 configuration (an old QCLI_* variable) stops here, before it opens or creates anything
+        // First of all: a server started on a 3.0.0 configuration (an old variable) stops here, before it opens or creates anything
         Qodalis.Server.Upgrade.QdUpgrade.RefuseOldConfiguration();
         var qdBuilder = new QdBuilder(builder.Services);
         // The bus attaches to its transport before every other hosted service of the plugins starts (contract 4.3)

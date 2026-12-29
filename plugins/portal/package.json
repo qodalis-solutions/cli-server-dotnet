@@ -2,7 +2,7 @@
   "name": "qodalis-cli-plugin-portal",
   "version": "1.0.0",
   "private": true,
-  "description": "Fetches the prebuilt portal site embedded by Qodalis.Server.Plugin.Portal when the sibling Console repo (qodalis-console, formerly cli-server-dashboard) is absent",
+  "description": "Fetches the prebuilt portal site embedded by Qodalis.Server.Plugin.Portal when the sibling Console repo (qodalis-console) is absent",
   "license": "MIT",
   "dependencies": {
     "@qodalis/server-portal": "^3.1.0"

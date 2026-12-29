@@ -41,7 +41,7 @@ public sealed class QdServerPluginsOptions
     {
         if (!string.IsNullOrEmpty(dataDir)) return Path.GetFullPath(dataDir);
         if (!string.IsNullOrEmpty(environmentValue)) return Path.GetFullPath(environmentValue);
-        // The default: where a 3.0.0 server kept qcli-data, the folder is renamed once (never when a folder is configured)
+        // The default: where a 3.0.0 server kept its data, the folder is renamed once (never when a folder is configured)
         var resolved = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), DefaultDataDir));
         Qodalis.Server.Upgrade.QdUpgrade.MoveDataFolder(resolved);
         return resolved;
@@ -731,7 +731,7 @@ public sealed partial class QdServerPlugins
             lock (_lock) _states.Add(state);
             try
             {
-                // Built for server 3.0 (it references Qodalis.Cli): left on disk, not loaded, named once by the "failed to load" notification
+                // Built for server 3.0 (it references the server's old assembly): left on disk, not loaded, named once by the "failed to load" notification
                 if (Qodalis.Server.Upgrade.QdPluginUpgrade.BuiltForPreviousVersion(VersionDir(record.Package, record.Version)))
                     throw new InvalidOperationException("built for server 3.0; ask its author for a 3.1 version");
                 var (entry, order) = Prepare(builder, record);
