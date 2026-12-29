@@ -74,15 +74,40 @@ public sealed class ConnectionUpgradeEfTests
     }
 
     [Fact]
-    public async Task OnlyATablePrefixStored_TheDefaultFileIsConverted_AsBefore()
+    public async Task OnlyATablePrefixStored_NothingIsConverted_NoConnectionIsInvented()
     {
         using var rig = await ConnectionsTestRig.StartAsync();
         var store = new InMemoryConfigStore();
         var provider = await Stored(store, "users-efcore", Store(), ("tablePrefix", "Zz"));
         await CliConnectionUpgrade.RunAsync(Args(rig, provider, "users-efcore", Store(), new LevelLogger()));
-        Assert.Equal($"Data Source={Path.Combine(PluginDir(rig, "users-efcore"), UsersFile)}", rig.Connections.Resolve("users-efcore")!.ConnectionString);
-        Assert.Equal("users-efcore", await SettingOf(store, "users-efcore", "connection"));
+        Assert.Equal(0, rig.Connections.List().Total);
+        Assert.Null(rig.Connections.DefaultOf("sql"));
+        Assert.Null(await SettingOf(store, "users-efcore", "connection"));
         Assert.Equal("Zz", await SettingOf(store, "users-efcore", "tablePrefix"));
+    }
+
+    [Fact]
+    public async Task OnlyASqliteDialectStored_AndNoFile_NothingIsConverted_TheOldKeysStay()
+    {
+        using var rig = await ConnectionsTestRig.StartAsync();
+        var store = new InMemoryConfigStore();
+        var provider = await Stored(store, "users-efcore", Store(), ("dialect", "sqlite"));
+        await CliConnectionUpgrade.RunAsync(Args(rig, provider, "users-efcore", Store(), new LevelLogger()));
+        Assert.Equal(0, rig.Connections.List().Total);
+        Assert.Null(await SettingOf(store, "users-efcore", "connection"));
+        Assert.Equal("sqlite", await SettingOf(store, "users-efcore", "dialect"));
+    }
+
+    [Fact]
+    public async Task AConnectionTheUpgradeCreates_NeverBecomesTheDefaultOfItsKind()
+    {
+        using var rig = await ConnectionsTestRig.StartAsync();
+        var store = new InMemoryConfigStore();
+        var provider = await Stored(store, "users-efcore", Store(), ("dialect", "sqlite"), ("connectionString", "users-old.db"));
+        await CliConnectionUpgrade.RunAsync(Args(rig, provider, "users-efcore", Store(), new LevelLogger()));
+        Assert.Equal("users-efcore", await SettingOf(store, "users-efcore", "connection"));
+        Assert.Null(rig.Connections.DefaultOf("sql"));
+        Assert.False(rig.Connections.Get("users-efcore")!.IsDefault);
     }
 
     [Fact]
@@ -125,7 +150,7 @@ public sealed class ConnectionUpgradeEfTests
     }
 
     [Fact]
-    public async Task AnOldPostgresDialectWithoutAString_AndNoDriverConnection_IsRecorded_TheSettingStaysEmpty_TheOldKeysGo()
+    public async Task AnOldPostgresDialectWithoutAString_AndNoDriverConnection_StaysNeedsConfiguration_TheOldKeysStay()
     {
         using var rig = await ConnectionsTestRig.StartAsync();
         var store = new InMemoryConfigStore();
@@ -134,12 +159,13 @@ public sealed class ConnectionUpgradeEfTests
         await CliConnectionUpgrade.RunAsync(Args(rig, provider, "audit-efcore", Store("audit.db"), log));
         Assert.Empty(log.Warnings);
         Assert.Null(await SettingOf(store, "audit-efcore", "connection"));
+        Assert.Equal("postgres", await SettingOf(store, "audit-efcore", "dialect"));
         Assert.Equal(0, rig.Connections.List().Total);
-        Assert.Equal(["audit-efcore"], rig.Connections.Upgraded());
+        Assert.DoesNotContain("audit-efcore", rig.Connections.Upgraded());
     }
 
     [Fact]
-    public async Task TheDriverIsUpgradedFirst_ItsConnectionStaysTheDefaultOfSql_WhateverTheStoresAddAfterwards()
+    public async Task TheUpgradeOfTheDriverAndOfAStore_CreatesTheirConnections_AndNeitherBecomesTheDefaultOfSql()
     {
         using var rig = await ConnectionsTestRig.StartAsync();
         var store = new InMemoryConfigStore();
@@ -153,7 +179,7 @@ public sealed class ConnectionUpgradeEfTests
         var users = await Stored(store, "users-efcore", Store());
         await CliConnectionUpgrade.RunAsync(Args(rig, users, "users-efcore", Store(), log));
 
-        Assert.Equal("database-postgres", rig.Connections.DefaultOf("sql")!.Name);
+        Assert.Null(rig.Connections.DefaultOf("sql"));
         Assert.Equal(["database-postgres", "users-efcore"], rig.Connections.List().Items.Select(c => c.Name).Order(StringComparer.Ordinal));
         Assert.Equal("database-postgres", await SettingOf(store, "database-postgres", "connection"));
         var stored = (await store.ReadAsync("database-postgres", "settings")).Values;

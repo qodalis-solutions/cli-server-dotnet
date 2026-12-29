@@ -1,12 +1,14 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Qodalis.Cli.Abstractions.Config;
 using Qodalis.Cli.Abstractions.Connections;
 using Qodalis.Cli.Abstractions.Secrets;
 using Qodalis.Cli.Config;
 using Qodalis.Cli.Events;
 using Qodalis.Cli.Extensions;
 using Qodalis.Cli.Secrets;
+using Qodalis.Cli.Plugins;
 using Qodalis.Cli.Services;
 
 namespace Qodalis.Cli.Connections;
@@ -115,6 +117,7 @@ internal sealed class CliConnectionsUpgradeStartup(CliBuilder builder, IServiceP
                 {
                     PluginId = pending.PluginId, Provider = pending.Provider, Sections = pending.Provider.Definitions, CodeOptions = pending.CodeOptions,
                     Connections = connections, Secrets = vault?.Vault, DataDir = pending.DataDir, Logger = pending.Logger,
+                    DriverConnection = id => services.GetService<CliConfigRegistry>()?.Find(id) is CliStoredConfigProvider driver ? driver.Text("connection") : null,
                 });
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

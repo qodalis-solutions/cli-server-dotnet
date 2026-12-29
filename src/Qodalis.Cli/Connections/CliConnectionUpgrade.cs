@@ -26,6 +26,11 @@ public sealed class CliUpgradeArgs
     /// <summary>The plugin's data folder: a relative SQLite file of the old settings was kept under it.</summary>
     public required string DataDir { get; init; }
 
+    /// <summary>
+    /// The connection a driver plugin (by plugin id) uses, read from its own <c>connection</c> setting: what an empty old value of the driver's dialect meant. Null: no such plugin or none chosen.
+    /// </summary>
+    public Func<string, string?>? DriverConnection { get; init; }
+
     public required ILogger Logger { get; init; }
 }
 
@@ -78,8 +83,8 @@ public static class CliConnectionUpgrade
                 if (current is JsonValue cv && cv.TryGetValue<string>(out var currentName) && currentName != "") mode = "keep";
                 else if (AnyOf(k => Stored(section, k))) mode = "stored";
                 else if (AnyOf(k => k == null ? "" : Str(args.CodeOptions[k]))) mode = "code";
-                // The old plugin filled the value in itself (a SQLite file in its data folder) and something else of it is stored, or nothing is but the file exists: that is its storage
-                else if (legacy.FieldDefaults != null && (!nothingStored || DefaultFileExists(legacy, args.DataDir))) mode = "stored";
+                // The old plugin's SQLite file in its data folder exists: that is its storage. Nothing else is invented: a plugin that stored only a table prefix (or a dialect) and has no file had no database
+                else if (DefaultFileExists(legacy, args.DataDir)) mode = "stored";
                 else mode = "empty";
                 items.Add(new Item(section, setting.Key, legacy, mode, oldKeys));
             }
@@ -119,24 +124,34 @@ public static class CliConnectionUpgrade
             string OldType(Item item, Func<string?, string>? get) =>
                 item.Legacy.Type ?? FirstNonEmpty(get != null ? get(item.Legacy.TypeFrom) : Stored(item.Section, item.Legacy.TypeFrom), item.Legacy.TypeDefault) ?? "";
             // An empty old value: the connection the old type's convention names (when it exists), else what the declaration says (none, a fixed name, the default)
-            async Task ApplyEmptyAsync(Item item, string oldType)
+            // Returns false when nothing was chosen: the plugin keeps needing configuration, as it did
+            async Task<bool> ApplyEmptyAsync(Item item, string oldType)
             {
                 var means = item.Legacy.EmptyMeans;
                 string? value = null;
-                if (item.Legacy.EmptyMeansByType != null && oldType.Length > 0 && item.Legacy.EmptyMeansByType.TryGetValue(oldType, out var typed) && connections.Get(typed) != null) value = typed;
-                else value = means == "none" ? "none" : means != null && means != "default" && connections.Get(means) != null ? means : null;
-                if (value == null) return;
+                if (item.Legacy.EmptyMeansByType != null && oldType.Length > 0 && item.Legacy.EmptyMeansByType.TryGetValue(oldType, out var driver))
+                {
+                    // The driver plugin's own connection setting, else a connection named after the plugin
+                    var chosen = args.DriverConnection?.Invoke(driver);
+                    value = !string.IsNullOrEmpty(chosen) && chosen != "none" && connections.Get(chosen) != null ? chosen : connections.Get(driver) != null ? driver : null;
+                }
+                if (value == null)
+                    value = means == "none" ? "none" : means != null && means != "default" && connections.Get(means) != null ? means : null;
+                if (value == null) return false;
                 await UpdateOf(item.Section, new() { [item.Key] = value });
                 undo.Add(() => UpdateOf(item.Section, new() { [item.Key] = null }));
                 logger.LogInformation("connections: {Plugin}: {Key} was empty, now {Value}", pluginId, item.Key, value);
+                return true;
             }
+            // The items that now have a connection (their old keys may go) and those that have nothing to convert (their old keys stay: the plugin needs configuration, never another database)
+            var converted = new HashSet<Item>();
             foreach (var item in items)
             {
                 if (item.Mode == "keep") continue;
                 var updateOf = UpdateOf;
                 if (item.Mode == "empty")
                 {
-                    await ApplyEmptyAsync(item, OldType(item, null));
+                    if (await ApplyEmptyAsync(item, OldType(item, null))) converted.Add(item);
                     continue;
                 }
                 var fromCode = item.Mode == "code";
@@ -158,14 +173,16 @@ public static class CliConnectionUpgrade
                 }
                 foreach (var (oldKey, target) in item.Legacy.Extra ?? [])
                     if (Get(oldKey) is { Length: > 0 } v) settings[target] = target == "file" ? AbsoluteFile(v, args.DataDir) : v;
+                // The default file only when it exists: the upgrade never invents a database
                 if (!fromCode)
                     foreach (var (target, value) in item.Legacy.FieldDefaults ?? [])
-                        if (settings[target] == null && descriptor.Fields.Any(f => f.Key == target)) settings[target] = target == "file" ? AbsoluteFile(value, args.DataDir) : value;
+                        if (settings[target] == null && target == "file" && descriptor.Fields.Any(f => f.Key == target) && File.Exists(AbsoluteFile(value, args.DataDir)))
+                            settings[target] = AbsoluteFile(value, args.DataDir);
 
                 // Nothing to make a connection of (an old postgres dialect whose empty string meant the driver plugin's connection): the empty value's meaning applies
                 if (!fromCode && settings.Count == 0)
                 {
-                    await ApplyEmptyAsync(item, typeId);
+                    if (await ApplyEmptyAsync(item, typeId)) converted.Add(item);
                     continue;
                 }
 
@@ -176,6 +193,7 @@ public static class CliConnectionUpgrade
                     var codeName = FreeName(connections, nameValue, pluginId);
                     connections.RegisterExternal(codeName, descriptor.Id, descriptor.Kind, CliConnectionOrigins.Code, settings: settings, description: $"From the {pluginId} plugin's code options");
                     provider.SetRuntimeDefault(item.Section, item.Key, codeName);
+                    converted.Add(item);
                     logger.LogWarning("the option {Option} of {Plugin} is deprecated: declare a connection instead (builder.AddConnection), it is used as the connection {Name} for now",
                         item.Legacy.From ?? item.Legacy.Extra?.Keys.FirstOrDefault(), pluginId, codeName);
                     continue;
@@ -185,20 +203,23 @@ public static class CliConnectionUpgrade
                 if (name == null)
                 {
                     name = FreeName(connections, nameValue, pluginId);
-                    await connections.CreateAsync(new CliConnectionInput { Name = name, Type = descriptor.Id, Settings = settings });
+                    // Never the default of its kind: that would send every plugin with nothing configured to this database
+                    await connections.CreateAsync(new CliConnectionInput { Name = name, Type = descriptor.Id, Settings = settings, NoDefault = true });
                     var created = name;
                     undo.Add(() => connections.DeleteAsync(created, force: true));
                 }
                 await updateOf(item.Section, new() { [item.Key] = name });
+                converted.Add(item);
                 undo.Add(() => updateOf(item.Section, new() { [item.Key] = null }));
                 logger.LogInformation("connections: {Plugin}: {Key} now uses the {Type} connection {Name}", pluginId, item.Key, descriptor.Id, name);
             }
 
             // Last: the old keys go (restored when the next write fails)
-            foreach (var group in items.Where(i => i.Mode != "keep").GroupBy(i => i.Section))
+            foreach (var group in items.Where(i => i.Mode != "keep" && converted.Contains(i)).GroupBy(i => i.Section))
             {
                 var defined = sections.First(s => s.Id == group.Key).Settings.Select(s => s.Key).ToHashSet();
-                var keys = group.SelectMany(i => i.OldKeys).Distinct().Where(k => raw[group.Key].ContainsKey(k) && !defined.Contains(k)).ToList();
+                var kept = items.Where(i => i.Section == group.Key && i.Mode != "keep" && !converted.Contains(i)).SelectMany(i => i.OldKeys).ToHashSet();
+                var keys = group.SelectMany(i => i.OldKeys).Distinct().Where(k => !kept.Contains(k)).Where(k => raw[group.Key].ContainsKey(k) && !defined.Contains(k)).ToList();
                 if (keys.Count == 0) continue;
                 var before = keys.ToDictionary(k => k, k => raw[group.Key][k]?.DeepClone());
                 await provider.UpdateAsync(group.Key, keys.ToDictionary(k => k, _ => (JsonNode?)null), null, CliConfigContext.For(null, "upgrade"));
@@ -206,7 +227,9 @@ public static class CliConnectionUpgrade
                 undo.Add(() => provider.UpdateAsync(section, before, null, CliConfigContext.For(null, "upgrade")));
             }
             provider.SetLegacyValues(new Dictionary<string, JsonNode?>());
-            if (!usedCode) await connections.MarkUpgradedAsync(pluginId);
+            // An item with old values and nothing to convert them to stays as it was and is looked at again at the next start (the driver plugin may have a connection by then)
+            var leftOld = items.Any(i => i.Mode != "keep" && !converted.Contains(i) && i.OldKeys.Any(k => Stored(i.Section, k).Length > 0));
+            if (!usedCode && !leftOld) await connections.MarkUpgradedAsync(pluginId);
 
             foreach (var name in dropSecrets)
             {

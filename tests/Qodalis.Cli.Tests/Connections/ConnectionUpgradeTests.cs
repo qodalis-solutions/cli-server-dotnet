@@ -112,8 +112,12 @@ public sealed class ConnectionUpgradeTests
             foreach (var k in secretKeys) Assert.True(rig.Secrets.DescribeSync($"connection:{wn}:{k}")?.Managed);
         }
         var defaults = want.GetProperty("defaults").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()!);
-        foreach (var (kind, dn) in defaults) Assert.Equal(dn, rig.Connections.DefaultOf(kind)?.Name);
-        Assert.Equal(defaults.Keys.Order(StringComparer.Ordinal), storedConnections.Select(x => x.Kind).Distinct().Where(k => rig.Connections.DefaultOf(k) != null).Order(StringComparer.Ordinal));
+        // The fixture is shared with Node, where the first connection of a kind becomes its default. Here the upgrade never makes a default: only a connection that existed before it can be one
+        var firstBefore = new Dictionary<string, string>();
+        if (c.TryGetProperty("connectionsBefore", out var made))
+            foreach (var b in made.EnumerateArray())
+                firstBefore.TryAdd(rig.Connections.Get(b.GetProperty("name").GetString()!)!.Kind, b.GetProperty("name").GetString()!);
+        foreach (var kind in defaults.Keys.Concat(firstBefore.Keys).Distinct()) Assert.Equal(firstBefore.GetValueOrDefault(kind), rig.Connections.DefaultOf(kind)?.Name);
         Assert.Equal(want.GetProperty("upgraded").EnumerateArray().Select(x => x.GetString()!), rig.Connections.Upgraded());
         Assert.Equal(want.GetProperty("warnings").GetInt32(), log.Warnings.Count);
         var externals = rig.Connections.List().Items.Where(x => x.Origin == CliConnectionOrigins.Code).ToList();
@@ -301,8 +305,10 @@ public sealed class ConnectionUpgradeTests
     [Fact]
     public async Task AnEmptyOldValueTheVersionOfThePluginHadNoDefaultFor_AndFieldDefaults_KeepTheStorageOfASQLiteFile()
     {
-        // the old plugin opened <data dir>/data.db when its settings held nothing but others were stored
+        // the old plugin opened <data dir>/data.db when it existed: that file is its storage (only then: the upgrade invents no database)
         using var rig = await ConnectionsTestRig.StartAsync();
+        Directory.CreateDirectory(Path.Combine(rig.Dir.Path, "plugin-data"));
+        File.WriteAllBytes(Path.Combine(rig.Dir.Path, "plugin-data", "data.db"), []);
         var sections = new List<CliConfigSectionDefinition>
         {
             new()

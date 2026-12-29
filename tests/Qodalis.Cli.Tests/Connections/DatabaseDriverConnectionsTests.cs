@@ -77,7 +77,7 @@ public sealed class DatabaseDriverConnectionsTests
     }
 
     [Fact]
-    public async Task TheOldConnectionString_IsTheDriversConnectionForTheRun_ThenTheConnectionNamedAfterThePlugin_AndTheDefaultOfSql()
+    public async Task TheOldConnectionString_IsTheDriversConnectionForTheRun_ThenTheConnectionNamedAfterThePlugin_NotTheDefaultOfSql()
     {
         using var dir = new SecretsTempDir();
         SeedSettings(dir.Path, new JsonObject { ["connectionString"] = "Host=old.example.com;Database=app" });
@@ -86,7 +86,7 @@ public sealed class DatabaseDriverConnectionsTests
         {
             Assert.Equal(CliServerPluginStatuses.Loaded, State(host).Status);
             Assert.Equal("Host=old.example.com;Database=app", builder.DatabaseDrivers.Find("postgres")!.ConnectionString);
-            Assert.Equal(("postgres", true), (builder.Connections!.Get(Id)!.Type, builder.Connections.Get(Id)!.IsDefault));
+            Assert.Equal(("postgres", false), (builder.Connections!.Get(Id)!.Type, builder.Connections.Get(Id)!.IsDefault));
             var stored = StoredValues(dir.Path);
             Assert.Equal(Id, stored["connection"]!.GetValue<string>());
             Assert.False(stored.ContainsKey("connectionString"));

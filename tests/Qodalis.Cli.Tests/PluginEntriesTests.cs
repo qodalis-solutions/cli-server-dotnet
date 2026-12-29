@@ -269,14 +269,14 @@ public class PluginEntriesTests : IAsyncLifetime
         Assert.IsType<EfCoreJobStorageProvider>(host.Services.GetRequiredService<Qodalis.Cli.Abstractions.Jobs.ICliJobStorageProvider>());
         Assert.All(await States(host), s => Assert.Equal(CliServerPluginStatuses.Loaded, s.Status));
 
-        // Without a connection of its own it keeps its jobs in its SQLite file
+        // Without a connection (the server has no database of its own) it needs configuration and the jobs stay in memory
         var (own, _) = await StartAsync(cli =>
         {
             cli.AddPlugin<JobsPluginEntry>();
             cli.AddPlugin<JobsEfCorePluginEntry>();
         });
-        Assert.IsType<EfCoreJobStorageProvider>(own.Services.GetRequiredService<Qodalis.Cli.Abstractions.Jobs.ICliJobStorageProvider>());
-        Assert.Equal(CliServerPluginStatuses.Loaded, (await States(own)).Single(s => s.Name == "jobs-efcore").Status);
+        Assert.IsNotType<EfCoreJobStorageProvider>(own.Services.GetRequiredService<Qodalis.Cli.Abstractions.Jobs.ICliJobStorageProvider>());
+        Assert.Equal(CliServerPluginStatuses.NeedsConfiguration, (await States(own)).Single(s => s.Name == "jobs-efcore").Status);
 
         // A connection that does not exist: the jobs stay in memory
         var (memory, _) = await StartAsync(cli =>
@@ -294,10 +294,10 @@ public class PluginEntriesTests : IAsyncLifetime
     public async Task EfStores_ReadTheirConnectionAtStart_FromPluginSettingsJson_AfterASavedSetting()
     {
         var dir = TempDir();
-        // Without a setting the store keeps its entries in its own SQLite file
+        // Without a setting the store has no database (the server has none of its own)
         var (first, _) = await StartAsync(cli => cli.AddPlugin<AuditEfCorePluginEntry>(), dir);
-        Assert.IsType<EfCoreAuditStore>(first.Services.GetRequiredService<IAuditStore>());
-        Assert.Equal(CliServerPluginStatuses.Loaded, (await States(first)).Single().Status);
+        Assert.Null(first.Services.GetService<IAuditStore>());
+        Assert.Equal(CliServerPluginStatuses.NeedsConfiguration, (await States(first)).Single().Status);
         await SetAsync(first, "audit-efcore", "connection", "none");
         Assert.Contains("audit-efcore", File.ReadAllText(Path.Combine(dir, CliServerPlugins.SettingsFile)));
 
@@ -495,11 +495,11 @@ public class PluginEntriesTests : IAsyncLifetime
             cli.AddPlugin<JobsEfCorePluginEntry>();
         });
         var states = await States(host);
-        Assert.All(states.Where(s => s.Name is not ("jobs" or "jobs-efcore")), s => Assert.Equal(CliServerPluginStatuses.NeedsConfiguration, s.Status));
+        Assert.All(states.Where(s => s.Name is not "jobs"), s => Assert.Equal(CliServerPluginStatuses.NeedsConfiguration, s.Status));
         Assert.Equal(["settings.connectionString or the database-postgres plugin's connection"], states.Single(s => s.Name == "audit-efcore").Missing);
         Assert.Equal(["settings.connectionString or the database-mssql plugin's connection"], states.Single(s => s.Name == "databases").Missing);
-        // A store without any old value keeps its jobs in its own SQLite file
-        Assert.Equal(CliServerPluginStatuses.Loaded, states.Single(s => s.Name == "jobs-efcore").Status);
+        // A store without any old value has no database either
+        Assert.Equal(["settings.connection"], states.Single(s => s.Name == "jobs-efcore").Missing);
         Assert.Null(host.Services.GetService<IAuditStore>());
     }
 
