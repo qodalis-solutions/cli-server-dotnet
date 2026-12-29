@@ -77,7 +77,7 @@ public sealed class DatabaseDriverConnectionsTests
     }
 
     [Fact]
-    public async Task TheOldConnectionString_IsTheDriversConnectionForTheRun_ThenTheConnectionNamedAfterThePlugin_NotTheDefaultOfSql()
+    public async Task TheOldConnectionString_IsTheDriversConnectionForTheRun_ThenTheConnectionNamedAfterThePlugin_TheDefaultOfSqlOnlyOnceEveryPluginWasUpgraded()
     {
         using var dir = new SecretsTempDir();
         SeedSettings(dir.Path, new JsonObject { ["connectionString"] = "Host=old.example.com;Database=app" });
@@ -86,7 +86,8 @@ public sealed class DatabaseDriverConnectionsTests
         {
             Assert.Equal(CliServerPluginStatuses.Loaded, State(host).Status);
             Assert.Equal("Host=old.example.com;Database=app", builder.DatabaseDrivers.Find("postgres")!.ConnectionString);
-            Assert.Equal(("postgres", false), (builder.Connections!.Get(Id)!.Type, builder.Connections.Get(Id)!.IsDefault));
+            // Made without a default; the settle step after the last plugin of the start gives the kind its first created connection (no plugin that held an empty value is left to capture it)
+            Assert.Equal(("postgres", true), (builder.Connections!.Get(Id)!.Type, builder.Connections.Get(Id)!.IsDefault));
             var stored = StoredValues(dir.Path);
             Assert.Equal(Id, stored["connection"]!.GetValue<string>());
             Assert.False(stored.ContainsKey("connectionString"));

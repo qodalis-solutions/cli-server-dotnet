@@ -176,7 +176,11 @@ public partial class CliBuilder
             if (!sees) return [];
             var types = request.Params.TryGetValue("types", out var t) ? t.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToList() : [];
             var known = connections.Types();
-            return connections.List(kind: string.IsNullOrEmpty(kind) ? null : kind).Items
+            // `none=<label>` (the connection.noneLabel of the setting; `true` for "None"): the value none of a connection setting, first in the list
+            var none = request.Params.TryGetValue("none", out var noneLabel)
+                ? [new CliConfigChoice { Value = "none", Label = noneLabel is { Length: > 0 } && noneLabel != "true" ? noneLabel : "None", Description = "No connection", Group = "none" }]
+                : new List<CliConfigChoice>();
+            return [.. none, .. connections.List(kind: string.IsNullOrEmpty(kind) ? null : kind).Items
                 .Where(c => types.Count == 0 || types.Contains(c.Type))
                 .Select(c => new CliConfigChoice
                 {
@@ -185,13 +189,13 @@ public partial class CliBuilder
                     Description = string.Join(" · ", new[] { known.FirstOrDefault(x => x.Id == c.Type)?.Title ?? c.Type, c.Description }.Where(x => !string.IsNullOrEmpty(x))),
                     Group = c.Kind,
                     Badge = c.IsDefault ? "default" : null,
-                }).ToList();
+                })];
         });
     }
 }
 
 /// <summary>A plugin's settings provider with old forms to convert, and what the step needs of the plugin.</summary>
-internal sealed record CliPendingUpgrade(string PluginId, CliStoredConfigProvider Provider, JsonObject CodeOptions, string DataDir, ILogger Logger);
+internal sealed record CliPendingUpgrade(string PluginId, CliStoredConfigProvider Provider, JsonObject CodeOptions, string DataDir, ILogger Logger, bool Existed = true);
 
 /// <summary>What the host sets about the connections store.</summary>
 public sealed class CliConnectionsHostOptions

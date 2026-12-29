@@ -66,7 +66,8 @@ public sealed class DatabasesConnectionsHostTests
         {
             var connections = builder.Connections!;
             var record = connections.Get("main")!;
-            Assert.Equal(("sqlite", CliConnectionOrigins.Stored, false), (record.Type, record.Origin, record.IsDefault));
+            // Made without a default; the settle step after the last plugin of the start makes it the default of its kind
+            Assert.Equal(("sqlite", CliConnectionOrigins.Stored, true), (record.Type, record.Origin, record.IsDefault));
             Assert.Equal($"Data Source={file}", connections.Resolve("main")!.ConnectionString);
             Assert.Contains("databases", connections.Upgraded());
             var stored = StoredValues(dir.Path);

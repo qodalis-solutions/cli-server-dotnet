@@ -995,6 +995,8 @@ public sealed partial class CliServerPlugins
             builder.AddInstalledPlugin(candidate.Entry.GetType().Assembly);
         }
         var dataDir = Path.Combine(DataDir, "plugin-data", candidate.Name);
+        // A data folder that already exists says the plugin ran before this start: its upgrade keeps what it used (a plugin installed later has none)
+        var existed = Directory.Exists(dataDir);
         Directory.CreateDirectory(dataDir);
         var logger = new CliPluginLogger($"Qodalis.Cli.Plugin:{candidate.Name}");
         var providers = new List<CliStoredConfigProvider>();
@@ -1075,7 +1077,7 @@ public sealed partial class CliServerPlugins
             // A version that declares an old form to convert (a connection string, a dialect) has it converted into a connection once the services started
             foreach (var provider in providers)
                 if (Qodalis.Cli.Connections.CliConnectionUpgrade.LegacySettings(provider.Definitions).Count > 0)
-                    builder.AddPendingUpgrade(new Qodalis.Cli.Extensions.CliPendingUpgrade(candidate.Name, provider, candidate.Options ?? [], dataDir, logger));
+                    builder.AddPendingUpgrade(new Qodalis.Cli.Extensions.CliPendingUpgrade(candidate.Name, provider, candidate.Options ?? [], dataDir, logger, existed));
             if (context.Needs.Count > 0)
             {
                 _needs[candidate.State] = [.. context.Needs];

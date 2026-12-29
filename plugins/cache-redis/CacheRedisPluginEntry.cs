@@ -27,7 +27,7 @@ public sealed class CacheRedisPluginEntry : ICliPluginEntry
         {
             Key = "connection", Label = "Redis", Type = CliConfigEntryTypes.Connection, RequiresRestart = true,
             Description = "The Redis connection (kind redis). Empty: the environment variable QCLI_CACHE_REDIS_URL, else the default Redis connection",
-            Connection = new CliConfigConnectionDeclaration { Kind = "redis", Legacy = new CliConnectionLegacy { From = "url", Type = "redis" } },
+            Connection = new CliConfigConnectionDeclaration { Kind = "redis", Optional = true, NoneLabel = "None (the cache stays in memory)", Legacy = new CliConnectionLegacy { From = "url", Type = "redis" } },
         },
         new()
         {
@@ -105,7 +105,7 @@ public sealed class CacheRedisPluginEntry : ICliPluginEntry
         // 4. The default Redis connection (none: no connection)
         if (setting == "none")
         {
-            context.NeedsConfiguration("connection");
+            context.NeedsConfiguration("settings.connection: no connection chosen");
             return;
         }
         if (!context.Connections.CanRead)

@@ -64,11 +64,11 @@ public static class CliEfPluginEntries
         new()
         {
             Key = "connection", Label = "Database",
-            Description = $"The SQL connection that keeps this plugin's data (SQLite, PostgreSQL or SQL Server). Empty: its own SQLite file when it already has one ({sqliteFile} in the plugin data folder), else the default SQL connection; None: the SQLite file",
+            Description = $"The SQL connection that keeps this plugin's data (SQLite, PostgreSQL or SQL Server). Empty: its own SQLite file when it already has one ({sqliteFile} in the plugin data folder), else the default SQL connection; None: its own file when it has one, else it needs a connection",
             Type = CliConfigEntryTypes.Connection, RequiresRestart = true,
             Connection = new CliConfigConnectionDeclaration
             {
-                Kind = "sql", Optional = true,
+                Kind = "sql", Optional = true, NoneLabel = "None (its own SQLite file, else needs a connection)",
                 Legacy = new CliConnectionLegacy
                 {
                     From = "connectionString", TypeFrom = "dialect", TypeDefault = "sqlite",
@@ -110,6 +110,9 @@ public static class CliEfPluginEntries
         if (prefix.Length > 0) o.TablePrefix = prefix;
     };
 
+    /// <summary>Why a store whose <c>connection</c> is <c>none</c> and that has no file of its own needs configuration.</summary>
+    internal const string NoConnectionChosen = "settings.connection: no connection chosen";
+
     private static string SqliteConnectionString(CliPluginContext context, string connection)
     {
         if (connection.Contains('=')) return connection;
@@ -123,7 +126,7 @@ public static class CliEfPluginEntries
     /// <list type="number">
     /// <item>the connection the <c>connection</c> setting names (its type is the dialect; a type without an EF Core dialect needs configuration);</item>
     /// <item>the old <c>dialect</c> and <c>connectionString</c> (stored, or code options) while the upgrade step has not turned them into a connection (an empty string: the dialect's driver plugin's connection);</item>
-    /// <item><c>none</c>: the plugin's own SQLite file (<paramref name="sqliteFile"/> in its data folder);</item>
+    /// <item><c>none</c>: what the plugin did with nothing configured: its own SQLite file (<paramref name="sqliteFile"/> in its data folder) when that already exists, else it needs configuration;</item>
     /// <item>that file when it already exists (an install keeps the storage it has, whatever the default connection is);</item>
     /// <item>the default SQL connection;</item>
     /// <item>otherwise the plugin needs configuration (<c>settings.connection</c>): the server has no database of its own.</item>
@@ -177,8 +180,10 @@ public static class CliEfPluginEntries
             return (settings, o => CliEfDialects.Use(o, dialect, connection), tables);
         }
 
-        // 3. none, 4. the file it has
-        if (named == "none" || File.Exists(Path.Combine(context.DataDir, sqliteFile))) return OwnFile();
+        // 3. none: what the plugin did with nothing configured: its own file when it has one, else it needs configuration (never the default connection)
+        if (named == "none") return File.Exists(Path.Combine(context.DataDir, sqliteFile)) ? OwnFile() : Missing(NoConnectionChosen);
+        // 4. the file it has (an install keeps the storage it has, whatever the default connection is)
+        if (File.Exists(Path.Combine(context.DataDir, sqliteFile))) return OwnFile();
 
         // 5. The default SQL connection
         if (!context.Connections.CanRead)

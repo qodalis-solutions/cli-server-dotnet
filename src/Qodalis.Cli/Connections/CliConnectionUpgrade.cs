@@ -32,6 +32,9 @@ public sealed class CliUpgradeArgs
     public Func<string, string?>? DriverConnection { get; init; }
 
     public required ILogger Logger { get; init; }
+
+    /// <summary>Whether the plugin predates connections (spec 2x): an existing plugin ends with an explicit value in every connection setting; a plugin that did not keeps an empty one.</summary>
+    public bool Existed { get; init; } = true;
 }
 
 /// <summary>
@@ -52,12 +55,12 @@ public static class CliConnectionUpgrade
     private static JsonNode? Raw(IReadOnlyDictionary<string, JsonNode?> values, string? key) => key != null && values.TryGetValue(key, out var v) ? v : null;
 
     /// <summary>Runs the step for one plugin (see the type's summary).</summary>
-    public static async Task RunAsync(CliUpgradeArgs args)
+    public static async Task<bool> RunAsync(CliUpgradeArgs args)
     {
         var (pluginId, provider, sections, connections, logger) = (args.PluginId, args.Provider, args.Sections, args.Connections, args.Logger);
         var decls = LegacySettings(sections);
-        if (decls.Count == 0) return;
-        if (connections.Upgraded().Contains(pluginId)) return;
+        if (decls.Count == 0) return true;
+        if (connections.Upgraded().Contains(pluginId)) return true;
         var undo = new List<Func<Task>>();
         // The step is finished after its last undoable write: the references to managed secrets go, then the plugin is recorded
         var committed = false;
@@ -70,8 +73,9 @@ public static class CliConnectionUpgrade
         {
             var raw = new Dictionary<string, IReadOnlyDictionary<string, JsonNode?>>();
             foreach (var section in sections) raw[section.Id] = (await provider.ReadStoredAsync(section.Id)).Values;
-            var nothingStored = raw.Values.All(v => v.Count == 0);
             string Stored(string section, string? key) => Str(Raw(raw[section], key));
+            // A data folder says the plugin ran before; so does a value stored under one of its old keys (a folder that was removed, a copy of the settings)
+            var ran = args.Existed || decls.Any(d => new[] { d.Legacy.From, d.Legacy.TypeFrom, d.Legacy.NameFrom }.Concat(d.Legacy.Extra?.Keys.AsEnumerable() ?? Array.Empty<string>()).Any(k => !string.IsNullOrEmpty(k) && Stored(d.Section, k).Length > 0));
 
             var items = new List<Item>();
             foreach (var (section, setting, legacy) in decls)
@@ -84,6 +88,8 @@ public static class CliConnectionUpgrade
                 if (current is JsonValue cv && cv.TryGetValue<string>(out var currentName) && currentName != "") mode = "keep";
                 else if (AnyOf(k => Stored(section, k))) mode = "stored";
                 else if (AnyOf(k => k == null ? "" : Str(args.CodeOptions[k]))) mode = "code";
+                // The code option of the setting itself (`database: "app"`) is its value: it keeps winning over any default, nothing is written over it
+                else if (Str(args.CodeOptions[setting.Key]).Length > 0) mode = "keep";
                 // The old plugin's SQLite file in its data folder exists: that is its storage. Nothing else is invented: a plugin that stored only a table prefix (or a dialect) and has no file had no database
                 else if (DefaultFileExists(legacy, args.DataDir)) mode = "stored";
                 else mode = "empty";
@@ -99,18 +105,14 @@ public static class CliConnectionUpgrade
                     if (CliSecretReferences.IsReference(storedText)) known.Add(args.Secrets?.Resolve(storedText));
                 }
 
-            if (nothingStored && !items.Any(i => i.Mode is "code" or "stored"))
-            {
-                await connections.MarkUpgradedAsync(pluginId);
-                return;
-            }
-
             async Task UpdateOf(string section, Dictionary<string, JsonNode?> changes) =>
                 await provider.UpdateAsync(section, changes, null, CliConfigContext.For(null, "upgrade"));
             string OldType(Item item, Func<string?, string>? get) =>
                 item.Legacy.Type ?? FirstNonEmpty(get != null ? get(item.Legacy.TypeFrom) : Stored(item.Section, item.Legacy.TypeFrom), item.Legacy.TypeDefault) ?? "";
-            // An empty old value: the connection the old type's convention names (when it exists), else what the declaration says (none, a fixed name, the default)
-            // Returns false when nothing was chosen: the plugin keeps needing configuration, as it did
+            // An empty old value, written as the explicit value of the setting of a plugin that existed: the connection the old type's convention names (when it exists), else what the declaration says
+            // (a fixed name such as main, written even when no such connection exists yet; else none: memory, the plugin's own file or "needs configuration"). Never left empty, so a connection created
+            // later, the default of its kind, cannot take the plugin. Returns false when old values wait for a connection (a dialect whose empty string meant the driver plugin's, which has none yet):
+            // the plugin keeps needing configuration through them and is looked at again at the next start
             async Task<bool> ApplyEmptyAsync(Item item, string oldType)
             {
                 var means = item.Legacy.EmptyMeans;
@@ -121,9 +123,9 @@ public static class CliConnectionUpgrade
                     var chosen = args.DriverConnection?.Invoke(driver);
                     value = !string.IsNullOrEmpty(chosen) && chosen != "none" && connections.Get(chosen) != null ? chosen : connections.Get(driver) != null ? driver : null;
                 }
-                if (value == null)
-                    value = means == "none" ? "none" : means != null && means != "default" && connections.Get(means) != null ? means : null;
-                if (value == null) return false;
+                // Old values wait for a connection (a dialect stored with nothing to convert: it needed configuration through them): they stay, the plugin is looked at again at the next start
+                if (value == null && (item.Legacy.EmptyMeansByType != null || means == null) && Stored(item.Section, item.Legacy.TypeFrom).Length > 0) return false;
+                value ??= means != null && means != "none" && means != "default" ? means : "none";
                 await UpdateOf(item.Section, new() { [item.Key] = value });
                 undo.Add(() => UpdateOf(item.Section, new() { [item.Key] = null }));
                 logger.LogInformation("connections: {Plugin}: {Key} was empty, now {Value}", pluginId, item.Key, value);
@@ -137,6 +139,8 @@ public static class CliConnectionUpgrade
                 var updateOf = UpdateOf;
                 if (item.Mode == "empty")
                 {
+                    // A plugin installed after the upgrade has nothing to keep: empty means the default of its kind
+                    if (!ran) continue;
                     if (await ApplyEmptyAsync(item, OldType(item, null))) converted.Add(item);
                     continue;
                 }
@@ -167,7 +171,7 @@ public static class CliConnectionUpgrade
                 // Nothing to make a connection of (an old postgres dialect whose empty string meant the driver plugin's connection): the empty value's meaning applies
                 if (!fromCode && settings.Count == 0)
                 {
-                    if (await ApplyEmptyAsync(item, typeId)) converted.Add(item);
+                    if (ran && await ApplyEmptyAsync(item, typeId)) converted.Add(item);
                     continue;
                 }
 
@@ -232,7 +236,7 @@ public static class CliConnectionUpgrade
             }
             logger.LogWarning("connections: the settings of {Plugin} were not upgraded, the old ones stay in use: {Error}", pluginId, CliLogSafe.MessageWith(e, args.Secrets, known));
         }
-        if (!committed) return;
+        if (!committed) return false;
 
         // Nothing of the above can be undone any more (the connection exists and the plain values are gone): an interruption from here on is finished by the next start
         try
@@ -258,6 +262,8 @@ public static class CliConnectionUpgrade
         {
             logger.LogWarning("connections: the upgrade of {Plugin} will be finished at the next start: {Error}", pluginId, CliLogSafe.MessageWith(e, args.Secrets, known));
         }
+        // The explicit values are written: what is left is finished by the next start
+        return true;
     }
 
     /// <summary>The default file of a declaration with <c>fieldDefaults.file</c> exists in the plugin's data folder: the old plugin used it.</summary>

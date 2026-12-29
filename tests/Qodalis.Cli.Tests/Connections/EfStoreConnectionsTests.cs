@@ -155,14 +155,30 @@ public sealed class EfStoreConnectionsTests
 
     [Theory]
     [MemberData(nameof(Stores))]
-    public async Task None_UsesItsOwnSqliteFile_EvenWithADefaultConnection(EfStoreProbe probe)
+    public async Task None_UsesItsOwnSqliteFileWhenItHasOne_EvenWithADefaultConnection(EfStoreProbe probe)
+    {
+        using var dir = new SecretsTempDir();
+        SeedConnections(dir.Path, "a", SqliteItem("a", dir.File("a.db")));
+        SeedSettings(dir.Path, probe.Id, new JsonObject { ["connection"] = "none" });
+        var file = PluginFile(dir.Path, probe.Id, probe.File);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllBytes(file, []);
+        await using var run = await StartAsync(dir.Path, probe);
+        Assert.Equal(CliServerPluginStatuses.Loaded, run.State.Status);
+        Assert.Equal($"Data Source={PluginFile(dir.Path, probe.Id, probe.File)}", run.Opened.ConnectionString);
+    }
+
+    [Theory]
+    [MemberData(nameof(Stores))]
+    public async Task None_WithoutAFileOfItsOwn_NeedsConfiguration_NeverTheDefaultConnection(EfStoreProbe probe)
     {
         using var dir = new SecretsTempDir();
         SeedConnections(dir.Path, "a", SqliteItem("a", dir.File("a.db")));
         SeedSettings(dir.Path, probe.Id, new JsonObject { ["connection"] = "none" });
         await using var run = await StartAsync(dir.Path, probe);
-        Assert.Equal(CliServerPluginStatuses.Loaded, run.State.Status);
-        Assert.Equal($"Data Source={PluginFile(dir.Path, probe.Id, probe.File)}", run.Opened.ConnectionString);
+        Assert.Equal(CliServerPluginStatuses.NeedsConfiguration, run.State.Status);
+        Assert.Equal(["settings.connection: no connection chosen"], run.State.Missing);
+        Assert.False(File.Exists(PluginFile(dir.Path, probe.Id, probe.File)));
     }
 
     [Theory]

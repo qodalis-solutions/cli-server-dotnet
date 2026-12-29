@@ -68,6 +68,20 @@ public sealed class CliConnections : ICliConnections, IDisposable
     private Dictionary<string, CliStoredConnection> _stored = [];
     private Dictionary<string, string> _defaults = [];
     private List<string> _upgraded = [];
+
+    /// <summary>
+    /// The format of the upgrade record. Its meaning changed once (2: an upgraded plugin holds an explicit value in every connection setting, never an empty one): a record without this entry
+    /// is read as empty, so an install that ran the first format upgrades again.
+    /// </summary>
+    private const string UpgradeFormat = "format:2";
+
+    /// <summary>Recorded once the defaults were chosen after the upgrade of every plugin of a start (a start that stopped before it chooses them again).</summary>
+    private const string UpgradeSettled = "settled";
+
+    private bool _settled;
+
+    /// <summary>Something to record is not written yet (a server with no connections creates no file): the first connection or upgraded plugin writes it.</summary>
+    private bool _recordPending;
     private readonly Dictionary<string, External> _externals = [];
     private readonly Dictionary<string, string> _codeDefaults = [];
     private readonly Dictionary<string, CliConnectionTypeDescriptor> _types = [];
@@ -132,7 +146,9 @@ public sealed class CliConnections : ICliConnections, IDisposable
             beforeDefaults = _defaults;
             _stored = doc.Items.ToDictionary(r => r.Name, StringComparer.Ordinal);
             _defaults = doc.Defaults;
-            _upgraded = doc.Upgraded;
+            var formatted = doc.Upgraded.Contains(UpgradeFormat);
+            _upgraded = formatted ? [.. doc.Upgraded.Where(id => id != UpgradeFormat && id != UpgradeSettled)] : [];
+            _settled = formatted && doc.Upgraded.Contains(UpgradeSettled);
         }
         if (!notify) return;
         foreach (var (name, record) in _stored)
@@ -484,10 +500,71 @@ public sealed class CliConnections : ICliConnections, IDisposable
             if (_upgraded.Contains(id)) return 0;
             next = [.. _upgraded, id];
         }
-        await _options.Store.PutUpgradedAsync(next);
+        await WriteRecordAsync(next);
         lock (_gate) _upgraded = next;
         return 0;
     });
+
+    /// <summary>True once the upgrade of every plugin of a start has finished and the defaults were chosen (<see cref="SettleUpgradeAsync"/>).</summary>
+    public bool IsUpgradeSettled
+    {
+        get { lock (_gate) return _settled; }
+    }
+
+    /// <summary>
+    /// The end of the upgrade of every plugin of a start: every kind that has stored connections and no default gets the first created one as its default. The upgrade made its connections
+    /// without promoting them (<see cref="CliConnectionInput.NoDefault"/>), so no plugin that was still waiting for its upgrade could resolve to one; every plugin that existed holds an
+    /// explicit value by now, the default only serves plugins installed later. Recorded: it runs once.
+    /// </summary>
+    public Task SettleUpgradeAsync() => WriteAsync(async () =>
+    {
+        List<string> promoted = [];
+        Dictionary<string, string>? next = null;
+        lock (_gate)
+        {
+            if (_settled) return 0;
+            if (_stored.Count > 0)
+            {
+                next = new Dictionary<string, string>(_defaults);
+                var first = new Dictionary<string, CliStoredConnection>();
+                foreach (var rec in _stored.Values.OrderBy(r => r.CreatedAt, StringComparer.Ordinal).ThenBy(r => r.Name, StringComparer.Ordinal))
+                    first.TryAdd(rec.Kind, rec);
+                foreach (var (kind, rec) in first)
+                {
+                    if (DefaultName(kind) != null || _codeDefaults.ContainsKey(kind)) continue;
+                    next[kind] = rec.Name;
+                    promoted.Add(rec.Name);
+                }
+            }
+        }
+        if (promoted.Count > 0) await _options.Store.PutDefaultsAsync(next!);
+        lock (_gate)
+        {
+            if (promoted.Count > 0) _defaults = next!;
+            _settled = true;
+        }
+        // A server that has no connections and upgraded nothing writes no file for it: the first connection or upgraded plugin writes the record
+        List<string> ids;
+        lock (_gate) ids = [.. _upgraded];
+        if (ids.Count > 0 || _stored.Count > 0) await WriteRecordAsync(ids);
+        else _recordPending = true;
+        foreach (var name in promoted) Changed(name, CliConnectionChanges.Default);
+        return 0;
+    });
+
+    /// <summary>What the store keeps of the upgrade: the format, whether the defaults were chosen, the upgraded plugins.</summary>
+    private IReadOnlyList<string> UpgradeRecord(IEnumerable<string> ids)
+    {
+        bool settled;
+        lock (_gate) settled = _settled;
+        return [UpgradeFormat, .. settled ? [UpgradeSettled] : Array.Empty<string>(), .. ids];
+    }
+
+    private async Task WriteRecordAsync(IEnumerable<string> ids)
+    {
+        await _options.Store.PutUpgradedAsync(UpgradeRecord(ids));
+        _recordPending = false;
+    }
 
     // Writes
 
@@ -654,6 +731,12 @@ public sealed class CliConnections : ICliConnections, IDisposable
             throw;
         }
         lock (_gate) _stored[record.Name] = record;
+        if (_recordPending)
+        {
+            List<string> ids;
+            lock (_gate) ids = [.. _upgraded];
+            await WriteRecordAsync(ids);
+        }
         // resolving makes the folder of a relative sqlite file
         ResolveRecord(record.Name);
         var defaultChange = !input.NoDefault && await DefaultAfterCreateAsync(record, input.Default == true);

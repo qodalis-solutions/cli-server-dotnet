@@ -29,7 +29,7 @@ public sealed class EventsRabbitMqPluginEntry : ICliPluginEntry
         {
             Key = "connection", Label = "Broker", Type = CliConfigEntryTypes.Connection, RequiresRestart = true,
             Description = "The RabbitMQ connection (kind rabbitmq). Empty: the environment variable QCLI_RABBITMQ_URL, else the default RabbitMQ connection",
-            Connection = new CliConfigConnectionDeclaration { Kind = "rabbitmq", Legacy = new CliConnectionLegacy { From = "url", Type = "rabbitmq" } },
+            Connection = new CliConfigConnectionDeclaration { Kind = "rabbitmq", Optional = true, NoneLabel = "None (the events stay in memory)", Legacy = new CliConnectionLegacy { From = "url", Type = "rabbitmq" } },
         },
         new()
         {
@@ -45,7 +45,7 @@ public sealed class EventsRabbitMqPluginEntry : ICliPluginEntry
         {
             Key = "scheduleDatabase", Label = "Database for delayed events", Type = CliConfigEntryTypes.Connection, RequiresRestart = true,
             Description = "The database where delayed events (publish with a delay) wait until they are due; empty: the default SQL connection; None: a delayed publish is refused (409 delay_needs_database)",
-            Connection = new CliConfigConnectionDeclaration { Kind = "sql", Optional = true, Legacy = new CliConnectionLegacy { EmptyMeans = "none" } },
+            Connection = new CliConfigConnectionDeclaration { Kind = "sql", Optional = true, NoneLabel = "None (delayed events refused)", Legacy = new CliConnectionLegacy { EmptyMeans = "none" } },
         },
         new()
         {
@@ -87,7 +87,7 @@ public sealed class EventsRabbitMqPluginEntry : ICliPluginEntry
         }
         if (problem != null || (url == null && lazy == null) || secret.Length < 32)
         {
-            context.NeedsConfiguration(problem != null ? problem : url == null && lazy == null ? "connection" : "secret");
+            context.NeedsConfiguration(problem != null ? problem : url == null && lazy == null ? (setting == "none" ? "settings.connection: no connection chosen" : "connection") : "secret");
             return;
         }
 

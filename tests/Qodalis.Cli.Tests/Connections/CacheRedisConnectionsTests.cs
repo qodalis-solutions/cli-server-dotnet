@@ -347,7 +347,8 @@ public sealed class CacheRedisConnectionsTests
             Assert.Equal(("oldpass", 2), (first.Password, first.DefaultDatabase));
 
             var record = run.Builder.Connections!.Get("cache-redis")!;
-            Assert.Equal(("redis", "redis", CliConnectionOrigins.Stored, false), (record.Type, record.Kind, record.Origin, record.IsDefault));
+            // The upgrade made it without a default; after the last plugin of the start the first created one is the default of its kind (spec 2x)
+            Assert.Equal(("redis", "redis", CliConnectionOrigins.Stored, true), (record.Type, record.Kind, record.Origin, record.IsDefault));
             // The secret is kept in the vault as the connection's managed secret
             Assert.True(record.Secrets["connectionString"].IsSet);
             Assert.True(run.Host.Service<CliSecrets>().DescribeSync(CliConnectionConstants.SecretName("cache-redis", "connectionString"))?.Managed == true);

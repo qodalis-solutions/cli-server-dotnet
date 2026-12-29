@@ -300,6 +300,9 @@ public class PluginEntriesTests : IAsyncLifetime
         Assert.Equal(CliServerPluginStatuses.NeedsConfiguration, (await States(first)).Single().Status);
         await SetAsync(first, "audit-efcore", "connection", "none");
         Assert.Contains("audit-efcore", File.ReadAllText(Path.Combine(dir, CliServerPlugins.SettingsFile)));
+        // none is what the store did with nothing configured: its own SQLite file when it has one (it has none yet: it still needs configuration)
+        Directory.CreateDirectory(Path.Combine(dir, "plugin-data", "audit-efcore"));
+        File.WriteAllBytes(Path.Combine(dir, "plugin-data", "audit-efcore", "audit.db"), []);
 
         var (next, _) = await StartAsync(cli => cli.AddPlugin<AuditEfCorePluginEntry>(), dir);
         // The store alone: the audit plugin (not added here) would wrap it and serve it

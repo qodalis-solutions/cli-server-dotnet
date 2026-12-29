@@ -30,8 +30,25 @@ public sealed class ConnectionUpgradeTests
 {
     private static JsonObject Obj(JsonElement e) => (JsonObject)JsonNode.Parse(e.GetRawText())!;
 
+    /// <summary>
+    /// Cases of the shared fixture that describe a plugin this repository does not have (no case is skipped silently: <see cref="TheCasesThatDoNotApply_AreTheOnesNamedHere"/> pins the list).
+    /// </summary>
+    internal static readonly Dictionary<string, string> NotApplicable = new()
+    {
+        ["F5: a SQLite source on the default file is converted to a connection even when nothing was stored"] =
+            "data-explorer-sql (a source served on data.db whether or not the file existed) is a Node plugin; here the only fieldDefaults declarations are the EF stores' own SQLite files, which exist only once the store used them, and an EF store with nothing configured and no file must need configuration (spec 2x)",
+    };
+
     public static IEnumerable<object[]> Cases() =>
-        SecretsFixtures.Section("upgrade").GetProperty("cases").EnumerateArray().Select(c => new object[] { c.GetProperty("name").GetString()! });
+        SecretsFixtures.Section("upgrade").GetProperty("cases").EnumerateArray().Select(c => c.GetProperty("name").GetString()!)
+            .Where(n => !NotApplicable.ContainsKey(n)).Select(n => new object[] { n });
+
+    [Fact]
+    public void TheCasesThatDoNotApply_AreTheOnesNamedHere()
+    {
+        var names = SecretsFixtures.Section("upgrade").GetProperty("cases").EnumerateArray().Select(c => c.GetProperty("name").GetString()!).ToHashSet();
+        Assert.All(NotApplicable.Keys, n => Assert.Contains(n, names));
+    }
 
     private static List<CliConfigSectionDefinition> SectionsOf(JsonElement sections) =>
         [.. sections.EnumerateArray().Select(s => new CliConfigSectionDefinition
@@ -55,11 +72,11 @@ public sealed class ConnectionUpgradeTests
         return provider;
     }
 
-    private static CliUpgradeArgs Args(ConnectionsTestRig rig, CliStoredConfigProvider provider, string pluginId, List<CliConfigSectionDefinition> sections, ILogger logger, JsonObject? code = null, CliConnections? connections = null) =>
+    private static CliUpgradeArgs Args(ConnectionsTestRig rig, CliStoredConfigProvider provider, string pluginId, List<CliConfigSectionDefinition> sections, ILogger logger, JsonObject? code = null, CliConnections? connections = null, bool existed = true) =>
         new()
         {
             PluginId = pluginId, Provider = provider, Sections = sections, CodeOptions = code ?? [], Connections = connections ?? rig.Connections, Secrets = rig.Secrets,
-            DataDir = Path.Combine(rig.Dir.Path, "plugin-data"), Logger = logger,
+            DataDir = Path.Combine(rig.Dir.Path, "plugin-data"), Logger = logger, Existed = existed,
         };
 
     [Theory]
@@ -81,8 +98,11 @@ public sealed class ConnectionUpgradeTests
             var sections = SectionsOf(run.GetProperty("sections"));
             var id = run.GetProperty("pluginId").GetString()!;
             var provider = await ProviderOf(store, id, sections, run.GetProperty("stored"));
-            await CliConnectionUpgrade.RunAsync(Args(rig, provider, id, sections, log, Obj(run.GetProperty("codeOptions"))));
+            var existed = !run.TryGetProperty("existed", out var e) || e.GetBoolean();
+            await CliConnectionUpgrade.RunAsync(Args(rig, provider, id, sections, log, Obj(run.GetProperty("codeOptions")), existed: existed));
         }
+        // After the last run of a start: every kind with stored connections and no default gets the first created one
+        await rig.Connections.SettleUpgradeAsync();
 
         // <dataDir> in the fixture is the plugin data folder
         JsonNode Subst(JsonElement e) => JsonNode.Parse(e.GetRawText().Replace("<dataDir>", JsonEncodedText.Encode(dataDir).ToString()))!;
@@ -112,12 +132,8 @@ public sealed class ConnectionUpgradeTests
             foreach (var k in secretKeys) Assert.True(rig.Secrets.DescribeSync($"connection:{wn}:{k}")?.Managed);
         }
         var defaults = want.GetProperty("defaults").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()!);
-        // The fixture is shared with Node, where the first connection of a kind becomes its default. Here the upgrade never makes a default: only a connection that existed before it can be one
-        var firstBefore = new Dictionary<string, string>();
-        if (c.TryGetProperty("connectionsBefore", out var made))
-            foreach (var b in made.EnumerateArray())
-                firstBefore.TryAdd(rig.Connections.Get(b.GetProperty("name").GetString()!)!.Kind, b.GetProperty("name").GetString()!);
-        foreach (var kind in defaults.Keys.Concat(firstBefore.Keys).Distinct()) Assert.Equal(firstBefore.GetValueOrDefault(kind), rig.Connections.DefaultOf(kind)?.Name);
+        foreach (var kind in defaults.Keys) Assert.Equal(defaults[kind], rig.Connections.DefaultOf(kind)?.Name);
+        Assert.Equal(defaults.Count, rig.Connections.List().Items.Select(x => x.Kind).Distinct().Count(k => rig.Connections.DefaultOf(k)?.Origin == CliConnectionOrigins.Stored));
         Assert.Equal(want.GetProperty("upgraded").EnumerateArray().Select(x => x.GetString()!), rig.Connections.Upgraded());
         Assert.Equal(want.GetProperty("warnings").GetInt32(), log.Warnings.Count);
         var externals = rig.Connections.List().Items.Where(x => x.Origin == CliConnectionOrigins.Code).ToList();

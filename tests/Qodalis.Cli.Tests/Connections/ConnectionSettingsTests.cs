@@ -74,6 +74,31 @@ public sealed class ConnectionSettingsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task NoneIsAValueOfEveryConnectionSetting_OptionalOrNot_AndNeverResolvesToTheDefault()
+    {
+        await Create("main", "postgres", """{"host":"h","database":"d"}""");
+        // db is not declared optional: none is still accepted (spec 2x rule 1)
+        Assert.Equal(["db"], (await Set(new { db = "none" })).Applied);
+        Assert.Null(_plugin.ForSetting("db"));
+        Assert.Equal("none", (await Entry("db")).Value!.GetValue<string>());
+        Assert.Null(CliConfigValues.Validate(CliConfigEntryTypes.Connection, null, null, JsonValue.Create("none"), new CliConfigConnectionDeclaration { Kind = "sql" }));
+        Assert.Equal("must be a connection name, or empty for the default one", CliConfigValues.Validate(CliConfigEntryTypes.Connection, null, null, JsonValue.Create("default"), new CliConfigConnectionDeclaration { Kind = "sql" }));
+    }
+
+    [Fact]
+    public async Task TheChoiceProviderOffersNoneFirst_WithTheLabelOfTheSetting_WhenAsked()
+    {
+        await Create("a", "postgres", """{"host":"h","database":"d"}""");
+        async Task<CliConfigChoicePage> Page(params (string, string)[] p) =>
+            await _host.Config.ChoicesAsync("connections", new CliConfigChoiceRequest { Params = p.ToDictionary(x => x.Item1, x => x.Item2) }, ConfigTestHost.All);
+        Assert.Equal(["a"], (await Page(("kind", "sql"))).Items.Select(c => c.Value));
+        var labelled = (await Page(("kind", "sql"), ("none", "None (in memory)"))).Items;
+        Assert.Equal(["none", "a"], labelled.Select(c => c.Value));
+        Assert.Equal("None (in memory)", labelled[0].Label);
+        Assert.Equal("None", (await Page(("none", "true"))).Items[0].Label);
+    }
+
+    [Fact]
     public async Task ForSettingReturnsTheNamedConnection_AndNothingForAnUnknownSetting()
     {
         await Create("one", "postgres", """{"host":"h","database":"d"}""");
