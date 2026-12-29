@@ -47,8 +47,10 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
     private static IActionResult Fail(CliSecretException e) => e switch
     {
         CliSecretUnreadableException => Bad(e.Message, "unreadable", 409),
+        CliSecretMountException m => Bad(e.Message, e.Code, e.Code switch { "invalid" => 400, "not_found" => 404, "unavailable" => 503, _ => 409 },
+            m.Fields != null ? new JsonObject { ["fields"] = new JsonObject(m.Fields.Select(p => KeyValuePair.Create(p.Key, (JsonNode?)JsonValue.Create(p.Value)))) } : null),
         CliSecretFieldsException f => Bad(e.Message, "invalid", 400, new JsonObject { ["fields"] = new JsonObject(f.Fields.Select(p => KeyValuePair.Create(p.Key, (JsonNode?)JsonValue.Create(p.Value)))) }),
-        _ => Bad(e.Message, e.Code, e.Code switch { "invalid" => 400, "scope" or "forbidden" => 403, "too_large" => 413, "not_found" => 404, _ => 409 }),
+        _ => Bad(e.Message, e.Code, e.Code switch { "invalid" => 400, "scope" or "forbidden" => 403, "too_large" => 413, "not_found" => 404, "backend" => 502, _ => 409 }),
     };
 
     /// <summary>The vault as the caller of this request sees it (the rules of the vault, spec 1b.4).</summary>
@@ -157,6 +159,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             var item = new JsonObject { ["path"] = f.Path, ["count"] = f.Count };
             if (f.Description != null) item["description"] = f.Description;
             if (f.Explicit) item["explicit"] = true;
+            if (f.Mount != null) item["mount"] = f.Mount;
             all.Add(item);
         }
         all.Add(new JsonObject { ["path"] = "$settings", ["count"] = managed.Settings, ["builtin"] = "settings" });
@@ -200,7 +203,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             ["environment"] = api.Vault!.Environment,
             ["environments"] = new JsonArray([.. api.Vault.KnownEnvironments().Select(e => (JsonNode?)JsonValue.Create(e))]),
             ["plainTextSettings"] = plain.Count,
-            ["mounts"] = new JsonArray(),
+            ["mounts"] = api.Mounts?.Summaries() ?? new JsonArray(),
         });
     }
 
@@ -706,6 +709,20 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                 return Fail(e);
             }
         }
+        if (verb == "backends" && tail.Length == 0 && method == "GET")
+        {
+            if (Gate(CliRoutePolicy.SecretsRead) is { } rb) return rb;
+            if (api.Mounts == null) return Json(new JsonArray());
+            return Json(new JsonArray([.. api.Mounts.Backends().Select(b =>
+            {
+                var o = new JsonObject { ["id"] = b.Id, ["title"] = b.Title };
+                if (!string.IsNullOrEmpty(b.Description)) o["description"] = b.Description;
+                o["capabilities"] = b.Capabilities.ToJson();
+                o["fields"] = new JsonArray([.. b.Settings.Select(f => (JsonNode?)Qodalis.Cli.Connections.CliConnectionsApi.FieldData(f))]);
+                return (JsonNode?)o;
+            })]));
+        }
+        if (verb == "mounts") return await MountRoutes(tail, method);
         if (verb == "folders" && tail.Length >= 1)
         {
             var renaming = method == "POST" && tail.Length >= 2 && tail[^1] == "rename";
@@ -762,11 +779,129 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
         return Bad("no such route", "not_found", 404);
     }
 
+    private static readonly System.Text.RegularExpressions.Regex MountId = new(@"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>The routes of the mounts behind <c>/-/mounts</c>: reads need secrets:read, everything else secrets:admin. No answer holds a value.</summary>
+    private async Task<IActionResult> MountRoutes(string[] tail, string method)
+    {
+        var mounts = api.Mounts;
+        if (mounts == null) return Bad("no such route", "not_found", 404);
+        string Label(string id) => $"{id} ({mounts.Get(id)?.Path ?? "?"})";
+        var body = method is "POST" or "PUT" ? await BodyAsync() ?? [] : [];
+        static bool NotObject(JsonNode? n) => n != null && n is not JsonObject;
+        try
+        {
+            if (tail.Length == 0 && method == "GET")
+            {
+                if (Gate(CliRoutePolicy.SecretsRead) is { } r1) return r1;
+                CliListPage.TryRead(Request.Query, out var page, out var size, out var bad);
+                if (bad != null) return bad;
+                var q = Request.Query.TryGetValue("q", out var qv) && qv.ToString() is { Length: > 0 } qs ? qs : null;
+                var (items, total) = mounts.List(page, size, q);
+                return Json(new JsonObject { ["items"] = new JsonArray([.. items.Select(i => (JsonNode?)i.Json.DeepClone())]), ["total"] = total });
+            }
+            if (tail.Length == 0 && method == "POST")
+            {
+                if (Gate(CliRoutePolicy.SecretsAdmin) is { } r2) return r2;
+                if (NotObject(body["settings"])) return Bad("settings is an object", "invalid", 400, FieldsOf("settings", "must be an object"));
+                var input = new JsonObject();
+                if (IsString(body["id"])) input["id"] = body["id"]!.DeepClone();
+                input["path"] = body["path"]?.DeepClone();
+                input["backend"] = body["backend"]?.DeepClone();
+                if (IsString(body["description"])) input["description"] = body["description"]!.DeepClone();
+                input["settings"] = body["settings"]?.DeepClone() ?? new JsonObject();
+                foreach (var key in new[] { "refreshSeconds", "maxStaleSeconds", "readOnly" })
+                    if (body.ContainsKey(key)) input[key] = body[key]?.DeepClone();
+                var info = await mounts.CreateAsync(input);
+                api.AuditQuietly("secrets.mount.create", $"{info.Id} ({info.Path})");
+                return Json(info.Json, 201);
+            }
+            if (tail.Length == 1 && tail[0] == "test" && method == "POST")
+            {
+                if (Gate(CliRoutePolicy.SecretsAdmin) is { } r3) return r3;
+                if (!IsString(body["backend"])) return Bad("backend is required", "invalid", 400, FieldsOf("backend", "is required"));
+                if (NotObject(body["settings"])) return Bad("settings is an object", "invalid", 400, FieldsOf("settings", "must be an object"));
+                if (body["id"] != null && !IsString(body["id"])) return Bad("id is text", "invalid", 400, FieldsOf("id", "must be text"));
+                var actor = api.Actor;
+                if (api.MountTests.Reserve(actor) is not { } slot)
+                    return Bad("too many tests: try again in a minute", "rate_limited", 429, new JsonObject { ["retryAfterSeconds"] = Math.Max(1, (int)Math.Ceiling(api.MountTests.RetryAfterMs(actor) / 1000.0)) });
+                try
+                {
+                    var target = new JsonObject { ["backend"] = body["backend"]!.DeepClone(), ["settings"] = body["settings"]?.DeepClone() ?? new JsonObject() };
+                    if (IsString(body["id"])) target["id"] = body["id"]!.DeepClone();
+                    var result = await mounts.TestAsync(target);
+                    api.AuditQuietly("secrets.mount.test", IsString(body["id"]) ? body["id"]!.GetValue<string>() : $"(unsaved {body["backend"]!.GetValue<string>()})");
+                    return Json(result.ToJson());
+                }
+                catch (CliSecretMountException e) when (e.Code == "invalid")
+                {
+                    // Settings that fail validation ran nothing: the slot is given back
+                    api.MountTests.Release(actor, slot);
+                    throw;
+                }
+            }
+            var id = tail.Length > 0 ? tail[0] : "";
+            if (!MountId.IsMatch(id)) return Bad("not a valid mount id", "invalid", 400, FieldsOf("id", "not a valid mount id"));
+            if (tail.Length == 1 && method == "GET")
+            {
+                if (Gate(CliRoutePolicy.SecretsRead) is { } r4) return r4;
+                return mounts.Get(id) is { } found ? Json(found.Json) : Bad($"there is no mount {id}", "not_found", 404);
+            }
+            if (tail.Length == 1 && method == "PUT")
+            {
+                if (Gate(CliRoutePolicy.SecretsAdmin) is { } r5) return r5;
+                if (mounts.Get(id) is not { } current) return Bad($"there is no mount {id}", "not_found", 404);
+                if (NotObject(body["settings"])) return Bad("settings is an object", "invalid", 400, FieldsOf("settings", "must be an object"));
+                if (body["expectedVersion"] != null && !(body["expectedVersion"] is JsonValue ev && ev.TryGetValue<double>(out var evd) && evd == Math.Floor(evd))) return Bad("expectedVersion is a number", "invalid", 400, FieldsOf("expectedVersion", "must be a number"));
+                var patch = new JsonObject();
+                if (IsString(body["description"])) patch["description"] = body["description"]!.DeepClone();
+                if (body.ContainsKey("settings")) patch["settings"] = body["settings"]?.DeepClone();
+                foreach (var key in new[] { "refreshSeconds", "maxStaleSeconds", "readOnly" })
+                    if (body.ContainsKey(key)) patch[key] = body[key]?.DeepClone();
+                var expected = body["expectedVersion"] is JsonValue v && v.TryGetValue<double>(out var d) ? (long)d : current.Version;
+                var info = await mounts.UpdateAsync(id, patch, expected);
+                api.AuditQuietly("secrets.mount.update", Label(id));
+                return Json(info.Json);
+            }
+            if (tail.Length == 1 && method == "DELETE")
+            {
+                if (Gate(CliRoutePolicy.SecretsAdmin) is { } r6) return r6;
+                var was = Label(id);
+                if (!await mounts.DeleteAsync(id)) return Bad($"there is no mount {id}", "not_found", 404);
+                api.AuditQuietly("secrets.mount.delete", was);
+                return Json(new JsonObject { ["deleted"] = true });
+            }
+            if (tail.Length == 2 && tail[1] == "test" && method == "POST")
+            {
+                if (Gate(CliRoutePolicy.SecretsAdmin) is { } r7) return r7;
+                if (mounts.Get(id) == null) return Bad($"there is no mount {id}", "not_found", 404);
+                if (Take(api.MountTests, "tests") is { } limited) return limited;
+                var result = await mounts.TestAsync(id);
+                api.AuditQuietly("secrets.mount.test", id);
+                return Json(result.ToJson());
+            }
+            if (tail.Length == 2 && tail[1] == "refresh" && method == "POST")
+            {
+                if (Gate(CliRoutePolicy.SecretsAdmin) is { } r8) return r8;
+                if (mounts.Get(id) == null) return Bad($"there is no mount {id}", "not_found", 404);
+                var info = await mounts.RefreshAsync(id);
+                api.AuditQuietly("secrets.mount.refresh", id);
+                return Json(info.Json);
+            }
+        }
+        catch (CliSecretException e)
+        {
+            return Fail(e);
+        }
+        return Bad("no such route", "not_found", 404);
+    }
+
     private static JsonObject RenameJson(CliSecretFolderRename result)
     {
         var references = new JsonObject { ["updated"] = result.References.Updated };
         if (result.References.Settings != null) references["settings"] = result.References.Settings;
         if (result.References.Connections != null) references["connections"] = result.References.Connections;
+        if (result.References.Mounts != null) references["mounts"] = result.References.Mounts;
         return new JsonObject
         {
             ["renamed"] = result.Renamed, ["from"] = result.From, ["to"] = result.To, ["references"] = references,

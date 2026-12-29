@@ -73,6 +73,8 @@ public sealed partial class CliSecrets
     /// </summary>
     public Task<CliSecretPutPreview> PreviewPutAsync(string key, CliSecretPut input) => Write(() =>
     {
+        var splitName = CliSecretRuleKinds.SplitKey(key).Name;
+        if (CliSecretConstants.IsValidName(splitName) && _mountHost?.MountAt(splitName) is { } mountId) return Task.FromResult(PreviewMounted(mountId, key, input));
         var plan = PreparePut(key, input);
         var (name, _) = CliSecretRuleKinds.SplitKey(key);
         if (plan.Existing?.Managed == true) throw new CliSecretValueException($"{name} is managed by the server", "managed");
@@ -91,6 +93,12 @@ public sealed partial class CliSecrets
     /// </summary>
     public Task<IReadOnlyList<CliSecretInfo>> PutManyAsync(IReadOnlyList<(string Key, CliSecretPut Input)> items) => Write<IReadOnlyList<CliSecretInfo>>(async () =>
     {
+        // An import never writes to a mount: the backend cannot be put back as it was when a later row fails
+        foreach (var (key, _) in items)
+        {
+            var itemName = CliSecretRuleKinds.SplitKey(key).Name;
+            if (_mountHost?.MountAt(itemName) is { } mountId) throw new CliSecretException("mounted", $"{itemName} is in the mount {mountId}: import into a folder of the vault, or change it in the backend");
+        }
         var done = new List<(string Key, CliSecretRecord? Before, string? BeforeValue)>();
         var infos = new List<CliSecretInfo>();
         try
@@ -148,7 +156,7 @@ public sealed partial class CliSecrets
         bool Wanted(string name) => wanted.Count == 0 || wanted.Any(p => name == p || name.StartsWith(p + "/", StringComparison.Ordinal));
         var items = new List<CliSecretExportItem>();
         var skipped = 0;
-        var records = _records.Values.Where(r => !r.Managed && Wanted(r.Name) && (visible?.Invoke(r) ?? true))
+        var records = _records.Values.Where(r => !r.Managed && r.Mount == null && Wanted(r.Name) && (visible?.Invoke(r) ?? true))
             .OrderBy(r => r.Name, StringComparer.Ordinal).ThenBy(r => r.Environment ?? "", StringComparer.Ordinal).ToList();
         foreach (var record in records)
         {

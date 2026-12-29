@@ -33,7 +33,7 @@ public static partial class CliSecretConstants
     public const string Mask = "••••";
 
     /// <summary>Names starting with these are reserved for the secrets the server manages (settings, connections).</summary>
-    public static readonly IReadOnlyList<string> ReservedPrefixes = ["config:", "connection:"];
+    public static readonly IReadOnlyList<string> ReservedPrefixes = ["config:", "connection:", "mount:"];
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}\z", RegexOptions.CultureInvariant)]
     private static partial Regex NameRegex();
@@ -222,6 +222,18 @@ public sealed class CliSecretInfo
 
     /// <summary>In a resolved list: the value shown is the base one because the environment has none of its own.</summary>
     public bool Fallback { get; init; }
+
+    /// <summary>The id of the mount this secret comes from (an external backend, spec 1b.8); its value lives in memory only.</summary>
+    public string? Mount { get; init; }
+
+    /// <summary>A mounted secret the server may not change in the backend (read-only mount or backend).</summary>
+    public bool MountReadOnly { get; init; }
+
+    /// <summary>A mounted secret whose last refresh failed: the value shown is the last one read.</summary>
+    public bool Stale { get; init; }
+
+    /// <summary>A mounted secret the backend no longer has (its local metadata is kept until removed).</summary>
+    public bool Missing { get; init; }
 }
 
 /// <summary>The parsed public part of a certificate secret (kept in the record, unencrypted).</summary>
@@ -307,6 +319,12 @@ public sealed class CliSecretRecord
 
     /// <summary>Properties of the record this server does not know (a later round wrote them): kept as they are when the record is written again.</summary>
     public JsonObject? Extra { get; set; }
+
+    /// <summary>The id of the mount a secret comes from (never stored: a mounted record lives in memory only).</summary>
+    public string? Mount { get; set; }
+
+    /// <summary>A mounted secret the backend no longer has.</summary>
+    public bool Missing { get; set; }
 
     public CliSecretRecord Clone()
     {

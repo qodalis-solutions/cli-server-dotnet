@@ -52,6 +52,8 @@ public sealed class CliConnectionsApi
         };
         if (!string.IsNullOrEmpty(f.Placeholder)) o["placeholder"] = f.Placeholder;
         if (f.Advanced) o["advanced"] = true;
+        if (!string.IsNullOrEmpty(f.Group)) o["group"] = f.Group;
+        if (f.VisibleWhen != null) o["visibleWhen"] = System.Text.Json.JsonSerializer.SerializeToNode(f.VisibleWhen);
         return o;
     }
 

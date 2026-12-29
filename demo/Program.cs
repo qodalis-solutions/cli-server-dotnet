@@ -462,6 +462,8 @@ builder.Services
         // `capture` keeps every message in the Console's Messaging page instead of sending it; add a real provider there
         // (smtp, resend, fcm, telegram) or in code with AddMessagingResend() and o.AddProvider(...).
         cli.AddMessaging(m => m.DevProvider = "capture").AddMessagingSmtp().AddMessagingResend().AddMessagingFcm().AddMessagingTelegram();
+        // A backend a mount can attach (`secrets mount-add`); it mounts nothing by itself
+        cli.AddPlugin<Qodalis.Cli.Plugin.Secrets.HashiCorp.HashicorpSecretsPluginEntry>();
 
         // ---------------------------------------------------------------
         // Flows: automations of a trigger and steps (in memory here; see Qodalis.Cli.Plugin.Flows.EfCore); demo/flows holds the example flows. The steps of the jobs and messaging

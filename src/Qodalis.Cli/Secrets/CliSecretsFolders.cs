@@ -5,7 +5,7 @@ using Qodalis.Cli.Abstractions.Secrets;
 namespace Qodalis.Cli.Secrets;
 
 /// <summary>A folder as the list shows it: every prefix of a secret's path (with how many secrets are below it) and every folder with a record of its own.</summary>
-public sealed record CliSecretFolderInfo(string Path, int Count, string? Description = null, bool Explicit = false);
+public sealed record CliSecretFolderInfo(string Path, int Count, string? Description = null, bool Explicit = false, string? Mount = null);
 
 /// <summary>What <see cref="CliSecrets.PutFolderAsync"/> changes: fields left out stay as they are (<see cref="Description"/> <c>""</c> clears it).</summary>
 public sealed class CliSecretFolderPut
@@ -31,7 +31,7 @@ public sealed record CliSecretRewriteResult(int Updated, string? Kind = null, Fu
 public sealed record CliSecretUnrewritten(string Kind, string Name, string? Id = null);
 
 /// <summary>The references a rename rewrote.</summary>
-public sealed record CliSecretReferenceCounts(int Updated, int? Settings = null, int? Connections = null);
+public sealed record CliSecretReferenceCounts(int Updated, int? Settings = null, int? Connections = null, int? Mounts = null);
 
 /// <summary>What a rename of a folder did.</summary>
 public sealed record CliSecretFolderRename(int Renamed, string From, string To, CliSecretReferenceCounts References, IReadOnlyList<CliSecretUnrewritten> Unrewritten);
@@ -202,6 +202,7 @@ public sealed partial class CliSecrets
     {
         if (!_records.TryGetValue(name, out var existing) || existing.Environment != null) throw new CliSecretNotFoundException($"no secret {name}");
         if (existing.Managed) throw new CliSecretValueException($"{name} is managed by the server and takes no rules", "managed");
+        if (existing.Mount != null) throw new CliSecretException("mounted", $"{name} is in the mount {existing.Mount}: put the rule on its folder (a folder rule covers everything in the mount)");
         var (problem, checkedRules) = CliSecretAccess.CheckRules(CliSecretRecordJson.RulesToJson(rules));
         if (problem != null) throw new CliSecretFieldsException("rules", problem);
         var next = existing.Clone();
@@ -241,6 +242,8 @@ public sealed partial class CliSecrets
         foreach (var p in new[] { from, to })
             if (CliSecretConstants.FolderPathProblem(p) is { } problem) throw new CliSecretValueException(problem);
         if (to == from || to.StartsWith($"{from}/", StringComparison.Ordinal)) throw new CliSecretValueException("the new path cannot be the folder itself or inside it");
+        var crossing = (_mountHost?.Overlapping(from) ?? []).Concat(_mountHost?.Overlapping(to) ?? []).ToList();
+        if (crossing.Count > 0) throw new CliSecretException("mounted", $"the folder {from} or {to} holds or is inside the mount {crossing[0]}: a mount's folder cannot be renamed or moved");
         bool Inside(string name) => name.StartsWith($"{from}/", StringComparison.Ordinal);
         string Rename(string name) => $"{to}{name[from.Length..]}";
         string RenamePath(string path) => $"{to}{path[from.Length..]}";
@@ -334,6 +337,7 @@ public sealed partial class CliSecrets
                     Updated = references.Updated + result.Updated,
                     Settings = result.Kind == "settings" ? (references.Settings ?? 0) + result.Updated : references.Settings,
                     Connections = result.Kind == "connections" ? (references.Connections ?? 0) + result.Updated : references.Connections,
+                    Mounts = result.Kind == "mounts" ? (references.Mounts ?? 0) + result.Updated : references.Mounts,
                 };
             }
         }

@@ -43,6 +43,17 @@ public sealed class CliSecretsHostOptions
 
     /// <summary>The records file of the default store (default <c>QCLI_SECRETS_FILE</c>, else <c>&lt;data dir&gt;/secrets.json</c>).</summary>
     public string? File { get; set; }
+
+    /// <summary>Where the mounts of external backends are kept; default: the settings store when it is shared, else <c>&lt;data dir&gt;/secret-mounts.json</c>.</summary>
+    public ICliSecretMountStore? MountStore { get; set; }
+
+    /// <summary>How long a call to an external backend may take (default 10 seconds).</summary>
+    public TimeSpan? MountTimeout { get; set; }
+
+    /// <summary>How many tests of a mount's backend a caller may make in a window (default 10 a minute).</summary>
+    public int MountTestRateLimitMax { get; set; } = 10;
+
+    public TimeSpan MountTestRateLimitWindow { get; set; } = TimeSpan.FromMinutes(1);
 }
 
 /// <summary>A store chosen when the server starts (the settings store settles then): the vault is built with the master key at registration time.</summary>
@@ -93,7 +104,8 @@ internal sealed class CliSecretsRuntime
             Store = Store,
             Keys = Keys,
             Logger = logger,
-            Publish = (name, change) => PublishHook?.Invoke(name, change),
+            Publish = (name, change) => PublishHook?.Invoke(name, change, null),
+            PublishKind = (name, change, kind) => PublishHook?.Invoke(name, change, kind),
             KeepVersions = () => Live.KeepVersions,
             DueSoonDays = () => Live.DueSoonDays,
             Usage = Usage,
@@ -126,7 +138,10 @@ internal sealed class CliSecretsRuntime
     /// <summary>Where the records are kept, as <c>status</c> says it: <c>file</c>, <c>settings-store</c> or <c>custom</c>.</summary>
     public string Backend { get; set; } = "file";
 
-    public Action<string, CliSecretChange>? PublishHook { get; set; }
+    public Action<string, CliSecretChange, string?>? PublishHook { get; set; }
+
+    /// <summary>The mounts of external backends, once started.</summary>
+    public CliSecretMounts? Mounts { get; set; }
 
     private CliSecrets? _boot;
     private bool _bootTried;
@@ -263,7 +278,7 @@ internal sealed class CliVaultFlowSecretService(Func<CliSecrets?> vault) : IFlow
 }
 
 /// <summary>Starts the vault once the settings store settled: picks the store, loads the records, shares the service, listens for the other copies' changes.</summary>
-internal sealed class CliSecretsStartup(CliSecretsRuntime runtime, CliPluginServices pluginServices, IServiceProvider services) : IHostedService
+internal sealed class CliSecretsStartup(CliSecretsRuntime runtime, CliPluginServices pluginServices, IServiceProvider services, Extensions.CliBuilder? builder = null) : IHostedService
 {
     private IDisposable? _subscription;
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -293,19 +308,92 @@ internal sealed class CliSecretsStartup(CliSecretsRuntime runtime, CliPluginServ
         var instance = services.GetService<CliServerInstance>()?.InstanceId;
         var bus = services.GetService<CliEventBus>()?.SystemView("core");
         StartExpiryCheck(bus);
-        if (bus == null) return;
-        runtime.PublishHook = (name, change) =>
+        if (bus == null)
         {
-            var data = new Dictionary<string, object?> { ["name"] = name, ["change"] = change == CliSecretChange.Deleted ? "deleted" : "set", ["origin"] = instance };
+            await StartMountsAsync(registry);
+            return;
+        }
+        runtime.PublishHook = (name, change, kind) =>
+        {
+            var data = new Dictionary<string, object?> { ["name"] = name, ["change"] = change == CliSecretChange.Deleted ? "deleted" : "set" };
+            if (kind != null) data["kind"] = kind;
+            data["origin"] = instance;
             _ = PublishQuietly(bus, data);
         };
         _subscription = bus.Subscribe(CliSecretConstants.ChangedEvent, async (e, ct) =>
         {
             // another copy changed a secret: read the vault again (the event holds the name, never the value)
             if (e.Data.TryGetValue("origin", out var origin) && string.Equals(origin?.ToString(), instance, StringComparison.Ordinal)) return;
-            try { await runtime.Vault.RefreshAsync(); }
+            try
+            {
+                // A mount was created, changed or removed by another copy: read the mounts again; else the vault
+                if (e.Data.TryGetValue("kind", out var kind) && string.Equals(kind?.ToString(), "mount", StringComparison.Ordinal) && runtime.Mounts is { } mounts) await mounts.ReloadAsync();
+                else await runtime.Vault.RefreshAsync();
+            }
             catch (Exception ex) { services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Secrets").LogWarning("secrets: refresh failed: {Error}", CliLogSafe.MessageWith(ex, runtime.Vault)); }
         });
+        await StartMountsAsync(registry);
+    }
+
+    /// <summary>External backends: mounts attach them to folders of the vault; what they hold is in memory only.</summary>
+    private async Task StartMountsAsync(CliConfigRegistry registry)
+    {
+        var logger = services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Secrets") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+        var shared = registry.HasDefaultStore && string.Equals(registry.DefaultStore.Source, "database", StringComparison.Ordinal);
+        var store = runtime.Options.MountStore ?? (shared ? new ConfigStoreSecretMountStore(registry.DefaultStore) : new JsonFileSecretMountStore(Path.Combine(runtime.DataDir, "secret-mounts.json"), logger));
+        var instance = services.GetService<CliServerInstance>()?.InstanceId;
+        var bus = services.GetService<CliEventBus>()?.SystemView("core");
+        var health = services.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>();
+        var notifications = services.GetService<Qodalis.Cli.Abstractions.Notifications.ICliNotifications>();
+        var mounts = new CliSecretMounts(new CliSecretMountsOptions
+        {
+            Secrets = runtime.Vault,
+            Store = store,
+            Backends = () => builder?.SecretBackends ?? [],
+            Logger = logger,
+            Timeout = runtime.Options.MountTimeout ?? TimeSpan.FromSeconds(10),
+            Publish = (id, change) =>
+            {
+                if (bus == null) return;
+                var data = new Dictionary<string, object?> { ["name"] = id, ["change"] = change == "deleted" ? "deleted" : "set", ["kind"] = "mount", ["origin"] = instance };
+                _ = PublishQuietly(bus, data);
+            },
+            OnState = (info, previous) =>
+            {
+                var healthId = $"secrets-mount:{info.Id}";
+                var key = $"secret.mount:{info.Id}";
+                try
+                {
+                    if (info.State is CliSecretMountStates.Ok or CliSecretMountStates.Pending)
+                    {
+                        health?.Unregister(healthId);
+                        notifications?.Resolve(key);
+                        return;
+                    }
+                    health?.Register(healthId, $"Secrets mount {info.Id}");
+                    health?.ReportFailure(healthId, info.State == CliSecretMountStates.Stale
+                        ? $"the backend cannot be reached: serving the last values read{(info.LastError != null ? $" ({info.LastError})" : "")}"
+                        : info.LastError ?? "the backend cannot be reached");
+                    if (previous == info.State || notifications == null) return;
+                    var isError = info.State == CliSecretMountStates.Error;
+                    notifications.Notify(new Qodalis.Cli.Abstractions.Notifications.CliNotificationInput
+                    {
+                        Key = key, Kind = "secret", Severity = isError ? "error" : "warning",
+                        Title = isError ? "A secrets mount cannot be read" : "A secrets mount cannot be reached",
+                        Message = isError
+                            ? $"The mount {info.Id} ({info.Path}) holds nothing: {info.LastError ?? "its backend did not answer"}."
+                            : $"The mount {info.Id} ({info.Path}) serves the values it read last, until they are too old.",
+                        Link = "/system/secrets", RequiredPermission = "secrets:admin",
+                        Data = new JsonObject { ["mount"] = info.Id, ["state"] = info.State },
+                    });
+                }
+                catch { /* the health list and the notifications are best effort here */ }
+            },
+        });
+        runtime.Mounts = mounts;
+        await mounts.StartAsync();
+        builder?.SetSecretMounts(mounts, message => logger.LogWarning("{Text}", message));
+        pluginServices.Set(CliSecretMountServices.Mounts, mounts);
     }
 
     /// <summary>The expiry check: at start, every hour and at once after a change of a secret (a notification and an event for each change of state, one health entry).</summary>
@@ -389,6 +477,7 @@ internal sealed class CliSecretsStartup(CliSecretsRuntime runtime, CliPluginServ
         _subscription?.Dispose();
         _change?.Dispose();
         runtime.Expiry?.Stop();
+        runtime.Mounts?.Stop();
         runtime.Vault.Stop();
         runtime.Usage.Stop();
         return Task.CompletedTask;

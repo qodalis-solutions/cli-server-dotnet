@@ -380,11 +380,12 @@ public static class MvcBuilderExtensions
                 return found;
             },
             Reveals = new Qodalis.Cli.Connections.CliActorRateLimit(cliBuilder.SecretsOptions.RevealRateLimitMax, cliBuilder.SecretsOptions.RevealRateLimitWindow),
+            MountTests = new Qodalis.Cli.Connections.CliActorRateLimit(cliBuilder.SecretsOptions.MountTestRateLimitMax, cliBuilder.SecretsOptions.MountTestRateLimitWindow),
             InputDir = Path.Combine(cliBuilder.ServerPlugins.DataDir, "secrets-input"),
             PlainTextSettings = () => CliSecretSettings.FindPlainTextSettingsAsync(sp.GetRequiredService<CliConfigRegistry>()),
             Migrate = () => CliSecretSettings.MigratePlainTextSettingsAsync(sp.GetRequiredService<CliConfigRegistry>(), secrets.Vault),
         });
-        services.AddHostedService(sp => new CliSecretsStartup(secrets, cliBuilder.PluginServices, sp));
+        services.AddHostedService(sp => new CliSecretsStartup(secrets, cliBuilder.PluginServices, sp, cliBuilder));
         services.AddHostedService(sp => new Qodalis.Cli.Connections.CliConnectionsStartup(cliBuilder, secrets, sp));
         services.AddSingleton(sp => cliBuilder.Connections ?? throw new InvalidOperationException("the connections service is not started yet"));
         services.AddSingleton(sp => new Qodalis.Cli.Connections.CliConnectionsApi(() => cliBuilder.Connections, sp.GetRequiredService<CliSecretsApi>(),
