@@ -47,6 +47,12 @@ public sealed class CliSecretsApi
     /// <summary>The limit of the reveal routes per caller (default 30 a minute).</summary>
     public Qodalis.Cli.Connections.CliActorRateLimit Reveals { get; set; } = new(30, TimeSpan.FromMinutes(1));
 
+    /// <summary>At most 3 exports an hour per person (spec 1b.7); the commands go through the same limit.</summary>
+    public Qodalis.Cli.Connections.CliActorRateLimit Exports { get; set; } = new(3, TimeSpan.FromHours(1));
+
+    /// <summary>At most 20 tries an hour at opening an export file (a passphrase cannot be guessed here).</summary>
+    public Qodalis.Cli.Connections.CliActorRateLimit Openings { get; set; } = new(20, TimeSpan.FromHours(1));
+
     /// <summary>The folder the commands read <c>--file</c> from (<c>&lt;dataDir&gt;/secrets-input</c>); null: no file input.</summary>
     public string? InputDir { get; set; }
 

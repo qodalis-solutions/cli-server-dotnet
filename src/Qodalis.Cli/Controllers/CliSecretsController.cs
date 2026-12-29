@@ -254,6 +254,183 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
         }
     }
 
+    // ---- import, export as an encrypted file and restore (spec 1b.7): the passphrase is in no log, audit entry or answer
+
+    private static IActionResult FailTransfer(CliSecretException e) => e is CliSecretTransferRequestException t
+        ? Bad(e.Message, "invalid", 400, new JsonObject { ["fields"] = new JsonObject(t.Fields.Select(f => KeyValuePair.Create(f.Key, (JsonNode?)JsonValue.Create(f.Value)))) })
+        : Fail(e);
+
+    private static bool IsNames(JsonNode? n) => n is JsonArray a && a.All(IsString);
+
+    private IActionResult? Take(Qodalis.Cli.Connections.CliActorRateLimit limit, string what)
+    {
+        if (limit.Reserve(api.Actor) != null) return null;
+        var seconds = Math.Max(1, (int)Math.Ceiling(limit.RetryAfterMs(api.Actor) / 1000.0));
+        Response.Headers["Retry-After"] = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Bad($"too many {what}: wait a while", "rate_limited", 429, new JsonObject { ["retryAfterSeconds"] = seconds });
+    }
+
+    private async Task<(CliSecretTransferPlan? Plan, JsonObject? Body, IActionResult? Error)> ImportPlanAsync()
+    {
+        var body = await BodyAsync() ?? [];
+        if (body["comment"] != null && (!IsString(body["comment"]) || body["comment"]!.GetValue<string>().Length > 200))
+            return (null, null, Bad("comment is text of at most 200 characters", "invalid", 400, FieldsOf("comment", "at most 200 characters")));
+        if (body["names"] != null && !IsNames(body["names"]))
+            return (null, null, Bad("names is a list of names", "invalid", 400, FieldsOf("names", "must be a list of names")));
+        var comment = IsString(body["comment"]) ? body["comment"]!.GetValue<string>() : null;
+        var plan = await CliSecretsTransferPlans.BuildImportAsync(View, CliSecretImportRequest.Of(body), api.Actor, comment);
+        return (plan, body, null);
+    }
+
+    [HttpPost("import/preview")]
+    public async Task<IActionResult> ImportPreview()
+    {
+        if (Gate(CliRoutePolicy.SecretsWrite) is { } refused) return refused;
+        try
+        {
+            var (plan, _, error) = await ImportPlanAsync();
+            if (error != null) return error;
+            return Json(new JsonObject { ["items"] = new JsonArray([.. plan!.Rows.Select(r => (JsonNode?)r.ToJson())]), ["counts"] = plan.Counts().ToJson() });
+        }
+        catch (CliSecretException e)
+        {
+            return FailTransfer(e);
+        }
+    }
+
+    [HttpPost("import")]
+    public async Task<IActionResult> Import()
+    {
+        if (Gate(CliRoutePolicy.SecretsWrite) is { } refused) return refused;
+        try
+        {
+            var (plan, body, error) = await ImportPlanAsync();
+            if (error != null) return error;
+            var folder = IsString(body!["folder"]) && body["folder"]!.GetValue<string>() != "" ? $", folder {body["folder"]!.GetValue<string>()}" : "";
+            var env = IsString(body["env"]) && body["env"]!.GetValue<string>() != "" ? $", environment {body["env"]!.GetValue<string>()}" : "";
+            var names = body["names"] is JsonArray n ? n.Select(x => x!.GetValue<string>()).ToList() : null;
+            var result = await CliSecretsTransferPlans.ApplyAsync(View, plan!, names);
+            api.AuditQuietly("secrets.import", $"{result.Created} created, {result.Updated} updated, {result.Same} unchanged{folder}{env}");
+            return Json(result.ToJson());
+        }
+        catch (CliSecretException e)
+        {
+            return FailTransfer(e);
+        }
+    }
+
+    [HttpPost("export")]
+    public async Task<IActionResult> Export()
+    {
+        if (Gate(CliRoutePolicy.SecretsAdmin) is { } refused) return refused;
+        var body = await BodyAsync() ?? [];
+        var fields = new JsonObject();
+        if (!IsString(body["passphrase"]) || body["passphrase"]!.GetValue<string>().Length < CliSecretTransfer.ExportMinPassphrase) fields["passphrase"] = $"needs at least {CliSecretTransfer.ExportMinPassphrase} characters";
+        else if (body["passphrase"]!.GetValue<string>().Length > 1024) fields["passphrase"] = "is too long";
+        if (body["paths"] != null && (body["paths"] is not JsonArray pa || pa.Any(p => !IsString(p) || !CliSecretConstants.IsValidName(p!.GetValue<string>().Trim('/'))))) fields["paths"] = "must be a list of secret names or folders";
+        if (body["history"] != null && !(body["history"] is JsonValue h && h.GetValueKind() is JsonValueKind.True or JsonValueKind.False)) fields["history"] = "must be true or false";
+        if (fields.Count > 0) return Bad("the export needs a passphrase of at least 12 characters", "invalid", 400, new JsonObject { ["fields"] = fields });
+        if (Take(api.Exports, "exports") is { } limited) return limited;
+        try
+        {
+            var paths = body["paths"] is JsonArray list ? list.Select(x => x!.GetValue<string>()).ToList() : null;
+            var withHistory = body["history"] is JsonValue hv && hv.GetValueKind() == JsonValueKind.True;
+            var (items, skipped) = View.ExportItems(paths is { Count: > 0 } ? paths : null, withHistory);
+            if (items.Count == 0) return Bad("there is nothing to export", "invalid", 400, FieldsOf("paths", "no secret matches"));
+            var plain = new JsonObject { ["format"] = 1, ["exportedAt"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture), ["items"] = new JsonArray([.. items.Select(i => (JsonNode?)i.ToJson())]) };
+            var file = await CliSecretTransfer.SealExportFileAsync(plain.ToJsonString(), body["passphrase"]!.GetValue<string>());
+            try
+            {
+                await api.AuditAsync("secrets.export", $"{items.Count} secret(s){(skipped > 0 ? $", {skipped} unreadable left out" : "")}{(paths is { Count: > 0 } ? $", paths {string.Join(' ', paths)}" : "")}{(withHistory ? ", with history" : "")}");
+            }
+            catch (Exception)
+            {
+                return Bad("the export could not be audited, so the file is not returned", "audit_failed", 500);
+            }
+            Response.Headers["Content-Disposition"] = $"attachment; filename=\"secrets-{DateTime.UtcNow:yyyy-MM-dd}.qcli\"";
+            Response.Headers["X-Qcli-Secrets-Count"] = items.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return new ContentResult { StatusCode = 200, ContentType = $"{CliSecretTransfer.ExportContentType}; charset=utf-8", Content = file };
+        }
+        catch (CliSecretException e)
+        {
+            return Fail(e);
+        }
+    }
+
+    /// <summary>Opens the file of a restore request; the same answer for a wrong passphrase and for a file that is not one.</summary>
+    private async Task<(CliSecretTransferPlan? Plan, string? ExportedAt, List<string>? Names, IActionResult? Error)> OpenRestoreAsync()
+    {
+        var body = await BodyAsync() ?? [];
+        // The Console sends the text of the file as `content`
+        var file = body["file"] ?? body["content"];
+        var fields = new JsonObject();
+        string? fileText = null;
+        if (file is JsonValue fv && fv.GetValueKind() == JsonValueKind.String) fileText = fv.GetValue<string>();
+        else if (file is JsonObject fo) fileText = fo.ToJsonString();
+        if (fileText == null) fields["file"] = "must be the file";
+        else if (fileText.Length > 2_000_000) fields["file"] = "is too large";
+        if (!IsString(body["passphrase"]) || body["passphrase"]!.GetValue<string>() == "") fields["passphrase"] = "is required";
+        if (body["names"] != null && !IsNames(body["names"])) fields["names"] = "must be a list of names";
+        if (body["comment"] != null && (!IsString(body["comment"]) || body["comment"]!.GetValue<string>().Length > 200)) fields["comment"] = "at most 200 characters";
+        if (fields.Count > 0) return (null, null, null, Bad("the file and the passphrase are required", "invalid", 400, new JsonObject { ["fields"] = fields }));
+        if (Take(api.Openings, "tries at opening a file") is { } limited) return (null, null, null, limited);
+        string plain;
+        try
+        {
+            plain = await CliSecretTransfer.OpenExportFileAsync(fileText!, body["passphrase"]!.GetValue<string>());
+        }
+        catch (CliSecretExportFileException e)
+        {
+            return (null, null, null, Bad(e.Message, e.Code, 400));
+        }
+        var (items, exportedAt) = CliSecretsTransferPlans.ItemsOfExport(plain);
+        var plan = await CliSecretsTransferPlans.BuildRestoreAsync(View, items, api.Actor, IsString(body["comment"]) ? body["comment"]!.GetValue<string>() : null);
+        return (plan, exportedAt, body["names"] is JsonArray n ? n.Select(x => x!.GetValue<string>()).ToList() : null, null);
+    }
+
+    [HttpPost("restore/preview")]
+    public async Task<IActionResult> RestorePreview()
+    {
+        if (Gate(CliRoutePolicy.SecretsAdmin) is { } refused) return refused;
+        try
+        {
+            var (plan, exportedAt, _, error) = await OpenRestoreAsync();
+            if (error != null) return error;
+            var counts = plan!.Counts();
+            var o = new JsonObject
+            {
+                ["items"] = new JsonArray([.. plan.Rows.Select(r => (JsonNode?)r.ToJson())]), ["counts"] = counts.ToJson(), ["overwrites"] = counts.Update,
+                ["total"] = plan.Rows.Count, ["historyRestored"] = false,
+            };
+            if (exportedAt != null) o["exportedAt"] = exportedAt;
+            return Json(o);
+        }
+        catch (CliSecretException e)
+        {
+            return FailTransfer(e);
+        }
+    }
+
+    [HttpPost("restore")]
+    public async Task<IActionResult> Restore()
+    {
+        if (Gate(CliRoutePolicy.SecretsAdmin) is { } refused) return refused;
+        try
+        {
+            var (plan, _, names, error) = await OpenRestoreAsync();
+            if (error != null) return error;
+            var result = await CliSecretsTransferPlans.ApplyAsync(View, plan!, names);
+            api.AuditQuietly("secrets.restore.file", $"{result.Created} created, {result.Updated} overwritten, {result.Same} unchanged");
+            var o = result.ToJson();
+            o["historyRestored"] = false;
+            return Json(o);
+        }
+        catch (CliSecretException e)
+        {
+            return FailTransfer(e);
+        }
+    }
+
     // ---- one secret: the catch-all (a name is a path; its own actions sit behind `/-/`)
 
     /// <summary>The write body, checked: <c>value</c> or <c>fields</c> for the content, the metadata, <c>expectedVersion</c> and <c>comment</c>.</summary>

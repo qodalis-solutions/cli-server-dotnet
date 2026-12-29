@@ -25,6 +25,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
         [
             new ListSub(api), _status, new SetSub(api), new RmSub(api), new RevealSub(api), new VersionsSub(api), new RestoreSub(api), new RotateSub(api), new GenerateSub(api), new ActivitySub(api),
             new FoldersSub(api), new FolderSub(api, false), new FolderSub(api, true), new FolderRmSub(api), new FolderRenameSub(api), new RulesSub(api, false), new RulesSub(api, true), new AccessSub(api), new EnvsSub(api),
+            new ImportSub(api), new ExportSub(api), new RestoreFileSub(api),
             new MigrateSub(api), new RekeySub(api),
         ];
     }
@@ -942,6 +943,193 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             output.Info(vault.Environment != null ? $"This server runs in {vault.Environment}." : "This server has no environment: it reads the base values.");
             output.Info($"Environments: {(known.Count == 0 ? "(none)" : string.Join(", ", known))}");
             return Task.FromResult(0);
+        }
+    }
+
+    private static string FieldsText(IReadOnlyList<string> fields) => string.Join(", ", fields.Select(Printable));
+
+    private static void RowsTable(ICliOutput output, CliSecretTransferPlan plan)
+    {
+        output.Table(
+            plan.Rows.Select(r => new object?[] { Printable(r.Name), r.Environment ?? "", r.Action, r.Type, FieldsText(r.Fields), Printable(r.Reason ?? "") }),
+            [Col.Code("Name"), Col.Text("Env"), Col.Text("Action"), Col.Text("Type"), Col.Text("Fields"), Col.Text("Reason")]);
+        var c = plan.Counts();
+        output.Info($"{c.Create} to create, {c.Update} to change, {c.Same} unchanged, {c.Invalid} invalid");
+    }
+
+    private static List<string>? NamesArg(CliProcessCommand command) =>
+        Text(command, "names") is { } raw ? [.. raw.Split(',').Select(n => n.Trim()).Where(n => n.Length > 0)] : null;
+
+    /// <summary>The passphrase of an export or a restore: from a file of the secrets-input folder or a prompt, never an argument.</summary>
+    private static async Task<string?> PassphraseOf(CliProcessCommand command, ICliOutput output, CliSecretsApi api)
+    {
+        if (Text(command, "passphrase-file") is { } file) return System.Text.RegularExpressions.Regex.Replace(System.Text.Encoding.UTF8.GetString(ReadInputFile(api, file)), "\r?\n$", "");
+        if (!output.Interactive)
+        {
+            Fail(output, "this terminal cannot ask for the passphrase: pass --passphrase-file <name> (a file of the secrets-input folder); a passphrase is never taken from an argument");
+            return null;
+        }
+        var value = await output.PasswordAsync("Passphrase");
+        if (string.IsNullOrEmpty(value))
+        {
+            Fail(output, "no passphrase given");
+            return null;
+        }
+        return value;
+    }
+
+    private static string TransferProblem(CliSecretException e) => e is CliSecretTransferRequestException t ? string.Join("; ", t.Fields.Select(f => $"{f.Key}: {f.Value}")) : e.Message;
+
+    /// <summary>A slot of a limit the API shares with the routes; false (after an error line) when there is none.</summary>
+    private static bool Slot(ICliOutput output, CliSecretsApi api, Qodalis.Cli.Connections.CliActorRateLimit limit, string what)
+    {
+        if (limit.Reserve(api.Actor) != null) return true;
+        Fail(output, $"too many {what}: try again in {Math.Max(1, (int)Math.Ceiling(limit.RetryAfterMs(api.Actor) / 60_000.0))} minute(s)");
+        return false;
+    }
+
+    private sealed class ImportSub(Func<CliSecretsApi> api) : Sub(api, "import", "Imports a .env or JSON file of the secrets-input folder: a preview of what would be created or changed, and with --apply the writing", CliRoutePolicy.SecretsWrite)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
+        [
+            P("file", "The file, a name inside the secrets-input folder of the data folder", true),
+            P("format", "env or json (default: json for a .json file, else env)"),
+            P("folder", "Put the secrets in this folder"),
+            EnvParameter,
+            P("type", "text (one secret per entry, default) or keyvalue (the whole file is one secret, named by --name)"),
+            P("name", "The name of the secret for --type keyvalue"),
+            P("keep-names", "Keep the keys as they are (default: lower case, _ becomes -)", type: CommandParameterType.Boolean),
+            P("names", "Only these rows (names, comma separated); default every row that is new or changed"),
+            P("comment", "Why (kept with the versions)"),
+            P("apply", "Write the rows; without it only the preview is shown", type: CommandParameterType.Boolean),
+            JsonParameter,
+        ];
+
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            var file = Text(command, "file");
+            if (file == null) return Fail(output, "usage: secrets import --file <name> [--format env|json] [--folder <path>] [--env <name>] [--apply]");
+            var (env, badEnv) = EnvArg(command, output);
+            if (badEnv) return 1;
+            try
+            {
+                var content = System.Text.Encoding.UTF8.GetString(ReadInputFile(api, file));
+                var format = Text(command, "format") ?? (file.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? "json" : "env");
+                var body = new JsonObject { ["format"] = format, ["content"] = content, ["keepNames"] = Flag(command, "keep-names") };
+                if (Text(command, "folder") is { } folder) body["folder"] = folder;
+                if (env != null) body["env"] = env;
+                if (Text(command, "type") is { } type) body["type"] = type;
+                if (Text(command, "name") is { } name) body["name"] = name;
+                var view = api.View();
+                var plan = await CliSecretsTransferPlans.BuildImportAsync(view, CliSecretImportRequest.Of(body), api.Actor, Text(command, "comment"));
+                if (!Flag(command, "apply"))
+                {
+                    if (Flag(command, "json")) output.Text(new JsonObject { ["items"] = new JsonArray([.. plan.Rows.Select(r => (JsonNode?)r.ToJson())]), ["counts"] = plan.Counts().ToJson() }.ToJsonString());
+                    else RowsTable(output, plan);
+                    return 0;
+                }
+                var result = await CliSecretsTransferPlans.ApplyAsync(view, plan, NamesArg(command));
+                api.AuditQuietly("secrets.import", $"{result.Created} created, {result.Updated} updated, {result.Same} unchanged");
+                if (Flag(command, "json")) output.Text(result.ToJson().ToJsonString());
+                else output.Success($"Imported: {result.Created} created, {result.Updated} changed, {result.Same} unchanged.");
+                return 0;
+            }
+            catch (CliSecretException e)
+            {
+                return Fail(output, TransferProblem(e));
+            }
+        }
+    }
+
+    private sealed class ExportSub(Func<CliSecretsApi> api) : Sub(api, "export", "Exports secrets as a file encrypted with a passphrase (written to the secrets-input folder); there is no plain export", CliRoutePolicy.SecretsAdmin)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
+        [
+            P("passphrase-file", "A file of the secrets-input folder that holds the passphrase (at least 12 characters); without it you are asked"),
+            P("paths", "Only these secrets and folders (comma separated); default all"),
+            P("history", "Include the older versions", type: CommandParameterType.Boolean),
+            JsonParameter,
+        ];
+
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            var dir = api.InputDir;
+            if (dir == null) return Fail(output, "exporting to a file is not available on this server");
+            var passphrase = await PassphraseOf(command, output, api);
+            if (passphrase == null) return 1;
+            if (passphrase.Length < CliSecretTransfer.ExportMinPassphrase) return Fail(output, $"the passphrase needs at least {CliSecretTransfer.ExportMinPassphrase} characters");
+            var paths = Text(command, "paths")?.Split(',').Select(p => p.Trim()).Where(p => p.Length > 0).ToList();
+            if (paths != null && paths.Any(p => !CliSecretConstants.IsValidName(p.Trim('/')))) return Fail(output, "paths are secret names or folders");
+            if (!Slot(output, api, api.Exports, "exports")) return 1;
+            var history = Flag(command, "history");
+            var (items, skipped) = api.View().ExportItems(paths is { Count: > 0 } ? paths : null, history);
+            if (items.Count == 0) return Fail(output, "there is nothing to export");
+            var plain = new JsonObject { ["format"] = 1, ["exportedAt"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture), ["items"] = new JsonArray([.. items.Select(i => (JsonNode?)i.ToJson())]) };
+            var file = await CliSecretTransfer.SealExportFileAsync(plain.ToJsonString(), passphrase);
+            Directory.CreateDirectory(dir);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var day = DateTime.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            var name = $"secrets-{day}.qcli";
+            for (var i = 2; File.Exists(Path.Combine(dir, name)); i++) name = $"secrets-{day}-{i}.qcli";
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            await using (var stream = new FileStream(Path.Combine(dir, name), options)) await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(file));
+            api.AuditQuietly("secrets.export", $"{items.Count} secret(s){(skipped > 0 ? $", {skipped} unreadable left out" : "")}{(paths is { Count: > 0 } ? $", paths {string.Join(' ', paths)}" : "")}{(history ? ", with history" : "")}");
+            if (Flag(command, "json")) output.Text(new JsonObject { ["count"] = items.Count, ["skipped"] = skipped, ["file"] = name }.ToJsonString());
+            else output.Success($"Exported {items.Count} secret(s) to {name} in the secrets-input folder. Keep the passphrase: without it the file cannot be opened.");
+            return 0;
+        }
+    }
+
+    private sealed class RestoreFileSub(Func<CliSecretsApi> api) : Sub(api, "restore-file", "Restores secrets from an export file of the secrets-input folder: a preview (what would be created or overwritten), and with --apply the writing, all or nothing", CliRoutePolicy.SecretsAdmin)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
+        [
+            P("file", "The export file, a name inside the secrets-input folder of the data folder", true),
+            P("passphrase-file", "A file of the secrets-input folder that holds the passphrase; without it you are asked"),
+            P("names", "Only these secrets (names, comma separated; their environments come along); default all"),
+            P("comment", "Why (kept with the versions)"),
+            P("apply", "Write the rows; without it only the preview is shown", type: CommandParameterType.Boolean),
+            JsonParameter,
+        ];
+
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            var file = Text(command, "file");
+            if (file == null) return Fail(output, "usage: secrets restore-file --file <name> [--passphrase-file <name>] [--apply]");
+            try
+            {
+                var content = System.Text.Encoding.UTF8.GetString(ReadInputFile(api, file));
+                var passphrase = await PassphraseOf(command, output, api);
+                if (passphrase == null) return 1;
+                if (!Slot(output, api, api.Openings, "tries at opening a file")) return 1;
+                string plain;
+                try { plain = await CliSecretTransfer.OpenExportFileAsync(content, passphrase); }
+                catch (CliSecretExportFileException e) { return Fail(output, e.Message); }
+                var view = api.View();
+                var plan = await CliSecretsTransferPlans.BuildRestoreAsync(view, CliSecretsTransferPlans.ItemsOfExport(plain).Items, api.Actor, Text(command, "comment"));
+                if (!Flag(command, "apply"))
+                {
+                    var counts = plan.Counts();
+                    if (Flag(command, "json"))
+                        output.Text(new JsonObject { ["items"] = new JsonArray([.. plan.Rows.Select(r => (JsonNode?)r.ToJson())]), ["counts"] = counts.ToJson(), ["overwrites"] = counts.Update, ["total"] = plan.Rows.Count, ["historyRestored"] = false }.ToJsonString());
+                    else
+                    {
+                        RowsTable(output, plan);
+                        if (counts.Update > 0) output.Info($"{counts.Update} existing secret(s) would be overwritten.");
+                    }
+                    return 0;
+                }
+                var result = await CliSecretsTransferPlans.ApplyAsync(view, plan, NamesArg(command));
+                api.AuditQuietly("secrets.restore.file", $"{result.Created} created, {result.Updated} overwritten, {result.Same} unchanged");
+                if (Flag(command, "json")) { var o = result.ToJson(); o["historyRestored"] = false; output.Text(o.ToJsonString()); }
+                else output.Success($"Restored: {result.Created} created, {result.Updated} overwritten, {result.Same} unchanged. The older versions in the file are not restored.");
+                return 0;
+            }
+            catch (CliSecretException e)
+            {
+                return Fail(output, TransferProblem(e));
+            }
         }
     }
 
