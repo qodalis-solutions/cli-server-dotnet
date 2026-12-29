@@ -43,7 +43,7 @@ public class OutputV2VectorTests
     }
 
     [Fact]
-    public void VectorsCopy_MatchesTheSpec_WhenWebQdIsCheckedOut()
+    public void VectorsCopy_MatchesTheSpec_WhenWebCliIsCheckedOut()
     {
         // tests/Qodalis.Server.Tests/bin/<config>/<tfm>/ -> the workspace root holds web-cli next to server-dotnet
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
