@@ -335,6 +335,9 @@ public sealed class FlowEventTriggerSpec
 /// </summary>
 public interface IFlowSecretService
 {
-    /// <summary>The value of the secret <paramref name="name"/>, or null when there is none.</summary>
-    string? Get(string name);
+    /// <summary>The value of the secret <paramref name="name"/> (<c>a/b#field</c> reads one field), or null when there is none. <paramref name="flow"/> is the flow that reads it.</summary>
+    string? Get(string name, FlowSecretReader? flow = null);
 }
+
+/// <summary>The flow that reads a secret: the vault counts the use as <c>flow:&lt;id&gt;</c>.</summary>
+public sealed record FlowSecretReader(string Id, string? Name = null);

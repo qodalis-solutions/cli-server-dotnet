@@ -291,7 +291,7 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
             foreach (var setting in section.Settings)
             {
                 if (setting.Mutable && stored.Values.TryGetValue(setting.Key, out var value))
-                    setting.Apply?.Invoke(setting.Type == CliConfigEntryTypes.Secret ? ReadSecret(value) : value?.DeepClone());
+                    setting.Apply?.Invoke(setting.Type == CliConfigEntryTypes.Secret ? ReadSecret(value, section.Id, setting.Key) : value?.DeepClone());
             }
         }
     }
@@ -323,7 +323,7 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
             foreach (var setting in section.Settings)
             {
                 if (setting.Type != CliConfigEntryTypes.Secret || !setting.Mutable || !values.TryGetValue(setting.Key, out var stored) || !IsReference(stored)) continue;
-                try { setting.Apply?.Invoke(ReadSecret(stored)); }
+                try { setting.Apply?.Invoke(ReadSecret(stored, section.Id, setting.Key)); }
                 catch { /* a setting that cannot take the resolved value keeps what it had */ }
             }
         }
@@ -333,12 +333,12 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
         stored is JsonValue v && v.TryGetValue<string>(out var text) && Qodalis.Cli.Abstractions.Secrets.CliSecretReferences.IsReference(text);
 
     /// <summary>What a stored value of a secret setting stands for: a reference gives the secret's value, or null when it is missing or unreadable (or there is no vault yet).</summary>
-    private JsonNode? ReadSecret(JsonNode? stored)
+    private JsonNode? ReadSecret(JsonNode? stored, string section, string key, bool probe = false)
     {
         if (!IsReference(stored)) return stored?.DeepClone();
         ICliConfigSecretResolver? resolver;
         lock (_lock) resolver = _secretResolver;
-        var value = resolver?.Resolve(stored!.GetValue<string>());
+        var value = resolver?.Resolve(stored!.GetValue<string>(), new CliConfigSecretContext(Id, section, key, probe));
         return value == null ? null : JsonValue.Create(value);
     }
 
@@ -428,7 +428,7 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
         if (setting != null)
         {
             if (!setting.Mutable) return setting.Value != null ? setting.Value() : setting.Default?.DeepClone();
-            if (stored != null && stored.TryGetValue(key, out var v)) return setting.Type == CliConfigEntryTypes.Secret ? ReadSecret(v) : v?.DeepClone();
+            if (stored != null && stored.TryGetValue(key, out var v)) return setting.Type == CliConfigEntryTypes.Secret ? ReadSecret(v, sectionId, key) : v?.DeepClone();
             lock (_lock) if (_runtimeDefaults.TryGetValue($"{sectionId}\n{key}", out var runtime)) return runtime.DeepClone();
             return setting.Default?.DeepClone();
         }
@@ -465,7 +465,7 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
         string Effective(CliConfigStoredSection? stored, CliConfigSettingDefinition setting) => Value(stored, setting)?.ToJsonString() ?? "null";
         JsonNode? Value(CliConfigStoredSection? stored, CliConfigSettingDefinition setting) =>
             stored != null && stored.Values.TryGetValue(setting.Key, out var v)
-                ? setting.Type == CliConfigEntryTypes.Secret ? ReadSecret(v) : v?.DeepClone()
+                ? setting.Type == CliConfigEntryTypes.Secret ? ReadSecret(v, sectionId, setting.Key) : v?.DeepClone()
                 : setting.Default?.DeepClone();
         var changed = section.Settings.Where(s => s.Mutable && Effective(old, s) != Effective(fresh, s)).ToList();
         static string All(CliConfigStoredSection? stored) => new JsonObject((stored?.Values ?? new Dictionary<string, JsonNode?>())
@@ -540,7 +540,7 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
                     Type = setting.Type,
                     Value = sensitive ? null : value?.DeepClone(),
                     Default = sensitive ? null : setting.Default?.DeepClone(),
-                    IsSet = sensitive ? reference != null ? ReadSecret(value) != null : !CliConfigValues.IsEmpty(value) : null,
+                    IsSet = sensitive ? reference != null ? ReadSecret(value, section.Id, setting.Key, true) != null : !CliConfigValues.IsEmpty(value) : null,
                     Source = overridden ? source : setting.Source ?? CliConfigSources.Default,
                     Origin = overridden ? CliConfigOrigins.Setting : CliConfigOrigins.Of(setting.Source),
                     Mutable = setting.Mutable,

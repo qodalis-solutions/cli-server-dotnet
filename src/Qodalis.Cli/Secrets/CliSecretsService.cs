@@ -28,12 +28,49 @@ public sealed class CliSecretsOptions
     /// <summary>How many replaced versions a secret keeps (the setting <c>secrets.keepVersions</c>; default 10, clamped to 0 to 50).</summary>
     public Func<int>? KeepVersions { get; set; }
 
+    /// <summary>The window of <c>due_soon</c> in days (the setting <c>secrets.dueSoonDays</c>; default 14).</summary>
+    public Func<double>? DueSoonDays { get; set; }
+
+    /// <summary>The clock (ms since the epoch); tests move it.</summary>
+    public Func<long>? Clock { get; set; }
+
+    /// <summary>Counts the run-time use of the secrets (see <see cref="CliSecrets.Use"/>).</summary>
+    public CliSecretUsageStore? Usage { get; set; }
+
+    /// <summary>Where the generator of <see cref="CliSecrets.RotateAsync"/> takes randomness (default: the system's).</summary>
+    public ICliSecretRandom? Random { get; set; }
+
     /// <summary>Creates the master key on the first write of a vault that has none (file store only); its result replaces <see cref="Keys"/>.</summary>
     public Func<CliSecretKeys>? GenerateKey { get; set; }
 }
 
 /// <summary>What the Console and <c>GET /secrets/status</c> show about the keys and the records.</summary>
 public sealed record CliSecretsStatus(string KeySource, string? Kid, IReadOnlyList<string> PreviousKids, int Unreadable, int NeedsRekey, bool Writable);
+
+/// <summary>The body of <see cref="CliSecrets.RotateAsync"/>: a new value, generated here or given.</summary>
+public sealed class CliSecretRotate
+{
+    public JsonObject? Generate { get; init; }
+
+    /// <summary>The field to change in a login (default <c>password</c>) or keyvalue secret.</summary>
+    public string? Field { get; init; }
+
+    public string? Value { get; init; }
+    public string? Comment { get; init; }
+    public string? By { get; init; }
+}
+
+/// <summary>The counts of the page header (managed secrets are not counted: they belong to settings and connections).</summary>
+public sealed record CliSecretsOverview(int Total, IReadOnlyDictionary<string, int> ByType, IReadOnlyDictionary<string, int> ByStatus, int Unreadable, int NeverUsed, string KeySource, string? Kid, int NeedsRekey);
+
+/// <summary>A view of the vault for one consumer: reads like the vault and counts each successful read as that consumer's use.</summary>
+public sealed class CliSecretConsumerView(CliSecrets vault, string consumer)
+{
+    public string? Get(string name, string? field = null) => vault.Counted(name, field, consumer);
+
+    public string? Resolve(string valueOrReference) =>
+        CliSecretReferences.Parse(valueOrReference) is { } reference ? vault.Counted(reference.Name, reference.Field, consumer) : valueOrReference;
+}
 
 /// <summary>What <see cref="CliSecrets.RekeyAsync"/> did.</summary>
 public sealed record CliSecretsRekeyResult(int Rewrapped, int Unreadable);
@@ -71,7 +108,21 @@ public sealed class CliSecrets : ICliSecrets
 
     private ILogger Log => _options.Logger;
 
-    private static string Now() => DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+    private long NowMs() => _options.Clock?.Invoke() ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    private string Now() => CliSecretExpiry.Iso(NowMs());
+
+    private double DueSoon()
+    {
+        var n = _options.DueSoonDays?.Invoke() ?? CliSecretExpiry.DefaultDueSoonDays;
+        return double.IsFinite(n) && n >= 0 ? n : CliSecretExpiry.DefaultDueSoonDays;
+    }
+
+    /// <summary>The expiry date that counts: the secret's own, else a certificate's <c>notAfter</c>.</summary>
+    private static string? ExpiresOf(CliSecretRecord record) => record.ExpiresAt ?? record.Certificate?.NotAfter;
+
+    private (string Status, string? RotationDueAt) Dated(CliSecretRecord record) =>
+        CliSecretExpiry.StatusOf(NowMs(), record.RotatedAt, ExpiresOf(record), record.RotateEveryDays, DueSoon());
 
     private byte[]? Current => _keys.Current;
 
@@ -187,12 +238,22 @@ public sealed class CliSecrets : ICliSecrets
         Walk(type == CliSecretTypes.Json ? fields?["$"] : fields);
     }
 
-    private CliSecretInfo Info(CliSecretRecord record) => new()
+    private CliSecretInfo Info(CliSecretRecord record)
     {
-        Name = record.Name, Description = record.Description, Owner = record.Owner, Managed = record.Managed, Version = record.Version,
-        CreatedAt = record.CreatedAt, UpdatedAt = record.UpdatedAt, RotatedAt = record.RotatedAt, Kid = record.Kid, Readable = _values.ContainsKey(record.Name),
-        Type = record.Type ?? CliSecretTypes.Text, Fields = [.. record.Fields ?? []], Certificate = record.Certificate, File = record.File,
-    };
+        var (status, due) = Dated(record);
+        return new()
+        {
+            Name = record.Name, Description = record.Description, Owner = record.Owner, Managed = record.Managed, Version = record.Version,
+            CreatedAt = record.CreatedAt, UpdatedAt = record.UpdatedAt, RotatedAt = record.RotatedAt, Kid = record.Kid, Readable = _values.ContainsKey(record.Name),
+            Type = record.Type ?? CliSecretTypes.Text, Fields = [.. record.Fields ?? []], Certificate = record.Certificate, File = record.File,
+            ExpiresAt = ExpiresOf(record), ExpiresAtOwn = record.ExpiresAt != null, RotateEveryDays = record.RotateEveryDays, RotationDueAt = due, OnExpiry = record.OnExpiry ?? CliSecretOnExpiry.Warn,
+            Status = status, LastUsedAt = _options.Usage?.LastUsedAt(record.Name),
+        };
+    }
+
+    /// <summary>True when the secret expired and is set to <c>block</c>: it is then unresolved.</summary>
+    private bool Blocked(string name) =>
+        _records.TryGetValue(name, out var record) && record.OnExpiry == CliSecretOnExpiry.Block && Dated(record).Status == CliSecretStatuses.Expired;
 
     // ICliSecrets
 
@@ -200,7 +261,7 @@ public sealed class CliSecrets : ICliSecrets
 
     public string? Get(string name, string? field = null)
     {
-        if (!_values.TryGetValue(name, out var sealedText)) return null;
+        if (!_values.TryGetValue(name, out var sealedText) || Blocked(name)) return null;
         var type = _records.TryGetValue(name, out var r) ? r.Type ?? CliSecretTypes.Text : CliSecretTypes.Text;
         return type == CliSecretTypes.Text ? (field == null ? sealedText : null) : CliSecretTypeContent.Read(type, sealedText, field);
     }
@@ -214,6 +275,41 @@ public sealed class CliSecrets : ICliSecrets
 
     /// <summary><see cref="DescribeAsync"/> without waiting (the records are in memory).</summary>
     public CliSecretInfo? DescribeSync(string name) => _records.TryGetValue(name, out var r) ? Info(r) : null;
+
+    /// <summary>A view for one consumer (<c>flow:&lt;id&gt;</c>, <c>setting:...</c>, <c>connection:&lt;name&gt;</c>, <c>plugin:&lt;id&gt;</c>): reads like the service and counts each use.</summary>
+    public CliSecretConsumerView Use(string consumer) => new(this, consumer);
+
+    internal string? Counted(string name, string? field, string consumer)
+    {
+        var value = Get(name, field);
+        if (value != null) _options.Usage?.Record(name, consumer);
+        return value;
+    }
+
+    /// <summary>The consumers that used the secret in the last 90 days, the most recent first.</summary>
+    public IReadOnlyList<CliSecretUsageRow> UsageOf(string name) => _options.Usage?.Consumers(name) ?? [];
+
+    /// <summary>Every record as the list shows it (unpaged; the expiry check reads this).</summary>
+    public IReadOnlyList<CliSecretInfo> ListSync() => [.. _records.Values.Select(Info)];
+
+    /// <summary>The counts of the page header (managed secrets are not counted).</summary>
+    public CliSecretsOverview Overview()
+    {
+        var byType = CliSecretTypes.All.ToDictionary(t => t, _ => 0);
+        var byStatus = CliSecretStatuses.All.ToDictionary(t => t, _ => 0);
+        int total = 0, unreadable = 0, neverUsed = 0;
+        foreach (var record in _records.Values)
+        {
+            if (record.Managed) continue;
+            total++;
+            byType[record.Type ?? CliSecretTypes.Text]++;
+            byStatus[Dated(record).Status]++;
+            if (!_values.ContainsKey(record.Name)) unreadable++;
+            if (LastUsed(record.Name) == null) neverUsed++;
+        }
+        var status = Status();
+        return new CliSecretsOverview(total, byType, byStatus, unreadable, neverUsed, status.KeySource, status.Kid, status.NeedsRekey);
+    }
 
     private readonly List<Func<string, IReadOnlyList<CliSecretUse>>> _usageProviders = [];
 
@@ -239,12 +335,14 @@ public sealed class CliSecrets : ICliSecrets
     {
         "updatedAt" => record.UpdatedAt,
         "name" => record.Name,
-        _ => null,
+        "expiresAt" => ExpiresOf(record),
+        _ => LastUsed(record.Name),
     };
 
-    private string StatusOf(CliSecretRecord record) => CliSecretStatuses.Ok;
+    private string StatusOf(CliSecretRecord record) => Dated(record).Status;
 
-    private string? LastUsed(string name) => null;
+    /// <summary>When the secret was last used (the usage counters, 90 days back).</summary>
+    private string? LastUsed(string name) => _options.Usage?.LastUsedAt(name);
 
     private bool InFolder(CliSecretRecord record, string folder, bool direct)
     {
@@ -332,7 +430,7 @@ public sealed class CliSecrets : ICliSecrets
     private static CliSecretPut AsPut(CliSecretSetOptions? options, string value, string? owner = null, bool scoped = false) => new()
     {
         Value = value, Description = options?.Description, OwnerSet = scoped || (options?.OwnerSet ?? false), Owner = scoped ? owner : options?.Owner,
-        Managed = scoped ? false : options?.Managed, By = options?.By, Comment = options?.Comment,
+        Managed = scoped ? false : options?.Managed, By = options?.By, Comment = options?.Comment, Dates = options?.Dates,
     };
 
     public async Task<CliSecretInfo> PutAsync(string name, CliSecretPut input) => (await Write(() => PutNowAsync(name, input))).Info;
@@ -414,7 +512,9 @@ public sealed class CliSecrets : ICliSecrets
     {
         var description = input.Description != null ? (input.Description == "" ? null : input.Description) : existing?.Description;
         var owner = input.OwnerSet ? input.Owner : existing?.Owner;
-        var metadataChanged = existing != null && (description != existing.Description || owner != existing.Owner || managed != existing.Managed);
+        var dates = DatesOf(input.Dates, existing);
+        var metadataChanged = existing != null && (description != existing.Description || owner != existing.Owner || managed != existing.Managed
+            || dates.ExpiresAt != existing.ExpiresAt || dates.RotateEveryDays != existing.RotateEveryDays || dates.OnExpiry != existing.OnExpiry);
         if (existing != null && content == null && !metadataChanged) return (Info(existing), CliSecretPutChange.None);
         var key = SealingKey();
         var now = Now();
@@ -427,6 +527,9 @@ public sealed class CliSecrets : ICliSecrets
         record.Format = 2;
         record.Type = type;
         record.Description = description;
+        record.ExpiresAt = dates.ExpiresAt;
+        record.RotateEveryDays = dates.RotateEveryDays;
+        record.OnExpiry = dates.OnExpiry;
         if (content != null)
         {
             var version = (existing?.Version ?? 0) + 1;
@@ -460,6 +563,69 @@ public sealed class CliSecrets : ICliSecrets
         return (Info(record), existing == null ? CliSecretPutChange.Created : content != null ? (metadataChanged ? CliSecretPutChange.Both : CliSecretPutChange.Value) : CliSecretPutChange.Metadata);
     }
 
+    private const string DatePattern = @"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$";
+
+    /// <summary>The dates of a write: what it gives, else what the record had; null removes one. Throws <see cref="CliSecretFieldsException"/> for a bad one.</summary>
+    private static (string? ExpiresAt, int? RotateEveryDays, string? OnExpiry) DatesOf(CliSecretDates? input, CliSecretRecord? existing)
+    {
+        var problems = new Dictionary<string, string>();
+        var expiresAt = existing?.ExpiresAt;
+        if (input is { ExpiresAtSet: true })
+        {
+            if (input.ExpiresAt == null) expiresAt = null;
+            else if (ParseDate(input.ExpiresAt) is { } ms) expiresAt = CliSecretExpiry.Iso(ms);
+            else problems["expiresAt"] = "must be a date in ISO 8601 form (2027-01-31 or 2027-01-31T12:00:00Z)";
+        }
+        var every = existing?.RotateEveryDays;
+        if (input is { RotateEveryDaysSet: true })
+        {
+            if (input.RotateEveryDays == null) every = null;
+            else if (input.RotateEveryDays != Math.Floor(input.RotateEveryDays.Value) || input.RotateEveryDays < 1 || input.RotateEveryDays > 3650) problems["rotateEveryDays"] = "must be a whole number of days from 1 to 3650";
+            else every = (int)input.RotateEveryDays.Value;
+        }
+        var onExpiry = existing?.OnExpiry;
+        if (input?.OnExpiry != null)
+        {
+            if (!CliSecretOnExpiry.All.Contains(input.OnExpiry)) problems["onExpiry"] = $"must be one of {string.Join(", ", CliSecretOnExpiry.All)}";
+            else onExpiry = input.OnExpiry == CliSecretOnExpiry.Warn ? null : input.OnExpiry;
+        }
+        if (problems.Count > 0) throw new CliSecretFieldsException(problems);
+        return (expiresAt, every, onExpiry);
+    }
+
+    /// <summary>An ISO 8601 date (or date and time; without a zone it is UTC) as milliseconds; null when it is none.</summary>
+    private static long? ParseDate(string text)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(text, DatePattern)) return null;
+        var t = text.Replace(' ', 'T');
+        if (t.Length > 10 && !System.Text.RegularExpressions.Regex.IsMatch(t, "(Z|[+-]\\d{2}:?\\d{2})$")) t += "Z";
+        t = System.Text.RegularExpressions.Regex.Replace(t, "([+-]\\d{2})(\\d{2})$", "$1:$2");
+        return DateTimeOffset.TryParse(t, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var d) ? d.ToUnixTimeMilliseconds() : null;
+    }
+
+    /// <summary>A new version with a value made here (<c>Generate</c>) or given (<c>Value</c>); the value is not returned.</summary>
+    public async Task<CliSecretInfo> RotateAsync(string name, CliSecretRotate input)
+    {
+        if (!_records.TryGetValue(name, out var record)) throw new CliSecretNotFoundException($"no secret {name}");
+        if ((input.Generate == null) == (input.Value == null)) throw new CliSecretFieldsException("generate", "give either generate (the options of a generated value) or value");
+        if (input.Value != null && input.Value == "") throw new CliSecretFieldsException("value", "must be a text");
+        var type = record.Type ?? CliSecretTypes.Text;
+        var value = input.Value ?? CliSecretGenerator.Generate(input.Generate, _options.Random).Value;
+        var comment = input.Comment ?? "rotated";
+        if (type == CliSecretTypes.Text)
+        {
+            if (input.Field != null) throw new CliSecretFieldsException("field", "a text secret has no fields");
+            return await PutAsync(name, new CliSecretPut { Value = value, By = input.By, Comment = comment });
+        }
+        if (type is CliSecretTypes.Login or CliSecretTypes.KeyValue)
+        {
+            var field = input.Field ?? (type == CliSecretTypes.Login ? "password" : null);
+            if (field == null) throw new CliSecretFieldsException("field", "name the field to rotate");
+            return await PutAsync(name, new CliSecretPut { Fields = new JsonObject { [field] = value }, By = input.By, Comment = comment });
+        }
+        throw new CliSecretFieldsException("field", $"a {type} secret cannot be rotated here: replace its content");
+    }
+
     /// <summary>The envelope of the current version as a history entry.</summary>
     private static CliSecretHistoryEntry HistoryEntryOf(CliSecretRecord record) => new()
     {
@@ -473,6 +639,7 @@ public sealed class CliSecrets : ICliSecrets
         var deleted = await _options.Store.DeleteAsync(name);
         _records.TryRemove(name, out _);
         _values.TryRemove(name, out _);
+        _options.Usage?.Forget(name);
         if (!deleted && existing == null) return false;
         Emit(name, CliSecretChange.Deleted, existing?.Owner, existing?.Managed ?? false);
         _options.Publish?.Invoke(name, CliSecretChange.Deleted);
@@ -680,7 +847,7 @@ public sealed class CliSecrets : ICliSecrets
 
         public Task<string?> GetAsync(string name, string? field = null) => Task.FromResult(Get(name, field));
 
-        public string? Get(string name, string? field = null) => Sees(name) ? vault.Get(name, field) : null;
+        public string? Get(string name, string? field = null) => Sees(name) ? vault.Counted(name, field, $"plugin:{pluginId}") : null;
 
         public Task<string?> ResolveAsync(string valueOrReference) => Task.FromResult(Resolve(valueOrReference));
 
@@ -703,7 +870,7 @@ public sealed class CliSecrets : ICliSecrets
             return vault.PutInfoAsync(name, new CliSecretPut
             {
                 Type = input.Type, Value = input.Value, Fields = input.Fields, ExpectedVersion = input.ExpectedVersion, Description = input.Description,
-                By = input.By, Comment = input.Comment, OwnerSet = true, Owner = pluginId, Managed = false,
+                By = input.By, Comment = input.Comment, OwnerSet = true, Owner = pluginId, Managed = false, Dates = input.Dates,
             });
         });
 

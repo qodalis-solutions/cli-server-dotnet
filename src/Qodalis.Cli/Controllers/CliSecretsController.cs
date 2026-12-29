@@ -157,6 +157,46 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
         return Json(o);
     }
 
+    [HttpGet("overview")]
+    public async Task<IActionResult> Overview()
+    {
+        if (Gate(CliRoutePolicy.SecretsRead) is { } refused) return refused;
+        var o = api.Vault!.Overview();
+        var plain = await api.PlainTextSettings();
+        var key = new JsonObject { ["keySource"] = o.KeySource };
+        if (o.Kid != null) key["kid"] = o.Kid;
+        key["needsRekey"] = o.NeedsRekey;
+        return Json(new JsonObject
+        {
+            ["total"] = o.Total,
+            ["byType"] = new JsonObject(o.ByType.Select(p => KeyValuePair.Create(p.Key, (JsonNode?)JsonValue.Create(p.Value)))),
+            ["byStatus"] = new JsonObject(o.ByStatus.Select(p => KeyValuePair.Create(p.Key, (JsonNode?)JsonValue.Create(p.Value)))),
+            ["unreadable"] = o.Unreadable,
+            ["neverUsed"] = o.NeverUsed,
+            ["key"] = key,
+            ["plainTextSettings"] = plain.Count,
+            ["mounts"] = new JsonArray(),
+        });
+    }
+
+    [HttpPost("generate")]
+    public async Task<IActionResult> Generate()
+    {
+        if (Gate(CliRoutePolicy.SecretsWrite) is { } refused) return refused;
+        var body = await BodyAsync();
+        if (body == null) return Bad($"kind is one of {string.Join(", ", CliSecretGenerator.Kinds)}", "invalid", 400, FieldsOf("kind", $"must be one of {string.Join(", ", CliSecretGenerator.Kinds)}"));
+        try
+        {
+            // Nothing is stored or logged: the value goes to the caller only
+            var (value, bits) = CliSecretGenerator.Generate(body);
+            return Json(new JsonObject { ["value"] = value, ["entropyBits"] = bits });
+        }
+        catch (CliSecretException e)
+        {
+            return Fail(e);
+        }
+    }
+
     [HttpPost("migrate")]
     public async Task<IActionResult> Migrate()
     {
@@ -240,9 +280,40 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             }
             expected = (long)ed;
         }
+        string? expiresAt = null;
+        double? every = null;
+        string? onExpiry = null;
+        var expiresSet = false;
+        var everySet = false;
+        if (body.ContainsKey("expiresAt"))
+        {
+            var e = body["expiresAt"];
+            if (e != null && !IsString(e)) { error = Bad("expiresAt is a date or null", "invalid", 400, FieldsOf("expiresAt", "must be a date or null")); return null; }
+            expiresSet = true;
+            expiresAt = e?.GetValue<string>();
+        }
+        if (body.ContainsKey("rotateEveryDays"))
+        {
+            var r = body["rotateEveryDays"];
+            if (r != null && (r is not JsonValue rv || rv.GetValueKind() != JsonValueKind.Number)) { error = Bad("rotateEveryDays is a number or null", "invalid", 400, FieldsOf("rotateEveryDays", "must be a number or null")); return null; }
+            everySet = true;
+            every = r == null ? null : r.GetValue<double>();
+        }
+        if (body.ContainsKey("onExpiry"))
+        {
+            if (!IsString(body["onExpiry"]) || !CliSecretOnExpiry.All.Contains(body["onExpiry"]!.GetValue<string>()))
+            {
+                error = Bad("onExpiry is warn or block", "invalid", 400, FieldsOf("onExpiry", $"must be one of {string.Join(", ", CliSecretOnExpiry.All)}"));
+                return null;
+            }
+            onExpiry = body["onExpiry"]!.GetValue<string>();
+        }
+        var dates = expiresSet || everySet || onExpiry != null
+            ? new CliSecretDates { ExpiresAt = expiresAt, ExpiresAtSet = expiresSet, RotateEveryDays = every, RotateEveryDaysSet = everySet, OnExpiry = onExpiry }
+            : null;
         return new CliSecretPut
         {
-            Value = value, Fields = fields, Type = type, Description = description, OwnerSet = ownerSet, Owner = owner, Comment = comment, ExpectedVersion = expected, By = by,
+            Value = value, Fields = fields, Type = type, Description = description, OwnerSet = ownerSet, Owner = owner, Comment = comment, ExpectedVersion = expected, By = by, Dates = dates,
         };
     }
 
@@ -381,6 +452,53 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             // The actions behind /-/
             var verb = action[0];
             if (verb == "reveal" && action.Length == 1 && method == "POST") return await Reveal(name, null, legacyReveal);
+            if (verb == "rotate" && action.Length == 1 && method == "POST")
+            {
+                if (Gate(CliRoutePolicy.SecretsWrite) is { } r7) return r7;
+                var body = await BodyAsync() ?? [];
+                var existing = await api.Vault!.DescribeAsync(name);
+                if (existing == null) return Bad($"no secret {name}", "not_found", 404);
+                if (existing.Managed) return Bad($"{name} is managed by the server", "managed", 409);
+                if (body["comment"] is { } cm && (!IsString(cm) || cm.GetValue<string>().Length > 200)) return Bad("comment is text of at most 200 characters", "invalid", 400, FieldsOf("comment", "at most 200 characters"));
+                if (body["field"] is { } fl && !IsString(fl)) return Bad("field is the name of a field", "invalid", 400, FieldsOf("field", "must be text"));
+                if (body.ContainsKey("generate") && body["generate"] is not JsonObject) return Bad("generate is an object", "invalid", 400, FieldsOf("generate", "must be an object"));
+                if (body["value"] is { } vl && !IsString(vl)) return Bad("value is text", "invalid", 400, FieldsOf("value", "must be text"));
+                var info = await api.Vault.RotateAsync(name, new CliSecretRotate
+                {
+                    Generate = body["generate"] as JsonObject, Value = body["value"]?.GetValue<string>(), Field = body["field"]?.GetValue<string>(), Comment = body["comment"]?.GetValue<string>(), By = api.Actor,
+                });
+                api.AuditQuietly("secrets.rotate", name);
+                // Never a value: a generated one is in the vault only
+                return Json(ZeroUsage(info));
+            }
+            if (verb == "activity" && action.Length == 1 && method == "GET")
+            {
+                if (Gate(CliRoutePolicy.SecretsRead) is { } r8) return r8;
+                var kind = Request.Query.TryGetValue("kind", out var kv) ? kv.ToString() : null;
+                if (kind != null && kind is not ("audit" or "usage")) return Bad("kind is audit or usage");
+                CliListPage.TryRead(CliListPage.QueryOf(this), out var apage, out var asize, out var abad);
+                if (abad != null) return abad;
+                if (await api.Vault!.DescribeAsync(name) == null) return Bad($"no secret {name}", "not_found", 404);
+                var items = new List<(string At, JsonObject Item)>();
+                if (kind != "audit")
+                {
+                    foreach (var u in api.Vault.UsageOf(name))
+                        items.Add((u.LastUsedAt, new JsonObject { ["kind"] = "usage", ["at"] = u.LastUsedAt, ["consumer"] = u.Consumer, ["firstUsedAt"] = u.FirstUsedAt, ["lastUsedAt"] = u.LastUsedAt, ["count"] = u.Count }));
+                }
+                if (kind != "usage")
+                {
+                    foreach (var e in await api.AuditEntriesAsync(name))
+                    {
+                        var details = e.Details ?? "";
+                        if (details != name && !details.StartsWith(name + " ", StringComparison.Ordinal) && !details.StartsWith(name + "#", StringComparison.Ordinal) && !details.StartsWith(name + ":", StringComparison.Ordinal)) continue;
+                        var at = CliSecretExpiry.Iso(e.Timestamp);
+                        items.Add((at, new JsonObject { ["kind"] = "audit", ["at"] = at, ["event"] = e.Event, ["actor"] = e.Actor ?? e.Username, ["details"] = details }));
+                    }
+                }
+                var ordered = items.OrderByDescending(i => i.At, StringComparer.Ordinal).ToList();
+                var from = (apage - 1) * asize;
+                return Json(new JsonObject { ["items"] = new JsonArray([.. ordered.Skip(from).Take(asize).Select(i => (JsonNode?)i.Item)]), ["total"] = ordered.Count });
+            }
             if (verb == "versions")
             {
                 if (action.Length == 1 && method == "GET")

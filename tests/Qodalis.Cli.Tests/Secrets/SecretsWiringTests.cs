@@ -75,7 +75,7 @@ public sealed class SecretsWiringTests
 
     private sealed class HostFlowSecrets : IFlowSecretService
     {
-        public string? Get(string name) => "host";
+        public string? Get(string name, FlowSecretReader? flow = null) => "host";
     }
 
     [Fact]

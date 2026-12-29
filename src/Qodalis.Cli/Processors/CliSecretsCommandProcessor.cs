@@ -23,7 +23,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
         _status = new StatusSub(api);
         Processors =
         [
-            new ListSub(api), _status, new SetSub(api), new RmSub(api), new RevealSub(api), new VersionsSub(api), new RestoreSub(api), new MigrateSub(api), new RekeySub(api),
+            new ListSub(api), _status, new SetSub(api), new RmSub(api), new RevealSub(api), new VersionsSub(api), new RestoreSub(api), new RotateSub(api), new GenerateSub(api), new ActivitySub(api), new MigrateSub(api), new RekeySub(api),
         ];
     }
 
@@ -141,7 +141,10 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
         [
             P("folder", "Only the secrets in this folder and below (`$settings` and `$connections`: the managed ones)"),
             P("type", $"Only secrets of this type ({string.Join(", ", CliSecretTypes.All)})"),
-            P("owner", "Only the secrets of this plugin (`none`: the shared ones)"), P("q", "Only names or descriptions containing this text"),
+            P("owner", "Only the secrets of this plugin (`none`: the shared ones)"),
+            P("status", $"Only secrets in this state ({string.Join(", ", CliSecretStatuses.All)})"),
+            P("never-used", "Only secrets nothing used in the last 90 days", type: CommandParameterType.Boolean),
+            P("q", "Only names or descriptions containing this text"),
             P("page", "Page, from 1", type: CommandParameterType.Number, defaultValue: 1), P("size", "Rows per page (1 to 100)", type: CommandParameterType.Number, defaultValue: 20),
             JsonParameter,
         ];
@@ -151,10 +154,12 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             var owner = Text(command, "owner");
             var type = Text(command, "type");
             if (type != null && !CliSecretTypes.All.Contains(type)) return Fail(output, $"type is one of {string.Join(", ", CliSecretTypes.All)}");
+            var status = Text(command, "status");
+            if (status != null && !CliSecretStatuses.All.Contains(status)) return Fail(output, $"status is one of {string.Join(", ", CliSecretStatuses.All)}");
             var result = await vault.ListAsync(new CliSecretFilter
             {
                 Page = Int(command, "page", 1, 1_000_000), Size = Int(command, "size", 20, 100), Q = Text(command, "q"),
-                SharedOnly = owner == "none", Owner = owner == "none" ? null : owner, Type = type,
+                SharedOnly = owner == "none", Owner = owner == "none" ? null : owner, Type = type, Status = status, NeverUsed = Flag(command, "never-used"),
                 Folder = CliEventsCommandProcessor.Arg(command, "folder") is { } folder && folder != "true" ? folder.Trim('/') : null,
             });
             if (Flag(command, "json"))
@@ -168,8 +173,8 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
                 return 0;
             }
             output.Table(
-                result.Items.Select(s => new object?[] { Printable(s.Name), s.Type, s.Owner ?? "(shared)", s.Managed ? "yes" : "", s.Version, s.RotatedAt, s.Readable ? "" : $"unreadable (needs {s.Kid})", Printable(s.Description) }),
-                [Col.Code("Name"), Col.Text("Type"), Col.Text("Owner"), Col.Text("Managed"), Col.Number("Version"), Col.Text("Rotated"), Col.Text("State"), Col.Text("Description")]);
+                result.Items.Select(s => new object?[] { Printable(s.Name), s.Type, s.Owner ?? "(shared)", s.Managed ? "yes" : "", s.Version, s.RotatedAt, s.Status == CliSecretStatuses.Ok ? "" : s.Status, s.Readable ? "" : $"unreadable (needs {s.Kid})", Printable(s.Description) }),
+                [Col.Code("Name"), Col.Text("Type"), Col.Text("Owner"), Col.Text("Managed"), Col.Number("Version"), Col.Text("Rotated"), Col.Text("Expiry"), Col.Text("State"), Col.Text("Description")]);
             output.Info($"{result.Total} secret(s)");
             return 0;
         }
@@ -223,6 +228,9 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             P("file", "Read the value (text), the document (json) or the content (file) from this file of the secrets-input folder of the data folder"),
             P("description", "What the secret is for"),
             P("comment", "Why the value changes (kept with the version)"),
+            P("expires", "When the secret expires (2027-01-31 or 2027-01-31T12:00:00Z); none removes the date"),
+            P("rotate-every-days", "It should be rotated at least this often (1 to 3650); none removes it"),
+            P("on-expiry", $"What an expired secret does: {string.Join(" (still resolves) or ", CliSecretOnExpiry.All)} (unresolved)"),
             P("value", "Text secrets only. WARNING: the terminal history keeps it. Leave it out to be asked without echo or give --file"),
             JsonParameter,
         ];
@@ -282,10 +290,29 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
                 var askedType = Text(command, "type");
                 if (askedType != null && !CliSecretTypes.All.Contains(askedType)) return Fail(output, $"type is one of {string.Join(", ", CliSecretTypes.All)}");
                 var type = askedType ?? existing?.Type ?? CliSecretTypes.Text;
-                var content = await Content(command, output, api, name, type);
-                if (content == null) return 1;
+                var expires = Text(command, "expires");
+                var every = Text(command, "rotate-every-days");
+                var onExpiry = Text(command, "on-expiry");
+                if (onExpiry != null && !CliSecretOnExpiry.All.Contains(onExpiry)) return Fail(output, $"on-expiry is one of {string.Join(", ", CliSecretOnExpiry.All)}");
+                if (every != null && every != "none" && !every.All(char.IsAsciiDigit)) return Fail(output, "rotate-every-days is a whole number of days (1 to 3650) or none");
+                var dates = expires != null || every != null || onExpiry != null
+                    ? new CliSecretDates
+                    {
+                        ExpiresAtSet = expires != null, ExpiresAt = expires is null or "none" ? null : expires,
+                        RotateEveryDaysSet = every != null, RotateEveryDays = every is null or "none" ? null : double.Parse(every, System.Globalization.CultureInfo.InvariantCulture),
+                        OnExpiry = onExpiry,
+                    }
+                    : null;
+                var hasContent = CliEventsCommandProcessor.Arg(command, "file") != null || CliEventsCommandProcessor.Arg(command, "field") != null || CliEventsCommandProcessor.Arg(command, "value") != null || existing == null;
+                (string? Value, JsonObject? Fields)? content = (null, null);
+                if (hasContent || dates == null)
+                {
+                    content = await Content(command, output, api, name, type);
+                    if (content == null) return 1;
+                }
                 var info = await vault.PutAsync(name, new CliSecretPut
                 {
+                    Dates = dates,
                     Value = content.Value.Value, Fields = content.Value.Fields,
                     Type = askedType != null || existing == null ? type : null,
                     Description = Text(command, "description"), Comment = Text(command, "comment"), By = api.Actor,
@@ -403,6 +430,169 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             api.AuditQuietly("secrets.restore", $"{name} v{version}");
             if (Flag(command, "json")) output.Text(InfoJson(api, info).ToJsonString());
             else output.Success($"Restored {Printable(name)} from version {version} as version {info.Version}.");
+            return 0;
+        }
+    }
+
+    /// <summary>The options of a generated value from the arguments of a command (a flag given as <c>false</c> turns a class off).</summary>
+    private static JsonObject GenerateOptions(CliProcessCommand command, string kind)
+    {
+        var o = new JsonObject { ["kind"] = kind };
+        foreach (var key in new[] { "length", "words" })
+        {
+            var raw = CliEventsCommandProcessor.Arg(command, key);
+            if (raw == null) continue;
+            o[key] = !string.IsNullOrWhiteSpace(raw) && double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? JsonValue.Create(d) : JsonValue.Create(double.NaN);
+        }
+        foreach (var (arg, key) in new[] { ("upper", "upper"), ("lower", "lower"), ("digits", "digits"), ("symbols", "symbols"), ("exclude-ambiguous", "excludeAmbiguous") })
+        {
+            var raw = CliEventsCommandProcessor.Arg(command, arg);
+            if (raw == null) continue;
+            o[key] = raw is "true" ? JsonValue.Create(true) : raw is "false" ? JsonValue.Create(false) : JsonValue.Create(raw);
+        }
+        return o;
+    }
+
+    private sealed class RotateSub(Func<CliSecretsApi> api) : Sub(api, "rotate", "Gives a secret a new value as a new version: generated here, read from a file or asked without echo (the value is not printed; the service itself is not changed)", CliRoutePolicy.SecretsWrite)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
+        [
+            NameParameter,
+            P("generate", $"Generate the new value: {string.Join(", ", CliSecretGenerator.Kinds)}"),
+            P("length", "Characters of a generated password, bytes of a token, hex or base64 value", type: CommandParameterType.Number),
+            P("words", "Words of a generated passphrase", type: CommandParameterType.Number),
+            P("field", "The field of a login (default password) or keyvalue secret to change"),
+            P("file", "Read the new value from this file of the secrets-input folder of the data folder"),
+            P("comment", "Why (kept with the version)"),
+            JsonParameter,
+        ];
+
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            var name = NameOf(command, output, "secrets rotate <name> [--generate <kind>] [--field <name>] [--file <name>] [--comment <text>]");
+            if (name == null) return 1;
+            var existing = await vault.DescribeAsync(name);
+            if (existing == null) return Fail(output, $"no secret {Printable(name)}");
+            if (existing.Managed) return Fail(output, $"{Printable(name)} is managed by the server");
+            try
+            {
+                var kind = Text(command, "generate");
+                var file = Text(command, "file");
+                string? value = null;
+                if (kind == null)
+                {
+                    if (file != null) value = System.Text.Encoding.UTF8.GetString(ReadInputFile(api, file));
+                    else if (output.Interactive) value = await output.PasswordAsync($"New value of {Printable(name)}");
+                    if (string.IsNullOrEmpty(value)) return Fail(output, "give the new value: --generate <kind>, --file <name> (a file of the secrets-input folder) or answer the prompt");
+                }
+                var info = await vault.RotateAsync(name, new CliSecretRotate
+                {
+                    Generate = kind != null ? GenerateOptions(command, kind) : null, Value = kind == null ? value : null, Field = Text(command, "field"), Comment = Text(command, "comment"), By = api.Actor,
+                });
+                api.AuditQuietly("secrets.rotate", name);
+                if (Flag(command, "json")) output.Text(InfoJson(api, info).ToJsonString());
+                else output.Success($"Rotated {Printable(name)} to version {info.Version}. The password or key of the service itself is not changed.");
+                return 0;
+            }
+            catch (CliSecretFieldsException e)
+            {
+                return Fail(output, string.Join("; ", e.Fields.Select(f => $"{Printable(f.Key)}: {f.Value}")));
+            }
+        }
+    }
+
+    private sealed class GenerateSub(Func<CliSecretsApi> api) : Sub(api, "generate", "Makes a random value (password, token, hex, base64, uuid or passphrase) and prints it; nothing is stored", CliRoutePolicy.SecretsWrite)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
+        [
+            P("kind", $"The kind: {string.Join(", ", CliSecretGenerator.Kinds)}", true),
+            P("length", "Characters of a password, bytes of a token, hex or base64 value", type: CommandParameterType.Number),
+            P("words", "Words of a passphrase (2 to 32, default 5)", type: CommandParameterType.Number),
+            P("upper", "Upper-case letters in a password (default true)", type: CommandParameterType.Boolean),
+            P("lower", "Lower-case letters in a password (default true)", type: CommandParameterType.Boolean),
+            P("digits", "Digits in a password (default true)", type: CommandParameterType.Boolean),
+            P("symbols", "Symbols in a password (default true)", type: CommandParameterType.Boolean),
+            P("exclude-ambiguous", "Leave out 0 O 1 l I", type: CommandParameterType.Boolean),
+            JsonParameter,
+        ];
+
+        protected override Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            var kind = Text(command, "kind") ?? CliValueHelpers.GetPositionals(command).FirstOrDefault();
+            if (string.IsNullOrEmpty(kind)) return Task.FromResult(Fail(output, $"usage: secrets generate <kind> ({string.Join(", ", CliSecretGenerator.Kinds)})"));
+            try
+            {
+                var (value, bits) = CliSecretGenerator.Generate(GenerateOptions(command, kind));
+                if (Flag(command, "json")) output.Text(new JsonObject { ["value"] = value, ["entropyBits"] = bits }.ToJsonString());
+                else
+                {
+                    output.Text(value);
+                    output.Info($"{bits} bits of entropy");
+                }
+                return Task.FromResult(0);
+            }
+            catch (CliSecretFieldsException e)
+            {
+                return Task.FromResult(Fail(output, string.Join("; ", e.Fields.Select(f => $"{Printable(f.Key)}: {f.Value}"))));
+            }
+        }
+    }
+
+    private sealed class ActivitySub(Func<CliSecretsApi> api) : Sub(api, "activity", "Shows who changed or revealed a secret (the audit) and which consumers used it, never values", CliRoutePolicy.SecretsRead)
+    {
+        public override IEnumerable<ICliCommandParameterDescriptor>? Parameters { get; set; } =
+        [
+            NameParameter,
+            P("kind", "Only audit entries or only usage (audit, usage)"),
+            P("page", "Page, from 1", type: CommandParameterType.Number, defaultValue: 1),
+            P("size", "Rows per page (1 to 100)", type: CommandParameterType.Number, defaultValue: 20),
+            JsonParameter,
+        ];
+
+        protected override async Task<int> Run(CliProcessCommand command, ICliOutput output, CliSecretsApi api, CliSecrets vault)
+        {
+            var name = NameOf(command, output, "secrets activity <name> [--kind audit|usage]");
+            if (name == null) return 1;
+            var kind = Text(command, "kind");
+            if (kind != null && kind is not ("audit" or "usage")) return Fail(output, "kind is audit or usage");
+            if (await vault.DescribeAsync(name) == null) return Fail(output, $"no secret {Printable(name)}");
+            var items = new List<(string At, JsonObject Item)>();
+            if (kind != "audit")
+                foreach (var u in vault.UsageOf(name))
+                    items.Add((u.LastUsedAt, new JsonObject { ["kind"] = "usage", ["at"] = u.LastUsedAt, ["consumer"] = u.Consumer, ["firstUsedAt"] = u.FirstUsedAt, ["lastUsedAt"] = u.LastUsedAt, ["count"] = u.Count }));
+            if (kind != "usage")
+            {
+                foreach (var e in await api.AuditEntriesAsync(name))
+                {
+                    var details = e.Details ?? "";
+                    if (details != name && !details.StartsWith(name + " ", StringComparison.Ordinal) && !details.StartsWith(name + "#", StringComparison.Ordinal) && !details.StartsWith(name + ":", StringComparison.Ordinal)) continue;
+                    var at = CliSecretExpiry.Iso(e.Timestamp);
+                    items.Add((at, new JsonObject { ["kind"] = "audit", ["at"] = at, ["event"] = e.Event, ["actor"] = e.Actor ?? e.Username, ["details"] = details }));
+                }
+            }
+            var ordered = items.OrderByDescending(i => i.At, StringComparer.Ordinal).Select(i => i.Item).ToList();
+            var size = Int(command, "size", 20, 100);
+            var page = Int(command, "page", 1, 1_000_000);
+            var slice = ordered.Skip((page - 1) * size).Take(size).ToList();
+            if (Flag(command, "json"))
+            {
+                output.Text(new JsonObject { ["items"] = new JsonArray([.. slice.Select(i => (JsonNode?)i)]), ["total"] = ordered.Count }.ToJsonString());
+                return 0;
+            }
+            if (slice.Count == 0)
+            {
+                output.Info("No activity.");
+                return 0;
+            }
+            string S(JsonObject i, string key) => Printable(i[key]?.GetValue<string>() ?? "");
+            output.Table(
+                slice.Select(i => new object?[]
+                {
+                    S(i, "at"), S(i, "kind"), i["kind"]!.GetValue<string>() == "usage" ? S(i, "consumer") : S(i, "event"),
+                    i["kind"]!.GetValue<string>() == "usage" ? $"{i["count"]} use(s)" : S(i, "actor"), i["kind"]!.GetValue<string>() == "audit" ? S(i, "details") : "",
+                }),
+                [Col.Text("When"), Col.Text("Kind"), Col.Text("Who or what"), Col.Text("Detail"), Col.Text("Details")]);
+            output.Info($"{ordered.Count} entr{(ordered.Count == 1 ? "y" : "ies")}");
             return 0;
         }
     }

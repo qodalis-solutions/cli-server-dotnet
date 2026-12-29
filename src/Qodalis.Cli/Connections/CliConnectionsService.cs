@@ -419,10 +419,10 @@ public sealed class CliConnections : ICliConnections, IDisposable
             if (_stored.TryGetValue(name, out var rec))
             {
                 if (!rec.Secrets.TryGetValue(key, out var reference)) return null;
-                return _options.Secrets.Get(reference ?? CliConnectionConstants.SecretName(name, key)) ?? "";
+                return _options.Secrets.Use($"connection:{name}").Get(reference ?? CliConnectionConstants.SecretName(name, key)) ?? "";
             }
             if (!_externals.TryGetValue(name, out var ext) || !ext.Secrets.TryGetValue(key, out var value)) return null;
-            return value is JsonObject o ? _options.Secrets.Get(o["secretRef"]!.GetValue<string>()) ?? "" : value.GetValue<string>();
+            return value is JsonObject o ? _options.Secrets.Use($"connection:{name}").Get(o["secretRef"]!.GetValue<string>()) ?? "" : value.GetValue<string>();
         }
     }
 

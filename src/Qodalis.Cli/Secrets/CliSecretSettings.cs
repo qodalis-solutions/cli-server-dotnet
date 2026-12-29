@@ -12,7 +12,11 @@ namespace Qodalis.Cli.Secrets;
 /// </summary>
 public sealed class CliConfigSecretResolver(CliSecrets secrets) : ICliConfigSecretResolver
 {
-    public string? Resolve(string stored) => secrets.Resolve(stored);
+    public string? Resolve(string stored, CliConfigSecretContext? setting = null)
+    {
+        if (setting?.Probe == true) return secrets.Resolve(stored);
+        return secrets.Use(setting != null ? $"setting:{setting.Provider}/{setting.Section}/{setting.Key}" : "setting").Resolve(stored);
+    }
 
     public string? Check(string reference)
     {

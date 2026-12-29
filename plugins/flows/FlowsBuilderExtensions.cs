@@ -239,7 +239,7 @@ public static class FlowsBuilderExtensions
         builder.Services.AddSingleton(sp =>
         {
             var host = sp.GetRequiredService<FlowsServiceSettings>().HostSecrets;
-            return FlowSecrets.CreateResolver(new FlowSecretSources { Host = host, Service = name => sp.GetService<IFlowSecretService>()?.Get(name) });
+            return FlowSecrets.CreateResolver(new FlowSecretSources { Host = host, Service = (name, flow) => sp.GetService<IFlowSecretService>()?.Get(name, flow) });
         });
         builder.Services.AddSingleton(sp =>
         {

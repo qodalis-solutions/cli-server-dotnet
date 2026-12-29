@@ -14,7 +14,7 @@ public sealed class FlowsSecretFieldsTests
 
     private static (FlowEvalOptions Options, SecretMasker Masker) Rig()
     {
-        var resolve = FlowSecrets.CreateResolver(new FlowSecretSources { Env = new Dictionary<string, string?>(), Service = name => Vault.GetValueOrDefault(name) });
+        var resolve = FlowSecrets.CreateResolver(new FlowSecretSources { Env = new Dictionary<string, string?>(), Service = (name, _) => Vault.GetValueOrDefault(name) });
         var masker = new SecretMasker();
         return (new FlowEvalOptions { SecretResolver = masker.Reader(resolve) }, masker);
     }
