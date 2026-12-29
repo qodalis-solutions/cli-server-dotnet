@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Qodalis.Server.Abstractions.Helpers;
 using Qodalis.Server.Plugin.Databases.EfCore;
 using Qodalis.Server.Plugin.Jobs.Definitions;
 
@@ -54,6 +55,7 @@ public sealed class EfCoreJobDefinitionStore : IQdJobDefinitionStore
                     {
                         await QdEfStoreSchema.EnsureAsync(db, _renames, ct);
                         await QdEfStoreSchema.EnsureIndexesAsync(db, ct);
+                        await RewritePreviousNamesAsync(db, ct);
                         _initialized = true;
                     }
                 }
@@ -75,6 +77,26 @@ public sealed class EfCoreJobDefinitionStore : IQdJobDefinitionStore
             await db.DisposeAsync();
             throw;
         }
+    }
+
+    /// <summary>
+    /// The permissions of 3.0.0 a definition names (<c>dashboard:install</c> → <c>console:install</c>, in the keys <c>permission</c> and <c>permissions</c>; the rule of
+    /// <c>fixtures/upgrade/stored-names.json</c>), in the definitions and in their versions. Only the rows that may hold one are read. Idempotent.
+    /// </summary>
+    private static async Task RewritePreviousNamesAsync(JobStorageDbContext db, CancellationToken ct)
+    {
+        var changed = false;
+        foreach (var d in await db.Definitions.AsTracking().Where(d => d.DefinitionJson.ToLower().Contains("dashboard")).ToListAsync(ct))
+        {
+            var text = QdPreviousNames.RewriteDocument(d.DefinitionJson);
+            if (text != d.DefinitionJson) { d.DefinitionJson = text; changed = true; }
+        }
+        foreach (var v in await db.DefinitionVersions.AsTracking().Where(v => v.DefinitionJson.ToLower().Contains("dashboard")).ToListAsync(ct))
+        {
+            var text = QdPreviousNames.RewriteDocument(v.DefinitionJson);
+            if (text != v.DefinitionJson) { v.DefinitionJson = text; changed = true; }
+        }
+        if (changed) await db.SaveChangesAsync(ct);
     }
 
     public async Task ReadyAsync(CancellationToken ct = default)
