@@ -105,6 +105,19 @@ public sealed class ConfigChoicesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheCapIs50OnBothRoutes_AsInNode()
+    {
+        // Node's CLI_CONFIG_CHOICES_MAX is 50 for the registry behind /choices and /config/choices (its admin route comment says 200, the code does not)
+        foreach (var path in new[] { "/choices/many", "/config/choices/many" })
+        {
+            var res = await Get(path);
+            Assert.Equal((50, 450), (res["items"]!.AsArray().Count, res["total"]!.GetValue<int>()));
+            Assert.Equal("item-0", res["items"]![0]!["value"]!.GetValue<string>());
+            Assert.Equal(11, (await Get($"{path}?q=item-44"))["total"]!.GetValue<int>());
+        }
+    }
+
+    [Fact]
     public async Task AnUnknownProvider_Is404UnknownChoiceProvider_AndWithoutTheAdminSession401()
     {
         var res = await _host.Client.GetAsync($"{V1}/config/choices/nope");
