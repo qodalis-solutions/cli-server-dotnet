@@ -155,7 +155,7 @@ public sealed class ConnectionsApiTests : IAsyncLifetime
     {
         await _h.Post("", _h.Writer, new { name = "main", type = "postgres", settings = Pg() });
         _h.Connections.AddUsageProvider(_ => [new CliConnectionUse("setting", Provider: "p", Section: "s", Key: "k", RequiresRestart: true)]);
-        var put = await _h.Put("/main", _h.Writer, new { settings = new { host = "other.example.com" }, expectedVersion = 1 });
+        var put = await _h.Put("/main", _h.Writer, new { settings = new { host = "other.example.com", password = Password }, expectedVersion = 1 });
         Assert.Equal(200, Status(put));
         var body = await Json(put);
         Assert.Equal(2, body.GetProperty("version").GetInt64());
@@ -169,7 +169,8 @@ public sealed class ConnectionsApiTests : IAsyncLifetime
         var bad = await _h.Put("/main", _h.Writer, new { settings = new { password = new { secretRef = "missing" } }, expectedVersion = 3 });
         var badBody = await Json(bad);
         Assert.Equal("invalid", badBody.GetProperty("code").GetString());
-        Assert.Contains("missing", badBody.GetProperty("fields").GetProperty("password").GetString());
+        // a writer who is not an administrator hears the one message of every refusal
+        Assert.Equal("that secret does not exist or you may not use it", badBody.GetProperty("fields").GetProperty("password").GetString());
         var cleared = await Json(await _h.Put("/main", _h.Writer, new { settings = new { password = (string?)null }, expectedVersion = 3 }));
         Assert.Equal("""{"isSet":false}""", cleared.GetProperty("secrets").GetProperty("password").GetRawText());
         Assert.Equal(404, Status(await _h.Put("/ghost", _h.Writer, new { settings = new { } })));
@@ -251,7 +252,7 @@ public sealed class ConnectionsApiTests : IAsyncLifetime
         Assert.True(stored.GetProperty("ok").GetBoolean());
         Assert.Equal("16.1", stored.GetProperty("serverVersion").GetString());
         Assert.Equal(JsonValueKind.Number, stored.GetProperty("latencyMs").ValueKind);
-        var unsaved = await _h.Post("/test", _h.Writer, new { type = "postgres", name = "main", settings = new { host = "down.example.com", database = "app", username = "app" } });
+        var unsaved = await _h.Post("/test", _h.Writer, new { type = "postgres", name = "main", settings = new { host = "down.example.com", database = "app", username = "app", password = Password } });
         Assert.Equal(200, Status(unsaved));
         var unsavedBody = await Json(unsaved);
         Assert.False(unsavedBody.GetProperty("ok").GetBoolean());
@@ -296,7 +297,7 @@ public sealed class ConnectionsApiTests : IAsyncLifetime
         _h.Builder.AddConnectionTester("postgres", _ => Task.FromResult(new CliConnectionTestOutcome(true)));
         await _h.Post("", _h.Writer, new { name = "main", type = "postgres", settings = Pg() });
         await _h.Post("", _h.Writer, new { name = "two", type = "postgres", settings = Pg() });
-        await _h.Put("/main", _h.Writer, new { settings = new { host = "x.example.com" }, expectedVersion = 1 });
+        await _h.Put("/main", _h.Writer, new { settings = new { host = "x.example.com", password = Password }, expectedVersion = 1 });
         await _h.Put("/two/default", _h.Writer);
         await _h.Post("/main/test", _h.Writer);
         await _h.Delete("/main", _h.Writer);
@@ -316,7 +317,7 @@ public sealed class ConnectionsApiTests : IAsyncLifetime
         await _h.Get("/main", _h.Writer);
         await _h.Get("/choices", _h.Writer);
         await _h.Post("/main/test", _h.Writer);
-        await _h.Put("/main", _h.Writer, new { settings = new { host = "y" }, expectedVersion = 1 });
+        await _h.Put("/main", _h.Writer, new { settings = new { host = "y", password = Password }, expectedVersion = 1 });
         await _h.Post("/test", _h.Writer, new { type = "postgres", settings = Pg() });
         Assert.NotEmpty(_h.Bodies);
         foreach (var body in _h.Bodies)

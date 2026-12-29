@@ -116,6 +116,13 @@ public sealed class FlowsServiceSettings
 public sealed class FlowsServiceOptions
 {
     public required IFlowsStore Store { get; init; }
+
+    /// <summary>
+    /// Whether the caller may use the named secret (the rules of the vault, in the caller's own view): saving a definition that newly reads a secret the caller may not use is refused,
+    /// so a flow cannot be used to read what its author could not. Existing references keep working. Without it nothing is checked.
+    /// </summary>
+    public Func<CliPrincipal, string, bool>? SecretUse { get; init; }
+
     public required FlowStepRegistry Registry { get; init; }
     public required ICliEventBus EventBus { get; init; }
 
@@ -734,6 +741,29 @@ public sealed partial class FlowsService
         return view with { CanRun = await CanRunAsync(caller, flow.Runners, ct) };
     }
 
+    /// <summary>The secrets a definition reads, by the settings of its steps.</summary>
+    private HashSet<string> SecretsRead(JsonObject definition)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        if (definition["nodes"] is not JsonArray nodes) return names;
+        foreach (var node in nodes.OfType<JsonObject>())
+        {
+            if (node["type"] is not JsonValue t || !t.TryGetValue<string>(out var type) || !_options.Registry.IsAvailable(type)) continue;
+            foreach (var name in FlowSecretRules.NamesOf(_options.Registry.Get(type)?.ConfigSchema, node["config"] as JsonObject ?? [])) names.Add(name);
+        }
+        return names;
+    }
+
+    /// <summary>A person who saves a definition may only add a read of a secret they may use themselves (their own view, rules for people included); one message for every refusal.</summary>
+    private void CheckSecretUse(CliPrincipal caller, JsonObject definition, JsonObject? before = null)
+    {
+        var may = _options.SecretUse;
+        if (may == null || ReferenceEquals(caller, SystemCaller)) return;
+        var known = before != null ? SecretsRead(before) : [];
+        foreach (var name in SecretsRead(definition))
+            if (!known.Contains(name) && !may(caller, name)) throw FlowsException.InvalidField("definition", $"{Qodalis.Cli.Abstractions.Secrets.CliSecretReferences.Refusal}: {name}");
+    }
+
     /// <param name="audit">False when the caller writes its own audit entry (an import).</param>
     public async Task<FlowView> CreateAsync(CliPrincipal caller, FlowCreateRequest body, bool audit = true, CancellationToken ct = default)
     {
@@ -742,6 +772,7 @@ public sealed partial class FlowsService
         var title = CheckText(body.Title, "title", 200) ?? name;
         var description = CheckText(body.Description, "description", 2000) ?? "";
         var draft = body.Definition == null ? (JsonObject)ManualDefinitionTemplate.DeepClone() : DefinitionOf(body.Definition);
+        CheckSecretUse(caller, draft);
         var now = Now();
         var flow = new FlowRecord
         {
@@ -779,6 +810,7 @@ public sealed partial class FlowsService
         var flow = await LoadAsync(idOrName, ct);
         if (IsCode(flow)) throw FlowsException.CodeFlow();
         var draft = definition ?? flow.Draft;
+        if (definition != null) CheckSecretUse(caller, definition, flow.Draft);
         var next = flow with
         {
             Title = title ?? flow.Title,

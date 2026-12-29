@@ -270,7 +270,7 @@ public sealed class ConnectionsCoreTests
         using var rig = await StartAsync();
         await rig.Secrets.SetAsync("shared:pw", "shared-password-1");
         var created = await rig.Connections.CreateAsync(new CliConnectionInput { Name = "main", Type = "postgres", Settings = Json("""{"host":"h","database":"d","password":"first-password-1"}""") });
-        var r = (await rig.Connections.UpdateAsync("main", null, Json("""{"host":"h2"}"""), created.Version)).Record;
+        var r = (await rig.Connections.UpdateAsync("main", null, Json("""{"host":"h2","password":"first-password-1"}"""), created.Version)).Record;
         Assert.Equal("h2", r.Settings["host"]!.GetValue<string>());
         Assert.Equal("first-password-1", rig.Secrets.Get("connection:main:password"));
         r = (await rig.Connections.UpdateAsync("main", null, Json("""{"password":{"secretRef":"shared:pw"}}"""), r.Version)).Record;
@@ -593,7 +593,7 @@ public sealed class ConnectionsCoreTests
             seen = c.ConnectionString ?? "";
             return Task.FromResult(new CliConnectionTestOutcome(true));
         });
-        await rig.Connections.TestAsync("postgres", Json("""{"host":"other","database":"d","username":"u"}"""), "main");
+        await rig.Connections.TestAsync("postgres", Json("""{"host":"other","database":"d","username":"u","password":"first-password-1"}"""), "main");
         Assert.Equal("Host=other;Port=5432;Database=d;Username=u;Password=first-password-1;SSL Mode=Disable", seen);
         Assert.Equal("h", rig.Connections.Get("main")!.Settings["host"]!.GetValue<string>());
         Assert.Equal("invalid", (await ErrorOf(() => rig.Connections.TestAsync("postgres", Json("""{"host":"h"}"""), null))).Code);
@@ -653,7 +653,7 @@ public sealed class ConnectionsCoreTests
             Assert.True(b.Connections.Get("main")!.IsDefault);
             Assert.Equal("Host=h;Port=5432;Database=d;Username=u;Password=first-password-1;SSL Mode=Disable", b.Connections.Resolve("main")!.ConnectionString);
             Assert.Equal(["main:created", "main:default"], changes);
-            await a.Connections.UpdateAsync("main", null, Json("""{"host":"h2"}"""), 1);
+            await a.Connections.UpdateAsync("main", null, Json("""{"host":"h2","password":"first-password-1"}"""), 1);
             await a.Connections.DeleteAsync("main");
             await b.Connections.RefreshAsync();
             Assert.Null(b.Connections.Get("main"));

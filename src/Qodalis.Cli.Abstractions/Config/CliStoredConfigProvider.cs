@@ -623,7 +623,7 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
                 lock (_lock) resolver = _secretResolver;
                 if (setting.Type != CliConfigEntryTypes.Secret) errors[key] = "must not be a secret reference";
                 else if (resolver == null) errors[key] = "the secrets vault is not available";
-                else if (resolver.Check(value!["secretRef"]!.GetValue<string>()) is { } problem) errors[key] = problem;
+                else if (resolver.Check(value!["secretRef"]!.GetValue<string>(), context) is { } problem) errors[key] = problem;
                 continue;
             }
             if (value != null && setting.Validate?.Invoke(value) is { } error) errors[key] = error;

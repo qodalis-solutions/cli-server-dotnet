@@ -138,7 +138,7 @@ public sealed class SecretsExportApiTests : IAsyncLifetime
         Assert.False(done.GetProperty("historyRestored").GetBoolean());
         var s = b.Vault;
         Assert.Equal("api-key-value-1", s.Get("api-key"));
-        Assert.Equal("api-key-prod-1", s.Get("api-key@prod"));
+        Assert.Equal("api-key-prod-1", s.Get("api-key@prod", null, true));
         Assert.Equal("db-password-2", s.Get("prod/db", "password"));
         var described = (await s.DescribeAsync("prod/db"))!;
         Assert.Equal(("login", "Main database"), (described.Type, described.Description));
@@ -183,7 +183,7 @@ public sealed class SecretsExportApiTests : IAsyncLifetime
         Assert.Null(b.Vault.DescribeSync("docs/notes"));
         var some = await Json(await b.Post("/restore", new { file, passphrase = Pass, names = new[] { "api-key", "docs/notes" } }, b.Admin));
         Assert.Equal(3, some.GetProperty("created").GetInt32());
-        Assert.Equal("api-key-prod-1", b.Vault.Get("api-key@prod"));
+        Assert.Equal("api-key-prod-1", b.Vault.Get("api-key@prod", null, true));
     }
 
     [Fact]

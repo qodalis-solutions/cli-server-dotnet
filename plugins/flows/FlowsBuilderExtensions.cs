@@ -164,6 +164,7 @@ public static class FlowsBuilderExtensions
                 EventTrigger = (type, permissions) => CliEventPolicy.CheckTrigger(sp.GetService<ICliEventCatalog>()?.Find(type), p => CliPermissionMatcher.HasPermission(permissions, p)),
                 CloseRunTasks = async runId => await sp.GetRequiredService<FlowTasksService>().RunEndedAsync(runId),
                 Guards = sp.GetRequiredService<FlowGuardSet>(),
+                SecretUse = (caller, name) => sp.GetService<Qodalis.Cli.Abstractions.Secrets.ICliSecretUseCheck>()?.MayUse(caller, name) ?? true,
                 // `GET /flows/stats` is kept in the server's cache for 10 seconds (contract 35.5)
                 Cache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace("flows"),
                 StepCache = () => sp.GetService<Qodalis.Cli.Abstractions.Cache.ICliCache>()?.Namespace(FlowStepCache.Namespace, new Qodalis.Cli.Abstractions.Cache.CliCacheNamespaceOptions { Private = true }),

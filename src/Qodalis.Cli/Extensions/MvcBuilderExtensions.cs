@@ -364,6 +364,7 @@ public static class MvcBuilderExtensions
         services.AddSingleton(sp => { cliBuilder.RuntimeServices ??= sp; return cliBuilder.Choices; });
         services.AddSingleton(secrets.Vault);
         services.TryAddSingleton<Qodalis.Cli.Abstractions.Secrets.ICliSecrets>(secrets.Vault);
+        services.TryAddSingleton<Qodalis.Cli.Abstractions.Secrets.ICliSecretUseCheck>(_ => new CliVaultSecretUseCheck(() => secrets.Ready ? secrets.Vault : null));
         services.TryAddSingleton<Qodalis.Cli.Abstractions.Flows.IFlowSecretService>(_ => new CliVaultFlowSecretService(() => secrets.Ready ? secrets.Vault : null));
         services.AddSingleton(sp => new CliSecretsApi(secrets, () => sp.GetService<Qodalis.Cli.Abstractions.Audit.IAuditStore>(),
             () => sp.GetService<IHttpContextAccessor>().GetCliPrincipal(), serverOptions)

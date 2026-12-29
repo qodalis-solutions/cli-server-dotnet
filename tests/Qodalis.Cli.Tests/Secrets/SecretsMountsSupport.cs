@@ -10,7 +10,7 @@ public sealed class FakeBackend : ICliSecretBackend
 {
     public string Id { get; set; } = "fake";
     public string Title => "Fake vault";
-    public IReadOnlyList<CliConfigSettingDefinition> Settings { get; } =
+    public IReadOnlyList<CliConfigSettingDefinition> Settings { get; init; } =
     [
         new() { Key = "address", Label = "Address", Type = CliConfigEntryTypes.String, Validation = new CliConfigValidation { Required = true } },
         new() { Key = "token", Label = "Token", Type = CliConfigEntryTypes.Secret, Validation = new CliConfigValidation { Required = true } },

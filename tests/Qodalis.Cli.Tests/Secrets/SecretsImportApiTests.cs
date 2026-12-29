@@ -116,7 +116,7 @@ public sealed class SecretsImportApiTests : IAsyncLifetime
         await _h.Put("db", new { value = "base-value-123" }, _h.Admin);
         var res = await Json(await Import("/import", new { format = "env", content = "DB=prod-value-123", env = "prod", names = new[] { "db" } }));
         Assert.Equal(1, res.GetProperty("created").GetInt32());
-        Assert.Equal("prod-value-123", _h.Vault.Get("db@prod"));
+        Assert.Equal("prod-value-123", _h.Vault.Get("db@prod", null, true));
         Assert.Equal("base-value-123", _h.Vault.Get("db"));
     }
 
