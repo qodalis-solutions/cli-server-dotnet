@@ -26,6 +26,8 @@ COPY plugins/messaging/Qodalis.Cli.Plugin.Messaging.csproj plugins/messaging/
 COPY plugins/messaging-smtp/Qodalis.Cli.Plugin.Messaging.Smtp.csproj plugins/messaging-smtp/
 COPY plugins/messaging-resend/Qodalis.Cli.Plugin.Messaging.Resend.csproj plugins/messaging-resend/
 COPY plugins/secrets-hashicorp/Qodalis.Cli.Plugin.Secrets.HashiCorp.csproj plugins/secrets-hashicorp/
+COPY plugins/secrets-aws/Qodalis.Cli.Plugin.Secrets.Aws.csproj plugins/secrets-aws/
+COPY plugins/secrets-azure/Qodalis.Cli.Plugin.Secrets.Azure.csproj plugins/secrets-azure/
 COPY plugins/messaging-fcm/Qodalis.Cli.Plugin.Messaging.Fcm.csproj plugins/messaging-fcm/
 COPY plugins/messaging-telegram/Qodalis.Cli.Plugin.Messaging.Telegram.csproj plugins/messaging-telegram/
 COPY plugins/data-explorer-sql/Qodalis.Cli.Plugin.DataExplorer.Sql.csproj plugins/data-explorer-sql/

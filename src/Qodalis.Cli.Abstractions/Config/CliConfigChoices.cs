@@ -82,6 +82,7 @@ public sealed class CliConfigChoiceRequest
 public delegate Task<IReadOnlyList<CliConfigChoice>> CliConfigChoiceProvider(CliConfigChoiceRequest request);
 
 /// <summary>A setting that is shown only while another setting of the same section has a value (a hidden setting is not required and keeps its stored value).</summary>
+[JsonConverter(typeof(CliConfigVisibleWhenConverter))]
 public sealed class CliConfigVisibleWhen
 {
     /// <summary>A setting of the same section.</summary>
@@ -90,6 +91,10 @@ public sealed class CliConfigVisibleWhen
     [JsonPropertyName("equals")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonNode? EqualsValue { get; init; }
+
+    /// <summary>Holds when the setting has no value (<c>"equals": null</c> on the wire): a switch never set counts as off.</summary>
+    [JsonIgnore]
+    public bool EqualsNull { get; init; }
 
     [JsonPropertyName("in")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -114,6 +119,7 @@ public sealed class CliConfigVisibleWhen
     {
         var value = valueOf(Key);
         if (EqualsValue != null && !JsonNode.DeepEquals(value, EqualsValue)) return false;
+        if (EqualsNull && value != null && value.GetValueKind() != System.Text.Json.JsonValueKind.Null) return false;
         if (In != null && !In.Any(v => JsonNode.DeepEquals(v, value))) return false;
         if (NotEmpty == true && CliConfigValues.IsEmpty(value)) return false;
         if (StartsWith != null && !(CliConfigValues.AsString(value) is { } text && StartsWith.Any(prefix => text.StartsWith(prefix, StringComparison.Ordinal)))) return false;
@@ -265,4 +271,53 @@ public static class CliConfigChoiceConstants
 
     /// <summary>A connection name: letters, digits, <c>_</c>, <c>.</c> and <c>-</c> (never <c>none</c> or <c>default</c>).</summary>
     public static readonly Regex ConnectionName = new("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$", RegexOptions.CultureInvariant);
+}
+
+/// <summary>Writes a condition as Node does (key, equals, in, notEmpty, startsWith, anyOf), <c>"equals": null</c> included.</summary>
+public sealed class CliConfigVisibleWhenConverter : JsonConverter<CliConfigVisibleWhen>
+{
+    public override CliConfigVisibleWhen? Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options)
+    {
+        var node = JsonNode.Parse(ref reader) as JsonObject ?? throw new System.Text.Json.JsonException("a visibleWhen is an object");
+        return From(node, options);
+    }
+
+    private static CliConfigVisibleWhen From(JsonObject o, System.Text.Json.JsonSerializerOptions options) => new()
+    {
+        Key = o["key"]!.GetValue<string>(),
+        EqualsValue = o["equals"]?.DeepClone(),
+        EqualsNull = o.ContainsKey("equals") && o["equals"] == null,
+        In = o["in"] is JsonArray a ? a.Select(v => v?.DeepClone()).ToList() : null,
+        NotEmpty = o["notEmpty"]?.GetValue<bool>(),
+        StartsWith = o["startsWith"] is JsonArray s ? s.Select(v => v!.GetValue<string>()).ToList() : null,
+        AnyOf = o["anyOf"] is JsonArray any ? any.Select(v => From(v!.AsObject(), options)).ToList() : null,
+    };
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, CliConfigVisibleWhen value, System.Text.Json.JsonSerializerOptions options)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("key", value.Key);
+        if (value.EqualsNull) writer.WriteNull("equals");
+        else if (value.EqualsValue != null) { writer.WritePropertyName("equals"); value.EqualsValue.WriteTo(writer); }
+        if (value.In != null)
+        {
+            writer.WriteStartArray("in");
+            foreach (var v in value.In) { if (v == null) writer.WriteNullValue(); else v.WriteTo(writer); }
+            writer.WriteEndArray();
+        }
+        if (value.NotEmpty != null) writer.WriteBoolean("notEmpty", value.NotEmpty.Value);
+        if (value.StartsWith != null)
+        {
+            writer.WriteStartArray("startsWith");
+            foreach (var v in value.StartsWith) writer.WriteStringValue(v);
+            writer.WriteEndArray();
+        }
+        if (value.AnyOf != null)
+        {
+            writer.WriteStartArray("anyOf");
+            foreach (var c in value.AnyOf) Write(writer, c, options);
+            writer.WriteEndArray();
+        }
+        writer.WriteEndObject();
+    }
 }

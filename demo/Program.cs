@@ -464,6 +464,8 @@ builder.Services
         cli.AddMessaging(m => m.DevProvider = "capture").AddMessagingSmtp().AddMessagingResend().AddMessagingFcm().AddMessagingTelegram();
         // A backend a mount can attach (`secrets mount-add`); it mounts nothing by itself
         cli.AddPlugin<Qodalis.Cli.Plugin.Secrets.HashiCorp.HashicorpSecretsPluginEntry>();
+        cli.AddPlugin<Qodalis.Cli.Plugin.Secrets.Aws.AwsSecretsPluginEntry>();
+        cli.AddPlugin<Qodalis.Cli.Plugin.Secrets.Azure.AzureSecretsPluginEntry>();
 
         // ---------------------------------------------------------------
         // Flows: automations of a trigger and steps (in memory here; see Qodalis.Cli.Plugin.Flows.EfCore); demo/flows holds the example flows. The steps of the jobs and messaging
