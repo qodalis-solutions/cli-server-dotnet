@@ -129,12 +129,12 @@ public static class AdminConfigProviders
     /// page and by their address. At most 100 ids, each 1 to 100 characters of <c>[A-Za-z0-9._-]</c>; the stored array
     /// is kept as sent, duplicates are removed when it is read (<see cref="ConsoleConfigProvider.HiddenPages"/>).
     /// </summary>
-    public static ConsoleConfigProvider Console() => new();
+    public static ConsoleConfigProvider Console(bool redirectRootByDefault = false) => new(redirectRootByDefault);
 
     /// <summary>The <c>console</c> config provider.</summary>
-    public sealed class ConsoleConfigProvider() : QdStoredConfigProvider(Options())
+    public sealed class ConsoleConfigProvider(bool redirectRootByDefault = false) : QdStoredConfigProvider(Options(redirectRootByDefault))
     {
-        private static QdStoredConfigProviderOptions Options() => new()
+        private static QdStoredConfigProviderOptions Options(bool redirectRootByDefault) => new()
         {
             Id = "console",
             Title = "Qodalis Console",
@@ -166,8 +166,25 @@ public static class AdminConfigProviders
                         },
                     ],
                 },
+                new QdConfigSectionDefinition
+                {
+                    Id = "address",
+                    Title = "Address",
+                    Settings =
+                    [
+                        new QdConfigSettingDefinition
+                        {
+                            Key = "redirectRoot", Label = "Open the Console at the server's address",
+                            Description = "For a server that only serves the Console: its root address (/) redirects to the Console.",
+                            Type = QdConfigEntryTypes.Boolean, Default = redirectRootByDefault,
+                        },
+                    ],
+                },
             ],
         };
+
+        /// <summary>Whether <c>GET</c> and <c>HEAD</c> of the root address redirect to the Console now (the stored setting, else the builder's default).</summary>
+        public bool RedirectRoot() => QdConfigValues.AsBoolean(GetValue("address", "redirectRoot")) ?? false;
 
         /// <summary>The ids hidden now (duplicates removed).</summary>
         public HashSet<string> HiddenPages() =>
