@@ -14,6 +14,9 @@ public sealed class CliSecretExportItem
     public string? Environment { get; init; }
     public required string Type { get; init; }
     public required JsonObject Fields { get; init; }
+
+    /// <summary>Set when the record of the file is not well formed (a description or owner that is not text): its row is invalid.</summary>
+    public string? Problem { get; init; }
     public string? Description { get; init; }
     public string? Owner { get; init; }
     public string? ExpiresAt { get; init; }
@@ -61,7 +64,10 @@ public sealed class CliSecretExportItem
             ExpiresAt = Text("expiresAt"),
             RotateEveryDays = o["rotateEveryDays"] is JsonValue r && r.TryGetValue<int>(out var days) ? days : null,
             OnExpiry = Text("onExpiry"),
+            Problem = Odd("description") ?? Odd("owner"),
         };
+        // A file is a document anyone can edit: what is not text where text belongs is a row that cannot be written, never a crash
+        string? Odd(string key) => o[key] is { } v && !(v is JsonValue jv && jv.TryGetValue<string>(out _)) ? $"{key} must be text" : null;
     }
 }
 

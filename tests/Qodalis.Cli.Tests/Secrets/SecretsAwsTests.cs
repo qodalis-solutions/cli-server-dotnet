@@ -245,6 +245,16 @@ public sealed class SecretsAwsTests
     }
 
     [Fact]
+    public async Task TheTimeThatIsSignedIsTheTimeThatIsSent_EvenWhenTheClockMovesBetweenReadings()
+    {
+        await using var fake = await FakeAws.StartAsync();
+        var t = new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        // A clock that moves a second on every reading: two readings in one call give two different times, and the fake refuses the signature
+        var client = new AwsSecretsBackend(() => t += 1000, env: new Dictionary<string, string?>()).Connect(M($$"""{"region":"eu-north-1","endpoint":"{{fake.Url}}","accessKeyId":"{{Access}}","secretAccessKey":"{{Secret}}"}"""), Context());
+        Assert.Empty(await client.ListAsync(""));
+    }
+
+    [Fact]
     public async Task Health_AGoodSignatureIsOk_AWrongKeyIsToldApartWithoutEchoingTheKey()
     {
         await using var fake = await FakeAws.StartAsync();

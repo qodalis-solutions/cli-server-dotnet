@@ -805,7 +805,8 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                     var person = api.Person();
                     var body = bodyGiven ?? await BodyAsync() ?? [];
                     if (vault.FolderRecords().Any(f => f.Path == path) && !vault.PermitFolder(path, person, CliSecretRuleKinds.Read).Allowed) return Bad($"no folder {path}", "not_found", 404);
-                    var rulesChange = body.ContainsKey("rules") || body.ContainsKey("inherit");
+                    // `rules: null` is no change, here and in what is written below
+                    var rulesChange = body["rules"] != null || body.ContainsKey("inherit");
                     var allowed = rulesChange ? vault.ExplicitlyGranted(path, person, CliSecretRuleKinds.Admin, true) : vault.PermitFolder(path, person, CliSecretRuleKinds.Write).Allowed;
                     if (!allowed) return Bad(rulesChange ? "changing the rules of a folder needs secrets:admin or the admin right on it" : $"you may not change the folder {path}", "forbidden", 403);
                     var known = View.Folders().Any(f => f.Path == path);
@@ -975,7 +976,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
         if ((path == CliSecretRuleKinds.RootFolder ? null : CliSecretConstants.FolderPathProblem(path)) is { } problem) throw new CliSecretValueException(problem);
         var problems = new Dictionary<string, string>();
         List<CliSecretRule>? rules = null;
-        if (body.ContainsKey("rules"))
+        if (body["rules"] != null)
         {
             var (ruleProblem, checkedRules) = CliSecretAccess.CheckRules(body["rules"]);
             if (ruleProblem != null) problems["rules"] = ruleProblem;
