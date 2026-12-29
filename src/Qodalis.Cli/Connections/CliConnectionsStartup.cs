@@ -107,24 +107,44 @@ internal sealed class CliConnectionsUpgradeStartup(CliBuilder builder, IServiceP
         var connections = builder.Connections;
         if (connections == null) return;
         var vault = services.GetService<CliSecretsRuntime>() ?? builder.SecretsRuntime;
-        // Driver plugins first (they register at their order): the default of the sql kind is the first connection created
+        // Driver plugins first (they register at their order): a driver's connection is what an EF store with an empty connection string of its dialect resolves to
+        var failed = false;
         foreach (var pending in builder.PendingUpgrades)
         {
             try
             {
                 await pending.Provider.ReadyAsync();
-                await CliConnectionUpgrade.RunAsync(new CliUpgradeArgs
+                if (!await CliConnectionUpgrade.RunAsync(new CliUpgradeArgs
                 {
                     PluginId = pending.PluginId, Provider = pending.Provider, Sections = pending.Provider.Definitions, CodeOptions = pending.CodeOptions,
                     Connections = connections, Secrets = vault?.Vault, DataDir = pending.DataDir, Logger = pending.Logger,
                     DriverConnection = id => services.GetService<CliConfigRegistry>()?.Find(id) is CliStoredConfigProvider driver ? driver.Text("connection") : null,
-                });
+                    Existed = pending.Existed,
+                })) failed = true;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                failed = true;
                 pending.Logger.LogWarning("connections: the settings of {Plugin} were not upgraded: {Error}", pending.PluginId, CliLogSafe.Message(ex));
             }
         }
+        await SettleAsync(connections, failed);
+    }
+
+    /// <summary>
+    /// After the upgrade of every plugin of this start: the connections the upgrade made give their kinds a default (none of them was promoted before, so no plugin that still waited for its
+    /// upgrade could resolve to one). Not when an upgrade failed: that plugin has no explicit value yet, the next start tries again.
+    /// </summary>
+    private async Task SettleAsync(CliConnections connections, bool failed)
+    {
+        var logger = (ILogger?)services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Connections") ?? new Qodalis.Cli.Plugins.CliPluginLogger("Qodalis.Cli.Connections");
+        if (failed)
+        {
+            logger.LogWarning("connections: an upgrade of plugin settings failed: no default connection is chosen until the next start succeeds");
+            return;
+        }
+        try { await connections.SettleUpgradeAsync(); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogError("connections: choosing the default connections failed: {Error}", CliLogSafe.Message(ex)); }
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

@@ -37,7 +37,7 @@ public sealed class DatabasesPluginEntry : ICliPluginEntry
             Type = CliConfigEntryTypes.Connection, RequiresRestart = true,
             Connection = new CliConfigConnectionDeclaration
             {
-                Kind = "sql",
+                Kind = "sql", Optional = true, NoneLabel = "None (no migration target)",
                 Legacy = new CliConnectionLegacy { From = "connectionString", TypeFrom = "dialect", TypeDefault = "postgres", NameFrom = "name", NameDefault = "main" },
             },
         },
@@ -142,13 +142,14 @@ public sealed class DatabasesPluginEntry : ICliPluginEntry
 
         var folder = settings.Text("migrationsFolder");
         var apply = settings.Flag("applyOnStartup", false);
-        var explicitName = settings.Text("connection") is { Length: > 0 } c && c != "none" ? c : "";
+        var setting = settings.Text("connection");
+        var explicitName = setting.Length > 0 && setting != "none" ? setting : "";
 
         // An install the upgrade step did not convert yet: its old settings (stored or code options) run the one database they describe, as before
         var oldName = context.OldSetting(settings, "name");
         var oldDialect = context.OldSetting(settings, "dialect");
         var oldConnection = context.OldSetting(settings, "connectionString");
-        if (explicitName.Length == 0 && (oldName.Length > 0 || oldDialect.Length > 0 || oldConnection.Length > 0))
+        if (setting.Length == 0 && (oldName.Length > 0 || oldDialect.Length > 0 || oldConnection.Length > 0))
         {
             RegisterOldDatabase(context, folder, apply, oldName.Length > 0 ? oldName : "main", oldDialect.Length > 0 ? oldDialect : "postgres", oldConnection);
             return;

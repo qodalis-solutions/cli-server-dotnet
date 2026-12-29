@@ -273,7 +273,8 @@ public static class CliConfigValues
             {
                 if (AsString(value) is not { } name) return "must be a connection name";
                 if (name == "") return null;
-                if (name == "none") return connection?.Optional == true ? null : "a connection is required";
+                // none is a value of every connection setting: no connection (what the plugin did before there were connections)
+                if (name == "none") return null;
                 if (name == "default") return "must be a connection name, or empty for the default one";
                 return CliConfigChoiceConstants.ConnectionName.IsMatch(name) ? null : "must be a connection name: letters, digits, _, . and - (at most 64 characters)";
             }

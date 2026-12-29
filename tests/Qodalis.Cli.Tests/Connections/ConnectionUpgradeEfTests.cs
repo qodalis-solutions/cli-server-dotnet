@@ -62,7 +62,7 @@ public sealed class ConnectionUpgradeEfTests
     }
 
     [Fact]
-    public async Task NothingStored_AndNoFile_ThePluginIsOnlyRecorded()
+    public async Task NothingStored_AndNoFile_ThePluginExisted_ItsSettingBecomesNone_AndItIsRecorded()
     {
         using var rig = await ConnectionsTestRig.StartAsync();
         var store = new InMemoryConfigStore();
@@ -70,11 +70,12 @@ public sealed class ConnectionUpgradeEfTests
         await CliConnectionUpgrade.RunAsync(Args(rig, provider, "users-efcore", Store(), new LevelLogger()));
         Assert.Equal(0, rig.Connections.List().Total);
         Assert.Equal(["users-efcore"], rig.Connections.Upgraded());
-        Assert.Null(await SettingOf(store, "users-efcore", "connection"));
+        // Spec 2x: a plugin that existed never ends with an empty setting; none = what it did with nothing configured (it needed configuration)
+        Assert.Equal("none", await SettingOf(store, "users-efcore", "connection"));
     }
 
     [Fact]
-    public async Task OnlyATablePrefixStored_NothingIsConverted_NoConnectionIsInvented()
+    public async Task OnlyATablePrefixStored_NothingIsConverted_NoConnectionIsInvented_TheSettingBecomesNone()
     {
         using var rig = await ConnectionsTestRig.StartAsync();
         var store = new InMemoryConfigStore();
@@ -82,7 +83,7 @@ public sealed class ConnectionUpgradeEfTests
         await CliConnectionUpgrade.RunAsync(Args(rig, provider, "users-efcore", Store(), new LevelLogger()));
         Assert.Equal(0, rig.Connections.List().Total);
         Assert.Null(rig.Connections.DefaultOf("sql"));
-        Assert.Null(await SettingOf(store, "users-efcore", "connection"));
+        Assert.Equal("none", await SettingOf(store, "users-efcore", "connection"));
         Assert.Equal("Zz", await SettingOf(store, "users-efcore", "tablePrefix"));
     }
 

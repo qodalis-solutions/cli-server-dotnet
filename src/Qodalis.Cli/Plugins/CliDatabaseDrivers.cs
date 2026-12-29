@@ -119,7 +119,7 @@ public abstract class CliDatabaseDriverPluginEntry : ICliPluginEntry
             Type = CliConfigEntryTypes.Connection, RequiresRestart = true,
             Connection = new CliConfigConnectionDeclaration
             {
-                Kind = "sql", Types = [Dialect], Legacy = new CliConnectionLegacy { From = "connectionString", Type = Dialect },
+                Kind = "sql", Types = [Dialect], Optional = true, NoneLabel = "None (needs a connection)", Legacy = new CliConnectionLegacy { From = "connectionString", Type = Dialect },
             },
         },
     ];
@@ -151,7 +151,7 @@ public abstract class CliDatabaseDriverPluginEntry : ICliPluginEntry
         {
             Dialect = Dialect, Plugin = context.PluginId, ConnectionString = string.IsNullOrEmpty(connection) ? null : connection,
         });
-        if (string.IsNullOrEmpty(connection)) context.NeedsConfiguration("settings.connection");
+        if (string.IsNullOrEmpty(connection)) context.NeedsConfiguration(named == "none" ? "settings.connection: no connection chosen" : "settings.connection");
     }
 
     private static string? ConnectionStringOf(CliPluginContext context, string name)

@@ -141,7 +141,7 @@ public class ConfigFormHintsTests
     }
 
     [Fact]
-    public void TypeConnection_AcceptsEmptyAndANameAndNoneOnlyWhenOptional()
+    public void TypeConnection_AcceptsEmptyAndANameAndNone_OptionalOrNot()
     {
         static string? Check(CliConfigConnectionDeclaration declaration, JsonNode? value) =>
             CliConfigValues.Validate(CliConfigEntryTypes.Connection, null, null, value, declaration);
@@ -149,7 +149,8 @@ public class ConfigFormHintsTests
         var optional = new CliConfigConnectionDeclaration { Optional = true };
         foreach (var value in new[] { "", "main", "db-1.prod_a" }) Assert.Null(Check(required, JsonValue.Create(value)));
         Assert.Null(Check(optional, JsonValue.Create("none")));
-        Assert.Equal("a connection is required", Check(required, JsonValue.Create("none")));
+        // none is a value of every connection setting (spec 2x), optional or not
+        Assert.Null(Check(required, JsonValue.Create("none")));
         Assert.Contains("connection name", Check(required, JsonValue.Create("default")));
         foreach (var bad in new[] { "-x", "has space", new string('x', 65), "a/b" }) Assert.Contains("connection name", Check(required, JsonValue.Create(bad)));
         Assert.Equal("must be a connection name", Check(required, JsonValue.Create(5)));

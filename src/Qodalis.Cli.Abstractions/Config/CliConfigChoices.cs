@@ -156,10 +156,15 @@ public sealed class CliConfigConnectionDeclaration
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? Types { get; init; }
 
-    /// <summary><c>none</c> (no connection) is a valid value.</summary>
+    /// <summary>The Console offers <c>None</c> on the form. <c>none</c> is a valid value of every connection setting; this says the form shows it.</summary>
     [JsonPropertyName("optional")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Optional { get; init; }
+
+    /// <summary>What <c>none</c> is called where the choice provider lists it (<c>None (in memory)</c>); without it the provider offers <c>None</c>.</summary>
+    [JsonPropertyName("noneLabel")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NoneLabel { get; init; }
 
     /// <summary>The old settings this one replaces: the per-plugin upgrade step converts them once.</summary>
     [JsonPropertyName("legacy")]
