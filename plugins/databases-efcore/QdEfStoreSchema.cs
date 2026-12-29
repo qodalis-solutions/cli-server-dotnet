@@ -372,7 +372,7 @@ public static class QdEfStoreSchema
     }
 
     /// <summary>
-    /// Rewrites the official package names of 3.0.0 stored in <paramref name="property"/> of <paramref name="entity"/>'s table (<c>Qodalis.Cli.Plugin.Admin</c> →
+    /// Rewrites the source names of 3.0.0 (<see cref="QdPreviousNames.Source"/>) stored in <paramref name="property"/> of <paramref name="entity"/>'s table (<c>Qodalis.Cli.Plugin.Admin</c> →
     /// <c>Qodalis.Server.Plugin.Admin</c>: an event's source decides who may claim <c>system</c>), so an official plugin's rows keep their standing. Idempotent.
     /// </summary>
     /// <returns>How many distinct names it rewrote.</returns>
@@ -388,11 +388,15 @@ public static class QdEfStoreSchema
             if (!await QdSqlSchema.TableExistsAsync(session, table, type.GetSchema())) return;
             var qt = QdSqlSchema.QuoteTable(d, table, type.GetSchema());
             var qc = QdSqlSchema.QuoteIdent(d, column);
-            var rows = await session.QueryAsync($"SELECT DISTINCT {qc} AS v FROM {qt} WHERE {qc} = ? OR {qc} LIKE ?", QdPreviousNames.Package, QdPreviousNames.Package + ".%");
+            // The names a 3.0.0 server assigned, matched from the start of the whole value (LIKE may fold the case: the rewrite decides)
+            var patterns = new List<string> { QdPreviousNames.Package, QdPreviousNames.Package + ".%", QdPreviousNames.SourcePathPrefix + "%" };
+            patterns.AddRange(QdPreviousNames.PackagePrefixes.Select(p => p.Old + "%"));
+            var where = string.Join(" OR ", patterns.Select(_ => $"{qc} LIKE ?"));
+            var rows = await session.QueryAsync($"SELECT DISTINCT {qc} AS v FROM {qt} WHERE {where}", [.. patterns.Cast<object?>()]);
             foreach (var row in rows)
             {
-                if (row["v"] is not string old) continue;
-                await session.ExecuteAsync($"UPDATE {qt} SET {qc} = ? WHERE {qc} = ?", QdPreviousNames.OfficialPackage(old), old);
+                if (row["v"] is not string old || QdPreviousNames.Source(old) is var renamed && renamed == old) continue;
+                await session.ExecuteAsync($"UPDATE {qt} SET {qc} = ? WHERE {qc} = ?", renamed, old);
                 rewritten++;
             }
         });

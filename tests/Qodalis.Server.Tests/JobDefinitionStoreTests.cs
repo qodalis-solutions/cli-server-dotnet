@@ -282,6 +282,21 @@ public sealed class EfCoreJobDefinitionStoreTests : JobDefinitionStoreContract
     }
 
     [Fact]
+    public async Task APermissionOf30InADefinition_FollowsItsNewName_AtTheFirstStart_AndNothingElseChanges()
+    {
+        var (record, version) = Rec("old", extra: """{"permissions":["dashboard:install","jobs:run"],"description":"dashboard:install is an author text"}""");
+        await Store.InsertAsync(record, version);
+
+        var reopened = Open();
+        var read = (await reopened.GetAsync("old"))!;
+        Assert.Equal(["console:install", "jobs:run"], read.Definition["permissions"]!.AsArray().Select(p => p!.GetValue<string>()));
+        Assert.Equal("dashboard:install is an author text", read.Definition["description"]!.GetValue<string>());
+        var saved = Query("SELECT DefinitionJson FROM QdJobDefinitionVersions").Single();
+        Assert.Contains("console:install", saved);
+        Assert.DoesNotContain("\"dashboard:install\"", saved.Replace("\"description\":\"dashboard:install is an author text\"", ""));
+    }
+
+    [Fact]
     public void TheStoreIsTheSqlKind() => Assert.Equal("sql", Store.Kind);
 
     [Fact]

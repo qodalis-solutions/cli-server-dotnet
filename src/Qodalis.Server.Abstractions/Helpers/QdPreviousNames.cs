@@ -29,6 +29,30 @@ public static class QdPreviousNames
     public static string OfficialPackage(string name) =>
         name == Package || name.StartsWith(Package + ".", StringComparison.Ordinal) ? "Qodalis.Server" + name[Package.Length..] : name;
 
+    /// <summary>The prefix of a stored event source in 3.0.0 (<c>qcli/users</c>, the form of the CloudEvents source) and its new one.</summary>
+    public const string SourcePathPrefix = "qcli/";
+
+    /// <summary>The npm and PyPI names of the official server packages of 3.0.0 (prefix → new prefix); <c>@qodalis/cli-server-jobs</c> is a CLI plugin and keeps its name.</summary>
+    public static readonly IReadOnlyList<(string Old, string New)> PackagePrefixes =
+    [
+        ("@qodalis/cli-server-plugin-", "@qodalis/server-plugin-"),
+        ("@qodalis/cli-server-node", "@qodalis/server-node"),
+        ("@qodalis/cli-server-abstractions", "@qodalis/server-abstractions"),
+        ("qodalis-cli-server", "qodalis-server"),
+    ];
+
+    /// <summary>
+    /// An event source, or a package name stored as one, of 3.0.0 under its new name: <c>qcli/users</c> → <c>qd/users</c>, an official npm, PyPI or NuGet package
+    /// (<see cref="OfficialPackage"/>); a name that only contains or ends with such a name, and any other value, as it is (the rule of <c>fixtures/upgrade/stored-names.json</c>).
+    /// </summary>
+    public static string Source(string source)
+    {
+        if (source.StartsWith(SourcePathPrefix, StringComparison.Ordinal)) return "qd/" + source[SourcePathPrefix.Length..];
+        foreach (var (old, renamed) in PackagePrefixes)
+            if (source.StartsWith(old, StringComparison.Ordinal)) return renamed + source[old.Length..];
+        return OfficialPackage(source);
+    }
+
     /// <summary>
     /// A permission of 3.0.0 under its new name: the resource <c>dashboard</c> is <c>console</c> now (<c>dashboard:install</c> → <c>console:install</c>, <c>dashboard:*</c> →
     /// <c>console:*</c>); any other permission as it is. The upgrade rewrites the grants it stores (API token scopes) with it, once.
