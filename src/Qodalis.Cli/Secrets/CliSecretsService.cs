@@ -696,6 +696,7 @@ public sealed partial class CliSecrets : ICliSecrets
         if (!managed && environment == null && CliSecretConstants.ReservedPrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal)))
             throw new CliSecretValueException($"names starting with {string.Join(" or ", CliSecretConstants.ReservedPrefixes)} are reserved for managed secrets");
         if (existing == null && environment == null && CliSecretConstants.ReservedNames.Contains(name)) throw new CliSecretValueException($"{name} is the name of a route of the API: choose another name");
+        if (existing == null && environment == null && CliSecretConstants.ReservedFirstSegments.Contains(name.Split('/')[0])) throw new CliSecretValueException($"{name.Split('/')[0]} is the name of a route of the API: a secret's name cannot start with it, choose another name");
         if (input.Type != null && !CliSecretTypes.All.Contains(input.Type))
             throw new CliSecretFieldsException("type", $"must be one of {string.Join(", ", CliSecretTypes.All)}");
         var existingType = existing == null ? null : existing.Type ?? CliSecretTypes.Text;

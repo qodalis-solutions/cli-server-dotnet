@@ -606,13 +606,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
                     items.Add((u.LastUsedAt, new JsonObject { ["kind"] = "usage", ["at"] = u.LastUsedAt, ["consumer"] = u.Consumer, ["firstUsedAt"] = u.FirstUsedAt, ["lastUsedAt"] = u.LastUsedAt, ["count"] = u.Count }));
             if (kind != "usage")
             {
-                foreach (var e in await api.AuditEntriesAsync(name))
-                {
-                    var details = e.Details ?? "";
-                    if (CliSecretsApi.SecretOfAudit(e) != name) continue;
-                    var at = CliSecretExpiry.Iso(e.Timestamp);
-                    items.Add((at, new JsonObject { ["kind"] = "audit", ["at"] = at, ["event"] = e.Event, ["actor"] = e.Actor ?? e.Username, ["details"] = details }));
-                }
+                items.AddRange(await api.SecretAuditActivityAsync(name, api.Person()));
             }
             var ordered = items.OrderByDescending(i => i.At, StringComparer.Ordinal).Select(i => i.Item).ToList();
             var size = Int(command, "size", 20, 100);
@@ -967,7 +961,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
     private static void RowsTable(ICliOutput output, CliSecretTransferPlan plan)
     {
         output.Table(
-            plan.Rows.Select(r => new object?[] { Printable(r.Name), r.Environment ?? "", r.Action, r.Type, FieldsText(r.Fields), Printable(r.Reason ?? "") }),
+            plan.Rows.Select(r => new object?[] { Printable(r.OriginalName != null ? $"{r.Name} (was {r.OriginalName})" : r.Name), r.Environment ?? "", r.Action, r.Type, FieldsText(r.Fields), Printable(r.Reason ?? "") }),
             [Col.Code("Name"), Col.Text("Env"), Col.Text("Action"), Col.Text("Type"), Col.Text("Fields"), Col.Text("Reason")]);
         var c = plan.Counts();
         output.Info($"{c.Create} to create, {c.Update} to change, {c.Same} unchanged, {c.Invalid} invalid");
@@ -1046,6 +1040,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
                 }
                 var result = await CliSecretsTransferPlans.ApplyAsync(view, plan, NamesArg(command));
                 api.AuditQuietly("secrets.import", $"{result.Created} created, {result.Updated} updated, {result.Same} unchanged");
+                api.AuditWrittenItemsQuietly("secrets.import.item", result);
                 if (Flag(command, "json")) output.Text(result.ToJson().ToJsonString());
                 else output.Success($"Imported: {result.Created} created, {result.Updated} changed, {result.Same} unchanged.");
                 return 0;
@@ -1083,7 +1078,11 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
             var plain = new JsonObject { ["format"] = 1, ["exportedAt"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture), ["items"] = new JsonArray([.. items.Select(i => (JsonNode?)i.ToJson())]) };
             var file = await CliSecretTransfer.SealExportFileAsync(plain.ToJsonString(), passphrase);
             var details = $"{items.Count} secret(s){(skipped > 0 ? $", {skipped} unreadable left out" : "")}{(paths is { Count: > 0 } ? $", paths {string.Join(' ', paths)}" : "")}{(history ? ", with history" : "")}";
-            try { await api.AuditAsync("secrets.export", details); }
+            try
+            {
+                await api.AuditAsync("secrets.export", details);
+                await CliSecretsApi.AuditTransferItemsAsync(api.AuditAsync, "secrets.export.item", items.Select(i => (i.Name, i.Environment, "exported")));
+            }
             catch (Exception) { return Fail(output, "the export could not be audited, so the file is not written"); }
             Directory.CreateDirectory(dir);
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -1140,6 +1139,7 @@ public sealed partial class CliSecretsCommandProcessor : CliCommandProcessor, IC
                 }
                 var result = await CliSecretsTransferPlans.ApplyAsync(view, plan, NamesArg(command));
                 api.AuditQuietly("secrets.restore.file", $"{result.Created} created, {result.Updated} overwritten, {result.Same} unchanged");
+                api.AuditWrittenItemsQuietly("secrets.restore.file.item", result);
                 if (Flag(command, "json")) { var o = result.ToJson(); o["historyRestored"] = false; output.Text(o.ToJsonString()); }
                 else output.Success($"Restored: {result.Created} created, {result.Updated} overwritten, {result.Same} unchanged. The older versions in the file are not restored.");
                 return 0;

@@ -105,7 +105,7 @@ public static class CliBuilderUsersExtensions
             if (store == null) return [];
             var groups = await store.GetGroupsAsync();
             return groups.OrderBy(g => g.Name, StringComparer.Ordinal)
-                .Select(g => new CliConfigChoice { Value = g.Name, Description = string.IsNullOrEmpty(g.Description) ? null : g.Description, Badge = g.BuiltIn ? "built-in" : null }).ToList();
+                .Select(g => new CliConfigChoice { Value = g.Name, Label = g.Name, Description = string.IsNullOrEmpty(g.Description) ? null : g.Description, Badge = g.BuiltIn ? "built-in" : null }).ToList();
         }, new CliChoiceProviderOptions { Permission = [UsersPermissions.UsersRead, "config:read"], Replace = true });
         // The API tokens a person may name in a rule: all of them for users:read, else their own. Never the token itself.
         builder.AddChoiceProvider("tokens", async request =>

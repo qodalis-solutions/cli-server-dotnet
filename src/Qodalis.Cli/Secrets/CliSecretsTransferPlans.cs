@@ -14,11 +14,12 @@ public sealed class CliSecretTransferRequestException(IReadOnlyDictionary<string
 }
 
 /// <summary>One row of an import or restore preview: what the entry would do. Holds no value.</summary>
-public sealed record CliSecretTransferRow(string Name, string? Environment, string Action, string? Reason, string Type, IReadOnlyList<string> Fields)
+public sealed record CliSecretTransferRow(string Name, string? Environment, string Action, string? Reason, string Type, IReadOnlyList<string> Fields, string? OriginalName = null)
 {
     public JsonObject ToJson()
     {
         var o = new JsonObject { ["name"] = Name };
+        if (OriginalName != null) o["originalName"] = OriginalName;
         if (Environment != null) o["environment"] = Environment;
         o["action"] = Action;
         if (Reason != null) o["reason"] = Reason;
@@ -42,7 +43,7 @@ public sealed class CliSecretTransferPlan
     public CliSecretTransferCounts Counts() => new(Rows.Count(r => r.Action == "create"), Rows.Count(r => r.Action == "update"), Rows.Count(r => r.Action == "same"), Rows.Count(r => r.Action == "invalid"));
 }
 
-public sealed record CliSecretTransferResult(int Created, int Updated, int Same, int Total, IReadOnlyList<(string Name, string? Environment, string Action)> Items)
+public sealed record CliSecretTransferResult(int Created, int Updated, int Same, int Total, IReadOnlyList<(string Name, string? Environment, string Action, string? OriginalName)> Items)
 {
     public JsonObject ToJson() => new()
     {
@@ -50,6 +51,7 @@ public sealed record CliSecretTransferResult(int Created, int Updated, int Same,
         ["items"] = new JsonArray([.. Items.Select(i =>
         {
             var o = new JsonObject { ["name"] = i.Name };
+            if (i.OriginalName != null) o["originalName"] = i.OriginalName;
             if (i.Environment != null) o["environment"] = i.Environment;
             o["action"] = i.Action;
             return (JsonNode?)o;
@@ -175,7 +177,7 @@ public static class CliSecretsTransferPlans
             var key = CliSecretRuleKinds.KeyOf(name, body.Env);
             var input = Put(CliSecretTypes.Text, e.Value, null);
             var j = await Judge(view, key, input);
-            Add(new(name, body.Env, j.Action, j.Reason, j.Type, []), (key, input));
+            Add(new(name, body.Env, j.Action, j.Reason, j.Type, [], name[(name.LastIndexOf('/') + 1)..] != e.Key ? e.Key : null), (key, input));
         }
         return plan;
     }
@@ -249,13 +251,13 @@ public static class CliSecretsTransferPlans
         var toWrite = chosen.Where(c => c.Row.Action is "create" or "update").Select(c => plan.Writes[c.Index]).ToList();
         await view.PutManyAsync(toWrite);
         int created = 0, updated = 0, same = 0;
-        var items = new List<(string, string?, string)>();
+        var items = new List<(string, string?, string, string?)>();
         foreach (var (row, _) in chosen)
         {
             if (row.Action == "create") created++;
             else if (row.Action == "update") updated++;
             else same++;
-            items.Add((row.Name, row.Environment, row.Action));
+            items.Add((row.Name, row.Environment, row.Action, row.OriginalName));
         }
         return new CliSecretTransferResult(created, updated, same, chosen.Count, items);
     }

@@ -101,7 +101,7 @@ public sealed class SecretsRulesApiTests : IAsyncLifetime
         Assert.True(access.GetProperty("inherit").GetBoolean());
         var rules = access.GetProperty("rules").EnumerateArray().Select(r => r.GetRawText()).ToList();
         Assert.Contains("""{"subject":{"kind":"user","id":"other"},"actions":["read"],"origin":{"kind":"secret","path":"prod/api"}}""", rules);
-        Assert.Contains("""{"subject":{"kind":"group","id":"reader-group"},"actions":["read"],"origin":{"kind":"folder","path":"prod"}}""", rules);
+        Assert.Contains("""{"subject":{"kind":"group","id":"reader-group","label":"reader-group"},"actions":["read"],"origin":{"kind":"folder","path":"prod"}}""", rules);
         Assert.Equal(400, Status(await Send(HttpMethod.Put, "/prod/api/-/rules", _h.Admin, new { rules = new[] { new { subject = new { kind = "robot", id = "x" }, actions = new[] { "read" } } } })));
         Assert.Equal(403, Status(await Send(HttpMethod.Put, "/-/folders/prod", _h.Writer, new { rules = Array.Empty<object>() })));
     }
