@@ -12,12 +12,14 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Config;
+using Qodalis.Cli.Abstractions.DataExplorer;
 using Qodalis.Cli.Abstractions.Plugins;
 using Qodalis.Cli.Abstractions.Restart;
 using Qodalis.Cli.Config;
 using Qodalis.Cli.Extensions;
 using Qodalis.Cli.Models;
 using Qodalis.Cli.Secrets;
+using Qodalis.Cli.Services;
 
 namespace Qodalis.Cli.Plugins;
 
@@ -1034,9 +1036,13 @@ public sealed partial class CliServerPlugins
             vaultRuntime.Views.Add(view);
             context.Secrets = view;
         }
+        // What the plugin adds to the data explorer from its own settings is listed with origin `plugin` (read-only in the Console)
+        var sourcesBefore = builder.Services.Count(d => d.ServiceType == typeof(DataExplorerProviderRegistration));
         try
         {
             candidate.Entry.Register(context);
+            foreach (var added in builder.Services.Where(d => d.ServiceType == typeof(DataExplorerProviderRegistration)).Skip(sourcesBefore).Select(d => d.ImplementationInstance).OfType<DataExplorerProviderRegistration>())
+                if (added.Options.Origin != DataExplorerSourceConstants.Code) added.Origin = DataExplorerSourceConstants.Plugin;
         }
         catch
         {

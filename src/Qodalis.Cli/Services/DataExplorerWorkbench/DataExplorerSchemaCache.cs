@@ -65,6 +65,14 @@ public sealed class DataExplorerSchemaCache : Microsoft.Extensions.Hosting.IHost
 
     private sealed class NoSchema : Exception;
 
+    /// <summary>Drops every kept schema of a source (it was changed or removed).</summary>
+    public async Task DropAsync(string source)
+    {
+        if (_cache == null) return;
+        try { await _cache.DeleteByPrefixAsync($"schema:{Uri.EscapeDataString(source)}:"); }
+        catch (Exception) { /* a stale schema expires with its time to live */ }
+    }
+
     /// <inheritdoc />
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 

@@ -1,3 +1,4 @@
+using Qodalis.Cli.Abstractions.DataExplorer;
 using Qodalis.Cli.Abstractions.Config;
 using Qodalis.Cli.Abstractions.Secrets;
 using Qodalis.Cli.Config;
@@ -65,6 +66,20 @@ public partial class CliBuilder
             return zones.Select(id => new CliConfigChoice { Value = id }).ToList();
         });
         RegisterConnectionChoices();
+        // The sources a person may pick (for a setting, a flow step or a report): those of the explorer the caller may query or manage
+        Choices.Add("data-sources", request =>
+        {
+            if (request.Caller != null && !(request.Caller.HasPermission(Security.CliRoutePolicy.DataAdmin) || request.Caller.HasPermission(Security.CliRoutePolicy.DataQuery))) return [];
+            var manager = PluginServices.Get<DataSources.DataExplorerSourceManager>(DataExplorerSourceConstants.ServiceId);
+            if (manager == null) return [];
+            return manager.List().Items.Select(s => new CliConfigChoice
+            {
+                Value = s.Name,
+                Description = string.IsNullOrEmpty(s.Description) ? null : s.Description,
+                Badge = string.IsNullOrEmpty(s.Type) ? null : s.Type,
+                Disabled = s.State == "error" ? true : null,
+            }).ToList();
+        });
         // Shared secrets to point a secret setting at; the names are secrets:read business
         Choices.Add("secrets", async request =>
         {

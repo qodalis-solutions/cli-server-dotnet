@@ -107,7 +107,7 @@ internal sealed class DataExplorerOperations(
             var limit = options.RateLimit!;
             return await Finish(DataExplorerOperationResult<T>.Fail(spec.Source, $"Too many queries: at most {limit.MaxQueries} per {limit.WindowSeconds} s", DataExplorerErrorCodes.RateLimited));
         }
-        using var ticket = running.Start(spec.RequestId, caller, cancellationToken);
+        using var ticket = running.Start(spec.RequestId, caller, cancellationToken, options.Name);
         if (ticket.Error != null) return await Finish(DataExplorerOperationResult<T>.Fail(spec.Source, ticket.Error, DataExplorerErrorCodes.DuplicateRequest));
 
         using var guard = new DataExplorerOperationGuard(ticket.Token, DataExplorerStatementChecks.TimeoutOf(options, run));

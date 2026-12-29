@@ -179,7 +179,7 @@ public class DataExplorerExecutorService : IDataExplorerExecutorService, IDataEx
             return await RefuseAsync(request, options, caller,
                 $"Too many queries: at most {limit.MaxQueries} per {limit.WindowSeconds} s", DataExplorerErrorCodes.RateLimited, origin);
         }
-        using var ticket = Running.Start(request.RequestId, caller, cancellationToken);
+        using var ticket = Running.Start(request.RequestId, caller, cancellationToken, options.Name);
         if (ticket.Error != null) return await RefuseAsync(request, options, caller, ticket.Error, DataExplorerErrorCodes.DuplicateRequest, origin);
         return await ExecuteStatementsAsync(request, provider, options, caller, run, ticket.Token, started);
     }

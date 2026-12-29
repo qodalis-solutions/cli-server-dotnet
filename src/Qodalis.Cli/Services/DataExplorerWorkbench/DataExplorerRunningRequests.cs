@@ -37,6 +37,9 @@ public sealed class DataExplorerRunningRequests
 {
     private readonly Dictionary<string, CancellationTokenSource> _entries = new(StringComparer.Ordinal);
 
+    /// <summary>Every running request by the source it reads, with or without an id (a removed source stops them).</summary>
+    private readonly Dictionary<string, HashSet<CancellationTokenSource>> _bySource = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Who owns a request: the user, else the client address, else everyone anonymous.</summary>
     public static string OwnerOf(DataExplorerCaller? caller) => caller?.UserId ?? caller?.RemoteAddress ?? "anonymous";
 
@@ -50,7 +53,7 @@ public sealed class DataExplorerRunningRequests
     /// <param name="requestId">The id the client made up, or <c>null</c>.</param>
     /// <param name="caller">Who runs it.</param>
     /// <param name="cancellationToken">The caller's own token; cancelling it cancels the ticket's.</param>
-    public DataExplorerRunningTicket Start(string? requestId, DataExplorerCaller? caller, CancellationToken cancellationToken = default)
+    public DataExplorerRunningTicket Start(string? requestId, DataExplorerCaller? caller, CancellationToken cancellationToken = default, string? dataSource = null)
     {
         var source = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var key = string.IsNullOrEmpty(requestId) ? null : Key(requestId, caller);
@@ -62,13 +65,39 @@ public sealed class DataExplorerRunningRequests
                 _entries[key] = source;
             }
         }
-        return new DataExplorerRunningTicket(source, key == null ? null : () =>
+        if (!string.IsNullOrEmpty(dataSource))
         {
             lock (_entries)
             {
-                if (_entries.TryGetValue(key, out var current) && ReferenceEquals(current, source)) _entries.Remove(key);
+                if (!_bySource.TryGetValue(dataSource, out var set)) _bySource[dataSource] = set = [];
+                set.Add(source);
+            }
+        }
+        return new DataExplorerRunningTicket(source, () =>
+        {
+            lock (_entries)
+            {
+                if (key != null && _entries.TryGetValue(key, out var current) && ReferenceEquals(current, source)) _entries.Remove(key);
+                if (!string.IsNullOrEmpty(dataSource) && _bySource.TryGetValue(dataSource, out var set))
+                {
+                    set.Remove(source);
+                    if (set.Count == 0) _bySource.Remove(dataSource);
+                }
             }
         }, null);
+    }
+
+    /// <summary>Stops every running request that reads the source (it was changed or removed); returns how many.</summary>
+    public int CancelSource(string dataSource)
+    {
+        List<CancellationTokenSource> running;
+        lock (_entries) running = _bySource.TryGetValue(dataSource, out var set) ? [.. set] : [];
+        foreach (var source in running)
+        {
+            try { source.Cancel(); }
+            catch (ObjectDisposedException) { /* it ended meanwhile */ }
+        }
+        return running.Count;
     }
 
     /// <summary>Cancels a running request.</summary>
