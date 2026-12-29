@@ -40,7 +40,19 @@ public static class QdEfStoreSchema
     /// <param name="db">The store's context (its connection and transaction are used).</param>
     /// <param name="renames">Previous release's table → the entity's table (<c>audit_entries</c> → <c>QdAuditEntries</c>); empty to skip.</param>
     /// <param name="cancellationToken">Cancels the work.</param>
-    public static async Task EnsureAsync(DbContext db, IReadOnlyDictionary<string, string> renames, CancellationToken cancellationToken = default)
+    public static Task EnsureAsync(DbContext db, IReadOnlyDictionary<string, string> renames, CancellationToken cancellationToken = default) =>
+        EnsureAsync(db, renames, [], cancellationToken);
+
+    /// <summary>
+    /// As <see cref="EnsureAsync(DbContext, IReadOnlyDictionary{string, string}, CancellationToken)"/>, and a table named in <paramref name="emptyWhenRenamed"/> (an entity's table)
+    /// loses every row when it is renamed from its name in 3.0.0 (<c>QcliApiTokens</c>), in the same transaction as the rename (before it, where the database has none): for rows that
+    /// must not outlive that release (API tokens of 3.0.0, which are refused). A table that needs no rename, and the legacy tables of older releases, are never emptied.
+    /// </summary>
+    /// <param name="db">The store's context (its connection and transaction are used).</param>
+    /// <param name="renames">Previous release's table → the entity's table; empty to skip.</param>
+    /// <param name="emptyWhenRenamed">The entity tables whose rows are deleted when the rename happens.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    public static async Task EnsureAsync(DbContext db, IReadOnlyDictionary<string, string> renames, IReadOnlyCollection<string> emptyWhenRenamed, CancellationToken cancellationToken = default)
     {
         if (!db.Database.IsRelational())
         {
@@ -53,7 +65,7 @@ public static class QdEfStoreSchema
         var previous = PreviousPrefixRenames(db);
         var adopted = false;
         if ((renames.Count > 0 || previous.Count > 0) && await RelationalExistsAsync(db, cancellationToken))
-            adopted = await AdoptLegacyTablesAsync(db, previous, renames, cancellationToken);
+            adopted = await AdoptLegacyTablesAsync(db, previous, renames, emptyWhenRenamed, cancellationToken);
 
         try
         {
@@ -235,7 +247,7 @@ public static class QdEfStoreSchema
     /// The legacy tables of earlier releases (<paramref name="renames"/>: old name → new name) follow, as before. One transaction when the database
     /// allows DDL in one (not MySQL); an interrupted rename on a database that does not resumes at the next start.
     /// </summary>
-    private static async Task<bool> AdoptLegacyTablesAsync(DbContext db, IReadOnlyDictionary<string, string> previous, IReadOnlyDictionary<string, string> renames, CancellationToken ct)
+    private static async Task<bool> AdoptLegacyTablesAsync(DbContext db, IReadOnlyDictionary<string, string> previous, IReadOnlyDictionary<string, string> renames, IReadOnlyCollection<string> emptyWhenRenamed, CancellationToken ct)
     {
         var renamedAny = false;
         var transaction = db.Database.CurrentTransaction == null && !db.Database.ProviderName!.Contains("MySql", StringComparison.OrdinalIgnoreCase)
@@ -260,6 +272,11 @@ public static class QdEfStoreSchema
                                 && await QdSqlSchema.TableExistsAsync(session, table, schema))
                                 throw new Qodalis.Server.Upgrade.QdUpgradeException(
                                     $"both {legacy} (3.0.0) and {table} exist: the server will not merge them. Drop or rename one of them and start again");
+                            // Rows that must not outlive the release that wrote them go first, in the transaction of the rename: a crash between the two
+                            // (MySQL has no transaction for DDL) leaves an empty table that the next start renames
+                            if (emptyWhenRenamed.Contains(table) && previous.TryGetValue(table, out var from30) && legacy == from30 && await QdSqlSchema.TableExistsAsync(session, legacy, schema)
+                                && !await QdSqlSchema.TableExistsAsync(session, table, schema))
+                                await session.ExecuteAsync($"DELETE FROM {QdSqlSchema.QuoteTable(session.Dialect, legacy, schema)}");
                             if (!await QdSqlSchema.AdoptLegacyTableAsync(session, legacy, table, null, schema)) continue;
                         }
                         catch (DbException)
