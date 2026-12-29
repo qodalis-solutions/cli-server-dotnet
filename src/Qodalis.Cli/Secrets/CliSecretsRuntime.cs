@@ -278,8 +278,9 @@ internal sealed class CliVaultSecretUseCheck(Func<CliSecrets?> vault) : ICliSecr
         var secrets = vault();
         if (secrets == null) return true;
         var baseName = name.Split('#')[0];
-        // A name that is not in the vault (or names an environment record, which never resolves) is judged like a missing one
-        if (baseName.Contains('@') || secrets.DescribeSync(baseName) == null) return true;
+        // Judged by the rules whether or not the secret exists (the folders above a missing name speak for it), so no answer tells a missing name from a hidden one.
+        // Only what is no vault path (an environment record never resolves; a host's own source) is decided by the reference alone
+        if (baseName.Contains('@') || !CliSecretConstants.IsValidName(baseName)) return true;
         var person = new CliSecretPerson { UserId = caller.UserId, UserName = caller.UserName, Groups = caller.Groups, TokenId = caller.TokenId, Admin = caller.Can("secrets:admin") };
         return secrets.Permit(baseName, person, CliSecretRuleKinds.Use).Allowed;
     }

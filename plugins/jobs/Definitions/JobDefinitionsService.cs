@@ -212,15 +212,28 @@ public sealed class JobDefinitionsService : IDisposable
         return names;
     }
 
-    /// <summary>A person who saves a job may only add a read of a secret they may use themselves (the rules of the vault); existing reads stay. One message for every refusal.</summary>
+    /// <summary>
+    /// A person who saves a job may only keep a read of a secret they may not use themselves (the rules of the vault) where it was: every input of the run (all of <c>run</c>, which holds
+    /// the templates) unchanged. A new, edited, moved or copied read is judged like a new one, by the rules whether or not the secret exists. One message for every refusal.
+    /// </summary>
     private void CheckSecretUse(CliPrincipal caller, JsonObject definition, JsonObject? before)
     {
         var may = _options.SecretUse;
         if (may == null || ReferenceEquals(caller, SystemCaller)) return;
-        var known = before != null ? SecretsRead(before) : [];
-        foreach (var name in SecretsRead(definition))
-            if (!known.Contains(name) && !may(caller, name)) throw JobDefinitionException.InvalidField("definition", $"{Qodalis.Cli.Abstractions.Secrets.CliSecretReferences.Refusal}: {name}");
+        var refused = SecretsRead(definition).Where(name => !may(caller, name)).ToList();
+        if (refused.Count == 0) return;
+        if (before != null && StableText(before["run"]) == StableText(definition["run"])) return;
+        throw JobDefinitionException.InvalidField("definition", $"{Qodalis.Cli.Abstractions.Secrets.CliSecretReferences.Refusal}: {refused[0]}");
     }
+
+    /// <summary>A value as text with its keys in order (two values with the same content give the same text).</summary>
+    private static string StableText(JsonNode? value) => value switch
+    {
+        JsonArray array => $"[{string.Join(',', array.Select(StableText))}]",
+        JsonObject obj => $"{{{string.Join(',', obj.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{System.Text.Json.JsonSerializer.Serialize(p.Key)}:{StableText(p.Value)}"))}}}",
+        null => "null",
+        _ => value.ToJsonString(),
+    };
 
     /// <summary>A user may not save a job that can do more than they can (files and code are trusted).</summary>
     private async Task CheckEscalationAsync(CliPrincipal caller, JsonObject definition, CancellationToken ct, JsonObject? before = null)
