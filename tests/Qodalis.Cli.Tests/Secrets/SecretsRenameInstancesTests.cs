@@ -100,11 +100,11 @@ public class SecretsRenameInstancesTests : IDisposable
         }
     }
 
-    private CliSecrets Copy(string id, ICliSecretStore store)
+    private CliSecrets Copy(string id, ICliSecretStore store, Action<string, CliSecretChange>? publish = null)
     {
         var s = new CliSecrets(new CliSecretsOptions
         {
-            Store = store, Keys = SecretsFixtures.KeysOf(7), Logger = new SecretsTestLogger(), InstanceId = id, Clock = () => _t, RefreshInterval = TimeSpan.FromHours(1),
+            Store = store, Keys = SecretsFixtures.KeysOf(7), Logger = new SecretsTestLogger(), InstanceId = id, Clock = () => _t, RefreshInterval = TimeSpan.FromHours(1), Publish = publish,
         });
         _started.Add(s);
         return s;
@@ -268,5 +268,53 @@ public class SecretsRenameInstancesTests : IDisposable
             Assert.True(after.Value == "value-of-a-123456", label);
             Assert.False(after.Journal, label);
         }
+    }
+
+    [Fact]
+    public async Task TheCopyThatRenames_GivesUpWithoutTouchingTheJournalOrTheKeys_WhenAnotherCopyTookTheJournalInThePhaseDeleting()
+    {
+        _t = 1_000_000;
+        var (data, _, a) = await Seeded();
+        var theirs = "";
+        a.AddRenameRewriter(_ =>
+        {
+            // another copy took the rename over (it completes it): its journal, in the phase deleting
+            lock (data.Lock)
+            {
+                var entry = data.Folders["$rename-journal"];
+                var json = System.Text.Json.Nodes.JsonNode.Parse(entry.Description!)!.AsObject();
+                json["instance"] = "b";
+                json["phase"] = "deleting";
+                theirs = json.ToJsonString();
+                entry.Description = theirs;
+            }
+            throw new InvalidOperationException("the rewrite failed");
+        });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => a.RenameFolderAsync("old", "new"));
+        lock (data.Lock)
+        {
+            Assert.Equal(theirs, data.Folders["$rename-journal"].Description);
+            Assert.Equal(["new/a", "new/b", "old/a", "old/b"], data.Records.Keys.Order(StringComparer.Ordinal));
+        }
+        // this copy sees the old names again; the other copy's recovery decides what the store ends as
+        Assert.Equal(["old/a", "old/b"], (await a.ListAsync()).Items.Select(i => i.Name).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task AThrowThatIsNotAnErrorOfAWrite_StillReleasesTheFlag_SoAStaleJournalIsRecoveredLater()
+    {
+        _t = 1_000_000;
+        var data = new Shared();
+        var fail = false;
+        var a = Copy("a", new Connection(data), (_, _) => { if (fail) throw new InvalidOperationException("publish broke"); });
+        await a.StartAsync();
+        await a.SetAsync("old/a", "value-of-a-123456");
+        await a.SetAsync("old/b", "value-of-b-123456");
+        a.AddRenameRewriter(_ => Task.FromResult(new CliSecretRewriteResult(0)));
+        // after the rename itself: the code that tells the other copies throws
+        fail = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => a.RenameFolderAsync("old", "new"));
+        var flag = typeof(CliSecrets).GetField("_renaming", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        Assert.False((bool)flag.GetValue(a)!);
     }
 }
