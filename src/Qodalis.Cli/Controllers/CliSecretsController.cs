@@ -66,6 +66,10 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
         return (value, null);
     }
 
+    /// <summary>The answer 400 that names the first key of the body the route does not take, or null.</summary>
+    private IActionResult? Unknown(JsonObject body, params string[] allowed) =>
+        CliBodyKeys.Unknown(body, allowed) is { } u ? Bad(u.Message, "invalid", 400, FieldsOf(u.Key, CliBodyKeys.FieldMessage)) : null;
+
     private async Task<JsonObject?> BodyAsync()
     {
         try
@@ -292,6 +296,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
     private async Task<(CliSecretTransferPlan? Plan, JsonObject? Body, IActionResult? Error)> ImportPlanAsync()
     {
         var body = await BodyAsync() ?? [];
+        if (Unknown(body, "format", "content", "folder", "env", "type", "name", "keepNames", "names", "comment") is { } unknownImport) return (null, null, unknownImport);
         if (body["comment"] != null && (!IsString(body["comment"]) || body["comment"]!.GetValue<string>().Length > 200))
             return (null, null, Bad("comment is text of at most 200 characters", "invalid", 400, FieldsOf("comment", "at most 200 characters")));
         if (body["names"] != null && !IsNames(body["names"]))
@@ -344,6 +349,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
     {
         if (Gate(CliRoutePolicy.SecretsAdmin) is { } refused) return refused;
         var body = await BodyAsync() ?? [];
+        if (Unknown(body, "paths", "passphrase", "history") is { } unknownExport) return unknownExport;
         var fields = new JsonObject();
         if (!IsString(body["passphrase"]) || body["passphrase"]!.GetValue<string>().Length < CliSecretTransfer.ExportMinPassphrase) fields["passphrase"] = $"needs at least {CliSecretTransfer.ExportMinPassphrase} characters";
         else if (body["passphrase"]!.GetValue<string>().Length > 1024) fields["passphrase"] = "is too long";
@@ -382,6 +388,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
     private async Task<(CliSecretTransferPlan? Plan, string? ExportedAt, List<string>? Names, IActionResult? Error)> OpenRestoreAsync()
     {
         var body = await BodyAsync() ?? [];
+        if (Unknown(body, "file", "content", "passphrase", "names", "comment") is { } unknownRestore) return (null, null, null, unknownRestore);
         // The Console sends the text of the file as `content`
         var file = body["file"] ?? body["content"];
         var fields = new JsonObject();
@@ -756,6 +763,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                 {
                     if (Gate(CliRoutePolicy.SecretsAdmin) is { } r2) return r2;
                     var body = await BodyAsync() ?? [];
+                    if (Unknown(body, "to") is { } unknownRename) return unknownRename;
                     if (!IsString(body["to"]) || body["to"]!.GetValue<string>() == "") return Bad("to is the new path of the folder", "invalid", 400, FieldsOf("to", "is required"));
                     var to = body["to"]!.GetValue<string>();
                     var result = await vault.RenameFolderAsync(path, to);
@@ -773,6 +781,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                     if (Gate(CliRoutePolicy.SecretsWrite) is { } r4) return r4;
                     var person = api.Person();
                     var body = bodyGiven ?? await BodyAsync() ?? [];
+                    if (Unknown(body, "description", "rules", "inherit") is { } unknownFolder) return unknownFolder;
                     // `rules: null` is no change, here and in what is written below
                     var rulesChange = body["rules"] != null || body.ContainsKey("inherit");
                     if (View.FolderChangeRefusal(path, rulesChange) is var (refusedStatus, refusedMessage)) return Bad(refusedMessage, refusedStatus == 404 ? "not_found" : "forbidden", refusedStatus);
@@ -826,6 +835,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             if (tail.Length == 0 && method == "POST")
             {
                 if (Gate(CliRoutePolicy.SecretsAdmin) is { } r2) return r2;
+                if (Unknown(body, "id", "path", "backend", "description", "settings", "refreshSeconds", "maxStaleSeconds", "readOnly") is { } unknownMount) return unknownMount;
                 if (NotObject(body["settings"])) return Bad("settings is an object", "invalid", 400, FieldsOf("settings", "must be an object"));
                 var input = new JsonObject();
                 if (IsString(body["id"])) input["id"] = body["id"]!.DeepClone();
@@ -842,6 +852,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             if (tail.Length == 1 && tail[0] == "test" && method == "POST")
             {
                 if (Gate(CliRoutePolicy.SecretsAdmin) is { } r3) return r3;
+                if (Unknown(body, "backend", "settings", "id") is { } unknownTest) return unknownTest;
                 if (!IsString(body["backend"])) return Bad("backend is required", "invalid", 400, FieldsOf("backend", "is required"));
                 if (NotObject(body["settings"])) return Bad("settings is an object", "invalid", 400, FieldsOf("settings", "must be an object"));
                 if (body["id"] != null && !IsString(body["id"])) return Bad("id is text", "invalid", 400, FieldsOf("id", "must be text"));
@@ -873,6 +884,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             if (tail.Length == 1 && method == "PUT")
             {
                 if (Gate(CliRoutePolicy.SecretsAdmin) is { } r5) return r5;
+                if (Unknown(body, "description", "settings", "refreshSeconds", "maxStaleSeconds", "readOnly", "expectedVersion") is { } unknownMountPut) return unknownMountPut;
                 if (mounts.Get(id) is not { } current) return Bad($"there is no mount {id}", "not_found", 404);
                 if (NotObject(body["settings"])) return Bad("settings is an object", "invalid", 400, FieldsOf("settings", "must be an object"));
                 if (body["expectedVersion"] != null && !(body["expectedVersion"] is JsonValue ev && ev.TryGetValue<double>(out var evd) && evd == Math.Floor(evd))) return Bad("expectedVersion is a number", "invalid", 400, FieldsOf("expectedVersion", "must be a number"));
@@ -1036,7 +1048,9 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                 if (method == "PUT")
                 {
                     if (Gate(CliRoutePolicy.SecretsWrite) is { } r2) return r2;
-                    var input = PutOf(await BodyAsync() ?? [], api.Actor, out var invalid);
+                    var putBody = await BodyAsync() ?? [];
+                    if (Unknown(putBody, "value", "fields", "type", "description", "owner", "expiresAt", "rotateEveryDays", "onExpiry", "comment", "expectedVersion") is { } unknownPut) return unknownPut;
+                    var input = PutOf(putBody, api.Actor, out var invalid);
                     if (input == null) return invalid!;
                     var existing = await view.DescribeAsync(name);
                     if (existing?.Managed == true) return Bad($"{name} is managed by the server: change the setting or connection it belongs to", "managed", 409);
@@ -1071,6 +1085,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             {
                 if (Gate(CliRoutePolicy.SecretsWrite) is { } r7) return r7;
                 var body = await BodyAsync() ?? [];
+                if (Unknown(body, "generate", "value", "field", "comment") is { } unknownRotate) return unknownRotate;
                 var existing = await view.DescribeAsync(name);
                 if (existing == null) return Bad($"no secret {name}", "not_found", 404);
                 if (existing.Managed) return Bad($"{name} is managed by the server", "managed", 409);
@@ -1117,6 +1132,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                 if (existing.Managed) return Bad($"{name} is managed by the server and takes no rules", "managed", 409);
                 if (!api.Vault!.ExplicitlyGranted(name, api.Person(), CliSecretRuleKinds.Admin, false)) return Bad("changing the rules of a secret needs secrets:admin or the admin right on it", "forbidden", 403);
                 var body = await BodyAsync() ?? [];
+                if (Unknown(body, "rules", "inherit") is { } unknownRules) return unknownRules;
                 if (body["rules"] is not JsonArray list) return Bad("rules is a list", "invalid", 400, FieldsOf("rules", "must be a list"));
                 var (problem, rules) = CliSecretAccess.CheckRules(list);
                 if (problem != null) return Fail(new CliSecretFieldsException("rules", problem));
