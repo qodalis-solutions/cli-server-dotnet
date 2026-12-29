@@ -24,6 +24,7 @@ public sealed class SecretsReviewFixesTests
         Assert.Equal("invalid", body.GetProperty("code").GetString());
         Assert.Contains($"\"{key}\"", body.GetProperty("error").GetString());
         Assert.Contains("twice", body.GetProperty("error").GetString());
+        Assert.Equal("given twice", body.GetProperty("fields").GetProperty(key).GetString());
     }
 
     // ---- 1. duplicate keys
@@ -35,7 +36,7 @@ public sealed class SecretsReviewFixesTests
         await RefusedDuplicate(await h.Put("dup", """{"value":"first-value-123","value":"second-value-123"}"""), "value", "secret put");
         Assert.Null(await h.Vault.DescribeAsync("dup"));
         await RefusedDuplicate(await h.Post("/-/mounts", """{"path":"ext","path":"ext2","backend":"hashicorp-vault","settings":{}}""", h.Admin), "path", "mount post");
-        await RefusedDuplicate(await h.Put("dup", """{"fields":{"a":"1","a":"2"},"type":"keyvalue"}"""), "a", "nested key");
+        await RefusedDuplicate(await h.Put("dup", """{"fields":{"a":"1","a":"2"},"type":"keyvalue"}"""), "a", "one level down");
         Assert.Equal(201, S(await h.Put("dup", new { value = "first-value-123" })));
     }
 

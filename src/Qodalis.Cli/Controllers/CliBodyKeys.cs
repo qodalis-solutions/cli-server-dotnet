@@ -26,17 +26,22 @@ internal static class CliBodyKeys
         try
         {
             var reader = new Utf8JsonReader(System.Text.Encoding.UTF8.GetBytes(text), new JsonReaderOptions { CommentHandling = JsonCommentHandling.Disallow });
+            // Checked: the top level and one level down inside settings or fields (the servers answer alike)
             var objects = new Stack<HashSet<string>?>();
+            string? lastName = null;
             while (reader.Read())
             {
                 switch (reader.TokenType)
                 {
-                    case JsonTokenType.StartObject: objects.Push(new HashSet<string>(StringComparer.Ordinal)); break;
+                    case JsonTokenType.StartObject:
+                        objects.Push(objects.Count == 0 || (objects.Count == 1 && objects.Peek() != null && lastName is "settings" or "fields") ? new HashSet<string>(StringComparer.Ordinal) : null);
+                        break;
                     case JsonTokenType.StartArray: objects.Push(null); break;
                     case JsonTokenType.EndObject:
                     case JsonTokenType.EndArray: objects.Pop(); break;
                     case JsonTokenType.PropertyName:
                         var key = reader.GetString()!;
+                        lastName = key;
                         if (objects.Peek() is { } seen && !seen.Add(key)) return key;
                         break;
                 }
@@ -75,7 +80,7 @@ internal sealed class CliDuplicateKeyFilterAttribute : ExceptionFilterAttribute
     public override void OnException(ExceptionContext context)
     {
         if (context.Exception is not CliDuplicateKeyException e) return;
-        var body = new JsonObject { ["error"] = e.Message, ["code"] = "invalid", ["fields"] = new JsonObject { [e.Key] = "is given twice" } };
+        var body = new JsonObject { ["error"] = e.Message, ["code"] = "invalid", ["fields"] = new JsonObject { [e.Key] = "given twice" } };
         context.Result = new ContentResult { StatusCode = 400, ContentType = "application/json", Content = body.ToJsonString() };
         context.ExceptionHandled = true;
     }
