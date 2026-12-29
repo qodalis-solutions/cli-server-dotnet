@@ -58,7 +58,7 @@ public sealed class ConnectionsApiTests : IAsyncLifetime
         Assert.Equal("postgres", postgres.GetProperty("dialect").GetString());
         Assert.False(postgres.GetProperty("testable").GetBoolean());
         var host = postgres.GetProperty("fields")[0];
-        Assert.Equal(["key", "label", "description", "type", "default", "validation", "placeholder"], host.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["key", "label", "description", "type", "default", "validation", "placeholder", "endpoint"], host.EnumerateObject().Select(p => p.Name));
         Assert.Equal("""{"required":true}""", host.GetProperty("validation").GetRawText());
         Assert.Equal("db.example.com", host.GetProperty("placeholder").GetString());
         Assert.Equal("secret", postgres.GetProperty("fields").EnumerateArray().First(f => f.GetProperty("key").GetString() == "password").GetProperty("type").GetString());

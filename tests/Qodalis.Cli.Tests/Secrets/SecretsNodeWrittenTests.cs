@@ -148,13 +148,13 @@ public sealed class SecretsNodeWrittenTests : IDisposable
         Assert.Equal(Names(Manifest[name]!["names"]), raw["items"]!.AsArray().Select(i => i!["name"]!.GetValue<string>()).Order(StringComparer.Ordinal));
     }
 
-    [Fact(Skip = "rename journal comes with the security port")]
+    [Fact]
     public async Task StartingOnAJournalCutInThePhaseWriting_RecoversToTheEndStateNodeRecoversTo()
     {
         await RecoversLikeNode("journal-writing");
     }
 
-    [Fact(Skip = "rename journal comes with the security port")]
+    [Fact]
     public async Task StartingOnAJournalCutInThePhaseDeleting_RecoversToTheEndStateNodeRecoversTo()
     {
         await RecoversLikeNode("journal-deleting");
