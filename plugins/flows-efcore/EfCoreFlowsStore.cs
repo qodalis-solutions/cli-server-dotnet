@@ -64,7 +64,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
 
     /// <summary>
     /// The names of 3.0.0 a flow can store: the removed event type <c>dashboard:extensions-changed</c> (a trigger or a wait), <c>dashboard:*</c> permissions of the runners, of a
-    /// custom action and of a definition, and a code source id derived from an assembly named <c>Qodalis.Cli…</c>. Idempotent. A trigger filter is an expression written by
+    /// custom action and of a definition, and a code source id derived from an assembly of the old package. Idempotent. A trigger filter is an expression written by
     /// the author: it is not touched.
     /// </summary>
     private static async Task RewritePreviousNamesAsync(DbContext db, CancellationToken ct)
