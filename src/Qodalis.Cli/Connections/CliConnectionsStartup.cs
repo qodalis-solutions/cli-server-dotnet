@@ -64,7 +64,7 @@ internal sealed class CliConnectionsStartup(CliBuilder builder, CliSecretsRuntim
                     // another copy changed a connection: read the records again (the event holds the name, never a value)
                     if (e.Data.TryGetValue("origin", out var origin) && string.Equals(origin?.ToString(), instance, StringComparison.Ordinal)) return;
                     try { await connections.RefreshAsync(); }
-                    catch (Exception ex) { logger.LogWarning("connections: refresh failed: {Error}", ex.Message); }
+                    catch (Exception ex) { logger.LogWarning("connections: refresh failed: {Error}", CliLogSafe.MessageWith(ex, secrets.Vault)); }
                 });
             builder.PluginServices.Set(CliConnectionConstants.ServiceId, connections);
             builder.ConnectionHook = new CliConnectionHook(connections);
@@ -75,7 +75,7 @@ internal sealed class CliConnectionsStartup(CliBuilder builder, CliSecretsRuntim
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // A settings store that cannot be reached is reported by the config entry of the health list; the connections stay down and the server starts all the same
-            logger.LogError("The connections could not start: {Error}", ex.GetBaseException().Message);
+            logger.LogError("The connections could not start: {Error}", CliLogSafe.MessageWith(ex, secrets.Vault));
         }
     }
 

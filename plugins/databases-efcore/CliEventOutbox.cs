@@ -196,7 +196,7 @@ public sealed class CliEventOutboxRelay<TContext>(IServiceProvider services, Cli
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    logger?.LogWarning(ex, "event outbox relay: {Message}", ex.Message);
+                    logger?.LogWarning("event outbox relay: {Type}: {Message}", ex.GetType().Name, Qodalis.Cli.Secrets.CliLogSafe.Message(ex));
                 }
             } while (await timer.WaitForNextTickAsync(stoppingToken));
         }
@@ -330,7 +330,7 @@ public sealed class CliEventOutboxRelay<TContext>(IServiceProvider services, Cli
                 catch (CliEventScheduleException ex) when (ex.Busy)
                 {
                     // The store of delayed events is full: the row stays for a later cycle and the rows behind it go on (their order against this one is not kept)
-                    if (!_busyLogged) logger?.LogWarning("outbox event {Type} ({Id}) waits: {Message}", row.Type, row.Id, ex.Message);
+                    if (!_busyLogged) logger?.LogWarning("outbox event {Type} ({Id}) waits: {Message}", row.Type, row.Id, Qodalis.Cli.Secrets.CliLogSafe.Message(ex));
                     _busyLogged = true;
                     skipped = true;
                     _busy[row.Id] = Environment.TickCount64 + 60_000;
@@ -339,7 +339,7 @@ public sealed class CliEventOutboxRelay<TContext>(IServiceProvider services, Cli
                 {
                     // Refused for good (the stamped source does not own the type, a limit, too many hops): kept, it would block the relay for ever
                     Interlocked.Increment(ref _refused);
-                    logger?.LogWarning("outbox event {Type} ({Id}) was removed: {Message}", row.Type, row.Id, ex.Message);
+                    logger?.LogWarning("outbox event {Type} ({Id}) was removed: {Message}", row.Type, row.Id, Qodalis.Cli.Secrets.CliLogSafe.Message(ex));
                     done.Add(row.Id);
                 }
                 // Any other failure (the transport refuses): the row and the rows after it stay, in order

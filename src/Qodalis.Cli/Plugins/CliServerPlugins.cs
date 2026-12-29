@@ -338,7 +338,7 @@ internal sealed class CliPluginLogger(string category) : ILogger
             buffered = [.. _buffer];
             _buffer.Clear();
         }
-        foreach (var (level, message, error) in buffered) _target.Log(level, Redacted(error), "{Message}", Qodalis.Cli.Abstractions.Secrets.CliSecretRedaction.Redact(message));
+        foreach (var (level, message, error) in buffered) _target.Log(level, Redacted(error), "{Message}", Qodalis.Cli.Secrets.CliLogSafe.Scrub(message));
     }
 
     /// <summary>The error with the secret values the vault holds masked in its message and trace (the same error when none occurs in it).</summary>
@@ -346,8 +346,8 @@ internal sealed class CliPluginLogger(string category) : ILogger
     {
         if (error == null) return null;
         var text = error.ToString();
-        var masked = Qodalis.Cli.Abstractions.Secrets.CliSecretRedaction.Redact(text);
-        return ReferenceEquals(masked, text) || masked == text ? error : new CliRedactedException(Qodalis.Cli.Abstractions.Secrets.CliSecretRedaction.Redact(error.Message), masked);
+        var masked = Qodalis.Cli.Secrets.CliLogSafe.Scrub(text);
+        return ReferenceEquals(masked, text) || masked == text ? error : new CliRedactedException(Qodalis.Cli.Secrets.CliLogSafe.Scrub(error.Message), masked);
     }
 
     private sealed class CliRedactedException(string message, string text) : Exception(message)
@@ -369,7 +369,7 @@ internal sealed class CliPluginLogger(string category) : ILogger
                 return;
             }
         }
-        _target.Log(logLevel, eventId, Qodalis.Cli.Abstractions.Secrets.CliSecretRedaction.Redact(formatter(state, exception)), Redacted(exception), static (message, _) => message);
+        _target.Log(logLevel, eventId, Qodalis.Cli.Secrets.CliLogSafe.Scrub(formatter(state, exception)), Redacted(exception), static (message, _) => message);
     }
 }
 

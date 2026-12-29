@@ -237,7 +237,7 @@ internal sealed class CliSecretsStartup(CliSecretsRuntime runtime, CliPluginServ
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // A settings store that cannot be reached is reported by the config entry of the health list; the vault stays down (503 not_ready) and the server starts all the same
-            services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Secrets").LogError("The secrets vault could not start: {Error}", ex.GetBaseException().Message);
+            services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Secrets").LogError("The secrets vault could not start: {Error}", CliLogSafe.MessageWith(ex, runtime.Vault));
             return;
         }
         runtime.Ready = true;
@@ -259,7 +259,7 @@ internal sealed class CliSecretsStartup(CliSecretsRuntime runtime, CliPluginServ
             // another copy changed a secret: read the vault again (the event holds the name, never the value)
             if (e.Data.TryGetValue("origin", out var origin) && string.Equals(origin?.ToString(), instance, StringComparison.Ordinal)) return;
             try { await runtime.Vault.RefreshAsync(); }
-            catch (Exception ex) { services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Secrets").LogWarning("secrets: refresh failed: {Error}", ex.Message); }
+            catch (Exception ex) { services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Secrets").LogWarning("secrets: refresh failed: {Error}", CliLogSafe.MessageWith(ex, runtime.Vault)); }
         });
     }
 

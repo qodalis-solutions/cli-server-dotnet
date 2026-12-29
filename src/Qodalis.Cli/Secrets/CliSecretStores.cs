@@ -105,7 +105,7 @@ public sealed class JsonFileSecretStore(string file, ILogger? logger = null) : I
                 var aside = $"{File}.corrupt-{DateTime.UtcNow:yyyy-MM-ddTHH-mm-ss-fffZ}";
                 System.IO.File.Move(File, aside);
                 items.Clear();
-                logger?.LogWarning("{Text}", $"secrets file {File} is corrupt ({e.Message}); moved to {Path.GetFileName(aside)}, starting empty");
+                logger?.LogWarning("{Text}", $"secrets file {File} is corrupt ({CliLogSafe.Scrub(e.Message)}); moved to {Path.GetFileName(aside)}, starting empty");
             }
         }
         _items = items;

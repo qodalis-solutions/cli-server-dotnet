@@ -102,7 +102,7 @@ public partial class CliBuilder
         foreach (var apply in pending)
         {
             try { apply(connections); }
-            catch (Exception e) { new Qodalis.Cli.Plugins.CliPluginLogger("Qodalis.Cli.Connections").LogWarning("a connection registration was refused: {Error}", e.Message); }
+            catch (Exception e) { new Qodalis.Cli.Plugins.CliPluginLogger("Qodalis.Cli.Connections").LogWarning("a connection registration was refused: {Error}", CliLogSafe.Message(e)); }
         }
         List<Action<CliConnections>> hooks;
         lock (_pendingConnections) hooks = [.. _startedHooks];

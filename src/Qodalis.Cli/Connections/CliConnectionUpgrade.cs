@@ -58,6 +58,8 @@ public static class CliConnectionUpgrade
             return;
         }
         var undo = new List<Func<Task>>();
+        // What a failure may quote: the old values (connection strings, passwords, keys) the step reads; they never reach a log call
+        var known = new List<string?>();
         try
         {
             var raw = new Dictionary<string, IReadOnlyDictionary<string, JsonNode?>>();
@@ -94,6 +96,15 @@ public static class CliConnectionUpgrade
                         : value.DeepClone();
                 }
             provider.SetLegacyValues(legacyValues);
+            foreach (var value in legacyValues.Values) if (value is JsonValue kv && kv.TryGetValue<string>(out var oldText)) known.Add(oldText);
+            foreach (var item in items)
+                foreach (var key in item.OldKeys)
+                {
+                    if (args.CodeOptions[key] is JsonValue cj && cj.TryGetValue<string>(out var codeText)) known.Add(codeText);
+                    var storedText = Stored(item.Section, key);
+                    known.Add(storedText);
+                    if (CliSecretReferences.IsReference(storedText)) known.Add(args.Secrets?.Resolve(storedText));
+                }
 
             if (nothingStored && !items.Any(i => i.Mode is "code" or "stored"))
             {
@@ -200,7 +211,7 @@ public static class CliConnectionUpgrade
             foreach (var name in dropSecrets)
             {
                 try { if (args.Secrets != null) await args.Secrets.DeleteAsync(name); }
-                catch (Exception e) { logger.LogWarning("connections: {Plugin}: the old secret {Name} was not removed: {Error}", pluginId, name, CliLogSafe.Message(e)); }
+                catch (Exception e) { logger.LogWarning("connections: {Plugin}: the old secret {Name} was not removed: {Error}", pluginId, name, CliLogSafe.MessageWith(e, args.Secrets, known)); }
             }
         }
         catch (Exception e)
@@ -210,7 +221,7 @@ public static class CliConnectionUpgrade
                 try { await step(); }
                 catch { /* the old settings are what counts; a record left behind is found by the next start */ }
             }
-            logger.LogWarning("connections: the settings of {Plugin} were not upgraded, the old ones stay in use: {Error}", pluginId, CliLogSafe.Message(e));
+            logger.LogWarning("connections: the settings of {Plugin} were not upgraded, the old ones stay in use: {Error}", pluginId, CliLogSafe.MessageWith(e, args.Secrets, known));
         }
     }
 
