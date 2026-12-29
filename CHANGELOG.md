@@ -33,6 +33,7 @@ Each step is idempotent, logs one line and runs before anything reads the store 
 3. **Renames the tables** of every store with the default prefix (`Qcli<Base>` → `Qd<Base>`, with the primary key and the indexes; SQLite recreates the indexes under the new names), in one transaction where the database allows DDL in one; then renames `QcliMigrations`/`QcliMigrationRuns` and rewrites the history's source ids `qcli-<x>` → `qd-<x>` so no migration runs again, and the event outbox table. An old and a new table both present is an error naming both: nothing is merged. A rename that stopped half way resumes at the next start.
    Foreign-key constraint names keep their old spelling (primary keys and indexes are renamed).
 4. **Rewrites stored names**: the official package names in the event `Source` columns (`Qodalis.Cli.Plugin.X` → `Qodalis.Server.Plugin.X`, which decide who may claim `system`), and the config sections saved under the provider ids `qcli.secrets`, `qcli.data-sources` and `qcli.connections` (JSON file stores when read, the EF config table).
+   Flows stored by 3.0.0 are rewritten the same way: the removed event type `dashboard:extensions-changed` (trigger, waits), `dashboard:*` permissions in runners, drafts, published definitions and custom actions, and a code source id from an assembly named `Qodalis.Cli…` (`embedded.qodalis.cli…`). Trigger filters and event data are the author's and are not touched.
 5. **Redis:** `qcli:config:*` → `qd:config:*`.
 6. **RabbitMQ:** nothing (see above).
 

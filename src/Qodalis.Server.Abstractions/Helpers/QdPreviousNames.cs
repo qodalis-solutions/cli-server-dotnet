@@ -41,6 +41,60 @@ public static class QdPreviousNames
         return string.Equals(resource, "dashboard", StringComparison.OrdinalIgnoreCase) ? "console" + trimmed[resource.Length..] : permission;
     }
 
+    /// <summary>An event type or pattern of 3.0.0 under its new name (<c>dashboard:extensions-changed</c> → <c>console:extensions-changed</c>); others as they are.</summary>
+    public static string EventType(string type) => Permission(type);
+
+    /// <summary>A code source id of 3.0.0 (<c>embedded.qodalis.cli.tests</c>, from the assembly name) under its new name; others as they are.</summary>
+    public static string OriginSource(string source) =>
+        source == "embedded.qodalis.cli" || source.StartsWith("embedded.qodalis.cli.", StringComparison.Ordinal) ? "embedded.qodalis.server" + source["embedded.qodalis.cli".Length..] : source;
+
+    /// <summary>
+    /// Rewrites the names of 3.0.0 inside a stored document (a flow's draft, a published definition, a custom action, the runners): every string of a
+    /// <c>permissions</c> array and of a <c>permission</c> property is a permission, every <c>event</c> property an event type. Answers whether it changed anything.
+    /// </summary>
+    public static bool RewriteDocument(System.Text.Json.Nodes.JsonNode? node)
+    {
+        var changed = false;
+        switch (node)
+        {
+            case System.Text.Json.Nodes.JsonObject o:
+                foreach (var key in o.Select(p => p.Key).ToList())
+                {
+                    var value = o[key];
+                    if (value is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var text))
+                    {
+                        var renamed = key switch { "permission" => Permission(text), "event" => EventType(text), _ => text };
+                        if (renamed != text) { o[key] = renamed; changed = true; }
+                    }
+                    else if (key == "permissions" && value is System.Text.Json.Nodes.JsonArray list)
+                    {
+                        for (var i = 0; i < list.Count; i++)
+                            if (list[i] is System.Text.Json.Nodes.JsonValue pv && pv.TryGetValue<string>(out var p) && Permission(p) != p) { list[i] = Permission(p); changed = true; }
+                    }
+                    else changed |= RewriteDocument(value);
+                }
+                break;
+            case System.Text.Json.Nodes.JsonArray a:
+                foreach (var item in a) changed |= RewriteDocument(item);
+                break;
+        }
+        return changed;
+    }
+
+    /// <summary>The text of a stored document with <see cref="RewriteDocument"/> applied; the same text when nothing changes or it is not JSON.</summary>
+    public static string RewriteDocument(string json)
+    {
+        try
+        {
+            var node = System.Text.Json.Nodes.JsonNode.Parse(json);
+            return RewriteDocument(node) ? node!.ToJsonString() : json;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return json;
+        }
+    }
+
     /// <summary>The first generation of table names (<c>qcli_events</c>), kept with <see cref="QdTableNameOptions.LegacyTableNames"/>.</summary>
     public const string FirstGenerationTablePrefix = "qcli_";
 
