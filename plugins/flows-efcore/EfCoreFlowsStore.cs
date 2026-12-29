@@ -63,14 +63,18 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
     }
 
     /// <summary>
-    /// The names of 3.0.0 a flow can store: the removed event type <c>dashboard:extensions-changed</c> (a trigger or a wait), <c>dashboard:*</c> permissions of the runners, of a
-    /// custom action and of a definition, and a code source id derived from an assembly of the old package. Idempotent. A trigger filter is an expression written by
-    /// the author: it is not touched.
+    /// The names of 3.0.0 a flow can store (the rule of <c>fixtures/upgrade/stored-names.json</c>): the removed event type <c>dashboard:extensions-changed</c> (a trigger, a wait,
+    /// the <c>event</c> keys of a document), <c>dashboard:*</c> permissions of the runners, of a custom action and of a definition (the keys <c>permission</c> and <c>permissions</c>),
+    /// and a code source id derived from an assembly of the old package. Idempotent. A trigger filter, the match of a wait and every other text an author wrote are not touched.
+    /// Only the rows that may hold such a name are read (a <c>LIKE</c> on the column), so a start with nothing to rewrite loads no flow.
     /// </summary>
     private static async Task RewritePreviousNamesAsync(DbContext db, CancellationToken ct)
     {
         var changed = false;
-        foreach (var f in await db.Set<FlowEntity>().AsTracking().ToListAsync(ct))
+        foreach (var f in await db.Set<FlowEntity>().AsTracking().Where(f =>
+                     f.DraftJson.ToLower().Contains("dashboard") || (f.RunnersJson != null && f.RunnersJson.ToLower().Contains("dashboard"))
+                     || (f.TriggerEvent != null && f.TriggerEvent.ToLower().StartsWith("dashboard"))
+                     || (f.OriginSource != null && f.OriginSource.StartsWith("embedded.qodalis.cli"))).ToListAsync(ct))
         {
             var draft = QdPreviousNames.RewriteDocument(f.DraftJson);
             var runners = f.RunnersJson == null ? null : QdPreviousNames.RewriteDocument(f.RunnersJson);
@@ -80,15 +84,20 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
             (f.DraftJson, f.RunnersJson, f.TriggerEvent, f.OriginSource) = (draft, runners, ev, origin);
             changed = true;
         }
-        foreach (var v in await db.Set<FlowVersionEntity>().AsTracking().ToListAsync(ct))
+        foreach (var v in await db.Set<FlowVersionEntity>().AsTracking().Where(v => v.DefinitionJson.ToLower().Contains("dashboard")).ToListAsync(ct))
         {
             var text = QdPreviousNames.RewriteDocument(v.DefinitionJson);
             if (text != v.DefinitionJson) { v.DefinitionJson = text; changed = true; }
         }
-        foreach (var a in await db.Set<FlowActionEntity>().AsTracking().ToListAsync(ct))
+        foreach (var a in await db.Set<FlowActionEntity>().AsTracking().Where(a => a.DefinitionJson.ToLower().Contains("dashboard")).ToListAsync(ct))
         {
             var text = QdPreviousNames.RewriteDocument(a.DefinitionJson);
             if (text != a.DefinitionJson) { a.DefinitionJson = text; changed = true; }
+        }
+        foreach (var w in await db.Set<FlowEventWaitEntity>().AsTracking().Where(w => w.Type.ToLower().StartsWith("dashboard")).ToListAsync(ct))
+        {
+            var type = QdPreviousNames.EventType(w.Type);
+            if (type != w.Type) { w.Type = type; changed = true; }
         }
         if (changed) await db.SaveChangesAsync(ct);
     }

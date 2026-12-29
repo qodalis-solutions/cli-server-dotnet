@@ -21,11 +21,13 @@ public sealed class UpgradeFlowsTests : IDisposable
         File.Delete(_file);
     }
 
+    private readonly List<string> _commands = [];
+
     private IFlowsStore Open()
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddControllers().AddQd(qd => qd.AddFlowsEfCore(o => o.UseSqlite($"Data Source={_file}")));
+        services.AddControllers().AddQd(qd => qd.AddFlowsEfCore(o => o.UseSqlite($"Data Source={_file}").LogTo(_commands.Add, [Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.CommandExecuting])));
         var sp = services.BuildServiceProvider();
         _providers.Add(sp);
         return sp.GetRequiredService<IFlowsStore>();
@@ -66,6 +68,38 @@ public sealed class UpgradeFlowsTests : IDisposable
         var version = (await store.GetVersionAsync(flow.Id, 1))!;
         Assert.Equal("console:*", version.Definition["nodes"]![0]!["event"]!.GetValue<string>());
         Assert.Equal("console:install", version.Definition["nodes"]![0]!["permissions"]![0]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task TheCheckForOldNames_FiltersInSql_AndLoadsNoRowThatHasNone()
+    {
+        var first = Open();
+        var flow = FlowsStoreContract.Flow(f => f with { Name = "plain", Enabled = true });
+        await first.InsertFlowAsync(flow);
+        await first.InsertVersionAsync(new FlowVersionRecord { FlowId = flow.Id, Version = 1, Definition = FlowsStoreContract.Definition(), PublishedAt = FlowsStoreContract.At(1) });
+
+        _commands.Clear();
+        var store = Open();
+        await store.GetFlowAsync("plain");
+        var selects = _commands.Where(c => c.Contains("FROM \"QdFlows\"") || c.Contains("FROM \"QdFlowVersions\"") || c.Contains("FROM \"QdFlowActions\"") || c.Contains("FROM \"QdFlowEventWaits\"")).ToList();
+        Assert.NotEmpty(selects);
+        Assert.All(selects, c => Assert.Contains("WHERE", c));
+    }
+
+    [Fact]
+    public async Task AWaitOnTheRemovedEventType_FollowsItsNewName()
+    {
+        var first = Open();
+        var flow = FlowsStoreContract.Flow(f => f with { Name = "w", Enabled = true });
+        await first.InsertFlowAsync(flow);
+        await first.GetFlowAsync("w");
+        await Sql("INSERT INTO QdFlowEventWaits (Id, RunId, StepId, TokenId, Type, MatchJson, CreatedAt) VALUES ('w1', 'r', 's', 't', 'dashboard:extensions-changed', '{\"data\":\"dashboard:x\"}', '2026-12-01T00:00:00Z'), " +
+                  "('w2', 'r', 's', 't2', 'my-dashboard:extensions-changed', NULL, '2026-12-01T00:00:00Z')");
+
+        var waits = await Open().ListEventWaitsAsync(["console:extensions-changed", "my-dashboard:extensions-changed", "dashboard:extensions-changed"]);
+        Assert.Equal("console:extensions-changed", waits.Single(w => w.Id == "w1").Type);
+        Assert.Equal("{\"data\":\"dashboard:x\"}", waits.Single(w => w.Id == "w1").MatchJson);
+        Assert.Equal("my-dashboard:extensions-changed", waits.Single(w => w.Id == "w2").Type);
     }
 
     [Fact]
