@@ -62,6 +62,37 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
         }
     }
 
+    /// <summary>
+    /// The names of 3.0.0 a flow can store: the removed event type <c>dashboard:extensions-changed</c> (a trigger or a wait), <c>dashboard:*</c> permissions of the runners, of a
+    /// custom action and of a definition, and a code source id derived from an assembly named <c>Qodalis.Cli…</c>. Idempotent. A trigger filter is an expression written by
+    /// the author: it is not touched.
+    /// </summary>
+    private static async Task RewritePreviousNamesAsync(DbContext db, CancellationToken ct)
+    {
+        var changed = false;
+        foreach (var f in await db.Set<FlowEntity>().AsTracking().ToListAsync(ct))
+        {
+            var draft = QdPreviousNames.RewriteDocument(f.DraftJson);
+            var runners = f.RunnersJson == null ? null : QdPreviousNames.RewriteDocument(f.RunnersJson);
+            var ev = f.TriggerEvent == null ? null : QdPreviousNames.EventType(f.TriggerEvent);
+            var origin = f.OriginSource == null ? null : QdPreviousNames.OriginSource(f.OriginSource);
+            if (draft == f.DraftJson && runners == f.RunnersJson && ev == f.TriggerEvent && origin == f.OriginSource) continue;
+            (f.DraftJson, f.RunnersJson, f.TriggerEvent, f.OriginSource) = (draft, runners, ev, origin);
+            changed = true;
+        }
+        foreach (var v in await db.Set<FlowVersionEntity>().AsTracking().ToListAsync(ct))
+        {
+            var text = QdPreviousNames.RewriteDocument(v.DefinitionJson);
+            if (text != v.DefinitionJson) { v.DefinitionJson = text; changed = true; }
+        }
+        foreach (var a in await db.Set<FlowActionEntity>().AsTracking().ToListAsync(ct))
+        {
+            var text = QdPreviousNames.RewriteDocument(a.DefinitionJson);
+            if (text != a.DefinitionJson) { a.DefinitionJson = text; changed = true; }
+        }
+        if (changed) await db.SaveChangesAsync(ct);
+    }
+
     private async Task<Lease> OpenAsync(CancellationToken ct)
     {
         Lease lease;
@@ -90,6 +121,7 @@ public sealed class EfCoreFlowsStore<TContext> : IFlowsStore where TContext : Db
                         await QdEfStoreSchema.EnsureColumnsAsync(lease.Db, runsTable, [nameof(FlowRunEntity.PendingJson), nameof(FlowRunEntity.Debug), nameof(FlowRunEntity.WaitKind), nameof(FlowRunEntity.WaitNodeId), nameof(FlowRunEntity.WaitSince), nameof(FlowRunEntity.WaitRef), nameof(FlowRunEntity.WaitDetail), nameof(FlowRunEntity.WaitDataJson)], ct);
                     if (lease.Db.Model.FindEntityType(typeof(FlowRunStepEntity))?.GetTableName() is { } stepsTable)
                         await QdEfStoreSchema.EnsureColumnsAsync(lease.Db, stepsTable, [nameof(FlowRunStepEntity.TraceJson)], ct);
+                    await RewritePreviousNamesAsync(lease.Db, ct);
                     _initialized = true;
                 }
             }

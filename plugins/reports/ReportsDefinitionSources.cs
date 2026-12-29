@@ -126,7 +126,7 @@ internal static class ReportsDefinitionContent
             }
             if (obj.ContainsKey("definition"))
             {
-                if (obj["definition"] is not JsonObject) throw new ReportDefinitionSourceException(detail, "definition", "the definition must be an object");
+                if (obj["definition"] is not JsonObject) throw new ReportDefinitionSourceException(detail, "", "the definition must be an object");
                 return ([obj["definition"]], false);
             }
         }
