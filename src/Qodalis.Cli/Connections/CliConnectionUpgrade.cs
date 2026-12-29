@@ -76,8 +76,8 @@ public static class CliConnectionUpgrade
                 if (current is JsonValue cv && cv.TryGetValue<string>(out var currentName) && currentName != "") mode = "keep";
                 else if (AnyOf(k => Stored(section, k))) mode = "stored";
                 else if (AnyOf(k => k == null ? "" : Str(args.CodeOptions[k]))) mode = "code";
-                // The old plugin filled the value in itself (a SQLite file in its data folder) and something else of it is stored: that is its storage
-                else if (legacy.FieldDefaults != null && !nothingStored) mode = "stored";
+                // The old plugin filled the value in itself (a SQLite file in its data folder) and something else of it is stored, or nothing is but the file exists: that is its storage
+                else if (legacy.FieldDefaults != null && (!nothingStored || DefaultFileExists(legacy, args.DataDir))) mode = "stored";
                 else mode = "empty";
                 items.Add(new Item(section, setting.Key, legacy, mode, oldKeys));
             }
@@ -95,7 +95,7 @@ public static class CliConnectionUpgrade
                 }
             provider.SetLegacyValues(legacyValues);
 
-            if (nothingStored && !items.Any(i => i.Mode == "code"))
+            if (nothingStored && !items.Any(i => i.Mode is "code" or "stored"))
             {
                 await connections.MarkUpgradedAsync(pluginId);
                 return;
@@ -103,24 +103,34 @@ public static class CliConnectionUpgrade
 
             var dropSecrets = new List<string>();
             var usedCode = false;
+            async Task UpdateOf(string section, Dictionary<string, JsonNode?> changes) =>
+                await provider.UpdateAsync(section, changes, null, CliConfigContext.For(null, "upgrade"));
+            string OldType(Item item, Func<string?, string>? get) =>
+                item.Legacy.Type ?? FirstNonEmpty(get != null ? get(item.Legacy.TypeFrom) : Stored(item.Section, item.Legacy.TypeFrom), item.Legacy.TypeDefault) ?? "";
+            // An empty old value: the connection the old type's convention names (when it exists), else what the declaration says (none, a fixed name, the default)
+            async Task ApplyEmptyAsync(Item item, string oldType)
+            {
+                var means = item.Legacy.EmptyMeans;
+                string? value = null;
+                if (item.Legacy.EmptyMeansByType != null && oldType.Length > 0 && item.Legacy.EmptyMeansByType.TryGetValue(oldType, out var typed) && connections.Get(typed) != null) value = typed;
+                else value = means == "none" ? "none" : means != null && means != "default" && connections.Get(means) != null ? means : null;
+                if (value == null) return;
+                await UpdateOf(item.Section, new() { [item.Key] = value });
+                undo.Add(() => UpdateOf(item.Section, new() { [item.Key] = null }));
+                logger.LogInformation("connections: {Plugin}: {Key} was empty, now {Value}", pluginId, item.Key, value);
+            }
             foreach (var item in items)
             {
                 if (item.Mode == "keep") continue;
-                var updateOf = async (string section, Dictionary<string, JsonNode?> changes) =>
-                    await provider.UpdateAsync(section, changes, null, CliConfigContext.For(null, "upgrade"));
+                var updateOf = UpdateOf;
                 if (item.Mode == "empty")
                 {
-                    var means = item.Legacy.EmptyMeans;
-                    var value = means == "none" ? "none" : means != null && means != "default" && connections.Get(means) != null ? means : null;
-                    if (value == null) continue;
-                    await updateOf(item.Section, new() { [item.Key] = value });
-                    undo.Add(() => updateOf(item.Section, new() { [item.Key] = null }));
-                    logger.LogInformation("connections: {Plugin}: {Key} was empty, now {Value}", pluginId, item.Key, value);
+                    await ApplyEmptyAsync(item, OldType(item, null));
                     continue;
                 }
                 var fromCode = item.Mode == "code";
                 string Get(string? key) => fromCode ? (key == null ? "" : Str(args.CodeOptions[key])) : Stored(item.Section, key);
-                var typeId = item.Legacy.Type ?? FirstNonEmpty(Get(item.Legacy.TypeFrom), item.Legacy.TypeDefault) ?? "";
+                var typeId = OldType(item, Get);
                 var descriptor = connections.Types().FirstOrDefault(t => t.Id == typeId) ?? throw new InvalidOperationException($"{item.Key}: unknown connection type \"{typeId}\"");
 
                 var settings = new JsonObject();
@@ -131,7 +141,7 @@ public static class CliConnectionUpgrade
                 {
                     var resolved = ResolveOld(primary, args.Secrets, item.Key);
                     if (resolved.Drop != null) dropSecrets.Add(resolved.Drop);
-                    literal = resolved.Value;
+                    literal = resolved.Ref == null && descriptor.Id == "sqlite" ? SqliteFileOf(resolved.Value) : resolved.Value;
                     settings[field] = resolved.Ref != null ? new JsonObject { ["secretRef"] = resolved.Ref }
                         : JsonValue.Create(field == "file" && literal != null ? AbsoluteFile(literal, args.DataDir) : literal);
                 }
@@ -140,6 +150,13 @@ public static class CliConnectionUpgrade
                 if (!fromCode)
                     foreach (var (target, value) in item.Legacy.FieldDefaults ?? [])
                         if (settings[target] == null && descriptor.Fields.Any(f => f.Key == target)) settings[target] = target == "file" ? AbsoluteFile(value, args.DataDir) : value;
+
+                // Nothing to make a connection of (an old postgres dialect whose empty string meant the driver plugin's connection): the empty value's meaning applies
+                if (!fromCode && settings.Count == 0)
+                {
+                    await ApplyEmptyAsync(item, typeId);
+                    continue;
+                }
 
                 var nameValue = FirstNonEmpty(Get(item.Legacy.NameFrom), item.Legacy.NameDefault) ?? "";
                 if (fromCode)
@@ -195,6 +212,27 @@ public static class CliConnectionUpgrade
             }
             logger.LogWarning("connections: the settings of {Plugin} were not upgraded, the old ones stay in use: {Error}", pluginId, CliLogSafe.Message(e));
         }
+    }
+
+    /// <summary>The default file of a declaration with <c>fieldDefaults.file</c> exists in the plugin's data folder: the old plugin used it.</summary>
+    private static bool DefaultFileExists(CliConnectionLegacy legacy, string dataDir) =>
+        legacy.FieldDefaults != null && legacy.FieldDefaults.TryGetValue("file", out var file) && file.Length > 0 && File.Exists(AbsoluteFile(file, dataDir));
+
+    /// <summary>The file of an old SQLite value: the value itself, or the <c>Data Source</c> of an ADO.NET style string.</summary>
+    private static string? SqliteFileOf(string? value)
+    {
+        if (value == null || !value.Contains('=')) return value;
+        try
+        {
+            var builder = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = value };
+            foreach (var key in new[] { "Data Source", "Filename", "DataSource" })
+                if (builder.TryGetValue(key, out var file) && file?.ToString() is { Length: > 0 } text) return text;
+        }
+        catch (ArgumentException)
+        {
+            // not a connection string: the value is a file name that holds an '='
+        }
+        return value;
     }
 
     private static string? FirstNonEmpty(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrEmpty(v));

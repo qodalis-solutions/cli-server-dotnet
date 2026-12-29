@@ -6,9 +6,9 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.Messaging.EfCore;
 
 /// <summary>
-/// The messaging plugin's database storage from the Console (or <c>cli.AddPlugin&lt;MessagingEfCorePluginEntry&gt;(new { dialect = "postgres", connectionString = "..." })</c>).
-/// The dialect, connection (a secret) and table prefix are settings kept in <c>plugin-settings.json</c> and read while the
-/// server starts; without a connection it is <c>needs-configuration</c> and the messaging stays in memory.
+/// The messaging plugin's database storage from the Console (or <c>cli.AddPlugin&lt;MessagingEfCorePluginEntry&gt;(new { connection = "name of a connection" })</c>).
+/// The connection (a SQL connection; empty: its own SQLite file when it exists, else the default SQL connection) and table prefix are settings kept in <c>plugin-settings.json</c> and read while the
+/// server starts; a connection that does not exist, or has no EF Core dialect, makes it <c>needs-configuration</c> and the messaging stays in memory.
 /// </summary>
 public sealed class MessagingEfCorePluginEntry : ICliPluginEntry
 {

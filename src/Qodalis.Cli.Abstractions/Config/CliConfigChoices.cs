@@ -196,6 +196,13 @@ public sealed class CliConnectionLegacy
 
     /// <summary>What an empty old value resolved to: <c>none</c>, <c>default</c>, or a fixed connection name (written only when that connection exists).</summary>
     [JsonPropertyName("emptyMeans")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? EmptyMeans { get; init; }
+
+    /// <summary>
+    /// .NET only: what an empty old value resolved to by the old connection type (the old <c>typeFrom</c> value, else <c>typeDefault</c>, else <c>type</c>) as a connection name, written
+    /// only when that connection exists; checked before <see cref="EmptyMeans"/>. An EF Core store whose old dialect was <c>mssql</c> with an empty connection string used the
+    /// <c>database-mssql</c> plugin's connection: <c>{ "mssql": "database-mssql", "postgres": "database-postgres" }</c>.
+    /// </summary>
+    [JsonPropertyName("emptyMeansByType")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? EmptyMeansByType { get; init; }
 }
 
 /// <summary>What a stored <c>connection</c> value stands for now (<c>resolved</c> of the config API entry).</summary>

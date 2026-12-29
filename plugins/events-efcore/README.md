@@ -4,7 +4,7 @@ The database events transport of the Qodalis CLI Server over Entity Framework Co
 
 ```csharp
 cli.AddEventsEfCore(o => o.UseNpgsql(connectionString));
-// or from the Console: the plugin "events-efcore" (dialect, connectionString, tablePrefix)
+// or from the Console: the plugin "events-efcore" (connection, tablePrefix; empty connection: its own SQLite file when it exists, else the default SQL connection)
 ```
 
 Tables: `QcliEvents`, `QcliEventGroups`, `QcliEventDeliveries` (the prefix and schema are options). `QCLI_EVENTS_TRANSPORT=memory` ignores the plugin.

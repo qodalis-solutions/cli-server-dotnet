@@ -1,4 +1,5 @@
 using System.Reflection;
+using Microsoft.Extensions.Logging;
 using Qodalis.Cli.Abstractions.Config;
 
 namespace Qodalis.Cli.Plugins;
@@ -81,7 +82,7 @@ public sealed class CliDatabaseDrivers
 /// the marketplace can use that database. It shares its folder's assemblies with the other plugins
 /// (<see cref="CliPluginContext.ShareAssemblies"/>), registers the dialect on <c>CliBuilder.DatabaseDrivers</c> and
 /// keeps one setting, the connection the databases plugin and the stores of that dialect use unless they set their
-/// own (a required secret: without it the plugin is <c>needs-configuration</c>, its driver still usable with the stores'
+/// own (a <c>connection</c> setting of the dialect's type: without one the plugin is <c>needs-configuration</c>, its driver still usable with the stores'
 /// own connections). Declare it with <c>Order = CliPluginOrder.Driver</c>.
 /// </summary>
 public abstract class CliDatabaseDriverPluginEntry : ICliPluginEntry
@@ -105,14 +106,21 @@ public abstract class CliDatabaseDriverPluginEntry : ICliPluginEntry
     /// <summary>The driver's assemblies.</summary>
     public IReadOnlyList<string> Assemblies { get; }
 
-    /// <summary>Its settings: the shared connection.</summary>
+    /// <summary>
+    /// Its settings: the shared connection, a <c>connection</c> of this dialect's type (empty: the default SQL connection when it is of this type; the old <c>connectionString</c>
+    /// is its <c>legacy</c> form). Not required: the plugin reports <c>needs-configuration</c> itself when no connection resolves, so a default connection satisfies it.
+    /// </summary>
     public IReadOnlyList<CliConfigSettingDefinition> Settings =>
     [
         new()
         {
-            Key = "connectionString", Label = "Connection",
-            Description = $"The {Title} connection string of the databases plugin and the EF Core stores that use the {Dialect} dialect without a connection of their own; kept as a secret",
-            Type = CliConfigEntryTypes.Secret, Required = true, RequiresRestart = true,
+            Key = "connection", Label = "Connection",
+            Description = $"The {Title} connection of the databases plugin and the EF Core stores that use the {Dialect} dialect without a connection of their own. Empty: the default SQL connection when it is a {Title} one",
+            Type = CliConfigEntryTypes.Connection, RequiresRestart = true,
+            Connection = new CliConfigConnectionDeclaration
+            {
+                Kind = "sql", Types = [Dialect], Legacy = new CliConnectionLegacy { From = "connectionString", Type = Dialect },
+            },
         },
     ];
 
@@ -130,11 +138,26 @@ public abstract class CliDatabaseDriverPluginEntry : ICliPluginEntry
         {
             Title = $"{Title} driver", Description = $"The {Title} driver of the databases plugin and the EF Core stores", Settings = [.. Settings],
         });
-        var connection = settings.Text("connectionString");
+        // The connection the setting names, else the old connection string while the upgrade step has not converted it, else the default SQL connection of this type
+        var named = settings.Text("connection");
+        string? connection = null;
+        if (named.Length > 0 && named != "none") connection = ConnectionStringOf(context, named);
+        else if (named.Length == 0)
+        {
+            connection = context.OldSetting(settings, "connectionString") is { Length: > 0 } old ? old : null;
+            connection ??= context.Connections.ForSetting("connection")?.ConnectionString;
+        }
         context.Builder.DatabaseDrivers.Add(new CliDatabaseDriver
         {
-            Dialect = Dialect, Plugin = context.PluginId, ConnectionString = connection.Length > 0 ? connection : null,
+            Dialect = Dialect, Plugin = context.PluginId, ConnectionString = string.IsNullOrEmpty(connection) ? null : connection,
         });
+        if (string.IsNullOrEmpty(connection)) context.NeedsConfiguration("settings.connection");
+    }
+
+    private static string? ConnectionStringOf(CliPluginContext context, string name)
+    {
+        try { return context.Connections.Resolve(name)?.ConnectionString; }
+        catch (Exception e) { context.Logger.LogWarning("the connection {Name} cannot be resolved: {Error}", name, Qodalis.Cli.Secrets.CliLogSafe.Message(e)); return null; }
     }
 
     private static bool InFolder(Assembly own, string name) =>

@@ -51,14 +51,45 @@ public static class CliEfDialects
 
 }
 
-/// <summary>The database settings of the EF Core stores' entries (users tokens, audit, jobs, config, files, public API usage).</summary>
+/// <summary>The database settings of the EF Core stores' entries (users tokens, audit, jobs, files, public API usage, ...).</summary>
 public static class CliEfPluginEntries
 {
     /// <summary>
-    /// dialect, connectionString (a secret; for SQLite a file, relative to the plugin's data directory; empty: the
-    /// dialect's driver plugin's connection) and tablePrefix.
+    /// <c>connection</c> (a SQL connection: postgres, mssql or sqlite; empty: the plugin's own SQLite file when it exists, else the default SQL connection, else the file; <c>none</c>:
+    /// the plugin's own SQLite file) and <c>tablePrefix</c>. The old <c>dialect</c> and <c>connectionString</c> (a secret; for SQLite a file, relative to the plugin's data
+    /// directory; empty: the dialect's driver plugin's connection) are the <c>legacy</c> form of <c>connection</c>: the upgrade step turns them into a connection.
     /// </summary>
     public static List<CliConfigSettingDefinition> DatabaseSettings(string sqliteFile) =>
+    [
+        new()
+        {
+            Key = "connection", Label = "Database",
+            Description = $"The SQL connection that keeps this plugin's data (SQLite, PostgreSQL or SQL Server). Empty: its own SQLite file when it already has one ({sqliteFile} in the plugin data folder), else the default SQL connection; None: the SQLite file",
+            Type = CliConfigEntryTypes.Connection, RequiresRestart = true,
+            Connection = new CliConfigConnectionDeclaration
+            {
+                Kind = "sql", Optional = true,
+                Legacy = new CliConnectionLegacy
+                {
+                    From = "connectionString", TypeFrom = "dialect", TypeDefault = "sqlite",
+                    FieldDefaults = new Dictionary<string, string> { ["file"] = sqliteFile }, EmptyMeans = "default",
+                    // An empty connection string of the old postgres or mssql dialect was the driver plugin's connection (.NET only)
+                    EmptyMeansByType = new Dictionary<string, string> { ["postgres"] = "database-postgres", ["mssql"] = "database-mssql" },
+                },
+            },
+        },
+        new()
+        {
+            Key = "tablePrefix", Label = "Table prefix", Description = "Prepended to the tables' names", Type = CliConfigEntryTypes.String,
+            Default = QcliTableNames.DefaultPrefix, RequiresRestart = true, Validation = new CliConfigValidation { Max = 30 },
+        },
+    ];
+
+    /// <summary>
+    /// The settings of a store that is its own settings store (the config store: <c>dialect</c>, <c>connectionString</c> and <c>tablePrefix</c>, read from
+    /// <c>plugin-settings.json</c> and never from the connections, which are kept in the settings store it sets up).
+    /// </summary>
+    public static List<CliConfigSettingDefinition> OwnDatabaseSettings(string sqliteFile) =>
     [
         new()
         {
@@ -71,17 +102,33 @@ public static class CliEfPluginEntries
             Description = $"A connection string (postgres, mssql), or the SQLite file (relative: the plugin data folder, e.g. {sqliteFile}); kept as a secret. Empty: the connection of the dialect's driver plugin (database-postgres, database-mssql)",
             Type = CliConfigEntryTypes.Secret, RequiresRestart = true,
         },
-        new()
-        {
-            Key = "tablePrefix", Label = "Table prefix", Description = "Prepended to the tables' names", Type = CliConfigEntryTypes.String,
-            Default = QcliTableNames.DefaultPrefix, RequiresRestart = true, Validation = new CliConfigValidation { Max = 30 },
-        },
+        DatabaseSettings(sqliteFile)[1],
     ];
 
+    private static Action<QcliTableNameOptions> TablesOf(string prefix) => o =>
+    {
+        if (prefix.Length > 0) o.TablePrefix = prefix;
+    };
+
+    private static string SqliteConnectionString(CliPluginContext context, string connection)
+    {
+        if (connection.Contains('=')) return connection;
+        var file = Path.IsPathRooted(connection) || connection == ":memory:" ? connection : Path.Combine(context.DataDir, connection);
+        return $"Data Source={file}";
+    }
+
     /// <summary>
-    /// Registers an EF Core store's settings (kept in <c>plugin-settings.json</c>, read now: the store is set up while
-    /// the services are registered) and returns how to configure its context, or null while the connection is missing:
-    /// neither its own nor the dialect's driver plugin's (the plugin is then <c>needs-configuration</c>).
+    /// Registers an EF Core store's settings (kept in <c>plugin-settings.json</c>, read now: the store is set up while the services are registered) and returns how to configure
+    /// its context, or null while the connection is missing (the plugin is then <c>needs-configuration</c>). The database is, in this order:
+    /// <list type="number">
+    /// <item>the connection the <c>connection</c> setting names (its type is the dialect; a type without an EF Core dialect needs configuration);</item>
+    /// <item>the old <c>dialect</c> and <c>connectionString</c> (stored, or code options) while the upgrade step has not turned them into a connection (an empty string: the dialect's driver plugin's connection);</item>
+    /// <item><c>none</c>: the plugin's own SQLite file (<paramref name="sqliteFile"/> in its data folder);</item>
+    /// <item>that file when it already exists (an install keeps the storage it has, whatever the default connection is);</item>
+    /// <item>the default SQL connection;</item>
+    /// <item>that file, created.</item>
+    /// </list>
+    /// When the connections cannot be read while the plugin registers (a shared settings store), the connection is resolved when the context is first built.
     /// </summary>
     public static (CliStoredConfigProvider Settings, Action<DbContextOptionsBuilder>? Configure, Action<QcliTableNameOptions> Tables) EfStore(
         this CliPluginContext context, string title, string description, string sqliteFile, IEnumerable<CliConfigSettingDefinition>? more = null)
@@ -90,26 +137,117 @@ public static class CliEfPluginEntries
         {
             Title = title, Description = description, Settings = [.. DatabaseSettings(sqliteFile), .. more ?? []],
         });
+        var tables = TablesOf(settings.Text("tablePrefix"));
+        var named = settings.Text("connection");
+        var ownFile = $"Data Source={Path.Combine(context.DataDir, sqliteFile)}";
+        (CliStoredConfigProvider, Action<DbContextOptionsBuilder>?, Action<QcliTableNameOptions>) OwnFile()
+        {
+            CliEfDialects.EnsureInstalled("sqlite");
+            return (settings, o => CliEfDialects.Use(o, "sqlite", ownFile), tables);
+        }
+        (CliStoredConfigProvider, Action<DbContextOptionsBuilder>?, Action<QcliTableNameOptions>) Missing(string reason)
+        {
+            context.NeedsConfiguration(reason);
+            return (settings, null, tables);
+        }
+
+        // 1. The connection the setting names
+        if (named.Length > 0 && named != "none")
+        {
+            if (!context.Connections.CanRead) return (settings, o => UseConnection(context, o, named), tables);
+            var chosen = Describe(context, named);
+            if (chosen.Problem != null) return Missing(chosen.Problem);
+            CliEfDialects.EnsureInstalled(chosen.Dialect!);
+            return (settings, o => CliEfDialects.Use(o, chosen.Dialect!, chosen.ConnectionString!), tables);
+        }
+
+        // 2. The old values of an install the upgrade step has not converted yet: what it used until now
+        var oldDialect = context.OldSetting(settings, "dialect");
+        var oldConnection = context.OldSetting(settings, "connectionString");
+        if (named.Length == 0 && (oldDialect.Length > 0 || oldConnection.Length > 0))
+        {
+            var dialect = oldDialect.Length > 0 ? oldDialect : "sqlite";
+            // Its own connection, else the one of the dialect's driver plugin (installed before it: CliPluginOrder.Driver)
+            var connection = oldConnection.Length > 0 ? oldConnection : context.Builder.DatabaseDrivers.ConnectionString(dialect) ?? "";
+            if (connection.Length == 0)
+                return dialect == "sqlite" ? OwnFile() : Missing(CliDatabaseDrivers.MissingConnection(dialect));
+            // A missing provider fails this plugin now, not the server's start when the store is first resolved
+            CliEfDialects.EnsureInstalled(dialect);
+            if (dialect == "sqlite") connection = SqliteConnectionString(context, connection);
+            return (settings, o => CliEfDialects.Use(o, dialect, connection), tables);
+        }
+
+        // 3. none, 4. the file it has, 6. a fresh install without a connection
+        if (named == "none" || File.Exists(Path.Combine(context.DataDir, sqliteFile))) return OwnFile();
+
+        // 5. The default SQL connection
+        if (!context.Connections.CanRead)
+            return (settings, o => UseConnection(context, o, "", () => ownFile), tables);
+        var fallback = context.Connections.ForSetting("connection");
+        if (fallback == null) return OwnFile();
+        var described = Describe(context, fallback.Name);
+        if (described.Problem != null) return Missing(described.Problem);
+        CliEfDialects.EnsureInstalled(described.Dialect!);
+        return (settings, o => CliEfDialects.Use(o, described.Dialect!, described.ConnectionString!), tables);
+    }
+
+    /// <summary>The dialect and connection string of a connection, or why it cannot keep an EF Core store.</summary>
+    private static (string? Dialect, string? ConnectionString, string? Problem) Describe(CliPluginContext context, string name)
+    {
+        if (!context.Connections.CanRead) return (null, null, $"settings.connection (the connections are not available yet: the connection {name} is used once the server started)");
+        var record = context.Connections.Get(name);
+        if (record == null) return (null, null, $"settings.connection (there is no connection {name})");
+        if (record.Kind != "sql" || !CliEfDialects.All.Contains(record.Type))
+            return (null, null, $"settings.connection (no driver installed for the {record.Type} type: the connection {name} cannot keep this store)");
+        string? connectionString;
+        try { connectionString = context.Connections.Resolve(name)?.ConnectionString; }
+        catch (Exception e) { return (null, null, $"settings.connection (the connection {name} cannot be resolved: {Qodalis.Cli.Secrets.CliLogSafe.Message(e)})"); }
+        if (string.IsNullOrEmpty(connectionString)) return (null, null, $"settings.connection (the connection {name} has no connection string)");
+        return (record.Type, connectionString, null);
+    }
+
+    /// <summary>Points the context at the connection when it is first built (after the services started): <paramref name="name"/>, or the default SQL one (empty), else <paramref name="fallback"/>.</summary>
+    private static void UseConnection(CliPluginContext context, DbContextOptionsBuilder options, string name, Func<string>? fallback = null)
+    {
+        var target = name.Length > 0 ? name : context.Connections.ForSetting("connection")?.Name;
+        if (target == null)
+        {
+            if (fallback == null) throw new InvalidOperationException("the connection setting names no connection");
+            CliEfDialects.Use(options, "sqlite", fallback());
+            return;
+        }
+        var described = Describe(context, target);
+        if (described.Problem != null) throw new InvalidOperationException(described.Problem);
+        CliEfDialects.EnsureInstalled(described.Dialect!);
+        CliEfDialects.Use(options, described.Dialect!, described.ConnectionString!);
+    }
+
+    /// <summary>
+    /// For a store that is its own settings store (the config store): its <c>dialect</c>, <c>connectionString</c> (a secret; empty: the dialect's driver plugin's connection) and
+    /// <c>tablePrefix</c>, read from <c>plugin-settings.json</c>; never a connection, which would be kept in the store this one sets up.
+    /// </summary>
+    public static (CliStoredConfigProvider Settings, Action<DbContextOptionsBuilder>? Configure, Action<QcliTableNameOptions> Tables) OwnEfStore(
+        this CliPluginContext context, string title, string description, string sqliteFile, IEnumerable<CliConfigSettingDefinition>? more = null)
+    {
+        var settings = context.BootSettings(new CliPluginSettingsOptions
+        {
+            Title = title, Description = description, Settings = [.. OwnDatabaseSettings(sqliteFile), .. more ?? []],
+        });
         var dialect = settings.Text("dialect") is { Length: > 0 } d ? d : "sqlite";
         // Its own connection, else the one of the dialect's driver plugin (installed before it: CliPluginOrder.Driver)
         var connection = settings.Text("connectionString") is { Length: > 0 } own ? own : context.Builder.DatabaseDrivers.ConnectionString(dialect) ?? "";
-        var prefix = settings.Text("tablePrefix");
-        void Tables(QcliTableNameOptions o)
-        {
-            if (prefix.Length > 0) o.TablePrefix = prefix;
-        }
+        var tables = TablesOf(settings.Text("tablePrefix"));
         if (connection.Length == 0)
         {
             context.NeedsConfiguration(CliDatabaseDrivers.MissingConnection(dialect));
-            return (settings, null, Tables);
+            return (settings, null, tables);
         }
-        // A missing provider fails this plugin now, not the server's start when the store is first resolved
         CliEfDialects.EnsureInstalled(dialect);
         if (dialect == "sqlite" && !connection.Contains('='))
         {
             var file = Path.IsPathRooted(connection) || connection == ":memory:" ? connection : Path.Combine(context.DataDir, connection);
             connection = $"Data Source={file}";
         }
-        return (settings, o => CliEfDialects.Use(o, dialect, connection), Tables);
+        return (settings, o => CliEfDialects.Use(o, dialect, connection), tables);
     }
 }

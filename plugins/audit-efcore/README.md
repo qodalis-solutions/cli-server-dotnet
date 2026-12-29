@@ -85,7 +85,8 @@ The package declares an entry point (`AuditEfCorePluginEntry`, plugin id `audit-
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<AuditEfCorePluginEntry>(new { connectionString = "audit.db" });
+cli.AddConnection("audit", "sqlite", settings: new JsonObject { ["file"] = "audit.db" });
+cli.AddPlugin<AuditEfCorePluginEntry>(new { connection = "audit" });
 ```
 
 The entry provides the store only: the audit log's routes and Console page come from the
@@ -93,7 +94,7 @@ The entry provides the store only: the audit log's routes and Console page come 
 store whether it is added before or after. `AddEfCoreAuditStore` in code adds the audit plugin too.
 
 Its settings (config provider `audit-efcore` unless noted; code options are their defaults, saved settings override them):
-`dialect`, `connectionString` (secret; empty: the connection of the dialect's driver plugin, database-postgres or database-mssql, which also brings the postgres and mssql providers when installed from the plugin store), `tablePrefix`; kept in `plugin-settings.json` and read at start. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
+`connection` (a SQL connection of the server: SQLite, PostgreSQL or SQL Server, with the Console's connection picker; empty: this plugin's own SQLite file in its data folder when it already exists, else the default SQL connection, else that file; `none`: the file), `tablePrefix`; kept in `plugin-settings.json` and read at start. The old `dialect` and `connectionString` still work: the first start after the update runs on them, then the upgrade step turns them into a connection named after the plugin (a SQLite file becomes a `sqlite` connection; an empty string of the postgres or mssql dialect, the connection of the database-postgres or database-mssql plugin, which also bring the providers when installed from the plugin store) and removes the old keys; as code options they become a code connection with a deprecation warning. A connection of a type without an EF Core dialect (MySQL, ...) or one that does not exist lists the plugin as `needs-configuration` with `missing: settings.connection (...)`; see 
 [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## License
