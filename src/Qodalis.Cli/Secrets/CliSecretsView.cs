@@ -105,4 +105,21 @@ public sealed class CliSecretsView(CliSecrets vault, CliSecretPerson person)
         Require(name, CliSecretRuleKinds.Write);
         return vault.DeleteVersionAsync(name, version);
     }
+
+    /// <summary>What a write would do (the caller needs the right to write there; the answer holds no value).</summary>
+    public Task<CliSecretPutPreview> PreviewPutAsync(string name, CliSecretPut input)
+    {
+        Require(name, CliSecretRuleKinds.Write);
+        return vault.PreviewPutAsync(name, input);
+    }
+
+    /// <summary>Several writes as one (all or nothing); every one needs the right to write there, checked before the first is written.</summary>
+    public Task<IReadOnlyList<CliSecretInfo>> PutManyAsync(IReadOnlyList<(string Key, CliSecretPut Input)> items)
+    {
+        foreach (var item in items) Require(item.Key, CliSecretRuleKinds.Write);
+        return vault.PutManyAsync(items);
+    }
+
+    /// <summary>The records an export holds: the ones this caller may read.</summary>
+    public (List<CliSecretExportItem> Items, int Skipped) ExportItems(IReadOnlyList<string>? paths = null, bool history = false) => vault.ExportItems(paths, history, Visible);
 }

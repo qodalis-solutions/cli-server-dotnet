@@ -573,6 +573,15 @@ public sealed partial class CliSecrets : ICliSecrets
 
     private async Task<(CliSecretInfo Info, CliSecretPutChange Change)> PutNowAsync(string key, CliSecretPut input)
     {
+        var plan = PreparePut(key, input);
+        return await CommitAsync(key, plan.Existing, plan.Type, plan.Managed, input, plan.Changed ? plan.Content : null, plan.BaseRecord);
+    }
+
+    /// <summary>What a put has checked and built before anything is stored (<see cref="PreviewPutAsync"/> stops here).</summary>
+    private sealed record PutPlan(CliSecretRecord? Existing, string Type, bool Managed, CliSecretRecord? BaseRecord, SecretContent? Content, bool Changed);
+
+    private PutPlan PreparePut(string key, CliSecretPut input)
+    {
         var (name, environment) = CliSecretRuleKinds.SplitKey(key);
         if (!CliSecretConstants.IsValidName(name)) throw new CliSecretValueException(NameMessage);
         CliSecretRecord? baseRecord = null;
@@ -619,7 +628,7 @@ public sealed partial class CliSecrets : ICliSecrets
             content = CliSecretTypeContent.Build(type, type == CliSecretTypes.Text ? new JsonObject { ["value"] = input.Value } : input.Fields!, current);
         }
         var changed = content != null && (existing == null || !_values.TryGetValue(key, out var old) || old != content.Sealed);
-        return await CommitAsync(key, existing, type, managed, input, changed ? content : null, baseRecord);
+        return new PutPlan(existing, type, managed, baseRecord, content, changed);
     }
 
     /// <summary>Stores the record: a new version when <paramref name="content"/> is given (the replaced envelope goes to the history), else only its metadata, and only when that changed.</summary>
