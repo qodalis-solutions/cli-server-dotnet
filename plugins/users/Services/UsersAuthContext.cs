@@ -59,8 +59,8 @@ public sealed class UsersAuthContext
 
     /// <summary>The server-wide principal shared with core and other plugins.</summary>
     public Qodalis.Cli.Security.CliPrincipal ToCliPrincipal() => ApiToken != null
-        ? new(User.Id, User.Name, Permissions, null, ApiToken.Id) { ServerAccessGranted = IsAdminMember && ApiToken.Permissions == null }
-        : new(User.Id, User.Name, Permissions, Session?.Id ?? SessionId) { ServerAccessGranted = IsAdminMember };
+        ? new(User.Id, User.Name, Permissions, null, ApiToken.Id) { ServerAccessGranted = IsAdminMember && ApiToken.Permissions == null, Groups = [.. User.Groups] }
+        : new(User.Id, User.Name, Permissions, Session?.Id ?? SessionId) { ServerAccessGranted = IsAdminMember, Groups = [.. User.Groups] };
 
     /// <summary>A member of the group <c>admin</c> (case-insensitive): always has server access, whatever the group's permissions.</summary>
     public bool IsAdminMember => User.Groups.Any(g => string.Equals(g, "admin", StringComparison.OrdinalIgnoreCase));

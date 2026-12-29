@@ -42,6 +42,12 @@ public sealed class CliSecretsOptions
 
     /// <summary>Creates the master key on the first write of a vault that has none (file store only); its result replaces <see cref="Keys"/>.</summary>
     public Func<CliSecretKeys>? GenerateKey { get; set; }
+
+    /// <summary>The server's environment (spec 1b.6): <c>secret://name</c> resolves to the value of this environment when it has one, else the base.</summary>
+    public string? Environment { get; set; }
+
+    /// <summary>The known environments (the setting <c>secrets.environments</c>); the server's own is always known.</summary>
+    public Func<IReadOnlyList<string>>? Environments { get; set; }
 }
 
 /// <summary>What the Console and <c>GET /secrets/status</c> show about the keys and the records.</summary>
@@ -66,10 +72,12 @@ public sealed record CliSecretsOverview(int Total, IReadOnlyDictionary<string, i
 /// <summary>A view of the vault for one consumer: reads like the vault and counts each successful read as that consumer's use.</summary>
 public sealed class CliSecretConsumerView(CliSecrets vault, string consumer)
 {
-    public string? Get(string name, string? field = null) => vault.Counted(name, field, consumer);
+    private readonly CliSecretMachine _subject = CliSecretAccess.SubjectOfConsumer(consumer);
+
+    public string? Get(string name, string? field = null) => vault.Counted(name, field, consumer, _subject);
 
     public string? Resolve(string valueOrReference) =>
-        CliSecretReferences.Parse(valueOrReference) is { } reference ? vault.Counted(reference.Name, reference.Field, consumer) : valueOrReference;
+        CliSecretReferences.Parse(valueOrReference) is { } reference ? vault.Counted(reference.Name, reference.Field, consumer, _subject) : valueOrReference;
 }
 
 /// <summary>What <see cref="CliSecrets.RekeyAsync"/> did.</summary>
@@ -80,7 +88,7 @@ public sealed record CliSecretsRekeyResult(int Rewrapped, int Unreadable);
 /// in memory so settings can read it synchronously. A record that cannot be opened (wrong or lost key, failed authentication) is listed as unreadable with the
 /// <c>kid</c> it needs and left as it is. Writes run one after the other.
 /// </summary>
-public sealed class CliSecrets : ICliSecrets
+public sealed partial class CliSecrets : ICliSecrets
 {
     /// <summary>Values shorter than this are not passed to <see cref="CliSecretsOptions.Redact"/> (they would mask ordinary text).</summary>
     public const int RedactMinLength = 8;
@@ -95,6 +103,17 @@ public sealed class CliSecrets : ICliSecrets
     private volatile ConcurrentDictionary<string, CliSecretRecord> _records = new();
     private volatile ConcurrentDictionary<string, string> _values = new();
     private volatile CliSecretKeys _keys;
+
+    /// <summary>Base name to the environments that have a record of their own.</summary>
+    private volatile Dictionary<string, string[]> _envIndex = [];
+
+    private volatile ConcurrentDictionary<string, CliSecretFolderRecord> _folderRecs = new();
+
+    /// <summary>True while any folder or secret has rules or does not inherit: without it nothing is checked (a server with no rules is as before).</summary>
+    private volatile bool _ruled;
+
+    /// <summary>The server's environment, if it has one.</summary>
+    public string? Environment { get; }
     private const int DefaultKeepVersions = 10;
     private const string NameMessage = "a secret name is a path of 1 to 8 segments of letters, digits and _ . - (at most 64 characters each, 200 in all), or a first-round name with letters, digits and _ . : -";
     private Timer? _timer;
@@ -104,7 +123,11 @@ public sealed class CliSecrets : ICliSecrets
     {
         _options = options;
         _keys = options.Keys;
+        Environment = options.Environment;
     }
+
+    /// <summary>The key a record is held under.</summary>
+    private static string KeyOf(CliSecretRecord record) => CliSecretRuleKinds.KeyOf(record.Name, record.Environment);
 
     private ILogger Log => _options.Logger;
 
@@ -170,34 +193,66 @@ public sealed class CliSecrets : ICliSecrets
     private async Task LoadAsync(bool notify)
     {
         var stored = await _options.Store.ListAsync();
+        var folders = new ConcurrentDictionary<string, CliSecretFolderRecord>((await _options.Store.ListFoldersAsync()).Select(f => KeyValuePair.Create(f.Path, f)));
         var records = new ConcurrentDictionary<string, CliSecretRecord>();
         var values = new ConcurrentDictionary<string, string>();
         var before = _records;
         foreach (var record in stored)
         {
-            records[record.Name] = record;
+            var key = KeyOf(record);
+            records[key] = record;
             try
             {
-                values[record.Name] = CliSecretCrypto.Open(record, _keys.Keys);
+                values[key] = CliSecretCrypto.Open(record, _keys.Keys);
             }
             catch (CliSecretUnreadableException e)
             {
-                if (!notify || !before.TryGetValue(record.Name, out var known) || known.Version != record.Version)
+                if (!notify || !before.TryGetValue(key, out var known) || known.Version != record.Version)
                     Warn(e.Reason == "unknown_key"
-                        ? $"secrets: {record.Name} is unreadable: it needs the master key {e.Kid} (QCLI_SECRETS_KEY or QCLI_SECRETS_KEY_PREVIOUS)"
-                        : $"secrets: {record.Name} is unreadable: it failed authentication");
+                        ? $"secrets: {key} is unreadable: it needs the master key {e.Kid} (QCLI_SECRETS_KEY or QCLI_SECRETS_KEY_PREVIOUS)"
+                        : $"secrets: {key} is unreadable: it failed authentication");
             }
         }
         _records = records;
         _values = values;
-        foreach (var (name, value) in values) RedactSealed(records[name].Type ?? CliSecretTypes.Text, value);
+        _folderRecs = folders;
+        Reindex();
+        foreach (var (key, value) in values) RedactSealed(records[key].Type ?? CliSecretTypes.Text, value);
         if (!notify) return;
         static bool Same(CliSecretRecord? a, CliSecretRecord? b) =>
             a != null && b != null && a.Version == b.Version && a.Kid == b.Kid && a.Value == b.Value && a.WrappedKey == b.WrappedKey && a.UpdatedAt == b.UpdatedAt;
-        foreach (var (name, record) in records)
-            if (!Same(before.GetValueOrDefault(name), record)) Emit(name, CliSecretChange.Set, record.Owner, record.Managed);
-        foreach (var (name, record) in before)
-            if (!records.ContainsKey(name)) Emit(name, CliSecretChange.Deleted, record.Owner, record.Managed);
+        foreach (var (key, record) in records)
+            if (!Same(before.GetValueOrDefault(key), record)) Emit(record.Name, CliSecretChange.Set, record.Owner, record.Managed);
+        foreach (var (key, record) in before)
+            if (!records.ContainsKey(key)) Emit(record.Name, CliSecretChange.Deleted, record.Owner, record.Managed);
+    }
+
+    /// <summary>Rebuilds what is derived from the records: the environments of each secret and whether any rule exists.</summary>
+    private void Reindex()
+    {
+        var index = new Dictionary<string, List<string>>();
+        var ruled = false;
+        foreach (var record in _records.Values)
+        {
+            if (record.Environment != null)
+            {
+                if (!index.TryGetValue(record.Name, out var list)) index[record.Name] = list = [];
+                list.Add(record.Environment);
+            }
+            if ((record.Rules?.Count ?? 0) > 0 || record.Inherit == false) ruled = true;
+        }
+        foreach (var folder in _folderRecs.Values)
+            if (folder.Rules.Count > 0 || !folder.Inherit) ruled = true;
+        _envIndex = index.ToDictionary(p => p.Key, p => p.Value.Order(StringComparer.Ordinal).ToArray());
+        _ruled = ruled;
+    }
+
+    /// <summary>The environments the server knows: the setting plus its own.</summary>
+    public IReadOnlyList<string> KnownEnvironments()
+    {
+        var listed = (_options.Environments?.Invoke() ?? CliSecretEnvironments.ParseKnown(CliSecretEnvironments.Default)).Where(CliSecretRuleKinds.IsValidEnvironment).ToList();
+        if (Environment != null && !listed.Contains(Environment)) listed.Add(Environment);
+        return listed;
     }
 
     private void Redact(string value)
@@ -238,16 +293,20 @@ public sealed class CliSecrets : ICliSecrets
         Walk(type == CliSecretTypes.Json ? fields?["$"] : fields);
     }
 
-    private CliSecretInfo Info(CliSecretRecord record)
+    private CliSecretInfo Info(CliSecretRecord record, bool fallback = false)
     {
         var (status, due) = Dated(record);
+        // An environment value shares the description and the owner of its secret
+        var shared = record.Environment != null ? _records.GetValueOrDefault(record.Name) : null;
         return new()
         {
-            Name = record.Name, Description = record.Description, Owner = record.Owner, Managed = record.Managed, Version = record.Version,
-            CreatedAt = record.CreatedAt, UpdatedAt = record.UpdatedAt, RotatedAt = record.RotatedAt, Kid = record.Kid, Readable = _values.ContainsKey(record.Name),
+            Name = record.Name, Environment = record.Environment, Description = shared != null ? shared.Description : record.Description, Owner = shared != null ? shared.Owner : record.Owner,
+            Managed = record.Managed, Version = record.Version,
+            CreatedAt = record.CreatedAt, UpdatedAt = record.UpdatedAt, RotatedAt = record.RotatedAt, Kid = record.Kid, Readable = _values.ContainsKey(KeyOf(record)),
             Type = record.Type ?? CliSecretTypes.Text, Fields = [.. record.Fields ?? []], Certificate = record.Certificate, File = record.File,
             ExpiresAt = ExpiresOf(record), ExpiresAtOwn = record.ExpiresAt != null, RotateEveryDays = record.RotateEveryDays, RotationDueAt = due, OnExpiry = record.OnExpiry ?? CliSecretOnExpiry.Warn,
             Status = status, LastUsedAt = _options.Usage?.LastUsedAt(record.Name),
+            Environments = record.Environment != null ? null : [.. _envIndex.GetValueOrDefault(record.Name) ?? []], Fallback = fallback,
         };
     }
 
@@ -259,11 +318,29 @@ public sealed class CliSecrets : ICliSecrets
 
     public Task<string?> GetAsync(string name, string? field = null) => Task.FromResult(Get(name, field));
 
-    public string? Get(string name, string? field = null)
+    public string? Get(string name, string? field = null) => Get(name, field, false);
+
+    /// <summary><c>exact</c>: the record named (a secret or its value of one environment), not what this server's environment resolves it to.</summary>
+    public string? Get(string name, string? field, bool exact)
     {
-        if (!_values.TryGetValue(name, out var sealedText) || Blocked(name)) return null;
-        var type = _records.TryGetValue(name, out var r) ? r.Type ?? CliSecretTypes.Text : CliSecretTypes.Text;
+        var key = exact ? name : ResolveKey(name);
+        if (!_values.TryGetValue(key, out var sealedText) || Blocked(key)) return null;
+        var type = _records.TryGetValue(key, out var r) ? r.Type ?? CliSecretTypes.Text : CliSecretTypes.Text;
         return type == CliSecretTypes.Text ? (field == null ? sealedText : null) : CliSecretTypeContent.Read(type, sealedText, field);
+    }
+
+    /// <summary>
+    /// The record a name resolves to on this server: the value of its environment when it has one (even one that cannot be opened: no silent fallback to the
+    /// base), else the base. A key that names an environment (<c>name@env</c>) is itself.
+    /// </summary>
+    private string ResolveKey(string name)
+    {
+        if (Environment != null && !name.Contains('@'))
+        {
+            var own = CliSecretRuleKinds.KeyOf(name, Environment);
+            if (_records.ContainsKey(own)) return own;
+        }
+        return name;
     }
 
     public Task<string?> ResolveAsync(string valueOrReference) => Task.FromResult(Resolve(valueOrReference));
@@ -279,10 +356,11 @@ public sealed class CliSecrets : ICliSecrets
     /// <summary>A view for one consumer (<c>flow:&lt;id&gt;</c>, <c>setting:...</c>, <c>connection:&lt;name&gt;</c>, <c>plugin:&lt;id&gt;</c>): reads like the service and counts each use.</summary>
     public CliSecretConsumerView Use(string consumer) => new(this, consumer);
 
-    internal string? Counted(string name, string? field, string consumer)
+    internal string? Counted(string name, string? field, string consumer, CliSecretSubject? subject = null)
     {
+        if (subject != null && !Permit(name, subject, CliSecretRuleKinds.Use).Allowed) return null;
         var value = Get(name, field);
-        if (value != null) _options.Usage?.Record(name, consumer);
+        if (value != null) _options.Usage?.Record(CliSecretRuleKinds.SplitKey(name).Name, consumer);
         return value;
     }
 
@@ -290,24 +368,24 @@ public sealed class CliSecrets : ICliSecrets
     public IReadOnlyList<CliSecretUsageRow> UsageOf(string name) => _options.Usage?.Consumers(name) ?? [];
 
     /// <summary>Every record as the list shows it (unpaged; the expiry check reads this).</summary>
-    public IReadOnlyList<CliSecretInfo> ListSync() => [.. _records.Values.Select(Info)];
+    public IReadOnlyList<CliSecretInfo> ListSync() => [.. _records.Values.Select(r => Info(r))];
 
     /// <summary>The counts of the page header (managed secrets are not counted).</summary>
-    public CliSecretsOverview Overview()
+    public CliSecretsOverview Overview(Func<CliSecretRecord, bool>? visible = null)
     {
         var byType = CliSecretTypes.All.ToDictionary(t => t, _ => 0);
         var byStatus = CliSecretStatuses.All.ToDictionary(t => t, _ => 0);
         int total = 0, unreadable = 0, neverUsed = 0;
         foreach (var record in _records.Values)
         {
-            if (record.Managed) continue;
+            if (record.Managed || record.Environment != null || (visible != null && !visible(record))) continue;
             total++;
             byType[record.Type ?? CliSecretTypes.Text]++;
             byStatus[Dated(record).Status]++;
-            if (!_values.ContainsKey(record.Name)) unreadable++;
+            if (!_values.ContainsKey(KeyOf(record))) unreadable++;
             if (LastUsed(record.Name) == null) neverUsed++;
         }
-        var status = Status();
+        var status = Status(visible);
         return new CliSecretsOverview(total, byType, byStatus, unreadable, neverUsed, status.KeySource, status.Kid, status.NeedsRekey);
     }
 
@@ -329,6 +407,9 @@ public sealed class CliSecrets : ICliSecrets
     }
 
     public Task<CliSecretPage> ListAsync(CliSecretFilter? filter = null) => Task.FromResult(ListWhere(filter ?? new CliSecretFilter(), _ => true));
+
+    /// <summary><see cref="ListAsync"/> for the records the predicate lets through (a caller's view: a secret it may not read is not listed and not counted).</summary>
+    public CliSecretPage ListVisible(CliSecretFilter filter, Func<CliSecretRecord, bool> visible) => ListWhere(filter, visible);
 
     /// <summary>The key a list is sorted on (a text, so dates sort as they read); null sorts last.</summary>
     private string? SortKey(CliSecretRecord record, string key) => key switch
@@ -363,13 +444,17 @@ public sealed class CliSecrets : ICliSecrets
             || (r.Description?.Contains(filter.Q.Trim(), StringComparison.OrdinalIgnoreCase) ?? false);
         var sort = filter.Sort ?? "name";
         var sign = filter.Dir == "desc" ? -1 : 1;
-        var all = _records.Values
+        var resolved = filter.Resolved && filter.Environment != null;
+        var source = resolved
+            ? _records.Values.Where(r => r.Environment == null).Select(r => _records.GetValueOrDefault(CliSecretRuleKinds.KeyOf(r.Name, filter.Environment)) ?? r)
+            : _records.Values.Where(r => filter.Environment == null ? r.Environment == null : r.Environment == filter.Environment);
+        var all = source
             .Where(visible)
             .Where(Text)
             .Where(r => filter.SharedOnly ? r.Owner == null : filter.Owner == null || r.Owner == filter.Owner)
             .Where(r => filter.Managed == null || r.Managed == filter.Managed)
             .Where(r => filter.Type == null || (r.Type ?? CliSecretTypes.Text) == filter.Type)
-            .Where(r => filter.Readable == null || _values.ContainsKey(r.Name) == filter.Readable)
+            .Where(r => filter.Readable == null || _values.ContainsKey(KeyOf(r)) == filter.Readable)
             .Where(r => filter.Folder == null || InFolder(r, filter.Folder, filter.Direct))
             .Where(r => filter.Status == null || StatusOf(r) == filter.Status)
             .Where(r => !filter.NeverUsed || LastUsed(r.Name) == null)
@@ -384,28 +469,45 @@ public sealed class CliSecrets : ICliSecrets
             if (ka != null && kb != null && ka != kb) return string.CompareOrdinal(ka, kb) * sign;
             return string.CompareOrdinal(a.Name, b.Name) * (sort == "name" ? sign : 1);
         });
-        var infos = all.Select(Info).ToList();
+        var infos = all.Select(r => Info(r, resolved && r.Environment == null)).ToList();
         if (filter.Page == null && filter.Size == null) return new CliSecretPage(infos, infos.Count);
         var size = filter.Size ?? 20;
         var page = filter.Page ?? 1;
         return new CliSecretPage([.. infos.Skip((page - 1) * size).Take(size)], infos.Count);
     }
 
-    /// <summary>The folders the secrets live in (every prefix of a name, with how many secrets are below it), the managed ones left out.</summary>
-    public IReadOnlyList<(string Path, int Count)> Folders()
+    /// <summary>
+    /// The folders: every prefix of a secret's path (with how many secrets are below it) and every folder with a record of its own, even an empty one, with its
+    /// description. Managed secrets are not counted. <paramref name="visible"/> leaves out what a caller may not read, and a folder it would then show empty.
+    /// </summary>
+    public IReadOnlyList<CliSecretFolderInfo> Folders(Func<CliSecretRecord, bool>? visible = null, Func<string, bool>? folderVisible = null)
     {
         var counts = new Dictionary<string, int>();
         foreach (var record in _records.Values)
         {
-            if (record.Managed) continue;
+            if (record.Managed || record.Environment != null || (visible != null && !visible(record))) continue;
             var parts = CliSecretConstants.FolderOf(record.Name).Split('/', StringSplitOptions.RemoveEmptyEntries);
-            for (var i = 1; i <= parts.Length; i++)
+            for (var i2 = 1; i2 <= parts.Length; i2++)
             {
-                var path = string.Join('/', parts.Take(i));
+                var path = string.Join('/', parts.Take(i2));
                 counts[path] = counts.GetValueOrDefault(path) + 1;
             }
         }
-        return [.. counts.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => (c.Key, c.Value))];
+        var output = new Dictionary<string, CliSecretFolderInfo>();
+        foreach (var (path, count) in counts) output[path] = new CliSecretFolderInfo(path, count);
+        foreach (var folder in _folderRecs.Values)
+        {
+            if (folder.Path == CliSecretRuleKinds.RootFolder) continue;
+            if (counts.GetValueOrDefault(folder.Path) == 0 && folderVisible != null && !folderVisible(folder.Path)) continue;
+            var parts = folder.Path.Split('/');
+            for (var i2 = 1; i2 < parts.Length; i2++)
+            {
+                var above = string.Join('/', parts.Take(i2));
+                if (!output.ContainsKey(above)) output[above] = new CliSecretFolderInfo(above, 0);
+            }
+            output[folder.Path] = new CliSecretFolderInfo(folder.Path, counts.GetValueOrDefault(folder.Path), string.IsNullOrEmpty(folder.Description) ? null : folder.Description, true);
+        }
+        return [.. output.Values.OrderBy(f => f.Path, StringComparer.Ordinal)];
     }
 
     /// <summary>How many managed secrets the two built-in folders hold.</summary>
@@ -469,20 +571,33 @@ public sealed class CliSecrets : ICliSecrets
         return key;
     }
 
-    private async Task<(CliSecretInfo Info, CliSecretPutChange Change)> PutNowAsync(string name, CliSecretPut input)
+    private async Task<(CliSecretInfo Info, CliSecretPutChange Change)> PutNowAsync(string key, CliSecretPut input)
     {
+        var (name, environment) = CliSecretRuleKinds.SplitKey(key);
         if (!CliSecretConstants.IsValidName(name)) throw new CliSecretValueException(NameMessage);
-        _records.TryGetValue(name, out var existing);
-        var managed = input.Managed ?? existing?.Managed ?? false;
-        if (!managed && CliSecretConstants.ReservedPrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal)))
+        CliSecretRecord? baseRecord = null;
+        if (environment != null)
+        {
+            if (!CliSecretRuleKinds.IsValidEnvironment(environment)) throw new CliSecretFieldsException("env", "an environment is lower case letters, digits and - (1 to 32 characters)");
+            var known = KnownEnvironments();
+            if (!known.Contains(environment))
+                throw new CliSecretFieldsException("env", $"unknown environment {environment}: the known ones are {(known.Count > 0 ? string.Join(", ", known) : "(none)")} (setting secrets.environments)");
+            if (!_records.TryGetValue(name, out baseRecord)) throw new CliSecretException("no_base", $"there is no secret {name}: create it before giving it a value for {environment}");
+            if (baseRecord.Managed) throw new CliSecretValueException($"{name} is managed by the server and has no environment values", "managed");
+        }
+        _records.TryGetValue(key, out var existing);
+        var managed = environment != null ? false : input.Managed ?? existing?.Managed ?? false;
+        if (!managed && environment == null && CliSecretConstants.ReservedPrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal)))
             throw new CliSecretValueException($"names starting with {string.Join(" or ", CliSecretConstants.ReservedPrefixes)} are reserved for managed secrets");
-        if (existing == null && CliSecretConstants.ReservedNames.Contains(name)) throw new CliSecretValueException($"{name} is the name of a route of the API: choose another name");
+        if (existing == null && environment == null && CliSecretConstants.ReservedNames.Contains(name)) throw new CliSecretValueException($"{name} is the name of a route of the API: choose another name");
         if (input.Type != null && !CliSecretTypes.All.Contains(input.Type))
             throw new CliSecretFieldsException("type", $"must be one of {string.Join(", ", CliSecretTypes.All)}");
         var existingType = existing == null ? null : existing.Type ?? CliSecretTypes.Text;
         var writesContent = input.Value != null || input.Fields != null;
-        var type = input.Type ?? existingType ?? CliSecretTypes.Text;
-        if (existing == null && input.Type == null && input.Fields != null && input.Value == null)
+        // An environment value has the type of its secret
+        var type = baseRecord != null ? baseRecord.Type ?? CliSecretTypes.Text : input.Type ?? existingType ?? CliSecretTypes.Text;
+        if (baseRecord != null && input.Type != null && input.Type != type) throw new CliSecretTypeChangeException(name, type, input.Type);
+        if (existing == null && baseRecord == null && input.Type == null && input.Fields != null && input.Value == null)
             throw new CliSecretFieldsException("type", "a type is required to create a secret from fields");
         if (existing != null && existingType != type) throw new CliSecretTypeChangeException(name, existingType!, type);
         if (existing != null && input.Value != null && type != CliSecretTypes.Text) throw new CliSecretTypeChangeException(name, type, CliSecretTypes.Text);
@@ -498,28 +613,31 @@ public sealed class CliSecrets : ICliSecrets
             JsonObject? current = null;
             if (type != CliSecretTypes.Text && existing != null)
             {
-                if (!_values.TryGetValue(name, out var sealedText)) throw new CliSecretUnreadableException("unknown_key", existing.Kid);
+                if (!_values.TryGetValue(key, out var sealedText)) throw new CliSecretUnreadableException("unknown_key", existing.Kid);
                 current = CliSecretTypeContent.FieldsOfSealed(type, sealedText);
             }
             content = CliSecretTypeContent.Build(type, type == CliSecretTypes.Text ? new JsonObject { ["value"] = input.Value } : input.Fields!, current);
         }
-        var changed = content != null && (existing == null || !_values.TryGetValue(name, out var old) || old != content.Sealed);
-        return await CommitAsync(name, existing, type, managed, input, changed ? content : null);
+        var changed = content != null && (existing == null || !_values.TryGetValue(key, out var old) || old != content.Sealed);
+        return await CommitAsync(key, existing, type, managed, input, changed ? content : null, baseRecord);
     }
 
     /// <summary>Stores the record: a new version when <paramref name="content"/> is given (the replaced envelope goes to the history), else only its metadata, and only when that changed.</summary>
-    private async Task<(CliSecretInfo Info, CliSecretPutChange Change)> CommitAsync(string name, CliSecretRecord? existing, string type, bool managed, CliSecretSetOptions input, SecretContent? content)
+    private async Task<(CliSecretInfo Info, CliSecretPutChange Change)> CommitAsync(string key, CliSecretRecord? existing, string type, bool managed, CliSecretSetOptions input, SecretContent? content, CliSecretRecord? baseRecord = null)
     {
-        var description = input.Description != null ? (input.Description == "" ? null : input.Description) : existing?.Description;
-        var owner = input.OwnerSet ? input.Owner : existing?.Owner;
+        var (name, environment) = CliSecretRuleKinds.SplitKey(key);
+        // What an environment value shares with its secret: description and owner
+        var description = baseRecord != null ? null : input.Description != null ? (input.Description == "" ? null : input.Description) : existing?.Description;
+        var owner = baseRecord != null ? baseRecord.Owner : input.OwnerSet ? input.Owner : existing?.Owner;
         var dates = DatesOf(input.Dates, existing);
         var metadataChanged = existing != null && (description != existing.Description || owner != existing.Owner || managed != existing.Managed
             || dates.ExpiresAt != existing.ExpiresAt || dates.RotateEveryDays != existing.RotateEveryDays || dates.OnExpiry != existing.OnExpiry);
         if (existing != null && content == null && !metadataChanged) return (Info(existing), CliSecretPutChange.None);
-        var key = SealingKey();
+        var sealKey = SealingKey();
         var now = Now();
         var record = existing?.Clone() ?? new CliSecretRecord { Name = name, Kid = "", WrappedKey = "", Value = "", CreatedAt = "", UpdatedAt = "", RotatedAt = "" };
         record.Name = name;
+        record.Environment = environment;
         record.Owner = owner;
         record.Managed = managed;
         record.CreatedAt = existing?.CreatedAt ?? now;
@@ -533,7 +651,7 @@ public sealed class CliSecrets : ICliSecrets
         if (content != null)
         {
             var version = (existing?.Version ?? 0) + 1;
-            var sealedSecret = CliSecretCrypto.Seal(name, version, content.Sealed, key);
+            var sealedSecret = CliSecretCrypto.Seal(key, version, content.Sealed, sealKey);
             record.Version = version;
             record.RotatedAt = now;
             record.Kid = sealedSecret.Kid;
@@ -552,10 +670,11 @@ public sealed class CliSecrets : ICliSecrets
             record.Fields = [.. existing!.Fields ?? []];
         }
         await _options.Store.PutAsync(record, existing?.Version ?? 0);
-        _records[name] = record;
+        _records[key] = record;
+        if (environment != null && existing == null) Reindex();
         if (content != null)
         {
-            _values[name] = content.Sealed;
+            _values[key] = content.Sealed;
             RedactSealed(type, content.Sealed);
         }
         Emit(name, CliSecretChange.Set, record.Owner, record.Managed);
@@ -633,13 +752,24 @@ public sealed class CliSecrets : ICliSecrets
         CreatedBy = record.VersionBy, Comment = record.VersionComment, Fields = [.. record.Fields ?? []],
     };
 
-    private async Task<bool> DeleteNowAsync(string name)
+    private async Task<bool> DeleteNowAsync(string key)
     {
-        _records.TryGetValue(name, out var existing);
-        var deleted = await _options.Store.DeleteAsync(name);
-        _records.TryRemove(name, out _);
-        _values.TryRemove(name, out _);
-        _options.Usage?.Forget(name);
+        var (name, environment) = CliSecretRuleKinds.SplitKey(key);
+        // Deleting a secret deletes its values of every environment
+        if (environment == null)
+            foreach (var env in _envIndex.GetValueOrDefault(name) ?? [])
+            {
+                var envKey = CliSecretRuleKinds.KeyOf(name, env);
+                await _options.Store.DeleteAsync(envKey);
+                _records.TryRemove(envKey, out _);
+                _values.TryRemove(envKey, out _);
+            }
+        _records.TryGetValue(key, out var existing);
+        var deleted = await _options.Store.DeleteAsync(key);
+        _records.TryRemove(key, out _);
+        _values.TryRemove(key, out _);
+        Reindex();
+        if (environment == null) _options.Usage?.Forget(name);
         if (!deleted && existing == null) return false;
         Emit(name, CliSecretChange.Deleted, existing?.Owner, existing?.Managed ?? false);
         _options.Publish?.Invoke(name, CliSecretChange.Deleted);
@@ -648,9 +778,9 @@ public sealed class CliSecrets : ICliSecrets
 
     // Versions
 
-    private static CliSecretRecord AsRecord(string name, CliSecretHistoryEntry e) => new()
+    private static CliSecretRecord AsRecord(string key, CliSecretHistoryEntry e) => new()
     {
-        Name = name, Version = e.Version, Kid = e.Kid, WrappedKey = e.WrappedKey, Value = e.Value, CreatedAt = "", UpdatedAt = "", RotatedAt = "",
+        Name = CliSecretRuleKinds.SplitKey(key).Name, Environment = CliSecretRuleKinds.SplitKey(key).Environment, Version = e.Version, Kid = e.Kid, WrappedKey = e.WrappedKey, Value = e.Value, CreatedAt = "", UpdatedAt = "", RotatedAt = "",
     };
 
     /// <summary>The sealed text of a version (the current one from memory, an old one opened from the history).</summary>
@@ -773,13 +903,14 @@ public sealed class CliSecrets : ICliSecrets
     }
 
     /// <summary>The keys and the records, as <c>GET /secrets/status</c> shows them.</summary>
-    public CliSecretsStatus Status()
+    public CliSecretsStatus Status(Func<CliSecretRecord, bool>? visible = null)
     {
         var kid = Current != null ? CliSecretCrypto.Kid(Current) : null;
         int unreadable = 0, needsRekey = 0;
         foreach (var record in _records.Values)
         {
-            if (!_values.ContainsKey(record.Name)) unreadable++;
+            if (visible != null && !visible(record)) continue;
+            if (!_values.ContainsKey(KeyOf(record))) unreadable++;
             else if (kid != null && (record.Kid != kid || (record.History ?? []).Any(h => h.Kid != kid && _keys.Keys.ContainsKey(h.Kid)))) needsRekey++;
         }
         return new CliSecretsStatus(_keys.Source, kid, [.. _keys.Keys.Keys.Where(k => k != kid)], unreadable, needsRekey, Writable);
@@ -794,7 +925,7 @@ public sealed class CliSecrets : ICliSecrets
         int rewrapped = 0, unreadable = 0;
         foreach (var record in _records.Values.ToList())
         {
-            if (!_values.ContainsKey(record.Name)) { unreadable++; continue; }
+            if (!_values.ContainsKey(KeyOf(record))) { unreadable++; continue; }
             var next = record;
             if (record.Kid != kid) next = CliSecretCrypto.Rewrap(record, _keys.Keys, key);
             List<CliSecretHistoryEntry>? history = null;
@@ -807,7 +938,7 @@ public sealed class CliSecrets : ICliSecrets
                     if (h.Kid == kid || !_keys.Keys.ContainsKey(h.Kid)) { history.Add(h); continue; }
                     try
                     {
-                        var wrapped = CliSecretCrypto.Rewrap(AsRecord(record.Name, h), _keys.Keys, key);
+                        var wrapped = CliSecretCrypto.Rewrap(AsRecord(KeyOf(record), h), _keys.Keys, key);
                         var copy = h.Clone();
                         copy.Kid = wrapped.Kid;
                         copy.WrappedKey = wrapped.WrappedKey;
@@ -820,7 +951,7 @@ public sealed class CliSecrets : ICliSecrets
             if (ReferenceEquals(next, record) && !historyChanged) continue;
             if (historyChanged) { next = next.Clone(); next.History = history; }
             await _options.Store.PutAsync(next, record.Version);
-            _records[record.Name] = next;
+            _records[KeyOf(record)] = next;
             rewrapped++;
         }
         return new CliSecretsRekeyResult(rewrapped, unreadable);
@@ -831,7 +962,11 @@ public sealed class CliSecrets : ICliSecrets
 
     private sealed class ScopedView(CliSecrets vault, string pluginId) : ICliSecrets
     {
-        private bool Mine(CliSecretRecord? record) => record != null && (record.Owner == pluginId || (record.Owner == null && !record.Managed));
+        private readonly CliSecretMachine _subject = new("plugin", pluginId);
+
+        // A plugin sees what it owns and what is shared, unless a rule cuts it off (spec 1b.4)
+        private bool Mine(CliSecretRecord? record) =>
+            record != null && (record.Owner == pluginId || (record.Owner == null && !record.Managed)) && vault.Permit(record.Name, _subject, CliSecretRuleKinds.Use).Allowed;
 
         private bool Sees(string name) => vault._records.TryGetValue(name, out var r) && Mine(r);
 

@@ -40,6 +40,9 @@ public sealed class CliPrincipal
     /// </summary>
     public bool ServerAccessGranted { get; init; }
 
+    /// <summary>The names of the groups the account belongs to (the access rules of the secrets vault judge them); null when the account has none or the authentication plugin does not say.</summary>
+    public IReadOnlyList<string>? Groups { get; init; }
+
     /// <summary>
     /// Set when a step of a flow run acts (a command or a tool it runs): the plugins that know flows (tasks) treat the call as the flow's, with its memberships, its
     /// name and one more level of depth. Only the flows engine can make one (the setter and the constructor of <see cref="CliPrincipalFlow"/> are internal to it): a request,

@@ -49,7 +49,7 @@ public sealed class SecretsExpiryApiTests : IAsyncLifetime
         Assert.Equal(0, body.GetProperty("mounts").GetArrayLength());
         Assert.Equal(0, body.GetProperty("key").GetProperty("needsRekey").GetInt32());
         Assert.Equal(JsonValueKind.String, body.GetProperty("key").GetProperty("keySource").ValueKind);
-        Assert.Equal(["total", "byType", "byStatus", "unreadable", "neverUsed", "key", "plainTextSettings", "mounts"], body.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["total", "byType", "byStatus", "unreadable", "neverUsed", "key", "environment", "environments", "plainTextSettings", "mounts"], body.EnumerateObject().Select(p => p.Name));
         Assert.Equal("no-store", (await _h.Get("/overview", _h.Reader)).Headers.CacheControl?.ToString());
         Assert.Equal(403, S(await _h.Get("/overview", _h.Nobody)));
     }
@@ -68,7 +68,7 @@ public sealed class SecretsExpiryApiTests : IAsyncLifetime
         Assert.Equal(1, body.GetProperty("version").GetInt32());
         Assert.Equal(JsonValueKind.String, body.GetProperty("rotationDueAt").ValueKind);
         // the record's own order: the dates sit before the version, then readable, onExpiry, status, rotationDueAt
-        Assert.Equal(["name", "owner", "managed", "createdAt", "updatedAt", "type", "expiresAt", "rotateEveryDays", "version", "rotatedAt", "kid", "fields", "readable", "onExpiry", "status", "rotationDueAt", "usedBy"], body.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["name", "owner", "managed", "createdAt", "updatedAt", "type", "expiresAt", "rotateEveryDays", "version", "rotatedAt", "kid", "fields", "readable", "environments", "onExpiry", "status", "rotationDueAt", "usedBy"], body.EnumerateObject().Select(p => p.Name));
         var cleared = await Json(await _h.Put("k/one", new { expiresAt = (string?)null, rotateEveryDays = (int?)null }));
         Assert.Equal("ok", cleared.GetProperty("status").GetString());
         Assert.Equal(1, cleared.GetProperty("version").GetInt32());

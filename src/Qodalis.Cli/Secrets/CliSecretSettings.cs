@@ -84,6 +84,41 @@ public static class CliSecretSettings
         return [.. Stored(registry).Where(s => CliSecretReferences.IsReference(s.Stored) && CliSecretReferences.NameOf(s.Stored) == name).Select(s => new CliSecretUse("setting", s.Provider.Id, s.Section, s.Key))];
     }
 
+    /// <summary>Points the settings that refer to a renamed shared secret (<c>name</c> or <c>name#field</c>) at its new name; the result's undo puts the old references back.</summary>
+    public static Func<IReadOnlyDictionary<string, string>, Task<CliSecretRewriteResult>> SettingsRenameRewriter(CliConfigRegistry registry) => async renames =>
+    {
+        await ReadyQuietly(registry);
+        var done = new List<(CliStoredConfigProvider Provider, string Section, string Key, string Before)>();
+        var context = new CliConfigContext(null, _ => true, "rename");
+        static async Task Write(CliStoredConfigProvider provider, string section, string key, string reference, CliConfigContext context) =>
+            await provider.UpdateAsync(section, new Dictionary<string, JsonNode?> { [key] = new JsonObject { ["secretRef"] = reference } }, null, context);
+        async Task Undo()
+        {
+            for (var i = done.Count - 1; i >= 0; i--)
+            {
+                var d = done[i];
+                try { await Write(d.Provider, d.Section, d.Key, CliSecretReferences.Parse(d.Before) is { } r ? r.Name + (r.Field != null ? "#" + r.Field : "") : d.Before, context); } catch { /* best effort */ }
+            }
+        }
+        try
+        {
+            foreach (var s in Stored(registry))
+            {
+                if (!CliSecretReferences.IsReference(s.Stored)) continue;
+                var parsed = CliSecretReferences.Parse(s.Stored)!;
+                if (!renames.TryGetValue(parsed.Name, out var to)) continue;
+                await Write(s.Provider, s.Section, s.Key, to + (parsed.Field != null ? "#" + parsed.Field : ""), context);
+                done.Add((s.Provider, s.Section, s.Key, s.Stored));
+            }
+        }
+        catch
+        {
+            await Undo();
+            throw;
+        }
+        return new CliSecretRewriteResult(done.Count, "settings", Undo);
+    };
+
     /// <summary>The secret settings that hold a literal (not a reference) in their store.</summary>
     public static async Task<IReadOnlyList<CliPlainTextSetting>> FindPlainTextSettingsAsync(CliConfigRegistry registry)
     {

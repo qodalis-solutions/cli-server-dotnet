@@ -369,6 +369,16 @@ public static class MvcBuilderExtensions
             () => sp.GetService<IHttpContextAccessor>().GetCliPrincipal(), serverOptions)
         {
             UsedBy = name => secrets.Vault.Usages(name),
+            SubjectLabels = async (kind, ids) =>
+            {
+                var provider = kind switch { "user" => "users", "plugin" => "plugins", "flow" => "flows", "token" => "tokens", "group" => "groups", _ => null };
+                var found = new Dictionary<string, string>();
+                if (provider == null) return found;
+                cliBuilder.RuntimeServices ??= sp;
+                foreach (var c in await cliBuilder.Choices.LookupAsync(provider, kind == "flow" && ids.Count == 1 ? ids[0] : null))
+                    if (!string.IsNullOrEmpty(c.Label) && ids.Contains(c.Value)) found[c.Value] = c.Label;
+                return found;
+            },
             Reveals = new Qodalis.Cli.Connections.CliActorRateLimit(cliBuilder.SecretsOptions.RevealRateLimitMax, cliBuilder.SecretsOptions.RevealRateLimitWindow),
             InputDir = Path.Combine(cliBuilder.ServerPlugins.DataDir, "secrets-input"),
             PlainTextSettings = () => CliSecretSettings.FindPlainTextSettingsAsync(sp.GetRequiredService<CliConfigRegistry>()),
@@ -457,7 +467,7 @@ public static class CliConfigContexts
     {
         var principal = httpContext.GetCliPrincipal();
         if (principal == null) return Anonymous(options, via);
-        return new CliConfigContext(new CliConfigCaller(principal.UserId, principal.UserName, principal.Permissions),
+        return new CliConfigContext(new CliConfigCaller(principal.UserId, principal.UserName, principal.Permissions, principal.Groups, principal.TokenId),
             principal.Can, via);
     }
 

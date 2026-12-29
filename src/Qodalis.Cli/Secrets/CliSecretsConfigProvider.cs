@@ -11,9 +11,13 @@ public sealed class CliSecretLiveSettings
 
     private int _keepVersions = DefaultKeepVersions;
     private double _dueSoonDays = DefaultDueSoonDays;
+    private string _environments = CliSecretEnvironments.Default;
 
     public int KeepVersions { get => Volatile.Read(ref _keepVersions); set => Volatile.Write(ref _keepVersions, value); }
     public double DueSoonDays { get => Volatile.Read(ref _dueSoonDays); set => Volatile.Write(ref _dueSoonDays, value); }
+
+    /// <summary>The environments a secret can have a value for (spec 1b.6), comma separated.</summary>
+    public string Environments { get => Volatile.Read(ref _environments); set => Volatile.Write(ref _environments, value); }
 }
 
 /// <c>secrets</c>: how many replaced versions a secret keeps and how early a secret counts as due soon (spec 1b.2, 1b.3).
@@ -60,6 +64,17 @@ public static class CliSecretsConfigProvider
                         Placeholder = "14",
                         Group = "Expiry",
                         Apply = value => live.DueSoonDays = Number(value) ?? CliSecretLiveSettings.DefaultDueSoonDays,
+                    },
+                    new CliConfigSettingDefinition
+                    {
+                        Key = "environments",
+                        Label = "Environments",
+                        Description = "The environments a secret can have its own value for (comma separated, lower case). The server runs in one of them (QCLI_ENVIRONMENT) and reads its value, else the base value",
+                        Type = CliConfigEntryTypes.String,
+                        Default = JsonValue.Create(CliSecretEnvironments.Default),
+                        Placeholder = "dev, staging, prod",
+                        Group = "Environments",
+                        Apply = value => live.Environments = value is JsonValue v && v.TryGetValue<string>(out var text) ? text : CliSecretEnvironments.Default,
                     },
                 ],
             },

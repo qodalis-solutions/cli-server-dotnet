@@ -107,6 +107,20 @@ public static class CliBuilderUsersExtensions
             return groups.OrderBy(g => g.Name, StringComparer.Ordinal)
                 .Select(g => new CliConfigChoice { Value = g.Name, Description = string.IsNullOrEmpty(g.Description) ? null : g.Description, Badge = g.BuiltIn ? "built-in" : null }).ToList();
         }, new CliChoiceProviderOptions { Permission = [UsersPermissions.UsersRead, "config:read"], Replace = true });
+        // The API tokens a person may name in a rule: all of them for users:read, else their own. Never the token itself.
+        builder.AddChoiceProvider("tokens", async request =>
+        {
+            var tokens = builder.RuntimeServices?.GetService<IApiTokenStore>();
+            var users = builder.RuntimeServices?.GetService<IUserStore>();
+            if (tokens == null || users == null) return [];
+            var all = request.Caller?.HasPermission(UsersPermissions.UsersRead) != false;
+            var mine = request.Caller?.Caller?.UserId;
+            if (!all && mine == null) return [];
+            var names = (await users.GetUsersAsync()).ToDictionary(u => u.Id, u => u.Name);
+            return (await tokens.GetTokensAsync(all ? null : mine))
+                .OrderBy(t => t.Name, StringComparer.Ordinal)
+                .Select(t => new CliConfigChoice { Value = t.Id, Label = t.Name, Description = names.GetValueOrDefault(t.UserId) }).ToList();
+        }, new CliChoiceProviderOptions { Permission = [UsersPermissions.UsersRead, "secrets:admin", "secrets:write"], Replace = true });
         builder.AddChoiceProvider("users", async request =>
         {
             var store = builder.RuntimeServices?.GetService<IUserStore>();

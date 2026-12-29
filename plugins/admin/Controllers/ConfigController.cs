@@ -46,7 +46,7 @@ public class ConfigController : ControllerBase
             return CliConfigContexts.Of(http, serverOptions, "api");
         var principal = http.GetCliPrincipal();
         if (principal != null)
-            return new CliConfigContext(new CliConfigCaller(principal.UserId, principal.UserName, principal.Permissions), principal.Can, "api");
+            return new CliConfigContext(new CliConfigCaller(principal.UserId, principal.UserName, principal.Permissions, principal.Groups, principal.TokenId), principal.Can, "api");
         var user = http.Items["AdminUser"] as ClaimsPrincipal;
         return CliConfigContext.For(new CliConfigCaller(null, user?.Identity?.Name ?? "admin", ["*"]), "api");
     }

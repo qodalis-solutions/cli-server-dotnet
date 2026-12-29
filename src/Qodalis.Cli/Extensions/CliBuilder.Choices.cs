@@ -3,6 +3,7 @@ using Qodalis.Cli.Abstractions.Config;
 using Qodalis.Cli.Abstractions.Secrets;
 using Qodalis.Cli.Config;
 using Qodalis.Cli.Mcp;
+using Qodalis.Cli.Secrets;
 
 namespace Qodalis.Cli.Extensions;
 
@@ -47,6 +48,16 @@ public partial class CliBuilder
         Choices.Add("permissions", request => _permissions.All
             .Where(p => request.Caller == null || request.Caller.HasPermission(p.Name))
             .Select(p => new CliConfigChoice { Value = p.Name, Description = p.Description, Group = p.Group }).ToList());
+        // The plugins a secret rule can name (the subject `plugin:<id>`): the server plugins by name, and the installed packages
+        Choices.Add("plugins", request =>
+        {
+            var seen = new Dictionary<string, CliConfigChoice>(StringComparer.Ordinal);
+            if (_serverPlugins != null)
+                foreach (var s in _serverPlugins.States()) seen[s.Name] = new CliConfigChoice { Value = s.Name, Description = s.Package };
+            foreach (var p in InstalledPlugins)
+                if (!seen.ContainsKey(p.Id)) seen[p.Id] = new CliConfigChoice { Value = p.Id, Label = p.Name, Description = string.IsNullOrEmpty(p.Description) ? null : p.Description };
+            return (IReadOnlyList<CliConfigChoice>)[.. seen.Values.OrderBy(c => c.Value, StringComparer.Ordinal)];
+        }, new CliChoiceProviderOptions { Permission = [Security.CliRoutePolicy.SecretsRead, Security.CliRoutePolicy.SecretsAdmin, "config:read"] });
         Choices.Add("mcp-tools", async request =>
         {
             if (RuntimeServices?.GetService(typeof(CliMcpServer)) is not CliMcpServer server) return [];
@@ -95,9 +106,14 @@ public partial class CliBuilder
         // Shared secrets to point a secret setting at; the names are secrets:read business
         Choices.Add("secrets", async request =>
         {
-            var vault = Secrets;
+            var vault = Secrets as CliSecrets;
             if (vault == null || (request.Caller != null && !request.Caller.HasPermission(Security.CliRoutePolicy.SecretsRead))) return [];
-            var page = await vault.ListAsync(new CliSecretFilter { SharedOnly = true, Managed = false });
+            // Only what the caller may read (the rules of the vault); a caller with no identity (no sign-in) sees all
+            var caller = request.Caller?.Caller;
+            var person = request.Caller != null
+                ? new CliSecretPerson { UserId = caller?.UserId, UserName = caller?.UserName, Groups = caller?.Groups, TokenId = caller?.TokenId, Admin = request.Caller.HasPermission(Security.CliRoutePolicy.SecretsAdmin) }
+                : new CliSecretPerson { Admin = true };
+            var page = await vault.ForCaller(person).ListAsync(new CliSecretFilter { SharedOnly = true, Managed = false });
             return page.Items.Select(s => new CliConfigChoice
             {
                 Value = s.Name,
