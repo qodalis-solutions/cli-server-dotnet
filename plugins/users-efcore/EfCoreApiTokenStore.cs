@@ -137,7 +137,6 @@ public class EfCoreApiTokenStore : IApiTokenStore
                 if (!_initialized)
                 {
                     await EnsureTableAsync(db, Options.UpgradeSchema, Options.UpgradeSchema ? _renames : new Dictionary<string, string>(), cancellationToken);
-                    await RenamePreviousPermissionsAsync(db, cancellationToken);
                     _initialized = true;
                 }
             }
@@ -161,35 +160,12 @@ public class EfCoreApiTokenStore : IApiTokenStore
     /// tokens had an audience (1.0.0-beta.28 and older) gets the <c>Audience</c> column, unless
     /// <paramref name="upgradeSchema"/> is off: then a missing column stops the store with a clear error.
     /// </summary>
-    /// <summary>
-    /// The scopes of tokens stored by 3.0.0 name the removed permission <c>dashboard:install</c> (and <c>dashboard:*</c>): they become <c>console:install</c> (<c>console:*</c>), once;
-    /// a scope without such an entry is not touched.
-    /// </summary>
-    private static async Task RenamePreviousPermissionsAsync(ApiTokenStorageDbContext db, CancellationToken ct)
-    {
-        var rows = await db.Tokens.Where(t => t.Permissions != null && t.Permissions.Contains("dashboard")).ToListAsync(ct);
-        foreach (var row in rows)
-        {
-            if (System.Text.Json.Nodes.JsonNode.Parse(row.Permissions!) is not System.Text.Json.Nodes.JsonArray list) continue;
-            var changed = false;
-            var renamed = new List<string>();
-            foreach (var item in list)
-            {
-                var p = item?.GetValue<string>();
-                if (p == null) continue;
-                var now = Qodalis.Server.Abstractions.Helpers.QdPreviousNames.Permission(p);
-                changed |= now != p;
-                if (!renamed.Contains(now, StringComparer.OrdinalIgnoreCase)) renamed.Add(now);
-            }
-            if (changed) row.Permissions = System.Text.Json.JsonSerializer.Serialize(renamed);
-        }
-        if (rows.Any(r => db.Entry(r).State == EntityState.Modified)) await db.SaveChangesAsync(ct);
-    }
-
     private static async Task EnsureTableAsync(ApiTokenStorageDbContext db, bool upgradeSchema,
         IReadOnlyDictionary<string, string> renames, CancellationToken cancellationToken)
     {
-        await QdEfStoreSchema.EnsureAsync(db, renames, cancellationToken);
+        // The tokens of 3.0.0 (qcli_pat_) are refused: their rows go with the rename of their table, so none is listed or counted toward a user's limit
+        var table = db.Model.FindEntityType(typeof(ApiTokenEntity))!.GetTableName()!;
+        await QdEfStoreSchema.EnsureAsync(db, renames, [table], cancellationToken);
 
         if (upgradeSchema)
             await EnsureAudienceColumnAsync(db, cancellationToken);

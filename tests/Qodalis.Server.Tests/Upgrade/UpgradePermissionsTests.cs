@@ -30,27 +30,40 @@ public sealed class UpgradePermissionsTests : IDisposable
         Assert.Equal("dashboards:x", QdPreviousNames.Permission("dashboards:x"));
     }
 
-    [Fact]
-    public async Task ATokenScopeStoredBy30_IsRewritten_AtTheFirstStart_AndLeftAloneAfter()
+    private async Task Sql(string sql, params (string, object?)[] args)
     {
+        await using var command = _connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (name, value) in args) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task Insert(string id, string? scope) =>
+        await Sql("INSERT INTO {T} (Id, UserId, Name, TokenHash, CreatedAt, Permissions) VALUES ($i, 'u', $i, $i, 1, $p)".Replace("{T}", await Table()), ("$i", id), ("$p", scope));
+
+    private async Task<string> Table()
+    {
+        await using var command = _connection.CreateCommand();
+        command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%ApiTokens'";
+        return (string)(await command.ExecuteScalarAsync())!;
+    }
+
+    [Fact]
+    public async Task TheTokensOf30_AreDeletedWithTheRenameOfTheirTable_OnlyThen()
+    {
+        // A 3.0.0 database: the table under its old name, with tokens of that release (every row there is from 3.0)
         await Store().GetTokensAsync();
-        // Rows as 3.0.0 wrote them
-        foreach (var (id, scope) in new[] { ("a", """["admin:access","dashboard:install"]"""), ("b", """["dashboard:*","console:install"]"""), ("c", """["jobs:read"]"""), ("d", null) })
-        {
-            await using var command = _connection.CreateCommand();
-            command.CommandText = "INSERT INTO QdApiTokens (Id, UserId, Name, TokenHash, CreatedAt, Permissions) VALUES ($i, 'u', $i, $i, 1, $p)";
-            command.Parameters.AddWithValue("$i", id);
-            command.Parameters.AddWithValue("$p", (object?)scope ?? DBNull.Value);
-            await command.ExecuteNonQueryAsync();
-        }
+        await Sql("ALTER TABLE QdApiTokens RENAME TO QcliApiTokens");
+        await Insert("a", """["admin:access","dashboard:install"]""");
+        await Insert("b", null);
 
         var store = Store();
-        var tokens = (await store.GetTokensAsync()).ToDictionary(t => t.Id);
-        Assert.Equal(["admin:access", "console:install"], tokens["a"].Permissions);
-        Assert.Equal(["console:*", "console:install"], tokens["b"].Permissions);
-        Assert.Equal(["jobs:read"], tokens["c"].Permissions);
-        Assert.Null(tokens["d"].Permissions);
-        // Another start: nothing changes
-        Assert.Equal(["admin:access", "console:install"], (await Store().GetTokenAsync("a"))!.Permissions);
+        Assert.Empty(await store.GetTokensAsync());
+        Assert.Equal("QdApiTokens", await Table());
+
+        // A token created now survives every later start
+        await store.CreateTokenAsync(new ApiToken { Id = "n", UserId = "u", Name = "n", TokenHash = "h", CreatedAt = 2, Permissions = ["console:install"] });
+        Assert.Equal(["n"], (await Store().GetTokensAsync()).Select(t => t.Id));
+        Assert.Equal(["n"], (await Store().GetTokensAsync()).Select(t => t.Id));
     }
 }
