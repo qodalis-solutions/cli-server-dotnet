@@ -23,6 +23,9 @@ public static partial class CliSecretConstants
 
     public const int MaxPathLength = 200;
 
+    /// <summary>The words of the routes of the API: no new secret's name starts with one as its first segment (<c>folders/x</c>), nor is one a name by itself.</summary>
+    public static readonly IReadOnlyList<string> ReservedFirstSegments = ["folders", "environments", "overview", "import", "export", "restore", "generate", "-"];
+
     /// <summary>One-segment names the vault does not create: they are routes of the API (<c>GET /secrets/status</c>).</summary>
     public static readonly IReadOnlyList<string> ReservedNames = ["status", "folders", "overview", "generate", "migrate", "rekey", "import", "export", "restore"];
 

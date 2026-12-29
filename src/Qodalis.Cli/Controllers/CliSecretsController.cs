@@ -330,6 +330,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             var names = body["names"] is JsonArray n ? n.Select(x => x!.GetValue<string>()).ToList() : null;
             var result = await CliSecretsTransferPlans.ApplyAsync(View, plan!, names);
             api.AuditQuietly("secrets.import", $"{result.Created} created, {result.Updated} updated, {result.Same} unchanged{folder}{env}");
+            api.AuditWrittenItemsQuietly("secrets.import.item", result);
             return Json(result.ToJson());
         }
         catch (CliSecretException e)
@@ -361,6 +362,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             try
             {
                 await api.AuditAsync("secrets.export", $"{items.Count} secret(s){(skipped > 0 ? $", {skipped} unreadable left out" : "")}{(paths is { Count: > 0 } ? $", paths {string.Join(' ', paths)}" : "")}{(withHistory ? ", with history" : "")}");
+                await CliSecretsApi.AuditTransferItemsAsync(api.AuditAsync, "secrets.export.item", items.Select(i => (i.Name, i.Environment, "exported")));
             }
             catch (Exception)
             {
@@ -440,6 +442,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
             if (error != null) return error;
             var result = await CliSecretsTransferPlans.ApplyAsync(View, plan!, names);
             api.AuditQuietly("secrets.restore.file", $"{result.Created} created, {result.Updated} overwritten, {result.Same} unchanged");
+            api.AuditWrittenItemsQuietly("secrets.restore.file.item", result);
             var o = result.ToJson();
             o["historyRestored"] = false;
             return Json(o);
@@ -1099,13 +1102,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
                 }
                 if (kind != "usage")
                 {
-                    foreach (var e in await api.AuditEntriesAsync(name))
-                    {
-                        var details = e.Details ?? "";
-                        if (CliSecretsApi.SecretOfAudit(e) != name) continue;
-                        var at = CliSecretExpiry.Iso(e.Timestamp);
-                        items.Add((at, new JsonObject { ["kind"] = "audit", ["at"] = at, ["event"] = e.Event, ["actor"] = e.Actor ?? e.Username, ["details"] = details }));
-                    }
+                    items.AddRange(await api.SecretAuditActivityAsync(name, api.Person()));
                 }
                 var ordered = items.OrderByDescending(i => i.At, StringComparer.Ordinal).ToList();
                 var from = (apage - 1) * asize;

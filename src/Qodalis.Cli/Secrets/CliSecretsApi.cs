@@ -104,10 +104,11 @@ public sealed class CliSecretsApi
         var userId = _caller()?.UserId;
         // The secret an entry is about is a field of its own, so the activity of a secret never has to guess it from the text
         var secret = SecretOfDetails(eventName, details);
+        var folders = secret == null ? FoldersOfDetails(eventName, details) : [];
         await store.LogAsync(new AuditEntry
         {
             Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Event = eventName, Username = actor, UserId = userId, Actor = actor, ActorId = userId, Details = details,
-            Properties = secret == null ? null : new Dictionary<string, object?> { ["secret"] = secret },
+            Properties = secret != null ? new Dictionary<string, object?> { ["secret"] = secret } : folders.Count > 0 ? new Dictionary<string, object?> { ["folders"] = folders } : null,
         });
     }
 
@@ -127,7 +128,77 @@ public sealed class CliSecretsApi
     }
 
     /// <summary>Events whose details start with the name of the secret they are about (<c>name</c>, <c>name v3</c>, <c>name#field: reason</c>, <c>name: 2 rule(s)</c>).</summary>
-    private static readonly HashSet<string> SecretEvents = ["secrets.create", "secrets.set", "secrets.update", "secrets.delete", "secrets.rotate", "secrets.rules", "secrets.restore", "secrets.version.delete", "secrets.reveal"];
+    private static readonly HashSet<string> SecretEvents = ["secrets.create", "secrets.set", "secrets.update", "secrets.delete", "secrets.rotate", "secrets.rules", "secrets.restore", "secrets.version.delete", "secrets.reveal", "secrets.import.item", "secrets.export.item", "secrets.restore.file.item"];
+
+    /// <summary>
+    /// The folders a folder event changed the rules of, as far as the secrets below them are concerned: a rules change (<c>path (rules)</c>), a delete, and the new path of a rename
+    /// (what is below the old one is below the new one now). A change of the description is none.
+    /// </summary>
+    private static List<string> FoldersOfDetails(string eventName, string details)
+    {
+        switch (eventName)
+        {
+            case "secrets.folder.put": return details.EndsWith(" (rules)", StringComparison.Ordinal) ? [details[..^" (rules)".Length]] : [];
+            case "secrets.folder.delete": return details.Length > 0 ? [details] : [];
+            case "secrets.folder.rename":
+                var m = System.Text.RegularExpressions.Regex.Match(details, @"^.+? -> (.+) \(\d+ renamed\)$");
+                return m.Success ? [m.Groups[1].Value] : [];
+            default: return [];
+        }
+    }
+
+    /// <summary>The folders an audit entry of a folder event is about (its field, or for an older entry its details).</summary>
+    public static IReadOnlyList<string> FoldersOfAudit(AuditEntry entry)
+    {
+        if (entry.Properties != null && entry.Properties.TryGetValue("folders", out var field) && field != null)
+        {
+            switch (field)
+            {
+                case IEnumerable<string> list: return [.. list];
+                case System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Array } je:
+                    return [.. je.EnumerateArray().Where(x => x.ValueKind == System.Text.Json.JsonValueKind.String).Select(x => x.GetString()!)];
+            }
+        }
+        return FoldersOfDetails(entry.Event, entry.Details ?? "");
+    }
+
+    /// <summary>
+    /// The audit part of the activity of a secret: the entries about it, and the rule changes of the folders above it, marked <c>inherited</c> with the folder, for a caller who may read
+    /// that folder.
+    /// </summary>
+    public async Task<List<(string At, JsonObject Item)>> SecretAuditActivityAsync(string name, CliSecretPerson person)
+    {
+        var items = new List<(string At, JsonObject Item)>();
+        (string, JsonObject) Item(AuditEntry e, string? folder)
+        {
+            var at = CliSecretExpiry.Iso(e.Timestamp);
+            var o = new JsonObject { ["kind"] = "audit", ["at"] = at, ["event"] = e.Event, ["actor"] = e.Actor ?? e.Username, ["details"] = e.Details ?? "" };
+            if (folder != null) { o["inherited"] = true; o["folder"] = folder; }
+            return (at, o);
+        }
+        foreach (var e in await AuditEntriesAsync(name))
+            if (SecretOfAudit(e) == name) items.Add(Item(e, null));
+        var parts = CliSecretRuleKinds.SplitKey(name).Name.Split('/');
+        for (var i = 1; i < parts.Length; i++)
+        {
+            var folder = string.Join('/', parts.Take(i));
+            if (!Vault!.PermitFolder(folder, person, CliSecretRuleKinds.Read).Allowed) continue;
+            foreach (var e in await AuditEntriesAsync(folder))
+                if (FoldersOfAudit(e).Contains(folder)) items.Add(Item(e, folder));
+        }
+        return items;
+    }
+
+    /// <summary>One entry per secret an import or a restore wrote (a create or an update), written without waiting.</summary>
+    public void AuditWrittenItemsQuietly(string eventName, CliSecretTransferResult result) =>
+        _ = AuditTransferItemsAsync((e, d) => { AuditQuietly(e, d); return Task.CompletedTask; }, eventName,
+            result.Items.Where(i => i.Action is "create" or "update").Select(i => (i.Name, i.Environment, i.Action == "create" ? "created" : eventName == "secrets.restore.file.item" ? "overwritten" : "updated")));
+
+    /// <summary>One audit entry per secret an import, an export or a restore took (<c>name created</c>), so the activity of a secret shows it.</summary>
+    public static async Task AuditTransferItemsAsync(Func<string, string, Task> write, string eventName, IEnumerable<(string Name, string? Environment, string What)> items)
+    {
+        foreach (var i in items) await write(eventName, $"{CliSecretRuleKinds.KeyOf(i.Name, i.Environment)} {i.What}");
+    }
 
     /// <summary>The name at the start of the details of an event of <see cref="SecretEvents"/>: up to the first space, without a <c>#field</c> or a closing <c>:</c>.</summary>
     private static string? SecretOfDetails(string eventName, string details)

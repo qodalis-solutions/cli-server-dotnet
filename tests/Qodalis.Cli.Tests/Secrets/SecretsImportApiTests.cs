@@ -32,7 +32,7 @@ public sealed class SecretsImportApiTests : IAsyncLifetime
         var raw = await res.Content.ReadAsStringAsync();
         var body = JsonDocument.Parse(raw).RootElement;
         Assert.Equal(
-            ["""{"name":"prod/db-host","action":"update","type":"text","fields":[]}""", """{"name":"prod/db-password","action":"create","type":"text","fields":[]}""", """{"name":"prod/api-key","action":"same","type":"text","fields":[]}""", """{"name":"(line 4)","action":"invalid","reason":"not KEY=value","type":"text","fields":[]}"""],
+            ["""{"name":"prod/db-host","originalName":"DB_HOST","action":"update","type":"text","fields":[]}""", """{"name":"prod/db-password","originalName":"DB_PASSWORD","action":"create","type":"text","fields":[]}""", """{"name":"prod/api-key","originalName":"API_KEY","action":"same","type":"text","fields":[]}""", """{"name":"(line 4)","action":"invalid","reason":"not KEY=value","type":"text","fields":[]}"""],
             body.GetProperty("items").EnumerateArray().Select(r => r.GetRawText()));
         Assert.Equal("""{"create":1,"update":1,"same":1,"invalid":1}""", body.GetProperty("counts").GetRawText());
         foreach (var v in new[] { "db.example.com", "s3cr3t-pass word", "key-1234567890", "old.example.com", "BROKEN" }) Assert.DoesNotContain(v, raw);
@@ -88,7 +88,7 @@ public sealed class SecretsImportApiTests : IAsyncLifetime
         Assert.Equal(1, body.GetProperty("updated").GetInt32());
         Assert.Equal(1, body.GetProperty("same").GetInt32());
         Assert.Equal(
-            ["""{"name":"prod/db-host","action":"update"}""", """{"name":"prod/db-password","action":"create"}""", """{"name":"prod/api-key","action":"same"}"""],
+            ["""{"name":"prod/db-host","originalName":"DB_HOST","action":"update"}""", """{"name":"prod/db-password","originalName":"DB_PASSWORD","action":"create"}""", """{"name":"prod/api-key","originalName":"API_KEY","action":"same"}"""],
             body.GetProperty("items").EnumerateArray().Select(r => r.GetRawText()));
         Assert.Equal("db.example.com", _h.Vault.Get("prod/db-host"));
         Assert.Equal("s3cr3t-pass word", _h.Vault.Get("prod/db-password"));

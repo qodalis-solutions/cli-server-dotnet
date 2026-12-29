@@ -199,7 +199,8 @@ public sealed class SecretsExpiryApiTests : IAsyncLifetime
         Assert.NotEmpty(queries);
         foreach (var q in queries)
         {
-            Assert.Equal("prod/db", q.Q);
+            // the secret, and the folders above it (their rule changes are part of its activity)
+            Assert.Contains(q.Q, new[] { "prod/db", "prod" });
             Assert.NotNull(q.Limit);
             Assert.True(q.Limit <= 500);
         }
