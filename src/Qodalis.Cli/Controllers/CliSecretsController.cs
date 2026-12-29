@@ -23,6 +23,7 @@ internal sealed class CliNoStoreAttribute : ActionFilterAttribute
 /// </summary>
 [ApiController]
 [CliNoStore]
+[CliDuplicateKeyFilter]
 [Route("api/v1/qcli/secrets")]
 public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
 {
@@ -76,7 +77,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
         {
             using var reader = new StreamReader(Request.Body);
             var text = await reader.ReadToEndAsync();
-            return string.IsNullOrWhiteSpace(text) ? [] : JsonNode.Parse(text) as JsonObject;
+            return CliBodyKeys.ParseObject(text);
         }
         catch (JsonException)
         {

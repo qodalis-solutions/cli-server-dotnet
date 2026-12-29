@@ -14,6 +14,7 @@ namespace Qodalis.Cli.Controllers;
 /// </summary>
 [ApiController]
 [CliNoStore]
+[CliDuplicateKeyFilter]
 [Route("api/v1/qcli/connections")]
 public sealed class CliConnectionsController(CliConnectionsApi api) : ControllerBase
 {
@@ -60,7 +61,7 @@ public sealed class CliConnectionsController(CliConnectionsApi api) : Controller
         {
             using var reader = new StreamReader(Request.Body);
             var text = await reader.ReadToEndAsync();
-            return string.IsNullOrWhiteSpace(text) ? [] : JsonNode.Parse(text) as JsonObject;
+            return CliBodyKeys.ParseObject(text);
         }
         catch (JsonException)
         {

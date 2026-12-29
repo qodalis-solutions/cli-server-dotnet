@@ -27,7 +27,9 @@ public sealed class CliSecretUsageStore : IDisposable
     private readonly Func<long> _now;
     private readonly object _lock = new();
     private readonly Dictionary<string, Dictionary<string, Entry>> _data = [];
+    private readonly object _flushLock = new();
     private bool _dirty;
+    private long _changes;
     private Timer? _timer;
 
     /// <param name="file">Where the counters are flushed to (<c>&lt;dataDir&gt;/secrets-usage.json</c>); null keeps them in memory.</param>
@@ -87,6 +89,7 @@ public sealed class CliSecretUsageStore : IDisposable
             entry.LastUsedAt = iso;
             entry.PerDay[day] = entry.PerDay.GetValueOrDefault(day) + 1;
             _dirty = true;
+            _changes++;
         }
     }
 
@@ -119,6 +122,7 @@ public sealed class CliSecretUsageStore : IDisposable
             if (!_data.Remove(from, out var entry)) return;
             _data[to] = entry;
             _dirty = true;
+            _changes++;
         }
     }
 
@@ -126,7 +130,11 @@ public sealed class CliSecretUsageStore : IDisposable
     {
         lock (_lock)
         {
-            if (_data.Remove(name)) _dirty = true;
+            if (_data.Remove(name))
+            {
+                _dirty = true;
+                _changes++;
+            }
         }
     }
 
@@ -134,10 +142,18 @@ public sealed class CliSecretUsageStore : IDisposable
     public void Flush()
     {
         if (_file == null) return;
+        // One flush at a time (the minute timer and Stop); what is recorded while it writes keeps the file marked as changed
+        lock (_flushLock) FlushLocked();
+    }
+
+    private void FlushLocked()
+    {
         List<string> names;
+        long seen;
         lock (_lock)
         {
             if (!_dirty) return;
+            seen = _changes;
             names = [.. _data.Keys];
         }
         var items = new JsonObject();
@@ -157,11 +173,14 @@ public sealed class CliSecretUsageStore : IDisposable
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
-            var tmp = _file + ".tmp";
+            var tmp = $"{_file}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
             File.WriteAllText(tmp, new JsonObject { ["format"] = 1, ["items"] = items }.ToJsonString());
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             File.Move(tmp, _file, true);
-            lock (_lock) _dirty = false;
+            lock (_lock)
+            {
+                if (_changes == seen) _dirty = false;
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
