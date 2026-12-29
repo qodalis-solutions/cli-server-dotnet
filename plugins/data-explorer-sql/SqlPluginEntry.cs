@@ -7,11 +7,10 @@ using Qodalis.Cli.Plugins;
 namespace Qodalis.Cli.Plugin.DataExplorer.Sql;
 
 /// <summary>
-/// The SQLite source installed from the Console (or <c>cli.AddPlugin&lt;SqlPluginEntry&gt;(new { ... })</c>): one source of the
-/// data explorer (<c>/api/qcli/data-explorer</c>, the Console's Data explorer page, the <c>data_*</c> MCP tools), its
-/// connection as settings (secrets kept server-side, never returned), read-only by default. Nothing is added until it
-/// is configured (the plugin is <c>needs-configuration</c> until then); a change applies after a restart. Loads after
-/// the data explorer's own entry.
+/// The SQLite source type of the data explorer, installed from the Console (or <c>cli.AddPlugin&lt;SqlPluginEntry&gt;()</c>). It registers a source type and a connection tester and has no settings: the
+/// sources themselves are made in the Console or with <c>data sources add</c>, each on a connection by name. The settings it had (one source) are converted once into a connection and a stored source of the
+/// same name, and code options (<c>new { ... }</c> under the old keys) become a code connection and a code source. Loads after the data explorer's own entry.
+/// A SQLite install whose old settings named another engine (<c>postgres</c> or <c>mysql</c>, a settings file of an older version) is not converted: those engines have their own plugins.
 /// </summary>
 public sealed class SqlPluginEntry : ICliPluginEntry
 {
@@ -21,28 +20,38 @@ public sealed class SqlPluginEntry : ICliPluginEntry
     /// </summary>
     public IReadOnlyDictionary<string, string>? Optional => new Dictionary<string, string> { ["data-explorer"] = "*" };
 
-    /// <summary>What the source is: its defaults, connection settings and provider.</summary>
-    public static CliDataExplorerSourceSpec Spec(CliPluginContext? context = null) => new()
+    /// <summary>Its settings: none. A source is made in the Console or with <c>data sources add</c> and names a connection.</summary>
+    public static IReadOnlyList<CliConfigSettingDefinition> Settings => [];
+
+    /// <summary>What opens a source on a SQLite connection.</summary>
+    public static DataExplorerSourceType SourceType { get; } = new()
     {
-        Name = "sql",
-        Description = "SQLite database",
+        Type = "sqlite",
+        Title = "SQLite",
+        ConnectionTypes = ["sqlite"],
         Language = DataExplorerLanguage.Sql,
         Dialect = DataExplorerDialect.Sqlite,
-        OutputFormat = DataExplorerOutputFormat.Table,
-        Connection =
-        [
-            new()
-            {
-                Key = "filename", Label = "SQLite file", Description = "The SQLite database file (relative paths from the plugin's data directory)",
-                Type = CliConfigEntryTypes.String, Default = "data.db", RequiresRestart = true, Validation = new CliConfigValidation { Required = true, Max = 500 },
-            },
-        ],
-        Create = settings => new SqlDataExplorerProvider($"Data Source={(Path.IsPathRooted(settings.Text("filename")) ? settings.Text("filename") : Path.Combine(context?.DataDir ?? ".", settings.Text("filename")))}"),
+        Kind = DataExplorerKind.Relational,
+        DefaultOutputFormat = DataExplorerOutputFormat.Table,
+        Create = (connection, _) => new SqlDataExplorerProvider(connection.ConnectionString ?? $"Data Source={connection.Text("file")}"),
+        Check = provider => CliDataExplorerSourceTypes.ProbeProviderAsync(provider, SourceType!, "SELECT sqlite_version()"),
     };
 
-    /// <summary>Its settings (the marketplace's <c>config</c>; code options of the same keys are their defaults).</summary>
-    public static IReadOnlyList<CliConfigSettingDefinition> Settings => CliPluginDataExplorerExtensions.SourceSettings(Spec());
+    /// <summary>What the per-plugin upgrade converts: the old keys of the one source this plugin used to be.</summary>
+    public static CliLegacySourceDeclaration LegacySource { get; } = new()
+    {
+        NameFrom = "name",
+        NameDefault = "sql",
+        DescriptionFrom = "description",
+        Options = new Dictionary<string, string> { ["readOnly"] = "readOnly", ["timeoutMs"] = "timeoutMs", ["maxRows"] = "maxRows" },
+        OtherEngines = new Dictionary<string, string>
+        {
+            ["postgres"] = "Qodalis.Cli.Plugin.DataExplorer.Postgres",
+            ["mysql"] = "Qodalis.Cli.Plugin.DataExplorer.Mysql",
+        },
+        Connection = new CliConnectionLegacy { TypeFrom = "type", TypeDefault = "sqlite", NameFrom = "name", Extra = new Dictionary<string, string> { ["filename"] = "file" }, FieldDefaults = new Dictionary<string, string> { ["file"] = "data.db" } },
+    };
 
     public void Register(CliPluginContext context) =>
-        context.AddDataExplorerSource("Data explorer: SQLite", "A SQLite source of the data explorer", Spec(context));
+        context.AddDataExplorerSourceType("Data explorer: SQLite", "A SQLite source type of the data explorer", SourceType, LegacySource, "sql", "SQLite database");
 }

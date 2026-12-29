@@ -210,6 +210,34 @@ public sealed class CliConnectionLegacy
     [JsonPropertyName("emptyMeansByType")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? EmptyMeansByType { get; init; }
 }
 
+/// <summary>
+/// What a data explorer provider plugin converts when it moves from settings (one source: its name, a connection string, readOnly, timeoutMs, maxRows) to source types: the connection
+/// the old keys described becomes a connection (<see cref="Connection"/>) and the rest a stored source that keeps the old name, once, in the per-plugin upgrade.
+/// </summary>
+public sealed class CliLegacySourceDeclaration
+{
+    /// <summary>The old key that held the source's name.</summary>
+    public required string NameFrom { get; init; }
+
+    /// <summary>The name when the old key holds nothing (the old setting's default).</summary>
+    public string? NameDefault { get; init; }
+
+    /// <summary>The old key that held the description.</summary>
+    public string? DescriptionFrom { get; init; }
+
+    /// <summary>Old key to source field (<c>readOnly</c>, <c>timeoutMs</c>, <c>maxRows</c>).</summary>
+    public IReadOnlyDictionary<string, string> Options { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>How the old keys become a connection (the same declaration a <c>connection</c> setting has).</summary>
+    public CliConnectionLegacy? Connection { get; init; }
+
+    /// <summary>
+    /// .NET only: old values of the type key (<see cref="CliConnectionLegacy.TypeFrom"/>) this plugin does not serve, by value, with the package that does (an old SQLite plugin settings file
+    /// that named <c>postgres</c>): such an install is left as it is with a warning, never converted.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? OtherEngines { get; init; }
+}
+
 /// <summary>What a stored <c>connection</c> value stands for now (<c>resolved</c> of the config API entry).</summary>
 public sealed record CliConfigResolvedConnection(
     [property: JsonPropertyName("name")] string Name,

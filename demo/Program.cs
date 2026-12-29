@@ -204,6 +204,10 @@ builder.Services
         // so `data saved ...`, the Console's saved queries and the 18 `data_*` MCP tools work as on the other servers
         cli.AddPlugin<Qodalis.Cli.Plugins.DataExplorerPluginEntry>();
 
+        // A connection for stored sources: the SQLite provider plugin registers the source type, then `data sources add demo --connection demo-file` (or the Console) makes a source on it that holds no address
+        cli.AddPlugin<Qodalis.Cli.Plugin.DataExplorer.Sql.SqlPluginEntry>();
+        cli.AddConnection("demo-file", "sqlite", settings: new System.Text.Json.Nodes.JsonObject { ["file"] = "./demo.db" }, description: "The demo SQLite file");
+
         cli.AddDataExplorerSql("Data Source=demo.db", options =>
         {
             options.Name = "demo-sqlite";

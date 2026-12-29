@@ -128,6 +128,12 @@ public sealed class CliPluginSettingsOptions
 
     /// <summary>Its own store (the host's store for the provider id still wins, else the server's default store).</summary>
     public ICliConfigStore? Store { get; init; }
+
+    /// <summary>
+    /// For a data explorer provider plugin that used to be one source made of settings: the old keys, converted once into a connection and a stored source of the same name by the per-plugin
+    /// upgrade (the plugin itself has no settings any more).
+    /// </summary>
+    public CliLegacySourceDeclaration? LegacySource { get; init; }
 }
 
 /// <summary>What the server hands a plugin's <see cref="ICliPluginEntry.Register"/>.</summary>

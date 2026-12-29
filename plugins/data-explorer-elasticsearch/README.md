@@ -73,12 +73,17 @@ The package declares an entry point (`ElasticsearchPluginEntry`, plugin id `data
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<ElasticsearchPluginEntry>(new { name = "app" });
+cli.AddPlugin<ElasticsearchPluginEntry>();
 ```
 
-Its settings (config provider `data-explorer-elasticsearch` unless noted; code options are their defaults, saved settings override them):
-`name`, `description`, `node` (required secret), `readOnly` (default true), `timeoutMs`, `maxRows`; order Source (70), after the data explorer entry; no source is added until it is configured. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-console).
+It registers the source type `elasticsearch` and a connection tester for `elasticsearch` connections, and has no settings of its own: a source is made in the Console (Data explorer, Sources) or with
+`data sources add <name> --connection <connection>` and names a **connection** (Connections page, `connections add`), which holds the address and the credential; the source holds neither
+(read-only unless `--read-write`, `--max-rows`, `--timeout`). `data sources types|list|set|rm` manage them and `POST /api/qcli/data-explorer/admin/sources` is the same API (permission
+`data:admin`). Order Source (70), after the data explorer entry; see [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
+
+The one source the older settings of this plugin described (Elasticsearch) is converted once, at the first start, into a connection and a stored source of the same name. Options given in code
+(`cli.AddPlugin<ElasticsearchPluginEntry>(new { ... })`) still work: they become a connection of origin `code` and a read-only source of origin `code`, with a deprecation warning; declare a connection with
+`cli.AddConnection(...)` instead.
 
 Access (Elasticsearch, no diagram): `DescribeAccessAsync` reads `_security/_authenticate` and, for the listed indices and some cluster privileges, `_security/user/_has_privileges`. A cluster without security (400, 404 or 405 from `_authenticate`) is named `(security disabled)` and may do everything. `read` is `all` when `read` holds on every listed index, `some` on part; `write` follows `write` the same way; `ddl` is `yes` with `create_index`, `delete_index` or `manage` on an index or `manage` on the cluster; `admin` is `yes` with the cluster privileges `all`, `manage` or `manage_security`; the `superuser` role is everything.
 

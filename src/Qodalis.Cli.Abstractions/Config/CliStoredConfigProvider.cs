@@ -398,6 +398,9 @@ public class CliStoredConfigProvider : ICliConfigProvider, ICliConfigWriter, ICl
 
     private readonly Dictionary<string, JsonNode> _runtimeDefaults = [];
 
+    /// <summary>The old source of a data explorer provider plugin the per-plugin upgrade converts into a connection and a stored source (set by the server from the plugin's settings options).</summary>
+    public CliLegacySourceDeclaration? LegacySource { get; set; }
+
     /// <summary>The default of a setting for this run only (nothing is stored): the old code options a plugin turned into a code connection.</summary>
     public CliStoredConfigProvider SetRuntimeDefault(string sectionId, string key, JsonNode value)
     {

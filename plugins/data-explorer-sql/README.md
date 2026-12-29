@@ -46,12 +46,17 @@ The package declares an entry point (`SqlPluginEntry`, plugin id `data-explorer-
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<SqlPluginEntry>(new { name = "app" });
+cli.AddPlugin<SqlPluginEntry>();
 ```
 
-Its settings (config provider `data-explorer-sql` unless noted; code options are their defaults, saved settings override them):
-`name`, `description`, `filename` (relative to the plugin's data folder), `readOnly` (default true), `timeoutMs`, `maxRows`; order Source (70), after the data explorer entry; no source is added until it is configured. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
-[Server plugins](../../README.md#server-plugins-from-code-or-the-console).
+It registers the source type `sqlite` and a connection tester for `sqlite` connections, and has no settings of its own: a source is made in the Console (Data explorer, Sources) or with
+`data sources add <name> --connection <connection>` and names a **connection** (Connections page, `connections add`), which holds the address and the credential; the source holds neither
+(read-only unless `--read-write`, `--max-rows`, `--timeout`). `data sources types|list|set|rm` manage them and `POST /api/qcli/data-explorer/admin/sources` is the same API (permission
+`data:admin`). Order Source (70), after the data explorer entry; see [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
+
+The one source the older settings of this plugin described (SQLite) is converted once, at the first start, into a connection and a stored source of the same name. Options given in code
+(`cli.AddPlugin<SqlPluginEntry>(new { ... })`) still work: they become a connection of origin `code` and a read-only source of origin `code`, with a deprecation warning; declare a connection with
+`cli.AddConnection(...)` instead.
 
 Reports its `dialect` (`sqlite`) in the data explorer's source list (`DataExplorerProviderOptions.Dialect`).
 
