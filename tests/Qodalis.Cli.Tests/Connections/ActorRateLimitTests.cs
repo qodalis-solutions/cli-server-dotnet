@@ -44,4 +44,21 @@ public sealed class ActorRateLimitTests
         limit.Sweep();
         Assert.Equal(0, limit.Size);
     }
+
+    [Fact]
+    public void RetryAfterMs_IsZeroWithASlotFree_AndTheTimeUntilTheOldestSlotLeavesTheWindow()
+    {
+        var now = 1_000L;
+        var limit = new CliActorRateLimit(2, TimeSpan.FromSeconds(10), () => now);
+        Assert.Equal(0, limit.RetryAfterMs("a"));
+        limit.Reserve("a");
+        now += 3_000;
+        limit.Reserve("a");
+        Assert.Equal(7_000, limit.RetryAfterMs("a"));
+        now += 6_999;
+        Assert.Equal(1, limit.RetryAfterMs("a"));
+        now += 1;
+        Assert.Equal(0, limit.RetryAfterMs("a"));
+        Assert.Equal(0, limit.RetryAfterMs("nobody"));
+    }
 }

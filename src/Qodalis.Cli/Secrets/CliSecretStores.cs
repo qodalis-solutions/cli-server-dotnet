@@ -12,19 +12,70 @@ public static class CliSecretRecordJson
 {
     private static readonly JsonSerializerOptions Compact = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
+    private static readonly HashSet<string> Known =
+    [
+        "name", "description", "owner", "managed", "version", "createdAt", "updatedAt", "rotatedAt", "kid", "wrappedKey", "value", "format", "type", "fields",
+        "certificate", "file", "expiresAt", "rotateEveryDays", "onExpiry", "versionBy", "versionComment", "history",
+    ];
+
     public static JsonObject ToJson(CliSecretRecord record)
     {
-        var json = new JsonObject { ["name"] = record.Name };
-        if (record.Description != null) json["description"] = record.Description;
-        json["owner"] = record.Owner;
-        json["managed"] = record.Managed;
-        json["version"] = record.Version;
-        json["createdAt"] = record.CreatedAt;
-        json["updatedAt"] = record.UpdatedAt;
-        json["rotatedAt"] = record.RotatedAt;
-        json["kid"] = record.Kid;
-        json["wrappedKey"] = record.WrappedKey;
-        json["value"] = record.Value;
+        JsonObject json;
+        if (record.Format == null)
+        {
+            // A first-round record is written as it was (until its first change makes it a second-round one)
+            json = new JsonObject { ["name"] = record.Name };
+            if (record.Description != null) json["description"] = record.Description;
+            json["owner"] = record.Owner;
+            json["managed"] = record.Managed;
+            json["version"] = record.Version;
+            json["createdAt"] = record.CreatedAt;
+            json["updatedAt"] = record.UpdatedAt;
+            json["rotatedAt"] = record.RotatedAt;
+            json["kid"] = record.Kid;
+            json["wrappedKey"] = record.WrappedKey;
+            json["value"] = record.Value;
+        }
+        else
+        {
+            json = new JsonObject
+            {
+                ["name"] = record.Name,
+                ["owner"] = record.Owner,
+                ["managed"] = record.Managed,
+                ["createdAt"] = record.CreatedAt,
+                ["updatedAt"] = record.UpdatedAt,
+                ["format"] = record.Format,
+                ["type"] = record.Type ?? CliSecretTypes.Text,
+            };
+            if (record.Description != null) json["description"] = record.Description;
+            if (record.ExpiresAt != null) json["expiresAt"] = record.ExpiresAt;
+            if (record.RotateEveryDays != null) json["rotateEveryDays"] = record.RotateEveryDays;
+            if (record.OnExpiry != null) json["onExpiry"] = record.OnExpiry;
+            json["version"] = record.Version;
+            json["rotatedAt"] = record.RotatedAt;
+            json["kid"] = record.Kid;
+            json["wrappedKey"] = record.WrappedKey;
+            json["value"] = record.Value;
+            json["fields"] = new JsonArray((record.Fields ?? []).Select(f => (JsonNode?)JsonValue.Create(f)).ToArray());
+            if (record.Certificate is { } c)
+                json["certificate"] = new JsonObject { ["subject"] = c.Subject, ["issuer"] = c.Issuer, ["notBefore"] = c.NotBefore, ["notAfter"] = c.NotAfter, ["fingerprint256"] = c.Fingerprint256 };
+            if (record.File is { } f) json["file"] = new JsonObject { ["fileName"] = f.FileName, ["contentType"] = f.ContentType, ["size"] = f.Size };
+            if (record.VersionBy != null) json["versionBy"] = record.VersionBy;
+            if (record.VersionComment != null) json["versionComment"] = record.VersionComment;
+            if (record.History is { Count: > 0 } history) json["history"] = new JsonArray(history.Select(h => (JsonNode?)HistoryJson(h)).ToArray());
+        }
+        if (record.Extra != null)
+            foreach (var (key, value) in record.Extra) json[key] = value?.DeepClone();
+        return json;
+    }
+
+    private static JsonObject HistoryJson(CliSecretHistoryEntry h)
+    {
+        var json = new JsonObject { ["version"] = h.Version, ["kid"] = h.Kid, ["wrappedKey"] = h.WrappedKey, ["value"] = h.Value, ["createdAt"] = h.CreatedAt };
+        if (h.CreatedBy != null) json["createdBy"] = h.CreatedBy;
+        if (h.Comment != null) json["comment"] = h.Comment;
+        json["fields"] = new JsonArray(h.Fields.Select(f => (JsonNode?)JsonValue.Create(f)).ToArray());
         return json;
     }
 
@@ -32,19 +83,25 @@ public static class CliSecretRecordJson
 
     private static string? Text(JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
+    private static long Whole(JsonNode? n)
+    {
+        if (n is JsonValue v && (v.TryGetValue<long>(out var l) || (v.TryGetValue<double>(out var d) && (l = (long)d) == d))) return l;
+        return 0;
+    }
+
+    private static List<string> Names(JsonNode? n) => n is JsonArray a ? [.. a.OfType<JsonValue>().Select(v => v.TryGetValue<string>(out var s) ? s : null).OfType<string>()] : [];
+
     /// <summary>The record in <paramref name="node"/>; null when it is not an object with a string name.</summary>
     public static CliSecretRecord? FromJson(JsonNode? node)
     {
         if (node is not JsonObject o || Text(o, "name") is not { } name) return null;
-        long version = 0;
-        if (o["version"] is JsonValue v && (v.TryGetValue<long>(out var l) || (v.TryGetValue<double>(out var d) && (l = (long)d) == d))) version = l;
-        return new CliSecretRecord
+        var record = new CliSecretRecord
         {
             Name = name,
             Description = Text(o, "description"),
             Owner = Text(o, "owner"),
             Managed = o["managed"] is JsonValue m && m.TryGetValue<bool>(out var b) && b,
-            Version = version,
+            Version = Whole(o["version"]),
             CreatedAt = Text(o, "createdAt") ?? string.Empty,
             UpdatedAt = Text(o, "updatedAt") ?? string.Empty,
             RotatedAt = Text(o, "rotatedAt") ?? string.Empty,
@@ -52,6 +109,27 @@ public static class CliSecretRecordJson
             WrappedKey = Text(o, "wrappedKey") ?? string.Empty,
             Value = Text(o, "value") ?? string.Empty,
         };
+        if (o["format"] != null) record.Format = (int)Whole(o["format"]);
+        if (Text(o, "type") is { } type) record.Type = type;
+        if (o["fields"] is JsonArray) record.Fields = Names(o["fields"]);
+        if (o["certificate"] is JsonObject c)
+            record.Certificate = new CliSecretCertificateInfo(Text(c, "subject") ?? "", Text(c, "issuer") ?? "", Text(c, "notBefore") ?? "", Text(c, "notAfter") ?? "", Text(c, "fingerprint256") ?? "");
+        if (o["file"] is JsonObject f) record.File = new CliSecretFileInfo(Text(f, "fileName") ?? "", Text(f, "contentType") ?? "", Whole(f["size"]));
+        record.ExpiresAt = Text(o, "expiresAt");
+        if (o["rotateEveryDays"] != null) record.RotateEveryDays = (int)Whole(o["rotateEveryDays"]);
+        record.OnExpiry = Text(o, "onExpiry");
+        record.VersionBy = Text(o, "versionBy");
+        record.VersionComment = Text(o, "versionComment");
+        if (o["history"] is JsonArray history)
+            record.History = [.. history.OfType<JsonObject>().Select(h => new CliSecretHistoryEntry
+            {
+                Version = Whole(h["version"]), Kid = Text(h, "kid") ?? "", WrappedKey = Text(h, "wrappedKey") ?? "", Value = Text(h, "value") ?? "",
+                CreatedAt = Text(h, "createdAt") ?? "", CreatedBy = Text(h, "createdBy"), Comment = Text(h, "comment"), Fields = Names(h["fields"]),
+            })];
+        var extra = new JsonObject();
+        foreach (var (key, value) in o) if (!Known.Contains(key)) extra[key] = value?.DeepClone();
+        if (extra.Count > 0) record.Extra = extra;
+        return record;
     }
 
     public static CliSecretRecord? FromText(string? text)

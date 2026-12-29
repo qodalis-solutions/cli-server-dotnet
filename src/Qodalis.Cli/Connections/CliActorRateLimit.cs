@@ -33,6 +33,18 @@ public sealed class CliActorRateLimit(int max, TimeSpan window, Func<long>? now 
         }
     }
 
+    /// <summary>Milliseconds until the actor has a slot again (0 when it has one now).</summary>
+    public long RetryAfterMs(string key)
+    {
+        lock (_gate)
+        {
+            var at = _now();
+            var recent = (_calls.TryGetValue(key, out var list) ? list : []).Where(t => at - t < window.TotalMilliseconds).ToList();
+            if (recent.Count < max) return 0;
+            return Math.Max(0, (long)(recent[0] + window.TotalMilliseconds - at));
+        }
+    }
+
     /// <summary>Gives a slot back (the call was refused for its input and did not run anything).</summary>
     public void Release(string key, long slot)
     {

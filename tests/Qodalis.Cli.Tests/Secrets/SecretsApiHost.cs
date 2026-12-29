@@ -34,6 +34,7 @@ internal sealed class SecretsApiHost : IAsyncDisposable
     public string Writer { get; private set; } = "";
     public string Revealer { get; private set; } = "";
     public string Nobody { get; private set; } = "";
+    public string Admin { get; private set; } = "";
 
     public CliSecrets Vault => Host.Service<CliSecrets>();
 
@@ -50,6 +51,7 @@ internal sealed class SecretsApiHost : IAsyncDisposable
         h.Reader = await h.Host.UserWithPermissionsAsync(h.Root, "reader", "secrets:read", "commands:execute");
         h.Writer = await h.Host.UserWithPermissionsAsync(h.Root, "writer", "secrets:read", "secrets:write", "commands:execute");
         h.Revealer = await h.Host.UserWithPermissionsAsync(h.Root, "revealer", "secrets:read", "secrets:write", "secrets:reveal", "commands:execute");
+        h.Admin = await h.Host.UserWithPermissionsAsync(h.Root, "secretsadmin", "secrets:read", "secrets:write", "secrets:reveal", "secrets:admin", "commands:execute");
         h.Nobody = await h.Host.UserWithPermissionsAsync(h.Root, "nobody", "commands:execute", "admin:access");
         return h;
     }

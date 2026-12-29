@@ -42,7 +42,7 @@ public sealed class SecretsCommandTests : IAsyncLifetime
         Assert.Equal("secrets", secrets.Module);
         Assert.Equal("Encrypted secrets that settings and connections refer to (the secrets vault)", secrets.Description);
         Assert.Equal(
-            ["list secrets:read", "status secrets:read", "set secrets:write", "rm secrets:write", "reveal secrets:reveal", "migrate secrets:admin", "rekey secrets:admin"],
+            ["list secrets:read", "status secrets:read", "set secrets:write", "rm secrets:write", "reveal secrets:reveal", "versions secrets:read", "restore secrets:write", "migrate secrets:admin", "rekey secrets:admin"],
             secrets.Processors!.Select(p => $"{p.Command} {string.Join(",", p.RequiredPermissions!)}"));
     }
 
@@ -93,7 +93,7 @@ public sealed class SecretsCommandTests : IAsyncLifetime
         var (_, _, body) = await Structured("secrets list --owner plug", _h.Reader);
         var blocks = body.GetProperty("outputs").Deserialize<List<Qodalis.Cli.Models.CliServerOutput>>(OutputV2VectorTests.Json)!;
         var table = Assert.Single(blocks.OfType<Qodalis.Cli.Models.TableOutput>());
-        Assert.Equal(["Name", "Owner", "Managed", "Version", "Rotated", "State", "Description"], table.Headers);
+        Assert.Equal(["Name", "Type", "Owner", "Managed", "Version", "Rotated", "State", "Description"], table.Headers);
         var none = await Run("secrets list --owner none", _h.Reader);
         Assert.Contains("No secrets.", none.Text);
     }

@@ -33,6 +33,11 @@ public sealed class CliSecretsHostOptions
     /// <summary>Where the records are kept; default: the settings store when it is shared (a database), else <see cref="File"/>.</summary>
     public ICliSecretStore? Store { get; set; }
 
+    /// <summary>How many reveals a caller may make in a window (default 30 a minute; every reveal route counts).</summary>
+    public int RevealRateLimitMax { get; set; } = 30;
+
+    public TimeSpan RevealRateLimitWindow { get; set; } = TimeSpan.FromMinutes(1);
+
     /// <summary>The records file of the default store (default <c>QCLI_SECRETS_FILE</c>, else <c>&lt;data dir&gt;/secrets.json</c>).</summary>
     public string? File { get; set; }
 }
@@ -170,9 +175,9 @@ internal sealed class CliLazyPluginSecrets(Func<CliSecrets?> vault, string plugi
 
     private ICliSecrets Started => View ?? throw new InvalidOperationException("the secrets vault is not started yet");
 
-    public Task<string?> GetAsync(string name) => Task.FromResult(Get(name));
+    public Task<string?> GetAsync(string name, string? field = null) => Task.FromResult(Get(name, field));
 
-    public string? Get(string name) => View?.Get(name);
+    public string? Get(string name, string? field = null) => View?.Get(name, field);
 
     public Task<string?> ResolveAsync(string valueOrReference) => Task.FromResult(Resolve(valueOrReference));
 
@@ -184,7 +189,17 @@ internal sealed class CliLazyPluginSecrets(Func<CliSecrets?> vault, string plugi
 
     public Task<CliSecretInfo> SetAsync(string name, string value, CliSecretSetOptions? options = null) => Started.SetAsync(name, value, options);
 
+    public Task<CliSecretInfo> PutAsync(string name, CliSecretPut input) => Started.PutAsync(name, input);
+
     public Task<bool> DeleteAsync(string name) => Started.DeleteAsync(name);
+
+    public Task<CliSecretVersionPage> VersionsAsync(string name, int? page = null, int? size = null) => Started.VersionsAsync(name, page, size);
+
+    public Task<string> RevealVersionAsync(string name, long version, string? field = null) => Started.RevealVersionAsync(name, version, field);
+
+    public Task<CliSecretInfo> RestoreAsync(string name, long version, CliSecretSetOptions? options = null) => Started.RestoreAsync(name, version, options);
+
+    public Task DeleteVersionAsync(string name, long version) => Started.DeleteVersionAsync(name, version);
 
     public IDisposable OnChange(Action<string, CliSecretChange> listener)
     {
@@ -217,7 +232,7 @@ internal sealed class CliLazyPluginSecrets(Func<CliSecrets?> vault, string plugi
 /// <summary>The default <see cref="IFlowSecretService"/>: the flows read <c>secrets.&lt;name&gt;</c> from the vault (a host or plugin that registered its own keeps it).</summary>
 internal sealed class CliVaultFlowSecretService(Func<CliSecrets?> vault) : IFlowSecretService
 {
-    public string? Get(string name) => vault()?.Get(name);
+    public string? Get(string name) => vault()?.Resolve(CliSecretConstants.ReferencePrefix + name);
 }
 
 /// <summary>Starts the vault once the settings store settled: picks the store, loads the records, shares the service, listens for the other copies' changes.</summary>

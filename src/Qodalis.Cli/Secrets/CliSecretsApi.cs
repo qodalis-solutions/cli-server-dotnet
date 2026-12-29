@@ -44,6 +44,12 @@ public sealed class CliSecretsApi
     /// <summary>Where the vault keeps its records, as <c>status</c> says it: <c>file</c>, <c>settings-store</c> or <c>custom</c>.</summary>
     public string Backend => _runtime.Backend;
 
+    /// <summary>The limit of the reveal routes per caller (default 30 a minute).</summary>
+    public Qodalis.Cli.Connections.CliActorRateLimit Reveals { get; set; } = new(30, TimeSpan.FromMinutes(1));
+
+    /// <summary>The folder the commands read <c>--file</c> from (<c>&lt;dataDir&gt;/secrets-input</c>); null: no file input.</summary>
+    public string? InputDir { get; set; }
+
     /// <summary>The settings and connections that refer to a secret (none until the settings read from the vault).</summary>
     public Func<string, IReadOnlyList<CliSecretUse>> UsedBy { get; set; } = _ => [];
 
@@ -85,19 +91,29 @@ public sealed class CliSecretsApi
         catch { /* the audit log is best effort here */ }
     }
 
-    /// <summary>A secret as the API shows it (Node's key order).</summary>
+    /// <summary>A secret as the API shows it (the key order of a second-round record; never a value).</summary>
     public static JsonObject InfoJson(CliSecretInfo info)
     {
-        var o = new JsonObject { ["name"] = info.Name };
+        var o = new JsonObject
+        {
+            ["name"] = info.Name,
+            ["owner"] = info.Owner,
+            ["managed"] = info.Managed,
+            ["createdAt"] = info.CreatedAt,
+            ["updatedAt"] = info.UpdatedAt,
+            ["type"] = info.Type,
+        };
         if (info.Description != null) o["description"] = info.Description;
-        o["owner"] = info.Owner;
-        o["managed"] = info.Managed;
         o["version"] = info.Version;
-        o["createdAt"] = info.CreatedAt;
-        o["updatedAt"] = info.UpdatedAt;
         o["rotatedAt"] = info.RotatedAt;
         o["kid"] = info.Kid;
+        o["fields"] = new JsonArray([.. info.Fields.Select(f => (JsonNode?)JsonValue.Create(f))]);
+        if (info.Certificate is { } c)
+            o["certificate"] = new JsonObject { ["subject"] = c.Subject, ["issuer"] = c.Issuer, ["notBefore"] = c.NotBefore, ["notAfter"] = c.NotAfter, ["fingerprint256"] = c.Fingerprint256 };
+        if (info.File is { } f) o["file"] = new JsonObject { ["fileName"] = f.FileName, ["contentType"] = f.ContentType, ["size"] = f.Size };
         o["readable"] = info.Readable;
+        o["onExpiry"] = info.OnExpiry;
+        o["status"] = info.Status;
         return o;
     }
 
