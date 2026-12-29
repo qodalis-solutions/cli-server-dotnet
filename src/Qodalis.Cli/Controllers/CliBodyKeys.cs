@@ -61,6 +61,12 @@ internal static class CliBodyKeys
         return null;
     }
 
+    /// <summary>The cap of a secrets import (and its preview): 2 MB, so its own limit of 1,000,000 characters of content can be reached (Node's <c>importParser</c>).</summary>
+    public const int ImportBodyBytes = 2 * 1024 * 1024;
+
+    /// <summary>The cap of a secrets restore (and its preview): 3 MB, so its own limit of 2,000,000 characters of file can be reached (Node's <c>restoreParser</c>).</summary>
+    public const int RestoreBodyBytes = 3 * 1024 * 1024;
+
     /// <summary>Whether the request says its body is JSON (<c>application/json</c> or <c>+json</c>), the only kind Node's parser reads.</summary>
     public static bool IsJson(HttpRequest request) =>
         Microsoft.Net.Http.Headers.MediaTypeHeaderValue.TryParse(request.ContentType, out var type)
@@ -70,10 +76,10 @@ internal static class CliBodyKeys
     /// The JSON object of a request: read once up to <see cref="DataExplorerRequestReader.MaxBodyBytes"/> (1 MB, as Node's parser; a longer body is
     /// <see cref="DataExplorerBodyTooLarge"/>, 413), only when the content type is JSON (otherwise nothing is read and the body is empty, as in Node).
     /// </summary>
-    public static async Task<JsonObject?> ReadObjectAsync(HttpRequest request, CancellationToken cancellationToken)
+    public static async Task<JsonObject?> ReadObjectAsync(HttpRequest request, CancellationToken cancellationToken, int max = DataExplorerRequestReader.MaxBodyBytes)
     {
         if (!IsJson(request)) return [];
-        return ParseObject(await DataExplorerRequestReader.ReadBoundedAsync(request, cancellationToken));
+        return ParseObject(await DataExplorerRequestReader.ReadBoundedAsync(request, cancellationToken, max));
     }
 
     /// <summary>

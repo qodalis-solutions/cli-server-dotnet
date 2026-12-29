@@ -71,11 +71,11 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
     private IActionResult? Unknown(JsonObject body, params string[] allowed) =>
         CliBodyKeys.Unknown(body, allowed) is { } u ? Bad(u.Message, "invalid", 400, FieldsOf(u.Key, CliBodyKeys.FieldMessage)) : null;
 
-    private async Task<JsonObject?> BodyAsync()
+    private async Task<JsonObject?> BodyAsync(int max = DataExplorerRequestReader.MaxBodyBytes)
     {
         try
         {
-            return await CliBodyKeys.ReadObjectAsync(Request, HttpContext.RequestAborted);
+            return await CliBodyKeys.ReadObjectAsync(Request, HttpContext.RequestAborted, max);
         }
         catch (JsonException)
         {
@@ -294,7 +294,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
 
     private async Task<(CliSecretTransferPlan? Plan, JsonObject? Body, IActionResult? Error)> ImportPlanAsync()
     {
-        var body = await BodyAsync() ?? [];
+        var body = await BodyAsync(CliBodyKeys.ImportBodyBytes) ?? [];
         if (Unknown(body, "format", "content", "folder", "env", "type", "name", "keepNames", "names", "comment") is { } unknownImport) return (null, null, unknownImport);
         if (body["comment"] != null && (!IsString(body["comment"]) || body["comment"]!.GetValue<string>().Length > 200))
             return (null, null, Bad("comment is text of at most 200 characters", "invalid", 400, FieldsOf("comment", "at most 200 characters")));
@@ -386,7 +386,7 @@ public sealed class CliSecretsController(CliSecretsApi api) : ControllerBase
     /// <summary>Opens the file of a restore request; the same answer for a wrong passphrase and for a file that is not one.</summary>
     private async Task<(CliSecretTransferPlan? Plan, string? ExportedAt, List<string>? Names, IActionResult? Error)> OpenRestoreAsync()
     {
-        var body = await BodyAsync() ?? [];
+        var body = await BodyAsync(CliBodyKeys.RestoreBodyBytes) ?? [];
         if (Unknown(body, "file", "content", "passphrase", "names", "comment") is { } unknownRestore) return (null, null, null, unknownRestore);
         // The Console sends the text of the file as `content`
         var file = body["file"] ?? body["content"];
