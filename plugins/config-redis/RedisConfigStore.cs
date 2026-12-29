@@ -408,16 +408,23 @@ public sealed class RedisConfigClient : IRedisConfigClient, IAsyncDisposable, ID
         var connection = await ConnectionAsync();
         var db = connection.GetDatabase(_database ?? -1);
         var renamed = 0;
-        foreach (var endpoint in connection.GetEndPoints())
+        try
         {
-            var server = connection.GetServer(endpoint);
-            if (server.IsReplica) continue;
-            await foreach (var key in server.KeysAsync(db.Database, from + "*", pageSize: 250))
+            foreach (var endpoint in connection.GetEndPoints())
             {
-                var name = (string?)key;
-                if (name == null) continue;
-                if (await db.KeyRenameAsync(key, to + name[from.Length..], When.NotExists)) renamed++;
+                var server = connection.GetServer(endpoint);
+                if (server.IsReplica) continue;
+                await foreach (var key in server.KeysAsync(db.Database, from + "*", pageSize: 250))
+                {
+                    var name = (string?)key;
+                    if (name == null) continue;
+                    if (await db.KeyRenameAsync(key, to + name[from.Length..], When.NotExists)) renamed++;
+                }
             }
+        }
+        catch (RedisServerException)
+        {
+            // A Redis that refuses SCAN or RENAME (a managed service with the commands turned off): the sections of 3.0.0 stay where they are, the server starts
         }
         return renamed;
     });
