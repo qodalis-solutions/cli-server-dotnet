@@ -51,6 +51,10 @@ internal static class CliCoreEvents
         .Add("secrets:changed", "A secret was set or deleted: the other copies read the vault again (the name, never the value)", "Secrets", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
             schema: F("name", "change", "origin"),
             sample: JsonNode.Parse("""{"name":"db:password","change":"set","origin":"instance-1"}""")!.AsObject())
+        // A secret expired, is overdue for rotation or is due soon: once for each change of its state (the name and the state, never the value)
+        .Add("secrets:expiring", "A secret expired, is overdue for rotation or is due soon: published once for each change of its state (the name and the state, never the value)", "Secrets", audience: P("secrets:admin"), triggers: false,
+            schema: F("name", "status", "at"),
+            sample: JsonNode.Parse("""{"name":"prod/db/password","status":"due_soon","at":"2026-12-28T12:00:00.000Z"}""")!.AsObject())
         .Add("connections:changed", "A connection was created, changed, deleted or became the default: the other copies read the connections again (the name, never a value)", "Connections", audience: CliEventAudienceSpec.Internal, triggers: false, history: false,
             schema: F("name", "change", "origin"),
             sample: JsonNode.Parse("""{"name":"main","change":"updated","origin":"instance-1"}""")!.AsObject())

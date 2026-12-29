@@ -146,4 +146,92 @@ public sealed class SecretsCommandTypesTests : IAsyncLifetime
         Assert.True(status.GetProperty("writable").GetBoolean());
         Assert.Equal("file", status.GetProperty("backend").GetString());
     }
+
+    // ---- the second part: rotate, generate, activity, the status filters and the dates of set
+
+    private static string Iso(long ms) => DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
+
+    [Fact]
+    public void DeclaresThePermissionOfRotateGenerateAndActivity()
+    {
+        var secrets = Assert.IsType<CliSecretsCommandProcessor>(Registry.FindProcessor("secrets"));
+        var perms = secrets.Processors!.ToDictionary(p => p.Command, p => string.Join(",", p.RequiredPermissions!));
+        Assert.Equal(("secrets:write", "secrets:write", "secrets:read"), (perms["rotate"], perms["generate"], perms["activity"]));
+    }
+
+    [Fact]
+    public async Task Generate_PrintsAValueAndItsEntropy_JsonHasValueAndEntropyBits_StoresNothing_RefusesABadOption()
+    {
+        var plain = await Run("secrets generate password --length 16 --symbols false", _h.Writer);
+        Assert.Equal(0, plain.ExitCode);
+        Assert.Matches("[A-Za-z0-9]{16}", plain.Text);
+        var json = JsonDocument.Parse((await Run("secrets generate passphrase --words 4 --json", _h.Writer)).Text).RootElement;
+        Assert.Equal(4, json.GetProperty("value").GetString()!.Split('-').Length);
+        Assert.Equal(44, json.GetProperty("entropyBits").GetInt32());
+        Assert.Equal(1, (await Run("secrets generate password --length 2", _h.Writer)).ExitCode);
+        Assert.Equal(1, (await Run("secrets generate bogus", _h.Writer)).ExitCode);
+        Assert.NotEqual(0, (await Run("secrets generate hex", _h.Reader)).ExitCode);
+        Assert.Equal(0, (await _h.Vault.ListAsync(new CliSecretFilter())).Total);
+    }
+
+    [Fact]
+    public async Task Rotate_Generate_MakesANewVersionWithoutPrintingTheValue_FileOrAPromptGivesAValueByHand_AnArgumentNeverDoes()
+    {
+        await _h.Vault.PutAsync("prod/db", new CliSecretPut { Type = "login", Fields = new System.Text.Json.Nodes.JsonObject { ["username"] = "ann", ["password"] = Value } });
+        var gen = await Run("secrets rotate prod/db --generate token --comment quarterly --json", _h.Writer);
+        Assert.Equal(0, gen.ExitCode);
+        var generated = JsonDocument.Parse(gen.Text).RootElement;
+        Assert.Equal(("prod/db", 2), (generated.GetProperty("name").GetString(), generated.GetProperty("version").GetInt32()));
+        Assert.DoesNotContain(_h.Vault.Get("prod/db")!, gen.Text);
+        Assert.Matches("^[A-Za-z0-9_-]{43}$", _h.Vault.Get("prod/db")!);
+        var input = Path.Combine(_h.Dir.Path, "secrets-input");
+        Directory.CreateDirectory(input);
+        File.WriteAllText(Path.Combine(input, "new.txt"), "from-a-file-123");
+        Assert.Equal(0, (await Run("secrets rotate prod/db --file new.txt", _h.Writer)).ExitCode);
+        Assert.Equal("from-a-file-123", _h.Vault.Get("prod/db"));
+        var asked = await OutputCommands.StreamAsync(_h.Host.Client, Registry, "secrets rotate prod/db", _ => "typed-value-123", _h.Writer);
+        Assert.Equal(0, asked.ExitCode);
+        Assert.All(asked.Prompts, p => Assert.Equal("password", p.GetProperty("kind").GetString()));
+        Assert.Equal("typed-value-123", _h.Vault.Get("prod/db"));
+        var noTty = await OutputCommands.StreamAsync(_h.Host.Client, Registry, "secrets rotate prod/db", token: _h.Writer, interactive: false);
+        Assert.Equal(1, noTty.ExitCode);
+        Assert.Equal(1, (await Run("secrets rotate nope --generate hex", _h.Writer)).ExitCode);
+        Assert.NotEqual(0, (await Run("secrets rotate prod/db --generate token", _h.Reader)).ExitCode);
+    }
+
+    [Fact]
+    public async Task Activity_PrintsTheAuditAndTheUsage_ListTakesStatusAndNeverUsed()
+    {
+        await _h.Vault.SetAsync("a/one", "one-value-1111");
+        await _h.Vault.PutAsync("a/two", new CliSecretPut { Value = "two-value-1111", Dates = new CliSecretDates { ExpiresAt = Iso(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 86_400_000), ExpiresAtSet = true } });
+        _h.Vault.Use("flow:nightly").Get("a/one");
+        var act = JsonDocument.Parse((await Run("secrets activity a/one --json", _h.Reader)).Text).RootElement;
+        Assert.Contains(act.GetProperty("items").EnumerateArray(), i => i.GetProperty("kind").GetString() == "usage" && i.GetProperty("consumer").GetString() == "flow:nightly");
+        Assert.Contains("flow:nightly", (await Run("secrets activity a/one", _h.Reader)).Text);
+        Assert.Equal(1, (await Run("secrets activity nope", _h.Reader)).ExitCode);
+        Assert.Equal(1, (await Run("secrets activity a/one --kind nope", _h.Reader)).ExitCode);
+        string[] Names(string text) => [.. JsonDocument.Parse(text).RootElement.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("name").GetString()!)];
+        Assert.Equal(["a/two"], Names((await Run("secrets list --status expired --json", _h.Reader)).Text));
+        Assert.Equal(["a/two"], Names((await Run("secrets list --never-used --json", _h.Reader)).Text));
+        Assert.Equal(1, (await Run("secrets list --status nope", _h.Reader)).ExitCode);
+    }
+
+    [Fact]
+    public async Task Set_TakesExpiresRotateEveryDaysAndOnExpiry_NoneClearsTheDate_ABadOneIsRefused()
+    {
+        var input = Path.Combine(_h.Dir.Path, "secrets-input");
+        Directory.CreateDirectory(input);
+        File.WriteAllText(Path.Combine(input, "v.txt"), "value-from-file-1");
+        var in10 = Iso(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 10 * 86_400_000L);
+        var set = await Run($"secrets set e/one --file v.txt --expires {in10} --rotate-every-days 30 --on-expiry block --json", _h.Writer);
+        Assert.Equal(0, set.ExitCode);
+        var body = JsonDocument.Parse(set.Text).RootElement;
+        Assert.Equal((in10, 30, "block", "due_soon"), (body.GetProperty("expiresAt").GetString(), body.GetProperty("rotateEveryDays").GetInt32(), body.GetProperty("onExpiry").GetString(), body.GetProperty("status").GetString()));
+        Assert.Equal(0, (await Run("secrets set e/one --expires none --rotate-every-days none", _h.Writer)).ExitCode);
+        var info = await _h.Vault.DescribeAsync("e/one");
+        Assert.Equal(("ok", 1L), (info!.Status, info.Version));
+        Assert.Equal(1, (await Run("secrets set e/one --expires yesterday", _h.Writer)).ExitCode);
+        Assert.Equal(1, (await Run("secrets set e/one --rotate-every-days 0", _h.Writer)).ExitCode);
+        Assert.Equal(1, (await Run("secrets set e/one --on-expiry maybe", _h.Writer)).ExitCode);
+    }
 }

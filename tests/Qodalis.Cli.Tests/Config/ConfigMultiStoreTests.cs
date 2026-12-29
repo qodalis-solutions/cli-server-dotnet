@@ -492,9 +492,9 @@ public sealed class ConfigMultiStoreServerTests : IAsyncLifetime
         Assert.Equal(File_, body.GetProperty("defaultStore").GetRawText());
         var stores = body.GetProperty("providers").EnumerateArray().ToDictionary(p => p.GetProperty("id").GetString()!,
             p => p.TryGetProperty("store", out var s) ? s.GetRawText() : null);
-        Assert.Equal(["server", "auth", "host", "cors", "mcp", "jobs", "logs", "console", "console-plugins", "billing", "custom"], stores.Keys);
+        Assert.Equal(["server", "auth", "host", "cors", "secrets", "mcp", "jobs", "logs", "console", "console-plugins", "billing", "custom"], stores.Keys);
         Assert.Equal((null, null, null), (stores["server"], stores["auth"], stores["host"]));
-        Assert.Equal((File_, File_), (stores["cors"], stores["mcp"]));
+        Assert.Equal((File_, File_, File_), (stores["cors"], stores["secrets"], stores["mcp"]));
         Assert.Equal("{\"kind\":\"custom\",\"title\":\"logs-store\",\"detail\":\"logs-store-detail\",\"persistent\":true}", stores["logs"]);
         Assert.Equal(stores["logs"], stores["console"]);
         Assert.Equal((Redis, Redis), (stores["billing"], stores["custom"]));
@@ -569,6 +569,7 @@ public sealed class ConfigMultiStoreServerTests : IAsyncLifetime
             "server  Server  read-only  ",
             "auth  Authentication  read-only  ",
             "cors  CORS  writable  JSON file (app.json, section qcli)",
+            "secrets  Secrets  writable  JSON file (app.json, section qcli)",
             "mcp  MCP  writable  JSON file (app.json, section qcli)",
             "jobs  Jobs  writable  Database (SQLite database qcli-demo.db, table QcliConfig)",
             "logs  Logs  writable  logs-store (logs-store-detail)",

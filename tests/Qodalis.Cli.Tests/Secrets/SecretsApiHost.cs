@@ -18,7 +18,14 @@ internal sealed class SecretsApiHost : IAsyncDisposable
 
         public Task LogAsync(AuditEntry entry) => Fail ? throw new InvalidOperationException("audit store down") : _inner.LogAsync(entry);
 
-        public Task<List<AuditEntry>> GetEntriesAsync(AuditQueryOptions? options = null) => _inner.GetEntriesAsync(options);
+        /// <summary>The queries the store was asked (what a reader of the log filtered and paged by).</summary>
+        public List<AuditQueryOptions> Queries { get; } = [];
+
+        public Task<List<AuditEntry>> GetEntriesAsync(AuditQueryOptions? options = null)
+        {
+            if (options != null) lock (Queries) Queries.Add(options);
+            return _inner.GetEntriesAsync(options);
+        }
 
         public Task ClearAsync() => _inner.ClearAsync();
     }

@@ -5,7 +5,7 @@ using Qodalis.Cli.Abstractions.Flows;
 namespace Qodalis.Cli.Plugin.Flows;
 
 /// <summary>Resolves a secret by name; a missing secret is null.</summary>
-public delegate string? FlowSecretResolver(string name);
+public delegate string? FlowSecretResolver(string name, FlowSecretReader? flow = null);
 
 /// <summary>
 /// Where a flow's <c>secrets.&lt;NAME&gt;</c> come from: the host (a function), the environment (<c>QCLI_FLOW_SECRET_&lt;NAME upper&gt;</c>) and the
@@ -20,7 +20,7 @@ public sealed class FlowSecretSources
     public IReadOnlyDictionary<string, string?>? Env { get; init; }
 
     /// <summary>The service of another plugin (the secrets plugin), when there is one.</summary>
-    public Func<string, string?>? Service { get; init; }
+    public Func<string, FlowSecretReader?, string?>? Service { get; init; }
 }
 
 public static class FlowSecrets
@@ -34,7 +34,7 @@ public static class FlowSecrets
     public static FlowSecretResolver CreateResolver(FlowSecretSources? sources = null)
     {
         sources ??= new FlowSecretSources();
-        return name =>
+        return (name, flow) =>
         {
             var fromHost = sources.Host?.Invoke(name);
             if (fromHost != null) return fromHost;
@@ -43,7 +43,7 @@ public static class FlowSecrets
             if (sources.Env != null) env = sources.Env.TryGetValue(variable, out var value) ? value : null;
             else env = Environment.GetEnvironmentVariable(variable);
             if (env != null) return env;
-            return sources.Service?.Invoke(name);
+            return sources.Service?.Invoke(name, flow);
         };
     }
 }
@@ -64,9 +64,9 @@ public sealed class SecretMasker
     }
 
     /// <summary>The resolver for <see cref="FlowEvalOptions.SecretResolver"/>: every secret an expression reads is remembered for masking.</summary>
-    public Func<string, string?> Reader(FlowSecretResolver? resolve) => name =>
+    public Func<string, string?> Reader(FlowSecretResolver? resolve, FlowSecretReader? flow = null) => name =>
     {
-        var value = resolve?.Invoke(name);
+        var value = resolve?.Invoke(name, flow);
         if (value == null) return null;
         Add(value);
         return value;

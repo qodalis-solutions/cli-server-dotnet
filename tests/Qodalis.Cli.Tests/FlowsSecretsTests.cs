@@ -1,3 +1,4 @@
+using Qodalis.Cli.Abstractions.Flows;
 using Qodalis.Cli.Expressions;
 using System.Text.Json.Nodes;
 using Qodalis.Cli.Plugin.Flows;
@@ -15,12 +16,23 @@ public class FlowsSecretsTests
         {
             Host = n => n == "A" ? "from-host" : null,
             Env = new Dictionary<string, string?> { ["QCLI_FLOW_SECRET_B"] = "from-env", ["QCLI_FLOW_SECRET_A"] = "env-a" },
-            Service = n => n == "C" ? "from-service" : null,
+            Service = (n, _) => n == "C" ? "from-service" : null,
         });
         Assert.Equal(["from-host", "from-env", "from-service", null], [resolve("A"), resolve("B"), resolve("C"), resolve("D")]);
         Assert.Equal("fn", FlowSecrets.CreateResolver(new FlowSecretSources { Host = n => n == "X" ? "fn" : null, Env = new Dictionary<string, string?>() })("X"));
-        Assert.Equal("svc-Q", FlowSecrets.CreateResolver(new FlowSecretSources { Env = new Dictionary<string, string?>(), Service = n => $"svc-{n}" })("Q"));
+        Assert.Equal("svc-Q", FlowSecrets.CreateResolver(new FlowSecretSources { Env = new Dictionary<string, string?>(), Service = (n, _) => $"svc-{n}" })("Q"));
         Assert.Null(FlowSecrets.CreateResolver(new FlowSecretSources { Env = new Dictionary<string, string?>() })("constructor"));
+    }
+
+    [Fact]
+    public void TheFlowThatReadsGoesToTheService_AReadWithoutOneGoesWithNone()
+    {
+        var seen = new List<string?>();
+        var resolve = FlowSecrets.CreateResolver(new FlowSecretSources { Env = new Dictionary<string, string?>(), Service = (n, flow) => { seen.Add(flow?.Id); return "v-" + n; } });
+        var masker = new SecretMasker();
+        Assert.Equal("v-A", masker.Reader(resolve, new FlowSecretReader("f-1", "nightly"))("A"));
+        Assert.Equal("v-B", masker.Reader(resolve)("B"));
+        Assert.Equal(["f-1", null], seen);
     }
 
     [Fact]
@@ -64,7 +76,7 @@ public class FlowsSecretsTests
     public void TheReader_ResolvesAnyLookupAtEvaluation_RemembersTheValueAndHasNoKeysOfItsOwn()
     {
         var masker = new SecretMasker();
-        var options = new FlowEvalOptions { SecretResolver = masker.Reader(n => n == "A" ? "value-a" : n == "which" ? "value-w" : null) };
+        var options = new FlowEvalOptions { SecretResolver = masker.Reader((n, _) => n == "A" ? "value-a" : n == "which" ? "value-w" : null) };
         var context = J("""{"vars":{"k":"A"}}""");
         Assert.Equal("value-a", (string?)FlowExpression.Evaluate("secrets['A']", context, options));
         Assert.Equal("value-a", (string?)FlowExpression.Evaluate("secrets.A", context, options));

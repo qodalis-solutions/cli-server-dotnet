@@ -82,6 +82,21 @@ public sealed class CliSecretsApi
         });
     }
 
+    /// <summary>The audit entries about a secret (its name in the details), newest first: the filter goes to the store (<c>q</c>), a bounded page at a time, never the whole log.</summary>
+    public async Task<IReadOnlyList<AuditEntry>> AuditEntriesAsync(string name)
+    {
+        var store = _audit();
+        if (store == null) return [];
+        var found = new List<AuditEntry>();
+        for (var offset = 0; offset < 2000; offset += 200)
+        {
+            var chunk = await store.GetEntriesAsync(new AuditQueryOptions { Q = name, Limit = 200, Offset = offset });
+            found.AddRange(chunk);
+            if (chunk.Count < 200) break;
+        }
+        return found;
+    }
+
     /// <summary>Writes an audit entry without waiting; a failure is dropped.</summary>
     public void AuditQuietly(string eventName, string details) => _ = SafeAudit(eventName, details);
 
@@ -104,6 +119,9 @@ public sealed class CliSecretsApi
             ["type"] = info.Type,
         };
         if (info.Description != null) o["description"] = info.Description;
+        // The record's own order: its dates sit before the version
+        if (info.ExpiresAtOwn && info.ExpiresAt != null) o["expiresAt"] = info.ExpiresAt;
+        if (info.RotateEveryDays != null) o["rotateEveryDays"] = info.RotateEveryDays;
         o["version"] = info.Version;
         o["rotatedAt"] = info.RotatedAt;
         o["kid"] = info.Kid;
@@ -112,8 +130,12 @@ public sealed class CliSecretsApi
             o["certificate"] = new JsonObject { ["subject"] = c.Subject, ["issuer"] = c.Issuer, ["notBefore"] = c.NotBefore, ["notAfter"] = c.NotAfter, ["fingerprint256"] = c.Fingerprint256 };
         if (info.File is { } f) o["file"] = new JsonObject { ["fileName"] = f.FileName, ["contentType"] = f.ContentType, ["size"] = f.Size };
         o["readable"] = info.Readable;
+        // A certificate's notAfter stands for the date when the secret has none of its own
+        if (!info.ExpiresAtOwn && info.ExpiresAt != null) o["expiresAt"] = info.ExpiresAt;
         o["onExpiry"] = info.OnExpiry;
         o["status"] = info.Status;
+        if (info.RotationDueAt != null) o["rotationDueAt"] = info.RotationDueAt;
+        if (info.LastUsedAt != null) o["lastUsedAt"] = info.LastUsedAt;
         return o;
     }
 

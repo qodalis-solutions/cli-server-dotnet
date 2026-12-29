@@ -69,7 +69,7 @@ public sealed class ConfigMcpTests : IAsyncLifetime
         Assert.Equal("{\"kind\":\"memory\",\"title\":\"In memory\",\"detail\":\"\",\"persistent\":false}",
             res.GetProperty("structuredContent").GetProperty("defaultStore").GetRawText());
         var providers = res.GetProperty("structuredContent").GetProperty("providers");
-        Assert.Equal(["server", "host", "cors", "mcp", "app", "custom"], providers.EnumerateArray().Select(p => p.GetProperty("id").GetString()));
+        Assert.Equal(["server", "host", "cors", "secrets", "mcp", "app", "custom"], providers.EnumerateArray().Select(p => p.GetProperty("id").GetString()));
         Assert.Equal(
             "{\"id\":\"app\",\"title\":\"App\",\"description\":\"\",\"writable\":true,\"storage\":{\"kind\":\"store\",\"description\":\"Changes are saved to its config store\",\"sources\":[]},\"store\":{\"kind\":\"memory\",\"title\":\"In memory\",\"detail\":\"\",\"persistent\":false},\"sections\":[{\"id\":\"main\",\"title\":\"main\",\"mutable\":true,\"version\":\"0\",\"keys\":2}]}",
             ConfigApi.Find(providers, "id", "app").GetRawText());

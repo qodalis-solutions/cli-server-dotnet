@@ -197,14 +197,20 @@ public sealed class CliConfigEntry
     public CliConfigItems? Items { get; init; }
 }
 
+/// <summary>The setting that reads a secret; <see cref="Probe"/> asks only whether the reference resolves (a status check, not a use).</summary>
+public sealed record CliConfigSecretContext(string Provider, string Section, string Key, bool Probe = false);
+
 /// <summary>
 /// How a stored provider keeps its <c>secret</c> settings in the secrets vault (the server sets it once the vault exists, see
 /// <see cref="ICliConfigSecretResolvable"/>): the config store holds <c>secret://&lt;name&gt;</c>, never the value.
 /// </summary>
 public interface ICliConfigSecretResolver
 {
-    /// <summary>The value a stored string stands for: a reference gives the secret's value (null when missing or unreadable), anything else itself.</summary>
-    string? Resolve(string stored);
+    /// <summary>
+    /// The value a stored string stands for: a reference gives the secret's value (null when missing or unreadable), anything else itself. <paramref name="setting"/> says
+    /// which setting reads it, so the vault counts the use as <c>setting:&lt;provider&gt;/&lt;section&gt;/&lt;key&gt;</c>; a caller that does not say counts as <c>setting</c>.
+    /// </summary>
+    string? Resolve(string stored, CliConfigSecretContext? setting = null);
 
     /// <summary>
     /// What the config store keeps for a write: a literal goes into the vault as the managed secret <c>config:&lt;provider&gt;:&lt;section&gt;:&lt;key&gt;</c> (the reference

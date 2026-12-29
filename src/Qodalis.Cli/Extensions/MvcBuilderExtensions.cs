@@ -336,6 +336,7 @@ public static class MvcBuilderExtensions
                 var storage = fileSystem.Provider?.Name ?? cliBuilder.FileStorageProvider?.Name ?? "os";
                 BuiltIn(CliRuntimeConfigProviders.FileSystem(storage, fileSystem.AllowedPaths));
             }
+            BuiltIn(CliSecretsConfigProvider.Create(cliBuilder.SecretsRuntime!.Live));
             BuiltIn(CliCustomConfigProvider.Create());
             registry.Start();
             return registry;

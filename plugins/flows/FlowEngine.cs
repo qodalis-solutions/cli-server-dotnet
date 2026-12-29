@@ -647,7 +647,7 @@ public sealed class FlowEngine
             {
                 var context = renderContext = ContextOf(w);
                 var looping = node.RenderWhileLooping != null && FromBody(w, node) && w.State.Vars[$"_loop_{node.Id}"] is JsonObject { } cursor && cursor["items"] is JsonArray;
-                rendered = (looping ? node.RenderWhileLooping! : node.Render)(context.EvaluationRoot!, new FlowEvalOptions { Now = Now, Cache = _options.Registry.Expressions, SecretResolver = node.Secrets ? w.Masker.Reader(_options.Secrets) : null }) as JsonObject ?? new JsonObject();
+                rendered = (looping ? node.RenderWhileLooping! : node.Render)(context.EvaluationRoot!, new FlowEvalOptions { Now = Now, Cache = _options.Registry.Expressions, SecretResolver = node.Secrets ? w.Masker.Reader(_options.Secrets, new FlowSecretReader(w.Run.FlowId, w.Run.FlowName)) : null }) as JsonObject ?? new JsonObject();
                 var problems = node.Schema != null ? FlowConfigCheck.CheckRendered(node.Schema, rendered).Where(i => i.Severity == "error").ToList() : [];
                 if (problems.Count > 0) failure = new StepFailure("config_error", string.Join("; ", problems.Select(p => p.Message)));
             }
@@ -763,7 +763,7 @@ public sealed class FlowEngine
             NodeId = node.Id,
             Visit = w.State.VisitsOf(node.Id),
             FromBody = node.Body != null ? FromBody(w, node) : null,
-            Secrets = masker.Reader(_options.Secrets),
+            Secrets = masker.Reader(_options.Secrets, new FlowSecretReader(w.Run.FlowId, w.Run.FlowName)),
             Debug = w.Run.Debug,
             Events = _options.EventWaits != null && _options.Registry.Get(node.Type)?.ParksOnEvents == true
                 ? _options.EventWaits(w.Run.Id, node.Id, w.State.VisitsOf(node.Id), node.Type, new FlowIdentity(w.Run.FlowId, w.Run.FlowName), [.. w.Graph.Permissions], Now)

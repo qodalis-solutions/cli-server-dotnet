@@ -70,6 +70,7 @@ internal sealed class CliSecretsRuntime
     public CliSecretsRuntime(CliSecretsHostOptions options, string dataDir, CliPluginLogger logger)
     {
         Options = options;
+        Usage = new CliSecretUsageStore(Path.Combine(dataDir, "secrets-usage.json"));
         DataDir = dataDir;
         Logger = logger;
         Keys = CliSecretKeyLoader.Load(CliSecretKeyLoader.ProcessEnvironment(), dataDir, new CliSecretKeyOptions
@@ -82,12 +83,24 @@ internal sealed class CliSecretsRuntime
             Keys = Keys,
             Logger = logger,
             Publish = (name, change) => PublishHook?.Invoke(name, change),
+            KeepVersions = () => Live.KeepVersions,
+            DueSoonDays = () => Live.DueSoonDays,
+            Usage = Usage,
             Redact = CliSecretRedaction.Register,
             GenerateKey = () => CliSecretKeyLoader.Generate(dataDir),
         });
     }
 
     public CliSecretsHostOptions Options { get; }
+
+    /// <summary>The settings <c>secrets.keepVersions</c> and <c>secrets.dueSoonDays</c> as the vault reads them.</summary>
+    public CliSecretLiveSettings Live { get; } = new();
+
+    /// <summary>Run-time use per consumer, counted in memory and flushed every minute and at stop.</summary>
+    public CliSecretUsageStore Usage { get; }
+
+    /// <summary>The hourly expiry check, once the vault started.</summary>
+    public CliSecretExpiryMonitor? Expiry { get; set; }
     public string DataDir { get; }
     public CliPluginLogger Logger { get; }
     public CliSecretKeys Keys { get; }
@@ -146,7 +159,7 @@ internal sealed class CliSecretsRuntime
 /// <summary>What a plugin's boot-time settings read secret references with, before the vault started (<see cref="CliSecretsRuntime.BootResolve"/>); writing waits for the vault.</summary>
 internal sealed class CliBootSecretResolver(CliSecretsRuntime runtime) : ICliConfigSecretResolver
 {
-    public string? Resolve(string stored) => runtime.BootResolve(stored);
+    public string? Resolve(string stored, CliConfigSecretContext? setting = null) => runtime.BootResolve(stored);
 
     public Task<JsonNode?> StoreAsync(string provider, string section, string key, JsonNode? value) => Task.FromResult(value?.DeepClone());
 
@@ -232,7 +245,8 @@ internal sealed class CliLazyPluginSecrets(Func<CliSecrets?> vault, string plugi
 /// <summary>The default <see cref="IFlowSecretService"/>: the flows read <c>secrets.&lt;name&gt;</c> from the vault (a host or plugin that registered its own keeps it).</summary>
 internal sealed class CliVaultFlowSecretService(Func<CliSecrets?> vault) : IFlowSecretService
 {
-    public string? Get(string name) => vault()?.Resolve(CliSecretConstants.ReferencePrefix + name);
+    public string? Get(string name, FlowSecretReader? flow = null) =>
+        vault()?.Use(flow?.Id is { Length: > 0 } id ? $"flow:{id}" : "flow").Resolve(CliSecretConstants.ReferencePrefix + name);
 }
 
 /// <summary>Starts the vault once the settings store settled: picks the store, loads the records, shares the service, listens for the other copies' changes.</summary>
@@ -247,6 +261,7 @@ internal sealed class CliSecretsStartup(CliSecretsRuntime runtime, CliPluginServ
         try
         {
             runtime.Store.Inner = await ChooseStoreAsync(registry, cancellationToken);
+            runtime.Usage.Load();
             await runtime.Vault.StartAsync();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -263,6 +278,7 @@ internal sealed class CliSecretsStartup(CliSecretsRuntime runtime, CliPluginServ
         foreach (var view in runtime.Views.ToArray()) view.Attach();
         var instance = services.GetService<CliServerInstance>()?.InstanceId;
         var bus = services.GetService<CliEventBus>()?.SystemView("core");
+        StartExpiryCheck(bus);
         if (bus == null) return;
         runtime.PublishHook = (name, change) =>
         {
@@ -276,6 +292,57 @@ internal sealed class CliSecretsStartup(CliSecretsRuntime runtime, CliPluginServ
             try { await runtime.Vault.RefreshAsync(); }
             catch (Exception ex) { services.GetService<ILoggerFactory>()?.CreateLogger("Qodalis.Cli.Secrets").LogWarning("secrets: refresh failed: {Error}", CliLogSafe.MessageWith(ex, runtime.Vault)); }
         });
+    }
+
+    /// <summary>The expiry check: at start, every hour and at once after a change of a secret (a notification and an event for each change of state, one health entry).</summary>
+    private void StartExpiryCheck(Qodalis.Cli.Abstractions.Events.ICliEventBus? bus)
+    {
+        var notifications = services.GetService<Qodalis.Cli.Abstractions.Notifications.ICliNotifications>();
+        if (notifications == null) return;
+        var health = services.GetService<Qodalis.Cli.Abstractions.Health.ICliServiceHealth>();
+        var monitor = new CliSecretExpiryMonitor(new CliSecretExpiryMonitorOptions
+        {
+            Secrets = runtime.Vault,
+            Notifications = notifications,
+            Publish = e =>
+            {
+                if (bus == null) return;
+                var data = new Dictionary<string, object?> { ["name"] = e.Name, ["status"] = e.Status, ["at"] = e.At };
+                _ = PublishExpiring(bus, data);
+            },
+            // The entry exists only while a secret is expired or overdue
+            HealthOk = () => { try { health?.Unregister(CliSecretExpiryMonitor.HealthId); } catch { /* the health list is best effort */ } },
+            HealthFailing = message =>
+            {
+                if (health == null) return;
+                try
+                {
+                    health.Register(CliSecretExpiryMonitor.HealthId, "Secrets");
+                    health.ReportFailure(CliSecretExpiryMonitor.HealthId, message);
+                }
+                catch { /* the health list is best effort */ }
+            },
+        });
+        runtime.Expiry = monitor;
+        monitor.Start();
+        var queued = 0;
+        _change = runtime.Vault.OnChange((_, _) =>
+        {
+            if (Interlocked.Exchange(ref queued, 1) == 1) return;
+            _ = Task.Run(() =>
+            {
+                Interlocked.Exchange(ref queued, 0);
+                try { monitor.Check(); } catch { /* the next hour tries again */ }
+            });
+        });
+    }
+
+    private IDisposable? _change;
+
+    private static async Task PublishExpiring(Qodalis.Cli.Abstractions.Events.ICliEventBus bus, Dictionary<string, object?> data)
+    {
+        try { await bus.PublishAsync(CliSecretExpiryMonitor.EventType, data); }
+        catch { /* a lost event is repeated by no one: the notification still holds the state */ }
     }
 
     private static async Task PublishQuietly(Qodalis.Cli.Abstractions.Events.ICliEventBus bus, Dictionary<string, object?> data)
@@ -306,7 +373,10 @@ internal sealed class CliSecretsStartup(CliSecretsRuntime runtime, CliPluginServ
     public Task StopAsync(CancellationToken cancellationToken)
     {
         _subscription?.Dispose();
+        _change?.Dispose();
+        runtime.Expiry?.Stop();
         runtime.Vault.Stop();
+        runtime.Usage.Stop();
         return Task.CompletedTask;
     }
 }

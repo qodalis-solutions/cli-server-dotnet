@@ -37,7 +37,7 @@ public class ConfigProvidersTests
     public async Task BuiltIns_RegisteredOnEveryServer_InOrder_FilesystemOnlyWithAFilesystem()
     {
         await using (var plain = await ConfigTestHost.StartAsync())
-            Assert.Equal(["server", "host", "cors", "mcp", "custom"], plain.Registry.Providers.Select(p => p.Id));
+            Assert.Equal(["server", "host", "cors", "secrets", "mcp", "custom"], plain.Registry.Providers.Select(p => p.Id));
         await using var withFs = await ConfigTestHost.StartAsync(cli => cli.AddFileSystem());
         Assert.Contains("filesystem", withFs.Registry.Providers.Select(p => p.Id));
         Assert.Same(withFs.Config, withFs.Service<ICliConfigService>());

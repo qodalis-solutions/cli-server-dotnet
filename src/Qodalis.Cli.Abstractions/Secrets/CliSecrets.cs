@@ -186,6 +186,9 @@ public sealed class CliSecretInfo
     /// <summary>When the secret expires (a certificate's <c>notAfter</c> when it has none of its own is used for the status).</summary>
     public string? ExpiresAt { get; init; }
 
+    /// <summary>True when <see cref="ExpiresAt"/> is the secret's own date (not a certificate's <c>notAfter</c>): it decides where the date stands in the JSON.</summary>
+    public bool ExpiresAtOwn { get; init; }
+
     /// <summary>The secret is meant to change at least this often (1 to 3650 days).</summary>
     public int? RotateEveryDays { get; init; }
 
@@ -328,6 +331,23 @@ public sealed class CliSecretFilter
     public string? Dir { get; init; }
 }
 
+/// <summary>The dates of a write: what is given replaces what the record had, an explicit <c>null</c> removes a date, what is left out stays.</summary>
+public sealed class CliSecretDates
+{
+    /// <summary>When it expires (ISO 8601); null with <see cref="ExpiresAtSet"/> removes the date.</summary>
+    public string? ExpiresAt { get; init; }
+
+    public bool ExpiresAtSet { get; init; }
+
+    /// <summary>1 to 3650 (a fraction is refused as a problem of the field); null with <see cref="RotateEveryDaysSet"/> removes it.</summary>
+    public double? RotateEveryDays { get; init; }
+
+    public bool RotateEveryDaysSet { get; init; }
+
+    /// <summary><c>warn</c> or <c>block</c> (anything else is refused as a problem of the field).</summary>
+    public string? OnExpiry { get; init; }
+}
+
 /// <summary>Options of <see cref="ICliSecrets.SetAsync"/>. <see cref="OwnerSet"/> says <see cref="Owner"/> (null: shared) is meant.</summary>
 public class CliSecretSetOptions
 {
@@ -340,6 +360,9 @@ public class CliSecretSetOptions
     public string? By { get; init; }
 
     public string? Comment { get; init; }
+
+    /// <summary>The expiry and rotation dates, when the write changes them.</summary>
+    public CliSecretDates? Dates { get; init; }
 
     /// <summary>Options that set the owner (null: a shared secret).</summary>
     public static CliSecretSetOptions OwnedBy(string? owner, string? description = null, bool? managed = null) =>
