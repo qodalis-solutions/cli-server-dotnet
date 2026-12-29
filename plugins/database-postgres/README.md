@@ -15,19 +15,19 @@ Install **database-postgres** from the Console's plugin store (Plugins > Server)
 
 | Setting | Type | Default | |
 |---|---|---|---|
-| `connectionString` | secret, required | | `Host=localhost;Database=app;Username=app;Password=...` |
+| `connection` | connection (postgres) | | a PostgreSQL connection (Connections page); empty: the default SQL connection when it is a PostgreSQL one |
 
-Without a connection the plugin is `needs-configuration` (`missing: settings.connectionString`); its driver still works
-for the plugins that set a connection of their own.
+Without a connection the plugin is `needs-configuration` (`missing: settings.connection`); its driver still works
+for the plugins that set a connection of their own. The old `connectionString` setting still works for the first start after the update, then the upgrade step moves it into a connection named `database-postgres` (the default SQL connection when it is the first one) and removes it; as a code option it becomes a code connection with a deprecation warning.
 
-Then set `dialect` to `postgres` on the databases plugin or a store:
+Then pick a PostgreSQL connection on the databases plugin or a store (its `connection` setting; the old `dialect` setting is converted into a connection):
 
-- leave its `connectionString` empty to use this plugin's connection (every store keeps its tables apart with its own
+- leave its `connection` empty to use this plugin's connection (an install whose store had this dialect and no connection string of its own is pointed at the connection `database-postgres` by the upgrade step) (every store keeps its tables apart with its own
   `tablePrefix`), or
 - set a connection of its own (another database, other credentials).
 
 A store whose dialect is `postgres` without a connection of its own, while this plugin has none, is
-`needs-configuration` (`settings.connectionString or the database-postgres plugin's connection`). Without this plugin the store
+`needs-configuration` (`settings.connectionString or the database-postgres plugin's connection`, for the old `dialect` setting while it is not converted yet). Without this plugin the store
 fails at start with `the postgres provider is not installed (...: install the database-postgres plugin, or add the package to the host)`.
 
 ## In code
@@ -43,8 +43,9 @@ using Qodalis.Cli.Plugin.Database.Postgres;
 
 builder.Services.AddControllers().AddCli(cli =>
 {
-    cli.AddPlugin<PostgresDatabasePluginEntry>(new { connectionString = "Host=localhost;Database=app;Username=app;Password=..." });
-    cli.AddPlugin<Qodalis.Cli.Plugin.Audit.EfCore.AuditEfCorePluginEntry>(new { dialect = "postgres" });
+    cli.AddConnection("db", "postgres", settings: new JsonObject { ["host"] = "localhost", ["database"] = "app", ["username"] = "app", ["password"] = "..." });
+    cli.AddPlugin<PostgresDatabasePluginEntry>(new { connection = "db" });
+    cli.AddPlugin<Qodalis.Cli.Plugin.Audit.EfCore.AuditEfCorePluginEntry>(new { connection = "db" });
 });
 ```
 

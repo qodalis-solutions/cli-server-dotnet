@@ -7,8 +7,8 @@ namespace Qodalis.Cli.Plugin.PublicApi.EfCore;
 
 /// <summary>
 /// The public API's usage in a database from the Console (or <c>cli.AddPlugin&lt;PublicApiEfCorePluginEntry&gt;(...)</c>).
-/// The dialect, connection (a secret) and table prefix are settings kept in <c>plugin-settings.json</c> and read while
-/// the server starts; without a connection it is <c>needs-configuration</c>.
+/// The connection (a SQL connection; empty: its own SQLite file when it exists, else the default SQL connection) and table prefix are settings kept in <c>plugin-settings.json</c> and read while
+/// the server starts; a connection that does not exist, or has no EF Core dialect, makes it <c>needs-configuration</c>.
 /// </summary>
 public sealed class PublicApiEfCorePluginEntry : ICliPluginEntry
 {

@@ -50,11 +50,12 @@ The package declares an entry point (`FileSystemEfCorePluginEntry`, plugin id `f
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<FileSystemEfCorePluginEntry>(new { connectionString = "files.db" });
+cli.AddConnection("files", "sqlite", settings: new JsonObject { ["file"] = "files.db" });
+cli.AddPlugin<FileSystemEfCorePluginEntry>(new { connection = "files" });
 ```
 
 Its settings (config provider `filesystem-efcore` unless noted; code options are their defaults, saved settings override them):
-`dialect` (sqlite, postgres, mssql), `connectionString` (secret; for SQLite a file in the plugin's data folder; empty: the connection of the dialect's driver plugin, database-postgres or database-mssql), `tablePrefix`, `readOnly` (default true); kept in `plugin-settings.json` and read at start. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
+`connection` (a SQL connection of the server: SQLite, PostgreSQL or SQL Server, with the Console's connection picker; empty: this plugin's own SQLite file in its data folder when it already exists, else the default SQL connection, else that file; `none`: the file), `tablePrefix`, `readOnly` (default true); kept in `plugin-settings.json` and read at start. The old `dialect` and `connectionString` still work: the first start after the update runs on them, then the upgrade step turns them into a connection named after the plugin (a SQLite file becomes a `sqlite` connection; an empty string of the postgres or mssql dialect, the connection of the database-postgres or database-mssql plugin) and removes the old keys; as code options they become a code connection with a deprecation warning. A connection of a type without an EF Core dialect (MySQL, ...) or one that does not exist lists the plugin as `needs-configuration` with `missing: settings.connection (...)`; see
 [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## License

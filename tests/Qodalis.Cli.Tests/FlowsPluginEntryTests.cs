@@ -171,11 +171,11 @@ public sealed class FlowsPluginEntryTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ADatabaseStorageEntryWithoutAConnection_NeedsConfiguration_AndTheFlowsStayInMemory()
+    public async Task ADatabaseStorageEntryWhoseConnectionDoesNotExist_NeedsConfiguration_AndTheFlowsStayInMemory()
     {
         var host = await StartAsync(cli =>
         {
-            cli.AddPlugin<FlowsEfCorePluginEntry>();
+            cli.AddPlugin<FlowsEfCorePluginEntry>(new { connection = "ghost" });
             cli.AddPlugin<FlowsPluginEntry>();
         });
         var states = await States(host);

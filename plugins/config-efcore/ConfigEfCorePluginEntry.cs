@@ -15,7 +15,7 @@ public sealed class ConfigEfCorePluginEntry : ICliPluginEntry
 {
     public void Register(CliPluginContext context)
     {
-        var (_, configure, tables) = context.EfStore("Config in a database", "A database as the server's config store", "config.db");
+        var (_, configure, tables) = context.OwnEfStore("Config in a database", "A database as the server's config store", "config.db");
         if (configure != null) context.Builder.AddEfCoreConfigStore(configure, tables);
     }
 }

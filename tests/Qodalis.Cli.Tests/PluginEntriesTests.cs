@@ -269,24 +269,36 @@ public class PluginEntriesTests : IAsyncLifetime
         Assert.IsType<EfCoreJobStorageProvider>(host.Services.GetRequiredService<Qodalis.Cli.Abstractions.Jobs.ICliJobStorageProvider>());
         Assert.All(await States(host), s => Assert.Equal(CliServerPluginStatuses.Loaded, s.Status));
 
-        var (memory, _) = await StartAsync(cli =>
+        // Without a connection of its own it keeps its jobs in its SQLite file
+        var (own, _) = await StartAsync(cli =>
         {
             cli.AddPlugin<JobsPluginEntry>();
             cli.AddPlugin<JobsEfCorePluginEntry>();
         });
+        Assert.IsType<EfCoreJobStorageProvider>(own.Services.GetRequiredService<Qodalis.Cli.Abstractions.Jobs.ICliJobStorageProvider>());
+        Assert.Equal(CliServerPluginStatuses.Loaded, (await States(own)).Single(s => s.Name == "jobs-efcore").Status);
+
+        // A connection that does not exist: the jobs stay in memory
+        var (memory, _) = await StartAsync(cli =>
+        {
+            cli.AddPlugin<JobsPluginEntry>();
+            cli.AddPlugin<JobsEfCorePluginEntry>(new { connection = "ghost" });
+        });
         Assert.IsNotType<EfCoreJobStorageProvider>(memory.Services.GetRequiredService<Qodalis.Cli.Abstractions.Jobs.ICliJobStorageProvider>());
         var storage = (await States(memory)).Single(s => s.Name == "jobs-efcore");
-        Assert.Equal(["settings.connectionString"], storage.Missing);
+        Assert.Equal(CliServerPluginStatuses.NeedsConfiguration, storage.Status);
+        Assert.Equal(["settings.connection (there is no connection ghost)"], storage.Missing);
     }
 
     [Fact]
     public async Task EfStores_ReadTheirConnectionAtStart_FromPluginSettingsJson_AfterASavedSetting()
     {
         var dir = TempDir();
+        // Without a setting the store keeps its entries in its own SQLite file
         var (first, _) = await StartAsync(cli => cli.AddPlugin<AuditEfCorePluginEntry>(), dir);
-        Assert.Null(first.Services.GetService<IAuditStore>());
-        Assert.Equal(CliServerPluginStatuses.NeedsConfiguration, (await States(first)).Single().Status);
-        await SetAsync(first, "audit-efcore", "connectionString", "audit.db");
+        Assert.IsType<EfCoreAuditStore>(first.Services.GetRequiredService<IAuditStore>());
+        Assert.Equal(CliServerPluginStatuses.Loaded, (await States(first)).Single().Status);
+        await SetAsync(first, "audit-efcore", "connection", "none");
         Assert.Contains("audit-efcore", File.ReadAllText(Path.Combine(dir, CliServerPlugins.SettingsFile)));
 
         var (next, _) = await StartAsync(cli => cli.AddPlugin<AuditEfCorePluginEntry>(), dir);
@@ -408,7 +420,7 @@ public class PluginEntriesTests : IAsyncLifetime
         Assert.Null(host.Services.GetService<IAuditStore>());
         // Its settings stay, so the dialect can be corrected before the next restart
         Assert.Equal("audit-efcore", state.Settings);
-        await SetAsync(host, "audit-efcore", "dialect", "sqlite");
+        await SetAsync(host, "audit-efcore", "connection", "none");
 
         Assert.Throws<InvalidOperationException>(() => CliEfDialects.EnsureInstalled("mssql"));
         Assert.Throws<InvalidOperationException>(() => CliEfDialects.EnsureInstalled("oracle"));
@@ -432,7 +444,7 @@ public class PluginEntriesTests : IAsyncLifetime
         });
         var state = (await States(host)).Single();
         Assert.Equal((CliServerPluginStatuses.NeedsConfiguration, "database-sqlite"), (state.Status, state.Settings));
-        Assert.Equal(["settings.connectionString"], state.Missing);
+        Assert.Equal(["settings.connection"], state.Missing);
         // Its driver serves the stores that set a connection of their own
         var driver = builder!.DatabaseDrivers.Find("sqlite")!;
         Assert.Equal(("database-sqlite", null), (driver.Plugin, driver.ConnectionString));
@@ -450,8 +462,8 @@ public class PluginEntriesTests : IAsyncLifetime
         var (host, _) = await StartAsync(cli =>
         {
             builder = cli;
-            // Added last: the order (Driver) still runs it first
-            cli.AddPlugin<AuditEfCorePluginEntry>();
+            // Added last: the order (Driver) still runs it first; the old dialect without a string is the driver plugin's connection
+            cli.AddPlugin<AuditEfCorePluginEntry>(new { dialect = "sqlite" });
             cli.AddPlugin<JobsPluginEntry>();
             cli.AddPlugin<JobsEfCorePluginEntry>(new { connectionString = own });
             cli.AddPlugin<DatabasesPluginEntry>(new { dialect = "sqlite" });
@@ -483,10 +495,11 @@ public class PluginEntriesTests : IAsyncLifetime
             cli.AddPlugin<JobsEfCorePluginEntry>();
         });
         var states = await States(host);
-        Assert.All(states.Where(s => s.Name != "jobs"), s => Assert.Equal(CliServerPluginStatuses.NeedsConfiguration, s.Status));
+        Assert.All(states.Where(s => s.Name is not ("jobs" or "jobs-efcore")), s => Assert.Equal(CliServerPluginStatuses.NeedsConfiguration, s.Status));
         Assert.Equal(["settings.connectionString or the database-postgres plugin's connection"], states.Single(s => s.Name == "audit-efcore").Missing);
         Assert.Equal(["settings.connectionString or the database-mssql plugin's connection"], states.Single(s => s.Name == "databases").Missing);
-        Assert.Equal(["settings.connectionString"], states.Single(s => s.Name == "jobs-efcore").Missing);
+        // A store without any old value keeps its jobs in its own SQLite file
+        Assert.Equal(CliServerPluginStatuses.Loaded, states.Single(s => s.Name == "jobs-efcore").Status);
         Assert.Null(host.Services.GetService<IAuditStore>());
     }
 

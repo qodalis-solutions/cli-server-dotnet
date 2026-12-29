@@ -110,11 +110,12 @@ The package declares an entry point (`UsersEfCorePluginEntry`, plugin id `users-
 plugin store (the admin plugin's server plugins, loaded at the next start) or added in code through the same entry:
 
 ```csharp
-cli.AddPlugin<UsersEfCorePluginEntry>(new { connectionString = "users.db" });
+cli.AddConnection("users", "sqlite", settings: new JsonObject { ["file"] = "users.db" });
+cli.AddPlugin<UsersEfCorePluginEntry>(new { connection = "users" });
 ```
 
 Its settings (config provider `users-efcore` unless noted; code options are their defaults, saved settings override them):
-`dialect`, `connectionString` (secret; empty: the connection of the dialect's driver plugin, database-postgres or database-mssql, which also brings the postgres and mssql providers when installed from the plugin store), `tablePrefix`; loads at order 5, before the users plugin. It requires the users plugin (`Requires` `users` = `before:*`, [plugin dependencies](../../README.md#plugin-dependencies)): without it, it is `needs-dependencies`, and the plugin store installs users with it. A required setting without a value lists the plugin as `needs-configuration` with `missing`; see
+`connection` (a SQL connection of the server: SQLite, PostgreSQL or SQL Server, with the Console's connection picker; empty: this plugin's own SQLite file in its data folder when it already exists, else the default SQL connection, else that file; `none`: the file), `tablePrefix`; loads at order 5, before the users plugin. It requires the users plugin (`Requires` `users` = `before:*`, [plugin dependencies](../../README.md#plugin-dependencies)): without it, it is `needs-dependencies`, and the plugin store installs users with it. Kept in `plugin-settings.json` and read at start. The old `dialect` and `connectionString` still work: the first start after the update runs on them, then the upgrade step turns them into a connection named after the plugin (a SQLite file becomes a `sqlite` connection; an empty string of the postgres or mssql dialect, the connection of the database-postgres or database-mssql plugin, which also bring the providers when installed from the plugin store) and removes the old keys; as code options they become a code connection with a deprecation warning. A connection of a type without an EF Core dialect (MySQL, ...) or one that does not exist lists the plugin as `needs-configuration` with `missing: settings.connection (...)`; see
 [Server plugins](../../README.md#server-plugins-from-code-or-the-console).
 
 ## License

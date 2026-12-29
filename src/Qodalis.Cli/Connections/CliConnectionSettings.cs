@@ -57,6 +57,12 @@ public sealed class CliPluginConnections(Func<CliConnections?> service, Func<IRe
 
     public bool Ready => Started != null;
 
+    /// <summary>
+    /// True when the records can be read now: the service started, or the read-only copy of the records file exists. False for a shared settings store before the service started:
+    /// <see cref="Get"/> then answers nothing for a name that exists, so a plugin resolves its connection when it first needs it (after the services started).
+    /// </summary>
+    public bool CanRead => Reading != null;
+
     public CliResolvedConnection? Resolve(string? name = null, string? kind = null, IReadOnlyList<string>? types = null) => Reading?.Resolve(name, kind, types);
     public CliConnectionRecord? Get(string name) => Reading?.Get(name);
     public CliConnectionRecord? DefaultOf(string kind) => Reading?.DefaultOf(kind);
